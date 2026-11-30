@@ -87,10 +87,13 @@ breaking changes can land on minor bumps).
   look regardless. `PointerState::armed` is now threaded through
   `WalkOptions::armed_node`/`bridge::WgpuRenderCtx::armed_node` the same way
   #294 threaded `hovered_node`, and `render_button`'s fill-selection now
-  resolves (highest precedence first): disabled, armed (pressed) →
-  `active_*`, hovered with a class-declared `hover:` override → the
-  override (backward-compatible with #294), hovered with no override →
-  `active_*`, plain idle. `WgpuApp::update_hovered_node`'s filter widened
+  resolves (highest precedence first): disabled; a class-declared `hover:`
+  override while hovered, regardless of armed state (review round 1: a
+  button can only be armed while the cursor is over it, so pressing a
+  `hover:`-styled button must not silently drop its authored colors in
+  favor of the built-in look — backward-compatible with #294); armed
+  (pressed) or hovered with no override → `active_*`; plain idle.
+  `WgpuApp::update_hovered_node`'s filter widened
   from "an enabled `Button` with a `hover:` override" to "any enabled
   `Button`," since every button now visually reacts to hover.
   `examples/wgpu-screenshot`'s golden PNGs are regenerated against the
