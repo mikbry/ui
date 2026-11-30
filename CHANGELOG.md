@@ -317,6 +317,26 @@ breaking changes can land on minor bumps).
   #296) — out of scope here.
 
 ### Fixed
+- **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/
+  `text-accent-foreground` stop being silently dropped (#352).**
+  `examples/showcase-common`'s GitHub button declares
+  `hover:bg-accent hover:text-accent-foreground` — its own canonical Ghost
+  hover feedback — but `ColorRole` had no `Accent` variant, so both tokens
+  fell through `apply_token`/`apply_state_variant`'s unknown-token path
+  (dropped, logged per #269). `mkui-wgpu`'s `color_role_fill`/
+  `color_role_foreground` resolve the new roles to `button_ghost_active_fill`
+  / `surface_foreground` (no new `ThemeTokens` field — reuses the Ghost
+  variant's own hover fill, which is exactly what shadcn's `--accent` means);
+  `mkui-console`'s `color_role_to_crossterm` gets its own explicit
+  `Blue`/`White` pair rather than falling into the shared unknown-role
+  default, which would have painted the selected row's label white-on-white
+  the moment these two tokens stopped being dropped — covered by a new
+  console test asserting the pair never collides. `mkui-web` needed no
+  change — it already renders `--accent`/`--accent-foreground` from raw CSS
+  classes. `mkui-console` applies the override on the selected button right
+  away (it already reads `ResolvedStyle.hover`, per #269); `mkui-wgpu`'s
+  walker still doesn't read hover at render time at all (tracked as #294),
+  so this issue alone doesn't make the GitHub button's hover visible there.
 - **`mkui-layout`'s column (height) flex-shrink now stops at a `View`/`Card`
   child's own natural content height instead of compressing it below what
   its subtree requires (#328).** `distribute_main_axis` used to shrink
