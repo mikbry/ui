@@ -1,22 +1,22 @@
-//! Python bindings for mkui — handle-based, runtime-backed.
+//! Python bindings for mikui — handle-based, runtime-backed.
 //!
 //! Sprint 4 rewrite: replaces the v0.4.x flat `add_view` / `add_text` /
 //! `add_button` shape with a nested handle-based API that builds into the
-//! same [`mkui_runtime::AppTree`] every other binding consumes:
+//! same [`mikui_runtime::AppTree`] every other binding consumes:
 //!
 //! ```python
-//! import mkui_py
+//! import mikui_py
 //!
-//! app = mkui_py.App()
+//! app = mikui_py.App()
 //! root = app.root()
 //! header = app.view_child(root, "border-b")
-//! app.text_child(header, "Title", mkui_py.TEXT_HEADING_1, "text-xl")
+//! app.text_child(header, "Title", mikui_py.TEXT_HEADING_1, "text-xl")
 //!
 //! def on_click():
 //!     print("clicked")
 //!
 //! action = app.register_callback(on_click)
-//! app.button_child(header, "OK", mkui_py.BUTTON_PRIMARY, "", action)
+//! app.button_child(header, "OK", mikui_py.BUTTON_PRIMARY, "", action)
 //!
 //! app.run_console()
 //! ```
@@ -25,10 +25,10 @@
 //! the older `&PyAny` patterns no longer compile. This bump unblocks Python
 //! 3.14 (audit Phase 5 Task 24).
 
-// mkui-py drives the entire PyO3 surface through the safe `Bound` API and
+// mikui-py drives the entire PyO3 surface through the safe `Bound` API and
 // holds zero `unsafe` blocks. `forbid` (not `deny`) locks that in: the
-// sibling `mkui-c` crate carries hand-audited `unsafe` FFI, so it can only
-// reach for `deny(unsafe_op_in_unsafe_fn)`; mkui-py has no such regions, so
+// sibling `mikui-c` crate carries hand-audited `unsafe` FFI, so it can only
+// reach for `deny(unsafe_op_in_unsafe_fn)`; mikui-py has no such regions, so
 // it makes the stronger promise and fails the build if any `unsafe` ever
 // appears (audit round 4 §3 Rec 1).
 #![forbid(unsafe_code)]
@@ -41,7 +41,7 @@
 // macro-generated code, not any hand-written `.clone()` in this crate.
 #![allow(clippy::clone_on_copy)]
 
-use mkui_runtime::{ActionId, AppTree, ButtonVariant, NodeId, StyleClass, TextVariant};
+use mikui_runtime::{ActionId, AppTree, ButtonVariant, NodeId, StyleClass, TextVariant};
 use pyo3::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -349,16 +349,16 @@ impl App {
         self.tree.borrow().len()
     }
 
-    /// Canonical JSON snapshot. Identical to `mkui_app_snapshot_json` on the
+    /// Canonical JSON snapshot. Identical to `mikui_app_snapshot_json` on the
     /// C side — the parity gate compares the two.
     pub fn snapshot_json(&self) -> String {
         let tree = self.tree.borrow();
-        let snapshot = mkui_runtime::snapshot::TreeSnapshot::of(&tree);
+        let snapshot = mikui_runtime::snapshot::TreeSnapshot::of(&tree);
         snapshot.to_json()
     }
 
     /// Run the application via the real console backend. Hands the
-    /// runtime `AppTree` to `mkui_console::Mkui::from_core` and invokes
+    /// runtime `AppTree` to `mikui_console::Mikui::from_core` and invokes
     /// its interactive loop. The Codex round-8 regression (Sprint 4
     /// round-7 shipped a stub `println!` summary instead of the real
     /// backend) is corrected here.
@@ -369,8 +369,8 @@ impl App {
     #[cfg(feature = "console")]
     pub fn run_console(&self) -> PyResult<()> {
         let tree = std::mem::replace(&mut *self.tree.borrow_mut(), AppTree::new());
-        let core = mkui_core::components::Mkui::with_tree(tree);
-        let console = mkui_console::Mkui::from_core(core).map_err(|e| {
+        let core = mikui_core::components::Mikui::with_tree(tree);
+        let console = mikui_console::Mikui::from_core(core).map_err(|e| {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
                 "console backend init failed: {e}"
             ))
@@ -384,7 +384,7 @@ impl App {
     #[cfg(not(feature = "console"))]
     pub fn run_console(&self) -> PyResult<()> {
         Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
-            "mkui-py was built without the `console` feature",
+            "mikui-py was built without the `console` feature",
         ))
     }
 }
@@ -451,14 +451,14 @@ fn create_app() -> App {
     App::new()
 }
 
-/// Get the mkui version.
+/// Get the mikui version.
 #[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
 /// Run the showcase (Rust-side) — convenience for parity with
-/// `mkui::run!`. Sprint 4 keeps this minimal; the real cross-language
+/// `mikui::run!`. Sprint 4 keeps this minimal; the real cross-language
 /// showcase is tracked in Sprint 6+.
 #[pyfunction]
 fn run_showcase() -> PyResult<()> {
@@ -478,11 +478,11 @@ fn run_showcase() -> PyResult<()> {
 /// Python module definition.
 ///
 /// `pub` so the embedded-interpreter smoke test (`tests/smoke_py.rs`) can
-/// register it via `pyo3::append_to_inittab!` and `import mkui_py` from a
+/// register it via `pyo3::append_to_inittab!` and `import mikui_py` from a
 /// live interpreter. The `maturin develop` cdylib path uses the same
 /// `#[pymodule]`-generated entry point.
 #[pymodule]
-pub fn mkui_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
+pub fn mikui_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<App>()?;
     m.add_class::<PyNodeId>()?;
     m.add_class::<PyActionId>()?;

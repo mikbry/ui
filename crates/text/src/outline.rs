@@ -2,8 +2,8 @@
 //!
 //! These types let a [`TextSystem`](crate::TextSystem) hand a fully-resolved
 //! vector outline to an encoder (#65) or rasterizer (#67) without leaking any
-//! renderer resource into `mkui-text`. They are text/font domain types and do
-//! **not** depend on `mkui-vector2d`.
+//! renderer resource into `mikui-text`. They are text/font domain types and do
+//! **not** depend on `mikui-vector2d`.
 //!
 //! A [`GlyphOutline`] returned for an [`OutlineKey`] is **fully resolved**: the
 //! provider applies the key's variation coordinate, synthesis flags, and

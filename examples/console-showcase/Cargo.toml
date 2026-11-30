@@ -7,4 +7,4 @@ license.workspace = true
 
 [dependencies]
 showcase-common = { path = "../showcase-common", features = ["console"] }
-mkui = { path = "../../crates/mkui", features = ["console"] }
+mikui = { path = "../../crates/mkui", features = ["console"] }

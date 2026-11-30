@@ -9,7 +9,7 @@
 //! whatever interpreter `PYO3_PYTHON` (or auto-discovery from `PATH`)
 //! resolves to.
 //!
-//! Run with `PYO3_PYTHON=$(which python3) cargo test -p mkui-py
+//! Run with `PYO3_PYTHON=$(which python3) cargo test -p mikui-py
 //! --features parity-test --test parity --locked`.
 #![cfg(feature = "parity-test")]
 
@@ -22,19 +22,19 @@
 //! directly from Rust exercises the exact same code path.
 //!
 //! For the action id, the test uses
-//! [`mkui_py::App::register_remote_action_for_test`] (a non-`#[pymethods]`
+//! [`mikui_py::App::register_remote_action_for_test`] (a non-`#[pymethods]`
 //! helper) because constructing a `Py<PyAny>` needs a live Python
 //! interpreter, which `cargo test` does not provide. The runtime side
 //! of the registration is identical between this helper and the real
 //! `App::register_callback`, so the snapshot byte-equality property
 //! still holds.
 
-use mkui_py::{App, PyNodeId};
-use mkui_runtime::snapshot::TreeSnapshot;
-use mkui_runtime::{ButtonVariant, TextVariant};
+use mikui_py::{App, PyNodeId};
+use mikui_runtime::snapshot::TreeSnapshot;
+use mikui_runtime::{ButtonVariant, TextVariant};
 
 fn build_reference_tree_json() -> String {
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let root = tree.root();
     let header = tree
         .push_view(root, "flex items-center justify-between")
@@ -116,7 +116,7 @@ fn py_app_and_rust_runtime_produce_byte_identical_snapshots() {
 #[test]
 fn disabled_button_produces_byte_identical_snapshots_in_rust_and_py() {
     let rust_json = {
-        let mut tree = mkui_runtime::AppTree::new();
+        let mut tree = mikui_runtime::AppTree::new();
         let root = tree.root();
         tree.push_button_with_disabled(root, "Save", ButtonVariant::Primary, "", None, true)
             .unwrap();
@@ -146,7 +146,7 @@ fn disabled_button_produces_byte_identical_snapshots_in_rust_and_py() {
 #[test]
 fn scroll_area_child_produces_byte_identical_snapshots_in_rust_and_py() {
     let rust_json = {
-        let mut tree = mkui_runtime::AppTree::new();
+        let mut tree = mikui_runtime::AppTree::new();
         let root = tree.root();
         let scroll_area = tree
             .push_scroll_area(root, "flex-1 overflow-y-auto")
@@ -171,7 +171,7 @@ fn scroll_area_child_produces_byte_identical_snapshots_in_rust_and_py() {
 #[test]
 fn remove_node_detaches_the_node_and_rejects_the_stale_id_afterward() {
     // Cross-binding parity for #83: `App::remove_node` mirrors
-    // `AppTree::remove_node` and `mkui_app_remove_node`'s contract —
+    // `AppTree::remove_node` and `mikui_app_remove_node`'s contract —
     // success once, a typed error (never a panic) on a repeat call with
     // the same now-stale id.
     let app = App::new_for_test();

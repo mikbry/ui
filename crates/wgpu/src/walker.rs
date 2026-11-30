@@ -1,9 +1,9 @@
 //! AppTree to Scene projection for the wgpu backend.
-//! The walker consumes `mkui_runtime::AppTree`, emits `Scene` primitives, and
+//! The walker consumes `mikui_runtime::AppTree`, emits `Scene` primitives, and
 //! collects hit-test data for pointer routing.
 //!
 //! The walker is the wgpu-side equivalent of
-//! `mkui_web::render::render_tree` (per ADR 0006): it consumes the
+//! `mikui_web::render::render_tree` (per ADR 0006): it consumes the
 //! runtime tree directly, emits [`crate::Primitive`]s through the
 //! tessellation pipeline already wired up by the v0.4.x tessellator port
 //! (ADR 0004), and collects a per-frame `Vec<HitTestEntry>` for the
@@ -13,10 +13,10 @@
 //!
 //! ```ignore
 //! pub fn walk_app_tree(
-//!     tree: &mkui_runtime::AppTree,
+//!     tree: &mikui_runtime::AppTree,
 //!     registry: &WgpuRendererRegistry,
 //!     options: &WalkOptions,
-//! ) -> Result<WalkOutput, MkuiError>;
+//! ) -> Result<WalkOutput, MikuiError>;
 //! ```
 //!
 //! This is the round-10 §"Concrete Shape" signature. The function
@@ -27,32 +27,32 @@
 //!
 //! ## Layout model (#287)
 //!
-//! The walker calls [`mkui_layout::compute_layout`] once per
+//! The walker calls [`mikui_layout::compute_layout`] once per
 //! [`walk_app_tree`]/[`walk_app_tree_cached`] pass, over the same
-//! `mkui_runtime::AppTree` it paints, via [`WgpuLeafMeasure`] — this
-//! module's [`mkui_layout::LeafMeasure`] implementation (promoted from the
-//! sketch `crates/wgpu/tests/mkui_layout_interop.rs` proved compatible
-//! for issue #63). That single [`mkui_layout::LayoutResult`] is threaded
+//! `mikui_runtime::AppTree` it paints, via [`WgpuLeafMeasure`] — this
+//! module's [`mikui_layout::LeafMeasure`] implementation (promoted from the
+//! sketch `crates/wgpu/tests/mikui_layout_interop.rs` proved compatible
+//! for issue #63). That single [`mikui_layout::LayoutResult`] is threaded
 //! through the whole walk; `render_view`/`render_text`/`render_button` each
 //! just look up their node's already-computed [`crate::types::Rect`]
 //! instead of threading `cursor_y`/`content_x`/`content_width` through a
 //! combined measure-and-paint pass the way v0.6.0 did.
 //!
 //! Layout and leaf measurement run for the **whole** tree on every call —
-//! there is no per-subtree layout memoization yet (`mkui_layout::LayoutResult`
+//! there is no per-subtree layout memoization yet (`mikui_layout::LayoutResult`
 //! has no incremental/subtree-scoped entry point today; that's a
-//! `mkui-layout` API gap, not a `walker.rs` one, and is deferred to a
+//! `mikui-layout` API gap, not a `walker.rs` one, and is deferred to a
 //! follow-up rather than bundled into this surgery). [`WalkCache`] (#229)
 //! still reuses cached *primitives/hit-entries/layouts* for an unchanged
 //! subtree at an unchanged position — see "Per-subtree dirty tracking"
 //! below — it just no longer saves the layout math itself.
 //!
-//! `mkui_layout::compute_layout` has no notion of the walker's old
+//! `mikui_layout::compute_layout` has no notion of the walker's old
 //! `VIEWPORT_OUTER_MARGIN_PX` (a v0.6.0-only stylistic choice, not a real
 //! layout concern — the canonical showcase tree gets its margins from
 //! explicit `px-4`/`py-8` classes, same as real Tailwind): the root now
 //! lays out flush against the full viewport, like any other backend
-//! `mkui_layout` drives. A tree that wants an outer margin asks for one with
+//! `mikui_layout` drives. A tree that wants an outer margin asks for one with
 //! a class, the same way it asks for any other spacing.
 //!
 //! `Custom` nodes are measured as ordinary flex leaves via
@@ -60,17 +60,17 @@
 //! `badge`/`dot`/`tooltip` atoms in `bridge.rs::builtins` mirror their own
 //! prop defaults there), so they now participate in real flex
 //! gap/justify/align instead of the old fixed vertical stacking. One gap
-//! this leaves: `mkui_layout` always treats `Custom` as a leaf, so a
+//! this leaves: `mikui_layout` always treats `Custom` as a leaf, so a
 //! renderer returning [`crate::bridge::WgpuRenderOutcome::RecurseChildren`]
 //! gets children with no entry in the `LayoutResult` at all — `walk_node`
 //! falls back to a zero-size rect at the renderer's own cursor position
 //! rather than panicking. No registered renderer (`BadgeRenderer` /
 //! `DotRenderer` / `TooltipRenderer`) returns `RecurseChildren` today, so
 //! this is a documented, currently-unexercised limitation, not a live bug;
-//! giving `mkui-layout` a real "lay out this Custom node's children" path is
+//! giving `mikui-layout` a real "lay out this Custom node's children" path is
 //! its own follow-up.
 //!
-//! Falsifiable check: `grep -n "mkui_layout" crates/wgpu/src/walker.rs`
+//! Falsifiable check: `grep -n "mikui_layout" crates/wgpu/src/walker.rs`
 //! returns a real call site in `walk_app_tree_inner` as of #287.
 //!
 //! ## Anti-patterns avoided (issue #56 + Codex round 10)
@@ -107,7 +107,7 @@
 //! of `subtree_revision` and must never be treated as cacheable.
 //!
 //! The cache key also requires the entry's final [`crate::types::Rect`] (as
-//! [`mkui_layout::compute_layout`] computed it this call) and inherited
+//! [`mikui_layout::compute_layout`] computed it this call) and inherited
 //! foreground color to match exactly — no translation is attempted (#287
 //! redesigned this key from the pre-#287 `content_x`/`cursor_y`/
 //! `content_width` triple to the node's own computed rect, now that layout
@@ -121,13 +121,13 @@
 
 use std::collections::HashMap;
 
-use mkui_core::error::MkuiError;
-use mkui_layout::{LeafMeasure, Measured};
-use mkui_runtime::{
+use mikui_core::error::MikuiError;
+use mikui_layout::{LeafMeasure, Measured};
+use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ColorRole, ImageFormat, ImageSource as RuntimeImageSource,
     NodeId, NodeKind, ResolvedStyle, TextVariant,
 };
-use mkui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
+use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
@@ -256,8 +256,8 @@ pub struct WalkOptions<'a> {
     /// pointer device, before the first `CursorMoved`, or whenever the
     /// cursor sits over nothing hoverable. `render_button` reads this to
     /// apply a `hover:` state-variant color override — see
-    /// [`mkui_runtime::style`]'s module docs, "Backend wiring of state
-    /// variants" section, for the `mkui-console`/`mkui-web` comparison.
+    /// [`mikui_runtime::style`]'s module docs, "Backend wiring of state
+    /// variants" section, for the `mikui-console`/`mikui-web` comparison.
     ///
     /// A real host (`WgpuApp`) only ever sets this to an enabled `Button`
     /// whose own `ResolvedStyle::hover` is `Some` (`WgpuApp`'s hover
@@ -332,7 +332,7 @@ pub struct WalkStats {
 /// measured or rounded quantity, so there is no NaN/epsilon concern here.
 ///
 /// `rect` replaced the pre-#287 `content_x`/`cursor_y`/`content_width`
-/// triple: now that [`mkui_layout::compute_layout`] computes every node's
+/// triple: now that [`mikui_layout::compute_layout`] computes every node's
 /// absolute rect in its own upfront pass, the node's own final rect is the
 /// one piece of layout context a cache hit needs to reproduce — it already
 /// subsumes position *and* the width the node was laid out against.
@@ -409,10 +409,10 @@ impl WalkCache {
 /// button rather than collapsing to the label's own tiny width.
 const BUTTON_MIN_WIDTH_PX: f32 = 64.0;
 
-/// [`mkui_layout::LeafMeasure`] implementation wrapping the same
+/// [`mikui_layout::LeafMeasure`] implementation wrapping the same
 /// `&dyn TextSystem` [`WalkOptions::text_system`] carries, plus the
 /// theme button height/padding it needs for [`Self::measure_button`] —
-/// promoted from the sketch `crates/wgpu/tests/mkui_layout_interop.rs`
+/// promoted from the sketch `crates/wgpu/tests/mikui_layout_interop.rs`
 /// proved compatible for issue #63 (that test now builds this same type
 /// instead of its own copy), now the walker's real leaf measurer (#287).
 /// `pub` so the interop test (and any other caller that wants the exact
@@ -617,7 +617,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
 
     /// Delegates to `custom_is_overlay` — the same tooltip-always /
     /// badge-opt-in rule the pre-#287 walker's `is_flow_excluded` enforced
-    /// by hand in `walk_children`. `mkui_layout` now owns dropping an
+    /// by hand in `walk_children`. `mikui_layout` now owns dropping an
     /// overlay node (and its descendants) from flow entirely.
     fn is_overlay(&self, type_name: &str, props: &serde_json::Value) -> bool {
         custom_is_overlay(type_name, props)
@@ -640,11 +640,11 @@ fn custom_is_overlay(type_name: &str, props: &serde_json::Value) -> bool {
     }
 }
 
-/// Converts a backend-neutral [`mkui_layout::Rect`] into this crate's own
+/// Converts a backend-neutral [`mikui_layout::Rect`] into this crate's own
 /// [`crate::types::Rect`] — the exact conversion
-/// `crates/wgpu/tests/mkui_layout_interop.rs` proved compatible for
+/// `crates/wgpu/tests/mikui_layout_interop.rs` proved compatible for
 /// issue #63, now the walker's real per-node lookup (#287).
-fn layout_rect_to_wgpu(r: mkui_layout::Rect) -> Rect {
+fn layout_rect_to_wgpu(r: mikui_layout::Rect) -> Rect {
     Rect::new(
         Point::new(r.origin.x, r.origin.y),
         Size::new(r.size.width, r.size.height),
@@ -653,8 +653,8 @@ fn layout_rect_to_wgpu(r: mkui_layout::Rect) -> Rect {
 
 /// `layout.get(id)`, converted to this crate's [`crate::types::Rect`].
 /// `None` for a hidden node or a dropped overlay subtree — see
-/// [`mkui_layout::LayoutResult::get`].
-fn node_rect(layout: &mkui_layout::LayoutResult, id: NodeId) -> Option<Rect> {
+/// [`mikui_layout::LayoutResult::get`].
+fn node_rect(layout: &mikui_layout::LayoutResult, id: NodeId) -> Option<Rect> {
     layout.get(id).map(layout_rect_to_wgpu)
 }
 
@@ -667,14 +667,14 @@ fn node_rect(layout: &mkui_layout::LayoutResult, id: NodeId) -> Option<Rect> {
 /// the stateless reference implementation — no cache, always a full walk.
 /// [`walk_app_tree_cached`] is the incremental sibling.
 ///
-/// `Result<_, MkuiError>` is plumbed through so future extension
+/// `Result<_, MikuiError>` is plumbed through so future extension
 /// renderers that surface real errors can flow them up the stack;
 /// v0.6.0 never returns `Err`.
 pub fn walk_app_tree(
     tree: &AppTree,
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
-) -> Result<WalkOutput, MkuiError> {
+) -> Result<WalkOutput, MikuiError> {
     walk_app_tree_inner(tree, registry, options, None).map(|(output, _stats)| output)
 }
 
@@ -701,14 +701,14 @@ pub fn walk_app_tree_cached(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
     cache: &mut WalkCache,
-) -> Result<(WalkOutput, WalkStats), MkuiError> {
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
     walk_app_tree_inner(tree, registry, options, Some(cache))
 }
 
 /// Apply each live `ScrollArea`'s scroll offset (#328) to its descendants'
 /// already-computed rects, so painting, per-node layouts, and hit-testing
 /// all agree on the scrolled position with no separate offset bookkeeping
-/// downstream — see [`mkui_layout::LayoutResult::translate`]'s doc
+/// downstream — see [`mikui_layout::LayoutResult::translate`]'s doc
 /// comment. Runs once per frame, right after `compute_layout` and before
 /// any painting.
 ///
@@ -728,7 +728,7 @@ pub fn walk_app_tree_cached(
 /// on first paint (`raw_offset` defaults to `0.0` for one with no entry).
 fn apply_scroll_offsets(
     tree: &AppTree,
-    layout: &mut mkui_layout::LayoutResult,
+    layout: &mut mikui_layout::LayoutResult,
     scroll_offsets: &HashMap<NodeId, f32>,
 ) -> (HashMap<NodeId, f32>, HashMap<NodeId, f32>) {
     // #341 round 2: a nested `ScrollArea`'s descendants are also part of
@@ -784,7 +784,7 @@ fn apply_scroll_offsets(
     }
     for (descendant_ids, clamped) in pending_shifts {
         for descendant_id in descendant_ids {
-            layout.translate(descendant_id, mkui_layout::Point::new(0.0, -clamped));
+            layout.translate(descendant_id, mikui_layout::Point::new(0.0, -clamped));
         }
     }
     (clamped_offsets, content_lens)
@@ -809,7 +809,7 @@ fn walk_app_tree_inner(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
     mut cache: Option<&mut WalkCache>,
-) -> Result<(WalkOutput, WalkStats), MkuiError> {
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
     if let Some(cache) = cache.as_deref_mut() {
         cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
     }
@@ -819,7 +819,7 @@ fn walk_app_tree_inner(
     let mut layouts: Vec<NodeLayout> = Vec::new();
     let mut stats = WalkStats::default();
 
-    // The real layout pass (#287): one upfront `mkui_layout::compute_layout`
+    // The real layout pass (#287): one upfront `mikui_layout::compute_layout`
     // call over the whole tree, before any painting — see the module docs'
     // "Layout model" section. `render_view`/`render_text`/`render_button`
     // below each just look up their own already-computed rect.
@@ -828,9 +828,9 @@ fn walk_app_tree_inner(
         text_system: options.text_system,
         slug_font_id: options.slug_font_id,
     };
-    let mut layout_result = mkui_layout::compute_layout(
+    let mut layout_result = mikui_layout::compute_layout(
         tree,
-        mkui_layout::Size::new(options.viewport.width, options.viewport.height),
+        mikui_layout::Size::new(options.viewport.width, options.viewport.height),
         &measure,
     );
     let (clamped_scroll_offsets, scroll_content_lens) =
@@ -883,7 +883,7 @@ fn walk_app_tree_inner(
 
 /// Walks `children` in document order. `container_content_x` and
 /// `ctx.cursor_y` (as seeded by the caller) are the fallback position a
-/// `Custom` node with no [`mkui_layout::LayoutResult`] entry of its own
+/// `Custom` node with no [`mikui_layout::LayoutResult`] entry of its own
 /// (an overlay node, per [`WgpuLeafMeasure::is_overlay`]) gets handed
 /// through `ctx.content_x`/`ctx.cursor_y` — every other node's position
 /// comes straight from the precomputed layout, not from any running
@@ -893,12 +893,12 @@ fn walk_children(
     tree: &AppTree,
     children: &[NodeId],
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mkui_layout::LayoutResult,
+    layout: &mikui_layout::LayoutResult,
     container_content_x: f32,
     layouts: &mut Vec<NodeLayout>,
     mut cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
-) -> Result<(), MkuiError> {
+) -> Result<(), MikuiError> {
     let mut flow_cursor_y = ctx.cursor_y;
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
@@ -909,7 +909,7 @@ fn walk_children(
         }
         let rect = node_rect(layout, node.id);
         // `rect` is `None` only for an overlay `Custom` node (dropped from
-        // `mkui_layout`'s flow entirely) or the documented RecurseChildren
+        // `mikui_layout`'s flow entirely) or the documented RecurseChildren
         // gap — see the module docs. Either way, fall back to this
         // container's content edge / the running flow position so a
         // custom renderer that reads `ctx.content_x`/`ctx.cursor_y` still
@@ -957,14 +957,14 @@ fn walk_children(
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
 fn walk_node_or_cached(
     tree: &AppTree,
-    node: &mkui_runtime::Node,
+    node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mkui_layout::LayoutResult,
+    layout: &mikui_layout::LayoutResult,
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
-) -> Result<(), MkuiError> {
+) -> Result<(), MikuiError> {
     let Some(cache) = cache else {
         stats.walked += 1;
         return walk_node(tree, node, ctx, layout, rect, layouts, None, stats);
@@ -1036,14 +1036,14 @@ fn walk_node_or_cached(
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
 fn walk_node(
     tree: &AppTree,
-    node: &mkui_runtime::Node,
+    node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mkui_layout::LayoutResult,
+    layout: &mikui_layout::LayoutResult,
     rect: Option<Rect>,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
-) -> Result<(), MkuiError> {
+) -> Result<(), MikuiError> {
     // A built-in leaf/container with no computed rect only happens through
     // the documented RecurseChildren gap (see the module docs) — fall back
     // to a zero-size rect at the renderer's current position rather than
@@ -1151,14 +1151,14 @@ fn walk_node(
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
 fn render_view(
     tree: &AppTree,
-    node: &mkui_runtime::Node,
+    node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mkui_layout::LayoutResult,
+    layout: &mikui_layout::LayoutResult,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
-) -> Result<(), MkuiError> {
+) -> Result<(), MikuiError> {
     let style = &node.resolved;
 
     // `bg-card` (today the only class that sets `ResolvedStyle::background`)
@@ -1194,7 +1194,7 @@ fn render_view(
 
     // `text-*` on a container (e.g. the showcase's `bg-card
     // text-card-foreground` card) must cascade to descendant `Text` nodes
-    // that set no color of their own — the same inheritance `mkui-web`
+    // that set no color of their own — the same inheritance `mikui-web`
     // gets for free from CSS.
     let saved_foreground = ctx.current_foreground;
     if let Some(role) = style.foreground {
@@ -1222,7 +1222,7 @@ fn render_view(
     Ok(())
 }
 
-/// Renders [`mkui_runtime::NodeKind::Card`] (#270): `mkui-wgpu` as a
+/// Renders [`mikui_runtime::NodeKind::Card`] (#270): `mikui-wgpu` as a
 /// *renderer of the contract's representation*, not the sole owner of the
 /// card's existence — this calls [`crate::components::card`], the same
 /// theme-driven chrome function `render_view`'s `bg-card` escape hatch
@@ -1230,22 +1230,22 @@ fn render_view(
 /// are not byte-for-byte identical: under this crate's own default `slug`
 /// feature, `components::card` paints the anti-aliased vector-path lane
 /// (#141) instead of a faceted `Quad`, so a `Card` node's pixels differ
-/// from the pre-#270 `bg-card` View under that default. `mkui-web`/
-/// `mkui-console` finally gain a real card too, which neither ever had.
+/// from the pre-#270 `bg-card` View under that default. `mikui-web`/
+/// `mikui-console` finally gain a real card too, which neither ever had.
 /// Unlike `bg-card` on a `View` (opt-in, class-driven), a `Card` node
 /// always paints its chrome — that's the whole point of a dedicated node
 /// kind.
 #[allow(clippy::too_many_arguments)] // mirrors `render_view`'s own escape hatch.
 fn render_card(
     tree: &AppTree,
-    node: &mkui_runtime::Node,
+    node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mkui_layout::LayoutResult,
+    layout: &mikui_layout::LayoutResult,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
-) -> Result<(), MkuiError> {
+) -> Result<(), MikuiError> {
     card(ctx.scene, rect, ctx.theme.card());
 
     // Children inherit the card's foreground the same way a `bg-card` View
@@ -1288,7 +1288,7 @@ fn render_card(
 /// this value.
 pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
 
-/// Renders [`mkui_runtime::NodeKind::ScrollArea`] (#328): promoted from
+/// Renders [`mikui_runtime::NodeKind::ScrollArea`] (#328): promoted from
 /// this crate's wgpu-local `components::scroll_area`/`scrollbar` (#194)
 /// into the shared contract, following the same promotion pattern
 /// [`render_card`] proved. Paints the scrollbar chrome (track + a thumb
@@ -1311,14 +1311,14 @@ pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
 #[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
 fn render_scroll_area(
     tree: &AppTree,
-    node: &mkui_runtime::Node,
+    node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
-    layout: &mkui_layout::LayoutResult,
+    layout: &mikui_layout::LayoutResult,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
-) -> Result<(), MkuiError> {
+) -> Result<(), MikuiError> {
     // #328: never cache this subtree, the same way a `Custom` node's
     // output poisons caching (see `walk_node_or_cached`'s doc comment) —
     // `WalkCache`'s key (`subtree_revision`, the node's own `rect`,
@@ -1460,8 +1460,8 @@ fn render_scroll_area(
 }
 
 fn render_text(
-    node: &mkui_runtime::Node,
-    text: &mkui_runtime::TextProps,
+    node: &mikui_runtime::Node,
+    text: &mikui_runtime::TextProps,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
@@ -1496,7 +1496,7 @@ fn render_text(
     // #179: `rect`'s height already reserves exactly as many lines as the
     // real text system produces at this width — not a character-count
     // estimate — because `WgpuLeafMeasure::measure_text` (run during the
-    // upfront `mkui_layout::compute_layout` pass, not here) builds the
+    // upfront `mikui_layout::compute_layout` pass, not here) builds the
     // identical `LayoutSpec` `tessellation::tessellate_text` builds for
     // this same `Text` primitive and reserves `line_height * runs.len()`.
     // `tessellate_text` derives its own `max_lines` from that height later
@@ -1514,16 +1514,16 @@ fn render_text(
     });
 }
 
-/// Renders [`mkui_runtime::NodeKind::Button`]. `button.disabled` and
+/// Renders [`mikui_runtime::NodeKind::Button`]. `button.disabled` and
 /// `ctx.hovered_node` (#294) each may pick a `ResolvedStyle`-carried color
 /// override for this node's fill/label — see the two branches below and
-/// [`mkui_runtime::style`]'s module docs ("Backend wiring of state
+/// [`mikui_runtime::style`]'s module docs ("Backend wiring of state
 /// variants") for how `ctx.hovered_node` gets here in the first place
 /// (`WgpuApp`'s real pointer-hover tracking, threaded through
 /// [`WalkOptions::hovered_node`]).
 fn render_button(
-    node: &mkui_runtime::Node,
-    button: &mkui_runtime::ButtonProps,
+    node: &mikui_runtime::Node,
+    button: &mikui_runtime::ButtonProps,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
@@ -1539,7 +1539,7 @@ fn render_button(
     //
     // #294: a `disabled:*` class override (`ResolvedStyle::disabled_colors`)
     // picks the fill/label *role* in place of the button's own idle
-    // fill/label — `mkui-console`'s `button_styled_content` mirrors this —
+    // fill/label — `mikui-console`'s `button_styled_content` mirrors this —
     // but `DISABLED_ALPHA_FACTOR` still dims whatever color results, so a
     // disabled button stays visually distinct from its enabled look even
     // when the class string authors a disabled-specific color (#245's
@@ -1558,7 +1558,7 @@ fn render_button(
     } else if ctx.hovered_node == Some(node.id) {
         // #294: the real pointer is over this `Button` and its class
         // string carried a `hover:` override — the override's role(s)
-        // win outright (no dimming), mirroring `mkui-console`'s `hover:`
+        // win outright (no dimming), mirroring `mikui-console`'s `hover:`
         // precedence (#269): a `hover:` token with no matching role
         // (`bg_override`/`fg_override` both `None`) falls through to the
         // plain idle look below, same as `button.style.hover_colors()`
@@ -1654,7 +1654,7 @@ fn render_button(
     });
 }
 
-/// Renders [`mkui_runtime::NodeKind::TextField`] (#312): `mkui-wgpu` as a
+/// Renders [`mikui_runtime::NodeKind::TextField`] (#312): `mikui-wgpu` as a
 /// *renderer of the contract's representation*, reusing the exact
 /// caret/selection/placeholder chrome [`crate::components::text_field_editable`]
 /// (#185) already painted — now driven by the node's own
@@ -1671,8 +1671,8 @@ fn render_button(
 /// shape as a disabled `Button`'s hit entry.
 fn render_text_field(
     tree: &AppTree,
-    node: &mkui_runtime::Node,
-    field: &mkui_runtime::TextFieldProps,
+    node: &mikui_runtime::Node,
+    field: &mikui_runtime::TextFieldProps,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
@@ -1741,7 +1741,7 @@ fn render_text_field(
         rect,
         node: node.id,
         // Never an action — a text field is focused by a click, not
-        // fired; `mkui-wgpu`'s `app.rs` decides focus-vs-nothing itself by
+        // fired; `mikui-wgpu`'s `app.rs` decides focus-vs-nothing itself by
         // inspecting `click.node`'s `NodeKind`, the same `ClickHit` a
         // disabled/action-less `Button` hit already produces.
         action: None,
@@ -1756,7 +1756,7 @@ fn render_text_field(
     });
 }
 
-/// Renders [`mkui_runtime::NodeKind::Image`] (#196): maps the tree's
+/// Renders [`mikui_runtime::NodeKind::Image`] (#196): maps the tree's
 /// source/format tags onto this crate's own [`ImageSource`]/[`ImageEncoding`]
 /// (the same "renderer keeps its own copy, this function is the boundary"
 /// shape [`map_button_variant`] already establishes for `ButtonVariant`) and
@@ -1764,8 +1764,8 @@ fn render_text_field(
 /// primitive push. Not interactive — no [`HitTestEntry`], unlike
 /// `render_button`.
 fn render_image(
-    node: &mkui_runtime::Node,
-    img: &mkui_runtime::ImageProps,
+    node: &mikui_runtime::Node,
+    img: &mikui_runtime::ImageProps,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
     layouts: &mut Vec<NodeLayout>,
@@ -1800,13 +1800,13 @@ fn render_image(
     });
 }
 
-/// Pack a [`mkui_runtime::NodeId`]'s `(index, generation)` into one `u64` —
+/// Pack a [`mikui_runtime::NodeId`]'s `(index, generation)` into one `u64` —
 /// the texture cache key [`crate::render::Renderer`] keys its
 /// decoded-bytes-upload cache on (#196). Stable across frames for a given
 /// node (nothing in this issue mutates an already-built `Image` node's
 /// source) and distinct from whatever a *different* node — including a
 /// slot the arena recycled, which bumps `generation` — would produce.
-fn pack_node_id(id: mkui_runtime::NodeId) -> u64 {
+fn pack_node_id(id: mikui_runtime::NodeId) -> u64 {
     (u64::from(id.index()) << 32) | u64::from(id.generation())
 }
 
@@ -1893,7 +1893,7 @@ fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
 }
 
 /// Resolve a `bg-*` [`ColorRole`] to the fill the themed background quad
-/// paints. `mkui-web` gets this mapping for free from CSS variables
+/// paints. `mikui-web` gets this mapping for free from CSS variables
 /// (`var(--card)`); the wgpu walker has to do it explicitly (issue #205).
 fn color_role_fill(role: ColorRole, theme: &WgpuTheme) -> Color {
     match role {
@@ -1929,10 +1929,10 @@ fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
         return match size {
-            mkui_runtime::style::TextSize::Sm => 14.0,
-            mkui_runtime::style::TextSize::Xl => 20.0,
-            mkui_runtime::style::TextSize::Xl2 => 24.0,
-            mkui_runtime::style::TextSize::Xl4 => 36.0,
+            mikui_runtime::style::TextSize::Sm => 14.0,
+            mikui_runtime::style::TextSize::Xl => 20.0,
+            mikui_runtime::style::TextSize::Xl2 => 24.0,
+            mikui_runtime::style::TextSize::Xl4 => 36.0,
             // TextSize is `#[non_exhaustive]`; future variants fall back to body.
             _ => 16.0,
         };
@@ -1969,10 +1969,10 @@ mod tests {
     use crate::bridge::WgpuRendererRegistry;
     use crate::pointer;
     use crate::types::{Primitive, Size, Text as PrimitiveText};
-    use mkui_core::components::{
-        Button, Card, Mkui as CoreMkui, ScrollArea, Text as CoreText, View,
+    use mikui_core::components::{
+        Button, Card, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
     };
-    use mkui_text::BitmapTextSystem;
+    use mikui_text::BitmapTextSystem;
 
     /// Mirrors `WgpuTheme::default().tokens.spacing.button_height` (#287
     /// promoted this from a `walker.rs`-local production constant into a
@@ -1981,7 +1981,7 @@ mod tests {
     /// `WgpuTheme::default()` constructed at every call site.
     const BUTTON_HEIGHT_PX: f32 = 36.0;
 
-    fn walk(core: &CoreMkui) -> WalkOutput {
+    fn walk(core: &CoreMikui) -> WalkOutput {
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = BitmapTextSystem::new();
         let options = WalkOptions {
@@ -2009,7 +2009,7 @@ mod tests {
 
     #[test]
     fn empty_tree_emits_no_primitives() {
-        let core = CoreMkui::new();
+        let core = CoreMikui::new();
         let out = walk(&core);
         assert!(
             out.scene.primitives.is_empty(),
@@ -2022,7 +2022,7 @@ mod tests {
 
     #[test]
     fn text_node_emits_one_text_primitive() {
-        let core = CoreMkui::new().child(CoreText::new("hello").variant(TextVariant::Heading1));
+        let core = CoreMikui::new().child(CoreText::new("hello").variant(TextVariant::Heading1));
         let out = walk(&core);
         let texts = text_primitives(&out.scene);
         assert_eq!(texts.len(), 1);
@@ -2047,7 +2047,7 @@ mod tests {
     #[test]
     fn render_text_never_under_reserves_height_for_a_wrapped_heading() {
         let viewport = Size::new(1280.0 / 3.0, 720.0 / 3.0);
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             CoreText::new("Accessibility configuration preferences").variant(TextVariant::Heading1),
         );
         let registry = WgpuRendererRegistry::with_defaults();
@@ -2098,12 +2098,12 @@ mod tests {
         );
     }
 
-    fn texts_first_node(core: &CoreMkui) -> NodeId {
+    fn texts_first_node(core: &CoreMikui) -> NodeId {
         let root = core.tree().get(core.tree().root()).expect("root");
         root.children[0]
     }
 
-    /// #287 acceptance: `mkui_layout` actually understands `flex`/`gap-*`,
+    /// #287 acceptance: `mikui_layout` actually understands `flex`/`gap-*`,
     /// unlike the pre-#287 walker's fixed top-down vertical flow (every
     /// child, row or not, stacked one per line regardless of class). Two
     /// buttons under `flex gap-4` must now sit side by side on the same
@@ -2112,7 +2112,7 @@ mod tests {
     /// legitimately different (and more correct) than before.
     #[test]
     fn flex_row_lays_out_children_side_by_side_instead_of_stacking() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             View::new()
                 .class("flex gap-4")
                 .child(Button::new("first").on_press(|| {}))
@@ -2137,7 +2137,7 @@ mod tests {
 
     #[test]
     fn button_node_emits_quad_text_and_hit_entry() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             Button::new("Ok")
                 .variant(ButtonVariant::Primary)
                 .on_press(|| {}),
@@ -2185,8 +2185,8 @@ mod tests {
     #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
     #[test]
     fn button_measurement_honors_the_selected_slug_font_not_bitmap_metrics() {
-        use mkui_text::CompositeTextSystem;
-        use mkui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
         // fixture, never bundled into this crate's shipped (non-test) code.
@@ -2198,7 +2198,7 @@ mod tests {
             .expect("Abel registers");
 
         let label = "WWWWWWWWWW";
-        let core = CoreMkui::new().child(Button::new(label).variant(ButtonVariant::Primary));
+        let core = CoreMikui::new().child(Button::new(label).variant(ButtonVariant::Primary));
         let registry = WgpuRendererRegistry::with_defaults();
 
         let bitmap_options = WalkOptions {
@@ -2281,8 +2281,8 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn measurement_combines_a_mixed_slug_bitmap_line_into_one_line_not_n_runs() {
-        use mkui_runtime::style::ResolvedStyle;
-        use mkui_text::CompositeTextSystem;
+        use mikui_runtime::style::ResolvedStyle;
+        use mikui_text::CompositeTextSystem;
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
         // fixture, never bundled into this crate's shipped (non-test) code.
@@ -2352,7 +2352,7 @@ mod tests {
     /// corner-exclusion regression test below for why).
     #[test]
     fn button_hit_entries_union_meets_the_minimum_touch_target() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             Button::new("Ok")
                 .variant(ButtonVariant::Primary)
                 .on_press(|| {}),
@@ -2377,11 +2377,11 @@ mod tests {
 
     /// #270: `NodeKind::Card` paints the same themed chrome
     /// `render_view`'s `bg-card` escape hatch painted, and recurses into
-    /// its children — it is a container, not a leaf (mkui-layout treats it
+    /// its children — it is a container, not a leaf (mikui-layout treats it
     /// identically to `View`).
     #[test]
     fn card_node_paints_chrome_and_recurses_into_children() {
-        let core = CoreMkui::new().child(Card::new().class("p-6").child(CoreText::new("inside")));
+        let core = CoreMikui::new().child(Card::new().class("p-6").child(CoreText::new("inside")));
         let out = walk(&core);
 
         // `components::card` paints a `Quad` or (under the `slug` feature,
@@ -2413,10 +2413,10 @@ mod tests {
     /// full even though its final position lands past that box's own
     /// bottom edge — the "visible overflow, never overlap" contract
     /// issue #328 asks for, now reachable through the shared contract
-    /// instead of only `mkui-wgpu`'s own wgpu-local widget.
+    /// instead of only `mikui-wgpu`'s own wgpu-local widget.
     #[test]
     fn scroll_area_paints_scrollbar_chrome_and_lets_overflowing_children_draw_past_its_box() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -2472,7 +2472,7 @@ mod tests {
     /// `WgpuApp` feeds through [`WalkOptions::scroll_offsets`] once wheel
     /// input is wired to a `ScrollArea` (#328).
     fn walk_with_scroll_offsets(
-        core: &CoreMkui,
+        core: &CoreMikui,
         scroll_offsets: &HashMap<NodeId, f32>,
     ) -> WalkOutput {
         let registry = WgpuRendererRegistry::with_defaults();
@@ -2498,7 +2498,7 @@ mod tests {
     /// scrollable even though the real content extends much further.
     #[test]
     fn scroll_offset_sees_overflow_nested_past_an_immediate_childs_clamped_box() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .class("h-16")
@@ -2582,7 +2582,7 @@ mod tests {
     #[test]
     fn nested_scroll_areas_clamp_the_outer_offset_deterministically() {
         let build_core = || {
-            CoreMkui::new().child(
+            CoreMikui::new().child(
                 ScrollArea::new().class("h-16").child(
                     ScrollArea::new()
                         .class("h-16")
@@ -2649,7 +2649,7 @@ mod tests {
     /// existing at its own full height.
     #[test]
     fn nested_scroll_area_scrollbar_is_not_hidden_by_an_inner_scroll_offset() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-32").child(
                 ScrollArea::new()
                     .class("h-16")
@@ -2716,7 +2716,7 @@ mod tests {
     #[test]
     fn scroll_offset_shifts_a_descendants_rect_and_hit_entry_together() {
         let action = std::cell::Cell::new(0u32);
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -2793,7 +2793,7 @@ mod tests {
     fn a_control_fully_scrolled_out_of_view_receives_no_hit_at_its_original_rect() {
         use crate::types::Point;
 
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -2861,7 +2861,7 @@ mod tests {
     #[test]
     fn nested_scroll_areas_intersect_every_ancestor_clip_not_just_the_innermost() {
         let build_core = || {
-            CoreMkui::new().child(
+            CoreMikui::new().child(
                 ScrollArea::new().class("h-16").child(
                     View::new()
                         .child(
@@ -2926,7 +2926,7 @@ mod tests {
     }
 
     /// #349 review round 3, deep-clip repro, reproduced through the full
-    /// walker + `CoreMkui` pipeline (not just the isolated geometry in
+    /// walker + `CoreMikui` pipeline (not just the isolated geometry in
     /// `pointer::tests`): two text lines (40px) plus a default button
     /// inside a `ScrollArea.h-12` (48px) — the button spans 40..76,
     /// leaving only an 8px band visible at its own (unclipped) top. A
@@ -2942,7 +2942,7 @@ mod tests {
     fn a_deeply_clipped_controls_untouched_corner_keeps_its_real_radius() {
         use crate::types::Point;
 
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-12").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -2967,7 +2967,7 @@ mod tests {
     }
 
     /// #349 review round 3, shallow-clip repro, reproduced through the
-    /// full walker + `CoreMkui` pipeline: two text lines plus a default
+    /// full walker + `CoreMikui` pipeline: two text lines plus a default
     /// button inside a `ScrollArea.h-16` (64px), scrolled by 11px (well
     /// short of the 12px max) — the button now spans 29..65, just 1px
     /// past the box's bottom edge. A click at (0.5, 63.5), 0.5px inside
@@ -2981,7 +2981,7 @@ mod tests {
     fn a_barely_clipped_controls_real_corner_sliver_still_misses() {
         use crate::types::Point;
 
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -3035,7 +3035,7 @@ mod tests {
         // inside the button's own 8px corner radius, so the click points
         // below actually land near the real corner's influence zone
         // rather than far below it.
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(View::new().class("h-8"))
@@ -3142,7 +3142,7 @@ mod tests {
     /// scissor rect at draw time (see `render::mod`'s `scissor_rect_px`).
     #[test]
     fn render_scroll_area_brackets_its_subtree_in_a_clip_scope_bounded_to_its_own_box() {
-        let core = CoreMkui::new()
+        let core = CoreMikui::new()
             .child(
                 ScrollArea::new().class("h-16").child(
                     View::new()
@@ -3217,7 +3217,7 @@ mod tests {
     /// would hit the cache and replay the first offset's stale frame.
     #[test]
     fn walk_app_tree_cached_moves_scrolled_content_on_a_second_walk_at_a_different_offset() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -3289,7 +3289,7 @@ mod tests {
     /// already produces.
     #[test]
     fn text_field_paints_box_value_text_and_a_non_firing_hit_entry() {
-        let core = CoreMkui::new().child(mkui_core::components::TextField::new("hello"));
+        let core = CoreMikui::new().child(mikui_core::components::TextField::new("hello"));
         let out = walk(&core);
 
         let quads = out
@@ -3312,7 +3312,7 @@ mod tests {
     #[test]
     fn text_field_shows_placeholder_only_when_the_value_is_empty() {
         let core =
-            CoreMkui::new().child(mkui_core::components::TextField::new("").placeholder("Email"));
+            CoreMikui::new().child(mikui_core::components::TextField::new("").placeholder("Email"));
         let out = walk(&core);
         let texts = text_primitives(&out.scene);
         assert!(
@@ -3320,8 +3320,8 @@ mod tests {
             "an empty field must paint its placeholder"
         );
 
-        let core =
-            CoreMkui::new().child(mkui_core::components::TextField::new("a").placeholder("Email"));
+        let core = CoreMikui::new()
+            .child(mikui_core::components::TextField::new("a").placeholder("Email"));
         let out = walk(&core);
         let texts = text_primitives(&out.scene);
         assert_eq!(texts.len(), 1);
@@ -3332,7 +3332,7 @@ mod tests {
     /// disabled blocker, mirroring `disabled_button_paints_dimmed_chrome_and_registers_a_blocker`.
     #[test]
     fn disabled_text_field_paints_dimmed_chrome_and_registers_a_disabled_blocker() {
-        let idle = CoreMkui::new().child(mkui_core::components::TextField::new("hi"));
+        let idle = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let idle_out = walk(&idle);
         let idle_quad = idle_out
             .scene
@@ -3345,7 +3345,7 @@ mod tests {
             .expect("idle field must paint a quad");
 
         let disabled =
-            CoreMkui::new().child(mkui_core::components::TextField::new("hi").disabled(true));
+            CoreMikui::new().child(mikui_core::components::TextField::new("hi").disabled(true));
         let disabled_out = walk(&disabled);
         let disabled_quad = disabled_out
             .scene
@@ -3371,7 +3371,7 @@ mod tests {
     /// (#312's `aria-invalid` convention).
     #[test]
     fn invalid_text_field_uses_the_destructive_stroke_color() {
-        let valid = CoreMkui::new().child(mkui_core::components::TextField::new("hi"));
+        let valid = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let valid_out = walk(&valid);
         let valid_stroke = valid_out
             .scene
@@ -3384,7 +3384,7 @@ mod tests {
             .expect("valid field must paint a stroked quad");
 
         let invalid =
-            CoreMkui::new().child(mkui_core::components::TextField::new("hi").invalid(true));
+            CoreMikui::new().child(mikui_core::components::TextField::new("hi").invalid(true));
         let invalid_out = walk(&invalid);
         let invalid_stroke = invalid_out
             .scene
@@ -3408,7 +3408,7 @@ mod tests {
     /// caret once it loses focus.
     #[test]
     fn caret_paints_only_while_the_field_is_focused() {
-        let mut core = CoreMkui::new().child(mkui_core::components::TextField::new("hi"));
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
 
         let unfocused_out = walk(&core);
@@ -3443,7 +3443,7 @@ mod tests {
     /// top of it.
     #[test]
     fn caret_hides_while_focused_but_the_blink_phase_is_off() {
-        let mut core = CoreMkui::new().child(mkui_core::components::TextField::new("hi"));
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
 
@@ -3481,7 +3481,7 @@ mod tests {
     /// instead of letting it blink.
     #[test]
     fn focused_field_caret_blink_is_never_served_stale_from_the_cache() {
-        let mut core = CoreMkui::new().child(mkui_core::components::TextField::new("hi"));
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let field = texts_first_node(&core);
         core.tree_mut().focus_text_field(field);
 
@@ -3541,7 +3541,7 @@ mod tests {
     #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
     #[test]
     fn caret_measurement_honors_the_selected_slug_font_not_a_flat_per_char_guess() {
-        use mkui_text::CompositeTextSystem;
+        use mikui_text::CompositeTextSystem;
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
         // fixture, never bundled into this crate's shipped (non-test) code.
@@ -3554,7 +3554,7 @@ mod tests {
         let registry = WgpuRendererRegistry::with_defaults();
 
         let caret_x_for = |value: &str| -> f32 {
-            let mut core = CoreMkui::new().child(mkui_core::components::TextField::new(value));
+            let mut core = CoreMikui::new().child(mikui_core::components::TextField::new(value));
             let field = texts_first_node(&core);
             core.tree_mut().focus_text_field(field);
             let options = WalkOptions {
@@ -3593,7 +3593,7 @@ mod tests {
     /// the active button's expanded touch target.
     #[test]
     fn disabled_button_paints_dimmed_chrome_and_registers_a_blocker() {
-        let idle = CoreMkui::new().child(
+        let idle = CoreMikui::new().child(
             Button::new("Save")
                 .variant(ButtonVariant::Primary)
                 .on_press(|| {}),
@@ -3609,7 +3609,7 @@ mod tests {
             })
             .expect("idle button must paint a quad");
 
-        let disabled = CoreMkui::new().child(
+        let disabled = CoreMikui::new().child(
             Button::new("Save")
                 .variant(ButtonVariant::Primary)
                 .on_press(|| {})
@@ -3642,9 +3642,9 @@ mod tests {
         );
     }
 
-    /// #294 acceptance criterion: `mkui-wgpu`'s real pointer hover feeds
+    /// #294 acceptance criterion: `mikui-wgpu`'s real pointer hover feeds
     /// back into `ResolvedStyle::hover_colors()` for a `Button` at paint
-    /// time, mirroring `mkui-console`'s `hover:` treatment (#269).
+    /// time, mirroring `mikui-console`'s `hover:` treatment (#269).
     #[test]
     fn hover_state_variant_overrides_fill_and_label_only_while_pointer_hovers_it() {
         let find_fill = |out: &WalkOutput| {
@@ -3658,7 +3658,7 @@ mod tests {
                 .expect("button must paint a quad")
         };
 
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             Button::new("Save")
                 .variant(ButtonVariant::Primary)
                 .class("hover:bg-card hover:text-foreground")
@@ -3710,11 +3710,11 @@ mod tests {
     }
 
     /// #294: `hover:` never applies to a disabled button, mirroring
-    /// `mkui-console`'s rule (`button_styled_content`'s own #245 doc) that
+    /// `mikui-console`'s rule (`button_styled_content`'s own #245 doc) that
     /// `hover:`/variant styling never wins over the disabled look.
     #[test]
     fn hover_state_variant_never_applies_to_a_disabled_button() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             Button::new("Save")
                 .variant(ButtonVariant::Primary)
                 .class("hover:bg-card hover:text-foreground")
@@ -3761,15 +3761,15 @@ mod tests {
     }
 
     /// #294 acceptance criterion: `disabled:` is the state variant that
-    /// gets a real backend consumer on `mkui-wgpu` too (mirroring
-    /// `mkui-console`'s #269 `hover:` treatment) — its color role wins
+    /// gets a real backend consumer on `mikui-wgpu` too (mirroring
+    /// `mikui-console`'s #269 `hover:` treatment) — its color role wins
     /// over the plain idle role, but `DISABLED_ALPHA_FACTOR` still dims
     /// the result so #245's "visually distinct regardless of variant"
     /// invariant holds either way.
     #[test]
     fn disabled_state_variant_overrides_role_color_but_still_dims() {
         let theme = WgpuTheme::default();
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             Button::new("Save")
                 .variant(ButtonVariant::Primary)
                 .class("disabled:bg-card disabled:text-foreground")
@@ -3794,7 +3794,7 @@ mod tests {
             "disabled: override role must be dimmed by the same factor as the plain disabled look"
         );
 
-        let plain_disabled = CoreMkui::new().child(
+        let plain_disabled = CoreMikui::new().child(
             Button::new("Save")
                 .variant(ButtonVariant::Primary)
                 .disabled(true)
@@ -3821,7 +3821,7 @@ mod tests {
         use std::{cell::Cell, rc::Rc};
         let fired = Rc::new(Cell::new(0));
         let counter = fired.clone();
-        let core = CoreMkui::new()
+        let core = CoreMikui::new()
             .child(Button::new("Behind").on_press(move || counter.set(counter.get() + 1)))
             .child(
                 Button::new("Disabled")
@@ -3873,7 +3873,7 @@ mod tests {
 
     #[test]
     fn card_foreground_inherits_explicit_role_and_restores_siblings() {
-        let core = CoreMkui::new()
+        let core = CoreMikui::new()
             .child(
                 Card::new()
                     .class("text-muted-foreground")
@@ -3922,7 +3922,7 @@ mod tests {
     /// padding must still hit.
     #[test]
     fn button_hit_test_preserves_rounded_corner_while_widening_touch_target() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             Button::new("Ok")
                 .variant(ButtonVariant::Primary)
                 .on_press(|| {}),
@@ -3994,7 +3994,7 @@ mod tests {
 
     #[test]
     fn nested_views_stack_children_vertically_with_advancing_cursor() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             View::new()
                 .child(CoreText::new("a").variant(TextVariant::Body))
                 .child(CoreText::new("b").variant(TextVariant::Body)),
@@ -4012,7 +4012,7 @@ mod tests {
 
     #[test]
     fn hidden_class_skips_node_emission() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             View::new()
                 .child(CoreText::new("visible").variant(TextVariant::Body))
                 .child(
@@ -4035,7 +4035,7 @@ mod tests {
         // Two buttons sibling-stacked; paint order is top-down. Input
         // router iterates in reverse for topmost-wins, so paint order
         // here is the canonical order under tests.
-        let core = CoreMkui::new()
+        let core = CoreMikui::new()
             .child(Button::new("first").on_press(|| {}))
             .child(Button::new("second").on_press(|| {}));
         let out = walk(&core);
@@ -4060,7 +4060,7 @@ mod tests {
         // Smoke that the round-10 §"Concrete Shape" return type holds:
         // a single struct with scene/hit_tests/layouts, not three out
         // parameters.
-        let core = CoreMkui::new().child(Button::new("Ok").on_press(|| {}));
+        let core = CoreMikui::new().child(Button::new("Ok").on_press(|| {}));
         let out = walk(&core);
         // All three fields are populated for this tree.
         assert!(!out.scene.primitives.is_empty());
@@ -4068,7 +4068,7 @@ mod tests {
         assert!(!out.layouts.is_empty());
     }
 
-    fn walk_with_theme(core: &CoreMkui, theme: WgpuTheme) -> WalkOutput {
+    fn walk_with_theme(core: &CoreMikui, theme: WgpuTheme) -> WalkOutput {
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = BitmapTextSystem::new();
         let options = WalkOptions {
@@ -4100,7 +4100,7 @@ mod tests {
     /// paint the themed card fill, behind its children in paint order.
     #[test]
     fn bg_card_class_paints_the_themed_card_fill_behind_its_children() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             View::new()
                 .class("bg-card")
                 .child(CoreText::new("inside").variant(TextVariant::Body)),
@@ -4137,10 +4137,10 @@ mod tests {
 
     /// A `View`'s own `text-*` class (no `Text`-node class of its own)
     /// must cascade to child `Text` nodes — the same inheritance
-    /// `mkui-web` gets for free from the CSS cascade.
+    /// `mikui-web` gets for free from the CSS cascade.
     #[test]
     fn foreground_role_on_a_view_cascades_to_untagged_child_text() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             View::new()
                 .class("bg-card text-card-foreground")
                 .child(CoreText::new("inherits").variant(TextVariant::Body)),
@@ -4159,7 +4159,7 @@ mod tests {
     /// A `Text` node's own `text-*` class wins over any ancestor role.
     #[test]
     fn foreground_role_on_the_text_node_itself_overrides_the_ancestor() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             View::new().class("bg-card text-card-foreground").child(
                 CoreText::new("overridden")
                     .variant(TextVariant::Body)
@@ -4213,7 +4213,7 @@ mod tests {
         for (width, height) in logical_sizes {
             for ui_scale in ui_scales {
                 let viewport = Size::new(width / ui_scale, height / ui_scale);
-                let core = CoreMkui::new().child(
+                let core = CoreMikui::new().child(
                     View::new()
                         // A realistic settings heading, long enough to
                         // actually need wrapping at the narrowest
@@ -4341,7 +4341,7 @@ mod tests {
     /// swaps — no call site above the walk changes.
     #[test]
     fn swapping_the_theme_changes_rendered_colors_with_no_tree_change() {
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             View::new()
                 .class("bg-card text-card-foreground")
                 .child(CoreText::new("swap me").variant(TextVariant::Body)),

@@ -6,8 +6,8 @@
 //! [`CustomWebRenderable`] and registers itself. Built-in `View` / `Text` /
 //! `Button` rendering bypasses the registry entirely.
 
-use mkui_runtime::AppTree;
-use mkui_web::render::{CustomWebRenderable, WebRendererRegistry};
+use mikui_runtime::AppTree;
+use mikui_web::render::{CustomWebRenderable, WebRendererRegistry};
 use serde_json::Value;
 use wasm_bindgen::JsValue;
 use web_sys::{Document, Element};

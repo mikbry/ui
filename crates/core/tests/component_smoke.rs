@@ -1,24 +1,24 @@
-//! Backend-agnostic smoke tests for the `mkui-core` component contract.
+//! Backend-agnostic smoke tests for the `mikui-core` component contract.
 //!
 //! These tests exist so the shared component model — used by every backend
-//! crate (`mkui-web`, `mkui-console`, `mkui-wgpu`, …) — catches basic
+//! crate (`mikui-web`, `mikui-console`, `mikui-wgpu`, …) — catches basic
 //! regressions in construction and traversal before they leak into a
 //! downstream backend or example.
 //!
-//! Sprint 4 reshape: the contract is now "build a `Mkui`, walk the
+//! Sprint 4 reshape: the contract is now "build a `Mikui`, walk the
 //! `AppTree`". Backends consume the runtime tree (per ADR 0005), not a
 //! `Vec<Box<dyn Component>>`. These tests assert the new shape; the
-//! v0.4.x downcast-style traversal moved into `mkui-runtime`'s tree walker.
+//! v0.4.x downcast-style traversal moved into `mikui-runtime`'s tree walker.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use mkui_core::prelude::*;
-use mkui_runtime::NodeKind;
+use mikui_core::prelude::*;
+use mikui_runtime::NodeKind;
 
 /// Walk an `AppTree` and count View / Text / Button nodes the way a
-/// renderer would. Mirrors the walk pattern in `mkui-console` and
-/// `mkui-web` post-runtime-rewire.
+/// renderer would. Mirrors the walk pattern in `mikui-console` and
+/// `mikui-web` post-runtime-rewire.
 #[derive(Default)]
 struct NodeCounts {
     views: usize,
@@ -29,7 +29,7 @@ struct NodeCounts {
     scroll_areas: usize,
 }
 
-fn count_nodes(app: &Mkui) -> NodeCounts {
+fn count_nodes(app: &Mikui) -> NodeCounts {
     let mut counts = NodeCounts::default();
     for node in app.tree().nodes() {
         match &node.kind {
@@ -47,7 +47,7 @@ fn count_nodes(app: &Mkui) -> NodeCounts {
 
 #[test]
 fn deeply_nested_tree_is_traversable() {
-    let app = Mkui::new()
+    let app = Mikui::new()
         .child(
             View::new().child(
                 View::new()
@@ -68,7 +68,7 @@ fn card_counts_as_its_own_node_kind_during_traversal() {
     // #270: `Card` is a distinct `NodeKind`, not a `View` carrying a
     // `bg-card` class — a traversal that counts by kind must see it as
     // such.
-    let app = Mkui::new().child(
+    let app = Mikui::new().child(
         View::new().child(
             Card::new()
                 .child(Text::new("inside"))
@@ -87,7 +87,7 @@ fn card_counts_as_its_own_node_kind_during_traversal() {
 fn scroll_area_counts_as_its_own_node_kind_during_traversal() {
     // #328: `ScrollArea` is a distinct `NodeKind`, following the same
     // promotion pattern `Card`/`TextField`/`Image` proved (ADR 0015).
-    let app = Mkui::new().child(
+    let app = Mikui::new().child(
         View::new().child(
             ScrollArea::new()
                 .child(Text::new("inside"))
@@ -106,7 +106,7 @@ fn scroll_area_counts_as_its_own_node_kind_during_traversal() {
 fn text_field_counts_as_its_own_node_kind_and_carries_its_props() {
     // #312: `TextField` is a distinct `NodeKind`, following the same
     // promotion pattern `Card` proved (#270/#301).
-    let app = Mkui::new().child(
+    let app = Mikui::new().child(
         View::new().child(
             TextField::new("hi")
                 .placeholder("Email")
@@ -133,7 +133,7 @@ fn text_field_counts_as_its_own_node_kind_and_carries_its_props() {
 
 #[test]
 fn view_preserves_class_through_construction() {
-    let app = Mkui::new().child(
+    let app = Mikui::new().child(
         View::new()
             .class("p-6 gap-4 flex-col")
             .child(Text::new("a"))
@@ -148,7 +148,7 @@ fn view_preserves_class_through_construction() {
 
 #[test]
 fn text_records_content_class_and_variant() {
-    let app = Mkui::new().child(
+    let app = Mikui::new().child(
         Text::new("hello")
             .class("text-2xl font-bold")
             .variant(TextVariant::Heading1),
@@ -177,7 +177,7 @@ fn button_round_trips_every_variant() {
     ];
 
     for variant in variants {
-        let app = Mkui::new().child(Button::new("ok").variant(variant));
+        let app = Mikui::new().child(Button::new("ok").variant(variant));
         let root = app.tree().get(app.tree().root()).unwrap();
         let NodeKind::Button(b) = &app.tree().get(root.children[0]).unwrap().kind else {
             panic!("expected Button")
@@ -193,7 +193,7 @@ fn button_handler_fires_through_action_registry() {
     let pressed = Rc::new(Cell::new(0u32));
     let pressed_in = Rc::clone(&pressed);
 
-    let app = Mkui::new().child(Button::new("click").on_press(move || {
+    let app = Mikui::new().child(Button::new("click").on_press(move || {
         pressed_in.set(pressed_in.get() + 1);
     }));
 
@@ -208,8 +208,8 @@ fn button_handler_fires_through_action_registry() {
 }
 
 #[test]
-fn mkui_root_accepts_multiple_children() {
-    let app = Mkui::new()
+fn mikui_root_accepts_multiple_children() {
+    let app = Mikui::new()
         .child(Text::new("a"))
         .child(Text::new("b"))
         .child(View::new().child(Button::new("go")));

@@ -7,18 +7,18 @@
 // other module stays unsafe-denied. `forbid` cannot be locally relaxed, so the
 // single required FFI call mandates `deny` + a scoped allow.
 #![deny(unsafe_code)]
-//! WGPU backend for mkui.
-//! Renders `mkui-runtime::AppTree` data and low-level `Scene` primitive streams
+//! WGPU backend for mikui.
+//! Renders `mikui-runtime::AppTree` data and low-level `Scene` primitive streams
 //! through a WGPU surface.
 //!
 //! The crate is domain-free — it depends on nothing above the standard
 //! library and does not know about projects, timelines, tools, or any
 //! product-specific concept. WGPU-facing shells and overlays compose from here.
 //!
-//! ## Module layout (aligned with [`mkui_web`] / [`mkui_console`])
+//! ## Module layout (aligned with [`mikui_web`] / [`mikui_console`])
 //!
 //! Every backend in the workspace exposes the same five-module shape so the
-//! bridge crate ([`mkui`]) can dispatch against a uniform surface and
+//! bridge crate ([`mikui`]) can dispatch against a uniform surface and
 //! follow-up backends have a template to copy. For the WGPU backend that
 //! shape is filled by [`app`] / [`renderer`] / [`components`] /
 //! [`high_level`] / [`prelude`], with a few scene-specific extras
@@ -43,15 +43,15 @@
 //!   [`components::dialog`] (modal backdrop + panel, #188), plus the
 //!   [`components::panel`] / [`components::titled_panel`] primitives the
 //!   higher-level components are built from. Mirrors the component surface
-//!   of [`miklabs/ui`] (`mkui-core::components`) — `View` / `Text` /
+//!   of [`miklabs/ui`] (`mikui-core::components`) — `View` / `Text` /
 //!   `Button` / `Toggle` with variant + size.
 //! - [`builder`]      — [`UiBuilder<T>`], [`NumberRow`], [`ListRow`]: a
 //!   declarative immediate-mode layer above `components`. Overlay panels
 //!   describe rows as data (`NumberRow { … }`, `ListRow { … }`) rather than
 //!   hand-rolling per-row drawing helpers. Mirrors
-//!   `mkui-core::View` / `Stack` / `Row`.
+//!   `mikui-core::View` / `Stack` / `Row`.
 //! - [`app`] / [`renderer`] / [`high_level`] — backend-oriented wrappers so
-//!   the crate can evolve like `mkui-web` and `mkui-console`, rather than
+//!   the crate can evolve like `mikui-web` and `mikui-console`, rather than
 //!   staying a loose pile of scene helpers.
 //! - [`tooltip`]      — [`TooltipState`]: caller-owned hover/focus
 //!   visibility state for the `Tooltip` atom (#192), the same
@@ -64,15 +64,15 @@
 //!   to [`app`]/[`render::Renderer`]'s winit-owned "standalone" shell, not a
 //!   replacement for it — see `docs/architecture/0012-host-owned-gpu-embedding.md`.
 //! - [`prelude`]      — one-glob import for scene builders: builder, theme
-//!   variants, geometry. Target shape is `use mkui_wgpu::prelude::*;`
-//!   so scene-based hosts read like `mkui::prelude::*` consumers.
+//!   variants, geometry. Target shape is `use mikui_wgpu::prelude::*;`
+//!   so scene-based hosts read like `mikui::prelude::*` consumers.
 //! - `tessellation`   — private: `Scene` → triangles and the bitmap-glyph
 //!   fallback used until the SDF atlas lands.
 //!
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
-//! [`mkui`]: https://docs.rs/mkui
-//! [`mkui_web`]: https://docs.rs/mkui-web
-//! [`mkui_console`]: https://docs.rs/mkui-console
+//! [`mikui`]: https://docs.rs/mikui
+//! [`mikui_web`]: https://docs.rs/mikui-web
+//! [`mikui_console`]: https://docs.rs/mikui-console
 
 pub mod app;
 pub mod bridge;
@@ -96,7 +96,7 @@ pub mod types;
 pub mod walker;
 
 // #67 renderer-side glue: turn an outline (Slug-class) `LayoutRun` into placed
-// GPU glyphs. Native + `slug` only — it names `mkui-vector2d-wgpu` types.
+// GPU glyphs. Native + `slug` only — it names `mikui-vector2d-wgpu` types.
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 pub mod slug_text;
 
@@ -104,7 +104,7 @@ mod tessellation;
 
 pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
-pub use high_level::Mkui;
+pub use high_level::Mikui;
 pub use pointer::{hit_test, ClickHit, PointerState};
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::capture::capture_scene_rgba;
@@ -127,22 +127,22 @@ pub use walker::{
 
 // Native Slug adapter re-exports (#66), available only when the `slug` feature
 // is enabled. The adapter crate owns the GPU packing + WGSL coverage pipeline;
-// mkui-wgpu re-exports its surface so consumers don't also name the adapter
+// mikui-wgpu re-exports its surface so consumers don't also name the adapter
 // crate directly.
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
-pub use mkui_vector2d_wgpu::{PlacedSlugGlyph, PreparedSlug, SlugAdapter};
+pub use mikui_vector2d_wgpu::{PlacedSlugGlyph, PreparedSlug, SlugAdapter};
 
 // #67 renderer-side outline-text glue.
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 pub use slug_text::place_slug_run;
 
 // #311: declarative-bridge consumers select a Slug font for component text
-// via `Mkui::with_slug_font`, which takes a `CompositeTextSystem` + the
+// via `Mikui::with_slug_font`, which takes a `CompositeTextSystem` + the
 // `FontId` registered on it. Re-exported here so a caller building that pair
-// (e.g. `examples/native-showcase`) doesn't need its own direct `mkui-text`
+// (e.g. `examples/native-showcase`) doesn't need its own direct `mikui-text`
 // dependency just to name these two types.
 #[cfg(feature = "slug")]
-pub use mkui_text::{CompositeTextSystem, FontId};
+pub use mikui_text::{CompositeTextSystem, FontId};
 
 // Low-level types
 pub use types::{
@@ -169,7 +169,7 @@ pub use theme::{
 // Components (shadcn / miklabs-ui aligned)
 pub use components::{CounterChipRegions, SliderRegions, TooltipPlacement};
 
-// Declarative builder layer (immediate-mode mirror of mkui-core's retained
+// Declarative builder layer (immediate-mode mirror of mikui-core's retained
 // `View` / `Stack` / `Row` tree).
 pub use builder::{ListRow, NumberRow, UiBuilder};
 

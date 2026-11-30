@@ -8,13 +8,13 @@
 //!
 //! Decoding lives here, once, so every backend agrees on the same
 //! `width`/`height` a construction-time decode validated. [`decode_rgba8`]
-//! is `pub` (not `pub(crate)`) so `mkui-wgpu`'s texture-upload path can call
+//! is `pub` (not `pub(crate)`) so `mikui-wgpu`'s texture-upload path can call
 //! back into it when it needs real pixels, rather than depending on `png`/
 //! `image-webp` itself — see that crate's `Cargo.toml`.
 
 use std::io::Cursor;
 
-use mkui_runtime::ImageFormat;
+use mikui_runtime::ImageFormat;
 
 /// PNG's 8-byte file signature (ISO/IEC 15948 §5.2).
 const PNG_MAGIC: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];

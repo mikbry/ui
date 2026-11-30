@@ -1,14 +1,14 @@
 //! Elliptical-arc (`A`/`a` path command) → cubic Bézier conversion (#201).
 //!
-//! `mkui_vector2d::PathCommand` has no arc primitive — only line/quad/cubic —
-//! so an SVG arc must be lowered to one or more [`mkui_vector2d::PathCommand::CubicTo`]
+//! `mikui_vector2d::PathCommand` has no arc primitive — only line/quad/cubic —
+//! so an SVG arc must be lowered to one or more [`mikui_vector2d::PathCommand::CubicTo`]
 //! segments before it can be represented at all. This is the standard
 //! endpoint-to-center parameterization from the SVG 1.1 spec, Appendix F.6,
 //! hand-written against that spec text (not vendored from `svgtypes`/`usvg`,
 //! per the issue's "hand-write value parsing" requirement — an arc is a
 //! value within the `d` grammar, not XML tokenization).
 
-use mkui_vector2d::Vec2;
+use mikui_vector2d::Vec2;
 
 /// One cubic segment: `(control1, control2, end)`. The start point is
 /// whatever the caller's pen position already is.

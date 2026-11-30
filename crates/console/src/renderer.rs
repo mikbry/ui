@@ -1,9 +1,9 @@
 //! Terminal renderer used by the console backend.
 //!
-//! [`ConsoleRenderer`] is the console counterpart of `mkui_web::renderer::WebRenderer`
-//! and `mkui_wgpu::renderer::WgpuRenderer`: it owns the output surface
+//! [`ConsoleRenderer`] is the console counterpart of `mikui_web::renderer::WebRenderer`
+//! and `mikui_wgpu::renderer::WgpuRenderer`: it owns the output surface
 //! (`stdout` here) and exposes a small set of operations the higher-level
-//! [`crate::high_level::Mkui`] composes against.
+//! [`crate::high_level::Mikui`] composes against.
 //!
 //! Keeping the terminal I/O behind this type lets the rest of the crate
 //! describe *what* should appear without caring about ANSI escapes,

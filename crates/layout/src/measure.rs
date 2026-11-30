@@ -1,12 +1,12 @@
 //! The callback contract between this crate and a text/leaf measurer.
 //!
-//! `mkui-layout` never shapes a glyph itself — per the issue #63 decision to
+//! `mikui-layout` never shapes a glyph itself — per the issue #63 decision to
 //! keep renderer/device/text-stack concerns out of the layout engine, every
 //! leaf's intrinsic content size (a `Text` run, a `Button` label, a
 //! `Custom` extension node) comes from a caller-supplied [`LeafMeasure`]
-//! implementation instead. A backend wires this to `mkui-text` (see the
+//! implementation instead. A backend wires this to `mikui-text` (see the
 //! `canonical_showcase_layout_with_real_bitmap_text_system` test for a
-//! worked example using `mkui_text::BitmapTextSystem`); this crate's own
+//! worked example using `mikui_text::BitmapTextSystem`); this crate's own
 //! tests use a deterministic fake so layout assertions don't depend on glyph
 //! metrics.
 //!
@@ -14,7 +14,7 @@
 //! callback rather than a hardcoded constant — button height/padding are
 //! theme data, not a layout-engine concern.
 
-use mkui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
+use mikui_runtime::{ButtonVariant, ResolvedStyle, TextVariant};
 
 use crate::geometry::Size;
 
@@ -32,7 +32,7 @@ impl Measured {
     }
 }
 
-/// Caller-supplied leaf sizing. One call site per [`mkui_runtime::NodeKind`]
+/// Caller-supplied leaf sizing. One call site per [`mikui_runtime::NodeKind`]
 /// leaf variant (`Root` and `View` are never leaves — they're laid out by
 /// the flex engine itself).
 ///
@@ -75,7 +75,7 @@ pub trait LeafMeasure {
         max_width_px: Option<f32>,
     ) -> Measured;
 
-    /// Measure a `Custom` extension node. `mkui-layout` has no registry for
+    /// Measure a `Custom` extension node. `mikui-layout` has no registry for
     /// these — it knows only `type_name` + the opaque `props` JSON payload
     /// the tree already carries. The default contributes zero size, which
     /// is correct for a node this measurer doesn't recognise: it still
@@ -93,7 +93,7 @@ pub trait LeafMeasure {
     }
 
     /// Whether a `Custom` node floats over the flow entirely — the
-    /// `mkui-wgpu` walker's `tooltip` / overlay-`badge` concept
+    /// `mikui-wgpu` walker's `tooltip` / overlay-`badge` concept
     /// (`walker.rs::is_flow_excluded`), generalised: this crate has no
     /// built-in notion of either, so a measurer that cares opts a
     /// `type_name` out of flow here. Default: nothing is an overlay. An

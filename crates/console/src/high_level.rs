@@ -1,7 +1,7 @@
-//! High-level [`Mkui`] entry point for the console backend.
+//! High-level [`Mikui`] entry point for the console backend.
 //!
-//! Sprint 4: the backend now owns an `mkui_core::Mkui` (which itself wraps
-//! an `mkui_runtime::AppTree`). The navigation loop reads the runtime tree,
+//! Sprint 4: the backend now owns an `mikui_core::Mikui` (which itself wraps
+//! an `mikui_runtime::AppTree`). The navigation loop reads the runtime tree,
 //! looks up actions through the tree's `ActionRegistry`, and fires them on
 //! Enter/Space — closures register dirty bits via `RuntimeCtx`, the renderer
 //! observes them.
@@ -10,17 +10,17 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
     style::{Color, StyledContent, Stylize},
 };
-use mkui_core::components::Component;
-use mkui_runtime::{ButtonVariant, ColorRole};
+use mikui_core::components::Component;
+use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{walk_tree, Line, ScrollWindow, Selectable};
 use crate::renderer::ConsoleRenderer;
 
-/// Console backend for the shared `mkui-core` component tree.
-pub struct Mkui {
+/// Console backend for the shared `mikui-core` component tree.
+pub struct Mikui {
     app: ConsoleApp,
-    core: mkui_core::components::Mkui,
+    core: mikui_core::components::Mikui,
     layout: Vec<Line>,
     /// Every interactive control (`Button` or `MenuList` item) in
     /// tree-walk order. `self.app`'s cursor is an index into this one
@@ -46,22 +46,22 @@ pub struct Mkui {
     editing: bool,
 }
 
-impl Mkui {
+impl Mikui {
     pub fn new() -> std::io::Result<Self> {
         Ok(Self {
             app: ConsoleApp::new()?,
-            core: mkui_core::components::Mkui::new(),
+            core: mikui_core::components::Mikui::new(),
             layout: Vec::new(),
             selectables: Vec::new(),
             editing: false,
         })
     }
 
-    /// Wrap an existing `mkui_core::Mkui` (and its `AppTree`) so the
-    /// console backend can run it. Used by `mkui-c` / `mkui-py` to hand
+    /// Wrap an existing `mikui_core::Mikui` (and its `AppTree`) so the
+    /// console backend can run it. Used by `mikui-c` / `mikui-py` to hand
     /// their already-built tree to the real interactive loop without
     /// having to rebuild via `.child(...)`.
-    pub fn from_core(core: mkui_core::components::Mkui) -> std::io::Result<Self> {
+    pub fn from_core(core: mikui_core::components::Mikui) -> std::io::Result<Self> {
         Ok(Self {
             app: ConsoleApp::new()?,
             core,
@@ -71,7 +71,7 @@ impl Mkui {
         })
     }
 
-    /// Matches the web `Mkui` API: append a component to the tree.
+    /// Matches the web `Mikui` API: append a component to the tree.
     pub fn child(mut self, child: impl Component + 'static) -> Self {
         self.core = self.core.child(child);
         self
@@ -202,7 +202,7 @@ impl Mkui {
 
     /// Apply `edit` to the currently-selected `TextField`'s value, then
     /// write the result back into the tree via
-    /// `mkui_runtime::AppTree::set_text_field_value` and re-walk (#312).
+    /// `mikui_runtime::AppTree::set_text_field_value` and re-walk (#312).
     /// A no-op if the selection isn't an enabled `TextField` — e.g. a
     /// stray character key pressed while `editing` is somehow still set
     /// but the cursor has moved (shouldn't happen since `editing` only
@@ -446,7 +446,7 @@ fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: 
 /// Walk `tree` into a flattened layout + selectables, sized against a
 /// terminal that is `height` rows tall (#337 round 2).
 ///
-/// Pulled out of [`Mkui::build_layout`] as a free function taking `height`
+/// Pulled out of [`Mikui::build_layout`] as a free function taking `height`
 /// as a plain parameter — rather than reading it from
 /// `ConsoleRenderer::size()` internally — so the pagination-budget
 /// arithmetic is unit-testable against any height, not just whatever a
@@ -462,7 +462,7 @@ fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: 
 /// heading (or any other sibling content) above a `ScrollArea` silently
 /// stole rows a fixed-size page assumed it had, overflowing the terminal.
 fn build_layout_for_height(
-    tree: &mkui_runtime::AppTree,
+    tree: &mikui_runtime::AppTree,
     scroll_page: usize,
     height: u16,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
@@ -519,7 +519,7 @@ fn button_styled_content(
 
     // #245: a disabled button dims to a flat grey, the console's own
     // native "visually distinct, regardless of variant" primitive —
-    // mirroring `mkui-wgpu`'s alpha dim and `mkui-web`'s
+    // mirroring `mikui-wgpu`'s alpha dim and `mikui-web`'s
     // `disabled:opacity-50`. `hover:`/variant styling never applies to a
     // disabled row, but the keyboard cursor still needs a visible cue
     // while parked on it (underline) — a selected disabled row must not
@@ -527,7 +527,7 @@ fn button_styled_content(
     // `MenuListItem`'s leading `"> "` marker.
     //
     // #294: a `disabled:*` class override wins over the flat grey, the
-    // same precedence `hover_colors()` gets below — `mkui-console`'s first
+    // same precedence `hover_colors()` gets below — `mikui-console`'s first
     // real consumer of `ResolvedStyle::disabled_colors()`. The underline
     // selection cue still applies on top; only the fill/text color
     // changes. Deliberately `disabled_styled`, not `hover_styled` (review
@@ -593,7 +593,7 @@ fn button_styled_content(
 /// terminals, piped output), the documented console-native convention
 /// for #312's `aria-invalid` equivalent, since this crate has no
 /// theme/color-role system to hang a border-color change on the way
-/// `mkui-web`/`mkui-wgpu` do. A field in typed-input edit mode (#312)
+/// `mikui-web`/`mikui-wgpu` do. A field in typed-input edit mode (#312)
 /// shows a trailing block cursor so the user can tell typing is live.
 fn text_field_styled_content(
     field: &crate::components::ConsoleTextField,
@@ -680,7 +680,7 @@ fn disabled_styled(
     styled
 }
 
-/// Map a themed [`ColorRole`] to a concrete terminal color. `mkui-console`
+/// Map a themed [`ColorRole`] to a concrete terminal color. `mikui-console`
 /// has no theme system (see the module doc), so this is a small fixed
 /// palette rather than a lookup into one — good enough to make a `hover:`
 /// override visually distinct from the row's non-hovered state.
@@ -705,14 +705,14 @@ fn color_role_to_crossterm(role: ColorRole) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_core::components::{Button as CoreButton, MenuList, Text, View};
-    use mkui_core::headless::TextVariant;
+    use mikui_core::components::{Button as CoreButton, MenuList, Text, View};
+    use mikui_core::headless::TextVariant;
     use std::cell::RefCell;
     use std::rc::Rc;
 
     #[test]
     fn build_layout_renders_a_realistic_showcase_tree() {
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             View::new()
                 .child(Text::new("Hello").variant(TextVariant::Heading1))
@@ -754,7 +754,7 @@ mod tests {
     /// Round-3 review on #189: prior tests only compared two separately-
     /// constructed *static* menus, so they never proved input could move
     /// the highlight on an already-rendered menu. This test drives one
-    /// `Mkui` instance's actual navigation path — `ConsoleApp::select_next`/
+    /// `Mikui` instance's actual navigation path — `ConsoleApp::select_next`/
     /// `select_prev`, exactly what `run()`'s key-event match arms call —
     /// and checks the SAME cursor `render()` reads from
     /// (`self.app.selected_index()` compared against each
@@ -765,7 +765,7 @@ mod tests {
         let fired = Rc::new(RefCell::new(None));
         let fired_in = Rc::clone(&fired);
 
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             MenuList::new()
                 .item("New Game")
@@ -779,7 +779,7 @@ mod tests {
 
         // Helper: which global `Selectable` index does `render()` currently
         // treat as selected, per `Line::MenuListItem` order?
-        fn highlighted_label(app: &Mkui) -> &str {
+        fn highlighted_label(app: &Mikui) -> &str {
             let cursor = app.app.selected_index();
             app.selectables[cursor].label()
         }
@@ -838,7 +838,7 @@ mod tests {
     /// instead of the single-render early return.
     #[test]
     fn menu_only_tree_has_selectables_so_run_would_enter_the_interactive_loop() {
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(MenuList::new().item("New Game").item("Quit"));
 
         app.build_layout();
@@ -857,7 +857,7 @@ mod tests {
     /// `run()` does right after its first `build_layout()`.
     #[test]
     fn initial_cursor_seed_honors_menu_lists_construction_time_selection() {
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             MenuList::new()
                 .item("New Game")
@@ -883,7 +883,7 @@ mod tests {
     /// equivalent — never when some other row is selected.
     #[test]
     fn hover_state_variant_overrides_color_only_while_selected() {
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             CoreButton::new("Save")
                 .variant(ButtonVariant::Primary)
@@ -921,7 +921,7 @@ mod tests {
     /// label the moment #352's two tokens stopped being dropped as unknown.
     #[test]
     fn accent_hover_variant_renders_distinct_from_its_own_foreground() {
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             CoreButton::new("GitHub")
                 .variant(ButtonVariant::Ghost)
@@ -954,7 +954,7 @@ mod tests {
     /// selection state, and never applies a `hover:` override.
     #[test]
     fn disabled_button_renders_dimmed_regardless_of_variant_or_selection() {
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             CoreButton::new("Save")
                 .variant(ButtonVariant::Primary)
@@ -994,7 +994,7 @@ mod tests {
     fn disabled_state_variant_overrides_the_flat_grey() {
         use crossterm::style::Attribute;
 
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(
             CoreButton::new("Save")
                 .variant(ButtonVariant::Primary)
@@ -1058,7 +1058,7 @@ mod tests {
     /// never a behavior change for existing showcase trees.
     #[test]
     fn button_without_hover_class_keeps_existing_variant_styling() {
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(CoreButton::new("Primary").variant(ButtonVariant::Primary));
         app.build_layout();
 
@@ -1075,8 +1075,8 @@ mod tests {
 
     #[test]
     fn edit_selected_text_field_appends_and_backspaces_through_the_tree() {
-        let app = Mkui::new().expect("init mkui-console");
-        let mut app = app.child(mkui_core::components::TextField::new("ab"));
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::TextField::new("ab"));
         app.build_layout();
 
         app.edit_selected_text_field(|value| value.push('c'));
@@ -1097,8 +1097,8 @@ mod tests {
 
     #[test]
     fn edit_selected_text_field_is_a_no_op_on_a_disabled_field() {
-        let app = Mkui::new().expect("init mkui-console");
-        let mut app = app.child(mkui_core::components::TextField::new("ab").disabled(true));
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::TextField::new("ab").disabled(true));
         app.build_layout();
 
         app.edit_selected_text_field(|value| value.push('c'));
@@ -1114,8 +1114,8 @@ mod tests {
         // `on_activate` must stay `None` for a TextField — Enter toggling
         // edit mode is handled entirely in `run`'s match arms, never
         // through the `ActionRegistry` (unlike Button/MenuList).
-        let app = Mkui::new().expect("init mkui-console");
-        let mut app = app.child(mkui_core::components::TextField::new("ab"));
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::TextField::new("ab"));
         app.build_layout();
 
         app.activate_selected(); // must not panic / must be a no-op
@@ -1128,7 +1128,7 @@ mod tests {
     #[test]
     fn disabled_text_field_renders_dimmed_regardless_of_selection() {
         let field = crate::components::ConsoleTextField {
-            node: mkui_runtime::NodeId::from_raw(0, 0),
+            node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
             placeholder: String::new(),
             disabled: true,
@@ -1144,7 +1144,7 @@ mod tests {
     #[test]
     fn invalid_text_field_gets_a_trailing_marker_and_distinct_color() {
         let field = crate::components::ConsoleTextField {
-            node: mkui_runtime::NodeId::from_raw(0, 0),
+            node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
             placeholder: String::new(),
             disabled: false,
@@ -1161,7 +1161,7 @@ mod tests {
     #[test]
     fn empty_text_field_shows_its_placeholder() {
         let field = crate::components::ConsoleTextField {
-            node: mkui_runtime::NodeId::from_raw(0, 0),
+            node: mikui_runtime::NodeId::from_raw(0, 0),
             value: String::new(),
             placeholder: "Email".to_string(),
             disabled: false,
@@ -1174,7 +1174,7 @@ mod tests {
     #[test]
     fn editing_text_field_shows_a_block_cursor() {
         let field = crate::components::ConsoleTextField {
-            node: mkui_runtime::NodeId::from_raw(0, 0),
+            node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "ab".to_string(),
             placeholder: String::new(),
             disabled: false,
@@ -1188,7 +1188,7 @@ mod tests {
 
     // ---- #337: ScrollArea pagination wiring ----
 
-    fn scroll_indicator_total_pages(app: &Mkui) -> usize {
+    fn scroll_indicator_total_pages(app: &Mikui) -> usize {
         app.layout
             .iter()
             .find_map(|l| match l {
@@ -1200,8 +1200,8 @@ mod tests {
 
     #[test]
     fn page_down_and_page_up_move_through_a_scroll_areas_pages() {
-        let mut app = Mkui::new().expect("init mkui-console");
-        let mut area = mkui_core::components::ScrollArea::new();
+        let mut app = Mikui::new().expect("init mikui-console");
+        let mut area = mikui_core::components::ScrollArea::new();
         for i in 0..25 {
             area = area.child(CoreButton::new(format!("Row {i}")));
         }
@@ -1239,8 +1239,8 @@ mod tests {
 
     #[test]
     fn scroll_page_down_past_the_end_clamps_after_the_next_rebuild() {
-        let mut app = Mkui::new().expect("init mkui-console");
-        let mut area = mkui_core::components::ScrollArea::new();
+        let mut app = Mikui::new().expect("init mikui-console");
+        let mut area = mikui_core::components::ScrollArea::new();
         for i in 0..5 {
             area = area.child(CoreButton::new(format!("Row {i}")));
         }
@@ -1263,7 +1263,7 @@ mod tests {
 
     #[test]
     fn a_tree_with_no_scroll_area_has_none_detected() {
-        let mut app = Mkui::new().expect("init mkui-console");
+        let mut app = Mikui::new().expect("init mikui-console");
         app = app.child(CoreButton::new("Save"));
         app.build_layout();
         assert!(!app.has_scroll_area());
@@ -1279,8 +1279,8 @@ mod tests {
     /// `selectables.get(19)` that was always `None`.
     #[test]
     fn selected_index_clamps_when_paging_to_a_page_with_fewer_controls() {
-        let mut app = Mkui::new().expect("init mkui-console");
-        let mut area = mkui_core::components::ScrollArea::new();
+        let mut app = Mikui::new().expect("init mikui-console");
+        let mut area = mikui_core::components::ScrollArea::new();
         for i in 0..25 {
             area = area.child(CoreButton::new(format!("Row {i}")));
         }
@@ -1322,11 +1322,11 @@ mod tests {
     /// one past the terminal's last row.
     #[test]
     fn page_budget_accounts_for_a_heading_above_the_scroll_area_so_nothing_overflows() {
-        let mut area = mkui_core::components::ScrollArea::new();
+        let mut area = mikui_core::components::ScrollArea::new();
         for i in 0..25 {
             area = area.child(CoreButton::new(format!("Row {i}")));
         }
-        let app = Mkui::new().expect("init mkui-console").child(
+        let app = Mikui::new().expect("init mikui-console").child(
             View::new()
                 .child(Text::new("Heading").variant(TextVariant::Heading1))
                 .child(area),
@@ -1358,10 +1358,10 @@ mod tests {
     /// editing the last control on a page, then a resize.
     #[test]
     fn resizing_mid_edit_exits_edit_mode_so_a_later_keystroke_cant_land_on_a_different_field() {
-        let mut app = Mkui::new().expect("init mkui-console");
-        let mut area = mkui_core::components::ScrollArea::new();
+        let mut app = Mikui::new().expect("init mikui-console");
+        let mut area = mikui_core::components::ScrollArea::new();
         for i in 0..40 {
-            area = area.child(mkui_core::components::TextField::new(format!("field-{i}")));
+            area = area.child(mikui_core::components::TextField::new(format!("field-{i}")));
         }
         app = app.child(area);
         app.build_layout();

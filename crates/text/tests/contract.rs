@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use mkui_text::{
+use mikui_text::{
     Affine2Fixed, BitmapTextSystem, Fixed16_16, FontId, FontIdAllocator, GlyphCacheKey,
     GlyphFormat, HintingMode, LayoutSpec, OpenTypeTag, OutlineKey, TextEngine, TextError,
     TextRenderClass, TextSystem, VariationAxis, VariationSettings,

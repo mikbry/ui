@@ -1,11 +1,67 @@
 # Changelog
 
-All notable changes to mkui will be documented in this file. The format is based
+All notable changes to mikui will be documented in this file. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (pre-1.0,
 breaking changes can land on minor bumps).
 
 ## [Unreleased]
+
+### Changed
+- **BREAKING: adopted `Mik/ui by Miklabs` as the public project identity and
+  `mikui` as the canonical package/import namespace, replacing `mkui` across
+  every surface (#357).** This is a mechanical, repo-wide rename with no
+  behavior change: every Cargo package, Rust crate/import path, the Python
+  distribution and import module, the C symbol prefix, and the C++ namespace
+  move from `mkui*` to `mikui*`. The crate *directory* layout from #308 is
+  unchanged (`crates/mkui` still holds the bridge crate on disk) — only
+  package names, import paths, and binding identifiers moved.
+
+  **Rust.** Every workspace package is renamed: `mkui` → `mikui`,
+  `mkui-core` → `mikui-core`, `mkui-web` → `mikui-web`, `mkui-wgpu` →
+  `mikui-wgpu`, `mkui-console` → `mikui-console`, `mkui-runtime` →
+  `mikui-runtime`, `mkui-text` → `mikui-text`, `mkui-layout` →
+  `mikui-layout`, `mkui-hud` → `mikui-hud`, `mkui-vector2d` →
+  `mikui-vector2d`, `mkui-vector2d-wgpu` → `mikui-vector2d-wgpu`,
+  `mkui-vector2d-svg` → `mikui-vector2d-svg`, `mkui-c` → `mikui-c`, `mkui-py`
+  → `mikui-py`. Update `Cargo.toml` dependency names and any Git/path
+  dependency to match (e.g. `mkui-core = { path = "..." }` →
+  `mikui-core = { path = "..." }`; a Git dependency on
+  `https://github.com/mikbry/ui` now resolves `mikui*` package names from
+  the same repo). Rust import paths follow the same substitution
+  (`mkui_core::components::Mkui` → `mikui_core::components::Mikui`, etc.).
+  The `MkuiError` / `MkuiErrorCode` types, and every `mkui_*` constant and
+  function, are renamed to their `Mikui*` / `mikui_*` equivalents; the old
+  names are removed, not aliased.
+
+  **Python.** The distribution is now `mikui-py` and the importable module
+  is `mikui_py` (`import mikui_py`, previously `import mkui_py`). Update
+  `pip install` / `pyproject.toml` / `requirements` references accordingly.
+  The old `mkui_py` module no longer exists.
+
+  **C and C++.** The checked-in header moved from
+  `crates/c/include/mkui_c.h` to `crates/c/include/mikui_c.h`; the linked
+  library is `mikui_c` (`-lmikui_c`, `libmikui_c.{a,so,dylib}`), and every
+  `mkui_*` C function/type/constant (e.g. `mkui_app_new`, `MkuiApp`,
+  `MkuiResult`, `MKUI_SUCCESS`, `MKUI_BUTTON_PRIMARY`) is renamed to its
+  `mikui_*` / `Mikui*` / `MIKUI_*` equivalent. The C++ header moved from
+  `bindings/cpp/mkui.hpp` to `bindings/cpp/mikui.hpp` and its namespace
+  moved from `mkui` to `mikui`. **Existing C/C++ binaries must be rebuilt
+  and relinked against the new header and library — the old `mkui_*`
+  exports are gone, not kept as aliases.**
+
+  **Web.** `mkui-web`'s rendered DOM class names (e.g. `.mkui-toggle`,
+  `.mkui-toggle--checked`) and the `mkui-theme-mode` / `mkui-color-theme`
+  `localStorage` keys are renamed to their `mikui-*` equivalents. A
+  consumer styling against the old `.mkui-*` classes needs to update their
+  selectors; a returning user's previously saved theme preference resets
+  once under the new `localStorage` key (no migration shim — a one-time,
+  expected side effect of the rebrand).
+
+  **Not renamed:** the `crates/mkui` directory path (per #308), and
+  historical `CHANGELOG.md` entries and `docs/architecture/*.md` ADRs,
+  which describe the project as it was at the time they were written and
+  are left as-is.
 
 ### Fixed
 - **`mkui-wgpu` `TextField` caret/selection/composing-underline positions now

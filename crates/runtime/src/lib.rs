@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
-//! # mkui-runtime — portable application-tree substrate
+//! # mikui-runtime — portable application-tree substrate
 //!
-//! `mkui-runtime` is the *contract-implementation* layer beneath every mkui
+//! `mikui-runtime` is the *contract-implementation* layer beneath every mikui
 //! binding (Rust, web, console, C, Python). It owns the concrete data
 //! structures the bindings agree on:
 //!
@@ -24,7 +24,7 @@
 //! ## Why a separate crate
 //!
 //! See ADR 0005 (`docs/architecture/0005-mkui-runtime-portable-substrate.md`).
-//! Short version: `mkui-core` remains a pure-contract crate (per ADR 0001).
+//! Short version: `mikui-core` remains a pure-contract crate (per ADR 0001).
 //! Storage, action plumbing, and class parsing are *implementation* details —
 //! they belong in a crate every binding can depend on without dragging the
 //! Component trait machinery along. Crucially the runtime types are
@@ -33,7 +33,7 @@
 //!
 //! ## Single-threaded by default
 //!
-//! [`ActionRegistry`] is intentionally *not* `Send + Sync`. Today mkui has no
+//! [`ActionRegistry`] is intentionally *not* `Send + Sync`. Today mikui has no
 //! multi-threaded runtime; making the registry thread-safe would force every
 //! binding to thread `Send + Sync` bounds through closures that never cross
 //! threads. The bound can be added later when a real concurrent runtime

@@ -4,9 +4,9 @@
 //!
 //! ## Model
 //!
-//! Every [`mkui_runtime::NodeKind::View`] (and the synthetic `Root`, and
-//! [`mkui_runtime::NodeKind::Card`] — #270's card chrome is a container,
-//! not a leaf, and [`mkui_runtime::NodeKind::ScrollArea`] — #328's
+//! Every [`mikui_runtime::NodeKind::View`] (and the synthetic `Root`, and
+//! [`mikui_runtime::NodeKind::Card`] — #270's card chrome is a container,
+//! not a leaf, and [`mikui_runtime::NodeKind::ScrollArea`] — #328's
 //! viewport-clipping chrome is likewise a container) is a flex container.
 //! `resolved.flex_column`, or the absence of `resolved.flex`
 //! entirely (ordinary tailwind block flow — children stack one per line),
@@ -22,7 +22,7 @@
 //!
 //! A container's own box width is always exactly what its parent hands it
 //! (ordinary block "fill the available width" behaviour, same as the
-//! `mkui-wgpu` walker's current model) — **except** when sizing a Row
+//! `mikui-wgpu` walker's current model) — **except** when sizing a Row
 //! container's children, where each child's *main-axis* (width) flex basis
 //! must default to its own max-content (shrink-to-fit) size, not the full
 //! available width (otherwise `justify-between`'s two flex groups would
@@ -101,7 +101,7 @@
 
 use std::collections::HashMap;
 
-use mkui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle};
+use mikui_runtime::{AppTree, Node, NodeId, NodeKind, ResolvedStyle};
 
 use crate::geometry::{Point, Rect, Size};
 use crate::measure::LeafMeasure;
@@ -109,7 +109,7 @@ use crate::measure::LeafMeasure;
 /// Tailwind's spacing scale: 1 unit = 0.25rem = 4px at the standard 16px
 /// root font size. Every numeric `ResolvedStyle` field (padding, margin,
 /// gap, height) is a raw Tailwind tick and multiplies by this to land in
-/// logical pixels — same scale the `mkui-wgpu` walker uses today
+/// logical pixels — same scale the `mikui-wgpu` walker uses today
 /// (`TAILWIND_UNIT_PX` in `walker.rs`), kept here as its own constant so
 /// this crate has zero dependency on that one.
 const TAILWIND_UNIT_PX: f32 = 4.0;
@@ -130,7 +130,7 @@ const MAX_W_4XL_PX: f32 = 896.0;
 /// max-content size — that would make a `TextField` refuse to shrink at
 /// all, pushing siblings out of a Row that would otherwise fit. A small
 /// fixed floor (enough for a handful of characters, matching
-/// `mkui-wgpu/src/walker.rs`'s `BUTTON_MIN_WIDTH_PX`'s role for buttons)
+/// `mikui-wgpu/src/walker.rs`'s `BUTTON_MIN_WIDTH_PX`'s role for buttons)
 /// keeps the field visible and usable without holding a Row hostage to
 /// one field's content length.
 const TEXT_FIELD_MIN_WIDTH_PX: f32 = 64.0;
@@ -202,7 +202,7 @@ pub fn compute_layout(tree: &AppTree, viewport: Size, measure: &dyn LeafMeasure)
 
     let mut result = LayoutResult::default();
     // The synthetic Root never gets a rect of its own — same precedent as
-    // the `mkui-wgpu` walker, which starts painting from `root.children`.
+    // the `mikui-wgpu` walker, which starts painting from `root.children`.
     for (child_id, origin, child) in &computed.children {
         flatten(*child_id, child, *origin, &mut result);
     }

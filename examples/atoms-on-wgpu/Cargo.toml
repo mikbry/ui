@@ -9,21 +9,21 @@ license.workspace = true
 # Forward the Slug vector-glyph lane (#66) down to the wgpu backend. Default
 # off — the demo stays bitmap-only and v0.9.3-compatible unless built with
 # `--features slug`.
-slug = ["mkui-wgpu/slug"]
+slug = ["mikui-wgpu/slug"]
 
 [dependencies]
-mkui-core = { path = "../../crates/core" }
-mkui-runtime = { path = "../../crates/runtime" }
-# `default-features = false`: `mkui-wgpu`'s own crate default pulls in
+mikui-core = { path = "../../crates/core" }
+mikui-runtime = { path = "../../crates/runtime" }
+# `default-features = false`: `mikui-wgpu`'s own crate default pulls in
 # `slug` (#285). Without this, this crate has no `default` feature of its
 # own to suppress it with, so even a plain `cargo build` (let alone
-# `--no-default-features`) would still silently get Slug via `mkui-wgpu`'s
+# `--no-default-features`) would still silently get Slug via `mikui-wgpu`'s
 # default (#323). This crate's own `slug` feature forward above is the only
 # path to turning it on.
-mkui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 # Needed only by the test below to construct a `WalkOptions` directly —
-# `WalkOptions::text_system` (#179) takes a `&dyn mkui_text::TextSystem`.
-mkui-text = { path = "../../crates/text" }
+# `WalkOptions::text_system` (#179) takes a `&dyn mikui_text::TextSystem`.
+mikui-text = { path = "../../crates/text" }

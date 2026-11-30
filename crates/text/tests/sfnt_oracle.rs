@@ -1,6 +1,6 @@
 //! #67 oracle parity: the from-scratch narrow SFNT decoder is validated against
 //! `ttf-parser` — a known-correct independent parser used **only** as a
-//! dev-dependency test oracle (never a runtime dependency of `mkui-text`).
+//! dev-dependency test oracle (never a runtime dependency of `mikui-text`).
 //!
 //! Parity is checked three ways per the issue's "Test oracle dependency"
 //! section:
@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use mkui_text::{OutlineCommand, SfntFace};
+use mikui_text::{OutlineCommand, SfntFace};
 
 const ABEL: &[u8] = include_bytes!("fixtures/abel/Abel-Regular.ttf");
 

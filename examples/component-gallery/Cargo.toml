@@ -12,14 +12,14 @@ license.workspace = true
 # flags. `--no-default-features --features wgpu` is the bitmap-fallback
 # opt-out path.
 default = ["wgpu", "slug"]
-wgpu = ["showcase-common/wgpu", "mkui/wgpu"]
-slug = ["showcase-common/slug", "mkui/slug"]
+wgpu = ["showcase-common/wgpu", "mikui/wgpu"]
+slug = ["showcase-common/slug", "mikui/slug"]
 
 [dependencies]
-# `default-features = false` on both: showcase-common and mkui each default
+# `default-features = false` on both: showcase-common and mikui each default
 # to `slug`-on. Pinning it here is what makes this crate's own
 # `default`/`slug` features above the actual source of truth, so
 # `--no-default-features --features wgpu` really does suppress Slug instead
 # of it leaking back in through either dependency's own default.
 showcase-common = { path = "../showcase-common", default-features = false }
-mkui = { path = "../../crates/mkui", default-features = false }
+mikui = { path = "../../crates/mkui", default-features = false }

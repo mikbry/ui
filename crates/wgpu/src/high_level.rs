@@ -1,53 +1,53 @@
-//! High-level `Mkui` entry point for the wgpu backend.
+//! High-level `Mikui` entry point for the wgpu backend.
 //! Provides the declarative AppTree path plus `with_scene` as a retained
 //! low-level raw-scene escape hatch.
 //!
 //! Sprint 5 (issue #56): the entry point now mirrors the web + console
-//! backends — `Mkui::new()?.child(...).run()` — built on the
-//! `mkui_runtime::AppTree` substrate via [`mkui_core::components::Mkui`].
+//! backends — `Mikui::new()?.child(...).run()` — built on the
+//! `mikui_runtime::AppTree` substrate via [`mikui_core::components::Mikui`].
 //! The scene is rebuilt from the tree on every render (eager rebuild on
 //! dirty signal, per ADR 0006 + Codex round-7 Q3).
 //!
-//! [`Mkui::with_scene`] is the **retained low-level escape hatch** for
+//! [`Mikui::with_scene`] is the **retained low-level escape hatch** for
 //! renderer tests, custom HUDs, headless tessellation demos, and future
-//! direct-GPU work (Slug glyph rendering, mkui-vector2d primitives).
-//! Both surfaces — declarative `Mkui::new` and low-level `with_scene` —
+//! direct-GPU work (Slug glyph rendering, mikui-vector2d primitives).
+//! Both surfaces — declarative `Mikui::new` and low-level `with_scene` —
 //! coexist as documented public API. See ADR 0006 §"`with_scene` as
 //! the retained low-level escape hatch".
 
 use std::sync::Arc;
 
-use mkui_core::components::Component;
-use mkui_core::error::MkuiError;
-use mkui_text::TextSystem;
+use mikui_core::components::Component;
+use mikui_core::error::MikuiError;
+use mikui_text::TextSystem;
 #[cfg(feature = "slug")]
-use mkui_text::{CompositeTextSystem, FontId, TextRenderClass};
+use mikui_text::{CompositeTextSystem, FontId, TextRenderClass};
 
 use crate::bridge::{WgpuRenderable, WgpuRendererRegistry};
 use crate::{Scene, Size, WgpuApp};
 
-/// High-level mkui-wgpu entry point. Wraps the [`WgpuApp`] event-loop
+/// High-level mikui-wgpu entry point. Wraps the [`WgpuApp`] event-loop
 /// shell so downstream consumers can hand the bridge crate a single
 /// type and let it decide whether to drive a winit event loop, a
 /// headless tessellation pass, or (later) a web canvas.
 ///
 /// Two construction paths, both supported as documented public API:
 ///
-/// - **Declarative (recommended for app code)** — `Mkui::new()?.child(...).run()`.
-///   Builds an `mkui_runtime::AppTree` via `mkui_core`'s lowering
+/// - **Declarative (recommended for app code)** — `Mikui::new()?.child(...).run()`.
+///   Builds an `mikui_runtime::AppTree` via `mikui_core`'s lowering
 ///   registry; the walker projects it into a scene per frame. This is
 ///   the cross-binding identity the web and console backends also expose.
-/// - **Low-level escape hatch** — `Mkui::with_scene(scene).run()`. Hands
+/// - **Low-level escape hatch** — `Mikui::with_scene(scene).run()`. Hands
 ///   a pre-built `Scene` to the renderer unchanged. The right surface
 ///   for renderer tests, custom HUDs, headless tessellation demos, and
-///   future direct-GPU work (Slug glyph rendering, mkui-vector2d
+///   future direct-GPU work (Slug glyph rendering, mikui-vector2d
 ///   primitives). See ADR 0006.
-pub struct Mkui {
+pub struct Mikui {
     app: WgpuApp,
     /// Stored alongside `app` so `.child()` can lower into the runtime
     /// tree without unwrapping the `Option`. Moved into the app on
     /// `.run()`.
-    core: Option<mkui_core::components::Mkui>,
+    core: Option<mikui_core::components::Mikui>,
     registry: Option<WgpuRendererRegistry>,
     /// Optional explicitly-supplied text system (#66). When `Some`, it is
     /// threaded into the `WgpuApp` on `.run()` so the declarative path renders
@@ -55,7 +55,7 @@ pub struct Mkui {
     /// and is **never** replaced during `run` or a per-frame rebuild.
     text_system: Option<Arc<dyn TextSystem>>,
     /// Optional `FontId` component text should route through the Slug lane
-    /// against (#311), set via [`Mkui::with_slug_font`]. Threaded into the
+    /// against (#311), set via [`Mikui::with_slug_font`]. Threaded into the
     /// `WgpuApp` on `.run()` alongside `text_system` — the two travel
     /// together because a `FontId` is only meaningful against the text
     /// system it was registered on.
@@ -63,11 +63,11 @@ pub struct Mkui {
     slug_font_id: Option<FontId>,
 }
 
-impl Mkui {
-    pub fn new() -> Result<Self, MkuiError> {
+impl Mikui {
+    pub fn new() -> Result<Self, MikuiError> {
         Ok(Self {
             app: WgpuApp::new(Scene::new(Size::new(1280.0, 720.0))),
-            core: Some(mkui_core::components::Mkui::new()),
+            core: Some(mikui_core::components::Mikui::new()),
             registry: Some(WgpuRendererRegistry::with_defaults()),
             text_system: None,
             #[cfg(feature = "slug")]
@@ -75,12 +75,12 @@ impl Mkui {
         })
     }
 
-    /// Wrap a pre-built [`mkui_core::components::Mkui`] (and its
+    /// Wrap a pre-built [`mikui_core::components::Mikui`] (and its
     /// `AppTree`) so the wgpu backend can run it. Used by examples and
     /// FFI bindings that build the tree directly via `tree.push_custom`
     /// for `NodeKind::Custom` nodes (the `examples/atoms-on-wgpu`
     /// showcase routes through this).
-    pub fn from_core(core: mkui_core::components::Mkui) -> Result<Self, MkuiError> {
+    pub fn from_core(core: mikui_core::components::Mikui) -> Result<Self, MikuiError> {
         Ok(Self {
             app: WgpuApp::new(Scene::new(Size::new(1280.0, 720.0))),
             core: Some(core),
@@ -91,7 +91,7 @@ impl Mkui {
         })
     }
 
-    /// Wrap a pre-built [`mkui_core::components::Mkui`] **and an explicitly
+    /// Wrap a pre-built [`mikui_core::components::Mikui`] **and an explicitly
     /// supplied text system** (#66).
     ///
     /// This is the declarative path's seam for a custom/composite text system:
@@ -101,11 +101,11 @@ impl Mkui {
     /// instead of falling back to the bitmap default, and it is never replaced
     /// during a per-frame scene rebuild.
     ///
-    /// [`CompositeTextSystem`]: mkui_text::CompositeTextSystem
+    /// [`CompositeTextSystem`]: mikui_text::CompositeTextSystem
     pub fn from_core_with_text_system(
-        core: mkui_core::components::Mkui,
+        core: mikui_core::components::Mikui,
         text_system: Arc<dyn TextSystem>,
-    ) -> Result<Self, MkuiError> {
+    ) -> Result<Self, MikuiError> {
         Ok(Self {
             app: WgpuApp::new(Scene::new(Size::new(1280.0, 720.0))),
             core: Some(core),
@@ -133,16 +133,16 @@ impl Mkui {
     /// [`WgpuApp`] (via [`WgpuApp::with_app_tree_and_text_system`] +
     /// [`WgpuApp::set_slug_font_id`]), and neither is replaced during a
     /// per-frame rebuild — same retention contract as
-    /// [`Mkui::from_core_with_text_system`].
+    /// [`Mikui::from_core_with_text_system`].
     #[cfg(feature = "slug")]
     pub fn with_slug_font(
         mut self,
         text_system: CompositeTextSystem,
         font_id: FontId,
-    ) -> Result<Self, MkuiError> {
+    ) -> Result<Self, MikuiError> {
         if text_system.render_class(font_id) != Some(TextRenderClass::Slug) {
-            return Err(MkuiError::initialization(
-                "Mkui::with_slug_font: font_id is not registered as a Slug-class face on the supplied text system",
+            return Err(MikuiError::initialization(
+                "Mikui::with_slug_font: font_id is not registered as a Slug-class face on the supplied text system",
             ));
         }
         self.text_system = Some(Arc::new(text_system));
@@ -150,16 +150,16 @@ impl Mkui {
         Ok(self)
     }
 
-    /// Build a `Mkui` from a pre-built [`Scene`] of raw render primitives.
+    /// Build a `Mikui` from a pre-built [`Scene`] of raw render primitives.
     ///
     /// This is the **low-level escape hatch** for renderer tests, custom
     /// HUDs, headless tessellation demos, and future direct-GPU
-    /// experiments (Slug glyph rendering, mkui-vector2d primitives).
-    /// For typical declarative UI, use [`Mkui::new`] and build a runtime
+    /// experiments (Slug glyph rendering, mikui-vector2d primitives).
+    /// For typical declarative UI, use [`Mikui::new`] and build a runtime
     /// tree via [`Component`]s instead.
     ///
     /// `with_scene` is a **permanent** low-level surface, not a
-    /// deprecated path. The declarative `Mkui::new` API is the cross-
+    /// deprecated path. The declarative `Mikui::new` API is the cross-
     /// binding public identity; `with_scene` continues to exist as a
     /// documented direct-to-renderer entry point. See ADR 0006
     /// §"`with_scene` as the retained low-level escape hatch".
@@ -175,8 +175,8 @@ impl Mkui {
     }
 
     /// Append a child to the runtime tree. Panics on a class-parse error
-    /// to match the v0.4.x infallible builder surface (`mkui-core`'s
-    /// `Mkui::child` does the same — `Mkui::try_child` is the fallible
+    /// to match the v0.4.x infallible builder surface (`mikui-core`'s
+    /// `Mikui::child` does the same — `Mikui::try_child` is the fallible
     /// variant when callers need to surface the error).
     pub fn child(mut self, child: impl Component + 'static) -> Self {
         if let Some(core) = self.core.take() {
@@ -214,7 +214,7 @@ impl Mkui {
     /// Native entry point: builds a winit event loop, hands the wrapped
     /// `WgpuApp` to it, and runs until the window is closed.
     ///
-    /// Calling `run` consumes the `Mkui` because winit's event loop
+    /// Calling `run` consumes the `Mikui` because winit's event loop
     /// expects exclusive ownership of the application handler.
     ///
     /// When the `HEADLESS=1` environment variable is set, the event loop
@@ -222,9 +222,9 @@ impl Mkui {
     /// criterion #18) routes through this so CI can validate the bridge
     /// without a display server.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn run(self) -> Result<(), MkuiError> {
+    pub fn run(self) -> Result<(), MikuiError> {
         let event_loop = winit::event_loop::EventLoop::new()
-            .map_err(|e| MkuiError::initialization(format!("event loop init failed: {e}")))?;
+            .map_err(|e| MikuiError::initialization(format!("event loop init failed: {e}")))?;
 
         let mut app = self.into_app();
 
@@ -234,7 +234,7 @@ impl Mkui {
 
         event_loop
             .run_app(&mut app)
-            .map_err(|e| MkuiError::rendering(format!("event loop run failed: {e}")))
+            .map_err(|e| MikuiError::rendering(format!("event loop run failed: {e}")))
     }
 
     /// Resolve `self` into the live [`WgpuApp`] `run` hands to the event
@@ -246,7 +246,7 @@ impl Mkui {
     /// and/or `slug_font_id` (#311 review follow-up): before this fix, the
     /// `with_scene` escape-hatch path (the `else` arm below) took `self.app`
     /// as-is, discarding whatever `with_slug_font` / a custom text system
-    /// had set on `self` — so `Mkui::with_scene(scene).with_slug_font(...)`
+    /// had set on `self` — so `Mikui::with_scene(scene).with_slug_font(...)`
     /// silently had no effect, even though [`Renderer::render`] draws
     /// `WgpuApp::scene`/`WgpuApp::text_system` identically regardless of
     /// which constructor built the app. There is no reason `with_scene`
@@ -293,51 +293,51 @@ impl Mkui {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_core::components::{Button, Text, View};
-    use mkui_runtime::{ButtonVariant, TextVariant};
+    use mikui_core::components::{Button, Text, View};
+    use mikui_runtime::{ButtonVariant, TextVariant};
 
     #[test]
     fn new_starts_with_a_declarative_core() {
-        let mkui = Mkui::new().expect("Mkui::new");
+        let mikui = Mikui::new().expect("Mikui::new");
         // Internals are private, but children_len through the bridge is
         // observable through the test build of the rebuild path.
-        assert!(mkui.core.is_some());
-        assert!(mkui.registry.is_some());
+        assert!(mikui.core.is_some());
+        assert!(mikui.registry.is_some());
     }
 
     #[test]
     fn child_appends_to_the_runtime_tree() {
-        let mkui = Mkui::new()
-            .expect("Mkui::new")
+        let mikui = Mikui::new()
+            .expect("Mikui::new")
             .child(View::new().child(Text::new("hello").variant(TextVariant::Heading1)));
-        let core = mkui.core.as_ref().expect("core present");
+        let core = mikui.core.as_ref().expect("core present");
         assert_eq!(core.children_len(), 1, "one top-level child under root");
     }
 
     #[test]
     fn child_chains_multiple_builders() {
-        let mkui = Mkui::new()
-            .expect("Mkui::new")
+        let mikui = Mikui::new()
+            .expect("Mikui::new")
             .child(Text::new("title").variant(TextVariant::Heading1))
             .child(
                 Button::new("Press")
                     .variant(ButtonVariant::Primary)
                     .on_press(|| {}),
             );
-        let core = mkui.core.as_ref().expect("core present");
+        let core = mikui.core.as_ref().expect("core present");
         assert_eq!(core.children_len(), 2);
     }
 
     #[test]
     fn from_core_with_text_system_stores_the_supplied_system() {
-        use mkui_text::CompositeTextSystem;
+        use mikui_text::CompositeTextSystem;
         // #66: the declarative seam for a custom/composite text system retains
         // it for `run` to thread into the live `WgpuApp`.
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let ts: Arc<dyn TextSystem> = Arc::new(CompositeTextSystem::new());
-        let mkui = Mkui::from_core_with_text_system(core, Arc::clone(&ts)).expect("ctor");
-        assert!(mkui.core.is_some(), "declarative core present");
-        let stored = mkui.text_system.as_ref().expect("text system retained");
+        let mikui = Mikui::from_core_with_text_system(core, Arc::clone(&ts)).expect("ctor");
+        assert!(mikui.core.is_some(), "declarative core present");
+        let stored = mikui.text_system.as_ref().expect("text system retained");
         assert!(
             Arc::ptr_eq(stored, &ts),
             "the exact supplied text system is retained, not a bitmap default"
@@ -361,18 +361,18 @@ mod tests {
             )
             .expect("Abel registers");
 
-        let mkui = Mkui::new()
-            .expect("Mkui::new")
+        let mikui = Mikui::new()
+            .expect("Mikui::new")
             .with_slug_font(text_system, font_id)
             .expect("a Slug-class font_id on its own text system must be accepted");
 
         assert_eq!(
-            mkui.slug_font_id,
+            mikui.slug_font_id,
             Some(font_id),
             "the supplied font_id is retained for `run` to thread into `WgpuApp`"
         );
         assert!(
-            mkui.text_system.is_some(),
+            mikui.text_system.is_some(),
             "with_slug_font must also install the text system it registered font_id on"
         );
     }
@@ -387,8 +387,8 @@ mod tests {
     #[test]
     fn with_slug_font_rejects_a_font_id_not_registered_as_slug() {
         let text_system = CompositeTextSystem::new();
-        let result = Mkui::new()
-            .expect("Mkui::new")
+        let result = Mikui::new()
+            .expect("Mikui::new")
             .with_slug_font(text_system, FontId::BITMAP);
         let message = match result {
             Ok(_) => panic!("FontId::BITMAP is never a Slug-class face"),
@@ -405,8 +405,8 @@ mod tests {
         // `new` / `from_core` / `with_scene` leave the text system unset so the
         // renderer keeps the bitmap default — only the explicit constructor opts
         // in (#66).
-        assert!(Mkui::new().expect("new").text_system.is_none());
-        assert!(Mkui::with_scene(Scene::new(Size::new(1.0, 1.0)))
+        assert!(Mikui::new().expect("new").text_system.is_none());
+        assert!(Mikui::with_scene(Scene::new(Size::new(1.0, 1.0)))
             .text_system
             .is_none());
     }
@@ -414,9 +414,9 @@ mod tests {
     #[test]
     fn with_scene_skips_the_runtime_path() {
         let scene = Scene::new(Size::new(640.0, 480.0));
-        let mkui = Mkui::with_scene(scene);
+        let mikui = Mikui::with_scene(scene);
         assert!(
-            mkui.core.is_none(),
+            mikui.core.is_none(),
             "with_scene must not allocate a runtime core; it's the raw-scene escape hatch"
         );
     }
@@ -424,16 +424,16 @@ mod tests {
     /// #311 review follow-up regression. Before this fix, `into_app`'s
     /// `with_scene` branch (`run`'s `else { self.app }` arm) took
     /// `self.app` as-is, discarding whatever `with_slug_font` had set on
-    /// `self` — so `Mkui::with_scene(scene).with_slug_font(ts, font_id)`
+    /// `self` — so `Mikui::with_scene(scene).with_slug_font(ts, font_id)`
     /// compiled, ran, and silently stayed on the bitmap lane. `Renderer`
     /// draws `WgpuApp::scene`/`WgpuApp::text_system` the same way
-    /// regardless of which `Mkui` constructor built the app, so there is
+    /// regardless of which `Mikui` constructor built the app, so there is
     /// no reason `with_scene` should support less than the declarative
     /// path here.
     #[cfg(feature = "slug")]
     #[test]
     fn with_scene_applies_with_slug_font_through_into_app() {
-        use mkui_text::{LayoutSpec, TextRenderClass};
+        use mikui_text::{LayoutSpec, TextRenderClass};
 
         let mut text_system = CompositeTextSystem::new();
         let font_id = text_system
@@ -444,7 +444,7 @@ mod tests {
             .expect("Abel registers");
 
         let scene = Scene::new(Size::new(640.0, 480.0));
-        let app = Mkui::with_scene(scene)
+        let app = Mikui::with_scene(scene)
             .with_slug_font(text_system, font_id)
             .expect("Abel is Slug-class")
             .into_app();

@@ -27,7 +27,7 @@ use crate::types::{CornerRadii, Quad, Rect, Size};
 #[cfg(feature = "slug")]
 use crate::types::PlacedVectorPath;
 #[cfg(feature = "slug")]
-use mkui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 #[cfg(feature = "slug")]
 use std::sync::{Arc, LazyLock};
 
@@ -496,9 +496,9 @@ mod tests {
         // encode (`.ok()?`), which would make the dot invisible on the
         // `slug` lane with no visible error — so this must be checked
         // directly, not inferred from `dot()` only building a primitive.
-        use mkui_vector2d::{encode_vector_path, SlugConfig};
+        use mikui_vector2d::{encode_vector_path, SlugConfig};
 
-        // Mirrors `mkui_vector2d_wgpu`'s private `default_path_config`
+        // Mirrors `mikui_vector2d_wgpu`'s private `default_path_config`
         // exactly (band counts 8x8, revision 1) — the real call site's
         // config.
         let config = SlugConfig::new(8, 8, 1);

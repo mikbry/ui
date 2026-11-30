@@ -1,7 +1,7 @@
-# mkui Component Gallery
+# mikui Component Gallery
 
-A native (`mkui-wgpu`) catalogue of every component currently promoted into
-the shared `mkui-core` contract — today, [`Button`](../../crates/core/src/components.rs)
+A native (`mikui-wgpu`) catalogue of every component currently promoted into
+the shared `mikui-core` contract — today, [`Button`](../../crates/core/src/components.rs)
 and [`Card`](../../crates/core/src/components.rs). One section per
 component, with its meaningful state variants shown side by side.
 
@@ -22,7 +22,7 @@ row there as each component clears the three-backend bar.
 cargo run -p component-gallery --release
 ```
 
-Opens a window (title `mkui`) rendering the gallery. Close the window, or
+Opens a window (title `mikui`) rendering the gallery. Close the window, or
 `Ctrl+C` the process, to exit.
 
 ### CI / headless smoke
@@ -56,7 +56,7 @@ documented comparison table against the same pinned shadcn/ui reference
 ## Growing this gallery
 
 As [#270](https://github.com/mikbry/ui/issues/270)'s promotion programme
-lifts more components into the shared `mkui-core` contract, add that
+lifts more components into the shared `mikui-core` contract, add that
 component's section to `create_gallery_ui` in
 [`examples/showcase-common/src/lib.rs`](../showcase-common/src/lib.rs) in
 the same PR — see the doc comment on `create_gallery_ui` for the

@@ -6,64 +6,64 @@
   "deviceScaleFactor": 1,
   "shots": [
     {
-      "name": "mkui-light-desktop.png",
-      "page": "mkui",
+      "name": "mikui-light-desktop.png",
+      "page": "mikui",
       "theme": "light",
       "width": 1280,
       "label": "desktop",
       "focus": "button"
     },
     {
-      "name": "mkui-light-desktop-input-focus.png",
-      "page": "mkui",
+      "name": "mikui-light-desktop-input-focus.png",
+      "page": "mikui",
       "theme": "light",
       "width": 1280,
       "label": "desktop",
       "focus": "input"
     },
     {
-      "name": "mkui-light-narrow.png",
-      "page": "mkui",
+      "name": "mikui-light-narrow.png",
+      "page": "mikui",
       "theme": "light",
       "width": 500,
       "label": "narrow",
       "focus": "button"
     },
     {
-      "name": "mkui-light-narrow-input-focus.png",
-      "page": "mkui",
+      "name": "mikui-light-narrow-input-focus.png",
+      "page": "mikui",
       "theme": "light",
       "width": 500,
       "label": "narrow",
       "focus": "input"
     },
     {
-      "name": "mkui-dark-desktop.png",
-      "page": "mkui",
+      "name": "mikui-dark-desktop.png",
+      "page": "mikui",
       "theme": "dark",
       "width": 1280,
       "label": "desktop",
       "focus": "button"
     },
     {
-      "name": "mkui-dark-desktop-input-focus.png",
-      "page": "mkui",
+      "name": "mikui-dark-desktop-input-focus.png",
+      "page": "mikui",
       "theme": "dark",
       "width": 1280,
       "label": "desktop",
       "focus": "input"
     },
     {
-      "name": "mkui-dark-narrow.png",
-      "page": "mkui",
+      "name": "mikui-dark-narrow.png",
+      "page": "mikui",
       "theme": "dark",
       "width": 500,
       "label": "narrow",
       "focus": "button"
     },
     {
-      "name": "mkui-dark-narrow-input-focus.png",
-      "page": "mkui",
+      "name": "mikui-dark-narrow-input-focus.png",
+      "page": "mikui",
       "theme": "dark",
       "width": 500,
       "label": "narrow",

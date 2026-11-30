@@ -29,12 +29,12 @@
 //! Gated on `gpu-tests`: like #106's other GPU acceptance tests this needs a
 //! real Vulkan/Lavapipe adapter and hard-fails (no silent skip) if none is
 //! present. It runs on the dedicated `gpu-offscreen` CI job
-//! (`cargo test -p mkui-wgpu --features gpu-tests`); the default displayless
+//! (`cargo test -p mikui-wgpu --features gpu-tests`); the default displayless
 //! matrix only compiles it (`--all-features --no-run`).
 
 #![cfg(feature = "gpu-tests")]
 
-use mkui_wgpu::{Color, OffscreenRenderer};
+use mikui_wgpu::{Color, OffscreenRenderer};
 
 /// Square target so a 64-wide `Rgba8` row is exactly 256 bytes — already at
 /// wgpu's `COPY_BYTES_PER_ROW_ALIGNMENT`, so readback needs no row-padding

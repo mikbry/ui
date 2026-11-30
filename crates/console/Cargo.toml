@@ -1,13 +1,13 @@
 [package]
-name = "mkui-console"
+name = "mikui-console"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
 [dependencies]
-mkui-core = { path = "../core" }
-mkui-runtime = { path = "../runtime" }
+mikui-core = { path = "../core" }
+mikui-runtime = { path = "../runtime" }
 crossterm = { workspace = true }
 thiserror = { workspace = true }
 # `"menu_list"` `NodeKind::Custom` props decoding (#189).

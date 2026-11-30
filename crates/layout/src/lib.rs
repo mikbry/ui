@@ -1,21 +1,21 @@
 #![forbid(unsafe_code)]
-//! # mkui-layout — backend-neutral flex layout engine over `AppTree`
+//! # mikui-layout — backend-neutral flex layout engine over `AppTree`
 //!
-//! Issue #63 (F1 of the mkui goal/course-correction foundations, dated
-//! 2026-11-16): Sprint 5's `mkui-wgpu` walker shipped a deliberately small,
+//! Issue #63 (F1 of the mikui goal/course-correction foundations, dated
+//! 2026-11-16): Sprint 5's `mikui-wgpu` walker shipped a deliberately small,
 //! wgpu-local layout pass (top-down vertical flow — see that crate's
 //! `walker.rs` module docs) as a bridge move, not a permanent architecture.
 //! This crate is the shared substrate that move always pointed at: it
-//! consumes [`mkui_runtime::AppTree`] + [`mkui_runtime::ResolvedStyle`]
+//! consumes [`mikui_runtime::AppTree`] + [`mikui_runtime::ResolvedStyle`]
 //! directly, measures `Text`/`Button`/`Custom` leaves through a
 //! caller-supplied [`LeafMeasure`] callback (never shaping a glyph itself),
 //! and returns computed border-box rects keyed by
-//! [`mkui_runtime::NodeId`] — usable by any backend, not just wgpu.
+//! [`mikui_runtime::NodeId`] — usable by any backend, not just wgpu.
 //!
 //! ## What's in scope today
 //!
 //! A from-scratch flex algorithm (row/column, wrap, grow/shrink,
-//! justify/align, gap, min/max) over the token set `mkui-runtime`'s class
+//! justify/align, gap, min/max) over the token set `mikui-runtime`'s class
 //! parser already resolves: `flex`, `flex-col`, `flex-wrap`, `flex-1`,
 //! `items-center`, `justify-between`/`justify-center`, `gap-*`/`space-x-*`/
 //! `space-y-*`, padding/margin tokens, `container`/`max-w-4xl`/`h-16`/
@@ -29,22 +29,22 @@
 //! stay empty) — a consuming backend converts this crate's own
 //! [`Point`]/[`Size`]/[`Rect`] into its own geometry at the call site.
 //!
-//! ## Status: the `mkui-wgpu` walker calls this crate (#287)
+//! ## Status: the `mikui-wgpu` walker calls this crate (#287)
 //!
 //! "The wgpu walker can consume computed rects instead of owning permanent
 //! layout logic" (issue #63 acceptance criterion) started as a claim about
-//! *compatibility* only, proven by `mkui-wgpu`'s own
-//! `tests/mkui_layout_interop.rs` (originally a dev-dependency test: this
+//! *compatibility* only, proven by `mikui-wgpu`'s own
+//! `tests/mikui_layout_interop.rs` (originally a dev-dependency test: this
 //! crate laying out the canonical showcase tree with a measurer that wraps
-//! the walker's own `&dyn mkui_text::TextSystem`, then converting the
-//! resulting rects into `mkui_wgpu::types::Rect`). Issue #287 did the real
-//! surgery that claim deferred: `mkui-wgpu`'s `walker.rs` now calls
+//! the walker's own `&dyn mikui_text::TextSystem`, then converting the
+//! resulting rects into `mikui_wgpu::types::Rect`). Issue #287 did the real
+//! surgery that claim deferred: `mikui-wgpu`'s `walker.rs` now calls
 //! [`compute_layout`] directly via its own `WgpuLeafMeasure` (promoted from
 //! that interop test's sketch), and its `WalkCache` was redesigned to key
 //! subtree reuse on each node's own computed rect instead of the
 //! `cursor_y`/`content_x`/`content_width` triple a combined render-and-
 //! measure pass used to produce. Falsifiable check:
-//! `grep -n "mkui_layout" crates/wgpu/src/walker.rs` returns the
+//! `grep -n "mikui_layout" crates/wgpu/src/walker.rs` returns the
 //! walker's own call into [`compute_layout`] (in `walk_app_tree_inner`), not
 //! just this module doc comment's own mentions.
 
@@ -58,8 +58,8 @@ pub use measure::{LeafMeasure, Measured};
 
 #[cfg(test)]
 mod tests {
-    use mkui_runtime::{AppTree, ButtonVariant, NodeId, ResolvedStyle, TextVariant};
-    use mkui_text::{
+    use mikui_runtime::{AppTree, ButtonVariant, NodeId, ResolvedStyle, TextVariant};
+    use mikui_text::{
         BitmapTextSystem, FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings,
     };
 
@@ -67,7 +67,7 @@ mod tests {
 
     /// Deterministic fake measurer — exact-pixel assertions on the
     /// canonical showcase tree must not depend on real glyph metrics, which
-    /// can legitimately change as `mkui-text` grows. 8px per character,
+    /// can legitimately change as `mikui-text` grows. 8px per character,
     /// wraps greedily at whole characters when a `max_width_px` is given.
     struct FakeMeasure {
         char_width: f32,
@@ -119,7 +119,7 @@ mod tests {
             _max_width_px: Option<f32>,
         ) -> Measured {
             // Buttons never wrap — pad the label's natural width, fixed
-            // height, same shape as the `mkui-wgpu` theme's button box.
+            // height, same shape as the `mikui-wgpu` theme's button box.
             let label_width = self.measure_str(label, None).size.width;
             Measured::new(label_width + 32.0, 36.0)
         }
@@ -134,7 +134,7 @@ mod tests {
             // A text field fills whatever width it's given, same as a real
             // `<input>`; with no definite width (a Row's flex-basis query)
             // report the wider of value/placeholder's natural width, fixed
-            // height matching the `mkui-wgpu` theme's input box.
+            // height matching the `mikui-wgpu` theme's input box.
             match max_width_px {
                 Some(width) => Measured::new(width, 28.0),
                 None => {
@@ -147,10 +147,10 @@ mod tests {
     }
 
     /// Rebuilds `examples/showcase-common::create_showcase_ui`'s structure
-    /// directly against `mkui_runtime::AppTree` (the same level
-    /// `mkui-wgpu`'s own walker tests build at) rather than depending on
-    /// the `showcase-common`/`mkui` crates, which enable a primary backend
-    /// feature on the `mkui` bridge and would risk Cargo feature
+    /// directly against `mikui_runtime::AppTree` (the same level
+    /// `mikui-wgpu`'s own walker tests build at) rather than depending on
+    /// the `showcase-common`/`mikui` crates, which enable a primary backend
+    /// feature on the `mikui` bridge and would risk Cargo feature
     /// unification tripping the workspace's one-backend `compile_error!`
     /// guard (see the root `Cargo.toml`'s `default-members` comment).
     struct ShowcaseTree {
@@ -384,8 +384,8 @@ mod tests {
         );
     }
 
-    /// A real `mkui-text` leaf measurer — satisfies the AC that text leaves
-    /// are measured through an explicit callback into `mkui-text`, wired to
+    /// A real `mikui-text` leaf measurer — satisfies the AC that text leaves
+    /// are measured through an explicit callback into `mikui-text`, wired to
     /// the permanent bitmap debug-fallback system (ADR 0002).
     struct BitmapMeasure {
         system: BitmapTextSystem,
@@ -405,7 +405,7 @@ mod tests {
                 font_generation: 0,
                 font_size_px,
                 line_height_px: (font_size_px * 1.25).max(font_size_px + 2.0),
-                align: mkui_text::TextAlign::Start,
+                align: mikui_text::TextAlign::Start,
                 max_lines: None,
                 hinting: HintingMode::None,
                 variations: VariationSettings::empty(),
@@ -486,8 +486,8 @@ mod tests {
         let image = tree
             .push_image(
                 row,
-                mkui_runtime::ImageSource::Texture(mkui_runtime::TextureHandle(1)),
-                mkui_runtime::ImageFit::Cover,
+                mikui_runtime::ImageSource::Texture(mikui_runtime::TextureHandle(1)),
+                mikui_runtime::ImageFit::Cover,
                 40,
                 20,
                 "",
@@ -515,8 +515,8 @@ mod tests {
         let image = tree
             .push_image(
                 row,
-                mkui_runtime::ImageSource::Texture(mkui_runtime::TextureHandle(1)),
-                mkui_runtime::ImageFit::Contain,
+                mikui_runtime::ImageSource::Texture(mikui_runtime::TextureHandle(1)),
+                mikui_runtime::ImageFit::Contain,
                 40,
                 20,
                 "flex-1",
@@ -1082,8 +1082,8 @@ mod tests {
         let image = tree
             .push_image(
                 column,
-                mkui_runtime::ImageSource::Texture(mkui_runtime::TextureHandle(1)),
-                mkui_runtime::ImageFit::Cover,
+                mikui_runtime::ImageSource::Texture(mikui_runtime::TextureHandle(1)),
+                mikui_runtime::ImageFit::Cover,
                 40,
                 20,
                 "",

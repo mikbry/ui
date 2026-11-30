@@ -1,5 +1,5 @@
 /* Same public import recipe as crates/web/README.md. */
-@layer theme, base, mkui-defaults, components, utilities;
+@layer theme, base, mikui-defaults, components, utilities;
 @import "tailwindcss" source(none);
 @import "../../crates/web/styles.css";
 @source "./cascade.html";

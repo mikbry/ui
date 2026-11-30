@@ -8,7 +8,7 @@
 //!       on visual review, 'A' is the canonical inspection target per the
 //!       issue body).
 
-use mkui_text::{
+use mikui_text::{
     bitmap_glyph, bitmap_scale, cache_key_for, BitmapTextSystem, GlyphFormat, LayoutSpec,
     TextAlign, TextSystem, GLYPH_ADVANCE_PX, GLYPH_CELL_WIDTH_PX,
 };
@@ -53,7 +53,7 @@ fn pangram_wraps_to_multiple_lines_under_fixed_width() {
     assert!(runs.len() <= 4, "max_lines must clamp the output");
     let glyph_count_per_run = runs.iter().map(|r| r.glyphs.len()).collect::<Vec<_>>();
     let expected_max =
-        mkui_text::max_glyphs_for_width(max_width, GLYPH_ADVANCE_PX, GLYPH_CELL_WIDTH_PX);
+        mikui_text::max_glyphs_for_width(max_width, GLYPH_ADVANCE_PX, GLYPH_CELL_WIDTH_PX);
     for count in &glyph_count_per_run {
         assert!(
             *count <= expected_max,

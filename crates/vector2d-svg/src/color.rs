@@ -7,8 +7,8 @@
 //! out to need it (deferred, not forgotten).
 
 /// A straight-alpha color in `[0.0, 1.0]` per channel, matching the
-/// convention `mkui_wgpu::types::Color` already uses for its RGBA fields
-/// (this crate does not depend on `mkui-wgpu`, so it defines its own).
+/// convention `mikui_wgpu::types::Color` already uses for its RGBA fields
+/// (this crate does not depend on `mikui-wgpu`, so it defines its own).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
     pub r: f32,

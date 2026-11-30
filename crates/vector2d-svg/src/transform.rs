@@ -5,14 +5,14 @@
 //! ("`transform`'s translate/scale/rotate/skew/matrix"). Any other function
 //! name is a typed rejection.
 //!
-//! [`mkui_vector2d::Affine2`]'s `a b c d tx ty` fields are already defined to
+//! [`mikui_vector2d::Affine2`]'s `a b c d tx ty` fields are already defined to
 //! match SVG's `matrix(a, b, c, d, e, f)` convention (see that struct's own
 //! docs), so this module builds `Affine2` values directly in **SVG space**
-//! (y-down) — the y-flip into `mkui-vector2d`'s y-up convention is applied
+//! (y-down) — the y-flip into `mikui-vector2d`'s y-up convention is applied
 //! once, centrally, in [`crate::document`] when a shape's accumulated CTM is
 //! finalized, not per-function here.
 
-use mkui_vector2d::Affine2;
+use mikui_vector2d::Affine2;
 
 /// Compose two SVG-space transforms as `outer ∘ inner`: a point is mapped by
 /// `inner` first, then by `outer` — i.e. `outer.transform_point(inner.transform_point(p))`.
@@ -148,7 +148,7 @@ fn rotate(deg: f32) -> Affine2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_vector2d::Vec2;
+    use mikui_vector2d::Vec2;
 
     #[test]
     fn translate_alone() {

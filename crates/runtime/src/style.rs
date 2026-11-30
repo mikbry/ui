@@ -1,8 +1,8 @@
 //! Class-string parser and the [`ResolvedStyle`] it produces.
 //!
-//! mkui uses Tailwind-shaped utility class strings (`"flex items-center px-4"`).
-//! Until Sprint 4 the parser lived nowhere — `mkui-web` passed strings straight
-//! to the DOM, the console backend ignored them, and `mkui-wgpu` was about to
+//! mikui uses Tailwind-shaped utility class strings (`"flex items-center px-4"`).
+//! Until Sprint 4 the parser lived nowhere — `mikui-web` passed strings straight
+//! to the DOM, the console backend ignored them, and `mikui-wgpu` was about to
 //! grow a third parallel implementation. The runtime now owns the parse so
 //! every binding sees the same `ResolvedStyle`, and parity tests can compare
 //! the resolved structure across Rust / C / Python construction.
@@ -11,7 +11,7 @@
 //!
 //! The parser used to accept exactly 39 (then 44) literal tokens and reject
 //! everything else — including the README's own `justify-center` example,
-//! and any typo, with a hard panic at `Mkui::child`. #269 replaces that with:
+//! and any typo, with a hard panic at `Mikui::child`. #269 replaces that with:
 //!
 //! - **Scale-based matching** — a numeric utility (`gap-*`, `p-*`, `px-*`,
 //!   `py-*`, `mb-*`, `mt-*`, `h-*`, `space-x-*`, `space-y-*`) is valid for
@@ -40,23 +40,23 @@
 //! and how its own interaction-state signal feeds [`ResolvedStyle::hover_colors`]
 //! / [`ResolvedStyle::disabled_colors`]:
 //!
-//! - **`mkui-console`** (#269) applies `hover_colors()` while a `Button` is
+//! - **`mikui-console`** (#269) applies `hover_colors()` while a `Button` is
 //!   the current keyboard selection — a terminal's closest equivalent to
 //!   mouse hover — and (#294) `disabled_colors()` while a `Button` is
 //!   disabled.
-//! - **`mkui-wgpu`** (#294) feeds its real pointer-hover `NodeId`
+//! - **`mikui-wgpu`** (#294) feeds its real pointer-hover `NodeId`
 //!   (`crate::pointer::PointerState::hovered` in that crate) into the paint
 //!   walker as host-side view state — see `crate::walker::WalkOptions::hovered_node`
 //!   there, the same "not tree data" treatment #328 gave `ScrollArea`
 //!   offsets — and applies `hover_colors()`/`disabled_colors()` in
 //!   `render_button`, mirroring the console precedent above.
-//! - **`mkui-web` needs no wiring at all.** `crates/web/src/render.rs`
+//! - **`mikui-web` needs no wiring at all.** `crates/web/src/render.rs`
 //!   forwards `node.class.raw()` straight into `set_class_name` (it never
 //!   consumes `ResolvedStyle`), so `hover:`/`focus:`/`disabled:`/`active:`
 //!   classes already get real state-variant behavior for free from the
 //!   browser's own `:hover`/`:focus`/`:disabled`/`:active` pseudo-classes
 //!   plus a Tailwind build step — orthogonal to this parser. This is a
-//!   **documentation-only closure**: there is nothing here for `mkui-web`
+//!   **documentation-only closure**: there is nothing here for `mikui-web`
 //!   to consume. One caveat worth tracking: a class recognised by *this*
 //!   parser is not automatically real CSS — Tailwind's JIT still needs the
 //!   literal class text somewhere under its `content` globs, or in its
@@ -65,7 +65,7 @@
 //!   state-variant/role pairing).
 //!
 //! `active:`/`focus:` have no real backend consumer yet on any backend —
-//! tracked as a follow-up, same as `mkui-wgpu` hover on a non-`Button` leaf.
+//! tracked as a follow-up, same as `mikui-wgpu` hover on a non-`Button` leaf.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -243,7 +243,7 @@ impl ResolvedStyle {
     /// if the class string carried one. `None` when no `hover:` token was
     /// present.
     ///
-    /// A backend with no pointer device (e.g. `mkui-console`, a terminal)
+    /// A backend with no pointer device (e.g. `mikui-console`, a terminal)
     /// may treat its own equivalent interaction state — the current
     /// keyboard selection — as "hovered" and apply this override only while
     /// that state holds, rather than needing real mouse-hover tracking.
@@ -256,8 +256,8 @@ impl ResolvedStyle {
     /// `disabled:` token was present — see [`Self::hover_colors`], which
     /// this mirrors. A backend only consults this while its own `disabled`
     /// flag is already `true`; this method itself does not know whether
-    /// the node is disabled (#294 — `mkui-wgpu`'s `render_button` and
-    /// `mkui-console`'s `button_styled_content` are its first consumers).
+    /// the node is disabled (#294 — `mikui-wgpu`'s `render_button` and
+    /// `mikui-console`'s `button_styled_content` are its first consumers).
     pub fn disabled_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
         self.disabled.as_ref().map(|d| (d.background, d.foreground))
     }
@@ -291,7 +291,7 @@ pub enum ColorRole {
 ///
 /// Since #269, an unrecognised *class* token no longer produces this error —
 /// it is dropped instead (see [`ResolvedStyle::unknown_count`]). The one
-/// remaining source is [`crate`]-external: `mkui-core`'s `LoweringRegistry`
+/// remaining source is [`crate`]-external: `mikui-core`'s `LoweringRegistry`
 /// reuses this type for "no handler registered for this component type",
 /// an unrelated, genuinely fatal construction error.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -307,7 +307,7 @@ impl fmt::Display for ClassParseError {
             Self::UnknownToken(t) => write!(
                 f,
                 "no LowerToTree handler registered for component type {t} — register it via \
-                 `Mkui::register::<T>()` before calling `.child()`",
+                 `Mikui::register::<T>()` before calling `.child()`",
             ),
         }
     }
@@ -317,7 +317,7 @@ impl std::error::Error for ClassParseError {}
 
 /// Defined value set for `justify-*` (#269 acceptance criterion: a scale
 /// example). Only `center`/`between` currently resolve to a `ResolvedStyle`
-/// field — `mkui-layout`'s flex engine implements start/center/between —
+/// field — `mikui-layout`'s flex engine implements start/center/between —
 /// but every value here is accepted as a *valid* utility rather than an
 /// unknown token, which is the generalization the issue asks for.
 const JUSTIFY_VALUES: &[&str] = &["start", "center", "between", "end", "around", "evenly"];
@@ -389,7 +389,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
             if !try_apply_scale(other, out) {
                 out.unknown_count += 1;
                 eprintln!(
-                    "mkui-runtime: unrecognized class token `{other}` — dropped; the \
+                    "mikui-runtime: unrecognized class token `{other}` — dropped; the \
                      element's other classes still apply (#269)"
                 );
             }
@@ -434,7 +434,7 @@ fn apply_state_variant(
         _ => {
             *unknown_count += 1;
             eprintln!(
-                "mkui-runtime: unrecognized class token `{full_token}` — dropped; the \
+                "mikui-runtime: unrecognized class token `{full_token}` — dropped; the \
                  element's other classes still apply (#269)"
             );
             return;
@@ -460,7 +460,7 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
                 "center" => out.justify_center = true,
                 "between" => out.justify_between = true,
                 // start/end/around/evenly: a recognised scale value with no
-                // resolved-field effect yet (mkui-layout's flex engine only
+                // resolved-field effect yet (mikui-layout's flex engine only
                 // implements start/center/between, and start is already the
                 // default) — valid, not unknown.
                 _ => {}
@@ -663,7 +663,7 @@ mod tests {
         // #269's scale example: `justify-*` is valid for any value in a
         // defined set, not just the two literals the showcase used.
         // start/end/around/evenly are accepted (not unknown) even though
-        // `mkui-layout` doesn't resolve them to a distinct field yet.
+        // `mikui-layout` doesn't resolve them to a distinct field yet.
         for value in ["start", "end", "around", "evenly"] {
             let s = StyleClass::from_str(format!("justify-{value}"));
             let r = s.parse().unwrap();
@@ -709,7 +709,7 @@ mod tests {
     fn hover_state_variant_resolves_to_a_color_override() {
         // #269 acceptance criterion: at least one state variant is parsed
         // into structure a backend can apply conditionally (see
-        // `mkui-console`'s selected-row rendering).
+        // `mikui-console`'s selected-row rendering).
         let s = StyleClass::from_str("flex hover:bg-card hover:text-foreground");
         let r = s.parse().unwrap();
         assert!(r.flex, "a hover: token must not block its sibling tokens");

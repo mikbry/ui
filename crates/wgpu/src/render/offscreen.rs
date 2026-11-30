@@ -177,7 +177,7 @@ impl OffscreenRenderer {
             .map_err(|e| OffscreenError::DeviceUnavailable(e.to_string()))?;
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("mkui-wgpu Offscreen Target"),
+            label: Some("mikui-wgpu Offscreen Target"),
             size: wgpu::Extent3d {
                 width,
                 height,
@@ -197,7 +197,7 @@ impl OffscreenRenderer {
         let unpadded = unpadded_bytes_per_row(width);
         let padded = padded_bytes_per_row(width);
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mkui-wgpu Offscreen Readback"),
+            label: Some("mikui-wgpu Offscreen Readback"),
             size: (padded as u64) * (height as u64),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -265,11 +265,11 @@ impl OffscreenRenderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mkui-wgpu Offscreen Clear Encoder"),
+                label: Some("mikui-wgpu Offscreen Clear Encoder"),
             });
         {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mkui-wgpu Offscreen Clear Pass"),
+                label: Some("mikui-wgpu Offscreen Clear Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &self.view,
                     depth_slice: None,
@@ -299,7 +299,7 @@ impl OffscreenRenderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mkui-wgpu Offscreen Readback Encoder"),
+                label: Some("mikui-wgpu Offscreen Readback Encoder"),
             });
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {

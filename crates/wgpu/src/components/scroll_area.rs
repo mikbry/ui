@@ -36,7 +36,7 @@ pub struct ScrollAreaRegions {
 /// Pure track/thumb geometry for a scroll area occupying `viewport_rect`,
 /// with no drawing side effect — [`scroll_area`] calls this, then draws.
 /// A host that needs to hit-test the exact rects [`scroll_area`] last
-/// painted (#335: `mkui-wgpu`'s `WgpuApp` drag/keyboard-paging input,
+/// painted (#335: `mikui-wgpu`'s `WgpuApp` drag/keyboard-paging input,
 /// routed against a `ScrollArea`'s thumb) recomputes them through this
 /// function instead, with no `Scene` to draw into.
 pub fn scroll_area_regions(

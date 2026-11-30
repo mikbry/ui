@@ -1,5 +1,5 @@
 /* Establish precedence before any imports first declare these layers. */
-@layer theme, base, mkui-defaults, components, utilities;
+@layer theme, base, mikui-defaults, components, utilities;
 @import "tailwindcss";
 @import "../../crates/web/styles.css";
 @import "tw-animate-css";

@@ -1,14 +1,14 @@
 //! Browser smoke fixture using only the public web API and CSS recipe.
-use mkui_core::components::{Button, Card, Text, View};
+use mikui_core::components::{Button, Card, Text, View};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     let document = web_sys::window().unwrap().document().unwrap();
     let style = document.create_element("style")?;
-    style.set_text_content(Some(mkui_web::DEFAULT_COMPONENT_CSS));
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
     document.head().unwrap().append_child(&style)?;
-    mkui_web::Mkui::new()?
+    mikui_web::Mikui::new()?
         .child(Card::new().child(Text::new("Default card")))
         .child(
             Card::new()

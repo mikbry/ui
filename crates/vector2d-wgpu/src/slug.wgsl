@@ -5,14 +5,14 @@
 // horizontal band the sample row falls in *and* the vertical band the sample
 // column falls in, and accumulates anti-aliased coverage by casting one
 // horizontal ray and one vertical ray through those bands' quadratic curve
-// records. This honours the #65 / mkui-vector2d band contract: band
+// records. This honours the #65 / mikui-vector2d band contract: band
 // membership and ordering are consumed as produced, never recomputed.
 //
 // The dual-ray weighted-coverage combination (root eligibility via the
 // `0x2e74` code, the two solved-poly helpers, and the weighted H/V
 // combination in `calc_coverage`) is a from-scratch WGSL implementation of
 // the published Slug algorithm (Lengyel, JCGT 6:2), independently structured
-// to mkui's own storage-buffer curve/band records rather than the upstream
+// to mikui's own storage-buffer curve/band records rather than the upstream
 // texture layout. It copies no upstream source.
 //
 // `calc_coverage` always computes the reference algorithm's non-zero
@@ -30,7 +30,7 @@ struct Viewport {
 };
 
 // A quadratic curve record `(p0, p1, p2)` in font units, y-up. A straight line
-// arrives with the duplicated-endpoint sentinel `p1 == p2` (see mkui-vector2d).
+// arrives with the duplicated-endpoint sentinel `p1 == p2` (see mikui-vector2d).
 struct Curve {
     p0: vec2<f32>,
     p1: vec2<f32>,
@@ -328,7 +328,7 @@ fn fs_slug(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(g.color.rgb, g.color.a * cov.value);
 }
 
-// linear -> sRGB OETF, matching `mkui-wgpu`'s `ui_triangles.wgsl` function of
+// linear -> sRGB OETF, matching `mikui-wgpu`'s `ui_triangles.wgsl` function of
 // the same name and `present.wgsl`'s `linear_to_srgb`.
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let cutoff = c <= vec3<f32>(0.0031308);
@@ -337,14 +337,14 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
-// Host-embedded direct-draw entry point (#234), mirroring `mkui-wgpu`'s
+// Host-embedded direct-draw entry point (#234), mirroring `mikui-wgpu`'s
 // `ui_triangles.wgsl` `fs_ui_triangles_encode_srgb`: `g.color` is already
 // linear (every Slug glyph / vector path color is linearized at the
-// `mkui-wgpu` render boundary before upload, same as the UI triangle lane),
+// `mikui-wgpu` render boundary before upload, same as the UI triangle lane),
 // but this draw writes straight into the host's target with no present pass
 // to apply the OETF afterward. Used only when the host's target format has
 // no automatic sRGB encode on write — see
-// `mkui_wgpu::render::embedded::EmbeddedColorSpace::EncodedUnorm`.
+// `mikui_wgpu::render::embedded::EmbeddedColorSpace::EncodedUnorm`.
 @fragment
 fn fs_slug_encode_srgb(in: VsOut) -> @location(0) vec4<f32> {
     let g = glyphs[in.glyph_index];

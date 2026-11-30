@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
-//! # mkui-core — shared component contract for every mkui backend
+//! # mikui-core — shared component contract for every mikui backend
 //!
-//! `mkui-core` is the *contract crate* of the mkui workspace. It owns the
+//! `mikui-core` is the *contract crate* of the mikui workspace. It owns the
 //! types every backend agrees on:
 //!
 //! - **Components** ([`components::Component`], [`components::View`],
@@ -20,22 +20,22 @@
 //!   backend's embedding-host input router reports per event (ADR 0011).
 //! - **Style classes** ([`style::StyleClass`]) — the utility-class string
 //!   format shared by every backend.
-//! - **Error types** ([`error::MkuiError`]).
+//! - **Error types** ([`error::MikuiError`]).
 //! - **Platform services** ([`platform::PlatformHost`]) — the contract a
-//!   host implements so mkui can reach the OS clipboard / native share sheet
+//!   host implements so mikui can reach the OS clipboard / native share sheet
 //!   without touching platform APIs itself.
 //!
 //! ## What does *not* belong here
 //!
-//! `mkui-core` deliberately avoids depending on `wasm-bindgen`, `web-sys`,
+//! `mikui-core` deliberately avoids depending on `wasm-bindgen`, `web-sys`,
 //! `crossterm`, `ratatui`, `wgpu`, or any other backend-facing crate. The
 //! whole point of the contract crate is that each backend
-//! (`mkui-web`, `mkui-console`, `mkui-wgpu`, ...) can compile against the
+//! (`mikui-web`, `mikui-console`, `mikui-wgpu`, ...) can compile against the
 //! same model without pulling the others in.
 //!
 //! Rendering logic, terminal styles, DOM construction, and GPU scene
 //! plumbing live in their respective backend crates. If you find yourself
-//! reaching for a backend type while editing `mkui-core`, that is the cue to
+//! reaching for a backend type while editing `mikui-core`, that is the cue to
 //! move the code out of core.
 
 pub mod components;
@@ -53,7 +53,7 @@ pub mod theme;
 pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
-        Button, Card, Component, Image, ImageFit, ImageSource, MenuList, Mkui, ScrollArea, Text,
+        Button, Card, Component, Image, ImageFit, ImageSource, MenuList, Mikui, ScrollArea, Text,
         TextField, TextureHandle, View,
     };
 
@@ -70,7 +70,7 @@ pub mod prelude {
     };
 
     // Error handling
-    pub use crate::error::MkuiError;
+    pub use crate::error::MikuiError;
 
     // Platform services (clipboard, native share) — see `platform` module docs.
     pub use crate::platform::{NoopPlatformHost, PlatformHost, ShareRequest};

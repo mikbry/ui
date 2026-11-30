@@ -1,8 +1,8 @@
-use mkui_core::headless::{
+use mikui_core::headless::{
     KeyboardInteractable, SegmentedSelectBuilder, SliderBuilder, ToggleBuilder,
 };
-use mkui_wgpu::components::{badge, dot, segmented_select, slider_with_label, toggle};
-use mkui_wgpu::prelude::*;
+use mikui_wgpu::components::{badge, dot, segmented_select, slider_with_label, toggle};
+use mikui_wgpu::prelude::*;
 
 fn main() {
     // ---- Headless toggle (existing demo) ------------------------------
@@ -18,7 +18,7 @@ fn main() {
 
     // ---- Headless slider + segmented select (#190) --------------------
     // Keyboard/gamepad operability lives entirely in the headless layer
-    // (`mkui_core::headless`); the wgpu `slider_with_label` / `toggle` /
+    // (`mikui_core::headless`); the wgpu `slider_with_label` / `toggle` /
     // `segmented_select` draw functions below just render whatever state it
     // hands them — see each component module's doc comment.
     let mut headless_slider = SliderBuilder::new()
@@ -141,12 +141,12 @@ fn main() {
     let quad_count = scene
         .primitives
         .iter()
-        .filter(|p| matches!(p, mkui_wgpu::Primitive::Quad(_)))
+        .filter(|p| matches!(p, mikui_wgpu::Primitive::Quad(_)))
         .count();
     let text_count = scene
         .primitives
         .iter()
-        .filter(|p| matches!(p, mkui_wgpu::Primitive::Text(_)))
+        .filter(|p| matches!(p, mikui_wgpu::Primitive::Text(_)))
         .count();
     println!("Scene primitives: {} total", scene.primitives.len());
     println!("  Quads:      {quad_count}");

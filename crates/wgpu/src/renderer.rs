@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use mkui_text::{BitmapTextSystem, TextSystem};
+use mikui_text::{BitmapTextSystem, TextSystem};
 
 use crate::{tessellate_scene_with_text, GuiTriangle, Scene};
 

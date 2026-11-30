@@ -49,7 +49,7 @@ pub struct CornerRadii {
 ///
 /// # Color-space contract (ADR 0006 §"Color space + blending")
 ///
-/// mkui renders in **linear space**: the render pass composites into a linear
+/// mikui renders in **linear space**: the render pass composites into a linear
 /// intermediate framebuffer and a final present pass encodes linear → sRGB at
 /// the surface boundary. Every `Color` value is therefore converted to linear
 /// exactly once, at that boundary, via [`Color::to_linear_rgba`]. Callers keep
@@ -146,9 +146,9 @@ pub struct Icon {
 }
 
 /// Which format [`ImageSource::Encoded`]'s bytes are in — a wgpu-local
-/// mirror of `mkui_runtime::ImageFormat`, the same "renderer keeps its own
+/// mirror of `mikui_runtime::ImageFormat`, the same "renderer keeps its own
 /// copy of the tag, `walker.rs` maps between them" shape
-/// `theme::ButtonVariant`/`mkui_runtime::ButtonVariant` already establishes
+/// `theme::ButtonVariant`/`mikui_runtime::ButtonVariant` already establishes
 /// (#196).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageEncoding {
@@ -157,7 +157,7 @@ pub enum ImageEncoding {
 }
 
 /// Where an [`Primitive::Image`]'s pixels come from, resolved to what this
-/// crate's renderer needs to draw it — mirrors `mkui_runtime::ImageSource`
+/// crate's renderer needs to draw it — mirrors `mikui_runtime::ImageSource`
 /// without depending on that crate's type directly (#196).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImageSource {
@@ -208,14 +208,14 @@ pub enum Primitive {
     /// `SlugGlyph`/`VectorPath` below) — glass chrome has no vector-pipeline
     /// dependency, just a dedicated GPU pass. See [`Backdrop`].
     Backdrop(Backdrop),
-    /// A Slug vector glyph (#66), drawn through the `mkui-vector2d-wgpu`
+    /// A Slug vector glyph (#66), drawn through the `mikui-vector2d-wgpu`
     /// coverage pipeline rather than tessellated to triangles. Present only
     /// under the `slug` feature — the variant *is* the scene-level seam #67's
     /// outline text system emits into; the renderer collects these in scene
     /// order and dispatches them on the Slug lane via the ordered command
     /// stream (see [`crate::render_command`]).
     #[cfg(feature = "slug")]
-    SlugGlyph(mkui_vector2d_wgpu::PlacedSlugGlyph),
+    SlugGlyph(mikui_vector2d_wgpu::PlacedSlugGlyph),
     /// An arbitrary vector path fill and/or stroke (#139), the Sprint 8 Wave 1
     /// scene-level seam parallel to [`Primitive::SlugGlyph`]: consumer
     /// components (button/card/dot, Wave 2 #140-#142) emit this instead of a
@@ -238,8 +238,8 @@ pub enum Primitive {
     PopClip,
 }
 
-/// An arbitrary [`mkui_vector2d_wgpu::VectorPath`] fill and/or stroke, placed
-/// on screen (#139). Parallels [`PlacedSlugGlyph`](mkui_vector2d_wgpu::PlacedSlugGlyph) ---
+/// An arbitrary [`mikui_vector2d_wgpu::VectorPath`] fill and/or stroke, placed
+/// on screen (#139). Parallels [`PlacedSlugGlyph`](mikui_vector2d_wgpu::PlacedSlugGlyph) ---
 /// `path` is `Arc`-shared so re-pushing the same primitive across frames (a
 /// component's steady-state scene) only bumps a refcount at the *scene*
 /// level, never re-clones the path geometry there; the renderer still copies
@@ -260,22 +260,22 @@ pub enum Primitive {
 ///
 /// Scope decision (#139): the issue's original sketch of this struct had no
 /// stroke color field, but Sprint 8 plan v2 §2.2 is explicit that `Stroke` is
-/// `mkui_vector2d::Stroke`'s cap/join/dash descriptor (held "alongside"
+/// `mikui_vector2d::Stroke`'s cap/join/dash descriptor (held "alongside"
 /// `VectorPath`, not embedding a color) and that Sprint 8 "ships solid-color
 /// fill + solid-color stroke" --- a stroke needs a paint color independent of
 /// `fill_color` to satisfy that. `stroke_color` is the one field this struct
 /// adds beyond the issue's sketch to close that gap; it is read only when
 /// `stroke` is `Some`. `stroke.width_px` and the adapter's `scale_px_per_unit`
-/// placement scaling are unchanged from `mkui_vector2d_wgpu::PlacedStroke` ---
+/// placement scaling are unchanged from `mikui_vector2d_wgpu::PlacedStroke` ---
 /// no local reinterpretation of stroke units here.
 #[cfg(feature = "slug")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedVectorPath {
     /// The backend-neutral fill/stroke-centreline geometry.
-    pub path: Arc<mkui_vector2d_wgpu::VectorPath>,
+    pub path: Arc<mikui_vector2d_wgpu::VectorPath>,
     /// How to paint the path's outline (width, caps, joins, dash), or `None`
     /// for fill-only.
-    pub stroke: Option<mkui_vector2d_wgpu::Stroke>,
+    pub stroke: Option<mikui_vector2d_wgpu::Stroke>,
     /// The stroke's paint color. Ignored when `stroke` is `None`.
     pub stroke_color: Color,
     /// The fill color, or `None` for stroke-only.
@@ -770,7 +770,7 @@ impl Scene {
     /// on the Slug lane in the order it was pushed relative to other
     /// primitives. Available only under the `slug` feature.
     #[cfg(feature = "slug")]
-    pub fn slug_glyph(&mut self, glyph: mkui_vector2d_wgpu::PlacedSlugGlyph) {
+    pub fn slug_glyph(&mut self, glyph: mikui_vector2d_wgpu::PlacedSlugGlyph) {
         self.push(Primitive::SlugGlyph(glyph));
     }
 

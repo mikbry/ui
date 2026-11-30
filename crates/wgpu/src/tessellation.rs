@@ -1,15 +1,15 @@
 //! Scene → triangle tessellation.
 //!
 //! Text rasterization is delegated to an [`Arc<dyn TextSystem>`] from
-//! [`mkui_text`]; this module no longer owns the 5×7 bitmap table. The
+//! [`mikui_text`]; this module no longer owns the 5×7 bitmap table. The
 //! tessellator asks the text system to lay out each `Text` primitive into
 //! [`LayoutRun`]s, then rasterizes each glyph into an `Alpha` `GlyphImage`
 //! and emits one quad per non-zero source pixel.
 
 use std::f32::consts::PI;
 
-use mkui_text::{
-    BitmapTextSystem, FontId, GlyphFormat, HintingMode, LayoutSpec, TextAlign as MkuiTextAlign,
+use mikui_text::{
+    BitmapTextSystem, FontId, GlyphFormat, HintingMode, LayoutSpec, TextAlign as MikuiTextAlign,
     TextSystem, VariationSettings, GLYPH_CELL_HEIGHT_PX, REFERENCE_FONT_SIZE_PX,
 };
 
@@ -27,7 +27,7 @@ pub(crate) const CORNER_ARC_SEGMENTS: usize = 8;
 
 /// Round `value_px` to the nearest physical pixel at `device_pixel_ratio`,
 /// then convert back to logical pixels. A local copy of the same snap used
-/// by `mkui-vector2d-wgpu`'s Slug lane (Phase 3) — duplicated rather than
+/// by `mikui-vector2d-wgpu`'s Slug lane (Phase 3) — duplicated rather than
 /// shared across crates because this module has no `slug`-feature
 /// dependency on that crate, and the function is two lines.
 fn snap_to_physical_pixel(value_px: f32, device_pixel_ratio: f32) -> f32 {
@@ -393,9 +393,9 @@ fn tessellate_text(
 }
 
 /// A small, curated, **finite** set of built-in bitmap glyphs
-/// (`mkui_text::bitmap`'s 5×7 table — confirmed real entries, not ones
+/// (`mikui_text::bitmap`'s 5×7 table — confirmed real entries, not ones
 /// that would silently fall back to
-/// [`mkui_text::bitmap::FALLBACK_GLYPH`]) used to stand in for icon
+/// [`mikui_text::bitmap::FALLBACK_GLYPH`]) used to stand in for icon
 /// artwork. Ordered to put the more pictogram-like symbols first. This is
 /// the complete set of `IconId`s this crate can render a distinct
 /// placeholder glyph for — [`icon_glyph_for_id`] does not wrap around it,
@@ -407,9 +407,9 @@ const ICON_GLYPHS: &[char] = &[
 ];
 
 /// Stand-in for an `IconId` outside [`ICON_GLYPHS`]'s range — a codepoint
-/// with no entry in `mkui_text::bitmap`'s table (confirmed outside the
+/// with no entry in `mikui_text::bitmap`'s table (confirmed outside the
 /// Latin-1 Supplement block #184 gave full coverage to), so it
-/// deliberately renders as [`mkui_text::bitmap::FALLBACK_GLYPH`] (the
+/// deliberately renders as [`mikui_text::bitmap::FALLBACK_GLYPH`] (the
 /// hollow box) rather than a real letterform. An unrecognized icon must
 /// look visibly unresolved, never alias a real one.
 const UNKNOWN_ICON_GLYPH: char = '☐';
@@ -474,11 +474,11 @@ fn tessellate_icon(
     tessellate_text(triangles, &text, text_system, device_pixel_ratio);
 }
 
-pub(crate) fn map_align(align: TextAlign) -> MkuiTextAlign {
+pub(crate) fn map_align(align: TextAlign) -> MikuiTextAlign {
     match align {
-        TextAlign::Start => MkuiTextAlign::Start,
-        TextAlign::Center => MkuiTextAlign::Center,
-        TextAlign::End => MkuiTextAlign::End,
+        TextAlign::Start => MikuiTextAlign::Start,
+        TextAlign::Center => MikuiTextAlign::Center,
+        TextAlign::End => MikuiTextAlign::End,
     }
 }
 
@@ -648,9 +648,9 @@ mod tests {
         // secretly the same fallback shape for every id would defeat the
         // "genuinely different silhouette" guarantee above.
         for &glyph in ICON_GLYPHS {
-            let bits = mkui_text::bitmap_glyph(glyph);
+            let bits = mikui_text::bitmap_glyph(glyph);
             assert!(
-                !mkui_text::bitmap::is_fallback_glyph(&bits),
+                !mikui_text::bitmap::is_fallback_glyph(&bits),
                 "ICON_GLYPHS entry {glyph:?} has no real bitmap-table glyph \
                  and silently renders the fallback box instead"
             );
@@ -674,9 +674,9 @@ mod tests {
         // The glyph for an out-of-catalog id must actually render as the
         // bitmap table's fallback box, not another real letterform under
         // a different name.
-        let bits = mkui_text::bitmap_glyph(UNKNOWN_ICON_GLYPH);
+        let bits = mikui_text::bitmap_glyph(UNKNOWN_ICON_GLYPH);
         assert!(
-            mkui_text::bitmap::is_fallback_glyph(&bits),
+            mikui_text::bitmap::is_fallback_glyph(&bits),
             "UNKNOWN_ICON_GLYPH must render as the real fallback box, so an \
              unresolved icon looks visibly unresolved"
         );

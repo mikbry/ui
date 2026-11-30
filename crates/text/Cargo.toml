@@ -1,11 +1,11 @@
 [package]
-name = "mkui-text"
+name = "mikui-text"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Text-system trait + from-scratch bitmap prototype for mkui (no external text-stack deps)"
+description = "Text-system trait + from-scratch bitmap prototype for mikui (no external text-stack deps)"
 
 [dependencies]
 thiserror = { workspace = true }

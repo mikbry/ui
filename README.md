@@ -1,4 +1,4 @@
-# miklabs/ui
+# Mik/ui by Miklabs
 
 *A modern, cross-platform UI toolkit for Rust, C, C++ & Python. Inspired by [shadcn/ui](https://ui.shadcn.com), [React Native](https://reactnative.dev), and [NativeWind](https://www.nativewind.dev).*
 
@@ -8,13 +8,13 @@
 
 ## 🎯 Goal
 
-mkui's goal is the shadcn/ui component catalogue in Rust, on one shared
-contract (`mkui-core` + `mkui-runtime`), rendered by every back end.
+mikui's goal is the shadcn/ui component catalogue in Rust, on one shared
+contract (`mikui-core` + `mikui-runtime`), rendered by every back end.
 
 **A component is done when it exists in the shared contract and all three
-back ends — `mkui-wgpu`, `mkui-web`, and `mkui-console` — render it.**
+back ends — `mikui-wgpu`, `mikui-web`, and `mikui-console` — render it.**
 
-Test for whether a feature belongs in mkui, in order:
+Test for whether a feature belongs in mikui, in order:
 
 1. Is it in the shadcn/ui catalogue, or a primitive those components need
    (layout, styling, focus, layering, text, state)?
@@ -22,10 +22,10 @@ Test for whether a feature belongs in mkui, in order:
 3. Does it carry meaning from a specific host's domain (a heading, a world
    position, a game state)?
 
-**Yes, yes, no** → it belongs in mkui.
+**Yes, yes, no** → it belongs in mikui.
 **Yes on question 3** → it belongs in the host, or in a separate,
-host-flavored crate (e.g. `mkui-hud`) built from mkui primitives — not in
-`mkui-core`, `mkui-wgpu`, `mkui-web`, or `mkui-console`.
+host-flavored crate (e.g. `mikui-hud`) built from mikui primitives — not in
+`mikui-core`, `mikui-wgpu`, `mikui-web`, or `mikui-console`.
 
 See [ADR 0013](docs/architecture/0013-mkui-goal-and-three-backend-bar.md)
 for the full decision and its consequences.
@@ -41,17 +41,17 @@ use showcase_common::create_showcase_ui;
 
 fn main() -> std::io::Result<()> {
     // Create and run a cross-platform UI
-    mkui::run!(create_showcase_ui, console)
+    mikui::run!(create_showcase_ui, console)
 }
 ```
 
 Or build it step by step:
 
 ```rust
-use mkui::prelude::*;
+use mikui::prelude::*;
 
-fn main() -> Result<(), MkuiError> {
-    let app = Mkui::new()?
+fn main() -> Result<(), MikuiError> {
+    let app = Mikui::new()?
         .child(
             View::new()
                 .class("flex-1 items-center justify-center")
@@ -70,18 +70,18 @@ fn main() -> Result<(), MkuiError> {
 ### C++
 
 ```cpp
-#include "mkui.hpp"
+#include "mikui.hpp"
 
 int main() {
     try {
-        auto app = mkui::createApp();
+        auto app = mikui::createApp();
         auto root = app->root();
         auto container = app->viewChild(root, "flex-1 items-center justify-center");
         app->textChild(container, "Hello World!",
-                       mkui::TextVariant::Heading1, "text-xl font-bold");
-        app->buttonChild(container, "Press me", mkui::ButtonVariant::Primary);
+                       mikui::TextVariant::Heading1, "text-xl font-bold");
+        app->buttonChild(container, "Press me", mikui::ButtonVariant::Primary);
         app->runConsole();
-    } catch (const mkui::MkuiException& e) {
+    } catch (const mikui::MikuiException& e) {
         std::cerr << "Error: " << e.what() << std::endl;
         return 1;
     }
@@ -92,40 +92,40 @@ int main() {
 ### C
 
 ```c
-#include "mkui_c.h"
+#include "mikui_c.h"
 
 int main() {
-    MkuiApp* app = mkui_app_new();
+    MikuiApp* app = mikui_app_new();
     if (!app) return 1;
 
-    MkuiNodeId root = mkui_app_root(app);
-    MkuiNodeId container = mkui_app_view_child(app, root,
+    MikuiNodeId root = mikui_app_root(app);
+    MikuiNodeId container = mikui_app_view_child(app, root,
                                                "flex-1 items-center justify-center");
-    mkui_app_text_child(app, container, "Hello World!",
-                        MKUI_TEXT_HEADING_1, "text-xl font-bold");
-    mkui_app_button_child(app, container, "Press me", MKUI_BUTTON_PRIMARY, "",
-                          (MkuiActionId){UINT32_MAX, UINT32_MAX});
+    mikui_app_text_child(app, container, "Hello World!",
+                        MIKUI_TEXT_HEADING_1, "text-xl font-bold");
+    mikui_app_button_child(app, container, "Press me", MIKUI_BUTTON_PRIMARY, "",
+                          (MikuiActionId){UINT32_MAX, UINT32_MAX});
 
-    MkuiResult result = mkui_app_run_console(app);
-    mkui_app_free(app);
+    MikuiResult result = mikui_app_run_console(app);
+    mikui_app_free(app);
 
-    return result.code == MKUI_SUCCESS ? 0 : 1;
+    return result.code == MIKUI_SUCCESS ? 0 : 1;
 }
 ```
 
 ### Python
 
 ```python
-import mkui_py
+import mikui_py
 
 def main():
     try:
-        app = mkui_py.App()
+        app = mikui_py.App()
         root = app.root()
         container = app.view_child(root, "flex-1 items-center justify-center")
         app.text_child(container, "Hello World!",
-                       mkui_py.TEXT_HEADING_1, "text-xl font-bold")
-        app.button_child(container, "Press me", mkui_py.BUTTON_PRIMARY)
+                       mikui_py.TEXT_HEADING_1, "text-xl font-bold")
+        app.button_child(container, "Press me", mikui_py.BUTTON_PRIMARY)
         app.run_console()
     except Exception as e:
         print(f"Error: {e}")
@@ -140,7 +140,7 @@ if __name__ == "__main__":
 
 ## 🎨 Styling with Utility Classes
 
-miklabs/ui uses a **Tailwind-like utility system** for layout, spacing, colors, and typography.
+Mik/ui uses a **Tailwind-like utility system** for layout, spacing, colors, and typography.
 
 Examples:
 
@@ -170,29 +170,29 @@ button:
 
 ## 🧭 Crate Layout
 
-mkui is organized around a single contract crate that every backend consumes.
+mikui is organized around a single contract crate that every backend consumes.
 Backend-specific code never leaks into the contract.
 
-Crate directories omit the `mkui-` prefix (for example, `mkui-core` lives in
+Crate directories omit the `mikui-` prefix (for example, `mikui-core` lives in
 `crates/core`); the bridge remains in `crates/mkui`. Cargo package names, Rust
-imports, and `cargo -p mkui-…` commands keep their existing names.
+imports, and `cargo -p mikui-…` commands keep their existing names.
 
 | Crate         | Responsibility                                                                                                                  | Maturity                                                      |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `mkui-core`   | Shared contract: component model, headless logic, theme / layout / input / style / error. Zero backend deps.                    | Stable                                                        |
-| `mkui-text`   | Text-system trait + from-scratch bitmap prototype. No external text-stack deps (no cosmic-text / swash / freetype / fontdue).   | Experimental (bitmap prototype, trait stable)                 |
-| `mkui-wgpu`   | WGPU scene primitives + declarative builders + `winit` `ApplicationHandler` shell. Backs the HUD-style 2D pipeline.             | Experimental (shipping; declarative `AppTree` bridge per ADR 0006) |
-| `mkui-web`    | Web/WASM backend. Translates the shared component tree into DOM via `web-sys`.                                                  | Stable                                                        |
-| `mkui-console`| Terminal backend. Translates the shared component tree into `crossterm` output.                                                 | Stable                                                        |
-| `mkui`        | Bridge crate. Re-exports the backend chosen by Cargo features and presents a single `Mkui` entry point.                         | Stable                                                        |
-| `mkui-runtime`| Portable application-tree substrate (`AppTree`, `NodeId`, `ActionId`, class parser, JSON snapshots). Every binding builds into this same arena. | Stable (Sprint 4) |
-| `mkui-vector2d` | Backend-neutral 2D path model + deterministic Slug glyph curve/band encoder (font-units, y-up). No GPU deps. | Stable (Sprint 7) |
-| `mkui-vector2d-wgpu` | WGPU adapter for `mkui-vector2d`'s Slug encoder — packs blobs into GPU buffers + single-horizontal-ray WGSL coverage pipeline. Behind `slug` feature (default off in `mkui-wgpu`). | Stable (Sprint 7) |
-| `mkui-vector2d-svg` | Sanitized-subset SVG parser + `mkui-vector2d` lowering, for host-supplied vector art (icons, portraits). `roxmltree` for XML; hand-written value parsers (numbers, path data, transforms, color) — no `svgtypes`/`usvg`. | Experimental (#201) |
-| `mkui-c`      | C/C++ FFI bindings — handle-based nested API over `mkui-runtime`'s `AppTree`. CI builds + clippy gates active.                  | Stable (Sprint 4)                                             |
-| `mkui-py`     | Python bindings via PyO3 0.29.0. Handle-based nested API. Builds + tests on Python 3.9–3.14.                                    | Stable (Sprint 4)                                            |
+| `mikui-core`   | Shared contract: component model, headless logic, theme / layout / input / style / error. Zero backend deps.                    | Stable                                                        |
+| `mikui-text`   | Text-system trait + from-scratch bitmap prototype. No external text-stack deps (no cosmic-text / swash / freetype / fontdue).   | Experimental (bitmap prototype, trait stable)                 |
+| `mikui-wgpu`   | WGPU scene primitives + declarative builders + `winit` `ApplicationHandler` shell. Backs the HUD-style 2D pipeline.             | Experimental (shipping; declarative `AppTree` bridge per ADR 0006) |
+| `mikui-web`    | Web/WASM backend. Translates the shared component tree into DOM via `web-sys`.                                                  | Stable                                                        |
+| `mikui-console`| Terminal backend. Translates the shared component tree into `crossterm` output.                                                 | Stable                                                        |
+| `mikui`        | Bridge crate. Re-exports the backend chosen by Cargo features and presents a single `Mikui` entry point.                         | Stable                                                        |
+| `mikui-runtime`| Portable application-tree substrate (`AppTree`, `NodeId`, `ActionId`, class parser, JSON snapshots). Every binding builds into this same arena. | Stable (Sprint 4) |
+| `mikui-vector2d` | Backend-neutral 2D path model + deterministic Slug glyph curve/band encoder (font-units, y-up). No GPU deps. | Stable (Sprint 7) |
+| `mikui-vector2d-wgpu` | WGPU adapter for `mikui-vector2d`'s Slug encoder — packs blobs into GPU buffers + single-horizontal-ray WGSL coverage pipeline. Behind `slug` feature (default off in `mikui-wgpu`). | Stable (Sprint 7) |
+| `mikui-vector2d-svg` | Sanitized-subset SVG parser + `mikui-vector2d` lowering, for host-supplied vector art (icons, portraits). `roxmltree` for XML; hand-written value parsers (numbers, path data, transforms, color) — no `svgtypes`/`usvg`. | Experimental (#201) |
+| `mikui-c`      | C/C++ FFI bindings — handle-based nested API over `mikui-runtime`'s `AppTree`. CI builds + clippy gates active.                  | Stable (Sprint 4)                                             |
+| `mikui-py`     | Python bindings via PyO3 0.29.0. Handle-based nested API. Builds + tests on Python 3.9–3.14.                                    | Stable (Sprint 4)                                            |
 
-### What lives in `mkui-core`
+### What lives in `mikui-core`
 
 - `components` — the renderable tree: `Component`, `View`, `Text`, `Button`.
 - `headless` — pure-logic components (state, events, a11y traits) shared
@@ -202,24 +202,24 @@ imports, and `cargo -p mkui-…` commands keep their existing names.
 - `input` — `InputEvent`, `Key`, `PointerButton` (backend-neutral events).
 - `style`, `event`, `state`, `error` — supporting contracts.
 
-### What does **not** live in `mkui-core`
+### What does **not** live in `mikui-core`
 
-- DOM construction, `web-sys` / `wasm-bindgen` types → `mkui-web`.
-- Terminal styles, crossterm/ratatui types → `mkui-console`.
-- WGPU pipelines, scene transforms, winit shell → `mkui-wgpu`.
-- Text layout / rasterization → `mkui-text`.
+- DOM construction, `web-sys` / `wasm-bindgen` types → `mikui-web`.
+- Terminal styles, crossterm/ratatui types → `mikui-console`.
+- WGPU pipelines, scene transforms, winit shell → `mikui-wgpu`.
+- Text layout / rasterization → `mikui-text`.
 
 ### Adding a new backend
 
 A new backend is any crate that:
 
-1. Depends on `mkui-core` (and only `mkui-core` from the contract side).
-2. Consumes `mkui_core::components::Component` trees via `Any` downcasting.
+1. Depends on `mikui-core` (and only `mikui-core` from the contract side).
+2. Consumes `mikui_core::components::Component` trees via `Any` downcasting.
 3. Maps `theme::Theme` and `layout::Layout` values to its native styling.
-4. Normalizes its native events into `mkui_core::input::InputEvent`.
+4. Normalizes its native events into `mikui_core::input::InputEvent`.
 
 If a contract change is needed (e.g. a new component type), it goes in
-`mkui-core` so every backend keeps consuming the same model.
+`mikui-core` so every backend keeps consuming the same model.
 
 ---
 
@@ -229,13 +229,13 @@ The load-bearing architectural decisions behind the workspace shape above
 are documented as ADRs (Architecture Decision Records) under
 [`docs/architecture/`](docs/architecture/README.md):
 
-- [ADR 0001 — `mkui-core` as the contract crate](docs/architecture/0001-mkui-core-as-contract-crate.md)
-- [ADR 0002 — `mkui-text` owns the stack (no external Rust text crates)](docs/architecture/0002-mkui-text-own-the-stack.md)
-- [ADR 0003 — `mkui-web` registry-based extension](docs/architecture/0003-mkui-web-registry-based-extension.md)
-- [ADR 0004 — `mkui-wgpu` 2D HUD pipeline port](docs/architecture/0004-mkui-wgpu-2d-hud-pipeline-port.md)
-- [ADR 0005 — `mkui-runtime` as the portable AppTree substrate](docs/architecture/0005-mkui-runtime-portable-substrate.md)
-- [ADR 0006 — `mkui-wgpu` declarative bridge over `mkui-runtime::AppTree`](docs/architecture/0006-wgpu-declarative-bridge.md)
-- [ADR 0007 — GPU resource ownership for wgpu text and `mkui-vector2d`](docs/architecture/0007-gpu-resource-ownership-text-vector2d.md)
+- [ADR 0001 — `mikui-core` as the contract crate](docs/architecture/0001-mkui-core-as-contract-crate.md)
+- [ADR 0002 — `mikui-text` owns the stack (no external Rust text crates)](docs/architecture/0002-mkui-text-own-the-stack.md)
+- [ADR 0003 — `mikui-web` registry-based extension](docs/architecture/0003-mkui-web-registry-based-extension.md)
+- [ADR 0004 — `mikui-wgpu` 2D HUD pipeline port](docs/architecture/0004-mkui-wgpu-2d-hud-pipeline-port.md)
+- [ADR 0005 — `mikui-runtime` as the portable AppTree substrate](docs/architecture/0005-mkui-runtime-portable-substrate.md)
+- [ADR 0006 — `mikui-wgpu` declarative bridge over `mikui-runtime::AppTree`](docs/architecture/0006-wgpu-declarative-bridge.md)
+- [ADR 0007 — GPU resource ownership for wgpu text and `mikui-vector2d`](docs/architecture/0007-gpu-resource-ownership-text-vector2d.md)
 
 New contributors and reviewers should start with the
 [ADR index](docs/architecture/README.md) for the format conventions and
@@ -243,7 +243,7 @@ one-sentence summaries.
 
 ### Threading model
 
-**mkui is single-threaded by design.** The component tree (`AppTree`) and the
+**mikui is single-threaded by design.** The component tree (`AppTree`) and the
 `ActionRegistry` must be built, mutated, and driven from a **single thread** —
 they are intentionally `!Send + !Sync`. Actions are stored as
 `Rc<RefCell<…>>`, so the tree and its callbacks never cross a thread boundary.
@@ -255,12 +255,12 @@ Where the boundary sits:
 
 - **The host may be multithreaded.** Your application can run any number of
   threads for I/O, compute, or networking.
-- **mkui's tree must be driven from one thread.** All `AppTree` /
+- **mikui's tree must be driven from one thread.** All `AppTree` /
   `ActionRegistry` access — construction, mutation, event dispatch, and the
-  `mkui-wgpu` render walk — has to happen on that one owning thread (typically
+  `mikui-wgpu` render walk — has to happen on that one owning thread (typically
   the main / UI thread). Marshal data from worker threads back to the UI
   thread before touching the tree.
-- **Errors stay local too.** `MkuiError` is `Send + Sync` on native targets so
+- **Errors stay local too.** `MikuiError` is `Send + Sync` on native targets so
   results can flow across spawned tasks, but the WASM `JsValue` variant is
   `!Send + !Sync` because errors there are local to the single-threaded WASM
   context.
@@ -281,12 +281,12 @@ real multithreaded runtime exists.
 * **Desktop**: Windows, macOS, Linux ✅
 * **Console**: Terminal UIs with crossterm ✅
 * **Web**: via WebAssembly ✅
-* **Native WGPU**: HUD-style 2D scene pipeline + `winit` `ApplicationHandler` shell shipped in `mkui-wgpu`. Bitmap-text fallback is the current default; richer text rendering is on the roadmap, tracked in project issues.
+* **Native WGPU**: HUD-style 2D scene pipeline + `winit` `ApplicationHandler` shell shipped in `mikui-wgpu`. Bitmap-text fallback is the current default; richer text rendering is on the roadmap, tracked in project issues.
 * **Mobile**: iOS, iPadOS, Android 🚧 (planned)
 
 ### Language Support
 * **Rust**: Native support with full ergonomic API ✅
-* **C**: FFI bindings — handle-based nested API on the `mkui-runtime` substrate; CI build + clippy gates active ✅
+* **C**: FFI bindings — handle-based nested API on the `mikui-runtime` substrate; CI build + clippy gates active ✅
 * **C++**: Modern C++17 wrapper (RAII + exceptions) over the C handle API ✅
 * **Python**: PyO3 0.29.0 bindings — handle-based API on the same substrate; builds + tests on Python 3.9–3.14 ✅
 * **JavaScript/TypeScript**: WASM bindings 🚧 (planned)
@@ -306,20 +306,20 @@ window.show();
 return app.exec();
 ```
 
-### miklabs/ui
+### Mik/ui
 
 ```cpp
-#include "mkui.hpp"
+#include "mikui.hpp"
 
 int main() {
     try {
-        auto app = mkui::createApp();
+        auto app = mikui::createApp();
         auto on_click = app->registerCallback([]() { std::cout << "Clicked!\n"; });
         app->buttonChild(app->root(), "Click me",
-                         mkui::ButtonVariant::Primary, "px-4 py-2 rounded-lg",
+                         mikui::ButtonVariant::Primary, "px-4 py-2 rounded-lg",
                          on_click);
         app->runConsole();
-    } catch (const mkui::MkuiException& e) {
+    } catch (const mikui::MikuiException& e) {
         std::cerr << e.what() << "\n";
     }
 }
@@ -331,7 +331,7 @@ int main() {
 
 ## 🎮 Try the Showcases
 
-Experience miklabs/ui across different platforms and languages:
+Experience Mik/ui across different platforms and languages:
 
 ### Rust Showcases
 
@@ -369,7 +369,7 @@ make run
 
 ### Native Window Example
 
-**Native Window** — minimal `mkui-wgpu` smoke: opens a `winit` window via the
+**Native Window** — minimal `mikui-wgpu` smoke: opens a `winit` window via the
 `ApplicationHandler` shell and paints a clear color + a single quad through
 the HUD `Scene` API. Any visual regression in the HUD pipeline shows up here.
 
@@ -379,9 +379,9 @@ cargo run -p native-window --release
 
 ### Python Example
 
-> ℹ **`mkui-py` builds on Python 3.9–3.14.** The PyO3 0.29.0 bump
+> ℹ **`mikui-py` builds on Python 3.9–3.14.** The PyO3 0.29.0 bump
 > ([#5](https://github.com/mikbry/ui/issues/5)) cleared the old Python
-> 3.13 ceiling, so the full workspace — including `mkui-py` — tests on a
+> 3.13 ceiling, so the full workspace — including `mikui-py` — tests on a
 > current interpreter.
 
 **Python Example** - PyO3 bindings with exception handling
@@ -410,12 +410,12 @@ python main.py
 
 ## 🧪 Local Verification
 
-Before opening a PR, run the workspace checks. The default `mkui-py` test
+Before opening a PR, run the workspace checks. The default `mikui-py` test
 path does **not** link `libpython` (PyO3's `extension-module` feature
 provides the symbols at load time), so the everyday loop runs the full
-workspace — `mkui-py` included — with no Python toolchain required.
-`mkui-c` is likewise in-matrix: the Sprint 4 handle-based rewrite added
-`// SAFETY:` annotations on every `unsafe` block and `mkui-c` re-entered
+workspace — `mikui-py` included — with no Python toolchain required.
+`mikui-c` is likewise in-matrix: the Sprint 4 handle-based rewrite added
+`// SAFETY:` annotations on every `unsafe` block and `mikui-c` re-entered
 the CI matrix (build + clippy + test) as of v0.5.0.
 
 ```bash
@@ -427,22 +427,22 @@ cargo fmt     --all -- --check
 ```
 
 The Python bindings additionally carry two interpreter-linked tests
-(byte-identical snapshot parity + a live `import mkui_py` smoke). They are
+(byte-identical snapshot parity + a live `import mikui_py` smoke). They are
 feature-gated behind `parity-test` (which enables `pyo3/auto-initialize`
 and links a real `libpython`), so they stay out of the default path. Run
 them against any Python 3.9–3.14 interpreter with:
 
 ```bash
 # Python binding verification (links libpython via PYO3_PYTHON)
-PYO3_PYTHON=$(which python3) cargo test -p mkui-py \
+PYO3_PYTHON=$(which python3) cargo test -p mikui-py \
   --no-default-features --features "parity-test,console" --locked
 ```
 
 Backend-specific feature checks for the bridge crate:
 
 ```bash
-cargo test -p mkui                       # default: no backend, verifies init-error path
-cargo test -p mkui --features console    # console backend smoke
+cargo test -p mikui                       # default: no backend, verifies init-error path
+cargo test -p mikui --features console    # console backend smoke
 ```
 
 Native WGPU smoke (opens a winit window, paints a single quad via the HUD
@@ -468,39 +468,39 @@ The bridge-crate `cargo test` runs cover the contract + dispatch surface only.
 
 ### ✅ Current capabilities (v0.8.0)
 
-- **Shared contract** — `mkui-core` component model (`View` / `Text` /
+- **Shared contract** — `mikui-core` component model (`View` / `Text` /
   `Button`), headless state/variant logic, theme / layout / input contracts.
-- **Console backend** — `mkui-console`, crossterm-driven terminal UI.
-- **Web backend** — `mkui-web`, DOM construction via `web-sys` / WebAssembly.
-- **Native WGPU pipeline** — `mkui-wgpu` ships a HUD-style 2D scene API
+- **Console backend** — `mikui-console`, crossterm-driven terminal UI.
+- **Web backend** — `mikui-web`, DOM construction via `web-sys` / WebAssembly.
+- **Native WGPU pipeline** — `mikui-wgpu` ships a HUD-style 2D scene API
   (quads, panels, hit regions, theme-aware variant resolvers) plus a
   `winit` `ApplicationHandler` shell so a native window is one call away.
-- **Text system** — `mkui-text` defines a `TextSystem` trait with a
+- **Text system** — `mikui-text` defines a `TextSystem` trait with a
   from-scratch bitmap implementation (`BitmapTextSystem`). No external
   text-stack dependencies. The bitmap path is the current default and
   stays as the permanent debug-fallback / visual-regression oracle.
 - **First shadcn-aligned atoms** — `Badge` (6 variants, plus an overlay
   mode that doesn't disturb layout), `Dot` (status variants + halo +
   animation modifiers), and `Tooltip` (hover- or focus-triggered, with
-  viewport-aware placement) in `mkui-wgpu`.
+  viewport-aware placement) in `mikui-wgpu`.
 - **CI** — `fmt`, `clippy -D warnings`, `test`, and release build fully
   gated.
 
 ### 🚧 Active direction
 
 - **Component surface** — expand the shadcn-aligned atom set on top of
-  `mkui-wgpu`.
+  `mikui-wgpu`.
 - **Layout engine** — flexbox-style layout integration for the shared
   contract.
 - **RSX macro** — JSX-like authoring is a target ([#76](https://github.com/mikbry/ui/issues/76)).
-  The previous `mkui-rsx` placeholder crate was deleted in Sprint 6 (#74); a
+  The previous `mikui-rsx` placeholder crate was deleted in Sprint 6 (#74); a
   future implementation would land as a new crate when the design is scoped.
-- **Native text rendering** — extending `mkui-text` beyond the bitmap
+- **Native text rendering** — extending `mikui-text` beyond the bitmap
   prototype is on the roadmap. The specific approach is internal; the
   trait surface is the public contract.
-- **FFI hardening** — `mkui-c` is gated in CI (build + clippy + test) with
+- **FFI hardening** — `mikui-c` is gated in CI (build + clippy + test) with
   `// SAFETY:` annotations on every `unsafe` block since the Sprint 4
-  handle-based rewrite; `mkui-py` builds + tests on Python 3.9–3.14 since
+  handle-based rewrite; `mikui-py` builds + tests on Python 3.9–3.14 since
   the PyO3 0.29.0 bump ([#5](https://github.com/mikbry/ui/issues/5)).
 
 ### 🔮 Longer-horizon
@@ -509,7 +509,7 @@ The bridge-crate `cargo test` runs cover the contract + dispatch surface only.
 - JavaScript / TypeScript bindings.
 - Accessibility, theming polish, hot reload.
 
-mkui is an open UI framework that drives its own internal work first;
+mikui is an open UI framework that drives its own internal work first;
 public roadmap detail tracks shipped capabilities rather than aspirational
 plans. Sprint-by-sprint direction beyond what's in this list lives in
 project issues, not the README.
@@ -525,7 +525,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 ## 💬 Community
 
 * Website: [miklabs.com/ui](https://miklabs.com/ui) (coming soon)
-* GitHub Discussions: [github.com/miklabs/ui/discussions](https://github.com/miklabs/ui/discussions)
+* GitHub Discussions: [github.com/mikbry/ui/discussions](https://github.com/mikbry/ui/discussions)
 * Discord: *coming soon*
 
 ---

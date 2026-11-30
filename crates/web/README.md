@@ -1,6 +1,6 @@
-# mkui-web component recipes
+# mikui-web component recipes
 
-`mkui-web` renders `Card` as `<div class="card ...">`, `Button` as a native
+`mikui-web` renders `Card` as `<div class="card ...">`, `Button` as a native
 `<button class="btn ...">`, and `Image` (#196) as a native
 `<img class="image image-contain|image-cover ...">` for its decoded-bytes
 source, or a `<div class="image-texture-placeholder">` for a host GPU-texture
@@ -9,9 +9,9 @@ supply all CSS themselves. Rendering does not install CSS or change theme
 variables.
 
 `Image`'s `<img>` sources from a `data:` URI built directly from the same
-PNG/WebP bytes `mkui-core` already decoded once (to validate them and recover
+PNG/WebP bytes `mikui-core` already decoded once (to validate them and recover
 `width`/`height`) — the browser's own decoder handles the rest, so no pixel
-data is re-decoded or re-encoded in `mkui-web`. `border-radius` on the `<img>`
+data is re-decoded or re-encoded in `mikui-web`. `border-radius` on the `<img>`
 itself clips its bitmap directly; `object-fit: contain`/`cover` (from the
 `image-contain`/`image-cover` class the node's `fit` picks) governs how it
 fills a box whose aspect ratio differs from the image's own — set via an
@@ -27,7 +27,7 @@ Preflight, declare the layer order first as shown below.
 fn install_component_recipe() -> Result<(), wasm_bindgen::JsValue> {
     let document = web_sys::window().unwrap().document().unwrap();
     let style = document.create_element("style")?;
-    style.set_text_content(Some(mkui_web::DEFAULT_COMPONENT_CSS));
+    style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
     document.head().unwrap().append_child(&style)?;
     Ok(())
 }
@@ -43,7 +43,7 @@ CSS values, with neutral fallbacks. Set them on the app root or a card; unstyled
 children inherit the foreground. `Image` reads `--radius` too (the same clip
 radius every backend's `Image` applies unconditionally — see ADR 0015), and
 its host-texture placeholder reads `--muted`/`--muted-foreground`. The
-`mkui-defaults` cascade layer and `:where()` selectors let application classes
+`mikui-defaults` cascade layer and `:where()` selectors let application classes
 override defaults, even when those unlayered classes appear earlier in the
 stylesheet. For example:
 
@@ -53,14 +53,14 @@ stylesheet. For example:
 ```
 
 Use `Card::new().class("featured-card")` to retain both classes. A consumer using
-its own cascade layers should declare `mkui-defaults` after reset/base layers
+its own cascade layers should declare `mikui-defaults` after reset/base layers
 and before its override layers.
 
 With Tailwind 4, establish this order **before any imports or injected styles
 first declare the layers** (adjust the recipe path for your application):
 
 ```css
-@layer theme, base, mkui-defaults, components, utilities;
+@layer theme, base, mikui-defaults, components, utilities;
 @import "tailwindcss";
 @import "../../crates/web/styles.css";
 @import "./app.css";
@@ -82,17 +82,17 @@ must remain blocked. Scope custom hover effects to `:enabled:hover`.
 
 ### `hover:`/`focus:`/`disabled:`/`active:` classes need no backend wiring (#294)
 
-`mkui-runtime`'s class parser (#269) resolves these state-variant prefixes
+`mikui-runtime`'s class parser (#269) resolves these state-variant prefixes
 into `ResolvedStyle::hover`/`::focus`/`::disabled`/`::active` for backends
-that have no native state-pseudo-class equivalent (`mkui-console`'s
-keyboard-selection treatment, `mkui-wgpu`'s pointer-hover-driven paint
-walker). `mkui-web` is not one of those backends: `render.rs` forwards
+that have no native state-pseudo-class equivalent (`mikui-console`'s
+keyboard-selection treatment, `mikui-wgpu`'s pointer-hover-driven paint
+walker). `mikui-web` is not one of those backends: `render.rs` forwards
 `node.class.raw()` straight into `set_class_name` and never consumes
 `ResolvedStyle`, so a `hover:bg-card`-shaped class already gets the
 browser's own real `:hover`/`:focus`/`:disabled`/`:active` behavior, no
 different from any other utility class on the element. This is a
 documentation-only closure for this backend — there is nothing for
-`mkui-web` to wire.
+`mikui-web` to wire.
 
 One caveat: the parser recognising a class does not make it real CSS on
 its own. A Tailwind build still needs that literal class text under its

@@ -13,25 +13,25 @@ license.workspace = true
 # fallback opt-out path (same shape `component-gallery`'s `wgpu`/`slug`
 # split uses).
 default = ["slug"]
-slug = ["mkui-wgpu/slug"]
+slug = ["mikui-wgpu/slug"]
 # `OffscreenRenderer`/`capture_scene_rgba` (#354/#106) — deliberately **not**
 # part of `default`: unlike `slug`, this needs a real GPU adapter at *run*
-# time (no silent skip — see `mkui-wgpu`'s own `offscreen` feature doc), so
+# time (no silent skip — see `mikui-wgpu`'s own `offscreen` feature doc), so
 # a plain `cargo build`/`clippy --workspace` must not require one. Pass this
 # explicitly: `cargo run -p wgpu-screenshot --release --features offscreen`.
-offscreen = ["mkui-wgpu/offscreen"]
+offscreen = ["mikui-wgpu/offscreen"]
 
 [dependencies]
 # Section builders only (`button_section`/`card_section`/…) — this binary
 # never touches `showcase-common::create_gallery_ui`/`create_showcase_ui`
-# (the `mkui` bridge-crate-dependent entry points), so it depends on neither
-# `showcase-common`'s own feature forwards nor the `mkui` bridge crate
-# itself: it builds `mkui_core::components::Mkui` trees directly and drives
-# them through `mkui-wgpu`'s `WgpuApp`, the same shape `host-embed-wgpu`
-# already uses (no `mkui` dependency there either).
+# (the `mikui` bridge-crate-dependent entry points), so it depends on neither
+# `showcase-common`'s own feature forwards nor the `mikui` bridge crate
+# itself: it builds `mikui_core::components::Mikui` trees directly and drives
+# them through `mikui-wgpu`'s `WgpuApp`, the same shape `host-embed-wgpu`
+# already uses (no `mikui` dependency there either).
 showcase-common = { path = "../showcase-common" }
-mkui-core = { path = "../../crates/core" }
-mkui-wgpu = { path = "../../crates/wgpu", default-features = false }
-mkui-text = { path = "../../crates/text" }
+mikui-core = { path = "../../crates/core" }
+mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mikui-text = { path = "../../crates/text" }
 wgpu = { workspace = true }
 png = { workspace = true }

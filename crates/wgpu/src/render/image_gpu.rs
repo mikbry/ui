@@ -23,7 +23,7 @@ use super::offscreen::OffscreenRenderer;
 use crate::components::image as place_image;
 use crate::theme::ImageStyle;
 use crate::types::{ImageSource as WgpuImageSource, Point, Rect, Scene, Size};
-use mkui_runtime::ImageFit;
+use mikui_runtime::ImageFit;
 
 const W: u32 = 64;
 const H: u32 = 64;

@@ -3,7 +3,7 @@
 # Sprint 4 (issue #51) cleared the `atty` and PyO3 0.22 advisories via the
 # cbindgen 0.26 → 0.29.2 and PyO3 0.22 → 0.28.3 bumps. Issue #54 cleared the
 # last two (`paste` unmaintained + `stabby` → `rand 0.8` unsound) by dropping
-# the unused `safer-ffi` dep from mkui-c — the Sprint 4 rewrite uses raw
+# the unused `safer-ffi` dep from mikui-c — the Sprint 4 rewrite uses raw
 # opaque pointers + handle indices, so the FFI sugar was never load-bearing.
 #
 # This mirrors the `[advisories].ignore` list in `deny.toml`. Rationale for
