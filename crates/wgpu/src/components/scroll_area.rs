@@ -33,6 +33,39 @@ pub struct ScrollAreaRegions {
     pub thumb_rect: Rect,
 }
 
+/// Pure track/thumb geometry for a scroll area occupying `viewport_rect`,
+/// with no drawing side effect — [`scroll_area`] calls this, then draws.
+/// A host that needs to hit-test the exact rects [`scroll_area`] last
+/// painted (#335: `mkui-wgpu`'s `WgpuApp` drag/keyboard-paging input,
+/// routed against a `ScrollArea`'s thumb) recomputes them through this
+/// function instead, with no `Scene` to draw into.
+pub fn scroll_area_regions(
+    viewport_rect: Rect,
+    track_width: f32,
+    state: &ScrollState,
+    min_thumb_len: f32,
+) -> ScrollAreaRegions {
+    let track_rect = Rect::new(
+        Point::new(
+            viewport_rect.width_end() - track_width,
+            viewport_rect.origin.y,
+        ),
+        Size::new(track_width, viewport_rect.size.height),
+    );
+    let thumb_len = state.thumb_len(track_rect.size.height, min_thumb_len);
+    let thumb_pos = state.thumb_pos(track_rect.size.height, thumb_len);
+    let thumb_rect = Rect::new(
+        Point::new(track_rect.origin.x, track_rect.origin.y + thumb_pos),
+        Size::new(track_width, thumb_len),
+    );
+
+    ScrollAreaRegions {
+        viewport_rect,
+        track_rect,
+        thumb_rect,
+    }
+}
+
 /// Draw the scrollbar for a scroll area occupying `viewport_rect`, with the
 /// track as a `track_width`-wide strip along the viewport's right edge.
 /// `state` supplies the current offset/extent (read-only here — the caller
@@ -45,27 +78,9 @@ pub fn scroll_area(
     state: &ScrollState,
     style: &ScrollbarStyle,
 ) -> ScrollAreaRegions {
-    let track_rect = Rect::new(
-        Point::new(
-            viewport_rect.width_end() - track_width,
-            viewport_rect.origin.y,
-        ),
-        Size::new(track_width, viewport_rect.size.height),
-    );
-    let thumb_len = state.thumb_len(track_rect.size.height, style.min_thumb_len);
-    let thumb_pos = state.thumb_pos(track_rect.size.height, thumb_len);
-    let thumb_rect = Rect::new(
-        Point::new(track_rect.origin.x, track_rect.origin.y + thumb_pos),
-        Size::new(track_width, thumb_len),
-    );
-
-    scrollbar(scene, track_rect, thumb_rect, style);
-
-    ScrollAreaRegions {
-        viewport_rect,
-        track_rect,
-        thumb_rect,
-    }
+    let regions = scroll_area_regions(viewport_rect, track_width, state, style.min_thumb_len);
+    scrollbar(scene, regions.track_rect, regions.thumb_rect, style);
+    regions
 }
 
 #[cfg(test)]
