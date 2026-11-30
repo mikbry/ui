@@ -106,6 +106,10 @@ pub fn tessellate_primitives(
             // triangles — same "own dedicated GPU pass" shape as
             // `Backdrop` above.
             Primitive::Image(_) => {}
+            // Clip markers (#336) carry no geometry of their own — the
+            // ordered render path consumes them to drive the active GPU
+            // scissor rect instead of tessellating anything.
+            Primitive::PushClip(_) | Primitive::PopClip => {}
         }
     }
     triangles
@@ -534,6 +538,20 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn clip_markers_tessellate_to_no_triangles() {
+        // #336: `PushClip`/`PopClip` carry no geometry of their own — only
+        // the ordered render path (`render_command::RenderLane::Clip`)
+        // consumes them, to drive the GPU scissor rect, not the
+        // tessellator.
+        let system = BitmapTextSystem::new();
+        let prims = vec![
+            Primitive::PushClip(Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 64.0))),
+            Primitive::PopClip,
+        ];
+        assert!(tessellate_primitives(&prims, &system, 1.0).is_empty());
     }
 
     #[test]

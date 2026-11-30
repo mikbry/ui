@@ -36,7 +36,7 @@ use winit::event::{ElementState, MouseButton};
 
 use mkui_runtime::{ActionId, NodeId};
 
-use crate::types::{rect_contains_rounded, Point};
+use crate::types::{rect_contains, rect_contains_rounded, Point};
 use crate::walker::HitTestEntry;
 
 /// Pointer-state machine. One instance owned by `WgpuApp`; updated each
@@ -244,11 +244,23 @@ pub fn hit_test(hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit>
 
 /// Topmost painted hit region, including inert blockers. Input routers use
 /// this to consume a blocked gesture without arming or exposing a hover.
+///
+/// `clip_rect` (#349 review round 3) is a separate, always-hard
+/// rectangular bound a `ScrollArea` ancestor may set — tested with a
+/// plain [`rect_contains`], never [`rect_contains_rounded`], since a clip
+/// edge is never meant to look rounded regardless of how the silhouette
+/// itself is shaped. `entry.rect`/`entry.corner_radii` are always the
+/// entry's true, full-size painted silhouette, tested at their real
+/// values independent of how much of it a clip bound actually covers —
+/// see [`HitTestEntry::clip_rect`]'s own doc comment for why shrinking
+/// either to fit a clip rect is the wrong shape.
 pub(crate) fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&HitTestEntry> {
-    hit_entries
-        .iter()
-        .rev()
-        .find(|entry| rect_contains_rounded(entry.rect, entry.corner_radii, cursor))
+    hit_entries.iter().rev().find(|entry| {
+        entry
+            .clip_rect
+            .is_none_or(|clip| rect_contains(clip, cursor))
+            && rect_contains_rounded(entry.rect, entry.corner_radii, cursor)
+    })
 }
 
 #[cfg(test)]
@@ -272,6 +284,7 @@ mod tests {
             node: NodeId::from_raw(idx, 0),
             action,
             corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
         }
     }
 
@@ -284,6 +297,24 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(radius),
             ..entry(x, y, w, h, idx)
+        }
+    }
+
+    /// Like [`entry_with_radius`], but with a `clip_rect` set (#349 review
+    /// round 3) — for tests that need a `ScrollArea` ancestor's clip bound
+    /// distinct from the entry's own real, painted rect/radii.
+    fn entry_with_radius_and_clip(
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        idx: u32,
+        radius: f32,
+        clip_rect: Rect,
+    ) -> HitTestEntry {
+        HitTestEntry {
+            clip_rect: Some(clip_rect),
+            ..entry_with_radius(x, y, w, h, idx, radius)
         }
     }
 
@@ -333,6 +364,72 @@ mod tests {
         assert!(
             hit_test(&entries, Point::new(20.0, 20.0)).is_some(),
             "the control's center must still hit"
+        );
+    }
+
+    /// #349 review round 3, shallow-clip repro: a control barely clipped
+    /// by a `ScrollArea` ancestor's box must still reject a click in its
+    /// *real* corner's chamfered-off sliver, even though that sliver sits
+    /// right next to the clip boundary. An earlier (round 2) fix shrank
+    /// the entry's `rect` to the clip intersection and zeroed only the
+    /// corners on edges that got clipped — correct in spirit, but
+    /// `rect_contains_rounded`'s own `max_r` clamp still ran against that
+    /// *shrunk* rect's height, so a corner only 1px into the clip (almost
+    /// entirely still painted-rounded) got its exclusion zone computed
+    /// against a near-zero-height rect instead of its real size,
+    /// wrongly admitting clicks like this one.
+    ///
+    /// Reviewer's confirmed repro: a 100×36 control with an 8px radius,
+    /// spanning y=29..65 (so only its bottom 1px is clipped by a box
+    /// ending at y=64) — a click at (0.5, 63.5), 0.5px into the real
+    /// corner, 1.5px shy of the clip boundary, must still miss.
+    #[test]
+    fn hit_test_rejects_a_barely_clipped_controls_real_corner_sliver() {
+        let clip_rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 64.0));
+        let entries = vec![entry_with_radius_and_clip(
+            0.0, 29.0, 100.0, 36.0, 1, 8.0, clip_rect,
+        )];
+        assert!(
+            hit_test(&entries, Point::new(0.5, 63.5)).is_none(),
+            "a click in the real corner's chamfered sliver must miss even \
+             though the control is barely clipped there"
+        );
+        // Sanity: the control is still hit-testable at all (not dropped
+        // entirely) — its center, well inside both the clip and the
+        // rounded shape, must hit.
+        assert!(
+            hit_test(&entries, Point::new(50.0, 47.0)).is_some(),
+            "the barely-clipped control's own center must still hit"
+        );
+    }
+
+    /// #349 review round 3, deep-clip repro: an *untouched* corner's real
+    /// radius must not shrink just because most of the control got
+    /// clipped away elsewhere. The round-2 fix above shrank `rect` itself
+    /// to the clip intersection before testing — so `rect_contains_rounded`'s
+    /// `max_r = min(rect.width, rect.height) * 0.5` clamp was computed
+    /// against the short *remaining visible band*, not the control's real
+    /// size, shrinking even a corner the clip never touched.
+    ///
+    /// A 40×80 control with an 8px top-left radius, clipped down to an
+    /// 8px-tall visible band at its (unclipped) top — if hit-tested
+    /// against that 8px-tall shrunk rect, `max_r` clamps to
+    /// `min(40, 8) * 0.5 = 4`, not the real 8, moving the corner's own
+    /// exclusion circle inward. A click at (5.0, 0.5) sits outside the
+    /// real 8px circle (a genuine miss) but outside the *clamped* 4px
+    /// corner-box test entirely too (`5.0 >= 4.0`), which skips the
+    /// exclusion check altogether and wrongly falls through to a hit.
+    #[test]
+    fn hit_test_does_not_shrink_an_untouched_corners_radius_by_the_clips_remaining_band() {
+        let clip_rect = Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 8.0));
+        let entries = vec![entry_with_radius_and_clip(
+            0.0, 0.0, 40.0, 80.0, 1, 8.0, clip_rect,
+        )];
+        assert!(
+            hit_test(&entries, Point::new(5.0, 0.5)).is_none(),
+            "a click just outside the real (unshrunk) top-left corner's \
+             circle must miss, not fall through a radius clamped to the \
+             clip's short remaining band"
         );
     }
 

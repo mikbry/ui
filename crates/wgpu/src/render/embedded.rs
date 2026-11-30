@@ -95,6 +95,7 @@ use mkui_text::FontId;
 use mkui_text::TextSystem;
 
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
+use crate::types::Rect;
 use crate::{tessellate_primitives, Scene};
 
 #[cfg(feature = "slug")]
@@ -102,7 +103,7 @@ use mkui_vector2d::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
 use mkui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 
-use super::{build_ui_pipeline, gui_vertices};
+use super::{build_ui_pipeline, gui_vertices, scissor_rect_px};
 #[cfg(feature = "slug")]
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
 
@@ -367,7 +368,7 @@ impl EmbeddedRenderer {
         #[cfg(not(feature = "slug"))]
         let _ = queue;
 
-        let (target_width, _) = target_size;
+        let (target_width, target_height) = target_size;
         let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
 
         // #259: when a Slug font is selected, expand every component's
@@ -401,7 +402,7 @@ impl EmbeddedRenderer {
         // of locals rather than `self`, next to the `self.slug_adapter`
         // calls below it in the same loop.
         let mut ui_vertex_bytes: usize = 0;
-        let mut make_triangles = |range: Range<usize>| -> Option<LaneDraw> {
+        let mut make_triangles = |range: Range<usize>, clip: Option<Rect>| -> Option<LaneDraw> {
             let triangles =
                 tessellate_primitives(&primitives[range], text_system, device_pixel_ratio);
             let vertices = gui_vertices(&triangles, scene.viewport.width, scene.viewport.height);
@@ -417,6 +418,7 @@ impl EmbeddedRenderer {
             Some(LaneDraw::Triangles {
                 buffer,
                 vertex_count: vertices.len() as u32,
+                clip,
             })
         };
 
@@ -429,6 +431,11 @@ impl EmbeddedRenderer {
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
         let mut pending_triangles: Option<Range<usize>> = None;
+        // #336: see `super::Renderer::render`'s own `clip_stack` for the
+        // invariant this relies on (a `Clip` command never coalesces with
+        // an adjacent drawable lane, so every primitive in one
+        // `pending_triangles` flush was pushed under the same clip).
+        let mut clip_stack: Vec<Rect> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -438,12 +445,34 @@ impl EmbeddedRenderer {
                         None => range,
                     });
                 }
+                RenderCommand::Clip(_) => {
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                    }
+                    for primitive in &primitives[range] {
+                        match primitive {
+                            crate::types::Primitive::PushClip(rect) => {
+                                let narrowed = match clip_stack.last() {
+                                    Some(parent) => parent.intersect(*rect),
+                                    None => *rect,
+                                };
+                                clip_stack.push(narrowed);
+                            }
+                            crate::types::Primitive::PopClip => {
+                                clip_stack.pop();
+                            }
+                            _ => unreachable!(
+                                "classify_primitive routes only PushClip/PopClip to RenderLane::Clip"
+                            ),
+                        }
+                    }
+                }
                 RenderCommand::SlugGlyphs(_) => {
                     // Flush any open triangle run so the Slug glyphs
                     // composite over exactly the primitives that preceded
                     // them — same invariant as `Renderer::render`.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open));
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a `SlugGlyphs` command, so this arm cannot run.
@@ -457,7 +486,7 @@ impl EmbeddedRenderer {
                             device_pixel_ratio,
                             &glyphs,
                         ) {
-                            lane_draws.push(LaneDraw::Slug(prepared));
+                            lane_draws.push(LaneDraw::Slug(prepared, clip_stack.last().copied()));
                         }
                     }
                 }
@@ -465,7 +494,7 @@ impl EmbeddedRenderer {
                     // Same lane-flush invariant as the `SlugGlyphs` arm
                     // above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open));
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a `VectorPath` command, so this arm cannot run.
@@ -480,7 +509,7 @@ impl EmbeddedRenderer {
                             device_pixel_ratio,
                             &paints,
                         ) {
-                            lane_draws.push(LaneDraw::Slug(prepared));
+                            lane_draws.push(LaneDraw::Slug(prepared, clip_stack.last().copied()));
                         }
                     }
                 }
@@ -492,7 +521,7 @@ impl EmbeddedRenderer {
                     // itself, the same no-op this renderer has always given
                     // it.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open));
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                 }
                 RenderCommand::Image(_) => {
@@ -501,13 +530,13 @@ impl EmbeddedRenderer {
                     // treatment, as `Backdrop` just above. Tracked as
                     // explicit out-of-scope for this issue (see its PR).
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open));
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                 }
             }
         }
         if let Some(open) = pending_triangles.take() {
-            lane_draws.extend(make_triangles(open));
+            lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
         }
         self.last_frame_ui_vertex_bytes = ui_vertex_bytes;
         #[cfg(feature = "slug")]
@@ -516,7 +545,7 @@ impl EmbeddedRenderer {
                 .iter()
                 .map(|draw| match draw {
                     LaneDraw::Triangles { .. } => 0,
-                    LaneDraw::Slug(prepared) => prepared.memory_bytes() as usize,
+                    LaneDraw::Slug(prepared, _) => prepared.memory_bytes() as usize,
                 })
                 .sum();
         }
@@ -547,17 +576,28 @@ impl EmbeddedRenderer {
             multiview_mask: None,
         });
         for draw in &lane_draws {
+            // #336: see `super::draw_pass_segment`'s own note — every draw
+            // sets its own scissor rect explicitly, even back to the full
+            // target for an unclipped one, since the state persists across
+            // draws within this one pass.
+            let Some((x, y, width, height)) =
+                scissor_rect_px(draw.clip(), device_pixel_ratio, target_width, target_height)
+            else {
+                continue;
+            };
+            pass.set_scissor_rect(x, y, width, height);
             match draw {
                 LaneDraw::Triangles {
                     buffer,
                     vertex_count,
+                    ..
                 } => {
                     pass.set_pipeline(&self.ui_pipeline);
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(0..*vertex_count, 0..1);
                 }
                 #[cfg(feature = "slug")]
-                LaneDraw::Slug(prepared) => {
+                LaneDraw::Slug(prepared, _) => {
                     self.slug_adapter.draw(&mut pass, prepared);
                 }
             }
@@ -575,9 +615,24 @@ enum LaneDraw {
     Triangles {
         buffer: wgpu::Buffer,
         vertex_count: u32,
+        /// The clip rect active (#336) when this run's primitives were
+        /// pushed, or `None` for an unclipped run.
+        clip: Option<Rect>,
     },
     #[cfg(feature = "slug")]
-    Slug(PreparedSlug),
+    Slug(PreparedSlug, Option<Rect>),
+}
+
+impl LaneDraw {
+    /// The clip rect (#336) this draw was recorded under — see
+    /// `super::LaneDraw::clip`.
+    fn clip(&self) -> Option<Rect> {
+        match self {
+            LaneDraw::Triangles { clip, .. } => *clip,
+            #[cfg(feature = "slug")]
+            LaneDraw::Slug(_, clip) => *clip,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -787,6 +842,116 @@ mod tests {
             assert_eq!(
                 after, before,
                 "an empty scene must leave the host's already-drawn content untouched"
+            );
+        }
+
+        /// #336 GPU acceptance test: a `PushClip`/`PopClip` bracket must
+        /// actually restrict the GPU scissor rect for the primitives inside
+        /// it, and the scissor must not leak past the matching `PopClip` —
+        /// the two failure modes a CPU-only (`Scene::primitives`-level) test
+        /// cannot distinguish from a real fix. Drives `EmbeddedRenderer`
+        /// directly — the production windowed `Renderer::render` shares the
+        /// exact same `clip_stack` / `draw_pass_segment` / `scissor_rect_px`
+        /// machinery (`render::mod`), so this exercises that machinery too.
+        #[test]
+        fn push_clip_pop_clip_bracket_restricts_the_gpu_scissor_rect() {
+            let size = 64u32;
+            let host = host(size, size);
+
+            // The host's own content: a solid red clear, standing in for
+            // "whatever a sibling below the ScrollArea already painted".
+            host.clear(wgpu::Color {
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            });
+
+            let half = size as f32 / 2.0;
+            let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+            // Bracket a full-target opaque green quad to the top half only —
+            // the `ScrollArea`'s own box in #336's real usage.
+            scene.push_clip(crate::Rect::new(
+                crate::Point::new(0.0, 0.0),
+                crate::Size::new(size as f32, half),
+            ));
+            scene.push(crate::Primitive::Quad(crate::Quad {
+                rect: crate::Rect::new(
+                    crate::Point::new(0.0, 0.0),
+                    crate::Size::new(size as f32, size as f32),
+                ),
+                fill: crate::Color::rgba(0.0, 1.0, 0.0, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: None,
+            }));
+            scene.pop_clip();
+            // An unclipped quad in the bottom half, painted after the clip
+            // scope closes — stands in for the sibling below the
+            // `ScrollArea`, which must still paint normally.
+            scene.push(crate::Primitive::Quad(crate::Quad {
+                rect: crate::Rect::new(
+                    crate::Point::new(4.0, half + 4.0),
+                    crate::Size::new(10.0, 10.0),
+                ),
+                fill: crate::Color::rgba(0.0, 0.0, 1.0, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: None,
+            }));
+
+            let mut embedded = EmbeddedRenderer::new(
+                host.device(),
+                host.format(),
+                EmbeddedColorSpace::EncodedUnorm,
+            );
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("host+mkui embedded clip-scope test encoder"),
+                    });
+            embedded.render_into(
+                host.device(),
+                host.queue(),
+                &mut encoder,
+                host.view(),
+                (size, size),
+                &scene,
+                &BitmapTextSystem::new(),
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let after = host.read_rgba().expect("post-UI readback");
+
+            // Inside the clip scope: the green quad painted normally.
+            let inside_clip = pixel_at(&after, size, size / 2, size / 4);
+            assert_eq!(
+                inside_clip,
+                [0, 255, 0, 255],
+                "the clipped quad must still paint inside its own clip rect"
+            );
+
+            // Below the clip scope, outside the small unclipped quad: this
+            // is the actual fix under test. Without the scissor rect
+            // actually applied, the full-target green quad would paint
+            // here too, overwriting the host's red clear exactly the way
+            // scrolled-past content overlaps a sibling below a `ScrollArea`
+            // (#336).
+            let below_clip = pixel_at(&after, size, size - 4, size - 4);
+            assert_eq!(
+                below_clip,
+                [255, 0, 0, 255],
+                "content bracketed by PushClip/PopClip must not paint past its \
+                 own clip rect, onto whatever sits below it"
+            );
+
+            // The unclipped quad painted after `PopClip` must still paint —
+            // proves the scissor rect is reset back to the full target (or
+            // whatever clip is actually active) rather than leaking the
+            // just-closed scope onto later, unrelated draws.
+            let small_quad_pixel = pixel_at(&after, size, 8, (half as u32) + 8);
+            assert_eq!(
+                small_quad_pixel,
+                [0, 0, 255, 255],
+                "a draw after PopClip must not inherit the just-closed scope's scissor rect"
             );
         }
 

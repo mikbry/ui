@@ -66,7 +66,7 @@ use backdrop::{BackdropBlur, BackdropCompositeTarget};
 use image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
 
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
-use crate::types::Backdrop;
+use crate::types::{Backdrop, Rect};
 use crate::{tessellate_primitives, GuiTriangle, Scene};
 use mkui_core::error::MkuiError;
 use mkui_text::TextSystem;
@@ -96,10 +96,14 @@ enum LaneDraw {
     Triangles {
         buffer: wgpu::Buffer,
         vertex_count: u32,
+        /// The clip rect active (#336) when this run's primitives were
+        /// pushed, or `None` for an unclipped run — scissored at draw time
+        /// in `draw_pass_segment`.
+        clip: Option<Rect>,
     },
-    Backdrop(Backdrop),
+    Backdrop(Backdrop, Option<Rect>),
     #[cfg(feature = "slug")]
-    Slug(PreparedSlug),
+    Slug(PreparedSlug, Option<Rect>),
     /// One `Image` primitive's draw resources (#196): a 6-vertex quad plus
     /// the bind group [`ImageTextures::resolve`] resolved its source to.
     /// Unlike `Backdrop`, this needs no deferred GPU work at draw time —
@@ -108,7 +112,25 @@ enum LaneDraw {
     Image {
         buffer: wgpu::Buffer,
         bind_group: wgpu::BindGroup,
+        clip: Option<Rect>,
     },
+}
+
+impl LaneDraw {
+    /// The clip rect (#336) this draw was recorded under. `Backdrop` is
+    /// never passed to `draw_pass_segment` — callers split `lane_draws` at
+    /// every `Backdrop` boundary and drive its own composite directly with
+    /// its own clip instead — so this panics if it's ever asked.
+    fn clip(&self) -> Option<Rect> {
+        match self {
+            LaneDraw::Triangles { clip, .. } | LaneDraw::Image { clip, .. } => *clip,
+            #[cfg(feature = "slug")]
+            LaneDraw::Slug(_, clip) => *clip,
+            LaneDraw::Backdrop(_, _) => {
+                unreachable!("callers split `lane_draws` at every Backdrop boundary")
+            }
+        }
+    }
 }
 
 /// Host-owned GPU and frame — borrowed-resources entry point for embedding
@@ -659,8 +681,9 @@ impl Renderer {
         let device_pixel_ratio = self.config.width as f32 / scene.viewport.width.max(1.0);
 
         // Tessellate a contiguous triangle-lane primitive range into one vertex
-        // buffer, or `None` when it yields no geometry.
-        let make_triangles = |range: Range<usize>| -> Option<LaneDraw> {
+        // buffer, tagged with the clip rect (#336) active when that range was
+        // pushed — or `None` when it yields no geometry.
+        let make_triangles = |range: Range<usize>, clip: Option<Rect>| -> Option<LaneDraw> {
             let triangles =
                 tessellate_primitives(&primitives[range], text_system, device_pixel_ratio);
             let vertices = gui_vertices(&triangles, scene.viewport.width, scene.viewport.height);
@@ -677,10 +700,20 @@ impl Renderer {
             Some(LaneDraw::Triangles {
                 buffer,
                 vertex_count: vertices.len() as u32,
+                clip,
             })
         };
 
         let mut pending_triangles: Option<Range<usize>> = None;
+        // #336: the active clip-rect stack, narrowed by `Primitive::PushClip`
+        // and widened back by `Primitive::PopClip` as the `Clip` lane's
+        // markers are visited below — see `render_command::RenderLane::Clip`.
+        // A `Clip` command never coalesces with an adjacent drawable lane
+        // (see `build_render_commands`'s lane-change invariant), so every
+        // primitive accumulated into `pending_triangles` between two flushes
+        // was pushed under exactly the clip in effect when the run opened —
+        // `clip_stack.last()` at flush time is always that same value.
+        let mut clip_stack: Vec<Rect> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -690,11 +723,33 @@ impl Renderer {
                         None => range,
                     });
                 }
+                RenderCommand::Clip(_) => {
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                    }
+                    for primitive in &primitives[range] {
+                        match primitive {
+                            crate::types::Primitive::PushClip(rect) => {
+                                let narrowed = match clip_stack.last() {
+                                    Some(parent) => parent.intersect(*rect),
+                                    None => *rect,
+                                };
+                                clip_stack.push(narrowed);
+                            }
+                            crate::types::Primitive::PopClip => {
+                                clip_stack.pop();
+                            }
+                            _ => unreachable!(
+                                "classify_primitive routes only PushClip/PopClip to RenderLane::Clip"
+                            ),
+                        }
+                    }
+                }
                 RenderCommand::SlugGlyphs(_) => {
                     // Flush any open triangle run so the Slug glyphs composite
                     // over exactly the primitives that preceded them.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open));
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a SlugGlyphs command, so this arm cannot run.
@@ -715,7 +770,7 @@ impl Renderer {
                             device_pixel_ratio,
                             &glyphs,
                         ) {
-                            lane_draws.push(LaneDraw::Slug(prepared));
+                            lane_draws.push(LaneDraw::Slug(prepared, clip_stack.last().copied()));
                         }
                     }
                 }
@@ -724,7 +779,7 @@ impl Renderer {
                     // composite over exactly the primitives that preceded
                     // them — same invariant as the Slug glyph arm above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open));
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a VectorPath command, so this arm cannot run.
@@ -739,7 +794,7 @@ impl Renderer {
                             device_pixel_ratio,
                             &paints,
                         ) {
-                            lane_draws.push(LaneDraw::Slug(prepared));
+                            lane_draws.push(LaneDraw::Slug(prepared, clip_stack.last().copied()));
                         }
                     }
                 }
@@ -748,11 +803,12 @@ impl Renderer {
                     // samples exactly the primitives that preceded it — same
                     // invariant as the Slug/VectorPath arms above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open));
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     for primitive in &primitives[range] {
                         if let crate::types::Primitive::Backdrop(backdrop) = primitive {
-                            lane_draws.push(LaneDraw::Backdrop(*backdrop));
+                            lane_draws
+                                .push(LaneDraw::Backdrop(*backdrop, clip_stack.last().copied()));
                         }
                     }
                 }
@@ -761,7 +817,7 @@ impl Renderer {
                     // over exactly the primitives that preceded it — same
                     // invariant as every other non-triangle lane above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open));
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     for primitive in &primitives[range] {
                         let crate::types::Primitive::Image(placed) = primitive else {
@@ -785,13 +841,14 @@ impl Renderer {
                         lane_draws.push(LaneDraw::Image {
                             buffer,
                             bind_group: bind_group.clone(),
+                            clip: clip_stack.last().copied(),
                         });
                     }
                 }
             }
         }
         if let Some(open) = pending_triangles.take() {
-            lane_draws.extend(make_triangles(open));
+            lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
         }
 
         {
@@ -823,7 +880,7 @@ impl Renderer {
             let mut segment_start = 0usize;
             let mut cleared = false;
             for (i, draw) in lane_draws.iter().enumerate() {
-                if !matches!(draw, LaneDraw::Backdrop(_)) {
+                if !matches!(draw, LaneDraw::Backdrop(_, _)) {
                     continue;
                 }
                 draw_pass_segment(
@@ -835,8 +892,11 @@ impl Renderer {
                     #[cfg(feature = "slug")]
                     &self.slug_adapter,
                     &lane_draws[segment_start..i],
+                    device_pixel_ratio,
+                    self.config.width,
+                    self.config.height,
                 );
-                let LaneDraw::Backdrop(backdrop) = draw else {
+                let LaneDraw::Backdrop(backdrop, clip) = draw else {
                     unreachable!("matches! above guarantees this arm")
                 };
                 // Pass 2 must draw into the same attachment the surrounding
@@ -845,21 +905,33 @@ impl Renderer {
                 // `intermediate_view`, never the resolved intermediate
                 // directly (see `backdrop::BackdropBlur`'s "Compositing back
                 // into the live MSAA attachment" doc note — mkui-wgpu#156).
-                let (draw_target, resolve_target) = match self.msaa_color_view.as_ref() {
-                    Some(msaa) => (msaa, Some(&self.intermediate_view)),
-                    None => (&self.intermediate_view, None),
-                };
-                self.backdrop_blur.composite(
-                    &self.device,
-                    &mut encoder,
-                    BackdropCompositeTarget {
-                        source: &self.intermediate_view,
-                        draw_target,
-                        resolve_target,
-                    },
-                    backdrop,
+                // #336: a clip that has narrowed to nothing (e.g. an inner
+                // `ScrollArea` scrolled past an outer one's already-active
+                // clip) skips the whole backdrop draw rather than asking
+                // `wgpu` for a zero-size scissor rect.
+                if let Some(scissor) = scissor_rect_px(
+                    *clip,
                     device_pixel_ratio,
-                );
+                    self.config.width,
+                    self.config.height,
+                ) {
+                    let (draw_target, resolve_target) = match self.msaa_color_view.as_ref() {
+                        Some(msaa) => (msaa, Some(&self.intermediate_view)),
+                        None => (&self.intermediate_view, None),
+                    };
+                    self.backdrop_blur.composite(
+                        &self.device,
+                        &mut encoder,
+                        BackdropCompositeTarget {
+                            source: &self.intermediate_view,
+                            draw_target,
+                            resolve_target,
+                        },
+                        backdrop,
+                        device_pixel_ratio,
+                        scissor,
+                    );
+                }
                 segment_start = i + 1;
             }
             draw_pass_segment(
@@ -871,6 +943,9 @@ impl Renderer {
                 #[cfg(feature = "slug")]
                 &self.slug_adapter,
                 &lane_draws[segment_start..],
+                device_pixel_ratio,
+                self.config.width,
+                self.config.height,
             );
         }
 
@@ -942,6 +1017,9 @@ fn draw_pass_segment(
     image_pipeline: &wgpu::RenderPipeline,
     #[cfg(feature = "slug")] slug_adapter: &SlugAdapter,
     draws: &[LaneDraw],
+    device_pixel_ratio: f32,
+    target_width: u32,
+    target_height: u32,
 ) {
     let load = if *cleared {
         wgpu::LoadOp::Load
@@ -977,23 +1055,38 @@ fn draw_pass_segment(
         multiview_mask: None,
     });
     for draw in draws {
+        // #336: every draw sets its own scissor rect explicitly, even back
+        // to the full target for an unclipped one — `set_scissor_rect`
+        // state persists across draws *within* this one pass, so a clipped
+        // draw's scissor would otherwise leak onto the next, unrelated one.
+        let Some((x, y, width, height)) =
+            scissor_rect_px(draw.clip(), device_pixel_ratio, target_width, target_height)
+        else {
+            // The clip narrowed to nothing (#336) — skip this draw rather
+            // than asking `wgpu` for a zero-size scissor rect.
+            continue;
+        };
+        pass.set_scissor_rect(x, y, width, height);
         match draw {
             LaneDraw::Triangles {
                 buffer,
                 vertex_count,
+                ..
             } => {
                 pass.set_pipeline(ui_pipeline);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..*vertex_count, 0..1);
             }
             #[cfg(feature = "slug")]
-            LaneDraw::Slug(prepared) => {
+            LaneDraw::Slug(prepared, _) => {
                 slug_adapter.draw(&mut pass, prepared);
             }
-            LaneDraw::Backdrop(_) => {
+            LaneDraw::Backdrop(_, _) => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
-            LaneDraw::Image { buffer, bind_group } => {
+            LaneDraw::Image {
+                buffer, bind_group, ..
+            } => {
                 pass.set_pipeline(image_pipeline);
                 pass.set_bind_group(0, bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
@@ -1002,6 +1095,56 @@ fn draw_pass_segment(
         }
     }
     *cleared = true;
+}
+
+/// Convert a scene-space clip rect (#336, logical px, same space as every
+/// other scene geometry — ADR 0006 §"Viewport units contract") to a
+/// physical-pixel GPU scissor box, clamped to the color target's own
+/// bounds. `None` (no active clip) scissors to the full target, matching
+/// `wgpu`'s own default. The near edge floors and the far edge ceils so a
+/// clip never shaves a whole device pixel off content that is genuinely
+/// unclipped.
+///
+/// Returns `None` when the box is empty after clamping — a clip rect
+/// entirely outside the target, or one narrowed to nothing by an
+/// ancestor's own clip (e.g. an inner `ScrollArea` scrolled so far its own
+/// box's clip sits outside an outer `ScrollArea`'s already-active one).
+/// `wgpu` rejects a zero-size scissor rect, so callers must skip the draw
+/// entirely rather than ask for one.
+pub(crate) fn scissor_rect_px(
+    clip: Option<Rect>,
+    device_pixel_ratio: f32,
+    target_width: u32,
+    target_height: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let Some(rect) = clip else {
+        return Some((0, 0, target_width, target_height));
+    };
+    // A zero-area rect (e.g. `Rect::intersect`'s disjoint-nested-clips
+    // result) must resolve to "nothing to draw" even when its near edge's
+    // floor and far edge's ceil land a device pixel apart — a fractional
+    // physical coordinate (non-integer `device_pixel_ratio`, or a layout
+    // rect with a fractional logical position) would otherwise round a
+    // truly empty rect into a real 1px-wide scissor box.
+    if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+        return None;
+    }
+    let x0 = (rect.origin.x * device_pixel_ratio)
+        .floor()
+        .clamp(0.0, target_width as f32) as u32;
+    let y0 = (rect.origin.y * device_pixel_ratio)
+        .floor()
+        .clamp(0.0, target_height as f32) as u32;
+    let x1 = (rect.width_end() * device_pixel_ratio)
+        .ceil()
+        .clamp(0.0, target_width as f32) as u32;
+    let y1 = (rect.height_end() * device_pixel_ratio)
+        .ceil()
+        .clamp(0.0, target_height as f32) as u32;
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    Some((x0, y0, x1 - x0, y1 - y0))
 }
 
 /// Collect the [`PlacedSlugGlyph`]s carried by a primitive slice, in order.
@@ -1847,6 +1990,75 @@ mod tests {
             assert!(v.position[0].is_finite());
             assert!(v.position[1].is_finite());
         }
+    }
+
+    #[test]
+    fn scissor_rect_px_with_no_clip_covers_the_full_target() {
+        assert_eq!(scissor_rect_px(None, 1.0, 800, 600), Some((0, 0, 800, 600)));
+    }
+
+    #[test]
+    fn scissor_rect_px_converts_logical_to_physical_pixels() {
+        let clip = crate::Rect::new(crate::Point::new(10.0, 20.0), crate::Size::new(100.0, 50.0));
+        assert_eq!(
+            scissor_rect_px(Some(clip), 2.0, 800, 600),
+            Some((20, 40, 200, 100))
+        );
+    }
+
+    #[test]
+    fn scissor_rect_px_clamps_to_target_bounds() {
+        // A clip that extends past the target's right/bottom edge, or
+        // starts at a negative origin (#336's nested-ScrollArea case —
+        // scrolling an inner one can translate its own box's clip rect
+        // negative relative to the target), must clamp rather than
+        // overflow or underflow.
+        let past_edge = crate::Rect::new(
+            crate::Point::new(700.0, 500.0),
+            crate::Size::new(500.0, 500.0),
+        );
+        assert_eq!(
+            scissor_rect_px(Some(past_edge), 1.0, 800, 600),
+            Some((700, 500, 100, 100))
+        );
+
+        let negative_origin = crate::Rect::new(
+            crate::Point::new(-50.0, -50.0),
+            crate::Size::new(100.0, 100.0),
+        );
+        assert_eq!(
+            scissor_rect_px(Some(negative_origin), 1.0, 800, 600),
+            Some((0, 0, 50, 50))
+        );
+    }
+
+    #[test]
+    fn scissor_rect_px_returns_none_for_a_clip_entirely_outside_the_target() {
+        let outside = crate::Rect::new(
+            crate::Point::new(900.0, 900.0),
+            crate::Size::new(50.0, 50.0),
+        );
+        assert_eq!(scissor_rect_px(Some(outside), 1.0, 800, 600), None);
+    }
+
+    #[test]
+    fn scissor_rect_px_returns_none_for_a_zero_area_clip() {
+        let empty = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(0.0, 0.0));
+        assert_eq!(scissor_rect_px(Some(empty), 1.0, 800, 600), None);
+    }
+
+    #[test]
+    fn scissor_rect_px_returns_none_for_a_zero_area_clip_at_a_fractional_physical_position() {
+        // A zero-size rect at a fractional physical coordinate must not
+        // round into a real 1px scissor box: floor(7.0 * 1.5) = 10 and
+        // ceil(7.0 * 1.5) = 11 differ by one even though the rect itself
+        // has no area. `Rect::intersect` genuinely produces zero-area
+        // rects at arbitrary (non-integer-physical-pixel) positions for
+        // disjoint nested clips, so this is a reachable case, not a
+        // theoretical one.
+        let empty_fractional =
+            crate::Rect::new(crate::Point::new(7.0, 7.0), crate::Size::new(0.0, 0.0));
+        assert_eq!(scissor_rect_px(Some(empty_fractional), 1.5, 800, 600), None);
     }
 
     #[test]
