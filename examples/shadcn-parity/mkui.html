@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>mkui-web — Card + Button</title>
+<title>mkui-web — Card, Button, Input &amp; Scroll Area</title>
 <link rel="stylesheet" href="./tokens.css">
 <link rel="stylesheet" href="./mkui.css">
 <style>
@@ -33,12 +33,20 @@
       await init();
       setTheme(params.get('theme'));
 
-      const focusTarget = document.querySelector('.parity-btn-focus-target');
+      // #353: `?focus=input` moves the programmatic keyboard focus onto the
+      // input row's fourth field instead of the button row's fourth button
+      // — exactly one element is ever focused per page load (never both),
+      // same constraint `capture.mjs` already worked under for #278. See
+      // README.md's screenshot workflow.
+      const buttonFocusTarget = document.querySelector('.parity-btn-focus-target');
+      const inputFocusTarget = document.querySelector('.parity-input-focus-target');
+      const focusMode = params.get('focus') === 'input' ? 'input' : 'button';
+      const focusTarget = focusMode === 'input' ? inputFocusTarget : buttonFocusTarget;
       focusTarget.focus();
       const disabled = [...document.querySelectorAll('.btn-primary')].find((b) => b.disabled);
       const card = document.querySelector('.card');
 
-      assert(focusTarget.matches('button[type="button"]'), 'focus target is a plain button');
+      assert(buttonFocusTarget.matches('button[type="button"]'), 'button focus target is a plain button');
       assert(disabled.matches('button[type="button"]'), 'disabled button is a plain button');
       assert(disabled.disabled, 'disabled button has the native disabled attribute');
       assert(getComputedStyle(disabled).opacity === '0.5', 'disabled opacity');
@@ -47,6 +55,18 @@
       // surface still blocks controls beneath it (crates/web/styles.css).
       assert(getComputedStyle(disabled).pointerEvents === 'auto', 'disabled button still blocks pointer hits');
       assert(getComputedStyle(card).borderTopWidth === '1px', 'card border is present');
+
+      const disabledInput = document.querySelector('.parity-input-disabled');
+      const invalidInput = document.querySelector('.parity-input-invalid');
+      const scrollArea = document.querySelector('.scroll-area');
+
+      assert(inputFocusTarget.matches('input[type="text"]'), 'input focus target is a plain text input');
+      assert(disabledInput.matches('input[type="text"]'), 'disabled input is a plain text input');
+      assert(disabledInput.disabled, 'disabled input has the native disabled attribute');
+      assert(getComputedStyle(disabledInput).opacity === '0.5', 'disabled input opacity');
+      assert(invalidInput.getAttribute('aria-invalid') === 'true', 'invalid input sets aria-invalid');
+      assert(document.activeElement === focusTarget, `focus mode "${focusMode}" target is the active element`);
+      assert(scrollArea.scrollHeight > scrollArea.clientHeight, 'scroll area content overflows its bounded height');
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';

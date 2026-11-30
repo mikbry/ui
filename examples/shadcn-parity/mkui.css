@@ -101,3 +101,39 @@
   background-color: var(--accent);
   color: var(--accent-foreground);
 }
+
+/* Input/ScrollArea (#353) usage classes — layout only. Border, radius,
+   padding, focus ring, disabled opacity, and the aria-invalid border all
+   come from `mkui_web::DEFAULT_COMPONENT_CSS`'s `.text-field`/`.scroll-area`
+   recipe (crates/web/styles.css), same as `.card` above supplies Card's own
+   chrome; see README.md's comparison table for where that recipe and the
+   pinned shadcn/ui classes below diverge. */
+.parity-input-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+  max-width: 20rem;
+}
+
+.text-field.parity-input {
+  width: 100%;
+}
+
+.scroll-area.parity-scroll {
+  height: 12rem;
+  width: 20rem;
+  margin-top: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.parity-scroll-item {
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.parity-scroll-item:last-child {
+  border-bottom: none;
+}
