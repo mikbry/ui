@@ -79,6 +79,40 @@ breaking changes can land on minor bumps).
   left as-is, per the same rule #357 followed.
 
 ### Fixed
+- **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
+  and buttons get built-in hover/press visual feedback (#366).**
+  `WgpuTheme::default()` previously shipped a warm, saturated "gold HUD"
+  palette (e.g. `primary: Color::rgba(0.94, 0.79, 0.48, 0.92)`) that read as
+  warm browns/reds/golds against the pinned shadcn/ui reference's
+  grayscale/monochrome look (`shadcn-ui/ui@0e5b2e6`, `new-york-v4`/`neutral`)
+  — `mikui-web`'s DOM path already rendered the real tokens via
+  `examples/shadcn-parity/tokens.css`; only this backend's independently
+  designed palette diverged. Every neutral token (`primary`,
+  `primary_foreground`, `secondary`, `secondary_foreground`, `destructive`,
+  `muted`, `muted_foreground`, `border`, `surface`, `surface_foreground`,
+  `card_fill`, `body_foreground`, `primary_ring`) now converts shadcn's
+  pinned dark-mode `oklch(...)` CSS variables to sRGB; the remaining
+  mkui-only composite tokens (`button_*_idle_fill`, `card_selected_fill`,
+  `surface_sunken`, `glass_*`, …) are desaturated to true gray so they read
+  as the same neutral family. Separately, every `ButtonVariant`'s
+  `active_fill`/`active_stroke`/`active_label` tokens were already defined
+  but `render_button` never read them for an ordinary button: hovering or
+  pressing a button with no `hover:` class (every Primary/Secondary/
+  Destructive/Outline button in `showcase-common`) painted the same idle
+  look regardless. `PointerState::armed` is now threaded through
+  `WalkOptions::armed_node`/`bridge::WgpuRenderCtx::armed_node` the same way
+  #294 threaded `hovered_node`, and `render_button`'s fill-selection now
+  resolves (highest precedence first): disabled; a class-declared `hover:`
+  override while hovered, regardless of armed state (review round 1: a
+  button can only be armed while the cursor is over it, so pressing a
+  `hover:`-styled button must not silently drop its authored colors in
+  favor of the built-in look — backward-compatible with #294); armed
+  (pressed) or hovered with no override → `active_*`; plain idle.
+  `WgpuApp::update_hovered_node`'s filter widened
+  from "an enabled `Button` with a `hover:` override" to "any enabled
+  `Button`," since every button now visually reacts to hover.
+  `examples/wgpu-screenshot`'s golden PNGs are regenerated against the
+  corrected palette.
 - **`mkui-wgpu` `TextField` caret/selection/composing-underline positions now
   come from real glyph measurement, and the caret blinks (#351).**
   `components::text_field::text_field_editable` previously placed the

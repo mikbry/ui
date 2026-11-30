@@ -270,6 +270,16 @@ pub struct WalkOptions<'a> {
     /// == Some(node.id)` is false for every `Button`), not a crash — tests
     /// below rely on this to probe the exact-match condition directly.
     pub hovered_node: Option<NodeId>,
+    /// The `NodeId` [`crate::pointer::PointerState::armed`] currently names,
+    /// if any (#366) — host-side view state threaded through the same way
+    /// `hovered_node` (#294) is, and subject to the same `WalkCache`
+    /// epoch-flush contract: a real host (`WgpuApp`) calls `mark_dirty`
+    /// whenever its tracked armed `NodeId` changes. `render_button` reads
+    /// this to paint `ButtonStyle::active_*` while the button is being
+    /// pressed, taking precedence over the plain hover look (but not over
+    /// a class-declared `hover:` color override — see `render_button`'s
+    /// own fill-selection doc for the exact precedence).
+    pub armed_node: Option<NodeId>,
 }
 
 /// Output of one [`walk_app_tree`] pass: the freshly built scene, the
@@ -851,6 +861,7 @@ fn walk_app_tree_inner(
             scroll_offsets: &clamped_scroll_offsets,
             scroll_content_lens: &scroll_content_lens,
             hovered_node: options.hovered_node,
+            armed_node: options.armed_node,
             slug_font_id: options.slug_font_id,
             caret_visible: options.caret_visible,
         };
@@ -1514,13 +1525,20 @@ fn render_text(
     });
 }
 
-/// Renders [`mikui_runtime::NodeKind::Button`]. `button.disabled` and
-/// `ctx.hovered_node` (#294) each may pick a `ResolvedStyle`-carried color
-/// override for this node's fill/label — see the two branches below and
-/// [`mikui_runtime::style`]'s module docs ("Backend wiring of state
-/// variants") for how `ctx.hovered_node` gets here in the first place
-/// (`WgpuApp`'s real pointer-hover tracking, threaded through
-/// [`WalkOptions::hovered_node`]).
+/// Renders [`mikui_runtime::NodeKind::Button`]. `button.disabled`,
+/// `ctx.armed_node` (#366), and `ctx.hovered_node` (#294) each may pick a
+/// `ResolvedStyle`-carried color override — or, for armed/hover with no
+/// override, the style's own `active_*` tokens — for this node's
+/// fill/stroke/label. Precedence, highest first: disabled; a
+/// class-declared `hover:` override, while hovered, regardless of armed
+/// state (a button can only be armed while the cursor is over it, so
+/// pressing it never silently drops the author's explicit hover color —
+/// #366 review round 1); armed (pressed) or hovered with no override
+/// (falls back to `active_*`); plain idle. See [`mikui_runtime::style`]'s
+/// module docs ("Backend wiring of state variants") for how
+/// `ctx.hovered_node`/`ctx.armed_node` get here in the first place
+/// (`WgpuApp`'s real pointer hover/press tracking, threaded through
+/// [`WalkOptions::hovered_node`]/[`WalkOptions::armed_node`]).
 fn render_button(
     node: &mikui_runtime::Node,
     button: &mikui_runtime::ButtonProps,
@@ -1555,20 +1573,37 @@ fn render_button(
             style.idle_stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
             label.multiply_alpha(DISABLED_ALPHA_FACTOR),
         )
-    } else if ctx.hovered_node == Some(node.id) {
-        // #294: the real pointer is over this `Button` and its class
-        // string carried a `hover:` override — the override's role(s)
-        // win outright (no dimming), mirroring `mikui-console`'s `hover:`
-        // precedence (#269): a `hover:` token with no matching role
-        // (`bg_override`/`fg_override` both `None`) falls through to the
-        // plain idle look below, same as `button.style.hover_colors()`
-        // returning `None` entirely.
-        let (bg_override, fg_override) = node.resolved.hover_colors().unwrap_or((None, None));
+    } else if let Some((bg_override, fg_override)) = (ctx.hovered_node == Some(node.id))
+        .then(|| node.resolved.hover_colors())
+        .flatten()
+    {
+        // #294 / #366 review round 1: the real pointer is over this
+        // `Button` and its class string carried a `hover:` override — the
+        // override's role(s) win outright (no dimming), mirroring
+        // `mikui-console`'s `hover:` precedence (#269), regardless of
+        // whether the button is also currently armed (pressed). A button
+        // can only become armed while the cursor is over it, so without
+        // this check-before-armed ordering, pressing a `hover:`-styled
+        // button would silently drop the author's explicit color the
+        // instant it's pressed — the opposite of #366's own
+        // backward-compatibility requirement.
         (
             bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme)),
             style.idle_stroke,
             fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme)),
         )
+    } else if ctx.armed_node == Some(node.id) || ctx.hovered_node == Some(node.id) {
+        // #366: no class-declared `hover:` override applies — paint the
+        // variant's own `active_*` tokens for either state: pressed
+        // (`PointerState::armed`, threaded through `WalkOptions::armed_node`)
+        // or merely hovered. `active:` state-variant classes have no
+        // backend consumer yet (see `mikui_runtime::style`'s module docs),
+        // so built-in press feedback and the #366 default-hover feedback
+        // share the same look; every button variant gets real hover/press
+        // feedback by default, matching shadcn's own
+        // `hover:bg-primary/90`-style behavior that applies regardless of
+        // author-declared classes.
+        (style.active_fill, style.active_stroke, style.active_label)
     } else {
         (style.idle_fill, style.idle_stroke, style.idle_label)
     };
@@ -1992,6 +2027,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -2060,6 +2096,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -2209,6 +2246,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
         let bitmap_out =
             walk_app_tree(core.tree(), &registry, &bitmap_options).expect("walk (bitmap)");
@@ -2222,6 +2260,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
         let slug_out = walk_app_tree(core.tree(), &registry, &slug_options).expect("walk (slug)");
         let slug_width = text_primitives(&slug_out.scene)[0].rect.size.width;
@@ -2485,6 +2524,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets,
             hovered_node: None,
+            armed_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -3240,6 +3280,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
             hovered_node: None,
+            armed_node: None,
         };
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_0, &mut cache).expect("walk 0");
@@ -3254,6 +3295,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &offsets_5,
             hovered_node: None,
+            armed_node: None,
         };
         let (out_5, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_5, &mut cache).expect("walk 5");
@@ -3457,6 +3499,7 @@ mod tests {
             caret_visible: false,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let quads = out
@@ -3497,6 +3540,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
         let (visible_out, _) =
             walk_app_tree_cached(core.tree(), &registry, &visible_options, &mut cache)
@@ -3565,6 +3609,7 @@ mod tests {
                 caret_visible: true,
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
+                armed_node: None,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -3678,6 +3723,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
+            armed_node: None,
         };
         let hovered_out =
             walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
@@ -3698,6 +3744,7 @@ mod tests {
         let other_id = NodeId::from_raw(button_id.index().wrapping_add(1), button_id.generation());
         let mismatched_options = WalkOptions {
             hovered_node: Some(other_id),
+            armed_node: None,
             ..hovered_options
         };
         let mismatched_out =
@@ -3743,6 +3790,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
+            armed_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let hovered_fill = out
@@ -3757,6 +3805,209 @@ mod tests {
         assert_eq!(
             hovered_fill, plain_fill,
             "a disabled button's fill must not change even if `ctx.hovered_node` names it"
+        );
+    }
+
+    /// #366: a button with no `hover:`-styled class (every one of
+    /// `showcase-common`'s Primary/Secondary/Destructive/Outline buttons,
+    /// per the issue) must still repaint with the variant's `active_*`
+    /// tokens while hovered — the whole point of the fix. Pre-#366, such a
+    /// button fell straight through to the plain idle look on hover.
+    #[test]
+    fn hover_with_no_override_falls_back_to_active_fill() {
+        let find_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("button must paint a quad")
+        };
+
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .on_press(|| {}),
+        );
+        let not_hovered = walk(&core);
+        let button_id = not_hovered.hit_tests[0].node;
+        let idle_fill = find_fill(&not_hovered);
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(button_id),
+            armed_node: None,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
+        let hovered_fill = find_fill(&out);
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ThemeButtonVariant::Default, ButtonSize::Default);
+        assert_eq!(
+            hovered_fill, style.active_fill,
+            "a button with no hover: override must paint active_fill while hovered"
+        );
+        assert_ne!(
+            idle_fill, hovered_fill,
+            "the un-hovered walk must keep the idle fill"
+        );
+    }
+
+    /// #366 review round 1: a button can only become armed (pressed) while
+    /// the cursor is over it, so a class-declared `hover:` override must
+    /// keep winning even once the button is also armed — pressing must
+    /// never silently drop the author's explicit hover color in favor of
+    /// the built-in `active_fill`. This is the exact regression the
+    /// reviewer found: the pre-fix precedence checked `armed_node` before
+    /// `hovered_node`'s override, so a `hover:`-styled button lost its
+    /// authored colors the instant it was pressed.
+    #[test]
+    fn armed_button_keeps_a_hover_override_while_pressed() {
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("hover:bg-card hover:text-foreground")
+                .on_press(|| {}),
+        );
+        let base = walk(&core);
+        let button_id = base.hit_tests[0].node;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(button_id),
+            armed_node: Some(button_id),
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
+        let fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("button must paint a quad");
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ThemeButtonVariant::Default, ButtonSize::Default);
+        assert_eq!(
+            fill,
+            color_role_fill(ColorRole::Card, &theme),
+            "the hover: override's `bg-card` must still apply while the hovered button is armed"
+        );
+        assert_ne!(
+            fill, style.active_fill,
+            "armed must not silently drop a class-declared hover: override in favor of active_fill"
+        );
+    }
+
+    /// #366: a button that is armed but has drifted off its own hit region
+    /// (e.g. dragged away without releasing) is no longer `hovered_node`,
+    /// so there is no `hover:` override to consult at all — `armed_node`
+    /// alone must still select `active_*` over the plain idle look.
+    #[test]
+    fn armed_but_not_hovered_still_uses_active_fill() {
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("hover:bg-card hover:text-foreground")
+                .on_press(|| {}),
+        );
+        let base = walk(&core);
+        let button_id = base.hit_tests[0].node;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: Some(button_id),
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed-not-hovered");
+        let fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("button must paint a quad");
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ThemeButtonVariant::Default, ButtonSize::Default);
+        assert_eq!(
+            fill, style.active_fill,
+            "armed-but-not-hovered must still paint active_fill — there is no hover: override to consult"
+        );
+    }
+
+    /// #366: a disabled button never paints the pressed look, mirroring the
+    /// existing `hover_state_variant_never_applies_to_a_disabled_button`
+    /// guarantee for `armed_node` too.
+    #[test]
+    fn disabled_button_ignores_armed_node() {
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true)
+                .on_press(|| {}),
+        );
+        let plain = walk(&core);
+        let button_id = plain.hit_tests[0].node;
+        let plain_fill = plain
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("disabled button must still paint a quad");
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: Some(button_id),
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+        let armed_fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            armed_fill, plain_fill,
+            "a disabled button's fill must not change even if `ctx.armed_node` names it"
         );
     }
 
@@ -4079,6 +4330,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -4245,6 +4497,7 @@ mod tests {
                     caret_visible: true,
                     scroll_offsets: &HashMap::new(),
                     hovered_node: None,
+                    armed_node: None,
                 };
                 let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -4403,6 +4656,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
 
         let mut tree_without_badge = AppTree::new();
@@ -4494,6 +4748,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
 
         let mut tree = AppTree::new();
@@ -4546,6 +4801,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
 
         let mut baseline_tree = AppTree::new();
@@ -4610,6 +4866,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: empty_scroll_offsets(),
             hovered_node: None,
+            armed_node: None,
         }
     }
 
@@ -4879,6 +5136,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
 
         let (out, stats) =

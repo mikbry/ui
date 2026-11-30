@@ -564,44 +564,62 @@ impl Default for WgpuTheme {
             button_height: 36.0,
             button_padding_x: 16.0,
         };
+        // #366: RGB channels below are shadcn's real pinned dark-mode
+        // neutral-theme values (`examples/shadcn-parity/tokens.css`'s
+        // `.dark` block, `shadcn-ui/ui@0e5b2e6`, `new-york-v4`/`neutral`),
+        // converted from `oklch(...)` to linear-then-gamma sRGB — the same
+        // values `mkui-web`'s DOM path already renders from. Each field's
+        // *alpha* is left exactly as it was pre-#366 (a translucency
+        // choice for this backend's HUD-style overlay panels, orthogonal
+        // to the hue/lightness mismatch #366 fixes) except where noted.
+        // Tokens with no shadcn CSS-variable analogue (the `button_*`
+        // composite fills, `card_selected_fill`, `input_active_fill`,
+        // `surface_sunken`, `scrollbar_track`, `glass_*`, `caption_on_primary`)
+        // keep their original per-token lightness ladder, desaturated to
+        // true gray (R=G=B, the per-channel average of the old warm-tinted
+        // value) so they read as the same neutral family as the shadcn-
+        // sourced tokens instead of clashing with them.
         let tokens = ThemeTokens {
-            primary: Color::rgba(0.94, 0.79, 0.48, 0.92),
-            primary_foreground: Color::rgba(0.12, 0.09, 0.06, 1.0),
-            primary_ring: Color::rgba(0.99, 0.91, 0.74, 1.0),
-            muted: Color::rgba(0.18, 0.14, 0.10, 0.96),
-            muted_foreground: Color::rgba(0.99, 0.95, 0.88, 0.94),
-            surface: Color::rgba(0.08, 0.07, 0.06, 0.9),
-            surface_foreground: Color::rgba(0.97, 0.93, 0.86, 1.0),
-            border: Color::rgba(0.96, 0.93, 0.88, 0.16),
-            destructive: Color::rgba(0.72, 0.28, 0.22, 0.92),
-            destructive_foreground: Color::rgba(0.99, 0.93, 0.90, 1.0),
-            secondary: Color::rgba(0.20, 0.17, 0.14, 0.96),
-            secondary_foreground: Color::rgba(0.98, 0.94, 0.88, 0.96),
+            primary: Color::rgba(0.898, 0.898, 0.898, 1.0), // --primary: oklch(0.922 0 0)
+            primary_foreground: Color::rgba(0.0905, 0.0905, 0.0905, 1.0), // --primary-foreground: oklch(0.205 0 0)
+            primary_ring: Color::rgba(0.4515, 0.4515, 0.4515, 1.0), // --ring: oklch(0.556 0 0)
+            muted: Color::rgba(0.1494, 0.1494, 0.1494, 1.0),        // --muted: oklch(0.269 0 0)
+            muted_foreground: Color::rgba(0.6302, 0.6302, 0.6302, 1.0), // --muted-foreground: oklch(0.708 0 0)
+            surface: Color::rgba(0.0394, 0.0394, 0.0394, 0.9), // --background: oklch(0.145 0 0)
+            surface_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 1.0), // --foreground: oklch(0.985 0 0)
+            border: Color::rgba(1.0, 1.0, 1.0, 0.16), // --border: oklch(1 0 0 / 10%)
+            destructive: Color::rgba(1.0, 0.3912, 0.4039, 0.92), // --destructive: oklch(0.704 0.191 22.216)
+            // shadcn's Button destructive variant hardcodes its label to
+            // `text-white` (no `--destructive-foreground` CSS variable in
+            // the pinned theme) — matched literally here.
+            destructive_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            secondary: Color::rgba(0.1494, 0.1494, 0.1494, 0.96), // --secondary: oklch(0.269 0 0)
+            secondary_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 0.96), // --secondary-foreground: oklch(0.985 0 0)
             success: Color::rgba(0.36, 0.74, 0.45, 0.96),
             success_foreground: Color::rgba(0.05, 0.18, 0.09, 1.0),
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
             warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
-            card_fill: Color::rgba(0.12, 0.10, 0.09, 0.92),
-            card_border: Color::rgba(0.96, 0.93, 0.88, 0.08),
-            body_foreground: Color::rgba(0.92, 0.88, 0.82, 1.0),
-            button_default_idle_fill: Color::rgba(0.14, 0.12, 0.11, 0.92),
-            button_default_idle_label: Color::rgba(0.98, 0.94, 0.88, 0.96),
-            button_secondary_idle_fill: Color::rgba(0.18, 0.15, 0.12, 0.95),
-            button_ghost_idle_fill: Color::rgba(0.20, 0.16, 0.12, 0.96),
-            button_ghost_active_fill: Color::rgba(0.28, 0.22, 0.16, 0.96),
-            caption_on_primary: Color::rgba(0.16, 0.10, 0.04, 1.0),
-            card_selected_fill: Color::rgba(0.22, 0.18, 0.13, 0.96),
-            input_active_fill: Color::rgba(0.22, 0.18, 0.12, 0.98),
-            surface_sunken: Color::rgba(0.08, 0.06, 0.05, 0.96),
-            scrollbar_track: Color::rgba(0.04, 0.03, 0.02, 0.55),
+            card_fill: Color::rgba(0.0905, 0.0905, 0.0905, 0.92), // --card: oklch(0.205 0 0)
+            card_border: Color::rgba(1.0, 1.0, 1.0, 0.08),
+            body_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 1.0), // --foreground: oklch(0.985 0 0)
+            button_default_idle_fill: Color::rgba(0.1233, 0.1233, 0.1233, 0.92),
+            button_default_idle_label: Color::rgba(0.9333, 0.9333, 0.9333, 0.96),
+            button_secondary_idle_fill: Color::rgba(0.15, 0.15, 0.15, 0.95),
+            button_ghost_idle_fill: Color::rgba(0.16, 0.16, 0.16, 0.96),
+            button_ghost_active_fill: Color::rgba(0.22, 0.22, 0.22, 0.96),
+            caption_on_primary: Color::rgba(0.10, 0.10, 0.10, 1.0),
+            card_selected_fill: Color::rgba(0.1767, 0.1767, 0.1767, 0.96),
+            input_active_fill: Color::rgba(0.1733, 0.1733, 0.1733, 0.98),
+            surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
+            scrollbar_track: Color::rgba(0.03, 0.03, 0.03, 0.55),
             swatch_stroke: Color::rgba(0.0, 0.0, 0.0, 0.35),
             backdrop: Color::rgba(0.0, 0.0, 0.0, 0.55),
-            glass_tint: Color::rgba(0.05, 0.04, 0.04, 0.42),
+            glass_tint: Color::rgba(0.0433, 0.0433, 0.0433, 0.42),
             // Fully opaque (#251 review): this is the "reduce transparency"
             // / low-quality accessibility fallback — background content
             // must not remain visible through it. `glass_tint` above is the
             // one translucent token; this one never is.
-            glass_solid_fill: Color::rgba(0.11, 0.09, 0.08, 1.0),
+            glass_solid_fill: Color::rgba(0.0933, 0.0933, 0.0933, 1.0),
             shadow: ShadowStyle {
                 color: Color::rgba(0.0, 0.0, 0.0, 0.38),
                 blur_radius: 24.0,
@@ -1197,6 +1215,80 @@ impl WgpuTheme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #366: regression guard against the "warm gold HUD" bug — every
+    /// shadcn-sourced neutral token (`primary`, `muted`, `secondary`,
+    /// `surface`, `surface_foreground`, `border`) must be a true gray
+    /// (R == G == B), since shadcn's real neutral-theme CSS variables are
+    /// all `oklch(L 0 0)` — zero chroma. A warm/saturated default (the
+    /// pre-#366 `primary: Color::rgba(0.94, 0.79, 0.48, 0.92)` gold) would
+    /// fail every assertion here.
+    #[test]
+    fn default_theme_neutral_tokens_are_true_gray() {
+        let tokens = WgpuTheme::default().tokens;
+        for (name, c) in [
+            ("primary", tokens.primary),
+            ("primary_foreground", tokens.primary_foreground),
+            ("primary_ring", tokens.primary_ring),
+            ("muted", tokens.muted),
+            ("muted_foreground", tokens.muted_foreground),
+            ("secondary", tokens.secondary),
+            ("secondary_foreground", tokens.secondary_foreground),
+            ("surface", tokens.surface),
+            ("surface_foreground", tokens.surface_foreground),
+            ("card_fill", tokens.card_fill),
+            ("body_foreground", tokens.body_foreground),
+        ] {
+            assert!(
+                (c.r - c.g).abs() < 1e-4 && (c.g - c.b).abs() < 1e-4,
+                "{name} must be a true gray (R=G=B) to match shadcn's zero-chroma \
+                 neutral tokens, got rgb({}, {}, {})",
+                c.r,
+                c.g,
+                c.b
+            );
+        }
+    }
+
+    /// #366: `primary` must read as shadcn's real dark-mode `--primary`
+    /// (`oklch(0.922 0 0)`, a near-white light gray) rather than the
+    /// pre-#366 warm gold (`rgba(0.94, 0.79, 0.48, 0.92)`) — bright enough
+    /// that `primary_foreground` (near-black) reads clearly on top of it.
+    #[test]
+    fn default_theme_primary_matches_shadcn_near_white() {
+        let tokens = WgpuTheme::default().tokens;
+        assert!(
+            tokens.primary.r > 0.85,
+            "primary must be near-white like shadcn's oklch(0.922 0 0), got {}",
+            tokens.primary.r
+        );
+        assert!(
+            tokens.primary_foreground.r < 0.15,
+            "primary_foreground must be near-black like shadcn's oklch(0.205 0 0), got {}",
+            tokens.primary_foreground.r
+        );
+    }
+
+    /// #366: `destructive` must read as shadcn's real dark-mode
+    /// `--destructive` (`oklch(0.704 0.191 22.216)`, a muted red) — red
+    /// dominant over green/blue, not the pre-#366 brownish
+    /// `rgba(0.72, 0.28, 0.22, 0.92)`.
+    #[test]
+    fn default_theme_destructive_is_shadcn_red_not_brown() {
+        let tokens = WgpuTheme::default().tokens;
+        assert!(
+            tokens.destructive.r > tokens.destructive.g + 0.3,
+            "destructive must be clearly red-dominant, got rgb({}, {}, {})",
+            tokens.destructive.r,
+            tokens.destructive.g,
+            tokens.destructive.b
+        );
+        assert!(
+            tokens.destructive.r > 0.9,
+            "destructive's red channel must be near-saturated like shadcn's, got {}",
+            tokens.destructive.r
+        );
+    }
 
     #[test]
     fn button_style_flips_fill_on_variant() {
