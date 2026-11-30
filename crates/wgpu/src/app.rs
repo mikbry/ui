@@ -1188,9 +1188,22 @@ impl WgpuApp {
     /// must not arm a drag against chrome nothing rendered. Returns
     /// `true` if a drag began — the caller must not also run its normal
     /// press-to-arm click handling for this press.
+    ///
+    /// Iterates `scroll_areas` in **reverse**: `render_scroll_area`
+    /// (`walker.rs`) paints a `ScrollArea`'s own scrollbar *after*
+    /// recursing into its children, so for two nested, visually-
+    /// overlapping `ScrollArea`s (e.g. an inner one flush against its
+    /// ancestor's edge, both scrollbars sharing the same screen column)
+    /// the *outer* one's chrome paints last — on top — even though its
+    /// `NodeLayout` entry (and so its `scroll_areas` position) is pushed
+    /// after the inner one's for the same completion-order reason. A
+    /// forward scan would match the inner (visually covered) thumb first;
+    /// reverse order checks the most-recently-painted (topmost) one
+    /// first, mirroring [`crate::pointer::hit_entry`]'s own "iterate in
+    /// reverse, latest-painted wins" convention for ordinary hit-testing.
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
-        for &(scroll_id, rect) in &self.scroll_areas {
+        for &(scroll_id, rect) in self.scroll_areas.iter().rev() {
             let content_len = self
                 .scroll_content_lens
                 .get(&scroll_id)
@@ -2787,6 +2800,133 @@ mod tests {
             "ending a thumb drag must not blur the focused text field — the \
              MouseInput::Released arm returns early on a drag, never \
              reaching handle_text_field_focus_click"
+        );
+    }
+
+    /// Regression: an outer `ScrollArea` with an inner `ScrollArea` flush
+    /// against its top-left edge as the very first child — both
+    /// scrollbars sit in the same screen column, both thumbs start at the
+    /// very top of their own track, so a cursor there lands inside both
+    /// `thumb_rect`s at once. `render_scroll_area` paints a `ScrollArea`'s
+    /// own scrollbar *after* recursing into its children, so the outer
+    /// one's chrome is the one actually visible at that point — a press
+    /// there must drag the outer `ScrollArea`, not the inner one that
+    /// happens to finish (and so get pushed into `scroll_areas`) first.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn thumb_drag_prefers_the_visually_topmost_overlapping_scrollbar() {
+        use crate::types::Point;
+        use mkui_core::components::{Mkui as CoreMkui, ScrollArea, Text as CoreText, View};
+
+        let mut inner_content = View::new();
+        for i in 0..12 {
+            inner_content = inner_content.child(CoreText::new(format!("inner {i}")));
+        }
+        let mut outer_content =
+            View::new().child(ScrollArea::new().class("h-8").child(inner_content));
+        for i in 0..12 {
+            outer_content = outer_content.child(CoreText::new(format!("outer {i}")));
+        }
+        let core = CoreMkui::new().child(ScrollArea::new().class("h-16").child(outer_content));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.scroll_areas.len(),
+            2,
+            "fixture must produce two nested ScrollAreas"
+        );
+        // The inner (h-8 = 32px) ScrollArea's own box is shorter than the
+        // outer (h-16 = 64px) one's — use that to tell them apart rather
+        // than assuming a fixed Vec position.
+        let (outer_id, outer_rect) = *app
+            .scroll_areas
+            .iter()
+            .max_by(|(_, a), (_, b)| a.size.height.total_cmp(&b.size.height))
+            .expect("two entries were just asserted above");
+        let (inner_id, inner_rect) = *app
+            .scroll_areas
+            .iter()
+            .find(|&&(id, _)| id != outer_id)
+            .expect("two entries were just asserted above");
+        assert_ne!(outer_id, inner_id);
+        assert!(
+            inner_rect.size.height < outer_rect.size.height,
+            "fixture precondition: inner (h-8) must be shorter than outer (h-16): \
+             inner {} outer {}",
+            inner_rect.size.height,
+            outer_rect.size.height
+        );
+
+        let outer_content_len = app
+            .scroll_content_lens
+            .get(&outer_id)
+            .copied()
+            .expect("the outer ScrollArea must report a content length");
+        let inner_content_len = app
+            .scroll_content_lens
+            .get(&inner_id)
+            .copied()
+            .expect("the inner ScrollArea must report a content length");
+        assert!(
+            outer_content_len > outer_rect.size.height,
+            "fixture precondition: outer must overflow its own box"
+        );
+        assert!(
+            inner_content_len > inner_rect.size.height,
+            "fixture precondition: inner must overflow its own box"
+        );
+
+        let min_thumb_len = app.theme.scrollbar().min_thumb_len;
+        let outer_state =
+            crate::scroll::ScrollState::new(outer_content_len, outer_rect.size.height);
+        let outer_regions = crate::components::scroll_area_regions(
+            outer_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            &outer_state,
+            min_thumb_len,
+        );
+        let inner_state =
+            crate::scroll::ScrollState::new(inner_content_len, inner_rect.size.height);
+        let inner_regions = crate::components::scroll_area_regions(
+            inner_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            &inner_state,
+            min_thumb_len,
+        );
+
+        // A point 1px inside both thumbs' top-left corner — valid only if
+        // the fixture actually produced the overlapping-chrome scenario
+        // this test exists to exercise.
+        let probe = Point::new(
+            outer_regions.thumb_rect.origin.x + 1.0,
+            outer_regions.thumb_rect.origin.y + 1.0,
+        );
+        assert!(
+            crate::types::rect_contains(outer_regions.thumb_rect, probe)
+                && crate::types::rect_contains(inner_regions.thumb_rect, probe),
+            "fixture precondition: the probe point must land inside BOTH \
+             thumb rects for this to be a meaningful regression test — \
+             outer thumb {:?} inner thumb {:?}",
+            outer_regions.thumb_rect,
+            inner_regions.thumb_rect
+        );
+
+        app.pointer
+            .update_cursor_raw(probe.x as f64, probe.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+        assert!(app.begin_scroll_thumb_drag(cursor));
+        let (dragged_id, _) = app.scroll_drag.expect("a drag must have begun");
+        assert_eq!(
+            dragged_id, outer_id,
+            "the outer ScrollArea's scrollbar paints last (on top) at this \
+             overlapping screen position — a press there must drag it, \
+             not the inner one that happens to finish first and so sit \
+             earlier in scroll_areas' Vec order"
         );
     }
 
