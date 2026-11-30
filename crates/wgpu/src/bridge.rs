@@ -167,6 +167,12 @@ pub struct WgpuRenderCtx<'a> {
     /// only built-in reader today; exposed to custom renderers too for the
     /// same reason `scroll_offsets` is.
     pub hovered_node: Option<NodeId>,
+    /// The real pointer's currently-armed (pressed-and-awaiting-release)
+    /// `NodeId`, if any (#366) — threaded straight through from
+    /// [`crate::walker::WalkOptions::armed_node`], see that field's doc for
+    /// the full contract. `render_button` reads this to paint the button's
+    /// `active_*` style while it is being pressed.
+    pub armed_node: Option<NodeId>,
     /// Mirrors [`crate::walker::WalkOptions::slug_font_id`] (#351): the
     /// `FontId` real glyph measurement (caret/selection placement in
     /// `render_text_field`) must lay out against to match what the render
@@ -670,6 +676,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
             slug_font_id: None,
             caret_visible: true,
         };
@@ -740,6 +747,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
             hovered_node: None,
+            armed_node: None,
             slug_font_id: None,
             caret_visible: true,
         };
@@ -788,6 +796,7 @@ mod tests {
             scroll_offsets: empty_scroll_offsets(),
             scroll_content_lens: empty_scroll_offsets(),
             hovered_node: None,
+            armed_node: None,
             slug_font_id: None,
             caret_visible: true,
         }

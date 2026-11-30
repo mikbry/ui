@@ -232,6 +232,14 @@ pub struct WgpuApp {
     /// over *any* node, not just a `hover:`-styled `Button`).
     #[cfg(not(target_arch = "wasm32"))]
     hovered_node: Option<NodeId>,
+    /// The real pointer's currently-armed `NodeId` (#366), as last computed
+    /// by [`WgpuApp::update_armed_node`] from [`crate::pointer::PointerState::armed`]
+    /// — threaded into [`WalkOptions::armed_node`] every rebuild, same
+    /// lifetime and filtering rationale as `hovered_node` above: only ever
+    /// `Some` for an enabled `Button`, so an arm/disarm of anything else
+    /// costs nothing.
+    #[cfg(not(target_arch = "wasm32"))]
+    armed_node: Option<NodeId>,
     /// Anchor instant for the caret blink's phase (#351): `caret_on`
     /// (below) toggles every [`CARET_BLINK_HALF_PERIOD_MS`] since this
     /// instant, so the blink phase is a pure function of elapsed time
@@ -435,6 +443,8 @@ impl WgpuApp {
             scroll_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             hovered_node: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            armed_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_anchor: std::time::Instant::now(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -771,6 +781,7 @@ impl WgpuApp {
                 slug_font_id: None,
                 scroll_offsets: &self.scroll_offsets,
                 hovered_node: self.hovered_node,
+                armed_node: self.armed_node,
                 // #351: freshly computed from wall-clock elapsed time on
                 // every rebuild, not from `caret_blink_last_visible` (which
                 // exists only to decide whether `on_about_to_wait_tick` owes
@@ -1428,16 +1439,19 @@ impl WgpuApp {
     /// tracks, same category as #328's scroll offsets).
     ///
     /// Deliberately filters `self.pointer.hovered`'s raw result down to
-    /// `Some` only for an enabled `Button` whose own `ResolvedStyle::hover`
-    /// carries a color override (`hover_colors().is_some()`): a `NodeId`
-    /// this narrow never changes except on a genuine enter/leave of a
-    /// `hover:`-styled `Button`, so an ordinary mouse move over plain
-    /// content, or over a `Button` with no `hover:` class, costs nothing —
-    /// no `mark_dirty` call, no rebuild, no [`crate::walker::WalkCache`]
-    /// flush. A caller that skipped this filter and fed every raw hovered
-    /// `NodeId` through would flush the whole walk cache on every pixel of
-    /// cursor motion, since [`WalkOptions`]'s docs tie `hovered_node`
-    /// changes to a whole-cache flush via `AppTree::epoch`.
+    /// `Some` only for an enabled `Button` (#366 — widened from the pre-#366
+    /// filter's extra `node.resolved.hover_colors().is_some()` requirement:
+    /// `render_button` now paints every enabled button's `active_*` tokens
+    /// on hover by default, not only ones with a class-declared `hover:`
+    /// override, so hover must be tracked for all of them to actually
+    /// change a pixel). A `NodeId` this narrow never changes except on a
+    /// genuine enter/leave of *some* `Button`, so an ordinary mouse move
+    /// over plain content costs nothing — no `mark_dirty` call, no
+    /// rebuild, no [`crate::walker::WalkCache`] flush. A caller that
+    /// skipped this filter and fed every raw hovered `NodeId` through would
+    /// flush the whole walk cache on every pixel of cursor motion, since
+    /// [`WalkOptions`]'s docs tie `hovered_node` changes to a whole-cache
+    /// flush via `AppTree::epoch`.
     #[cfg(not(target_arch = "wasm32"))]
     fn update_hovered_node(&mut self) -> bool {
         let scale = self.cursor_scale_factor();
@@ -1447,15 +1461,44 @@ impl WgpuApp {
                 return false;
             };
             let core_ref = core.borrow();
-            core_ref.tree().get(id).is_some_and(|node| {
-                matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
-                    && node.resolved.hover_colors().is_some()
-            })
+            core_ref
+                .tree()
+                .get(id)
+                .is_some_and(|node| matches!(&node.kind, NodeKind::Button(b) if !b.disabled))
         });
         if filtered_hover == self.hovered_node {
             return false;
         }
         self.hovered_node = filtered_hover;
+        if let Some(core) = self.core.as_ref() {
+            core.borrow_mut().tree_mut().mark_dirty();
+        }
+        true
+    }
+
+    /// Recompute [`WgpuApp::armed_node`] from [`crate::pointer::PointerState::armed`]
+    /// and update it if it changed (#366) — mirrors [`WgpuApp::update_hovered_node`]
+    /// exactly, including the enabled-`Button`-only filter and the
+    /// `mark_dirty`-on-change contract, since `armed_node` rides the same
+    /// `WalkCache` epoch-flush escape hatch `hovered_node` does. Returns
+    /// `true` exactly when it changed — the caller's signal to rebuild.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_armed_node(&mut self) -> bool {
+        let raw_armed = self.pointer.armed();
+        let filtered_armed = raw_armed.filter(|&id| {
+            let Some(core) = self.core.as_ref() else {
+                return false;
+            };
+            let core_ref = core.borrow();
+            core_ref
+                .tree()
+                .get(id)
+                .is_some_and(|node| matches!(&node.kind, NodeKind::Button(b) if !b.disabled))
+        });
+        if filtered_armed == self.armed_node {
+            return false;
+        }
+        self.armed_node = filtered_armed;
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
         }
@@ -1914,7 +1957,13 @@ impl ApplicationHandler for WgpuApp {
                 // override painted just before the mouse left would stick
                 // forever: `cancel` alone never clears `cursor_present`.
                 self.pointer.on_cursor_left();
-                if self.update_hovered_node() {
+                // #366: `on_cursor_left` also clears the armed slot (no
+                // fire — see its own doc) — `update_armed_node` must run
+                // alongside `update_hovered_node` so a button that was
+                // mid-press when the cursor left repaints back to idle.
+                let hover_changed = self.update_hovered_node();
+                let armed_changed = self.update_armed_node();
+                if hover_changed || armed_changed {
                     self.rebuild_scene_from_tree();
                     if let Some(state) = self.state.as_ref() {
                         state.window.request_redraw();
@@ -1949,8 +1998,11 @@ impl ApplicationHandler for WgpuApp {
                     // and ends an in-progress scrollbar drag (#335) so a
                     // stray release can't resurrect any of them.
                     self.pointer.cancel();
+                    // #366: `cancel` also clears the armed slot — repaint
+                    // a mid-press button back to idle on Escape, too.
+                    let armed_changed = self.update_armed_node();
                     let drag_ended = self.end_scroll_thumb_drag();
-                    if self.blur_focused_text_field() || drag_ended {
+                    if self.blur_focused_text_field() || drag_ended || armed_changed {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -1992,6 +2044,16 @@ impl ApplicationHandler for WgpuApp {
                         // Press-to-arm: record the topmost-hit node;
                         // never fire on press (Codex round-10 Q4).
                         self.pointer.on_press(&self.hit_tests, cursor);
+                        // #366: repaint the newly-armed button's
+                        // `active_*` press feedback immediately, rather
+                        // than waiting for the eventual release/action
+                        // rebuild.
+                        if self.update_armed_node() {
+                            self.rebuild_scene_from_tree();
+                            if let Some(state) = self.state.as_ref() {
+                                state.window.request_redraw();
+                            }
+                        }
                     }
                     ElementState::Released => {
                         // #335: ending a drag is not a click — it must
@@ -2002,6 +2064,10 @@ impl ApplicationHandler for WgpuApp {
                             return;
                         }
                         let click = self.pointer.on_release(&self.hit_tests, cursor);
+                        // #366: `on_release` clears the armed slot
+                        // unconditionally (win or lose) — fold that into
+                        // this release's own rebuild decision below.
+                        let armed_changed = self.update_armed_node();
                         // #312: a click on a `TextField` focuses it instead
                         // of firing (text fields never carry an action);
                         // a click anywhere else — a `None` miss, or a hit
@@ -2011,7 +2077,7 @@ impl ApplicationHandler for WgpuApp {
                         let focus_changed =
                             self.handle_text_field_focus_click(click.map(|c| c.node));
                         let Some(click) = click else {
-                            if focus_changed {
+                            if focus_changed || armed_changed {
                                 self.rebuild_scene_from_tree();
                                 if let Some(state) = self.state.as_ref() {
                                     state.window.request_redraw();
@@ -2022,7 +2088,7 @@ impl ApplicationHandler for WgpuApp {
                             // inside `on_release`. Nothing to fire.
                             return;
                         };
-                        if self.fire_action(click) || focus_changed {
+                        if self.fire_action(click) || focus_changed || armed_changed {
                             // Action requested a redraw — rebuild from
                             // the (now-dirty) tree and ask winit for a
                             // redraw. The `request_redraw` call is made
@@ -2901,6 +2967,131 @@ mod tests {
         assert_ne!(
             idle_fill, hovered_fill,
             "the rebuilt scene must carry the hover: override, not the stale idle fill"
+        );
+    }
+
+    /// #366: `update_armed_node` tracks `PointerState::armed` the same way
+    /// `update_hovered_node_tracks_pointer_enter_and_leave` (#294) pins
+    /// down hover — pressing arms the button, releasing (or leaving the
+    /// window) disarms it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_armed_node_tracks_press_and_release() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+
+        let core = CoreMikui::new().child(Button::new("Save"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the button must produce a hit-test entry");
+
+        assert_eq!(app.armed_node, None);
+        assert!(!app.update_armed_node());
+
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+            (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .expect("cursor latched");
+        app.pointer.on_press(&app.hit_tests, cursor);
+        assert!(
+            app.update_armed_node(),
+            "pressing the button must report a change"
+        );
+        assert_eq!(app.armed_node, Some(hit.node));
+        assert!(
+            !app.update_armed_node(),
+            "a second check with no pointer-state change must report no change"
+        );
+
+        app.pointer.on_release(&app.hit_tests, cursor);
+        assert!(
+            app.update_armed_node(),
+            "releasing must report a change back to unarmed"
+        );
+        assert_eq!(app.armed_node, None);
+
+        // Re-arm then leave the window without releasing: `on_cursor_left`
+        // clears the armed slot too (drag-cancel affordance), and
+        // `update_armed_node` must reflect that.
+        app.pointer.on_press(&app.hit_tests, cursor);
+        assert!(app.update_armed_node());
+        app.pointer.on_cursor_left();
+        assert!(
+            app.update_armed_node(),
+            "leaving the window mid-press must report a change"
+        );
+        assert_eq!(app.armed_node, None);
+    }
+
+    /// #366: a pressed button's painted fill must actually flip to
+    /// `active_fill` when `update_armed_node` reports a change and the
+    /// scene rebuilds — mirrors
+    /// `hover_enter_rebuilds_the_scene_with_the_override_fill` (#294) for
+    /// the press path, on a button with no `hover:` class at all (the
+    /// showcase-common case the issue calls out).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn press_rebuilds_the_scene_with_the_active_fill() {
+        use crate::types::Primitive;
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+
+        let core = CoreMikui::new().child(Button::new("Save"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let hit = *app.hit_tests.first().unwrap();
+        let idle_fill = app
+            .scene()
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("button must paint a quad");
+
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+            (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .expect("cursor latched");
+        app.pointer.on_press(&app.hit_tests, cursor);
+        assert!(app.update_armed_node());
+        assert!(app.update_frame());
+        let pressed_fill = app
+            .scene()
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .unwrap();
+        assert_ne!(
+            idle_fill, pressed_fill,
+            "the rebuilt scene must carry the pressed active_fill, not the stale idle fill"
+        );
+        assert_eq!(
+            pressed_fill,
+            app.theme
+                .button_style(
+                    crate::theme::ButtonVariant::Default,
+                    crate::theme::ButtonSize::Default,
+                )
+                .active_fill,
+            "a plain button with no hover:/active: class must still get built-in press feedback"
         );
     }
 
