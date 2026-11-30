@@ -93,6 +93,11 @@ wasm-bindgen = "0.2"
 wasm-bindgen-test = "0.3"
 web-sys = "0.3"
 js-sys = "0.3"
+# Bridges wgpu's async adapter/device negotiation into wasm-bindgen's
+# single-threaded event loop (#277's `mikui-web` `webgpu` canvas feature).
+# Already resolved transitively (wgpu's own `webgpu` Cargo feature depends
+# on it) — pinned here so a direct dependent gets the same version.
+wasm-bindgen-futures = "0.4"
 
 # Console/TUI
 crossterm = "0.28"

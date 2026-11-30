@@ -55,20 +55,33 @@
 //!   and uses alpha blending; depth would only force us to keep a
 //!   matching multisampled depth view on resize for no visual gain.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::ops::Range;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+#[cfg(not(target_arch = "wasm32"))]
 use wgpu::util::DeviceExt;
+#[cfg(not(target_arch = "wasm32"))]
 use winit::window::Window;
 
+#[cfg(not(target_arch = "wasm32"))]
 use backdrop::{BackdropBlur, BackdropCompositeTarget};
+#[cfg(not(target_arch = "wasm32"))]
 use image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
-use crate::types::{Backdrop, Rect};
-use crate::{tessellate_primitives, GuiTriangle, Scene};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::Backdrop;
+use crate::types::Rect;
+use crate::GuiTriangle;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{tessellate_primitives, Scene};
+#[cfg(not(target_arch = "wasm32"))]
 use mikui_core::error::MikuiError;
+#[cfg(not(target_arch = "wasm32"))]
 use mikui_text::TextSystem;
 
 #[cfg(feature = "slug")]
@@ -92,6 +105,7 @@ use mikui_vector2d_wgpu::{
 /// needs (sampling the frame so far) can only happen once the UI pass
 /// around it has been closed, at *draw* time, not at build time like every
 /// other variant here. See [`Renderer::render`]'s execution loop.
+#[cfg(not(target_arch = "wasm32"))]
 enum LaneDraw {
     Triangles {
         buffer: wgpu::Buffer,
@@ -116,6 +130,7 @@ enum LaneDraw {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl LaneDraw {
     /// The clip rect (#336) this draw was recorded under. `Backdrop` is
     /// never passed to `draw_pass_segment` — callers split `lane_draws` at
@@ -143,12 +158,19 @@ pub mod embedded;
 /// Real backdrop blur (#187): the dedicated two-pass GPU pipeline behind
 /// `Primitive::Backdrop`. See [`backdrop::BackdropBlur`] for the design and
 /// its own GPU acceptance tests (gated the same way as the ones below).
+///
+/// Native-only today: wired into the winit-owned [`Renderer`]'s own
+/// `LaneDraw::Backdrop`/`Image` draw lanes, not (yet) into
+/// [`embedded::EmbeddedRenderer`] — see #250 for extending the host-owned
+/// path to the same backdrop-blur/image support.
+#[cfg(not(target_arch = "wasm32"))]
 mod backdrop;
 
 /// Textured-quad pipeline behind `Primitive::Image` (#196): the pipeline/
 /// shader builders, the vertex-mapping math, and [`image::ImageTextures`]
-/// (the decode/upload/cache + host-texture registry). Not feature-gated —
-/// see that module's own docs for why.
+/// (the decode/upload/cache + host-texture registry). Native-only today —
+/// see [`backdrop`]'s doc above.
+#[cfg(not(target_arch = "wasm32"))]
 mod image;
 
 /// Surfaceless offscreen renderer + readback harness (#106). Gated behind the
@@ -157,7 +179,7 @@ mod image;
 /// ICD; the dedicated Lavapipe GPU job enables `gpu-tests`. Reused by the #66
 /// Slug and #67 font GPU acceptance tests, and by #354's headless capture
 /// (below).
-#[cfg(feature = "offscreen")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub mod offscreen;
 
 /// Headless screenshot capture (#354): composes [`embedded::EmbeddedRenderer`]
@@ -168,7 +190,7 @@ pub mod offscreen;
 /// Deliberately **not** gated on `gpu-tests`: a consumer that only wants to
 /// call this (e.g. `examples/wgpu-screenshot`) must not also pull every GPU
 /// acceptance test in this crate into its own `cargo test --workspace`.
-#[cfg(feature = "offscreen")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub mod capture;
 
 /// Offscreen GPU acceptance tests for the Slug lane (#66). Compiled only in
@@ -268,6 +290,7 @@ mod vector_path_fill_rule_gpu;
 /// hardware that doesn't advertise 4× MSAA on [`INTERMEDIATE_FORMAT`]; the
 /// effective count is logged at [`Renderer::new`] and exposed via
 /// [`Renderer::sample_count`].
+#[cfg(not(target_arch = "wasm32"))]
 const MSAA_SAMPLE_COUNT_PREF: u32 = 4;
 
 /// Linear-space intermediate color format. Every lane (UI triangles, bitmap
@@ -279,6 +302,7 @@ const MSAA_SAMPLE_COUNT_PREF: u32 = 4;
 /// identically. See ADR 0006 §"Color space + blending". MSAA (#156) resolves
 /// into this same linear target; the sRGB encode stays isolated in the
 /// present pass.
+#[cfg(not(target_arch = "wasm32"))]
 const INTERMEDIATE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Outcome of a single `Renderer::render` call. Mirrors the upstream
@@ -299,6 +323,12 @@ pub enum RenderOutcome {
 
 /// 2D UI renderer. Owns the wgpu device, the surface configuration, the
 /// UI pipeline, and the optional multisampled color attachment.
+///
+/// Native-only (winit-owned surface/window) — see
+/// [`embedded::EmbeddedRenderer`] for the host-owned counterpart that also
+/// builds on wasm32, and `mikui_web`'s `webgpu` feature (#277) for the
+/// wasm32 host that drives it against a browser `<canvas>`.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub struct Renderer {
     /// Held so the surface lifetime stays bound to a real window — the
@@ -371,6 +401,7 @@ pub struct Renderer {
     slug_text_cache: SlugBlobCache,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Renderer {
     /// Async constructor — requests an adapter, creates the device + queue,
     /// configures the surface, builds the UI pipeline.
@@ -1015,12 +1046,14 @@ impl Renderer {
 /// The intermediate's view + optional MSAA attachment + the frame's clear
 /// color, bundled so [`draw_pass_segment`] stays under clippy's argument-count
 /// lint.
+#[cfg(not(target_arch = "wasm32"))]
 struct UiPassTarget<'a> {
     intermediate_view: &'a wgpu::TextureView,
     msaa_color_view: Option<&'a wgpu::TextureView>,
     clear: wgpu::Color,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)] // `image_pipeline` (#196) joins the existing load-bearing lane pipelines; see this function's own clippy escape hatch note above.
 fn draw_pass_segment(
     encoder: &mut wgpu::CommandEncoder,
@@ -1317,6 +1350,7 @@ fn enable_presents_with_transaction(surface: &wgpu::Surface<'static>) {
 /// `offscreen::OffscreenRenderer`. Both request the same default-limits,
 /// no-extra-features device; factoring it here keeps the reusable device work
 /// out of the window-bound path without changing its behavior (#106).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn device_descriptor() -> wgpu::DeviceDescriptor<'static> {
     wgpu::DeviceDescriptor {
         label: Some("mikui-wgpu Device"),
@@ -1333,6 +1367,7 @@ pub(crate) fn device_descriptor() -> wgpu::DeviceDescriptor<'static> {
 /// those as no-ops rather than calling `surface.configure` and panicking
 /// on validation. Exposed at module scope so unit tests can cover the
 /// resize zero-guard without standing up a real adapter.
+#[cfg(not(target_arch = "wasm32"))]
 fn clamp_resize(width: u32, height: u32) -> Option<(u32, u32)> {
     if width == 0 || height == 0 {
         None
@@ -1346,6 +1381,7 @@ fn clamp_resize(width: u32, height: u32) -> Option<(u32, u32)> {
 /// pass has no depth attachment so only the color format matters — the
 /// reference also probes the depth format because its scene pass binds
 /// depth in the same pipeline.
+#[cfg(not(target_arch = "wasm32"))]
 fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u32) -> u32 {
     if preferred <= 1 {
         return 1;
@@ -1413,6 +1449,7 @@ pub(crate) fn build_ui_pipeline(
 /// Create the linear-space intermediate color target (`INTERMEDIATE_FORMAT`)
 /// every lane composites into. `RENDER_ATTACHMENT` so it can be drawn into and
 /// `TEXTURE_BINDING` so the present pass can sample it.
+#[cfg(not(target_arch = "wasm32"))]
 fn create_intermediate_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("mikui-wgpu Linear Intermediate"),
@@ -1431,6 +1468,7 @@ fn create_intermediate_view(device: &wgpu::Device, width: u32, height: u32) -> w
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn create_msaa_color_view(
     device: &wgpu::Device,
     width: u32,
@@ -1464,6 +1502,7 @@ fn create_msaa_color_view(
 /// (intermediate texture + sampler + `encode_srgb` uniform). The pass is always
 /// single-sampled — MSAA lives in the intermediate, already resolved by the
 /// time the present pass runs.
+#[cfg(not(target_arch = "wasm32"))]
 fn build_present_pipeline(
     device: &wgpu::Device,
     surface_format: wgpu::TextureFormat,
@@ -1538,6 +1577,7 @@ fn build_present_pipeline(
     (pipeline, bind_group_layout)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn create_present_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("mikui-wgpu Present Sampler"),
@@ -1558,6 +1598,7 @@ fn create_present_sampler(device: &wgpu::Device) -> wgpu::Sampler {
 /// OETF; `0` when the surface is sRGB and encodes on write. Split out from
 /// [`create_present_flags_buffer`] so `present_flags_uniform_size_matches_wgsl_layout`
 /// can check its byte length without a `wgpu::Device`.
+#[cfg(not(target_arch = "wasm32"))]
 fn present_flags_bytes(surface_is_srgb: bool) -> [u32; 4] {
     let encode_srgb: u32 = if surface_is_srgb { 0 } else { 1 };
     [encode_srgb, 0, 0, 0]
@@ -1565,6 +1606,7 @@ fn present_flags_bytes(surface_is_srgb: bool) -> [u32; 4] {
 
 /// Fixed for the surface's lifetime. See [`present_flags_bytes`] for the
 /// uniform's layout contract.
+#[cfg(not(target_arch = "wasm32"))]
 fn create_present_flags_buffer(device: &wgpu::Device, surface_is_srgb: bool) -> wgpu::Buffer {
     let data = present_flags_bytes(surface_is_srgb);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1574,6 +1616,7 @@ fn create_present_flags_buffer(device: &wgpu::Device, surface_is_srgb: bool) -> 
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn create_present_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -1649,6 +1692,7 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
 /// The authored backdrop color, linearized for the linear intermediate. Kept
 /// as an `sRGB` literal (a designer-picked dark warm gray) and converted once
 /// here — the present pass re-encodes it to the surface.
+#[cfg(not(target_arch = "wasm32"))]
 fn clear_color() -> wgpu::Color {
     let [r, g, b, a] = crate::types::Color::from_srgb(0.09, 0.08, 0.07).to_linear_rgba();
     wgpu::Color {

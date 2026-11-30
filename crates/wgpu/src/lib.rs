@@ -83,7 +83,11 @@ pub mod high_level;
 pub mod input_router;
 pub mod pointer;
 pub mod prelude;
-#[cfg(not(target_arch = "wasm32"))]
+// `render::embedded::EmbeddedRenderer` (and the free pipeline helpers it
+// shares with the native `render::Renderer`) carry no winit/pollster
+// dependency and compile on `wasm32` too (#277) — the winit-owned `Renderer`
+// shell itself stays native-only via its own per-item `cfg` inside the
+// module. See `mikui_web`'s `webgpu` feature for the wasm32 host.
 pub mod render;
 pub mod render_command;
 pub mod renderer;
@@ -108,7 +112,6 @@ pub use high_level::Mikui;
 pub use pointer::{hit_test, ClickHit, PointerState};
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::capture::capture_scene_rgba;
-#[cfg(not(target_arch = "wasm32"))]
 pub use render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};
