@@ -426,7 +426,7 @@ pub trait TextSystem: Send + Sync + 'static {
     /// SFNT face to expose. [`CompositeTextSystem`](crate::CompositeTextSystem)
     /// overrides this so a `&dyn TextSystem` caller (a renderer's component
     /// call site, #171 Part B.2) can obtain a concrete face to drive
-    /// `mkui-vector2d`'s SFNT-to-Slug extraction bridge without downcasting.
+    /// `mikui-vector2d`'s SFNT-to-Slug extraction bridge without downcasting.
     fn sfnt_face(&self, font_id: FontId) -> Option<&SfntFace> {
         let _ = font_id;
         None

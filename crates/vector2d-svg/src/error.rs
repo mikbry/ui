@@ -8,7 +8,7 @@
 
 /// Why a document, element, attribute, or value was rejected.
 ///
-/// `#[non_exhaustive]` — matching `mkui_vector2d::VectorPathEncodeError`'s
+/// `#[non_exhaustive]` — matching `mikui_vector2d::VectorPathEncodeError`'s
 /// convention — so a new rejection kind is not a breaking change for callers
 /// who only match on the few variants they care about. No `Eq` derive: the
 /// `f32` payload in [`SvgError::NegativeDimension`] is only `PartialEq`.
@@ -82,7 +82,7 @@ pub enum SvgError {
     /// computing from them (e.g. `x + width`, or an elliptical arc's
     /// radius-correction math on a near-zero radius) overflowed `f32` to
     /// NaN/Inf. Rejected here rather than left to surface downstream as an
-    /// unexplained `mkui_vector2d::VectorPathEncodeError::NonFinite`.
+    /// unexplained `mikui_vector2d::VectorPathEncodeError::NonFinite`.
     #[error("`<{0}>`'s computed geometry is not finite (NaN or overflow)")]
     NonFiniteGeometry(String),
 }

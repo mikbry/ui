@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn prepare_then_layout_at_multiple_widths() {
         let eng = engine();
-        let prepared = eng.prepare("hello world from mkui", LayoutSpec::default());
+        let prepared = eng.prepare("hello world from mikui", LayoutSpec::default());
         let wide = prepared.layout(Some(1_000.0));
         let narrow = prepared.layout(Some(40.0));
         // Wrapping at a narrow width produces more lines than the wide layout.

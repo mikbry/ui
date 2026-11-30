@@ -27,7 +27,7 @@
 //! - **Fill rule.** The source [`FillRule`] is carried verbatim into the
 //!   returned [`SlugGlyph::fill_rule`]. The curve/band records themselves are
 //!   rule-agnostic (#304 doesn't change how a band is built); a downstream
-//!   rasterizer (`mkui-vector2d-wgpu`'s Slug shader) reads `fill_rule` to pick
+//!   rasterizer (`mikui-vector2d-wgpu`'s Slug shader) reads `fill_rule` to pick
 //!   non-zero vs. even-odd coverage. Two same-winding nested contours
 //!   therefore still accumulate winding ≥ 2 at their overlap — correctly
 //!   *filled* under non-zero and a *hole* under even-odd, decided entirely at
@@ -39,7 +39,7 @@
 //!   before flattening, before bounds derivation, and before band
 //!   partitioning. The full pipeline order is: authored point (path-local,
 //!   y-up) → [`Affine2`] → `origin_px`/`scale_px_per_unit` GPU placement
-//!   (`mkui-vector2d-wgpu`) → the adapter's y-flip into screen space. A
+//!   (`mikui-vector2d-wgpu`) → the adapter's y-flip into screen space. A
 //!   stroke centreline's transform is applied identically by
 //!   [`crate::stroke_expand::stroke_to_fill`] — see that module for how
 //!   stroke width scales (and, under shear/non-uniform scale, skews) with it.
@@ -680,7 +680,7 @@ mod tests {
     /// the GPU — this encoder only carries `fill_rule` through to the blob
     /// (see the test above) and leaves the curve/band records themselves
     /// rule-agnostic. The pixel-level regression test for nested contours
-    /// lives in `mkui-wgpu`'s `gpu-tests,slug`-gated Lavapipe suite
+    /// lives in `mikui-wgpu`'s `gpu-tests,slug`-gated Lavapipe suite
     /// (`render::vector_path_fill_rule_gpu`), which this test cross-references
     /// so the two don't drift apart.
     #[test]

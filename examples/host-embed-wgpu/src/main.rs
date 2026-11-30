@@ -1,19 +1,19 @@
 //! Host-owned GPU and frame example (#175).
 //!
 //! This binary plays the role of a third-party `wgpu`-based game/engine host
-//! embedding mkui as its UI layer — the scenario ADR 0012
+//! embedding mikui as its UI layer — the scenario ADR 0012
 //! (`docs/architecture/0012-host-owned-gpu-embedding.md`) and
-//! [`mkui_wgpu::EmbeddedRenderer`] exist for. The host (this file) owns
+//! [`mikui_wgpu::EmbeddedRenderer`] exist for. The host (this file) owns
 //! everything a real engine would: the `wgpu::Instance`, the adapter, the
 //! device, the queue, the window's `Surface`, and a lit 3D pass (a rotating,
-//! per-face Lambertian-shaded cube). `mkui-wgpu` owns none of that — it only
+//! per-face Lambertian-shaded cube). `mikui-wgpu` owns none of that — it only
 //! borrows the host's device and the host's surface format once, at startup
 //! (`EmbeddedRenderer::new`), and records its one UI pass into the host's
 //! own command encoder and the host's own swapchain view every frame
 //! (`EmbeddedRenderer::render_into`).
 //!
 //! Per frame: ONE `wgpu::CommandEncoder`, carrying the host's 3D pass
-//! followed by mkui's UI pass into the *same* swapchain `TextureView`, then
+//! followed by mikui's UI pass into the *same* swapchain `TextureView`, then
 //! ONE `queue.submit`, then present — satisfying #175's acceptance bar: one
 //! frame, one queue submission, no extra texture copy.
 //!
@@ -33,7 +33,7 @@
 //! anti-aliased-text fix — this crate's default-on `slug` feature, see its
 //! `Cargo.toml`). `cargo run -p host-embed-wgpu --release
 //! --no-default-features` instead keeps every component on
-//! `mkui_text::CompositeTextSystem`'s built-in bitmap face (the 5x7 cell,
+//! `mikui_text::CompositeTextSystem`'s built-in bitmap face (the 5x7 cell,
 //! scaled up — same as the pre-#259 standalone `BitmapTextSystem`).
 //! `HEADLESS=1 cargo run -p host-embed-wgpu` exits before opening a window,
 //! the same CI-smoke convention `native-window`/`native-showcase` use.
@@ -91,7 +91,7 @@
 //!   further down — none of those three are this binary's own CPU cost.
 //! - `cpu_ui_ms` — the CPU-side subset of `cpu_render_ms` spent inside
 //!   `EmbeddedRenderer::render_into` alone: tessellation, buffer uploads,
-//!   command recording for mkui's HUD pass specifically. This *is* where
+//!   command recording for mikui's HUD pass specifically. This *is* where
 //!   `render_into`'s own re-tessellate/re-allocate-every-call cost (the
 //!   embedded-path sibling of `Renderer::render`'s #230-flagged hotspot)
 //!   shows up — this field is that hotspot made visible, not a stand-in
@@ -100,12 +100,12 @@
 //! **GPU fields:**
 //!
 //! - `gpu_cube_ms` / `gpu_hud_ms` / `gpu_frame_ms` — GPU time for the host's
-//!   3D pass, mkui's HUD pass, and `t0..t3` (first pass's start to second
+//!   3D pass, mikui's HUD pass, and `t0..t3` (first pass's start to second
 //!   pass's end — not `gpu_cube_ms + gpu_hud_ms` summed, since the two
 //!   passes aren't guaranteed back-to-back with zero gap between them),
 //!   from `wgpu` timestamp queries (`wgpu::Features::TIMESTAMP_QUERY`).
 //!   `gpu_cube_ms` brackets the cube pass this binary owns outright;
-//!   `gpu_hud_ms` brackets mkui's HUD pass directly, via
+//!   `gpu_hud_ms` brackets mikui's HUD pass directly, via
 //!   `EmbeddedRenderer::render_into_timed` (#264) — not an approximation.
 //!   An earlier version of this harness used `render_into` plus a trailing
 //!   no-op "marker" pass to approximate `gpu_hud_ms` indirectly; on real
@@ -134,12 +134,12 @@
 //!   (`u64::checked_sub`) for a stale/out-of-order pair slipping through
 //!   despite the double-buffered resolve above; treat it as a dropped
 //!   sample for that one frame, not a real negative-duration pass.
-//! - `ui_gpu_mem_bytes` — mkui's own *per-frame transient* GPU allocations
+//! - `ui_gpu_mem_bytes` — mikui's own *per-frame transient* GPU allocations
 //!   (not resident memory): `EmbeddedRenderer::last_frame_ui_vertex_bytes`
 //!   (the triangle lane's vertex buffers) plus, under this crate's
 //!   default-on `slug` feature, `EmbeddedRenderer::last_frame_slug_bytes`
 //!   (the Slug lane's viewport + curve/band/index/glyph storage buffers,
-//!   via `mkui_vector2d_wgpu::PreparedSlug::memory_bytes`). Every one of
+//!   via `mikui_vector2d_wgpu::PreparedSlug::memory_bytes`). Every one of
 //!   these buffers is freed at the end of its frame and a fresh set
 //!   allocated the next — with `desired_maximum_frame_latency: 2`, two or
 //!   three frames' worth can be transiently alive on the GPU at once, so
@@ -178,13 +178,13 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use mkui_core::headless::{KeyboardInteractable, MenuList};
-use mkui_text::CompositeTextSystem;
-use mkui_wgpu::components::{
+use mikui_core::headless::{KeyboardInteractable, MenuList};
+use mikui_text::CompositeTextSystem;
+use mikui_wgpu::components::{
     badge, counter_chip, dot, glass_panel, label, progress_bar, segmented_select,
     slider_with_label, titled_dialog, toast_stack, toggle, tooltip, tooltip_rect, TOOLTIP_GAP_PX,
 };
-use mkui_wgpu::{
+use mikui_wgpu::{
     BadgeSize, BadgeVariant, Color, CornerRadii, DotAnimation, DotSize, DotVariant,
     EmbeddedColorSpace, EmbeddedRenderer, GlassMode, IconId, PanelLayout, Point, Quad, Rect, Scene,
     Size, TextVariant, ToastStack, ToastVariant, TooltipPlacement, TooltipState, WgpuTheme,
@@ -227,7 +227,7 @@ struct Uniforms {
 const LIGHT_DIR: [f32; 3] = [0.379_008_25, 0.758_016_5, 0.473_760_3];
 
 /// GPU timestamp query slots the frame-timing harness uses (#263): index 0/1
-/// = start/end of the host's 3D pass; index 2/3 = start/end of mkui's HUD
+/// = start/end of the host's 3D pass; index 2/3 = start/end of mikui's HUD
 /// pass, via `EmbeddedRenderer::render_into_timed` (#264) — no marker-pass
 /// workaround needed, since that method brackets its own pass directly.
 const TIMESTAMP_QUERY_COUNT: u32 = 4;
@@ -354,8 +354,8 @@ fn depth_texture_bytes(width: u32, height: u32) -> u64 {
 }
 
 /// Convert a physical-pixel window size into the logical-pixel viewport the
-/// HUD `Scene` carries — mirrors `mkui_wgpu::app`'s own
-/// `logical_viewport_from_physical_size` (the host, not mkui, owns resize
+/// HUD `Scene` carries — mirrors `mikui_wgpu::app`'s own
+/// `logical_viewport_from_physical_size` (the host, not mikui, owns resize
 /// here, but the unit convention is the same).
 fn logical_viewport(size: winit::dpi::PhysicalSize<u32>, scale_factor: f64) -> Size {
     let scale = (scale_factor as f32).max(f32::EPSILON);
@@ -494,7 +494,7 @@ struct FrameStats {
 
 /// Everything the host owns: its own instance-derived device/queue/surface,
 /// its own lit 3D pipeline, and the one `EmbeddedRenderer` borrowing that
-/// device + the surface's format for mkui's HUD pass.
+/// device + the surface's format for mikui's HUD pass.
 struct Gpu {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -694,7 +694,7 @@ impl Gpu {
             cache: None,
         });
 
-        // The one borrow: mkui never sees the instance, the adapter, or the
+        // The one borrow: mikui never sees the instance, the adapter, or the
         // surface above — only the device it already negotiated and the
         // format it already picked for its own frame target (#175). `format`
         // was chosen above to prefer an sRGB surface format, so this host
@@ -741,7 +741,7 @@ impl Gpu {
     }
 
     /// Record and submit exactly one frame: the host's lit 3D pass, then
-    /// mkui's HUD pass into the same encoder and the same swapchain view,
+    /// mikui's HUD pass into the same encoder and the same swapchain view,
     /// then one `queue.submit` and present (#175's acceptance bar). Returns
     /// `None` when no frame was actually drawn this call (surface
     /// timeout/occlusion, or an outdated/lost surface being reconfigured) —
@@ -855,7 +855,7 @@ impl Gpu {
             pass.draw(0..self.cube_vertex_count, 0..1);
         }
 
-        // Pass 2: mkui's HUD, recorded into the SAME encoder and the SAME
+        // Pass 2: mikui's HUD, recorded into the SAME encoder and the SAME
         // view, after the host's 3D scene and before present — the
         // embedding contract #175 exists for. `render_into_timed` never
         // clears (`wgpu::LoadOp::Load`), never submits, and never presents.
@@ -1041,7 +1041,7 @@ fn log_frame_stats(cpu_update_ms: f64, stats: &FrameStats) {
 /// Whether the pause/settings overlay is hidden, open, or showing its
 /// nested "quit to desktop?" confirmation. `QuitConfirm` stacks a second
 /// [`titled_dialog`] *on top of* the already-drawn overlay — stacking falls
-/// out of call order, same as [`mkui_wgpu::components::dialog`]'s own doc
+/// out of call order, same as [`mikui_wgpu::components::dialog`]'s own doc
 /// comment describes — rather than replacing it, so Escape from
 /// `QuitConfirm` can cleanly fall back to `Open`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1452,7 +1452,7 @@ struct HostApp {
     // byte-identical to the pre-#259 standalone `BitmapTextSystem` path.
     text_system: CompositeTextSystem,
     #[cfg(feature = "slug")]
-    abel_font_id: mkui_text::FontId,
+    abel_font_id: mikui_text::FontId,
     start: Instant,
     last_toast_at: f32,
     toast_cycle: usize,
@@ -1488,9 +1488,9 @@ impl HostApp {
         }
     }
 
-    /// Host-owned keyboard routing (ADR 0012: the host, not mkui, owns
+    /// Host-owned keyboard routing (ADR 0012: the host, not mikui, owns
     /// input here) — no backend maps winit's `Key`/`PhysicalKey` into
-    /// [`mkui_core::input::Key`] yet, so this talks to [`MenuList`] through
+    /// [`mikui_core::input::Key`] yet, so this talks to [`MenuList`] through
     /// the same literal key-string vocabulary its own tests use
     /// (`"ArrowUp"`/`"ArrowDown"`), rather than inventing that mapping
     /// layer for a single example (out of this issue's scope — "only
@@ -1541,7 +1541,7 @@ impl ApplicationHandler for HostApp {
         }
         let window = match event_loop.create_window(
             Window::default_attributes()
-                .with_title("host-embed-wgpu — host-owned 3D + mkui HUD (#175)")
+                .with_title("host-embed-wgpu — host-owned 3D + mikui HUD (#175)")
                 .with_inner_size(winit::dpi::LogicalSize::new(960.0, 720.0)),
         ) {
             Ok(window) => Arc::new(window),
@@ -1649,7 +1649,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_wgpu::Primitive;
+    use mikui_wgpu::Primitive;
 
     #[test]
     fn build_cube_vertices_emits_six_faces_of_two_triangles() {
@@ -1952,8 +1952,8 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn hud_text_routes_through_the_slug_lane_once_abel_is_registered() {
-        use mkui_vector2d::{SlugBlobCache, SlugConfig};
-        use mkui_wgpu::slug_text::expand_slug_text;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_wgpu::slug_text::expand_slug_text;
 
         let mut text_system = CompositeTextSystem::new();
         let abel_font_id = text_system

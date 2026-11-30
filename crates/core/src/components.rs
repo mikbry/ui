@@ -1,10 +1,10 @@
 //! Cross-platform component model.
 //!
-//! `mkui-core` keeps a thin ergonomic builder layer (`View` / `Text` /
+//! `mikui-core` keeps a thin ergonomic builder layer (`View` / `Text` /
 //! `Button`) so user code reads naturally:
 //!
 //! ```ignore
-//! Mkui::new().child(
+//! Mikui::new().child(
 //!     View::new()
 //!         .class("flex")
 //!         .child(Text::new("hello").variant(TextVariant::Heading1))
@@ -12,8 +12,8 @@
 //! );
 //! ```
 //!
-//! Under the hood, `Mkui::child` *lowers* the builder values into an
-//! [`mkui_runtime::AppTree`] via the [`LoweringRegistry`]. After lowering,
+//! Under the hood, `Mikui::child` *lowers* the builder values into an
+//! [`mikui_runtime::AppTree`] via the [`LoweringRegistry`]. After lowering,
 //! every backend walks the same `AppTree` (web / console / wgpu / C / Python)
 //! and the parity gate (issue #51 §2) holds.
 //!
@@ -37,17 +37,17 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use mkui_runtime::{
+use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, ClassParseError, NodeId, StyleClass, TextVariant,
 };
 use serde_json::json;
 
 // Re-exported so a caller building an `Image` (e.g. `Image::new().fit(...)`)
-// does not need a direct `mkui-runtime` dependency just to name these
-// types — the same "mkui-core re-exports the runtime-level type its
+// does not need a direct `mikui-runtime` dependency just to name these
+// types — the same "mikui-core re-exports the runtime-level type its
 // builder's public API needs" shape `headless::button`/`headless::text`
 // already establish for `ButtonVariant`/`TextVariant`.
-pub use mkui_runtime::{ImageFit, ImageSource, TextureHandle};
+pub use mikui_runtime::{ImageFit, ImageSource, TextureHandle};
 
 use crate::image::{decode_rgba8, sniff_format, ImageDecodeError};
 
@@ -110,7 +110,7 @@ impl LoweringRegistry {
         }
     }
 
-    /// Registry pre-populated with lowering for the built-in `mkui-core`
+    /// Registry pre-populated with lowering for the built-in `mikui-core`
     /// component types ([`View`], [`Text`], [`Button`]).
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
@@ -130,7 +130,7 @@ impl LoweringRegistry {
         self.handlers.insert(
             TypeId::of::<T>(),
             Box::new(|comp, tree, parent, registry| {
-                // Same downcast pattern `mkui-web`'s `WebRendererRegistry`
+                // Same downcast pattern `mikui-web`'s `WebRendererRegistry`
                 // uses: cast `&mut dyn Component` to `&mut dyn Any` (works
                 // because `Component: Any`) and then downcast to the
                 // concrete type the handler was registered for.
@@ -190,12 +190,12 @@ impl Default for LoweringRegistry {
 
 /// Top-level app container. Holds the [`AppTree`] and the
 /// [`LoweringRegistry`] used to convert builder values into nodes.
-pub struct Mkui {
+pub struct Mikui {
     tree: AppTree,
     registry: LoweringRegistry,
 }
 
-impl Mkui {
+impl Mikui {
     pub fn new() -> Self {
         Self {
             tree: AppTree::new(),
@@ -203,13 +203,13 @@ impl Mkui {
         }
     }
 
-    /// Build a `Mkui` around a pre-existing [`AppTree`]. Used by FFI
-    /// bindings (`mkui-c`, `mkui-py`) that own their `AppTree` directly
+    /// Build a `Mikui` around a pre-existing [`AppTree`]. Used by FFI
+    /// bindings (`mikui-c`, `mikui-py`) that own their `AppTree` directly
     /// and need to hand it to a backend's `run` loop without losing it
     /// in the process.
     ///
     /// The lowering registry resets to defaults — any custom registrations
-    /// the caller wants must be re-applied via [`Mkui::register`].
+    /// the caller wants must be re-applied via [`Mikui::register`].
     pub fn with_tree(tree: AppTree) -> Self {
         Self {
             tree,
@@ -225,22 +225,22 @@ impl Mkui {
     /// drops it (logging a warning) and every other class on the string
     /// still applies. The panic below is `#[track_caller]`, so on the rare
     /// genuine error it still blames your `.child(...)` call site instead of
-    /// mkui-core internals.
+    /// mikui-core internals.
     ///
     /// # Panics
     ///
     /// Panics only if `child`'s concrete type was never registered with this
-    /// `Mkui`'s [`LoweringRegistry`] (see [`Mkui::register`]) — a
+    /// `Mikui`'s [`LoweringRegistry`] (see [`Mikui::register`]) — a
     /// programming error, not a class-string typo. For the fallible variant
     /// that surfaces [`ClassParseError`] instead of panicking, use
-    /// [`Mkui::try_child`].
+    /// [`Mikui::try_child`].
     ///
     /// # Examples
     ///
     /// ```
-    /// use mkui_core::prelude::{Mkui, View};
+    /// use mikui_core::prelude::{Mikui, View};
     ///
-    /// let app = Mkui::new().child(View::new().class("flex-col gap-4"));
+    /// let app = Mikui::new().child(View::new().class("flex-col gap-4"));
     /// assert_eq!(app.children_len(), 1);
     /// ```
     #[track_caller]
@@ -248,15 +248,15 @@ impl Mkui {
         let boxed: Box<dyn Component> = Box::new(child);
         let root = self.tree.root();
         if let Err(err) = self.registry.lower_boxed(boxed, &mut self.tree, root) {
-            panic!("mkui-core: failed to append child — {err}");
+            panic!("mikui-core: failed to append child — {err}");
         }
         self
     }
 
-    /// Fallible variant of [`Mkui::child`] that returns an error instead of
+    /// Fallible variant of [`Mikui::child`] that returns an error instead of
     /// panicking. Since #269 the only remaining error source is
-    /// `child`'s type not being registered with this `Mkui` — an
-    /// unrecognized utility class is never an error (see [`Mkui::child`]).
+    /// `child`'s type not being registered with this `Mikui` — an
+    /// unrecognized utility class is never an error (see [`Mikui::child`]).
     pub fn try_child(mut self, child: impl Component + 'static) -> Result<Self, ClassParseError> {
         let boxed: Box<dyn Component> = Box::new(child);
         let root = self.tree.root();
@@ -303,7 +303,7 @@ impl Mkui {
     }
 }
 
-impl Default for Mkui {
+impl Default for Mikui {
     fn default() -> Self {
         Self::new()
     }
@@ -622,7 +622,7 @@ impl LowerToTree for Card {
 /// this box's own height budget, so content taller than the box becomes
 /// overflow for the box to show/scroll instead of something to compress.
 /// Every backend renders it through its own native scroll primitive
-/// (`mkui-web`: a real `overflow-y: auto`; `mkui-wgpu`: the existing
+/// (`mikui-web`: a real `overflow-y: auto`; `mikui-wgpu`: the existing
 /// `components::scroll_area`/`scrollbar` chrome). See ADR 0015 for the
 /// promotion process this follows (`Card`/`TextField`/`Image` before it).
 pub struct ScrollArea {
@@ -689,12 +689,12 @@ impl LowerToTree for ScrollArea {
 // -------------------------------------------------------------------------
 
 /// Cross-platform `TextField` component — a single-line editable text
-/// input, promoted from `mkui-wgpu`'s wgpu-local `text_field`/
+/// input, promoted from `mikui-wgpu`'s wgpu-local `text_field`/
 /// `TextEditState` (#185) into the shared contract, following the same
 /// promotion process `Card` proved (#270/#301, ADR 0015).
 ///
 /// `on_change`/a payload-carrying callback is deliberately absent:
-/// `mkui_runtime::ActionRegistry` actions are `FnMut(&mut RuntimeCtx)` with
+/// `mikui_runtime::ActionRegistry` actions are `FnMut(&mut RuntimeCtx)` with
 /// no argument slot for the new value, so there's no existing mechanism to
 /// hang one on without inventing a new, payload-carrying action shape.
 /// The current value lives in the tree itself (`NodeKind::TextField`) —
@@ -731,8 +731,8 @@ impl TextField {
         self
     }
 
-    /// Mark this field disabled: backends suppress focus/edit (`mkui-web`
-    /// sets the native `disabled` attribute; `mkui-wgpu`/`mkui-console`
+    /// Mark this field disabled: backends suppress focus/edit (`mikui-web`
+    /// sets the native `disabled` attribute; `mikui-wgpu`/`mikui-console`
     /// refuse to focus it and dim its chrome).
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -740,8 +740,8 @@ impl TextField {
     }
 
     /// Mark this field invalid — the shadcn `aria-invalid` convention
-    /// (#312): `mkui-web` sets the real `aria-invalid` attribute;
-    /// `mkui-wgpu`/`mkui-console` give it their own documented visual cue.
+    /// (#312): `mikui-web` sets the real `aria-invalid` attribute;
+    /// `mikui-wgpu`/`mikui-console` give it their own documented visual cue.
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
         self
@@ -828,7 +828,7 @@ impl Image {
     }
 
     /// Build from a GPU texture a host already registered with its own
-    /// renderer (e.g. `mkui_wgpu::Renderer::register_texture`). `width`/
+    /// renderer (e.g. `mikui_wgpu::Renderer::register_texture`). `width`/
     /// `height` are the host's own — this crate never touches a real GPU
     /// resource to ask a texture its size.
     pub fn from_texture(handle: TextureHandle, width: u32, height: u32) -> Self {
@@ -900,22 +900,22 @@ impl LowerToTree for Image {
 /// with one current selection.
 ///
 /// Unlike [`View`]/[`Text`]/[`Button`], `MenuList` lowers through the
-/// [`NodeKind::Custom`](mkui_runtime::NodeKind::Custom) extension slot
+/// [`NodeKind::Custom`](mikui_runtime::NodeKind::Custom) extension slot
 /// (`type_name = "menu_list"`) rather than a dedicated `NodeKind` variant —
 /// `NodeKind` is not `#[non_exhaustive]`, so a new built-in variant would
 /// break every backend's exhaustive match (console, web, wgpu, C, Python,
 /// the snapshot code). `Custom` is the designated extension point for
 /// exactly this (see the `TestWidget` proof in
 /// `crates/core/tests/parity.rs`); each backend decides for itself
-/// whether/how to render a `"menu_list"` node (`mkui-console` does, as of
-/// this issue — see `mkui_console::components::walk_tree`).
+/// whether/how to render a `"menu_list"` node (`mikui-console` does, as of
+/// this issue — see `mikui_console::components::walk_tree`).
 ///
 /// This is the tree-lowering builder; the keyboard/gamepad navigation
 /// state machine lives in [`crate::headless::MenuList`] and is a separate
 /// type, matching how this [`Button`] and [`crate::headless::Button`] are
 /// two independent types for two independent jobs. `selected_index` here
 /// is only the *construction-time* default — an interactive backend (e.g.
-/// `mkui-console`) owns the live navigation cursor itself and uses this
+/// `mikui-console`) owns the live navigation cursor itself and uses this
 /// only to seed where that cursor starts.
 pub struct MenuList {
     items: Vec<String>,
@@ -1047,11 +1047,11 @@ impl LowerToTree for MenuList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_runtime::NodeKind;
+    use mikui_runtime::NodeKind;
 
     #[test]
     fn component_tree_is_constructible_without_any_backend() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             View::new()
                 .class("flex")
                 .child(Text::new("hello"))
@@ -1065,7 +1065,7 @@ mod tests {
 
     #[test]
     fn lowering_preserves_class_and_children() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             View::new()
                 .class("flex items-center")
                 .child(Text::new("a"))
@@ -1087,7 +1087,7 @@ mod tests {
         let pressed = Rc::new(Cell::new(false));
         let pressed_in = Rc::clone(&pressed);
 
-        let app = Mkui::new().child(Button::new("ok").on_press(move || pressed_in.set(true)));
+        let app = Mikui::new().child(Button::new("ok").on_press(move || pressed_in.set(true)));
 
         // Walk to the button node + grab its action id.
         let root = app.tree().get(app.tree().root()).unwrap();
@@ -1104,7 +1104,7 @@ mod tests {
 
     #[test]
     fn button_disabled_lowers_into_the_tree() {
-        let app = Mkui::new().child(Button::new("Save").disabled(true));
+        let app = Mikui::new().child(Button::new("Save").disabled(true));
         let root = app.tree().get(app.tree().root()).unwrap();
         let button = app.tree().get(root.children[0]).unwrap();
         let NodeKind::Button(b) = &button.kind else {
@@ -1115,7 +1115,7 @@ mod tests {
 
     #[test]
     fn button_defaults_to_not_disabled() {
-        let app = Mkui::new().child(Button::new("Save"));
+        let app = Mikui::new().child(Button::new("Save"));
         let root = app.tree().get(app.tree().root()).unwrap();
         let button = app.tree().get(root.children[0]).unwrap();
         let NodeKind::Button(b) = &button.kind else {
@@ -1126,7 +1126,7 @@ mod tests {
 
     #[test]
     fn card_lowers_to_a_card_node_with_its_children() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             Card::new()
                 .class("p-6")
                 .child(Text::new("a"))
@@ -1170,7 +1170,7 @@ mod tests {
 
     #[test]
     fn image_lowers_to_an_image_node_carrying_its_source_and_fit() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             Image::from_encoded(tiny_png_bytes())
                 .unwrap()
                 .class("rounded-lg")
@@ -1186,14 +1186,14 @@ mod tests {
         assert_eq!(img.height, 1);
         assert!(matches!(
             img.source,
-            mkui_runtime::ImageSource::Encoded { .. }
+            mikui_runtime::ImageSource::Encoded { .. }
         ));
         assert_eq!(node.class.raw(), "rounded-lg");
     }
 
     #[test]
     fn image_from_texture_carries_the_host_supplied_handle_and_size() {
-        let app = Mkui::new().child(Image::from_texture(TextureHandle(42), 64, 32));
+        let app = Mikui::new().child(Image::from_texture(TextureHandle(42), 64, 32));
         let root = app.tree().get(app.tree().root()).unwrap();
         let node = app.tree().get(root.children[0]).unwrap();
         let NodeKind::Image(img) = &node.kind else {
@@ -1203,14 +1203,14 @@ mod tests {
         assert_eq!(img.height, 32);
         assert!(matches!(
             img.source,
-            mkui_runtime::ImageSource::Texture(TextureHandle(42))
+            mikui_runtime::ImageSource::Texture(TextureHandle(42))
         ));
     }
 
     #[test]
     fn try_child_succeeds_on_an_unknown_class() {
         // #269: an unrecognized utility class is dropped, not an error.
-        let app = Mkui::new()
+        let app = Mikui::new()
             .try_child(View::new().class("totally-bogus-utility"))
             .expect("try_child must not reject an unknown class");
         assert_eq!(app.children_len(), 1);
@@ -1220,7 +1220,7 @@ mod tests {
     fn child_does_not_panic_on_unknown_class() {
         // #269 acceptance criterion: an unrecognized token does not panic —
         // the component still gets appended.
-        let app = Mkui::new().child(View::new().class("totally-bogus-utility"));
+        let app = Mikui::new().child(View::new().class("totally-bogus-utility"));
         assert_eq!(app.children_len(), 1);
     }
 
@@ -1229,7 +1229,7 @@ mod tests {
         // #269 acceptance criterion: the component still renders with its
         // other classes applied, regardless of where the unknown token sits
         // in the string.
-        let app = Mkui::new().child(View::new().class("flex-col totally-bogus-utility gap-4"));
+        let app = Mikui::new().child(View::new().class("flex-col totally-bogus-utility gap-4"));
         let root = app.tree().get(app.tree().root()).unwrap();
         let view = app.tree().get(root.children[0]).unwrap();
         assert!(view.resolved.flex_column);
@@ -1239,7 +1239,7 @@ mod tests {
 
     #[test]
     fn menu_list_lowers_to_a_custom_node_with_items_and_selection() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             MenuList::new()
                 .item("New Game")
                 .item("Continue")
@@ -1262,7 +1262,7 @@ mod tests {
 
     #[test]
     fn menu_list_defaults_to_selecting_the_first_item() {
-        let app = Mkui::new().child(MenuList::new().item("A").item("B"));
+        let app = Mikui::new().child(MenuList::new().item("A").item("B"));
 
         let root = app.tree().get(app.tree().root()).unwrap();
         let node = app.tree().get(root.children[0]).unwrap();
@@ -1274,7 +1274,7 @@ mod tests {
 
     #[test]
     fn menu_list_out_of_range_selection_is_ignored() {
-        let app = Mkui::new().child(MenuList::new().item("A").item("B").selected_index(5));
+        let app = Mikui::new().child(MenuList::new().item("A").item("B").selected_index(5));
 
         let root = app.tree().get(app.tree().root()).unwrap();
         let node = app.tree().get(root.children[0]).unwrap();
@@ -1295,7 +1295,7 @@ mod tests {
         let fired = Rc::new(RefCell::new(Vec::new()));
         let fired_in = Rc::clone(&fired);
 
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             MenuList::new()
                 .item("New Game")
                 .item("Continue")
@@ -1321,12 +1321,12 @@ mod tests {
         // handler with index 1 — regardless of which item a backend's own
         // live cursor currently has selected, matching the "one id, one
         // fixed outcome" contract documented on `MenuList::on_select`.
-        let continue_action: mkui_runtime::ActionId =
+        let continue_action: mikui_runtime::ActionId =
             serde_json::from_value(item_actions[1].clone()).unwrap();
         app.tree().actions().fire(continue_action);
         assert_eq!(*fired.borrow(), vec![1]);
 
-        let quit_action: mkui_runtime::ActionId =
+        let quit_action: mikui_runtime::ActionId =
             serde_json::from_value(item_actions[2].clone()).unwrap();
         app.tree().actions().fire(quit_action);
         assert_eq!(*fired.borrow(), vec![1, 2]);
@@ -1334,7 +1334,7 @@ mod tests {
 
     #[test]
     fn menu_list_without_on_select_has_no_item_actions() {
-        let app = Mkui::new().child(MenuList::new().item("A").item("B"));
+        let app = Mikui::new().child(MenuList::new().item("A").item("B"));
 
         let root = app.tree().get(app.tree().root()).unwrap();
         let node = app.tree().get(root.children[0]).unwrap();
@@ -1353,7 +1353,7 @@ mod tests {
         // against the *final* item count — not against however many items
         // happened to exist at the moment it was called. Calling it before
         // any `.item(...)` must not silently get dropped.
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             MenuList::new()
                 .selected_index(2)
                 .item("New Game")

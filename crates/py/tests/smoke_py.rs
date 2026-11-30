@@ -1,10 +1,10 @@
-//! Live Python-interpreter smoke test for the mkui bindings.
+//! Live Python-interpreter smoke test for the mikui bindings.
 //!
 //! Where `tests/parity.rs` calls the `App` methods directly from Rust
 //! (exercising the method *bodies* but not PyO3's generated Python
 //! dispatchers), this test drives the binding the way a real user does:
 //! it registers the extension module into an embedded interpreter's
-//! inittab, then runs a Python script that `import mkui_py`, builds a
+//! inittab, then runs a Python script that `import mikui_py`, builds a
 //! tree, registers a callback, and fires it. This is the end-to-end
 //! "the bindings actually work on this interpreter" check the issue #5
 //! acceptance criteria ask for.
@@ -16,7 +16,7 @@
 //! default features:
 //!
 //! ```text
-//! PYO3_PYTHON=$(which python3) cargo test -p mkui-py \
+//! PYO3_PYTHON=$(which python3) cargo test -p mikui-py \
 //!   --no-default-features --features "parity-test,console" \
 //!   --test smoke_py --locked
 //! ```
@@ -25,18 +25,18 @@
 use pyo3::prelude::*;
 use std::ffi::CString;
 
-// `#[pymodule] fn mkui_py` expands to a sibling `mod mkui_py` holding the
+// `#[pymodule] fn mikui_py` expands to a sibling `mod mikui_py` holding the
 // `__PYO3_NAME` / `__pyo3_init` glue that `append_to_inittab!` needs. From
-// this integration-test crate that module lives at `mkui_py::mkui_py`;
-// import it so the macro's `mkui_py::__PYO3_NAME` path resolves.
-use mkui_py::mkui_py;
+// this integration-test crate that module lives at `mikui_py::mikui_py`;
+// import it so the macro's `mikui_py::__PYO3_NAME` path resolves.
+use mikui_py::mikui_py;
 
 #[test]
 fn python_interpreter_builds_and_fires_through_bindings() {
     // Must run before the interpreter is first attached: makes
-    // `import mkui_py` resolve to the in-process extension module rather
+    // `import mikui_py` resolve to the in-process extension module rather
     // than a wheel on `sys.path`.
-    pyo3::append_to_inittab!(mkui_py);
+    pyo3::append_to_inittab!(mikui_py);
 
     Python::attach(|py| {
         // Mirrors the README Python example: nested handle-based build,
@@ -44,20 +44,20 @@ fn python_interpreter_builds_and_fires_through_bindings() {
         // interpreter's attribute/method dispatch onto the PyO3 layer.
         let script = CString::new(
             r#"
-import mkui_py
+import mikui_py
 
-app = mkui_py.App()
+app = mikui_py.App()
 root = app.root()
 
 header = app.view_child(root, "border-b")
-app.text_child(header, "Title", mkui_py.TEXT_HEADING_1, "text-xl")
+app.text_child(header, "Title", mikui_py.TEXT_HEADING_1, "text-xl")
 
 fired = []
 def on_click():
     fired.append(True)
 
 action = app.register_callback(on_click)
-button = app.button_child(header, "OK", mkui_py.BUTTON_PRIMARY, "", action)
+button = app.button_child(header, "OK", mikui_py.BUTTON_PRIMARY, "", action)
 
 # root + header + text + button == 4 live nodes.
 assert app.node_count() == 4, f"node_count={app.node_count()}"
@@ -91,13 +91,13 @@ def on_delete():
     deleted.append(True)
 
 delete_action = app.register_callback(on_delete)
-delete_button = app.button_child(row, "Delete", mkui_py.BUTTON_DESTRUCTIVE, "", delete_action)
+delete_button = app.button_child(row, "Delete", mikui_py.BUTTON_DESTRUCTIVE, "", delete_action)
 app.fire_action(delete_action)
 assert deleted == [True], "the delete callback itself must complete normally"
 assert app.node_count() == 4, f"node_count after self-removal={app.node_count()}"
 
 # Module-level conveniences are wired up.
-assert mkui_py.version(), "version() returned empty"
+assert mikui_py.version(), "version() returned empty"
 
 # A snapshot round-trips as JSON for the cross-binding parity gate.
 import json

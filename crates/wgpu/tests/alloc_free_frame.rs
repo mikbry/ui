@@ -7,7 +7,7 @@
 //!
 //! This is its own integration-test binary (not a `#[cfg(test)] mod
 //! tests` inside `src/`) because `#[global_allocator]` is process-wide:
-//! installing a counting allocator here must not affect `mkui-wgpu`'s
+//! installing a counting allocator here must not affect `mikui-wgpu`'s
 //! other unit tests, which run in a separate test binary.
 //!
 //! File-level native-target guard (#177 review P2): `WgpuApp::update_frame`
@@ -20,9 +20,9 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use mkui_core::components::{Mkui as CoreMkui, Text};
-use mkui_runtime::TextVariant;
-use mkui_wgpu::{WgpuApp, WgpuRendererRegistry};
+use mikui_core::components::{Mikui as CoreMikui, Text};
+use mikui_runtime::TextVariant;
+use mikui_wgpu::{WgpuApp, WgpuRendererRegistry};
 
 /// Counts allocations on the calling thread only. A `const`-initialised
 /// `thread_local!` backs onto the fast TLS path (no lazy-init heap
@@ -65,8 +65,8 @@ fn alloc_count() -> u64 {
     ALLOC_COUNT.with(|c| c.get())
 }
 
-fn build_app() -> (WgpuApp, mkui_runtime::NodeId) {
-    let core = CoreMkui::new().child(Text::new("hp: 100").variant(TextVariant::Body));
+fn build_app() -> (WgpuApp, mikui_runtime::NodeId) {
+    let core = CoreMikui::new().child(Text::new("hp: 100").variant(TextVariant::Body));
     let registry = WgpuRendererRegistry::with_defaults();
     let mut app = WgpuApp::with_app_tree(core, registry);
 
@@ -140,7 +140,7 @@ fn reorder_children_to_the_same_order_allocates_nothing() {
     // out to be a no-op (the order already matches) must take the same
     // zero-allocation early-return path as `set_text`'s unchanged-value
     // case above.
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let root = tree.root();
     tree.push_view(root, "").unwrap();
     tree.push_view(root, "").unwrap();
@@ -153,7 +153,7 @@ fn reorder_children_to_the_same_order_allocates_nothing() {
 fn set_class_with_unchanged_value_allocates_nothing() {
     // #268 acceptance criterion 4: same contract as `set_text` — writing
     // the class a node already has must not allocate.
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let view = tree.push_view(tree.root(), "flex items-center").unwrap();
 
     assert_no_op_allocates_nothing("set_class", || {
@@ -163,7 +163,7 @@ fn set_class_with_unchanged_value_allocates_nothing() {
 
 #[test]
 fn set_text_props_with_unchanged_values_allocates_nothing() {
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let text = tree
         .push_text(tree.root(), "hp: 100", TextVariant::Body, "")
         .unwrap();
@@ -175,25 +175,25 @@ fn set_text_props_with_unchanged_values_allocates_nothing() {
 
 #[test]
 fn set_button_props_with_unchanged_values_allocates_nothing() {
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let button = tree
         .push_button(
             tree.root(),
             "Pause",
-            mkui_runtime::ButtonVariant::Primary,
+            mikui_runtime::ButtonVariant::Primary,
             "",
             None,
         )
         .unwrap();
 
     assert_no_op_allocates_nothing("set_button_props", || {
-        tree.set_button_props(button, "Pause", mkui_runtime::ButtonVariant::Primary, None)
+        tree.set_button_props(button, "Pause", mikui_runtime::ButtonVariant::Primary, None)
     });
 }
 
 #[test]
 fn set_custom_props_with_unchanged_value_allocates_nothing() {
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let props = serde_json::json!({"count": 1});
     let custom = tree
         .push_custom(tree.root(), "badge", props.clone(), "")
@@ -209,15 +209,15 @@ fn diff_keyed_on_an_unchanged_keyed_list_allocates_nothing() {
     // inserted/removed/moved/changed) must not pay for the general
     // path's `HashMap`/`HashSet`.
     let old = [
-        ("a", mkui_runtime::NodeId::from_raw(0, 0)),
-        ("b", mkui_runtime::NodeId::from_raw(1, 0)),
-        ("c", mkui_runtime::NodeId::from_raw(2, 0)),
+        ("a", mikui_runtime::NodeId::from_raw(0, 0)),
+        ("b", mikui_runtime::NodeId::from_raw(1, 0)),
+        ("c", mikui_runtime::NodeId::from_raw(2, 0)),
     ];
     let new = ["a", "b", "c"];
 
     let before = alloc_count();
     for _ in 0..1_000 {
-        let ops = mkui_runtime::diff_keyed(&old, &new, |_, _| false);
+        let ops = mikui_runtime::diff_keyed(&old, &new, |_, _| false);
         assert!(ops.is_empty(), "nothing changed; diff must produce no ops");
     }
     let after = alloc_count();

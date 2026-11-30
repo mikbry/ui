@@ -92,7 +92,7 @@ impl Bounds {
 }
 
 /// A path-local 2×3 affine transform in `f32` (distinct from the canonical
-/// fixed-point [`mkui_text::Affine2Fixed`] used in cache keys). The glyph lane
+/// fixed-point [`mikui_text::Affine2Fixed`] used in cache keys). The glyph lane
 /// (see [`crate::slug::encode_slug_glyph`]) requires this to stay
 /// [`Affine2::IDENTITY`] — a resolved outline arrives pre-transformed and is
 /// never re-transformed there, and that encoder rejects anything else with a
@@ -101,7 +101,7 @@ impl Bounds {
 /// #304) applies this transform to the authored points, in the path's own
 /// *local*, y-up coordinate space, before any GPU placement: authored point →
 /// `Affine2` (this struct) → `origin_px` + `scale_px_per_unit` placement
-/// (`mkui-vector2d-wgpu`) → the adapter's y-flip into screen space. `a b c d
+/// (`mikui-vector2d-wgpu`) → the adapter's y-flip into screen space. `a b c d
 /// tx ty` match the six free parameters of an SVG `matrix(a b c d e f)`
 /// transform algebraically (`e`/`f` are this struct's `tx`/`ty`) — see
 /// [`Self::transform_point`] — but SVG's own coordinate space is y-*down*

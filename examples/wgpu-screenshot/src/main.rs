@@ -10,12 +10,12 @@
 //! ```
 //!
 //! Needs the `offscreen` feature (off by default — see `Cargo.toml`) and a
-//! real GPU adapter at run time: `mkui_wgpu::OffscreenRenderer::with_backends`
+//! real GPU adapter at run time: `mikui_wgpu::OffscreenRenderer::with_backends`
 //! is called here with `wgpu::Backends::PRIMARY`, so whichever backend the
 //! local machine actually has (Metal on macOS, Vulkan/Lavapipe in CI) works —
 //! unlike the library's own `gpu-tests` acceptance suite, which pins
 //! Vulkan+CPU specifically for cross-machine determinism (see
-//! `mkui-wgpu/src/render/offscreen.rs`'s module docs).
+//! `mikui-wgpu/src/render/offscreen.rs`'s module docs).
 //!
 //! Five sections, five PNGs. Button/Card/Input/ScrollArea are the four with
 //! a real shadcn/ui equivalent — see this crate's own `README.md` for the
@@ -144,16 +144,16 @@ fn write_manifest(
     Ok(())
 }
 
-/// Build a fresh, isolated `mkui_core::components::Mkui` tree holding only
-/// `section`, walk it through `mkui-wgpu`'s declarative bridge at a fixed
+/// Build a fresh, isolated `mikui_core::components::Mikui` tree holding only
+/// `section`, walk it through `mikui-wgpu`'s declarative bridge at a fixed
 /// `width`×`height` viewport (so the capture is reproducible independent of
 /// any real window's size), capture it via #106's offscreen harness, and
 /// write it to `<out_dir>/component-gallery-<name>.png` — the same naming
 /// `examples/component-gallery`'s old manual-capture README suggested.
 #[cfg(feature = "offscreen")]
 fn capture_section<C>(
-    text_system: std::sync::Arc<dyn mkui_text::TextSystem>,
-    slug_font_id: Option<mkui_text::FontId>,
+    text_system: std::sync::Arc<dyn mikui_text::TextSystem>,
+    slug_font_id: Option<mikui_text::FontId>,
     name: &str,
     width: f32,
     height: f32,
@@ -161,19 +161,19 @@ fn capture_section<C>(
     out_dir: &std::path::Path,
 ) -> Result<Shot, Box<dyn std::error::Error>>
 where
-    C: mkui_core::components::Component + 'static,
+    C: mikui_core::components::Component + 'static,
 {
-    let core = mkui_core::components::Mkui::new().child(section);
-    let registry = mkui_wgpu::WgpuRendererRegistry::with_defaults();
-    let mut app = mkui_wgpu::WgpuApp::with_app_tree_and_text_system(core, registry, text_system);
+    let core = mikui_core::components::Mikui::new().child(section);
+    let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
+    let mut app = mikui_wgpu::WgpuApp::with_app_tree_and_text_system(core, registry, text_system);
     #[cfg(feature = "slug")]
     app.set_slug_font_id(slug_font_id);
     #[cfg(not(feature = "slug"))]
     let _ = slug_font_id;
-    app.set_scene(mkui_wgpu::Scene::new(mkui_wgpu::Size::new(width, height)));
+    app.set_scene(mikui_wgpu::Scene::new(mikui_wgpu::Size::new(width, height)));
     app.rebuild_scene_from_tree();
 
-    let offscreen = mkui_wgpu::OffscreenRenderer::with_backends(
+    let offscreen = mikui_wgpu::OffscreenRenderer::with_backends(
         wgpu::Backends::PRIMARY,
         width as u32,
         height as u32,
@@ -192,7 +192,7 @@ where
         device_type: format!("{:?}", info.device_type),
     };
 
-    let pixels = mkui_wgpu::capture_scene_rgba(
+    let pixels = mikui_wgpu::capture_scene_rgba(
         &offscreen,
         app.scene(),
         app.text_system().as_ref(),
@@ -207,7 +207,7 @@ where
 
 /// Abel (Google Fonts, SIL Open Font License 1.1) — the same per-example
 /// embed `examples/component-gallery`/`native-showcase` already use (#330/
-/// #311/#259), never bundled into `mkui-wgpu` itself.
+/// #311/#259), never bundled into `mikui-wgpu` itself.
 #[cfg(all(feature = "offscreen", feature = "slug"))]
 const ABEL_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
 
@@ -216,10 +216,10 @@ const ABEL_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/abel
 /// face every component's text routes through.
 #[cfg(all(feature = "offscreen", feature = "slug"))]
 fn build_text_system() -> (
-    std::sync::Arc<dyn mkui_text::TextSystem>,
-    Option<mkui_text::FontId>,
+    std::sync::Arc<dyn mikui_text::TextSystem>,
+    Option<mikui_text::FontId>,
 ) {
-    let mut text_system = mkui_text::CompositeTextSystem::new();
+    let mut text_system = mikui_text::CompositeTextSystem::new();
     let font_id = text_system
         .register_sfnt_face(
             std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
@@ -233,11 +233,11 @@ fn build_text_system() -> (
 /// bare `BitmapTextSystem`, no Slug face selected.
 #[cfg(all(feature = "offscreen", not(feature = "slug")))]
 fn build_text_system() -> (
-    std::sync::Arc<dyn mkui_text::TextSystem>,
-    Option<mkui_text::FontId>,
+    std::sync::Arc<dyn mikui_text::TextSystem>,
+    Option<mikui_text::FontId>,
 ) {
     (
-        std::sync::Arc::new(mkui_text::BitmapTextSystem::new()),
+        std::sync::Arc::new(mikui_text::BitmapTextSystem::new()),
         None,
     )
 }

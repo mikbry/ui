@@ -3,7 +3,7 @@
      apps/v4/registry/themes.ts (THEMES -> "neutral")
      apps/v4/app/globals.css (@theme inline radius/color mapping, minus the
        docs-site-only utilities — see README.md "Pinned reference" section).
-   Loaded by both mkui.html and shadcn.html so the two panes read identical
+   Loaded by both mikui.html and shadcn.html so the two panes read identical
    CSS variables; neither pane may locally redefine these. */
 
 :root {
@@ -55,7 +55,7 @@
   --ring: oklch(0.556 0 0);
 }
 
-/* Shared reset. Without it the mkui pane's bare `<p>`/`<button>` UA styles
+/* Shared reset. Without it the mikui pane's bare `<p>`/`<button>` UA styles
    (margins, platform font) would swamp every real layout difference. */
 * {
   box-sizing: border-box;

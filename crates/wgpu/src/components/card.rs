@@ -7,7 +7,7 @@
 //! Sprint 8 Wave 2 (#141): under the `slug` feature, the rounded rect + border
 //! draws as a single [`crate::types::PlacedVectorPath`] (fill + stroke) on the
 //! Slug coverage lane instead of being tessellated to triangles — smooth,
-//! per-fragment-AA corners via `mkui_vector2d_wgpu`'s cubic-Bézier contour.
+//! per-fragment-AA corners via `mikui_vector2d_wgpu`'s cubic-Bézier contour.
 //! With the feature off, `card` pushes the same `Quad`, whose corner radius
 //! `tessellation::tessellate_quad` now facets into a many-sided polygon
 //! (#212) rather than ignoring it outright — rounded, but with hard
@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(feature = "slug")]
 use crate::types::PlacedVectorPath;
 #[cfg(feature = "slug")]
-use mkui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 
 /// Card chrome — rounded rect with fill, stroke, no shadow. The shadcn
 /// "Card" primitive (minus the typography slot). Use this for inline list
@@ -68,7 +68,7 @@ fn card_triangulated(scene: &mut Scene, rect: Rect, style: &CardStyle) {
 /// corners + border lane, in place of the triangulated approximation.
 ///
 /// The border is *filled* geometry (an outer-minus-inner annulus, built by
-/// [`build_rounded_rect_border_path`]), not a [`mkui_vector2d_wgpu::Stroke`]
+/// [`build_rounded_rect_border_path`]), not a [`mikui_vector2d_wgpu::Stroke`]
 /// centered on a path. Codex round-1 review of #141 found that a centered
 /// stroke on the fill's own outer boundary paints half the border outside
 /// the card's allocated rect; round-2 review found that re-centering the
@@ -203,7 +203,7 @@ const KAPPA: f32 = 0.552_284_8;
 /// The Slug lane is y-up like a glyph's font units — the adapter projects
 /// `screen_y = origin_px[1] - local_y * scale_px_per_unit` (`x` has no flip:
 /// `screen_x = origin_px[0] + local_x * scale_px_per_unit`; see
-/// `mkui_vector2d_wgpu`'s `dilated_quad_brackets_the_scaled_glyph_bounds`
+/// `mikui_vector2d_wgpu`'s `dilated_quad_brackets_the_scaled_glyph_bounds`
 /// test). So a rect's screen top-left is local `(0, 0)` + `offset`, and
 /// screen bottom-right is local `(width, -height)` + `offset` — `y` runs
 /// negative downward, the mirror of this crate's own y-down `Rect`.
@@ -217,7 +217,7 @@ const KAPPA: f32 = 0.552_284_8;
 /// zero-size case every segment, to a zero-length no-op — this doubles as
 /// both the square-corner case and the fully-degenerate "no contour at all"
 /// case with no special-casing (the encoder drops a degenerate segment on
-/// its own, see `mkui_vector2d::encode::flatten_path_curves`).
+/// its own, see `mikui_vector2d::encode::flatten_path_curves`).
 #[cfg(feature = "slug")]
 fn rounded_rect_contour(width: f32, height: f32, radius: f32, offset: Vec2) -> Vec<PathCommand> {
     let width = width.max(0.0);
@@ -340,7 +340,7 @@ fn reverse_contour(commands: &[PathCommand]) -> Vec<PathCommand> {
 /// Build the card border as a single filled annulus — the fill's own outer
 /// contour, plus a smaller inner contour (the border's inner edge) wound the
 /// opposite direction so [`FillRule::NonZero`] punches it out as a hole —
-/// rather than as a [`mkui_vector2d_wgpu::Stroke`] centered on some
+/// rather than as a [`mikui_vector2d_wgpu::Stroke`] centered on some
 /// centerline path.
 ///
 /// Codex round-2 review of #141 found that centering a stroke on an *inset*
@@ -497,7 +497,7 @@ mod tests {
     /// §4.3) is
     /// [`crate::render::card_vector_gpu::card_vector_vs_triangulated`], which
     /// renders both lanes on the Lavapipe GPU harness and reads back pixels —
-    /// `cargo test -p mkui-wgpu --features 'gpu-tests slug' card_vector_vs_triangulated`.
+    /// `cargo test -p mikui-wgpu --features 'gpu-tests slug' card_vector_vs_triangulated`.
     #[cfg(feature = "slug")]
     #[test]
     fn card_vector_and_triangulated_resolve_the_same_paint_data() {

@@ -1,13 +1,13 @@
 //! `WgpuRenderable` trait + `WgpuRendererRegistry` — wgpu-side extension
-//! point for [`mkui_runtime::NodeKind::Custom`] nodes.
+//! point for [`mikui_runtime::NodeKind::Custom`] nodes.
 //!
 //! Built-in node kinds (`View` / `Text` / `Button`) render through the
 //! fixed paths in [`crate::walker`]; only `Custom` dispatches through the
 //! registry, keyed by `type_name`. The shape mirrors
-//! `mkui_web::render::WebRendererRegistry` — backend-local trait
+//! `mikui_web::render::WebRendererRegistry` — backend-local trait
 //! placement per ADR 0006 + Codex round-7 Q1 ratification (the wgpu
-//! renderer trait stays in `mkui-wgpu`, not in `mkui-runtime` or
-//! `mkui-core`).
+//! renderer trait stays in `mikui-wgpu`, not in `mikui-runtime` or
+//! `mikui-core`).
 //!
 //! ## Trait shape (Codex round-10 §"Concrete Shape")
 //!
@@ -16,10 +16,10 @@
 //!     fn type_name(&self) -> &str;
 //!     fn render(
 //!         &self,
-//!         node: &mkui_runtime::Node,
+//!         node: &mikui_runtime::Node,
 //!         props: &serde_json::Value,
 //!         ctx: &mut WgpuRenderCtx<'_>,
-//!     ) -> Result<WgpuRenderOutcome, MkuiError>;
+//!     ) -> Result<WgpuRenderOutcome, MikuiError>;
 //! }
 //! ```
 //!
@@ -31,9 +31,9 @@
 
 use std::collections::HashMap;
 
-use mkui_core::error::MkuiError;
-use mkui_runtime::{AppTree, Node, NodeId};
-use mkui_text::TextSystem;
+use mikui_core::error::MikuiError;
+use mikui_runtime::{AppTree, Node, NodeId};
+use mikui_text::TextSystem;
 
 use crate::theme::WgpuTheme;
 use crate::types::{Color, Scene};
@@ -57,7 +57,7 @@ pub enum WgpuRenderOutcome {
     ChildrenHandled,
 }
 
-/// Backend-specific render trait for [`mkui_runtime::NodeKind::Custom`]
+/// Backend-specific render trait for [`mikui_runtime::NodeKind::Custom`]
 /// node types on the wgpu backend.
 ///
 /// Built-in `View` / `Text` / `Button` rendering is hard-wired inside
@@ -68,7 +68,7 @@ pub enum WgpuRenderOutcome {
 /// code).
 pub trait WgpuRenderable: 'static {
     /// `type_name` the registry keys this renderer by. Must match the
-    /// `type_name` field stored on the [`mkui_runtime::NodeKind::Custom`]
+    /// `type_name` field stored on the [`mikui_runtime::NodeKind::Custom`]
     /// nodes the binding produces.
     fn type_name(&self) -> &str;
 
@@ -84,7 +84,7 @@ pub trait WgpuRenderable: 'static {
         node: &Node,
         props: &serde_json::Value,
         ctx: &mut WgpuRenderCtx<'_>,
-    ) -> Result<WgpuRenderOutcome, MkuiError>;
+    ) -> Result<WgpuRenderOutcome, MikuiError>;
 }
 
 /// Render context handed to a [`WgpuRenderable`]. Carries the buffers
@@ -108,10 +108,10 @@ pub struct WgpuRenderCtx<'a> {
     pub viewport_width: f32,
     /// This node's position, as [`crate::walker`] set it just before
     /// dispatching to the registry (#287): the node's own
-    /// `mkui_layout::compute_layout`-computed rect origin when it has one,
+    /// `mikui_layout::compute_layout`-computed rect origin when it has one,
     /// or a flow-position fallback (the containing `View`'s content edge /
     /// the previous in-flow sibling's bottom) for an overlay `Custom` node
-    /// that `mkui_layout` dropped from layout entirely (see
+    /// that `mikui_layout` dropped from layout entirely (see
     /// `crate::walker::WgpuLeafMeasure`'s `is_overlay` method). Pre-#287, a custom
     /// renderer could mutate this to push the *next* sibling's position;
     /// that write is now inert — every node's position comes from the
@@ -127,7 +127,7 @@ pub struct WgpuRenderCtx<'a> {
     pub content_x: f32,
     /// Text color inherited from the nearest ancestor `View` whose class
     /// set a `ResolvedStyle::foreground` role (`text-foreground`,
-    /// `text-card-foreground`, …) — mirrors the CSS cascade `mkui-web`
+    /// `text-card-foreground`, …) — mirrors the CSS cascade `mikui-web`
     /// gets for free from the browser (issue #205). `render_text` uses
     /// this when the text node itself sets no foreground role.
     pub current_foreground: Color,
@@ -141,7 +141,7 @@ pub struct WgpuRenderCtx<'a> {
     pub text_system: &'a dyn TextSystem,
     /// Live scroll offset per `ScrollArea` node (#328), in logical pixels
     /// down from the top — host-side view state, not tree data (see
-    /// [`mkui_runtime::NodeKind::ScrollArea`]'s doc comment for why). A
+    /// [`mikui_runtime::NodeKind::ScrollArea`]'s doc comment for why). A
     /// node with no entry (the common case: nothing has scrolled it yet)
     /// is at offset `0.0`. Already clamped to `[0, max_offset]` by
     /// `walker::apply_scroll_offsets`, which both applies the matching
@@ -173,7 +173,7 @@ pub struct WgpuRenderCtx<'a> {
     /// pass's own Slug expansion (`crate::slug_text::expand_slug_text`)
     /// paints — `None` means the bitmap default, same as every other
     /// slug_font_id-shaped field in this crate.
-    pub slug_font_id: Option<mkui_text::FontId>,
+    pub slug_font_id: Option<mikui_text::FontId>,
     /// Mirrors [`crate::walker::WalkOptions::caret_visible`] (#351) — see
     /// its doc comment.
     pub caret_visible: bool,
@@ -257,7 +257,7 @@ impl WgpuRendererRegistry {
         node: &Node,
         props: &serde_json::Value,
         ctx: &mut WgpuRenderCtx<'_>,
-    ) -> Result<WgpuRenderOutcome, MkuiError> {
+    ) -> Result<WgpuRenderOutcome, MikuiError> {
         if let Some(handler) = self.custom.get(type_name) {
             return handler.render(node, props, ctx);
         }
@@ -266,8 +266,8 @@ impl WgpuRendererRegistry {
         }
         debug_assert!(
             false,
-            "mkui-wgpu: no renderer registered for custom node type {type_name:?}. \
-             Register a WgpuRenderable via Mkui::register or install a fallback."
+            "mikui-wgpu: no renderer registered for custom node type {type_name:?}. \
+             Register a WgpuRenderable via Mikui::register or install a fallback."
         );
         Ok(WgpuRenderOutcome::ChildrenHandled)
     }
@@ -299,8 +299,8 @@ impl std::fmt::Debug for WgpuRendererRegistry {
 /// `tree.push_custom(parent, "badge", json!({...}), "")` in without a
 /// schema lookup.
 pub mod builtins {
-    use mkui_core::error::MkuiError;
-    use mkui_runtime::Node;
+    use mikui_core::error::MikuiError;
+    use mikui_runtime::Node;
 
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{TooltipPlacement, TOOLTIP_GAP_PX};
@@ -343,7 +343,7 @@ pub mod builtins {
             _node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
-        ) -> Result<WgpuRenderOutcome, MkuiError> {
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
             let label = props
                 .get("label")
                 .and_then(|v| v.as_str())
@@ -408,7 +408,7 @@ pub mod builtins {
             _node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
-        ) -> Result<WgpuRenderOutcome, MkuiError> {
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
             let variant = dot_variant(props.get("variant").and_then(|v| v.as_str()));
             let size = dot_size(props.get("size").and_then(|v| v.as_str()));
             let halo = props.get("halo").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -471,7 +471,7 @@ pub mod builtins {
             _node: &Node,
             props: &serde_json::Value,
             ctx: &mut WgpuRenderCtx<'_>,
-        ) -> Result<WgpuRenderOutcome, MkuiError> {
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
             let visible = props
                 .get("visible")
                 .and_then(|v| v.as_bool())
@@ -569,8 +569,8 @@ mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
     use crate::types::{Scene, Size};
-    use mkui_runtime::{AppTree, NodeId};
-    use mkui_text::BitmapTextSystem;
+    use mikui_runtime::{AppTree, NodeId};
+    use mikui_text::BitmapTextSystem;
 
     #[test]
     fn with_defaults_registers_builtin_atoms() {
@@ -601,7 +601,7 @@ mod tests {
             _node: &Node,
             _props: &serde_json::Value,
             _ctx: &mut WgpuRenderCtx<'_>,
-        ) -> Result<WgpuRenderOutcome, MkuiError> {
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
@@ -631,7 +631,7 @@ mod tests {
                 _node: &Node,
                 _props: &serde_json::Value,
                 _ctx: &mut WgpuRenderCtx<'_>,
-            ) -> Result<WgpuRenderOutcome, MkuiError> {
+            ) -> Result<WgpuRenderOutcome, MikuiError> {
                 self.fired.set(self.fired.get() + 1);
                 Ok(WgpuRenderOutcome::ChildrenHandled)
             }
@@ -703,7 +703,7 @@ mod tests {
                 _node: &Node,
                 _props: &serde_json::Value,
                 _ctx: &mut WgpuRenderCtx<'_>,
-            ) -> Result<WgpuRenderOutcome, MkuiError> {
+            ) -> Result<WgpuRenderOutcome, MikuiError> {
                 self.fired.set(self.fired.get() + 1);
                 Ok(WgpuRenderOutcome::ChildrenHandled)
             }

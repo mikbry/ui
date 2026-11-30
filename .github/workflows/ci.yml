@@ -19,7 +19,7 @@ env:
 # `-D warnings` is scoped to the clippy command only; do NOT re-introduce
 # `RUSTFLAGS: -D warnings` at workflow scope (Sprint 2 retro Lesson 2).
 #
-# `mkui-py` is now back in the main workspace `clippy` / `test` /
+# `mikui-py` is now back in the main workspace `clippy` / `test` /
 # `test-doc` / `build-release` / `msrv` jobs (#5). PyO3 0.28's default
 # `extension-module` build needs only a Python interpreter on PATH at
 # build time (each job adds `actions/setup-python`) — it does NOT link
@@ -28,14 +28,14 @@ env:
 # headers. The old PyO3-0.22 / Python-3.14 build-script rejection that
 # forced the exclusion is gone after the 0.28.3 bump.
 #
-# **The dedicated `mkui-py-bindings` job below** still runs the two
+# **The dedicated `mikui-py-bindings` job below** still runs the two
 # interpreter-LINKED tests — byte-identical snapshot parity + a live
-# `import mkui_py` smoke — via `--no-default-features --features
+# `import mikui_py` smoke — via `--no-default-features --features
 # parity-test` (which pulls `pyo3/auto-initialize` and links `libpython`).
 # That link mode is mutually exclusive with `extension-module`, so it
 # cannot ride along in the main jobs.
 #
-# `mkui-c` is now back in every job — the Sprint 4 handle-based rewrite
+# `mikui-c` is now back in every job — the Sprint 4 handle-based rewrite
 # (#51) folds in `// SAFETY:` annotations on every `unsafe` block and clears
 # `clippy::not_unsafe_ptr_arg_deref` by design (opaque handles, no inline
 # pointer-deref).
@@ -134,43 +134,43 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-clippy-
       # `--exclude` the three backend-pinned showcase examples: each enables a
-      # different primary backend on `mkui`, and Cargo feature unification
+      # different primary backend on `mikui`, and Cargo feature unification
       # would otherwise enable all three at once and trip the one-backend
       # `compile_error!` guard (#102). They build package-aware (see the
-      # `mkui-examples` job + ADR 0006). #105 owns the wider feature matrix.
+      # `mikui-examples` job + ADR 0006). #105 owns the wider feature matrix.
       - run: cargo clippy --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery --all-targets --locked -- -D warnings
-      # `mkui-wgpu`'s own crate default now includes `slug` (2026-11-17
+      # `mikui-wgpu`'s own crate default now includes `slug` (2026-11-17
       # promotion, see its Cargo.toml) — the `--workspace` build above no
-      # longer lints `mkui-wgpu`'s `cfg(not(feature = "slug"))` path at all
+      # longer lints `mikui-wgpu`'s `cfg(not(feature = "slug"))` path at all
       # (every leg that touches it, including host-embed-wgpu's own
       # default-on from #259, now agrees). Pin a `--no-default-features` leg
       # here so that path keeps getting linted somewhere.
-      - run: cargo clippy -p mkui-wgpu --no-default-features --all-targets --locked -- -D warnings
+      - run: cargo clippy -p mikui-wgpu --no-default-features --all-targets --locked -- -D warnings
 
   test:
     # Package-aware feature matrix (#105). The default `--workspace` leg runs
-    # default features only; feature-gated code (`mkui-runtime`'s `snapshot`,
-    # `mkui-core`'s `serde`, …) would rot undetected without exercising it where
+    # default features only; feature-gated code (`mikui-runtime`'s `snapshot`,
+    # `mikui-core`'s `serde`, …) would rot undetected without exercising it where
     # it lives. A naive workspace `--all-features` cannot be used: Cargo feature
-    # unification would enable conflicting backends on the `mkui` bridge at once
-    # and trip the #102 one-backend `compile_error!`, and `mkui-py`'s
+    # unification would enable conflicting backends on the `mikui` bridge at once
+    # and trip the #102 one-backend `compile_error!`, and `mikui-py`'s
     # interpreter-linked `parity-test` mode is mutually exclusive with its
     # default `extension-module` link. So the axis is PER-CRATE instead:
     #
     #   * Compatible crates get `--all-features` (mutually-compatible per crate).
-    #   * The `mkui` bridge is tested per-individual-backend AND
+    #   * The `mikui` bridge is tested per-individual-backend AND
     #     `--no-default-features` — NEVER all backends together (#102).
     #
     # Two crates can't take `--all-features` and are handled package-aware:
-    #   * `mkui-c` — its `web` + `console` features each forward a *different*
-    #     primary backend to `mkui`, so `--all-features` enables two backends
+    #   * `mikui-c` — its `web` + `console` features each forward a *different*
+    #     primary backend to `mikui`, so `--all-features` enables two backends
     #     and hits the #102 guard. Tested per-backend instead.
-    #   * `mkui-wgpu` — `--all-features` pulls `gpu-tests`, which asserts a real
+    #   * `mikui-wgpu` — `--all-features` pulls `gpu-tests`, which asserts a real
     #     Vulkan/Lavapipe adapter and fails (no silent skip) on the displayless
     #     runner. Compiled with `--no-run` here; the `gpu-offscreen` job owns the
     #     actual GPU execution of `gpu-tests` (+ `slug`).
     #
-    # `mkui-py` is NOT in this matrix — its dedicated `mkui-py-bindings` job
+    # `mikui-py` is NOT in this matrix — its dedicated `mikui-py-bindings` job
     # owns its interpreter-linked feature combinations and is not duplicated.
     name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -186,69 +186,69 @@ jobs:
         include:
           # Default-feature workspace test (integration + examples + default
           # paths). Backend-pinned examples excluded — they can't be unified
-          # into one build under the #102 one-backend guard; the `mkui-examples`
+          # into one build under the #102 one-backend guard; the `mikui-examples`
           # job covers them package-aware.
           - name: workspace-default
             args: --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery
           # Compatible crates: `--all-features` per-crate.
-          - name: mkui-core
-            args: -p mkui-core --all-features
-          - name: mkui-runtime
-            args: -p mkui-runtime --all-features
-          - name: mkui-text
-            args: -p mkui-text --all-features
-          - name: mkui-web
-            args: -p mkui-web --all-features
-          - name: mkui-console
-            args: -p mkui-console --all-features
-          - name: mkui-vector2d
-            args: -p mkui-vector2d --all-features
-          - name: mkui-vector2d-wgpu
-            args: -p mkui-vector2d-wgpu --all-features
-          # mkui-wgpu: compile-only `--all-features` (gpu-tests can't run here).
-          - name: mkui-wgpu-compile
-            args: -p mkui-wgpu --all-features --no-run
-          # mkui-wgpu, actual crate default (slug ON as of the 2026-11-17
+          - name: mikui-core
+            args: -p mikui-core --all-features
+          - name: mikui-runtime
+            args: -p mikui-runtime --all-features
+          - name: mikui-text
+            args: -p mikui-text --all-features
+          - name: mikui-web
+            args: -p mikui-web --all-features
+          - name: mikui-console
+            args: -p mikui-console --all-features
+          - name: mikui-vector2d
+            args: -p mikui-vector2d --all-features
+          - name: mikui-vector2d-wgpu
+            args: -p mikui-vector2d-wgpu --all-features
+          # mikui-wgpu: compile-only `--all-features` (gpu-tests can't run here).
+          - name: mikui-wgpu-compile
+            args: -p mikui-wgpu --all-features --no-run
+          # mikui-wgpu, actual crate default (slug ON as of the 2026-11-17
           # promotion) — sanity check that the real default a consumer gets
           # actually builds and passes with no flags at all.
-          - name: mkui-wgpu-default
-            args: -p mkui-wgpu
-          # mkui-wgpu, `--no-default-features`: every other leg (workspace-
+          - name: mikui-wgpu-default
+            args: -p mikui-wgpu
+          # mikui-wgpu, `--no-default-features`: every other leg (workspace-
           # default, host-embed-wgpu's own default-on from #259, and
-          # mkui-wgpu-default above) now agrees on slug ON, so nothing
-          # exercises `mkui-wgpu`'s `cfg(not(feature = "slug"))` path (e.g.
+          # mikui-wgpu-default above) now agrees on slug ON, so nothing
+          # exercises `mikui-wgpu`'s `cfg(not(feature = "slug"))` path (e.g.
           # `dot::tests::off_slug_dot_is_byte_identical_to_v0_10_0`) unless
           # pinned explicitly here. Bitmap/triangulated-`Quad` stays the
           # permanent debug-fallback and visual-regression oracle per ADR
           # 0002 — this leg is what keeps it from silently rotting.
-          - name: mkui-wgpu-no-slug
-            args: -p mkui-wgpu --no-default-features
-          # mkui-c: per-backend (web+console can't coexist — #102).
-          - name: mkui-c-console
-            args: -p mkui-c --no-default-features --features console
-          - name: mkui-c-web
-            args: -p mkui-c --no-default-features --features web
-          # mkui bridge: each primary backend separately + no-default-features.
-          - name: mkui-bridge-web
-            args: -p mkui --no-default-features --features web
-          - name: mkui-bridge-console
-            args: -p mkui --no-default-features --features console
-          # `--no-default-features` here suppresses mkui's own `default =
+          - name: mikui-wgpu-no-slug
+            args: -p mikui-wgpu --no-default-features
+          # mikui-c: per-backend (web+console can't coexist — #102).
+          - name: mikui-c-console
+            args: -p mikui-c --no-default-features --features console
+          - name: mikui-c-web
+            args: -p mikui-c --no-default-features --features web
+          # mikui bridge: each primary backend separately + no-default-features.
+          - name: mikui-bridge-web
+            args: -p mikui --no-default-features --features web
+          - name: mikui-bridge-console
+            args: -p mikui --no-default-features --features console
+          # `--no-default-features` here suppresses mikui's own `default =
           # ["slug"]` (#311): `wgpu` alone (without `--no-default-features`)
           # still resolves `slug` ON, same as every other consumer that
           # doesn't explicitly opt out. This leg's behavior flipped from
           # implicit slug-on to real slug-off in #311 — it's the bitmap/
           # no-slug bridge-level coverage `native-showcase`'s own
           # `--no-default-features --features wgpu` opt-out path relies on.
-          - name: mkui-bridge-wgpu
-            args: -p mkui --no-default-features --features wgpu
-          # The explicit `slug` forward (#311, `slug = ["mkui-wgpu?/slug"]`,
+          - name: mikui-bridge-wgpu
+            args: -p mikui --no-default-features --features wgpu
+          # The explicit `slug` forward (#311, `slug = ["mikui-wgpu?/slug"]`,
           # a *weak* dependency feature) — what `native-showcase`'s own
           # default now exercises through the declarative bridge.
-          - name: mkui-bridge-wgpu-slug
-            args: -p mkui --no-default-features --features "wgpu,slug"
-          - name: mkui-bridge-no-default
-            args: -p mkui --no-default-features
+          - name: mikui-bridge-wgpu-slug
+            args: -p mikui --no-default-features --features "wgpu,slug"
+          - name: mikui-bridge-no-default
+            args: -p mikui --no-default-features
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -417,23 +417,23 @@ jobs:
       - name: Run gpu-tests (#106) with wgpu-hal instance-layer logging
         env:
           RUST_LOG: wgpu_hal=debug,wgpu_core=info
-        # `--no-default-features` (2026-11-17): `slug` is now mkui-wgpu's own
+        # `--no-default-features` (2026-11-17): `slug` is now mikui-wgpu's own
         # crate default, so without this flag `--features gpu-tests` would
         # additively enable it too, collapsing this step into a duplicate of
         # the explicit gpu-tests,slug step below instead of covering the
         # bitmap-only path.
-        run: cargo test -p mkui-wgpu --no-default-features --features gpu-tests --locked -- --nocapture
+        run: cargo test -p mikui-wgpu --no-default-features --features gpu-tests --locked -- --nocapture
       # Slug lane GPU acceptance tests (#66) — hand-authored curve/band records
       # rendered through the same Vulkan/Lavapipe contract. Needs both the #106
       # harness (`gpu-tests`) and the adapter (`slug`).
       - name: Run gpu-tests,slug (#66) with wgpu-hal instance-layer logging
         env:
           RUST_LOG: wgpu_hal=debug,wgpu_core=info
-        run: cargo test -p mkui-wgpu --features "gpu-tests,slug" --locked -- --nocapture
+        run: cargo test -p mikui-wgpu --features "gpu-tests,slug" --locked -- --nocapture
 
   feature-slug:
     # Package-aware rows for the #66 Slug lane (extends the #105 matrix).
-    # `slug` is now mkui-wgpu's own crate default (2026-11-17 promotion), so
+    # `slug` is now mikui-wgpu's own crate default (2026-11-17 promotion), so
     # the `--features slug` lines below are redundant with `--workspace`
     # (kept explicit anyway — cheap, and resilient if the default ever
     # reverts). The lines that actually earn their keep now are the
@@ -462,16 +462,16 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-feature-slug-
       # The new acyclic adapter crate (default features).
-      - run: cargo clippy -p mkui-vector2d-wgpu --all-targets --locked -- -D warnings
-      - run: cargo test -p mkui-vector2d-wgpu --locked
+      - run: cargo clippy -p mikui-vector2d-wgpu --all-targets --locked -- -D warnings
+      - run: cargo test -p mikui-vector2d-wgpu --locked
       # The wgpu backend with the Slug lane on (now redundant with its own
       # default — kept explicit for resilience).
-      - run: cargo clippy -p mkui-wgpu --features slug --all-targets --locked -- -D warnings
-      - run: cargo test -p mkui-wgpu --features slug --locked
+      - run: cargo clippy -p mikui-wgpu --features slug --all-targets --locked -- -D warnings
+      - run: cargo test -p mikui-wgpu --features slug --locked
       # The example forwarding `slug` down to the backend. #323 pinned
-      # `default-features = false` on atoms-on-wgpu's own `mkui-wgpu`
+      # `default-features = false` on atoms-on-wgpu's own `mikui-wgpu`
       # dependency entry, so — unlike before #323, when this line was
-      # redundant with `--workspace` picking up `mkui-wgpu`'s crate default —
+      # redundant with `--workspace` picking up `mikui-wgpu`'s crate default —
       # this is now the ONLY thing outside `--workspace` unification that
       # exercises atoms-on-wgpu's Slug-on path at all.
       - run: cargo clippy -p atoms-on-wgpu --features slug --all-targets --locked -- -D warnings
@@ -498,9 +498,9 @@ jobs:
       - run: cargo test -p vector-showcase --no-default-features --locked
       # host-embed-wgpu: its own `slug` feature is default-on (#259, `default
       # = ["slug"]`). #323 pinned `default-features = false` on its
-      # `mkui-wgpu` dependency entry (mirroring `crates/mkui`'s #311 fix one
+      # `mikui-wgpu` dependency entry (mirroring `crates/mkui`'s #311 fix one
       # layer down), so `--no-default-features` is now the real opt-out
-      # instead of silently inheriting `mkui-wgpu`'s own crate default
+      # instead of silently inheriting `mikui-wgpu`'s own crate default
       # regardless. Nothing else builds this with `--no-default-features` —
       # new coverage, same shape as the `atoms-on-wgpu`/`text`/
       # `vector-showcase` lines above.
@@ -511,56 +511,56 @@ jobs:
       # lane (or didn't). #323 was exactly this: `--no-default-features`
       # built successfully both before and after the fix, with `slug`
       # silently still resolved ON the whole time — only `cargo tree`'s
-      # resolved dependency graph (whether `mkui-vector2d-wgpu`, the Slug
-      # GPU-resource crate `mkui-wgpu` only pulls in when its `slug` feature
+      # resolved dependency graph (whether `mikui-vector2d-wgpu`, the Slug
+      # GPU-resource crate `mikui-wgpu` only pulls in when its `slug` feature
       # is active, is present) catches that. Pure manifest/lockfile
       # resolution, no compilation involved, immune to build-cache warmth —
-      # mirrors the `mkui-examples` job's `component-gallery`/
+      # mirrors the `mikui-examples` job's `component-gallery`/
       # `native-showcase` assertions from #311/#330.
       - name: Assert atoms-on-wgpu --features slug resolves the Slug lane ON
         run: |
           set -euo pipefail
-          if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mkui-vector2d-wgpu'; then
-            echo "::error::atoms-on-wgpu --features slug no longer resolves mkui-wgpu's slug feature — mkui-vector2d-wgpu missing from the graph"
+          if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mikui-vector2d-wgpu'; then
+            echo "::error::atoms-on-wgpu --features slug no longer resolves mikui-wgpu's slug feature — mikui-vector2d-wgpu missing from the graph"
             exit 1
           fi
       - name: Assert atoms-on-wgpu default build resolves the Slug lane OFF (#323)
         run: |
           set -euo pipefail
-          if cargo tree -p atoms-on-wgpu --locked | grep -q 'mkui-vector2d-wgpu'; then
-            echo "::error::slug leaked into atoms-on-wgpu's own default build via mkui-wgpu's crate default (#323 regressed)"
+          if cargo tree -p atoms-on-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+            echo "::error::slug leaked into atoms-on-wgpu's own default build via mikui-wgpu's crate default (#323 regressed)"
             exit 1
           fi
       - name: Assert atoms-on-wgpu --no-default-features resolves the Slug lane OFF (#323)
         run: |
           set -euo pipefail
-          if cargo tree -p atoms-on-wgpu --no-default-features --locked | grep -q 'mkui-vector2d-wgpu'; then
+          if cargo tree -p atoms-on-wgpu --no-default-features --locked | grep -q 'mikui-vector2d-wgpu'; then
             echo "::error::slug leaked into atoms-on-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
             exit 1
           fi
       - name: Assert host-embed-wgpu default build resolves the Slug lane ON
         run: |
           set -euo pipefail
-          if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mkui-vector2d-wgpu'; then
-            echo "::error::host-embed-wgpu's default build no longer resolves mkui-wgpu's slug feature — mkui-vector2d-wgpu missing from the graph (#259 regressed)"
+          if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
+            echo "::error::host-embed-wgpu's default build no longer resolves mikui-wgpu's slug feature — mikui-vector2d-wgpu missing from the graph (#259 regressed)"
             exit 1
           fi
       - name: Assert host-embed-wgpu --no-default-features resolves the Slug lane OFF (#323)
         run: |
           set -euo pipefail
-          if cargo tree -p host-embed-wgpu --no-default-features --locked | grep -q 'mkui-vector2d-wgpu'; then
+          if cargo tree -p host-embed-wgpu --no-default-features --locked | grep -q 'mikui-vector2d-wgpu'; then
             echo "::error::slug leaked into host-embed-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
             exit 1
           fi
       - run: cargo build -p vector-showcase --no-default-features --locked
 
-  mkui-backend-matrix:
-    # Enforces the `mkui` one-primary-backend invariant (#102). The bridge
+  mikui-backend-matrix:
+    # Enforces the `mikui` one-primary-backend invariant (#102). The bridge
     # crate selects a backend via a Cargo feature (`web` / `console` / `wgpu`);
     # enabling more than one is a hard `compile_error!`, not silent cfg
     # precedence. Cargo feature unification across a dependency graph means a
     # workspace-wide `--all-features` build would mask this — so this job is
-    # deliberately PACKAGE-AWARE (`-p mkui --no-default-features`) and never
+    # deliberately PACKAGE-AWARE (`-p mikui --no-default-features`) and never
     # uses `--all-features`. It does NOT duplicate #105's general
     # package-aware matrix; it owns only the backend-conflict assertion.
     #
@@ -568,7 +568,7 @@ jobs:
     # conflicting pair (and the all-three combo) must fail with the intended
     # message. A regression that re-introduces silent precedence makes an
     # invalid combo compile, which fails this job loudly.
-    name: mkui-backend-matrix
+    name: mikui-backend-matrix
     needs: changes
     if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
@@ -582,19 +582,19 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-cargo-mkui-backend-matrix-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-mikui-backend-matrix-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-mkui-backend-matrix-
+            ${{ runner.os }}-cargo-mikui-backend-matrix-
       - name: Valid single-backend (and no-backend) builds must succeed
         run: |
           set -euo pipefail
           for feat in "" "web" "console" "wgpu"; do
             if [ -z "$feat" ]; then
-              echo "::group::cargo check -p mkui --no-default-features"
-              cargo check -p mkui --no-default-features --locked
+              echo "::group::cargo check -p mikui --no-default-features"
+              cargo check -p mikui --no-default-features --locked
             else
-              echo "::group::cargo check -p mkui --no-default-features --features $feat"
-              cargo check -p mkui --no-default-features --features "$feat" --locked
+              echo "::group::cargo check -p mikui --no-default-features --features $feat"
+              cargo check -p mikui --no-default-features --features "$feat" --locked
             fi
             echo "::endgroup::"
           done
@@ -604,11 +604,11 @@ jobs:
           expected="enable exactly one primary backend feature"
           status=0
           for combo in "web,console" "web,wgpu" "console,wgpu" "web,console,wgpu"; do
-            echo "::group::cargo check -p mkui --no-default-features --features $combo (must FAIL)"
-            out="$(cargo check -p mkui --no-default-features --features "$combo" --locked 2>&1 || true)"
+            echo "::group::cargo check -p mikui --no-default-features --features $combo (must FAIL)"
+            out="$(cargo check -p mikui --no-default-features --features "$combo" --locked 2>&1 || true)"
             echo "$out"
             echo "::endgroup::"
-            if cargo check -p mkui --no-default-features --features "$combo" --locked >/dev/null 2>&1; then
+            if cargo check -p mikui --no-default-features --features "$combo" --locked >/dev/null 2>&1; then
               echo "::error::feature combo '$combo' compiled but MUST be a compile error (silent backend precedence regressed)"
               status=1
             elif ! printf '%s' "$out" | grep -q "$expected"; then
@@ -618,10 +618,10 @@ jobs:
           done
           exit "$status"
 
-  mkui-examples:
+  mikui-examples:
     # The backend-pinned showcase examples (console / web / wgpu) are
     # excluded from the aggregate `--workspace` jobs because they enable
-    # mutually-exclusive `mkui` backends that cannot be unified into one build
+    # mutually-exclusive `mikui` backends that cannot be unified into one build
     # under the #102 one-backend guard. This job restores their coverage by
     # building each one PACKAGE-AWARE, so a real regression in an example still
     # fails CI.
@@ -635,7 +635,7 @@ jobs:
     # `component-gallery` (#310) joins `native-showcase` here: it pins the
     # same `wgpu` backend, so it's excluded from the aggregate jobs above for
     # the identical reason and needs the same package-aware build.
-    name: mkui-examples
+    name: mikui-examples
     needs: changes
     if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
@@ -649,9 +649,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-cargo-mkui-examples-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-mikui-examples-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-mkui-examples-
+            ${{ runner.os }}-cargo-mikui-examples-
       - name: Build console-showcase (console backend)
         run: cargo build -p console-showcase --locked
       - name: Build component-gallery (wgpu backend, Slug default, #310/#330)
@@ -665,14 +665,14 @@ jobs:
       - name: Assert component-gallery default resolves the Slug lane ON
         run: |
           set -euo pipefail
-          if ! cargo tree -p component-gallery --locked | grep -q 'mkui-vector2d-wgpu'; then
-            echo "::error::component-gallery's default build no longer resolves mkui-wgpu's slug feature — mkui-vector2d-wgpu missing from the graph (#330 regressed)"
+          if ! cargo tree -p component-gallery --locked | grep -q 'mikui-vector2d-wgpu'; then
+            echo "::error::component-gallery's default build no longer resolves mikui-wgpu's slug feature — mikui-vector2d-wgpu missing from the graph (#330 regressed)"
             exit 1
           fi
       - name: Assert component-gallery --no-default-features resolves the Slug lane OFF
         run: |
           set -euo pipefail
-          if cargo tree -p component-gallery --no-default-features --features wgpu --locked | grep -q 'mkui-vector2d-wgpu'; then
+          if cargo tree -p component-gallery --no-default-features --features wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
             echo "::error::slug leaked into component-gallery's --no-default-features --features wgpu build (bitmap opt-out path broken)"
             exit 1
           fi
@@ -680,38 +680,38 @@ jobs:
         run: cargo build -p native-showcase --locked
       # Slug promoted to native-showcase's own default (#311): keeps the
       # explicit bitmap-fallback opt-out path from silently rotting now
-      # that nothing hits it by accident. Mirrors `mkui-wgpu`'s own
-      # `mkui-wgpu-no-slug` test leg one layer up the declarative bridge.
+      # that nothing hits it by accident. Mirrors `mikui-wgpu`'s own
+      # `mikui-wgpu-no-slug` test leg one layer up the declarative bridge.
       - name: Build native-showcase (wgpu backend, --no-default-features)
         run: cargo build -p native-showcase --no-default-features --features wgpu --locked
       # A build succeeding above proves neither configuration FAILS to
       # compile — it does not prove the resolver actually picked the
       # Slug lane (or didn't), so each step below also asserts against
       # ground truth via `cargo tree`'s resolved dependency graph: whether
-      # `mkui-vector2d-wgpu` — the Slug GPU-resource crate, pulled in by
-      # `mkui-wgpu` *only* when its `slug` feature is active — is present.
+      # `mikui-vector2d-wgpu` — the Slug GPU-resource crate, pulled in by
+      # `mikui-wgpu` *only* when its `slug` feature is active — is present.
       # This is pure manifest/lockfile resolution with no compilation
       # involved, unlike an earlier version of this check that parsed a
-      # verbose build log for `mkui-wgpu`'s rustc invocation: that approach
+      # verbose build log for `mikui-wgpu`'s rustc invocation: that approach
       # went stale as soon as a cache-warm runner let cargo skip
-      # recompiling `mkui-wgpu` entirely (it was already built with the
+      # recompiling `mikui-wgpu` entirely (it was already built with the
       # exact same resolved features by the `component-gallery` step
       # above), so no `Running \`rustc\`` line for it ever appeared to grep
       # for, regardless of what was actually resolved. `cargo tree -e
       # features` was tried first but doesn't reliably surface a
-      # weak-dependency feature activation (`mkui-wgpu?/slug`) as an edge
+      # weak-dependency feature activation (`mikui-wgpu?/slug`) as an edge
       # either, so it can't be used for this check.
       - name: Assert native-showcase default resolves the Slug lane ON
         run: |
           set -euo pipefail
-          if ! cargo tree -p native-showcase --locked | grep -q 'mkui-vector2d-wgpu'; then
-            echo "::error::native-showcase's default build no longer resolves mkui-wgpu's slug feature — mkui-vector2d-wgpu missing from the graph (#311 regressed)"
+          if ! cargo tree -p native-showcase --locked | grep -q 'mikui-vector2d-wgpu'; then
+            echo "::error::native-showcase's default build no longer resolves mikui-wgpu's slug feature — mikui-vector2d-wgpu missing from the graph (#311 regressed)"
             exit 1
           fi
       - name: Assert native-showcase --no-default-features resolves the Slug lane OFF
         run: |
           set -euo pipefail
-          if cargo tree -p native-showcase --no-default-features --features wgpu --locked | grep -q 'mkui-vector2d-wgpu'; then
+          if cargo tree -p native-showcase --no-default-features --features wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
             echo "::error::slug leaked into native-showcase's --no-default-features --features wgpu build (bitmap opt-out path broken)"
             exit 1
           fi
@@ -720,17 +720,17 @@ jobs:
 
   wasm32:
     # Real `wasm32-unknown-unknown` build lane (#121). Before this job, CI had
-    # never compiled any crate for wasm32 — `web-showcase` and the `mkui-web`
-    # stack were only ever built on the native host (see `mkui-examples`
+    # never compiled any crate for wasm32 — `web-showcase` and the `mikui-web`
+    # stack were only ever built on the native host (see `mikui-examples`
     # above and, pre-#102, the bridge's cfg precedence silently mis-backing
     # onto the console backend). That let the wasm path rot undetected: the
-    # `#[cfg(target_arch = "wasm32")]` `MkuiError::JsValue` variant used
+    # `#[cfg(target_arch = "wasm32")]` `MikuiError::JsValue` variant used
     # `#[from]`, which requires `wasm_bindgen::JsValue: std::error::Error` —
     # a bound `JsValue` does not satisfy — so every wasm32 build of
-    # `mkui-core` failed outright. That variant now uses a manual `From` impl
+    # `mikui-core` failed outright. That variant now uses a manual `From` impl
     # instead of `#[from]`.
     #
-    # Builds `mkui-core` directly (the crate that owns the fixed variant),
+    # Builds `mikui-core` directly (the crate that owns the fixed variant),
     # then the rest of the web stack up through the showcase binary, so a
     # regression anywhere on that path fails loudly here instead of silently
     # on `main`.
@@ -753,25 +753,25 @@ jobs:
           key: ${{ runner.os }}-cargo-wasm32-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-wasm32-
-      - name: Build mkui-core (wasm32-unknown-unknown)
-        run: cargo build -p mkui-core --target wasm32-unknown-unknown --locked
+      - name: Build mikui-core (wasm32-unknown-unknown)
+        run: cargo build -p mikui-core --target wasm32-unknown-unknown --locked
       # `--no-run`: wasm32 tests need a JS/Node/browser host to execute, which
       # this job doesn't set up. Compiling them still catches a regression in
       # the wasm-only `JsValue` conversion tests in `crates/core/src/error.rs`.
-      - name: Compile mkui-core tests (wasm32-unknown-unknown)
-        run: cargo test -p mkui-core --target wasm32-unknown-unknown --no-run --locked
-      - name: Build mkui-web (wasm32-unknown-unknown)
-        run: cargo build -p mkui-web --target wasm32-unknown-unknown --locked
-      # Same `--no-run` rationale as the mkui-core step above: this job has
+      - name: Compile mikui-core tests (wasm32-unknown-unknown)
+        run: cargo test -p mikui-core --target wasm32-unknown-unknown --no-run --locked
+      - name: Build mikui-web (wasm32-unknown-unknown)
+        run: cargo build -p mikui-web --target wasm32-unknown-unknown --locked
+      # Same `--no-run` rationale as the mikui-core step above: this job has
       # no browser/chromedriver, so it can't execute `#[wasm_bindgen_test]`
       # tests (crates/web/tests/dispatch_scope.rs, #305's two-mount
       # regression). Compiling still catches a build regression; running it
       # for real is `wasm-pack test --headless --chrome crates/web` locally,
       # tracked as a follow-up to wire into CI.
-      - name: Compile mkui-web tests (wasm32-unknown-unknown)
-        run: cargo test -p mkui-web --target wasm32-unknown-unknown --no-run --locked
-      - name: Build mkui bridge (web backend, wasm32-unknown-unknown)
-        run: cargo build -p mkui --no-default-features --features web --target wasm32-unknown-unknown --locked
+      - name: Compile mikui-web tests (wasm32-unknown-unknown)
+        run: cargo test -p mikui-web --target wasm32-unknown-unknown --no-run --locked
+      - name: Build mikui bridge (web backend, wasm32-unknown-unknown)
+        run: cargo build -p mikui --no-default-features --features web --target wasm32-unknown-unknown --locked
       - name: Build web-showcase (wasm32-unknown-unknown)
         run: cargo build -p web-showcase --target wasm32-unknown-unknown --locked
 
@@ -835,12 +835,12 @@ jobs:
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo doc --workspace --no-deps --locked --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery
       # `examples/host-embed-wgpu` defaults its own `slug` feature on (#259),
-      # which unifies `mkui-wgpu`'s `slug` feature ON across the whole
+      # which unifies `mikui-wgpu`'s `slug` feature ON across the whole
       # `--workspace` build above — so that invocation no longer builds
-      # `mkui-wgpu`'s docs with `slug` off. Pin that leg here too (same
-      # rationale as the `test`/`clippy` jobs' `mkui-wgpu-default` leg); the
+      # `mikui-wgpu`'s docs with `slug` off. Pin that leg here too (same
+      # rationale as the `test`/`clippy` jobs' `mikui-wgpu-default` leg); the
       # job-level `RUSTDOCFLAGS` above already applies.
-      - run: cargo doc -p mkui-wgpu --no-deps --locked
+      - run: cargo doc -p mikui-wgpu --no-deps --locked
 
   build-release:
     name: build-release
@@ -876,7 +876,7 @@ jobs:
     # `[workspace.package].rust-version` in Cargo.toml.
     #
     # `cargo check` (not `test`) is enough to catch the compile-floor break
-    # without paying the full test-suite CI time. `mkui-py` is included now
+    # without paying the full test-suite CI time. `mikui-py` is included now
     # that the PyO3 0.28.3 bump cleared the build-script rejection (#5); the
     # default `extension-module` path only needs a Python interpreter on
     # PATH, supplied by `actions/setup-python`.
@@ -903,15 +903,15 @@ jobs:
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery --locked
 
-  mkui-py-bindings:
+  mikui-py-bindings:
     # The interpreter-LINKED Python binding tests. Two suites live under
     # the `parity-test` feature:
     #   * `tests/parity.rs`  — byte-identical Rust/C/Py snapshot parity
     #     (Codex round-8 P1 #1). The Rust and C halves run in the main
-    #     `test` job (mkui-c parity test in `crates/c/tests/parity.rs`);
-    #     this asserts the `mkui_py::App` JSON snapshot equals the same tree
-    #     built directly through `mkui_runtime::AppTree`.
-    #   * `tests/smoke_py.rs` — a live `import mkui_py` smoke (#5): registers
+    #     `test` job (mikui-c parity test in `crates/c/tests/parity.rs`);
+    #     this asserts the `mikui_py::App` JSON snapshot equals the same tree
+    #     built directly through `mikui_runtime::AppTree`.
+    #   * `tests/smoke_py.rs` — a live `import mikui_py` smoke (#5): registers
     #     the extension module into an embedded interpreter and builds +
     #     fires a tree through the real Python dispatch path.
     #
@@ -927,7 +927,7 @@ jobs:
     # lane exists), so the macOS scope-trim does not apply. Path-gating the
     # existing ubuntu job is the equivalent per-PR saving on docs-only PRs while
     # preserving full coverage on code PRs. See PR body "Scope decision".
-    name: mkui-py-bindings
+    name: mikui-py-bindings
     needs: changes
     if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
@@ -947,7 +947,7 @@ jobs:
           key: ${{ runner.os }}-cargo-py-bindings-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-py-bindings-
-      - name: Run mkui-py interpreter-linked binding tests
+      - name: Run mikui-py interpreter-linked binding tests
         # `--no-default-features` turns off `extension-module` so PyO3
         # links against libpython (the test binary EMBEDS Python). The
         # `parity-test` feature pulls `pyo3/auto-initialize`; `console`
@@ -959,11 +959,11 @@ jobs:
         # No `--test` filter: runs both `parity` and `smoke_py`.
         env:
           PYO3_PYTHON: python3
-        run: cargo test -p mkui-py --no-default-features --features "parity-test,console" --locked
+        run: cargo test -p mikui-py --no-default-features --features "parity-test,console" --locked
 
   cbindgen-header-clean:
     # Codex round-8 P2 follow-up: prove the checked-in
-    # `crates/c/include/mkui_c.h` matches what cbindgen would
+    # `crates/c/include/mikui_c.h` matches what cbindgen would
     # generate from source. If `build.rs` rewrites the header and
     # `git diff` is non-empty, the FFI surface drifted and the diff
     # surfaces it loudly instead of being noticed by a downstream
@@ -985,12 +985,12 @@ jobs:
           key: ${{ runner.os }}-cargo-cbindgen-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-cbindgen-
-      - name: Build mkui-c (regenerates include/mkui_c.h)
-        run: cargo build -p mkui-c --locked
-      - name: Assert mkui_c.h is up to date with cbindgen output
+      - name: Build mikui-c (regenerates include/mikui_c.h)
+        run: cargo build -p mikui-c --locked
+      - name: Assert mikui_c.h is up to date with cbindgen output
         run: |
-          if ! git diff --exit-code crates/c/include/mkui_c.h; then
-            echo "::error::crates/c/include/mkui_c.h is out of date — run \`cargo build -p mkui-c\` locally and commit the regenerated header"
+          if ! git diff --exit-code crates/c/include/mikui_c.h; then
+            echo "::error::crates/c/include/mikui_c.h is out of date — run \`cargo build -p mikui-c\` locally and commit the regenerated header"
             exit 1
           fi
 

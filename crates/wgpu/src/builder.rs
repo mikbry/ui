@@ -7,10 +7,10 @@
 //!
 //! The shape mirrors [`miklabs/ui`] and shadcn: a retained
 //! `Panel > Stack > Row > Text / Input / Slider / ChipGroup` tree in
-//! `mkui-core` maps 1:1 to immediate-mode method calls on `UiBuilder`.
+//! `mikui-core` maps 1:1 to immediate-mode method calls on `UiBuilder`.
 //!
 //! ```
-//! use mkui_wgpu::prelude::*;
+//! use mikui_wgpu::prelude::*;
 //! # let theme = WgpuTheme::default();
 //! # let mut scene = Scene::new(Size::new(800.0, 600.0));
 //! # let mut layout: PanelLayout<()> = PanelLayout::default();

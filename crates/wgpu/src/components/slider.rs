@@ -8,7 +8,7 @@
 //! [`slider_with_label`] extends this with an optional value label and is
 //! the entry point for issue #190's "shows its current value as a label
 //! while dragging". The stepped/keyboard-adjustable half of #190 is
-//! [`mkui_core::headless::Slider`] — logic-only and identical across every
+//! [`mikui_core::headless::Slider`] — logic-only and identical across every
 //! backend; this module only ever renders the `fraction` the caller hands
 //! it each frame.
 
@@ -197,7 +197,7 @@ mod tests {
     /// new fraction without any logic of its own.
     #[test]
     fn headless_slider_arrow_key_steps_drive_the_rendered_thumb_position() {
-        use mkui_core::headless::{KeyboardInteractable, Slider as HeadlessSlider};
+        use mikui_core::headless::{KeyboardInteractable, Slider as HeadlessSlider};
 
         let mut headless = HeadlessSlider::builder()
             .min(0.0)

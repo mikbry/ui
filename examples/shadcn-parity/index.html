@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>mkui-web vs. shadcn/ui — Card, Button, Input &amp; Scroll Area parity (#278, #353)</title>
+<title>mikui-web vs. shadcn/ui — Card, Button, Input &amp; Scroll Area parity (#278, #353)</title>
 <link rel="stylesheet" href="./tokens.css">
 <style>
   body { padding: 16px 24px 32px; }
@@ -24,9 +24,9 @@
   .pane iframe { display: block; border: none; height: 760px; }
 </style>
 <body>
-  <h1>mkui-web vs. shadcn/ui — Card, Button, Input &amp; Scroll Area parity (#278, #353)</h1>
+  <h1>mikui-web vs. shadcn/ui — Card, Button, Input &amp; Scroll Area parity (#278, #353)</h1>
   <p class="lede">
-    Left: the production <code>mkui-web</code> DOM renderer. Right: a pinned
+    Left: the production <code>mikui-web</code> DOM renderer. Right: a pinned
     shadcn/ui reference (new-york-v4, neutral). See
     <a href="https://github.com/mikbry/ui/blob/main/examples/shadcn-parity/README.md">README.md</a>
     for the run command, screenshot workflow, and the behavior/accessibility
@@ -42,8 +42,8 @@
   </div>
   <div class="panes">
     <div class="pane">
-      <h2>mkui-web (DOM renderer)</h2>
-      <iframe id="mkui-frame" src="./mkui.html?theme=light" width="1280"></iframe>
+      <h2>mikui-web (DOM renderer)</h2>
+      <iframe id="mikui-frame" src="./mikui.html?theme=light" width="1280"></iframe>
     </div>
     <div class="pane">
       <h2>shadcn/ui reference (pinned)</h2>
@@ -51,7 +51,7 @@
     </div>
   </div>
   <script type="module">
-    const frames = [document.querySelector('#mkui-frame'), document.querySelector('#shadcn-frame')];
+    const frames = [document.querySelector('#mikui-frame'), document.querySelector('#shadcn-frame')];
 
     function setPressed(group, value, attr) {
       for (const button of document.querySelectorAll(`[data-${attr}]`)) {

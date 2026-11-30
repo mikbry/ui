@@ -9,7 +9,7 @@
 //! (a game or interactive engine) already owns an instance, adapter, device,
 //! queue, and a frame target — its swapchain view, drawn into by its own 3D
 //! scene. `EmbeddedRenderer` creates **none** of those. It borrows the host's
-//! `Device` at construction (exactly the `mkui-vector2d-wgpu` precedent — ADR
+//! `Device` at construction (exactly the `mikui-vector2d-wgpu` precedent — ADR
 //! 0007 — of a GPU-resource crate taking a borrowed device/queue/format
 //! rather than owning or re-deriving them) and, per frame, records its one UI
 //! render pass into the host's own [`wgpu::CommandEncoder`] and
@@ -91,17 +91,17 @@
 use std::ops::Range;
 
 #[cfg(feature = "slug")]
-use mkui_text::FontId;
-use mkui_text::TextSystem;
+use mikui_text::FontId;
+use mikui_text::TextSystem;
 
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::types::Rect;
 use crate::{tessellate_primitives, Scene};
 
 #[cfg(feature = "slug")]
-use mkui_vector2d::{SlugBlobCache, SlugConfig};
+use mikui_vector2d::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
-use mkui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
+use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 
 use super::{build_ui_pipeline, gui_vertices, scissor_rect_px};
 #[cfg(feature = "slug")]
@@ -193,10 +193,10 @@ pub struct EmbeddedRenderer {
     /// [`last_frame_ui_vertex_bytes`](Self::last_frame_ui_vertex_bytes) for a
     /// host building a GPU-memory estimate (#263) — it does not include the
     /// Slug lane's own GPU resources (glyph atlas / path buffers, owned by
-    /// `mkui-vector2d-wgpu`, `slug` feature only) or any driver-level
+    /// `mikui-vector2d-wgpu`, `slug` feature only) or any driver-level
     /// allocator overhead.
     last_frame_ui_vertex_bytes: usize,
-    /// Sum of [`PreparedSlug::memory_bytes`](mkui_vector2d_wgpu::PreparedSlug::memory_bytes)
+    /// Sum of [`PreparedSlug::memory_bytes`](mikui_vector2d_wgpu::PreparedSlug::memory_bytes)
     /// across every Slug-lane draw [`render_into`](Self::render_into) built
     /// on its most recent call — the Slug-lane counterpart to
     /// `last_frame_ui_vertex_bytes` above (#263), present only under the
@@ -286,7 +286,7 @@ impl EmbeddedRenderer {
     /// and does not present; the host does all three exactly once per frame,
     /// around this call. `queue` is only used (under the `slug` feature) to
     /// upload this frame's Slug glyph / vector-path GPU resources — see
-    /// `mkui_vector2d_wgpu::SlugAdapter::prepare`.
+    /// `mikui_vector2d_wgpu::SlugAdapter::prepare`.
     ///
     /// Drives the same ordered command stream [`super::Renderer::render`]
     /// does (#234, see [`crate::render_command`]): triangle-lane primitives
@@ -411,7 +411,7 @@ impl EmbeddedRenderer {
             }
             ui_vertex_bytes += vertices.len() * std::mem::size_of::<super::Vertex>();
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mkui-wgpu Embedded UI Vertices"),
+                label: Some("mikui-wgpu Embedded UI Vertices"),
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
@@ -560,7 +560,7 @@ impl EmbeddedRenderer {
         }
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("mkui-wgpu Embedded UI Pass"),
+            label: Some("mikui-wgpu Embedded UI Pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
@@ -694,7 +694,7 @@ mod tests {
         use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
         use crate::render::offscreen::OffscreenRenderer;
         use crate::Scene;
-        use mkui_text::BitmapTextSystem;
+        use mikui_text::BitmapTextSystem;
 
         fn host(width: u32, height: u32) -> OffscreenRenderer {
             OffscreenRenderer::new(width, height).expect(
@@ -762,7 +762,7 @@ mod tests {
             }));
 
             // One encoder, one submission — the host's — carrying both the
-            // (already-recorded) host content and mkui's UI pass.
+            // (already-recorded) host content and mikui's UI pass.
             let mut embedded = EmbeddedRenderer::new(
                 host.device(),
                 host.format(),
@@ -771,7 +771,7 @@ mod tests {
             let mut encoder =
                 host.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("host+mkui embedded test encoder"),
+                        label: Some("host+mikui embedded test encoder"),
                     });
             embedded.render_into(
                 host.device(),
@@ -824,7 +824,7 @@ mod tests {
             let mut encoder =
                 host.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("host+mkui embedded empty-scene test encoder"),
+                        label: Some("host+mikui embedded empty-scene test encoder"),
                     });
             let scene = Scene::new(crate::Size::new(size as f32, size as f32));
             embedded.render_into(
@@ -906,7 +906,7 @@ mod tests {
             let mut encoder =
                 host.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("host+mkui embedded clip-scope test encoder"),
+                        label: Some("host+mikui embedded clip-scope test encoder"),
                     });
             embedded.render_into(
                 host.device(),
@@ -993,7 +993,7 @@ mod tests {
             let mut encoder =
                 host.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("host+mkui embedded vertex-bytes test encoder"),
+                        label: Some("host+mikui embedded vertex-bytes test encoder"),
                     });
             embedded.render_into(
                 host.device(),
@@ -1045,7 +1045,7 @@ mod tests {
             let mut encoder =
                 host.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("host+mkui embedded vertex-bytes reset test encoder (1)"),
+                        label: Some("host+mikui embedded vertex-bytes reset test encoder (1)"),
                     });
             embedded.render_into(
                 host.device(),
@@ -1063,7 +1063,7 @@ mod tests {
             let mut encoder =
                 host.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("host+mkui embedded vertex-bytes reset test encoder (2)"),
+                        label: Some("host+mikui embedded vertex-bytes reset test encoder (2)"),
                     });
             embedded.render_into(
                 host.device(),
@@ -1091,8 +1091,8 @@ mod tests {
         mod slug_lane {
             use std::sync::Arc;
 
-            use mkui_vector2d::Vec2;
-            use mkui_vector2d_wgpu::{
+            use mikui_vector2d::Vec2;
+            use mikui_vector2d_wgpu::{
                 BandRange, FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph,
             };
 
@@ -1101,7 +1101,7 @@ mod tests {
             use crate::render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
             use crate::theme::{DotSize, DotVariant, WgpuTheme};
             use crate::types::{DotAnimation, Point, Scene};
-            use mkui_text::BitmapTextSystem;
+            use mikui_text::BitmapTextSystem;
 
             /// A hand-authored filled square glyph, font units y-up, bounds
             /// (0,0)-(100,100) — same shape as `render::slug_gpu`'s fixture,
@@ -1188,7 +1188,7 @@ mod tests {
                 let mut encoder =
                     host.device()
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("host+mkui embedded slug lane test encoder"),
+                            label: Some("host+mikui embedded slug lane test encoder"),
                         });
                 embedded.render_into(
                     host.device(),
@@ -1228,7 +1228,7 @@ mod tests {
             // ---- #263: `last_frame_slug_bytes` — the Slug-lane half of the
             // GPU-memory estimate a host (e.g. `examples/host-embed-wgpu`)
             // builds its own `ui_gpu_mem_bytes` figure from, backed by
-            // `mkui_vector2d_wgpu::PreparedSlug::memory_bytes`.
+            // `mikui_vector2d_wgpu::PreparedSlug::memory_bytes`.
 
             #[test]
             fn last_frame_slug_bytes_counts_a_drawn_glyphs_gpu_buffers() {
@@ -1258,7 +1258,7 @@ mod tests {
                 let mut encoder =
                     host.device()
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("host+mkui embedded slug-bytes test encoder"),
+                            label: Some("host+mikui embedded slug-bytes test encoder"),
                         });
                 embedded.render_into(
                     host.device(),
@@ -1301,7 +1301,7 @@ mod tests {
                 let mut encoder =
                     host.device()
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("host+mkui embedded slug-bytes reset test encoder (1)"),
+                            label: Some("host+mikui embedded slug-bytes reset test encoder (1)"),
                         });
                 embedded.render_into(
                     host.device(),
@@ -1319,7 +1319,7 @@ mod tests {
                 let mut encoder =
                     host.device()
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("host+mkui embedded slug-bytes reset test encoder (2)"),
+                            label: Some("host+mikui embedded slug-bytes reset test encoder (2)"),
                         });
                 embedded.render_into(
                     host.device(),
@@ -1372,7 +1372,7 @@ mod tests {
                 let mut encoder =
                     host.device()
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("host+mkui embedded vector path test encoder"),
+                            label: Some("host+mikui embedded vector path test encoder"),
                         });
                 embedded.render_into(
                     host.device(),
@@ -1433,8 +1433,8 @@ mod tests {
 
             /// Register the licensed Abel fixture as a Slug provider beside
             /// the built-in bitmap face.
-            fn registered() -> (mkui_text::CompositeTextSystem, mkui_text::FontId) {
-                let mut sys = mkui_text::CompositeTextSystem::new();
+            fn registered() -> (mikui_text::CompositeTextSystem, mikui_text::FontId) {
+                let mut sys = mikui_text::CompositeTextSystem::new();
                 let id = sys
                     .register_sfnt_face(Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
                     .expect("Abel registers");
@@ -1451,7 +1451,7 @@ mod tests {
                     rect: crate::Rect::new(Point::new(4.0, 32.0), crate::Size::new(88.0, 32.0)),
                     content: "Mag".to_string(),
                     style: TextStyle {
-                        font: FontFaceId(mkui_text::FontId::BITMAP.raw()),
+                        font: FontFaceId(mikui_text::FontId::BITMAP.raw()),
                         font_size_px: 24.0,
                         line_height_px: 28.0,
                         color: crate::Color::rgb(1.0, 1.0, 1.0),
@@ -1467,8 +1467,8 @@ mod tests {
             /// device cannot draw into another's), optionally selecting
             /// `slug_font_id`. Returns the readback RGBA bytes.
             fn render_text(
-                text_system: &dyn mkui_text::TextSystem,
-                slug_font_id: Option<mkui_text::FontId>,
+                text_system: &dyn mikui_text::TextSystem,
+                slug_font_id: Option<mikui_text::FontId>,
                 size: u32,
                 scene: &Scene,
             ) -> Vec<u8> {
@@ -1483,7 +1483,7 @@ mod tests {
                 let mut encoder =
                     host.device()
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("host+mkui embedded component-text test encoder"),
+                            label: Some("host+mikui embedded component-text test encoder"),
                         });
                 embedded.render_into(
                     host.device(),

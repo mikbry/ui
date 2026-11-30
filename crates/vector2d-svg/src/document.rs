@@ -1,5 +1,5 @@
 //! Tree walk: roxmltree DOM → sanitized-subset allowlisting → a flat,
-//! render-ready [`Document`] of [`mkui_vector2d::VectorPath`]s (#201).
+//! render-ready [`Document`] of [`mikui_vector2d::VectorPath`]s (#201).
 //!
 //! ## XML safety
 //!
@@ -28,11 +28,11 @@
 //! opacity transform`)
 //!
 //! - `stroke-width` is **not** an accepted attribute — every stroke uses
-//!   [`mkui_vector2d::Stroke::default`] (SVG's own default: 1px, butt cap,
+//!   [`mikui_vector2d::Stroke::default`] (SVG's own default: 1px, butt cap,
 //!   miter join). A document that sets `stroke-width` explicitly is
 //!   rejected as outside the subset, not silently ignored.
 //! - `fill-rule` is **not** accepted either — every fill uses
-//!   [`mkui_vector2d::FillRule::NonZero`] (also the SVG default). The issue
+//!   [`mikui_vector2d::FillRule::NonZero`] (also the SVG default). The issue
 //!   only commits to covering both rules "if `fill-rule` is added to the
 //!   subset"; it wasn't, so this stays out. Both are candidates for a
 //!   follow-up issue if a representative asset needs them.
@@ -45,7 +45,7 @@
 //!   siblings will look slightly different from a spec-exact renderer;
 //!   documented here rather than silently assumed.
 //! - Gradient rendering itself is not wired to any GPU adapter yet —
-//!   `PlacedVectorPath`/`PlacedStroke` (`mkui-wgpu`) only carry a solid
+//!   `PlacedVectorPath`/`PlacedStroke` (`mikui-wgpu`) only carry a solid
 //!   `Color`. This crate still parses and resolves gradients into
 //!   [`crate::gradient::Gradient`] data so the acceptance criterion's
 //!   "every element/attribute in the subset" is met at the parser level;
@@ -53,7 +53,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mkui_vector2d::{Affine2, Bounds, FillRule, PathCommand, Stroke, Vec2, VectorPath};
+use mikui_vector2d::{Affine2, Bounds, FillRule, PathCommand, Stroke, Vec2, VectorPath};
 
 use crate::color::Color;
 use crate::error::SvgError;
@@ -100,7 +100,7 @@ pub struct ViewBox {
     pub height: f32,
 }
 
-/// One lowered, paintable shape. Geometry is already in `mkui-vector2d`'s
+/// One lowered, paintable shape. Geometry is already in `mikui-vector2d`'s
 /// y-up convention — see the crate-level y-flip note in [`crate::transform`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shape {
@@ -1010,7 +1010,7 @@ fn parse_view_box(v: &str) -> Result<Option<ViewBox>, SvgError> {
 
 /// Conservative bounding box (min_x, min_y, max_x, max_y) over every point
 /// referenced by `commands` — control points included, same convention as
-/// `mkui_vector2d::encode`'s `control_hull_bounds`. `None` for an empty list.
+/// `mikui_vector2d::encode`'s `control_hull_bounds`. `None` for an empty list.
 fn control_hull_bounds(commands: &[PathCommand]) -> Option<(f32, f32, f32, f32)> {
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;
@@ -1048,7 +1048,7 @@ fn control_hull_bounds(commands: &[PathCommand]) -> Option<(f32, f32, f32, f32)>
 }
 
 /// Negate the `y` of every point in `commands` — the one centralized y-flip
-/// from SVG's y-down space into `mkui-vector2d`'s y-up convention (see
+/// from SVG's y-down space into `mikui-vector2d`'s y-up convention (see
 /// [`crate::transform`]'s module docs for why this happens here and not
 /// per-value during parsing).
 fn flip_commands_y(commands: &[PathCommand]) -> Vec<PathCommand> {
@@ -1089,7 +1089,7 @@ fn is_finite_affine(m: Affine2) -> bool {
 }
 
 /// Conjugate an SVG-space CTM with the y-flip: `a`/`d`/`tx` are unchanged,
-/// `b`/`c`/`ty` are negated (see `mkui_vector2d::path::Affine2`'s own docs
+/// `b`/`c`/`ty` are negated (see `mikui_vector2d::path::Affine2`'s own docs
 /// for the derivation this mirrors).
 fn flip_ctm(m: Affine2) -> Affine2 {
     Affine2 {
@@ -1133,7 +1133,7 @@ mod tests {
     fn y_flip_round_trips_an_svg_space_rotation() {
         // SVG `rotate(90)` maps (10, 0) to (0, 10) in SVG's own y-down space
         // (standard rotation matrix, applied in a y-down frame). Flipping
-        // that CTM into `mkui-vector2d`'s y-up convention and transforming
+        // that CTM into `mikui-vector2d`'s y-up convention and transforming
         // the identically-flipped local point must, when flipped back,
         // reproduce exactly that SVG-space answer — see `path.rs`'s own
         // "rotate(θ) is this struct's rotate(−θ)" contract.

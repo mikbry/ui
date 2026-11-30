@@ -10,9 +10,9 @@
 //! `HEADLESS=1 cargo run -p atoms-on-wgpu --release` exits after a single
 //! walker pass (acceptance criterion #18 — the headless smoke gate).
 
-use mkui_core::components::Mkui as CoreMkui;
-use mkui_runtime::{AppTree, TextVariant};
-use mkui_wgpu::Mkui;
+use mikui_core::components::Mikui as CoreMikui;
+use mikui_runtime::{AppTree, TextVariant};
+use mikui_wgpu::Mikui;
 use serde_json::json;
 
 const BADGE_VARIANTS: &[(&str, &str)] = &[
@@ -128,8 +128,8 @@ fn build_tree() -> AppTree {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tree = build_tree();
-    let core = CoreMkui::with_tree(tree);
-    let app = Mkui::from_core(core)?;
+    let core = CoreMikui::with_tree(tree);
+    let app = Mikui::from_core(core)?;
     app.run()?;
     Ok(())
 }
@@ -137,9 +137,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_runtime::NodeKind;
-    use mkui_text::BitmapTextSystem;
-    use mkui_wgpu::{
+    use mikui_runtime::NodeKind;
+    use mikui_text::BitmapTextSystem;
+    use mikui_wgpu::{
         tessellate_scene, walk_app_tree, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
     };
 
@@ -171,7 +171,7 @@ mod tests {
         // proof that the GPU stage would draw. atoms-on-wgpu rendered empty
         // despite this producing thousands of triangles; the visual fault
         // was the MSAA resolve path (now disabled), not the walker.
-        let core = CoreMkui::with_tree(build_tree());
+        let core = CoreMikui::with_tree(build_tree());
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = BitmapTextSystem::new();
         let options = WalkOptions {

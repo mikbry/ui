@@ -1,9 +1,9 @@
-//! Conversion from `mkui-text`'s resolved glyph-outline contract into the
+//! Conversion from `mikui-text`'s resolved glyph-outline contract into the
 //! backend-neutral path model.
 //!
 //! The outline request/data types ([`crate::OutlineKey`], [`GlyphOutline`],
 //! [`OutlineCommand`], [`OutlineBounds`]) and the canonical identity values are
-//! **owned by `mkui-text`** (#61) — they are text/font domain types and are
+//! **owned by `mikui-text`** (#61) — they are text/font domain types and are
 //! re-exported here purely for consumer convenience. This module adds only the
 //! glue: turning a fully-resolved [`GlyphOutline`] into a [`VectorPath`].
 //!
@@ -17,7 +17,7 @@
 //! packing belong to #66, never here.
 
 use crate::path::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
-use mkui_text::{GlyphOutline, OutlineBounds, OutlineCommand};
+use mikui_text::{GlyphOutline, OutlineBounds, OutlineCommand};
 
 /// Convert a fully-resolved [`GlyphOutline`] into a backend-neutral
 /// [`VectorPath`].

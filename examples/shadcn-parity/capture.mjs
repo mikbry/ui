@@ -2,7 +2,7 @@
 // fixture. Serves this directory over plain HTTP (so the wasm module and ES
 // module imports work — `file://` cannot), then drives headless Chrome the
 // same way examples/web-recipe-smoke/check-cascade.mjs does (`--screenshot`
-// instead of `--dump-dom`) to capture mkui.html and shadcn.html at every
+// instead of `--dump-dom`) to capture mikui.html and shadcn.html at every
 // {light, dark} x {1280, 500} x {button-focus, input-focus} combination into
 // screenshots/.
 //
@@ -86,10 +86,10 @@ try {
   // see README.md.
   const viewports = [[1280, 'desktop'], [500, 'narrow']];
   const themes = ['light', 'dark'];
-  const pages = ['mkui', 'shadcn'];
+  const pages = ['mikui', 'shadcn'];
   // #353: `button` (the default — #278's original coverage, unchanged file
   // names) and `input` (the #353 "focused" Input state) are two different
-  // `?focus=` values on the same page, never both at once (see mkui.html/
+  // `?focus=` values on the same page, never both at once (see mikui.html/
   // shadcn.html). `input` gets its own, clearly-suffixed file name rather
   // than overwriting the `button` shot.
   const focusModes = ['button', 'input'];
@@ -110,7 +110,7 @@ try {
             ? `${page}-${theme}-${label}-input-focus.png`
             : `${page}-${theme}-${label}.png`;
           const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}`;
-          const userDataDir = mkdtempSync(join(tmpdir(), 'mkui-parity-'));
+          const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
           const result = await run(chrome, [
             '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
             `--user-data-dir=${userDataDir}`, `--window-size=${width},1200`,
@@ -122,10 +122,10 @@ try {
           if (result.status !== 0) {
             throw new Error(`${name}: chrome exited ${result.status}\n${result.stderr}`);
           }
-          // The in-page self-check (see mkui.html/shadcn.html) sets this once
+          // The in-page self-check (see mikui.html/shadcn.html) sets this once
           // its assertions pass; confirm it via --dump-dom rather than trust
           // the screenshot alone.
-          const domUserDataDir = mkdtempSync(join(tmpdir(), 'mkui-parity-'));
+          const domUserDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
           const dom = (await run(chrome, [
             '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
             `--user-data-dir=${domUserDataDir}`,

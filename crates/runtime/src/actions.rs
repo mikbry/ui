@@ -17,7 +17,7 @@
 //!    is recycled by a later registration (#83, building on the reservation
 //!    laid down by #70).
 //!
-//! The registry is intentionally **not** `Send + Sync`. mkui has no
+//! The registry is intentionally **not** `Send + Sync`. mikui has no
 //! multithreaded runtime today, and adding the bounds prematurely would force
 //! every binding to thread them through closures that never cross threads.
 //! See the crate-level docs.

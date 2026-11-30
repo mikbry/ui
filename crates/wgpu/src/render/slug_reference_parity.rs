@@ -1,6 +1,6 @@
 //! Reference-adapter parity self-check for #157 Phase 1.
 //!
-//! Renders mkui's `SlugAdapter` output for the eight ratified glyph fixtures
+//! Renders mikui's `SlugAdapter` output for the eight ratified glyph fixtures
 //! at three DPIs and diffs against the ratified reference adapter's committed
 //! known-good goldens (`docs/reference-harness/`,
 //! read-only — this module never writes there). This is the mission's own
@@ -8,7 +8,7 @@
 //! it is not itself the ratified adapter and does not replace dame's own
 //! Lavapipe-side regeneration.
 //!
-//! mkui's production pipeline emits straight-alpha (`color.rgb`,
+//! mikui's production pipeline emits straight-alpha (`color.rgb`,
 //! `color.a * coverage`) and blends it with standard alpha blending. Drawn
 //! once, with an opaque-white fill, over a transparent-black clear, that
 //! blend arithmetic reduces to `(coverage, coverage, coverage, coverage)` —
@@ -20,8 +20,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use mkui_vector2d::{BandRange, FillRule, GlyphBounds, SlugCurve, SlugGlyph, Vec2};
-use mkui_vector2d_wgpu::{PlacedSlugGlyph, SlugAdapter};
+use mikui_vector2d::{BandRange, FillRule, GlyphBounds, SlugCurve, SlugGlyph, Vec2};
+use mikui_vector2d_wgpu::{PlacedSlugGlyph, SlugAdapter};
 
 use super::offscreen::{OffscreenRenderer, BYTES_PER_PIXEL};
 
@@ -78,7 +78,7 @@ fn read_band_table(bytes: &[u8], cursor: &mut usize) -> (Vec<BandRange>, Vec<u32
 /// method's own docs), so there is nothing to read here either. These are
 /// committed, read-only reference-adapter goldens, always non-zero glyph
 /// outlines, so `fill_rule` is stamped `NonZero` directly. Deliberately
-/// test-local rather than a `from_le_bytes` addition to `mkui-vector2d`'s
+/// test-local rather than a `from_le_bytes` addition to `mikui-vector2d`'s
 /// public API, which is frozen for this mission.
 fn read_glyph(path: &Path) -> SlugGlyph {
     let bytes = fs::read(path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
@@ -126,14 +126,14 @@ fn read_known_good_png(name: &str, dpi_label: &str) -> (u32, u32, Vec<u8>) {
     (info.width, info.height, buffer)
 }
 
-/// Render `glyph` at `dpi` with mkui's `SlugAdapter`, using the exact camera
+/// Render `glyph` at `dpi` with mikui's `SlugAdapter`, using the exact camera
 /// the reference adapter uses (reference-harness/src/main.rs `render_async`):
 /// a `round(128*dpi)` square canvas, `em_pixels = 96*dpi` as the placement
 /// scale, and the glyph's font-unit origin landing at
 /// `(padding, canvas - padding)` with `padding = 16*dpi`. Matching this
 /// exactly is what makes a byte-level comparison against the reference PNGs
 /// meaningful.
-fn render_mkui(glyph: &SlugGlyph, dpi: f32) -> (u32, Vec<u8>) {
+fn render_mikui(glyph: &SlugGlyph, dpi: f32) -> (u32, Vec<u8>) {
     let canvas = (BASE_CANVAS_PIXELS * dpi).round() as u32;
     let em_pixels = BASE_EM_PIXELS * dpi;
     let padding = BASE_PADDING_PIXELS * dpi;
@@ -221,7 +221,7 @@ fn diff(a: &[u8], b: &[u8]) -> (u8, usize) {
 
 /// Windowed SSIM (8×8 non-overlapping blocks; every rubric canvas size —
 /// 128/192/256 — divides evenly, so no partial-block handling is needed) on
-/// the R channel. Both the reference adapter and mkui emit premultiplied
+/// the R channel. Both the reference adapter and mikui emit premultiplied
 /// white-on-transparent coverage for these fixtures (`color = [1,1,1,1]`), so
 /// `R == G == B == A` and the R channel alone carries the full signal.
 fn ssim_r(a: &[u8], b: &[u8], width: u32, height: u32) -> f64 {
@@ -299,7 +299,7 @@ fn phase1_matches_reference_adapter_within_rubric_thresholds() {
     for name in GLYPH_NAMES {
         let glyph = read_glyph(&harness_dir().join("glyphs").join(format!("{name}.slug")));
         for (dpi, label) in DPI_CASES {
-            let (canvas, rendered) = render_mkui(&glyph, dpi);
+            let (canvas, rendered) = render_mikui(&glyph, dpi);
             let (golden_w, golden_h, golden) = read_known_good_png(name, label);
             assert_eq!(
                 (canvas, canvas),
@@ -339,7 +339,7 @@ fn phase1_matches_reference_adapter_within_rubric_thresholds() {
 /// ordinary AA, not a defect) — Codex round 3 correctly rejected that as
 /// redefining a frozen criterion rather than satisfying it. The ratified
 /// reference adapter's own output trips this literal heuristic at that exact
-/// texel (Δ=0 vs. mkui, per the Phase 1 parity comparison); dame-rubric.md
+/// texel (Δ=0 vs. mikui, per the Phase 1 parity comparison); dame-rubric.md
 /// v1.2.1's byte-identical exception (see `texel_delta` below) resolves that
 /// tension without loosening this constant.
 const HALF_ALPHA: u8 = 128;
@@ -396,7 +396,7 @@ fn phase2_no_thin_gap_regressions_on_curve_heavy_glyphs() {
     // byte-identical to the ratified reference-harness golden at the same
     // coordinate is not a regression — the reference oracle itself produces
     // this pattern at tight curve intersections (e.g. `g_2x` texel
-    // (157,156), Δ=0 vs mkui). A hit only counts if it also diverges from
+    // (157,156), Δ=0 vs mikui). A hit only counts if it also diverges from
     // the reference (Δ > 0) at that coordinate. See dame-rubric.md v1.2.1
     // (ratified `07926f0`) for the amendment; the original oracle-ambiguity
     // finding this resolves was added at sha `0411739`.
@@ -404,7 +404,7 @@ fn phase2_no_thin_gap_regressions_on_curve_heavy_glyphs() {
     for name in ["o", "g"] {
         let glyph = read_glyph(&harness_dir().join("glyphs").join(format!("{name}.slug")));
         for (dpi, label) in DPI_CASES {
-            let (canvas, rendered) = render_mkui(&glyph, dpi);
+            let (canvas, rendered) = render_mikui(&glyph, dpi);
             let (golden_w, golden_h, golden) = read_known_good_png(name, label);
             assert_eq!(
                 (canvas, canvas),
@@ -434,7 +434,7 @@ fn phase2_no_thin_gap_regressions_on_curve_heavy_glyphs() {
 /// at 1x/1.5x/2x DPI, distinct from Phase 1's `known-good` comparison. Phase
 /// 1's test dynamically re-renders and diffs against the *reference
 /// adapter's* committed PNGs every run but never itself commits an artifact;
-/// these are real, reviewable PNG files capturing mkui's own render output,
+/// these are real, reviewable PNG files capturing mikui's own render output,
 /// giving humans/tooling something to visually diff against directly (Codex's
 /// original complaint: prior tests only asserted "some pixels changed" and
 /// couldn't catch softness or asymmetric antialiasing).
@@ -463,10 +463,10 @@ fn write_png(path: &Path, width: u32, height: u32, pixels: &[u8]) {
     writer.write_image_data(pixels).expect("writing PNG data");
 }
 
-/// Regenerates `crates/wgpu/tests/goldens/` from mkui's own renderer.
+/// Regenerates `crates/wgpu/tests/goldens/` from mikui's own renderer.
 /// Not run in CI (`#[ignore]`) — this is the capture/regen tool, analogous to
 /// the reference-harness's own `--write-fixtures` flag. Invoke manually with
-/// `cargo test -p mkui-wgpu --features "gpu-tests,slug" -- --ignored
+/// `cargo test -p mikui-wgpu --features "gpu-tests,slug" -- --ignored
 /// capture_phase3_golden_images` after an intentional rendering change, then
 /// review the resulting PNG diffs before committing.
 #[test]
@@ -476,7 +476,7 @@ fn capture_phase3_golden_images() {
     for name in GLYPH_NAMES {
         let glyph = read_glyph(&harness_dir().join("glyphs").join(format!("{name}.slug")));
         for (dpi, label) in DPI_CASES {
-            let (canvas, rendered) = render_mkui(&glyph, dpi);
+            let (canvas, rendered) = render_mikui(&glyph, dpi);
             write_png(
                 &crate_goldens_dir().join(format!("{name}_{label}.png")),
                 canvas,
@@ -492,14 +492,14 @@ fn phase3_golden_images_match_committed_baseline_at_all_dpis() {
     // dame-rubric.md § Phase 3: (S) golden-image tests exist for 3 DPI scales
     // — the files under `crate_goldens_dir()` themselves; (N) mission's
     // committed goldens match adapter-regenerated goldens at Phase 1's
-    // thresholds — checked here by re-rendering through mkui and diffing
+    // thresholds — checked here by re-rendering through mikui and diffing
     // against the committed files (this session's self-check standing in for
     // dame's independent regeneration; see STATE.md's standing dame note).
     let mut failures = Vec::new();
     for name in GLYPH_NAMES {
         let glyph = read_glyph(&harness_dir().join("glyphs").join(format!("{name}.slug")));
         for (dpi, label) in DPI_CASES {
-            let (canvas, rendered) = render_mkui(&glyph, dpi);
+            let (canvas, rendered) = render_mikui(&glyph, dpi);
             let (golden_w, golden_h, golden) = read_committed_golden(name, label);
             assert_eq!(
                 (canvas, canvas),

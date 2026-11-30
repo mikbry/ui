@@ -1,7 +1,7 @@
-//! Cross-binding parity tests for the `mkui-runtime` substrate.
+//! Cross-binding parity tests for the `mikui-runtime` substrate.
 //!
-//! Issue #51 acceptance criterion #2: "Rust building `Mkui::new()?.child(...)`,
-//! C building `mkui_app_view_child(...)`, and Python building
+//! Issue #51 acceptance criterion #2: "Rust building `Mikui::new()?.child(...)`,
+//! C building `mikui_app_view_child(...)`, and Python building
 //! `app.view_child(...)` all produce byte-identical JSON snapshots of the
 //! resulting `AppTree`."
 //!
@@ -11,7 +11,7 @@
 //!
 //! These tests construct the same minimal tree three ways:
 //!   1. **Direct runtime calls** — what every binding ultimately funnels into.
-//!   2. **Rust ergonomic builder** — `Mkui::new().child(View::new()...)`.
+//!   2. **Rust ergonomic builder** — `Mikui::new().child(View::new()...)`.
 //!   3. **Custom extension** — a `TestWidget` registered through the
 //!      runtime's `NodeKind::Custom` extension slot.
 //!
@@ -19,7 +19,7 @@
 //! constructs the same shape and emits `snapshot_json()`); this file
 //! anchors the comparison structurally and documents the gate.
 
-use mkui_runtime::{
+use mikui_runtime::{
     snapshot::TreeSnapshot, AppTree, ButtonVariant, NodeId, StyleClass, TextVariant,
 };
 use serde_json::json;
@@ -58,10 +58,12 @@ fn rust_ergonomic_builder_matches_direct_runtime_construction() {
     let direct = build_parity_tree();
     let direct_json = TreeSnapshot::of(&direct).to_json();
 
-    // Ergonomic builder (mkui-core) — should lower to the same shape.
-    use mkui_core::components::{Button, Mkui, Text, View};
-    use mkui_core::headless::{ButtonVariant as CoreButtonVariant, TextVariant as CoreTextVariant};
-    let app = Mkui::new().child(
+    // Ergonomic builder (mikui-core) — should lower to the same shape.
+    use mikui_core::components::{Button, Mikui, Text, View};
+    use mikui_core::headless::{
+        ButtonVariant as CoreButtonVariant, TextVariant as CoreTextVariant,
+    };
+    let app = Mikui::new().child(
         View::new()
             .class("flex items-center justify-between")
             .child(
@@ -103,8 +105,8 @@ fn card_and_disabled_button_ergonomic_builder_matches_direct_runtime_constructio
     };
     let direct_json = TreeSnapshot::of(&direct).to_json();
 
-    use mkui_core::components::{Button, Card, Mkui};
-    let app = Mkui::new().child(
+    use mikui_core::components::{Button, Card, Mikui};
+    let app = Mikui::new().child(
         Card::new()
             .class("p-6")
             .child(Button::new("Save").disabled(true)),
@@ -146,7 +148,7 @@ fn test_widget_extension_round_trips_through_snapshot() {
 
     // The custom node is real — the runtime carries it like any built-in.
     let node = tree.get(id).expect("test_widget node must exist");
-    assert!(matches!(node.kind, mkui_runtime::NodeKind::Custom { .. }));
+    assert!(matches!(node.kind, mikui_runtime::NodeKind::Custom { .. }));
 }
 
 #[test]
@@ -203,7 +205,7 @@ fn fire_action_emits_dirty_and_request_redraw_signals() {
     assert!(
         signals
             .iter()
-            .any(|s| matches!(s, mkui_runtime::RuntimeSignal::RequestRedraw)),
+            .any(|s| matches!(s, mikui_runtime::RuntimeSignal::RequestRedraw)),
         "ctx must surface RequestRedraw, got: {signals:?}",
     );
 

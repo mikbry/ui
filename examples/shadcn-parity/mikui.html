@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>mkui-web — Card, Button, Input &amp; Scroll Area</title>
+<title>mikui-web — Card, Button, Input &amp; Scroll Area</title>
 <link rel="stylesheet" href="./tokens.css">
-<link rel="stylesheet" href="./mkui.css">
+<link rel="stylesheet" href="./mikui.css">
 <style>
   /* Page chrome only — not part of the parity fixture. */
   body { padding: 24px; }
@@ -12,12 +12,12 @@
   <div id="app"></div>
   <pre id="result">RUNNING</pre>
   <script type="module">
-    // `mkui_web::WebApp` (crates/web/src/app.rs) applies its own `dark`
+    // `mikui_web::WebApp` (crates/web/src/app.rs) applies its own `dark`
     // class to `<body>` on mount, from `ThemeMode::System` /
     // `prefers-color-scheme` — it ignores `?theme=` and runs *during*
     // `init()`, so the override below must come after `init()` resolves
     // and must target `<body>` (not `<html>`) to win the cascade against
-    // mkui-web's own class.
+    // mikui-web's own class.
     const params = new URLSearchParams(location.search);
     function setTheme(value) {
       document.body.classList.toggle('dark', value === 'dark');
@@ -50,7 +50,7 @@
       assert(disabled.matches('button[type="button"]'), 'disabled button is a plain button');
       assert(disabled.disabled, 'disabled button has the native disabled attribute');
       assert(getComputedStyle(disabled).opacity === '0.5', 'disabled opacity');
-      // Intentional difference from shadcn (documented in README.md): mkui
+      // Intentional difference from shadcn (documented in README.md): mikui
       // keeps pointer-events enabled on disabled buttons so the painted
       // surface still blocks controls beneath it (crates/web/styles.css).
       assert(getComputedStyle(disabled).pointerEvents === 'auto', 'disabled button still blocks pointer hits');

@@ -16,8 +16,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use mkui_vector2d::Vec2;
-use mkui_vector2d_wgpu::{
+use mikui_vector2d::Vec2;
+use mikui_vector2d_wgpu::{
     BandRange, FillRule, GlyphBounds, PlacedSlugGlyph, SlugAdapter, SlugCurve, SlugGlyph,
 };
 
@@ -387,7 +387,7 @@ fn overlapping_ui_and_slug_respect_command_order_both_ways() {
 fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
     use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
     use crate::types::{Color, Primitive, Scene, Size};
-    use mkui_vector2d_wgpu::{Bounds, FillRule, PathCommand, VectorPath};
+    use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, VectorPath};
 
     let square_path = || crate::types::PlacedVectorPath {
         path: Arc::new(VectorPath::new(

@@ -1,9 +1,9 @@
 //! Input routing contract for embedding hosts (#176, parent tracker #173).
 //!
 //! An embedding host — a `wgpu`-based game or interactive engine drawing
-//! mkui inside its own frame — owns the `winit` event loop. It forwards
+//! mikui inside its own frame — owns the `winit` event loop. It forwards
 //! every `WindowEvent` it receives into [`InputRouter::route`] and learns,
-//! per event, whether mkui consumed it ([`mkui_core::input::Routed`]). The
+//! per event, whether mikui consumed it ([`mikui_core::input::Routed`]). The
 //! host must not feed a consumed event to its own gameplay input (movement
 //! keys, camera look, hotkeys, ...); an ignored event is the host's to do
 //! with as it pleases.
@@ -68,8 +68,8 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, Modifiers, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use mkui_core::input::Routed;
-use mkui_runtime::NodeId;
+use mikui_core::input::Routed;
+use mikui_runtime::NodeId;
 
 use crate::pointer::{hit_entry, left_button_state, ClickHit, PointerState};
 use crate::types::{rect_contains, Rect};
@@ -127,10 +127,10 @@ impl RouteOutcome {
     }
 }
 
-/// Input routing state for one embedded mkui surface. Owns the pointer
+/// Input routing state for one embedded mikui surface. Owns the pointer
 /// press-to-arm state machine, the open-dialog stack, and the text-focus
-/// slot — everything [`InputRouter::route`] needs to answer "did mkui want
-/// this event?" without the host having to know mkui's internals.
+/// slot — everything [`InputRouter::route`] needs to answer "did mikui want
+/// this event?" without the host having to know mikui's internals.
 #[derive(Debug, Default)]
 pub struct InputRouter {
     pointer: PointerState,
@@ -165,7 +165,7 @@ pub struct InputRouter {
     /// P1#2). Cleared on release; a key never seen pressed defaults to
     /// `Ignored` on an unmatched release.
     key_ownership: HashMap<PhysicalKey, Routed>,
-    /// Whether mkui currently owns the in-flight pointer gesture — true
+    /// Whether mikui currently owns the in-flight pointer gesture — true
     /// from the moment a press arms a control until the *physical* button
     /// goes up (`MouseInput::Released`) or window focus is lost. Tracked
     /// separately from [`PointerState::armed`], which Escape/`CursorLeft`
@@ -377,7 +377,7 @@ impl InputRouter {
         // marks the cursor absent so a hover query (#192) stops
         // reporting a stale hover — but `gesture_owned` is left
         // untouched — the mouse button may still be physically down, and
-        // the eventual release is still mkui's to consume (review P2#1).
+        // the eventual release is still mikui's to consume (review P2#1).
         self.pointer.on_cursor_left();
         RouteOutcome::from_consumed(consumed)
     }
@@ -449,7 +449,7 @@ impl InputRouter {
 
                 self.pointer.on_press(hit_entries, cursor);
                 // Always re-derive from this press — a fresh press defines
-                // whether the new gesture is mkui's, regardless of
+                // whether the new gesture is mikui's, regardless of
                 // whatever `gesture_owned` was left at by an earlier,
                 // already-concluded gesture.
                 self.gesture_owned = hit_entry(hit_entries, cursor).is_some();
@@ -458,7 +458,7 @@ impl InputRouter {
             ElementState::Released => {
                 // The physical button is coming up: this terminates
                 // gesture ownership regardless of outcome. Read it before
-                // clearing — a gesture mkui claimed at press time (even if
+                // clearing — a gesture mikui claimed at press time (even if
                 // later cancelled by Escape/CursorLeft) still owns this
                 // release (review P2#1).
                 let gesture_owned = self.gesture_owned;
@@ -474,7 +474,7 @@ impl InputRouter {
                 // the new topmost modal's `owned` set, so it can no longer
                 // be found here, and the stale press is silently cancelled
                 // (no click) rather than fired. `gesture_owned` above is
-                // unaffected either way: a gesture mkui claimed stays
+                // unaffected either way: a gesture mikui claimed stays
                 // `Consumed` on release even when it's cancelled.
                 let click = match self.scope_to_topmost_modal(hit_entries) {
                     Some(scoped) => self.pointer.on_release(&scoped, cursor),
@@ -622,7 +622,7 @@ impl InputRouter {
     /// Dialog precedence: the topmost open modal consumes Escape before
     /// anything else — including a simultaneously in-flight pointer drag
     /// or text focus — observes it. With no modal open, Escape still
-    /// cancels mkui's own in-progress state (an armed drag, a focused text
+    /// cancels mikui's own in-progress state (an armed drag, a focused text
     /// field) so a stray release can't resurrect it, but it falls through
     /// to the host once that's done — e.g. the host's own pause menu.
     fn decide_escape_press(&mut self) -> bool {
@@ -632,7 +632,7 @@ impl InputRouter {
             let had_armed = self.pointer.armed().is_some();
             // Clears `armed` (stops the click from firing) but not
             // `gesture_owned` — a still-held mouse button's remaining
-            // motion/release stays mkui's (review P2#1).
+            // motion/release stays mikui's (review P2#1).
             self.pointer.cancel();
             let had_text_focus = self.text_focus.take().is_some();
             had_armed || had_text_focus
@@ -644,7 +644,7 @@ impl InputRouter {
 mod tests {
     use super::*;
     use crate::types::{CornerRadii, Point, Rect, Size};
-    use mkui_runtime::NodeId;
+    use mikui_runtime::NodeId;
     use winit::event::DeviceId;
 
     fn hud_button(idx: u32) -> HitTestEntry {
@@ -834,7 +834,7 @@ mod tests {
         );
 
         // Release off-control: no click fires, but the release itself is
-        // still mkui's to consume — the host never saw the drag start.
+        // still mikui's to consume — the host never saw the drag start.
         let release = router.route(&mouse_input(ElementState::Released), &entries, 1.0);
         assert!(release.routed.is_consumed());
         assert!(
@@ -917,7 +917,7 @@ mod tests {
         );
         assert!(
             outcome.routed.is_consumed(),
-            "Escape cancelling mkui's own in-progress drag is still mkui's to consume"
+            "Escape cancelling mikui's own in-progress drag is still mikui's to consume"
         );
         assert!(router.armed().is_none());
     }
@@ -985,7 +985,7 @@ mod tests {
         );
 
         // The mouse button is still physically held; motion and the
-        // eventual release must stay mkui's, not leak to the host's
+        // eventual release must stay mikui's, not leak to the host's
         // camera/look control.
         let moved = router.route(&cursor_moved(900.0, 900.0), &entries, 1.0);
         assert!(
@@ -1021,7 +1021,7 @@ mod tests {
         let released = router.route(&mouse_input(ElementState::Released), &entries, 1.0);
         assert!(
             released.routed.is_consumed(),
-            "the physical release still belongs to mkui after CursorLeft cancelled the arm"
+            "the physical release still belongs to mikui after CursorLeft cancelled the arm"
         );
         assert!(released.click.is_none());
     }
@@ -1200,7 +1200,7 @@ mod tests {
         let press = router.route(&mouse_input(ElementState::Pressed), &[], 1.0);
         assert!(
             press.routed.is_consumed(),
-            "a backdrop click is mkui's, not the host's — nothing behind an open modal reacts"
+            "a backdrop click is mikui's, not the host's — nothing behind an open modal reacts"
         );
         assert!(
             router.top_modal().is_none(),
@@ -1389,7 +1389,7 @@ mod tests {
         // click even though another dialog now covers it. Re-scoping at
         // release to *whatever modal is topmost now* excludes that stale
         // target, cancelling the activation — while the release stays
-        // `Consumed` either way, since mkui claimed the gesture at press.
+        // `Consumed` either way, since mikui claimed the gesture at press.
         let mut router = InputRouter::new();
         let bottom_rect = Rect::new(Point::new(0.0, 0.0), Size::new(600.0, 600.0));
         router.push_modal(
@@ -1420,7 +1420,7 @@ mod tests {
         );
         assert!(
             release.routed.is_consumed(),
-            "the release still belongs to mkui — the gesture was claimed at press"
+            "the release still belongs to mikui — the gesture was claimed at press"
         );
     }
 
@@ -1479,7 +1479,7 @@ mod tests {
         );
         assert!(
             release.routed.is_consumed(),
-            "the release still belongs to mkui — the gesture was claimed at press"
+            "the release still belongs to mikui — the gesture was claimed at press"
         );
     }
 

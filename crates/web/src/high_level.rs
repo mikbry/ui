@@ -1,6 +1,6 @@
-//! High-level [`Mkui`] entry point for the web backend.
+//! High-level [`Mikui`] entry point for the web backend.
 //!
-//! Sprint 4: holds the `mkui_core::Mkui` (and thus the runtime
+//! Sprint 4: holds the `mikui_core::Mikui` (and thus the runtime
 //! `AppTree`) plus the [`WebRendererRegistry`] used to dispatch custom
 //! components. `run` walks the tree and produces DOM via
 //! [`crate::render::render_tree`].
@@ -26,24 +26,24 @@
 
 use crate::app::WebApp;
 use crate::render::{render_tree, WebRendererRegistry};
-use mkui_core::components::Component;
+use mikui_core::components::Component;
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 /// High-level web app entry point.
-pub struct Mkui {
+pub struct Mikui {
     app: Rc<RefCell<WebApp>>,
-    core: mkui_core::components::Mkui,
+    core: mikui_core::components::Mikui,
     registry: WebRendererRegistry,
 }
 
-impl Mkui {
+impl Mikui {
     pub fn new() -> Result<Self, JsValue> {
         let app = Rc::new(RefCell::new(WebApp::new("app")?));
         Ok(Self {
             app,
-            core: mkui_core::components::Mkui::new(),
+            core: mikui_core::components::Mikui::new(),
             registry: WebRendererRegistry::with_defaults(),
         })
     }
@@ -67,7 +67,7 @@ impl Mkui {
                 &web_sys::Document,
                 &serde_json::Value,
                 &WebRendererRegistry,
-                &mkui_runtime::AppTree,
+                &mikui_runtime::AppTree,
             ) -> Result<web_sys::Element, JsValue>
             + 'static,
     {

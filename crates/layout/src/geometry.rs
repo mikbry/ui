@@ -1,4 +1,4 @@
-//! Minimal backend-neutral geometry. Deliberately not `mkui-wgpu::types::Rect`
+//! Minimal backend-neutral geometry. Deliberately not `mikui-wgpu::types::Rect`
 //! — this crate must not depend on any renderer crate (see the crate-level
 //! docs' "No renderer types" rule), so it keeps its own small `f32` shapes. A
 //! consuming backend converts these into its own geometry at the call site.

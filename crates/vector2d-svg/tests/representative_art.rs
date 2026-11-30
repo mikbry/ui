@@ -1,12 +1,12 @@
 //! Integration test (#201): a single representative SVG exercising every
 //! element and attribute in the sanitized subset, proving it lowers to
-//! drawable `mkui-vector2d` geometry end-to-end — without a GPU, matching
+//! drawable `mikui-vector2d` geometry end-to-end — without a GPU, matching
 //! `examples/vector-showcase`'s own `vector_path_contains` style of
 //! correctness check (point containment via `encode_vector_path`'s curve
 //! records), since no renderer in this workspace can shade a gradient yet.
 
-use mkui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig, SlugCurve, Vec2};
-use mkui_vector2d_svg::{parse_svg, Paint};
+use mikui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig, SlugCurve, Vec2};
+use mikui_vector2d_svg::{parse_svg, Paint};
 
 const SUBSET_SAMPLE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
     <defs>
@@ -84,7 +84,7 @@ fn group_transform_places_the_rect_fill_where_expected() {
     // `MoveTo` at its local top-left corner (0, 0) (pre-translate), which
     // must therefore land at on-screen SVG (10, 10) once the group
     // transform is applied.
-    use mkui_vector2d::PathCommand;
+    use mikui_vector2d::PathCommand;
 
     let doc = parse_svg(SUBSET_SAMPLE).unwrap();
     let rect = &doc.shapes[0];

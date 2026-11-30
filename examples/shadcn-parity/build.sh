@@ -1,13 +1,13 @@
 #!/bin/bash
-# Builds both panes of the #278 shadcn/ui parity fixture: the mkui-web wasm
-# module (mkui.html's pkg/) and the Tailwind-compiled shadcn reference pane
+# Builds both panes of the #278 shadcn/ui parity fixture: the mikui-web wasm
+# module (mikui.html's pkg/) and the Tailwind-compiled shadcn reference pane
 # CSS (shadcn.html's dist/shadcn.css). See README.md for the full workflow.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 
-echo "Building the mkui-web pane (wasm)..."
+echo "Building the mikui-web pane (wasm)..."
 wasm-pack build "$here" --target web --dev --no-opt --out-dir pkg
 
 echo "Compiling the shadcn/ui reference pane CSS..."

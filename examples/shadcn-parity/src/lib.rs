@@ -1,17 +1,17 @@
 //! Browser fixture for issues #278 and #353 — a side-by-side comparison of
-//! the production `mkui-web` DOM renderer against a pinned, hand-vendored
+//! the production `mikui-web` DOM renderer against a pinned, hand-vendored
 //! shadcn/ui reference (`index.html` + `shadcn.html`, see README.md).
 //!
 //! `card()`, `buttons()`, `inputs()`, and `scroll_area()` build the shared
-//! `mkui-core` component tree used by both the host-side contract test
+//! `mikui-core` component tree used by both the host-side contract test
 //! below (`cargo test --workspace`, no browser) and the
 //! `#[wasm_bindgen(start)]` mount further down. Keeping the fixture as
-//! plain functions over `mkui_core::prelude::Mkui` lets the host test
+//! plain functions over `mikui_core::prelude::Mikui` lets the host test
 //! assert node kinds/variants/disabled flags without a wasm runtime, while
-//! `start()` feeds the identical shape into `mkui_web::Mkui` to produce the
+//! `start()` feeds the identical shape into `mikui_web::Mikui` to produce the
 //! actual DOM `shadcn.html`'s hand-written markup is compared against.
 #[cfg(any(test, target_arch = "wasm32"))]
-use mkui_core::prelude::*;
+use mikui_core::prelude::*;
 
 /// Card: header (title + description), content, and a two-button footer —
 /// the shadcn `Card`/`CardHeader`/`CardTitle`/`CardDescription`/
@@ -46,7 +46,7 @@ fn card() -> Card {
 }
 
 /// Button row covering the four states #278 asks for: default, outline,
-/// disabled, and a fourth button both `mkui.html` and `shadcn.html` give
+/// disabled, and a fourth button both `mikui.html` and `shadcn.html` give
 /// programmatic keyboard focus on load so every screenshot already shows
 /// the `:focus-visible` ring (see README.md's screenshot workflow).
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -77,7 +77,7 @@ fn buttons() -> View {
 }
 
 /// Input row: the default/disabled/invalid matrix `examples/showcase-common`
-/// already exercises for `TextField`, plus a fourth field both `mkui.html`
+/// already exercises for `TextField`, plus a fourth field both `mikui.html`
 /// and `shadcn.html` give programmatic keyboard focus when loaded with
 /// `?focus=input` — the #353 "focused" state, mirroring exactly how the
 /// button row's fourth button already covers `?focus=button` (the default,
@@ -135,9 +135,9 @@ mod web {
     pub fn start() -> Result<(), JsValue> {
         let document = web_sys::window().unwrap().document().unwrap();
         let style = document.create_element("style")?;
-        style.set_text_content(Some(mkui_web::DEFAULT_COMPONENT_CSS));
+        style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
         document.head().unwrap().append_child(&style)?;
-        mkui_web::Mkui::new()?
+        mikui_web::Mikui::new()?
             .child(card())
             .child(buttons())
             .child(inputs())
@@ -149,10 +149,10 @@ mod web {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_runtime::NodeKind;
+    use mikui_runtime::NodeKind;
 
-    fn fixture() -> Mkui {
-        Mkui::new()
+    fn fixture() -> Mikui {
+        Mikui::new()
             .child(card())
             .child(buttons())
             .child(inputs())

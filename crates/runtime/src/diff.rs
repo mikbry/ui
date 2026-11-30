@@ -1,7 +1,7 @@
 //! Keyed-child diffing — minimal add/remove/reorder/update operations for
 //! a shuffled keyed list (#268).
 //!
-//! The classic virtual-DOM-style problem, scoped here to `mkui-runtime`'s
+//! The classic virtual-DOM-style problem, scoped here to `mikui-runtime`'s
 //! own tree: given an old child list and a new one, each item tagged with
 //! a stable key, compute the smallest set of operations that turns one
 //! into the other. "Minimal" specifically means:

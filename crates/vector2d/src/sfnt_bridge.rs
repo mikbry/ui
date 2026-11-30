@@ -1,7 +1,7 @@
 //! SFNT-loaded glyph outline → [`SlugGlyph`] extraction bridge (#169, Part
 //! B.1 of #165's Sprint 8 tail).
 //!
-//! Bridges `mkui-text`'s narrow SFNT/TrueType decoder ([`SfntFace`]) to this
+//! Bridges `mikui-text`'s narrow SFNT/TrueType decoder ([`SfntFace`]) to this
 //! crate's Slug encoder, so the wgpu Slug lane can render glyphs loaded from
 //! any SFNT font — not just the hand-authored fixtures #67's vertical slice
 //! (`tests/slug_slice.rs`) exercised. That slice hand-assembles the same
@@ -9,16 +9,16 @@
 //! [`extract_slug_glyph`] is the single fallible, reusable entry point B.2's
 //! component call sites drive instead.
 //!
-//! ## Why this lives in `mkui-vector2d`, not `mkui-text`
+//! ## Why this lives in `mikui-vector2d`, not `mikui-text`
 //!
-//! #64's layering is one-directional: `mkui-vector2d` depends on `mkui-text`,
+//! #64's layering is one-directional: `mikui-vector2d` depends on `mikui-text`,
 //! never the reverse (see the crate-root docs). `SlugGlyph`, `SlugBlobCache`,
 //! and `encode_slug_glyph` all live in this crate's [`crate::slug`] module —
-//! `mkui-text` depending back on them to host this bridge would be a
+//! `mikui-text` depending back on them to host this bridge would be a
 //! dependency cycle, which Cargo rejects outright. The extraction bridge
 //! produces exactly those types, so it lives one layer up, beside them,
-//! consuming `mkui-text`'s [`SfntFace`] the same way [`crate::outline`]
-//! already consumes its [`mkui_text::GlyphOutline`].
+//! consuming `mikui-text`'s [`SfntFace`] the same way [`crate::outline`]
+//! already consumes its [`mikui_text::GlyphOutline`].
 //!
 //! ## Fallible by typed reason
 //!
@@ -46,7 +46,7 @@
 
 use std::sync::Arc;
 
-use mkui_text::{GlyphOutline, OutlineCommand, SfntError, SfntFace};
+use mikui_text::{GlyphOutline, OutlineCommand, SfntError, SfntFace};
 
 use crate::path::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 use crate::slug::{SlugBlobCache, SlugEncodeError, SlugGlyph, SlugGlyphKey};
@@ -192,7 +192,7 @@ fn outline_to_vector_path(outline: &GlyphOutline) -> Result<VectorPath, TextExtr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_text::OutlineBounds;
+    use mikui_text::OutlineBounds;
 
     fn quad_outline() -> GlyphOutline {
         GlyphOutline {

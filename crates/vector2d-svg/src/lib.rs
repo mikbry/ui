@@ -1,15 +1,15 @@
 #![forbid(unsafe_code)]
-//! # mkui-vector2d-svg — sanitized-subset SVG parser + `mkui-vector2d` lowering
+//! # mikui-vector2d-svg — sanitized-subset SVG parser + `mikui-vector2d` lowering
 //!
 //! Renders host-supplied vector art (icons, portraits, ...) through
-//! [`mkui_vector2d`], limited to a deliberately small, explicit SVG subset
+//! [`mikui_vector2d`], limited to a deliberately small, explicit SVG subset
 //! (#201): shapes (`path circle ellipse rect line polyline polygon g defs`),
 //! linear/radial gradients with stops, and the presentation attributes
 //! `fill stroke opacity transform`. Parsing is restricted to *exactly* that
 //! subset — an element or attribute outside it is a typed [`SvgError`], never
 //! a best-effort guess or a silent pass-through.
 //!
-//! This builds on the Slug/vector substrate (`mkui-vector2d`, #137-#143,
+//! This builds on the Slug/vector substrate (`mikui-vector2d`, #137-#143,
 //! #157) already in flight for component rendering; this crate is
 //! specifically the sanitized-subset *parser*, not the component-level
 //! vector migration.
@@ -37,7 +37,7 @@
 //!
 //! Gradient *data* is fully parsed and resolved ([`gradient::Gradient`]),
 //! but no GPU adapter in this workspace can shade one yet —
-//! `mkui_wgpu::PlacedVectorPath`/`PlacedStroke` only carry a solid
+//! `mikui_wgpu::PlacedVectorPath`/`PlacedStroke` only carry a solid
 //! [`color::Color`]. Wiring gradient shading into the `slug` coverage
 //! pipeline is out of scope for this issue and tracked as a follow-up (see
 //! the PR description's "Scope decision" section).

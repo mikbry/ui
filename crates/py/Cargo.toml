@@ -1,23 +1,23 @@
 [package]
-name = "mkui-py"
+name = "mikui-py"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Python bindings for mkui UI library"
+description = "Python bindings for mikui UI library"
 
 [lib]
-name = "mkui_py"
+name = "mikui_py"
 # `rlib` added so integration tests in `tests/` can exercise the App's
 # Rust API directly without going through the Python interpreter. The
 # `cdylib` build path used by maturin still produces the Python wheel.
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mkui = { path = "../mkui" }
-mkui-core = { path = "../core" }
-mkui-runtime = { path = "../runtime", features = ["snapshot"] }
-mkui-console = { path = "../console", optional = true }
+mikui = { path = "../mkui" }
+mikui-core = { path = "../core" }
+mikui-runtime = { path = "../runtime", features = ["snapshot"] }
+mikui-console = { path = "../console", optional = true }
 showcase-common = { path = "../../examples/showcase-common" }
 
 # PyO3 — `extension-module` is a feature below, not unconditional, so
@@ -31,8 +31,8 @@ pyo3 = { workspace = true }
 # --no-default-features --features "parity-test,console"` disables it
 # so the test binary can embed Python via `auto-initialize`.
 default = ["console", "extension-module"]
-web = ["mkui/web"]
-console = ["mkui/console", "dep:mkui-console"]
+web = ["mikui/web"]
+console = ["mikui/console", "dep:mikui-console"]
 extension-module = ["pyo3/extension-module"]
 # Enables the host-side parity test (`tests/parity.rs`).
 #
@@ -47,8 +47,8 @@ extension-module = ["pyo3/extension-module"]
 parity-test = ["pyo3/auto-initialize"]
 
 [dev-dependencies]
-# Parity test reaches for `mkui_runtime::snapshot::TreeSnapshot` directly.
-mkui-runtime = { path = "../runtime", features = ["snapshot"] }
+# Parity test reaches for `mikui_runtime::snapshot::TreeSnapshot` directly.
+mikui-runtime = { path = "../runtime", features = ["snapshot"] }
 
 [build-dependencies]
 pyo3-build-config = { workspace = true }

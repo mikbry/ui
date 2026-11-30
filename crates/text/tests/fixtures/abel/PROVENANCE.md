@@ -18,4 +18,4 @@
 ```
 
 The font is committed only as a deterministic parser/rendering fixture.
-It is not the production-default mkui font.
+It is not the production-default mikui font.

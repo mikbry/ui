@@ -1,6 +1,6 @@
-# mkui Web Showcase
+# mikui Web Showcase
 
-Interactive demo of mkui components running in the browser via WebAssembly.
+Interactive demo of mikui components running in the browser via WebAssembly.
 
 ## Prerequisites
 

@@ -1,16 +1,16 @@
-//! Console-side projection of an [`mkui_runtime::AppTree`].
+//! Console-side projection of an [`mikui_runtime::AppTree`].
 //!
 //! Sprint 4: the console backend now walks the shared runtime tree instead
 //! of the old `Vec<Box<dyn Component>>` shape. Layout is still a flat list
 //! of [`Line`]s plus the [`Selectable`] records (one per interactive
-//! control — `Button` or `MenuList` item) that [`crate::high_level::Mkui`]
+//! control — `Button` or `MenuList` item) that [`crate::high_level::Mikui`]
 //! navigates and renders.
 //!
 //! Styling decisions come from the *typed* [`TextVariant`] /
 //! [`ButtonVariant`] values on each node — never from sniffing raw class
 //! strings. The one exception (#269) is the `hover:` state variant: a
 //! [`ConsoleButton`] carries its node's already-*parsed* `ResolvedStyle`
-//! (never the raw string) purely so `high_level::Mkui::render` can apply a
+//! (never the raw string) purely so `high_level::Mikui::render` can apply a
 //! `hover:` color override while that button is the current keyboard
 //! selection — a terminal's closest equivalent to mouse hover.
 //!
@@ -21,13 +21,13 @@
 //! at walk time. That meant a tree with only a `MenuList` had nothing for
 //! the run loop to navigate (it gates on "any buttons?"), and a tree mixing
 //! both only ever moved the button cursor. [`Selectable`] unifies both
-//! kinds into one `Vec` in tree-walk order; [`crate::high_level::Mkui`]
+//! kinds into one `Vec` in tree-walk order; [`crate::high_level::Mikui`]
 //! keeps a single live cursor over it, so Up/Down/Enter work the same way
 //! regardless of which kind of control is currently selected, and "is this
 //! row selected" is decided once, at render time, from that one cursor —
 //! never baked into a `Line` at walk time.
 
-use mkui_runtime::{
+use mikui_runtime::{
     ActionId, AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TextVariant,
 };
 
@@ -44,7 +44,7 @@ pub struct ConsoleButton {
     pub variant: ButtonVariant,
     pub on_press: Option<ActionId>,
     pub style: ResolvedStyle,
-    /// #245: folded in alongside `mkui-wgpu`/`mkui-web` — a disabled
+    /// #245: folded in alongside `mikui-wgpu`/`mikui-web` — a disabled
     /// button's row still renders (dimmed, see `high_level::button_styled_
     /// content`) but [`Selectable::on_activate`] refuses to hand back its
     /// action, the terminal's equivalent of "no hit rect"/"no onclick".
@@ -55,9 +55,9 @@ pub struct ConsoleButton {
 ///
 /// Carries `node` (the live `NodeId`) rather than just a copy of the
 /// value — unlike a `Button`'s fire-and-forget `on_press`, the console's
-/// typed-input edit loop ([`crate::high_level::Mkui::run`]) mutates this
+/// typed-input edit loop ([`crate::high_level::Mikui::run`]) mutates this
 /// field's `value` on every keystroke via
-/// `mkui_runtime::AppTree::set_text_field_value`, so it needs the node
+/// `mikui_runtime::AppTree::set_text_field_value`, so it needs the node
 /// identity to write back to, not just a read-time snapshot.
 #[derive(Clone, Debug)]
 pub struct ConsoleTextField {
@@ -69,7 +69,7 @@ pub struct ConsoleTextField {
 }
 
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
-/// node (written by `mkui_core::components::MenuList::lower_to_tree`).
+/// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
 pub struct ConsoleMenuItem {
     pub label: String,
@@ -84,7 +84,7 @@ pub struct ConsoleMenuItem {
     pub initial: bool,
 }
 
-/// One interactive control, in tree-walk order. [`crate::high_level::Mkui`]
+/// One interactive control, in tree-walk order. [`crate::high_level::Mikui`]
 /// keeps a single selection cursor as an index into a `Vec<Selectable>`
 /// built by [`walk_tree`], so Up/Down/Enter behave identically whether the
 /// row under the cursor is a `Button` or a `MenuList` item.
@@ -99,7 +99,7 @@ impl Selectable {
     /// The action to fire when this control is confirmed (Enter/Space),
     /// if any was registered. A `TextField` never has one — Enter instead
     /// toggles the run loop's typed-input edit mode (#312), handled
-    /// entirely in `crate::high_level::Mkui::run`, not through the
+    /// entirely in `crate::high_level::Mikui::run`, not through the
     /// `ActionRegistry`.
     pub fn on_activate(&self) -> Option<ActionId> {
         match self {
@@ -146,7 +146,7 @@ pub enum Line {
     /// as a filled/stroked rect. Everything between a `CardTop` and its
     /// matching `CardBottom` is the card's flattened children, unindented
     /// — the terminal has no nested-box model, so the border is the only
-    /// visual cue, same spirit as `mkui-wgpu`'s pre-#270 `bg-card`
+    /// visual cue, same spirit as `mikui-wgpu`'s pre-#270 `bg-card`
     /// class-driven tint being the only cue there before a real `Card`
     /// node existed.
     CardTop,
@@ -172,7 +172,7 @@ pub enum Line {
 }
 
 /// The console's view of a `ScrollArea`'s live scroll state (#337) — host-
-/// side, never tree data, same as `mkui-wgpu`'s own `HashMap<NodeId, f32>`
+/// side, never tree data, same as `mikui-wgpu`'s own `HashMap<NodeId, f32>`
 /// scroll offsets (see `NodeKind::ScrollArea`'s doc comment). `page` is the
 /// current 0-indexed page every `ScrollArea` in the tree pages through in
 /// lockstep (the console has no per-area focus model, so a single global
@@ -206,7 +206,7 @@ impl Default for ScrollWindow {
 pub struct ScrollStats {
     /// The largest `total_pages` any one top-level `ScrollArea` reported,
     /// `1` if the tree had none — what the caller clamps its stored
-    /// [`ScrollWindow::page`] against, mirroring `mkui-wgpu`'s own
+    /// [`ScrollWindow::page`] against, mirroring `mikui-wgpu`'s own
     /// post-layout scroll-offset clamp.
     pub max_total_pages: usize,
     /// How many top-level `ScrollArea`s were windowed this walk.
@@ -266,7 +266,7 @@ pub fn walk_tree(
 /// than just a rarer case to also paginate.
 fn walk_children(
     tree: &AppTree,
-    children: &[mkui_runtime::NodeId],
+    children: &[mikui_runtime::NodeId],
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     scroll: Option<ScrollWindow>,
@@ -375,7 +375,7 @@ fn walk_children(
 /// Walks the subtree into scratch buffers first — `scoped_selectables`
 /// rather than the caller's real `selectables` — so a `Button`/`MenuList`
 /// item/`TextField` on a page that *isn't* currently shown never enters the
-/// unified cursor space `high_level::Mkui` navigates: a hidden control must
+/// unified cursor space `high_level::Mikui` navigates: a hidden control must
 /// not be reachable by Up/Down any more than a hidden `Line` is visible.
 /// Only the selectables referenced by the kept window's lines are copied
 /// into `selectables` (remapped to their new global index); everything
@@ -395,7 +395,7 @@ fn walk_children(
 /// not a workaround.
 fn push_scroll_area_lines(
     tree: &AppTree,
-    children: &[mkui_runtime::NodeId],
+    children: &[mikui_runtime::NodeId],
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     scroll: ScrollWindow,
@@ -456,7 +456,7 @@ fn remap_selectable(
 }
 
 /// Decode a `"menu_list"` [`NodeKind::Custom`] node's `props` (written by
-/// `mkui_core::components::MenuList::lower_to_tree`) into one
+/// `mikui_core::components::MenuList::lower_to_tree`) into one
 /// [`ConsoleMenuItem`]/[`Line::MenuListItem`] pair per item.
 fn push_menu_list_lines(
     props: &serde_json::Value,
@@ -496,8 +496,8 @@ fn push_menu_list_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_core::components::{Button, MenuList, Mkui, Text, TextField, View};
-    use mkui_core::headless::TextVariant;
+    use mikui_core::components::{Button, MenuList, Mikui, Text, TextField, View};
+    use mikui_core::headless::TextVariant;
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -506,7 +506,7 @@ mod tests {
         let pressed = Rc::new(Cell::new(0u32));
         let pressed_in = Rc::clone(&pressed);
 
-        let app = Mkui::new().child(Button::new("ok").on_press(move || {
+        let app = Mikui::new().child(Button::new("ok").on_press(move || {
             pressed_in.set(pressed_in.get() + 1);
         }));
 
@@ -533,7 +533,7 @@ mod tests {
         let pressed = Rc::new(Cell::new(false));
         let pressed_in = Rc::clone(&pressed);
 
-        let app = Mkui::new().child(View::new().child(View::new().child(
+        let app = Mikui::new().child(View::new().child(View::new().child(
             Button::new("deep").on_press(move || {
                 pressed_in.set(true);
             }),
@@ -559,7 +559,7 @@ mod tests {
         // #312: unlike `Button`, a `TextField` carries its live `NodeId`
         // (so the console's edit loop can write back to it) and never has
         // an action to fire.
-        let app = Mkui::new().child(TextField::new("hi").placeholder("Email").invalid(true));
+        let app = Mikui::new().child(TextField::new("hi").placeholder("Email").invalid(true));
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn text_variant_drives_line_style() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             View::new()
                 .child(
                     Text::new("title")
@@ -636,11 +636,11 @@ mod tests {
     /// come back with `initial: true` — that's the only thing `walk_tree`
     /// itself decides. Whether a row renders as *currently* selected is a
     /// render-time comparison against the live cursor
-    /// (`high_level::Mkui`'s own test, `menu_list_input_moves_the_rendered_
+    /// (`high_level::Mikui`'s own test, `menu_list_input_moves_the_rendered_
     /// highlight_and_confirms`, covers that end to end).
     #[test]
     fn menu_list_walk_produces_one_selectable_per_item_with_the_right_initial_flag() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             MenuList::new()
                 .item("New Game")
                 .item("Continue")
@@ -688,7 +688,7 @@ mod tests {
 
     #[test]
     fn menu_list_defaults_initial_to_item_zero() {
-        let app = Mkui::new().child(MenuList::new().item("A").item("B").item("C"));
+        let app = Mikui::new().child(MenuList::new().item("A").item("B").item("C"));
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
@@ -712,9 +712,9 @@ mod tests {
 
     #[test]
     fn card_node_wraps_its_children_in_card_top_and_bottom_lines() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             View::new().child(
-                mkui_core::components::Card::new()
+                mikui_core::components::Card::new()
                     .child(Text::new("inside").variant(TextVariant::Body)),
             ),
         );
@@ -745,8 +745,8 @@ mod tests {
         // `Image` node's "render" is a documented `Line::Image` stub
         // carrying its dimensions — see ADR 0015's "some backend-native
         // visual cue, not pixel parity" bar for what counts as rendering.
-        let app = Mkui::new().child(mkui_core::components::Image::from_texture(
-            mkui_runtime::TextureHandle(7),
+        let app = Mikui::new().child(mikui_core::components::Image::from_texture(
+            mikui_runtime::TextureHandle(7),
             200,
             100,
         ));
@@ -772,7 +772,7 @@ mod tests {
         let pressed = Rc::new(Cell::new(false));
         let pressed_in = Rc::clone(&pressed);
 
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             Button::new("Save")
                 .disabled(true)
                 .on_press(move || pressed_in.set(true)),
@@ -803,7 +803,7 @@ mod tests {
         let fired = Rc::new(Cell::new(None));
         let fired_in = Rc::clone(&fired);
 
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             MenuList::new()
                 .item("New Game")
                 .item("Quit")
@@ -830,9 +830,9 @@ mod tests {
 
     #[test]
     fn scroll_area_content_that_fits_one_page_reports_a_single_page() {
-        let app = Mkui::new().child(
+        let app = Mikui::new().child(
             View::new().child(
-                mkui_core::components::ScrollArea::new()
+                mikui_core::components::ScrollArea::new()
                     .child(Button::new("A"))
                     .child(Button::new("B")),
             ),
@@ -859,8 +859,8 @@ mod tests {
         // Four one-line-each Button rows, two per page: page 1 of 2 must
         // show exactly "A"/"B", page 2 of 2 exactly "C"/"D".
         let build = || {
-            Mkui::new().child(
-                mkui_core::components::ScrollArea::new()
+            Mikui::new().child(
+                mikui_core::components::ScrollArea::new()
                     .child(Button::new("A"))
                     .child(Button::new("B"))
                     .child(Button::new("C"))
@@ -918,8 +918,8 @@ mod tests {
 
     #[test]
     fn scroll_area_page_past_the_end_clamps_to_the_last_page_instead_of_panicking() {
-        let app = Mkui::new().child(
-            mkui_core::components::ScrollArea::new()
+        let app = Mikui::new().child(
+            mikui_core::components::ScrollArea::new()
                 .child(Button::new("A"))
                 .child(Button::new("B")),
         );
@@ -963,9 +963,9 @@ mod tests {
     #[test]
     fn nested_scroll_area_is_not_double_paginated() {
         let build = || {
-            Mkui::new().child(
-                mkui_core::components::ScrollArea::new().child(
-                    mkui_core::components::ScrollArea::new()
+            Mikui::new().child(
+                mikui_core::components::ScrollArea::new().child(
+                    mikui_core::components::ScrollArea::new()
                         .child(Button::new("A"))
                         .child(Button::new("B"))
                         .child(Button::new("C"))

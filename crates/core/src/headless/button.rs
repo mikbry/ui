@@ -2,11 +2,11 @@ use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;
 use crate::state::State;
 
-// `ButtonVariant` lives in `mkui-runtime` so every binding sees the same
-// enum without going through `mkui-core`. The re-export below keeps the
-// historical `mkui_core::headless::ButtonVariant` path stable for the
+// `ButtonVariant` lives in `mikui-runtime` so every binding sees the same
+// enum without going through `mikui-core`. The re-export below keeps the
+// historical `mikui_core::headless::ButtonVariant` path stable for the
 // showcase + the headless builders.
-pub use mkui_runtime::ButtonVariant;
+pub use mikui_runtime::ButtonVariant;
 
 /// State for a button component
 #[derive(Debug, Clone, Default)]

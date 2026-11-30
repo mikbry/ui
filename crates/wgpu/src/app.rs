@@ -1,11 +1,11 @@
-//! Winit `ApplicationHandler` shell that drives the mkui-wgpu renderer.
+//! Winit `ApplicationHandler` shell that drives the mikui-wgpu renderer.
 //!
 //! Sprint 5 (issue #56): the app shell now drives the
-//! [`mkui_runtime::AppTree`] declarative path end-to-end. On each frame
+//! [`mikui_runtime::AppTree`] declarative path end-to-end. On each frame
 //! it walks the tree into a `Scene`, hands the scene to the renderer,
 //! and routes pointer input through the per-frame hit-test vector. The
 //! `Scene`-only constructor (`WgpuApp::new`) is retained as the
-//! low-level escape hatch — see [`crate::Mkui::with_scene`] and ADR
+//! low-level escape hatch — see [`crate::Mikui::with_scene`] and ADR
 //! 0006 §"`with_scene` as the retained low-level escape hatch".
 
 use std::cell::RefCell;
@@ -14,8 +14,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 #[cfg(feature = "slug")]
-use mkui_text::FontId;
-use mkui_text::{BitmapTextSystem, TextSystem};
+use mikui_text::FontId;
+use mikui_text::{BitmapTextSystem, TextSystem};
 
 use crate::bridge::WgpuRendererRegistry;
 use crate::theme::WgpuTheme;
@@ -36,7 +36,7 @@ use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::walker::{walk_app_tree_cached, HitTestEntry, WalkCache, WalkOptions};
 #[cfg(not(target_arch = "wasm32"))]
-use mkui_runtime::{NodeId, NodeKind, RuntimeSignal};
+use mikui_runtime::{NodeId, NodeKind, RuntimeSignal};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
@@ -44,7 +44,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// Application shell. Owns the active scene + text system (for the
 /// scene-only escape hatch path) and, when constructed via
-/// [`WgpuApp::with_app_tree`], the runtime [`mkui_core::components::Mkui`]
+/// [`WgpuApp::with_app_tree`], the runtime [`mikui_core::components::Mikui`]
 /// + the [`WgpuRendererRegistry`] for custom-component dispatch.
 ///
 /// Native targets additionally hold the `Renderer` state and the
@@ -61,7 +61,7 @@ pub struct WgpuApp {
     /// and `text_system` alone doesn't say which registered face (if any)
     /// to prefer. `None` by default, so a plain `WgpuApp` stays on the
     /// bitmap lane until a caller (declaratively, via
-    /// [`crate::Mkui::with_slug_font`]) opts a font in.
+    /// [`crate::Mikui::with_slug_font`]) opts a font in.
     #[cfg(feature = "slug")]
     slug_font_id: Option<FontId>,
     theme: WgpuTheme,
@@ -69,7 +69,7 @@ pub struct WgpuApp {
     /// escape hatch). When `Some`, `Renderer::render` is called against
     /// a tree-derived scene the app rebuilds per frame; when `None`, the
     /// original `scene` field is rendered verbatim.
-    core: Option<Rc<RefCell<mkui_core::components::Mkui>>>,
+    core: Option<Rc<RefCell<mikui_core::components::Mikui>>>,
     registry: Option<WgpuRendererRegistry>,
     #[cfg(not(target_arch = "wasm32"))]
     state: Option<WgpuAppState>,
@@ -395,7 +395,7 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             state: None,
             #[cfg(not(target_arch = "wasm32"))]
-            window_title: "mkui".to_string(),
+            window_title: "mikui".to_string(),
             #[cfg(not(target_arch = "wasm32"))]
             headless: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -453,14 +453,14 @@ impl WgpuApp {
         app
     }
 
-    /// Build a declarative-path app from a runtime [`mkui_core::components::Mkui`]
+    /// Build a declarative-path app from a runtime [`mikui_core::components::Mikui`]
     /// plus a custom-component registry. The event loop rebuilds the scene
     /// from the tree on every dirty frame (Sprint 4 substrate contract, ADR
     /// 0006) — within that rebuild, an unchanged built-in subtree is
     /// spliced from a cache rather than re-walked (#229, ADR 0006's
     /// "Update (#229)" section).
     pub fn with_app_tree(
-        core: mkui_core::components::Mkui,
+        core: mikui_core::components::Mikui,
         registry: WgpuRendererRegistry,
     ) -> Self {
         let mut app = Self::new(Scene::new(Size::new(1280.0, 720.0)));
@@ -476,9 +476,9 @@ impl WgpuApp {
     /// This is the declarative analogue of [`WgpuApp::with_text_system`]: a
     /// composite text system (bitmap + Slug + outline) handed in here survives
     /// `run` and every per-frame scene rebuild — the app never silently swaps
-    /// in the bitmap default. See [`crate::Mkui::from_core_with_text_system`].
+    /// in the bitmap default. See [`crate::Mikui::from_core_with_text_system`].
     pub fn with_app_tree_and_text_system(
-        core: mkui_core::components::Mkui,
+        core: mikui_core::components::Mikui,
         registry: WgpuRendererRegistry,
         text_system: Arc<dyn TextSystem>,
     ) -> Self {
@@ -618,11 +618,11 @@ impl WgpuApp {
         }
     }
 
-    /// Borrow the underlying core Mkui (and thus the runtime AppTree),
+    /// Borrow the underlying core Mikui (and thus the runtime AppTree),
     /// if the app was constructed via [`WgpuApp::with_app_tree`]. Tests
     /// and FFI shims call this to inspect or mutate the tree without
     /// going through the event loop.
-    pub fn core(&self) -> Option<&Rc<RefCell<mkui_core::components::Mkui>>> {
+    pub fn core(&self) -> Option<&Rc<RefCell<mikui_core::components::Mikui>>> {
         self.core.as_ref()
     }
 
@@ -665,14 +665,14 @@ impl WgpuApp {
 
     /// Register a GPU texture the host already created on this app's own
     /// [`WgpuApp::renderer`] device/queue — "already in VRAM" (#196) —
-    /// returning the handle an `mkui_core::components::Image::from_texture`
+    /// returning the handle an `mikui_core::components::Image::from_texture`
     /// call embeds into the tree. `None` if the renderer does not exist
     /// yet (see [`WgpuApp::renderer`]'s docs).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn register_texture(
         &mut self,
         view: &wgpu::TextureView,
-    ) -> Option<mkui_runtime::TextureHandle> {
+    ) -> Option<mikui_runtime::TextureHandle> {
         self.state
             .as_mut()
             .map(|s| s.renderer.register_texture(view))
@@ -682,7 +682,7 @@ impl WgpuApp {
     /// renderer does not exist (see [`WgpuApp::renderer`]'s docs) or
     /// `handle` was never registered.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn unregister_texture(&mut self, handle: mkui_runtime::TextureHandle) {
+    pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
         if let Some(state) = self.state.as_mut() {
             state.renderer.unregister_texture(handle);
         }
@@ -798,7 +798,7 @@ impl WgpuApp {
                 ) {
                     Ok(pair) => pair,
                     Err(err) => {
-                        eprintln!("mkui-wgpu: walk_app_tree error: {err}");
+                        eprintln!("mikui-wgpu: walk_app_tree error: {err}");
                         return false;
                     }
                 };
@@ -853,7 +853,7 @@ impl WgpuApp {
         true
     }
 
-    /// Per-frame entry point for a host that ticks mkui every frame of its
+    /// Per-frame entry point for a host that ticks mikui every frame of its
     /// own render loop, rather than winit's on-demand `RedrawRequested`
     /// (#177). Unlike [`WgpuApp::rebuild_scene_from_tree`], this method
     /// owns the dirty gate itself: it is safe to call unconditionally,
@@ -880,7 +880,7 @@ impl WgpuApp {
     }
 
     /// Push a surface-size update from a host that owns its own
-    /// window/surface and drives mkui through [`WgpuApp::update_frame`]
+    /// window/surface and drives mikui through [`WgpuApp::update_frame`]
     /// rather than letting this app own a winit window (#179, the
     /// host-embedding path that [`WgpuApp::update_frame`] already
     /// documents — #177). Before this method existed, that path had no
@@ -1477,10 +1477,10 @@ impl WgpuApp {
     /// event targets (#335): the nearest `ScrollArea` ancestor of the
     /// currently-focused `TextField`, if any — so paging a long form
     /// scrolls it the same way a native page would — walked via
-    /// [`mkui_runtime::Node::parent`]; or, when nothing is focused or the
+    /// [`mikui_runtime::Node::parent`]; or, when nothing is focused or the
     /// focused field has no `ScrollArea` ancestor, whichever `ScrollArea`
     /// the cursor currently hovers, mirroring [`Self::scroll_area_at`]'s
-    /// wheel-input routing rule (#328). `mkui-wgpu` has no dedicated
+    /// wheel-input routing rule (#328). `mikui-wgpu` has no dedicated
     /// scroll-area focus model yet (#335's own scope note); this is the
     /// minimal stand-in rather than inventing one.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1757,7 +1757,7 @@ impl ApplicationHandler for WgpuApp {
         let window = match event_loop.create_window(self.window_attributes()) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                eprintln!("mkui-wgpu: failed to create window: {error}");
+                eprintln!("mikui-wgpu: failed to create window: {error}");
                 event_loop.exit();
                 return;
             }
@@ -1804,7 +1804,7 @@ impl ApplicationHandler for WgpuApp {
                 }
             }
             Err(error) => {
-                eprintln!("mkui-wgpu: failed to initialize renderer: {error}");
+                eprintln!("mikui-wgpu: failed to initialize renderer: {error}");
                 event_loop.exit();
             }
         }
@@ -2070,7 +2070,7 @@ impl ApplicationHandler for WgpuApp {
                         }
                         Ok(outcome) => outcome,
                         Err(error) => {
-                            eprintln!("mkui-wgpu: render error: {error}");
+                            eprintln!("mikui-wgpu: render error: {error}");
                             event_loop.exit();
                             return;
                         }
@@ -2234,8 +2234,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn on_about_to_wait_tick_wakes_only_while_a_text_field_is_focused() {
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("hi"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
 
@@ -2280,8 +2280,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn update_frame_keeps_a_steady_caret_with_no_live_window() {
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("hi"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -2365,7 +2365,7 @@ mod tests {
             app.register_texture(&view).is_none(),
             "registering against a renderer-less app must return None, not panic"
         );
-        app.unregister_texture(mkui_runtime::TextureHandle(1)); // must not panic either
+        app.unregister_texture(mikui_runtime::TextureHandle(1)); // must not panic either
     }
 
     #[test]
@@ -2377,7 +2377,7 @@ mod tests {
 
     #[test]
     fn with_app_tree_attaches_core_and_registry() {
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let registry = WgpuRendererRegistry::with_defaults();
         let app = WgpuApp::with_app_tree(core, registry);
         assert!(app.core().is_some());
@@ -2386,10 +2386,10 @@ mod tests {
 
     #[test]
     fn with_app_tree_and_text_system_retains_supplied_system() {
-        use mkui_text::CompositeTextSystem;
+        use mikui_text::CompositeTextSystem;
         // #66: a declarative app handed a custom/composite text system must keep
         // it — never silently swap in the bitmap default.
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let registry = WgpuRendererRegistry::with_defaults();
         let ts: Arc<dyn TextSystem> = Arc::new(CompositeTextSystem::new());
         let app = WgpuApp::with_app_tree_and_text_system(core, registry, Arc::clone(&ts));
@@ -2453,12 +2453,12 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn declarative_resize_rebuilds_from_tree() {
-        use mkui_core::components::{Mkui as CoreMkui, Text};
-        use mkui_runtime::TextVariant;
+        use mikui_core::components::{Mikui as CoreMikui, Text};
+        use mikui_runtime::TextVariant;
 
         // AppTree mode (core is Some): a resize wipes the projected scene
         // and eagerly rebuilds it from the tree against the new viewport.
-        let core = CoreMkui::new().child(Text::new("hi").variant(TextVariant::Heading1));
+        let core = CoreMikui::new().child(Text::new("hi").variant(TextVariant::Heading1));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.resize_scene_viewport(Size::new(1024.0, 768.0));
@@ -2537,7 +2537,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn set_ui_scale_is_a_no_op_for_the_current_value() {
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.set_surface_size(1600, 1200, 1.0);
@@ -2569,10 +2569,10 @@ mod tests {
         // revision of this method rebuilt eagerly inside `set_surface_size`
         // itself — which cleared the dirty bit before the host's next
         // `update_frame()` call could ever observe it.
-        use mkui_core::components::{Mkui as CoreMkui, Text};
-        use mkui_runtime::TextVariant;
+        use mikui_core::components::{Mikui as CoreMikui, Text};
+        use mikui_runtime::TextVariant;
 
-        let core = CoreMkui::new().child(Text::new("hi").variant(TextVariant::Heading1));
+        let core = CoreMikui::new().child(Text::new("hi").variant(TextVariant::Heading1));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
 
@@ -2601,7 +2601,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn set_surface_size_ignores_a_zero_sized_update() {
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let before = app.scene().viewport;
@@ -2623,7 +2623,7 @@ mod tests {
         // primitive the walker (and any custom WgpuRenderable) emits
         // scales uniformly on screen — not just text, and with no
         // widget-level code change anywhere.
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.set_surface_size(1600, 1200, 1.0);
@@ -2651,7 +2651,7 @@ mod tests {
         // Neither a winit window nor a prior `set_surface_size` call exists
         // yet — there is nothing to re-sync against, so the
         // construction-time default viewport must stand untouched.
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let before = app.scene().viewport;
@@ -2738,9 +2738,9 @@ mod tests {
         // method `WindowEvent::MouseInput` calls) or clicks silently drift
         // the moment `ui_scale != 1.0`.
         use crate::types::Point;
-        use mkui_core::components::{Button, Mkui as CoreMkui};
+        use mikui_core::components::{Button, Mikui as CoreMikui};
 
-        let core = CoreMkui::new().child(Button::new("Go"));
+        let core = CoreMikui::new().child(Button::new("Go"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.set_surface_size(1600, 1200, 1.0);
@@ -2808,9 +2808,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn update_hovered_node_tracks_pointer_enter_and_leave() {
-        use mkui_core::components::{Button, Mkui as CoreMkui};
+        use mikui_core::components::{Button, Mikui as CoreMikui};
 
-        let core = CoreMkui::new().child(Button::new("Save").class("hover:bg-card"));
+        let core = CoreMikui::new().child(Button::new("Save").class("hover:bg-card"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
@@ -2861,9 +2861,9 @@ mod tests {
     #[test]
     fn hover_enter_rebuilds_the_scene_with_the_override_fill() {
         use crate::types::Primitive;
-        use mkui_core::components::{Button, Mkui as CoreMkui};
+        use mikui_core::components::{Button, Mikui as CoreMikui};
 
-        let core = CoreMkui::new().child(Button::new("Save").class("hover:bg-card"));
+        let core = CoreMikui::new().child(Button::new("Save").class("hover:bg-card"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
@@ -2925,9 +2925,9 @@ mod tests {
     #[test]
     fn hover_reconciliation_terminates_when_a_custom_renderer_oscillates_hover() {
         use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-        use mkui_core::components::Mkui as CoreMkui;
-        use mkui_core::error::MkuiError;
-        use mkui_runtime::{ButtonVariant, Node};
+        use mikui_core::components::Mikui as CoreMikui;
+        use mikui_core::error::MikuiError;
+        use mikui_runtime::{ButtonVariant, Node};
 
         struct OscillatingOverlay;
         impl WgpuRenderable for OscillatingOverlay {
@@ -2939,7 +2939,7 @@ mod tests {
                 node: &Node,
                 _props: &serde_json::Value,
                 ctx: &mut WgpuRenderCtx<'_>,
-            ) -> Result<WgpuRenderOutcome, MkuiError> {
+            ) -> Result<WgpuRenderOutcome, MikuiError> {
                 if let Some(anchor) = ctx.hits.last().copied() {
                     if ctx.hovered_node == Some(anchor.node) {
                         ctx.hits.push(HitTestEntry {
@@ -2956,7 +2956,7 @@ mod tests {
             }
         }
 
-        let core = CoreMkui::new();
+        let core = CoreMikui::new();
         let mut registry = WgpuRendererRegistry::with_defaults();
         registry.register(OscillatingOverlay);
         let mut app = WgpuApp::with_app_tree(core, registry);
@@ -3015,9 +3015,11 @@ mod tests {
     #[test]
     fn wheel_scrolls_the_scroll_area_and_a_later_click_lands_on_the_scrolled_button() {
         use crate::types::Point;
-        use mkui_core::components::{Button, Mkui as CoreMkui, ScrollArea, Text as CoreText, View};
+        use mikui_core::components::{
+            Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
+        };
 
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -3121,7 +3123,7 @@ mod tests {
     #[test]
     fn scrolling_under_a_stationary_cursor_moves_hover_to_the_newly_positioned_button() {
         use crate::types::Point;
-        use mkui_core::components::{Button, Mkui as CoreMkui, ScrollArea, View};
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, View};
 
         // The box is exactly one button tall (`h-9` = 9 * 4px = 36px,
         // matching `BUTTON_HEIGHT_PX`'s theme default), so only one of
@@ -3129,7 +3131,7 @@ mod tests {
         // scroll moves the second one into exactly the screen region the
         // first one occupied — the cursor never has to move for a
         // different node to end up under it.
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-9").child(
                 View::new()
                     .child(Button::new("Alpha").class("hover:bg-card"))
@@ -3203,9 +3205,11 @@ mod tests {
     #[test]
     fn wheel_overscroll_past_the_end_clamps_so_scrolling_back_moves_content_immediately() {
         use crate::types::Point;
-        use mkui_core::components::{Button, Mkui as CoreMkui, ScrollArea, Text as CoreText, View};
+        use mikui_core::components::{
+            Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
+        };
 
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -3270,9 +3274,11 @@ mod tests {
     #[test]
     fn pixel_delta_wheel_input_converts_physical_pixels_to_logical_before_scrolling() {
         use crate::types::Point;
-        use mkui_core::components::{Button, Mkui as CoreMkui, ScrollArea, Text as CoreText, View};
+        use mikui_core::components::{
+            Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
+        };
 
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
                     .child(CoreText::new("line one"))
@@ -3330,13 +3336,13 @@ mod tests {
     /// headroom so a single Page Down isn't already clamped to the end.
     #[cfg(not(target_arch = "wasm32"))]
     fn tall_scroll_area_app(line_count: usize) -> WgpuApp {
-        use mkui_core::components::{Mkui as CoreMkui, ScrollArea, Text as CoreText, View};
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Text as CoreText, View};
 
         let mut content = View::new();
         for i in 0..line_count {
             content = content.child(CoreText::new(format!("line {i}")));
         }
-        let core = CoreMkui::new().child(ScrollArea::new().class("h-16").child(content));
+        let core = CoreMikui::new().child(ScrollArea::new().class("h-16").child(content));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
@@ -3435,11 +3441,11 @@ mod tests {
     #[test]
     fn thumb_drag_press_and_release_do_not_arm_a_click_or_blur_a_focused_text_field() {
         use crate::types::Point;
-        use mkui_core::components::{
-            Mkui as CoreMkui, ScrollArea, Text as CoreText, TextField, View,
+        use mikui_core::components::{
+            Mikui as CoreMikui, ScrollArea, Text as CoreText, TextField, View,
         };
 
-        let core = CoreMkui::new().child(TextField::new("hi")).child(
+        let core = CoreMikui::new().child(TextField::new("hi")).child(
             ScrollArea::new().class("h-16").child({
                 let mut content = View::new();
                 for i in 0..12 {
@@ -3517,7 +3523,7 @@ mod tests {
     #[test]
     fn thumb_drag_prefers_the_visually_topmost_overlapping_scrollbar() {
         use crate::types::Point;
-        use mkui_core::components::{Mkui as CoreMkui, ScrollArea, Text as CoreText, View};
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Text as CoreText, View};
 
         let mut inner_content = View::new();
         for i in 0..12 {
@@ -3528,7 +3534,7 @@ mod tests {
         for i in 0..12 {
             outer_content = outer_content.child(CoreText::new(format!("outer {i}")));
         }
-        let core = CoreMkui::new().child(ScrollArea::new().class("h-16").child(outer_content));
+        let core = CoreMikui::new().child(ScrollArea::new().class("h-16").child(outer_content));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
@@ -3659,11 +3665,11 @@ mod tests {
     #[test]
     fn unscrollable_scroll_area_never_begins_a_thumb_drag() {
         use crate::types::Point;
-        use mkui_core::components::{Mkui as CoreMkui, ScrollArea, Text as CoreText};
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Text as CoreText};
 
         // Content fits entirely inside the box — no scrollbar is ever
         // painted for this ScrollArea.
-        let core = CoreMkui::new().child(
+        let core = CoreMikui::new().child(
             ScrollArea::new()
                 .class("h-64")
                 .child(CoreText::new("short")),
@@ -3768,8 +3774,8 @@ mod tests {
     fn key_scroll_routes_to_the_scroll_area_containing_the_focused_text_field_over_the_hovered_one()
     {
         use crate::types::Point;
-        use mkui_core::components::{
-            Mkui as CoreMkui, ScrollArea, Text as CoreText, TextField, View,
+        use mikui_core::components::{
+            Mikui as CoreMikui, ScrollArea, Text as CoreText, TextField, View,
         };
 
         // Area A: hovered by the cursor, no TextField, not scrollable.
@@ -3779,7 +3785,7 @@ mod tests {
         for i in 0..12 {
             area_b_content = area_b_content.child(CoreText::new(format!("line {i}")));
         }
-        let core = CoreMkui::new()
+        let core = CoreMikui::new()
             .child(
                 ScrollArea::new()
                     .class("h-16")
@@ -3903,10 +3909,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn rebuild_scene_from_tree_runs_the_walker() {
-        use mkui_core::components::{Mkui as CoreMkui, Text};
-        use mkui_runtime::TextVariant;
+        use mikui_core::components::{Mikui as CoreMikui, Text};
+        use mikui_runtime::TextVariant;
 
-        let core = CoreMkui::new().child(Text::new("hi").variant(TextVariant::Heading1));
+        let core = CoreMikui::new().child(Text::new("hi").variant(TextVariant::Heading1));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
@@ -3918,7 +3924,7 @@ mod tests {
         assert!(has_text, "walker should emit at least one text primitive");
     }
 
-    /// #311 regression guard. Before this fix, `Mkui::with_slug_font`'s
+    /// #311 regression guard. Before this fix, `Mikui::with_slug_font`'s
     /// `(text_system, font_id)` pair reached `WgpuApp` (the `slug` Cargo
     /// feature flipped through the whole bridge), but nothing in the render
     /// path ever called `Renderer::set_slug_font`/`expand_slug_text` against
@@ -3926,7 +3932,7 @@ mod tests {
     /// verification of the actual renderer (#171 Part B.2) already lives in
     /// `render::sfnt_slug_gpu`/`render::embedded`'s offscreen tests; this is
     /// the CPU-only proof that the bridge's `(text_system, font_id)` pair,
-    /// built exactly as `Mkui::with_slug_font`/`WgpuApp::with_app_tree_and_
+    /// built exactly as `Mikui::with_slug_font`/`WgpuApp::with_app_tree_and_
     /// text_system` build it, actually expands real Button + Card component
     /// text into Slug glyph primitives when fed through `expand_slug_text` —
     /// the same seam `Renderer::render` drives once `resumed` threads
@@ -3947,10 +3953,10 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn declarative_bridge_slug_font_expands_component_text_into_slug_glyphs() {
-        use mkui_core::components::{Button, Card, Mkui as CoreMkui, Text};
-        use mkui_runtime::{ButtonVariant, TextVariant};
-        use mkui_text::CompositeTextSystem;
-        use mkui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_core::components::{Button, Card, Mikui as CoreMikui, Text};
+        use mikui_runtime::{ButtonVariant, TextVariant};
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only fixture,
         // never bundled into this crate's shipped (non-test) code; mirrors
@@ -3966,7 +3972,7 @@ mod tests {
         let card_title = "Card Title";
         let card_description = "A short description of this card.";
 
-        let core = CoreMkui::new()
+        let core = CoreMikui::new()
             .child(Button::new(button_label).variant(ButtonVariant::Primary))
             .child(
                 Card::new()
@@ -4033,10 +4039,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn update_frame_rebuilds_on_a_dirty_tree_then_goes_quiet() {
-        use mkui_core::components::{Mkui as CoreMkui, Text};
-        use mkui_runtime::TextVariant;
+        use mikui_core::components::{Mikui as CoreMikui, Text};
+        use mikui_runtime::TextVariant;
 
-        let core = CoreMkui::new().child(Text::new("hp: 100").variant(TextVariant::Body));
+        let core = CoreMikui::new().child(Text::new("hp: 100").variant(TextVariant::Body));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
 
@@ -4050,10 +4056,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn update_frame_rebuilds_again_after_a_tree_mutation() {
-        use mkui_core::components::{Mkui as CoreMkui, Text};
-        use mkui_runtime::TextVariant;
+        use mikui_core::components::{Mikui as CoreMikui, Text};
+        use mikui_runtime::TextVariant;
 
-        let core = CoreMkui::new().child(Text::new("hp: 100").variant(TextVariant::Body));
+        let core = CoreMikui::new().child(Text::new("hp: 100").variant(TextVariant::Body));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.update_frame();
@@ -4079,9 +4085,9 @@ mod tests {
         // and hit-tests are left in place, and the tree must stay dirty
         // so a future frame retries instead of going silently quiet.
         use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-        use mkui_core::components::Mkui as CoreMkui;
-        use mkui_core::error::MkuiError;
-        use mkui_runtime::Node;
+        use mikui_core::components::Mikui as CoreMikui;
+        use mikui_core::error::MikuiError;
+        use mikui_runtime::Node;
 
         struct FailingWidget;
         impl WgpuRenderable for FailingWidget {
@@ -4093,12 +4099,12 @@ mod tests {
                 _node: &Node,
                 _props: &serde_json::Value,
                 _ctx: &mut WgpuRenderCtx<'_>,
-            ) -> Result<WgpuRenderOutcome, MkuiError> {
-                Err(MkuiError::rendering("boom"))
+            ) -> Result<WgpuRenderOutcome, MikuiError> {
+                Err(MikuiError::rendering("boom"))
             }
         }
 
-        let core = CoreMkui::new();
+        let core = CoreMikui::new();
         let mut registry = WgpuRendererRegistry::with_defaults();
         registry.register(FailingWidget);
         let mut app = WgpuApp::with_app_tree(core, registry);
@@ -4131,7 +4137,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn set_theme_is_a_no_op_for_an_identical_theme() {
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.update_frame();
@@ -4147,7 +4153,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn set_theme_with_a_new_theme_dirties_the_tree() {
-        let core = mkui_core::components::Mkui::new();
+        let core = mikui_core::components::Mikui::new();
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.update_frame();
@@ -4438,8 +4444,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn clicking_an_enabled_text_field_focuses_it() {
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("hi"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -4461,8 +4467,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn clicking_a_disabled_text_field_does_not_focus_it() {
-        let core = mkui_core::components::Mkui::new()
-            .child(mkui_core::components::TextField::new("hi").disabled(true));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi").disabled(true));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -4482,8 +4488,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn clicking_elsewhere_blurs_the_focused_text_field() {
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("hi"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -4504,8 +4510,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn typing_into_a_focused_text_field_updates_its_value_and_caret() {
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("ab"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -4524,8 +4530,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn backspace_deletes_the_char_before_the_caret() {
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("ab"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -4544,8 +4550,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn shift_arrow_left_extends_a_selection_from_the_end() {
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("abc"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("abc"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -4569,8 +4575,8 @@ mod tests {
         // (intended as copy, not yet wired to the OS clipboard) must not
         // fall through to inserting "c" and overwriting the selection —
         // Ctrl+C has no assigned shortcut today, so it must be a no-op.
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("ab"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -4593,8 +4599,8 @@ mod tests {
         // Same guard, Cmd side (#329's "including Command on macOS"):
         // `cmd_held` has no shortcut of its own yet, but it must still
         // suppress insertion rather than let the composed text through.
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("ab"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);
@@ -4613,8 +4619,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn key_press_with_nothing_focused_is_a_no_op() {
-        let core =
-            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("ab"));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
 
@@ -4627,8 +4633,8 @@ mod tests {
         // A disabled field can never actually become focused (the click
         // handler refuses it), but `apply_focused_text_field_key` defends
         // in depth against a stale/forged focus anyway.
-        let core = mkui_core::components::Mkui::new()
-            .child(mkui_core::components::TextField::new("ab").disabled(true));
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab").disabled(true));
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         let field = text_field_node(&app);

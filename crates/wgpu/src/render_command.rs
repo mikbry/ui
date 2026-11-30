@@ -39,10 +39,10 @@ pub enum RenderLane {
     /// pipeline (its own command so a future bitmap-specific pipeline can split
     /// cleanly).
     BitmapText,
-    /// Slug vector glyphs on the `mkui-vector2d-wgpu` coverage pipeline.
+    /// Slug vector glyphs on the `mikui-vector2d-wgpu` coverage pipeline.
     SlugGlyphs,
     /// Arbitrary vector path fills/strokes (#139) on the same
-    /// `mkui-vector2d-wgpu` coverage pipeline as [`RenderLane::SlugGlyphs`].
+    /// `mikui-vector2d-wgpu` coverage pipeline as [`RenderLane::SlugGlyphs`].
     VectorPath,
     /// Real backdrop blur (#187) on the dedicated `render::backdrop` pass —
     /// samples the frame itself, so (unlike every other lane) the renderer
@@ -384,8 +384,8 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn slug_glyph_primitive_routes_to_slug_lane_preserving_paint_order() {
-        use mkui_vector2d::Vec2;
-        use mkui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let slug = || {
@@ -434,7 +434,7 @@ mod tests {
     #[cfg(feature = "slug")]
     fn vector_path() -> Primitive {
         use crate::types::PlacedVectorPath;
-        use mkui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+        use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
         use std::sync::Arc;
 
         Primitive::VectorPath(PlacedVectorPath {
@@ -476,8 +476,8 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn vector_path_and_slug_glyph_are_distinct_adjacent_lanes() {
-        use mkui_vector2d::Vec2;
-        use mkui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let slug = Primitive::SlugGlyph(PlacedSlugGlyph {

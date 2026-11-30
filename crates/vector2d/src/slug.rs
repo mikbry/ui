@@ -4,7 +4,7 @@
 //! geometry into a [`SlugGlyph`] blob: a flat list of quadratic [`SlugCurve`]
 //! records plus horizontal and vertical [`BandRange`] tables that index into
 //! curve-index streams. It is the size-independent *outline* cache — distinct
-//! from `mkui-text`'s size-dependent bitmap raster cache (see crate docs).
+//! from `mikui-text`'s size-dependent bitmap raster cache (see crate docs).
 //!
 //! # Coordinate convention
 //!
@@ -63,7 +63,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::path::{Affine2, FillRule, PathCommand, Vec2, VectorPath};
-use mkui_text::{Affine2Fixed, FontId, LayoutRun, VariationSettings};
+use mikui_text::{Affine2Fixed, FontId, LayoutRun, VariationSettings};
 
 /// Immutable encoder configuration. Held by the owning [`SlugBlobCache`]; it is
 /// **not** part of [`SlugGlyphKey`] so two caches with different configs form
@@ -143,7 +143,7 @@ pub struct SlugGlyphKey {
 impl SlugGlyphKey {
     /// Propagate a Slug run's canonical identity into an outline-cache key.
     ///
-    /// This is #67's #65-side propagation seam: a [`TextRenderClass::Slug`](mkui_text::TextRenderClass)
+    /// This is #67's #65-side propagation seam: a [`TextRenderClass::Slug`](mikui_text::TextRenderClass)
     /// [`LayoutRun`] carries the registry-owned global [`FontId`], generation,
     /// and canonical variation coordinate; combined with a `glyph_id` and the
     /// outline-local `outline_transform` (canonical, **not** scene placement)
@@ -282,7 +282,7 @@ impl SlugGlyph {
     /// this contract, not a GPU buffer format — and is a **frozen external
     /// format**: `docs/reference-harness`'s committed `.slug` fixtures are
     /// documented as this exact layout (see that directory's `README.md` /
-    /// `PROVENANCE.md`) and are parsed by `mkui-wgpu`'s
+    /// `PROVENANCE.md`) and are parsed by `mikui-wgpu`'s
     /// `slug_reference_parity` test with a hand-written cursor reader, not
     /// this method. `fill_rule` (#304) is deliberately **not** part of this
     /// serialization — equality/hashing already distinguish it via
@@ -662,7 +662,7 @@ impl SlugBlobCache {
 mod tests {
     use super::*;
     use crate::path::{Bounds, FillRule};
-    use mkui_text::{Fixed16_16, FontIdAllocator, OpenTypeTag, VariationAxis};
+    use mikui_text::{Fixed16_16, FontIdAllocator, OpenTypeTag, VariationAxis};
 
     fn tag(t: &[u8; 4]) -> OpenTypeTag {
         OpenTypeTag::new(*t)
@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn cache_encode_with_units_per_em_overrides_the_cache_default_per_call() {
-        // Proves the exact plumbing `mkui-wgpu`'s `slug_text::place_slug_run`
+        // Proves the exact plumbing `mikui-wgpu`'s `slug_text::place_slug_run`
         // relies on: a shared cache (one fixed `SlugConfig`, default
         // units_per_em = 1.0) still applies a *different*, real font's
         // units-per-em when the caller passes one per glyph. `SlugGlyphKey`'s
@@ -786,7 +786,7 @@ mod tests {
             .unwrap();
         assert!(!horizontal_band_contains(&narrow, 0, 0));
 
-        // Plain `encode` (what `mkui-text`'s space-glyph / non-SFNT callers
+        // Plain `encode` (what `mikui-text`'s space-glyph / non-SFNT callers
         // use) falls back to the cache's own units_per_em (1.0 here) — same
         // outcome as `wide`.
         let via_plain_encode = cache.encode(golden_key(font_id()), &path).unwrap();

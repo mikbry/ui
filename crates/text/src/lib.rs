@@ -1,6 +1,6 @@
-//! # mkui-text — domain-neutral text system trait + from-scratch bitmap prototype.
+//! # mikui-text — domain-neutral text system trait + from-scratch bitmap prototype.
 //!
-//! `mkui-text` owns the contract every mkui backend uses to lay out and
+//! `mikui-text` owns the contract every mikui backend uses to lay out and
 //! rasterize text. Per the workspace's "own the stack" commitment, the crate
 //! never pulls in an external text-stack dependency — no `cosmic-text`,
 //! `swash`, `HarfRust`, `rustybuzz`, `skrifa`, `fontdb`, `glyphon`, `parley`,

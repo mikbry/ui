@@ -9,7 +9,7 @@
 
 use crate::theme::ImageStyle;
 use crate::types::{CornerRadii, ImageSource, PlacedImage, Rect, Scene, Size};
-use mkui_runtime::ImageFit;
+use mikui_runtime::ImageFit;
 
 /// Compute the `(uv_min, uv_max)` UV rect that reproduces `fit`ting a
 /// `natural`-sized image into a `dest`-sized box, so sampling `dest`'s full

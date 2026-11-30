@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use mkui_text::SfntFace;
+use mikui_text::SfntFace;
 
 const ABEL: &[u8] = include_bytes!("fixtures/abel/Abel-Regular.ttf");
 
@@ -55,7 +55,7 @@ fn glyph_m_outline_matches_calibrated_font_unit_bounds() {
     let moves = outline
         .commands
         .iter()
-        .filter(|c| matches!(c, mkui_text::OutlineCommand::MoveTo { .. }))
+        .filter(|c| matches!(c, mikui_text::OutlineCommand::MoveTo { .. }))
         .count();
     assert_eq!(moves, 1, "glyph M has a single contour");
 

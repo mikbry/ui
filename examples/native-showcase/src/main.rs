@@ -1,5 +1,5 @@
 //! Native showcase — drives `examples/showcase-common::create_showcase_ui`
-//! through the mkui-wgpu declarative bridge (issue #56 §7, AC #1 + #4).
+//! through the mikui-wgpu declarative bridge (issue #56 §7, AC #1 + #4).
 //!
 //! The showcase function's *content* (every section's text and component
 //! usage) is byte-unchanged from main (AC #3 — audit-grade preservation
@@ -17,7 +17,7 @@
 //! With the (default-on) `slug` feature, `main` below also selects a Slug
 //! font before `.run()` (#311) — the declarative-bridge counterpart of
 //! `examples/host-embed-wgpu`'s hand-wired `EmbeddedRenderer::set_slug_font`
-//! call (#259). This can no longer go through the one-line `mkui::run!`
+//! call (#259). This can no longer go through the one-line `mikui::run!`
 //! macro, since that macro only calls `.run()` with no seam to select a
 //! font in between; `main` below is `run!`'s own `wgpu` arm, expanded by
 //! hand with the Slug step inserted.
@@ -26,7 +26,7 @@ use showcase_common::create_showcase_ui;
 
 /// Abel (Google Fonts, SIL Open Font License 1.1) — embedded for this
 /// example only, mirroring `examples/host-embed-wgpu`'s own per-example
-/// embed (#259); never bundled into the `mkui-wgpu` library itself (font
+/// embed (#259); never bundled into the `mikui-wgpu` library itself (font
 /// choice is a host/app decision, not a library one). Only referenced
 /// under `slug`; an off-feature (`--no-default-features --features wgpu`)
 /// build never decodes it and stays on the original bitmap lane.
@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(feature = "slug")]
     let app = {
-        let mut text_system = mkui::CompositeTextSystem::new();
+        let mut text_system = mikui::CompositeTextSystem::new();
         let font_id = text_system
             .register_sfnt_face(
                 std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),

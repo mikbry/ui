@@ -2,8 +2,8 @@
 //!
 //! `ButtonVariant` and `TextVariant` belong to the runtime layer because every
 //! binding needs to set them on a node and every renderer needs to read them.
-//! `mkui-core::headless` re-exports these names so existing consumers keep
-//! the `mkui_core::headless::ButtonVariant` path (no public-API churn).
+//! `mikui-core::headless` re-exports these names so existing consumers keep
+//! the `mikui_core::headless::ButtonVariant` path (no public-API churn).
 
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ pub enum ButtonVariant {
 impl ButtonVariant {
     /// Stable integer code used by C / Python FFI to identify a variant.
     /// Order is **load-bearing** — the C header exposes the same numbers as
-    /// `MKUI_BUTTON_PRIMARY` … `MKUI_BUTTON_LINK`. Do not reorder.
+    /// `MIKUI_BUTTON_PRIMARY` … `MIKUI_BUTTON_LINK`. Do not reorder.
     pub fn from_ffi(code: i32) -> Result<Self, ButtonVariantParseError> {
         match code {
             0 => Ok(Self::Primary),

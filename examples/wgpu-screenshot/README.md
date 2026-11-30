@@ -1,6 +1,6 @@
 # wgpu screenshot capture (#354)
 
-An automated, headless screenshot pipeline for `mkui-wgpu`: drives
+An automated, headless screenshot pipeline for `mikui-wgpu`: drives
 `examples/showcase-common`'s gallery sections through #106's offscreen
 Lavapipe/Metal/DX12 harness instead of a real window, reads the result back,
 and encodes it to PNG. This closes ADR 0006's deferred "Visual regression /
@@ -13,7 +13,7 @@ For the four components that have a real shadcn/ui equivalent — Button,
 Card, Input, Scroll Area — this also compares the captured native screenshot
 against the *same* pinned shadcn/ui reference commit
 `examples/shadcn-parity` uses. Unlike that fixture, this is **not** a
-pixel-diff gate: `mkui-wgpu` is a GPU-rasterized native renderer, shadcn/ui
+pixel-diff gate: `mikui-wgpu` is a GPU-rasterized native renderer, shadcn/ui
 is browser DOM/CSS — a different rendering stack entirely, so the two were
 never going to be byte-identical. The comparison below is a side-by-side
 visual/behavioral review with a documented differences table, the same
@@ -63,7 +63,7 @@ Writes five PNGs plus `manifest.json` into `screenshots/`:
 
 - `component-gallery-{button,card,input,scroll-area,image}.png`
 
-Each capture builds an isolated `mkui_core::components::Mkui` tree holding
+Each capture builds an isolated `mikui_core::components::Mikui` tree holding
 just that one gallery section (not the whole scrollable page — see
 `src/main.rs`'s `capture_section`), at a fixed, documented canvas size
 chosen to comfortably fit that section's content with no clipping and no
@@ -89,17 +89,17 @@ backend-free `AppTree`, as part of `cargo test --workspace`.
 
 ## Comparison: native wgpu vs. shadcn/ui (pinned)
 
-| Check | `mkui-wgpu` (native) | shadcn/ui (pinned) |
+| Check | `mikui-wgpu` (native) | shadcn/ui (pinned) |
 |---|---|---|
-| Rendering stack | GPU-rasterized triangles/text via `mkui-wgpu`'s own pipeline — no DOM, no CSS, no browser. | Browser DOM + Tailwind-generated CSS. |
+| Rendering stack | GPU-rasterized triangles/text via `mikui-wgpu`'s own pipeline — no DOM, no CSS, no browser. | Browser DOM + Tailwind-generated CSS. |
 | Button corner radius | `8px` (`SpacingTokens::radius_card`, shared with Card — `crates/wgpu/src/theme.rs`). | `rounded-md` = `6px` (plain Tailwind scale, not the `--radius` token system Card's `rounded-xl` uses). |
 | Card corner radius | `8px` (`radius_card`). | `rounded-xl`, mapped to `--radius-xl: calc(var(--radius) * 1.4)` = `14px` (same gap `examples/shadcn-parity`'s own table already notes for the web comparison). |
 | Button variant → style mapping | `ButtonVariant::{Primary,Secondary,Destructive,Outline,Ghost,Link}` → `ButtonStyle` (fill/text/border per variant, `crates/wgpu/src/theme.rs`). | `cva` class map: `default`/`secondary`/`destructive`/`outline`/`ghost`/`link`, plus a `size` axis (`default`/`xs`/`sm`/`lg`/`icon*`) this gallery doesn't exercise. |
 | Disabled semantics | `ButtonProps::disabled` dims fill/text in `ButtonStyle::resolve` and the button no longer fires `on_press`; no native "disabled" concept to rely on (no DOM). | Native `disabled` attribute, `disabled:opacity-50 disabled:pointer-events-none`. |
-| Card DOM/node structure | One `NodeKind::Card` plus whatever children are pushed into it directly — no dedicated header/footer sub-component, same flat shape `examples/shadcn-parity`'s README already flags as mkui-web's own known gap (#276). | `data-slot="card"` plus distinct `card-header`/`card-title`/`card-description`/`card-content`/`card-footer` slot elements. |
+| Card DOM/node structure | One `NodeKind::Card` plus whatever children are pushed into it directly — no dedicated header/footer sub-component, same flat shape `examples/shadcn-parity`'s README already flags as mikui-web's own known gap (#276). | `data-slot="card"` plus distinct `card-header`/`card-title`/`card-description`/`card-content`/`card-footer` slot elements. |
 | Input corner radius / border | `TextFieldStyle` border + `corner_radius` (resolved per theme, `crates/wgpu/src/theme.rs`); invalid state swaps the border to a destructive-red `Stroke`, always visible once `invalid(true)` is set. | `rounded-md border border-input`; `aria-invalid:border-destructive aria-invalid:ring-destructive/20` — a ring, not a solid border swap, and only while `aria-invalid` is set. |
 | Input disabled semantics | `TextFieldProps::disabled` dims the field and the caret/selection input routing no longer arms (no native `disabled` concept). | Native `disabled` attribute, `disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none`. |
-| Scrollbar visibility | `render_scroll_area` (#328) always paints the track + thumb chrome, every frame, regardless of hover or active scrolling — there is no auto-hide state. | Radix `ScrollAreaScrollbar` fades in on hover/scroll and out otherwise (the default `ScrollArea` behavior); this capture's static screenshot necessarily shows the always-visible mkui chrome, not shadcn's resting (faded) state. |
+| Scrollbar visibility | `render_scroll_area` (#328) always paints the track + thumb chrome, every frame, regardless of hover or active scrolling — there is no auto-hide state. | Radix `ScrollAreaScrollbar` fades in on hover/scroll and out otherwise (the default `ScrollArea` behavior); this capture's static screenshot necessarily shows the always-visible mikui chrome, not shadcn's resting (faded) state. |
 | Scrollbar thumb sizing | Sized to the real content:viewport ratio via a fresh `ScrollState` built from the frame's own computed rects (`render_scroll_area`'s own doc comment). | CSS-driven thumb sizing via the Radix primitive's own internal ratio calculation — same intent, different mechanism. |
 | Scroll interaction captured here | None — this is a static render of one scroll offset (`0.0`); wheel/drag/keyboard scrolling (#335/#348) is real on this backend but out of this issue's scope (see "Out of scope" below). | N/A — same limitation applies to any static screenshot of either side. |
 | Theming mechanism | A single baked-in dark `WgpuTheme` (`crates/wgpu/src/theme.rs`'s default token set) — no runtime light/dark toggle exercised by this pipeline. | `new-york-v4`/`neutral`'s light and dark CSS variable sets, toggled via a `.dark` class. |
@@ -128,7 +128,7 @@ fixture — this table, not a follow-up issue, is the source of truth for
   - Wiring this capture into CI (today: a local, documented, reproducible
     command — same deferral `examples/shadcn-parity`'s own `capture.mjs`
     took for the same reason).
-  - A light/dark theme toggle for the native side (`mkui-wgpu` bakes in one
+  - A light/dark theme toggle for the native side (`mikui-wgpu` bakes in one
     theme today; see the table's "Theming mechanism" row) and the matching
     narrow/desktop viewport matrix `examples/shadcn-parity` exercises for
     the web side — out of this issue's stated scope, and each gallery

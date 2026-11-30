@@ -2,12 +2,12 @@
 //!
 //! [`ConsoleApp`] owns the long-lived terminal state — last observed
 //! terminal size, selected control index — that survives between frames.
-//! It is the console counterpart of `mkui_web::app::WebApp` and
-//! `mkui_wgpu::app::WgpuApp`.
+//! It is the console counterpart of `mikui_web::app::WebApp` and
+//! `mikui_wgpu::app::WgpuApp`.
 //!
-//! The high-level [`crate::high_level::Mkui`] composes [`ConsoleApp`] with a
+//! The high-level [`crate::high_level::Mikui`] composes [`ConsoleApp`] with a
 //! [`crate::renderer::ConsoleRenderer`] and the [`crate::components`]
-//! module's flatteners to turn a [`mkui_core::components`] tree into terminal
+//! module's flatteners to turn a [`mikui_core::components`] tree into terminal
 //! output without duplicating bookkeeping fields.
 
 use crate::renderer::ConsoleRenderer;
@@ -16,7 +16,7 @@ use crate::renderer::ConsoleRenderer;
 ///
 /// Holds the selection cursor and the last terminal size seen by the render
 /// loop so resize handling can compare against it. Anything that needs to
-/// survive across redraws lives here rather than in [`crate::Mkui`], which
+/// survive across redraws lives here rather than in [`crate::Mikui`], which
 /// is the per-build surface users hand a component tree to.
 ///
 /// The cursor is an index into whatever flat `Vec` of interactive controls
@@ -120,7 +120,7 @@ impl ConsoleApp {
     /// `scroll_page_down` counts up unconditionally (it has no way to know
     /// any `ScrollArea`'s real content length) and because content can
     /// shrink out from under an already-advanced page. Mirrors
-    /// `mkui-wgpu`'s own post-layout scroll-offset clamp.
+    /// `mikui-wgpu`'s own post-layout scroll-offset clamp.
     pub fn clamp_scroll_page(&mut self, total_pages: usize) {
         let max_index = total_pages.saturating_sub(1);
         if self.scroll_page > max_index {
@@ -136,7 +136,7 @@ impl ConsoleApp {
     /// an index that was valid on a longer page silently survives onto a
     /// shorter one — nothing renders as selected, and Enter/Space land on
     /// whatever stale index `self.selectables.get(...)` happens to miss.
-    /// Called from `Mkui::build_layout` right after `self.selectables` is
+    /// Called from `Mikui::build_layout` right after `self.selectables` is
     /// rebuilt, mirroring `clamp_scroll_page`'s own call site and shape.
     pub fn clamp_selected_index(&mut self, len: usize) {
         let max_index = len.saturating_sub(1);

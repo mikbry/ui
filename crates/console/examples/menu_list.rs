@@ -1,9 +1,9 @@
 //! Renders a title-screen-style `MenuList` to the terminal, interactively
 //! (issue #189).
 //!
-//! `cargo run -p mkui-console --example menu_list`
+//! `cargo run -p mikui-console --example menu_list`
 //!
-//! A `MenuList`-only tree now takes `Mkui::run`'s full alt-screen
+//! A `MenuList`-only tree now takes `Mikui::run`'s full alt-screen
 //! navigation loop, not the old non-interactive single-render path: Up/
 //! Down (or gamepad-equivalent input mapped to the same keys by a host)
 //! move the highlighted row, Enter/Space confirms it, and `q`/Esc quits.
@@ -18,8 +18,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mkui_console::Mkui;
-use mkui_core::components::MenuList;
+use mikui_console::Mikui;
+use mikui_core::components::MenuList;
 
 const ITEMS: [&str; 3] = ["New Game", "Continue", "Quit"];
 
@@ -28,7 +28,7 @@ fn main() -> std::io::Result<()> {
     let chosen_in = Rc::clone(&chosen);
 
     println!(
-        "mkui: MenuList demo (issue #189) — \"Continue\" is pre-selected.\n\
+        "mikui: MenuList demo (issue #189) — \"Continue\" is pre-selected.\n\
          Up/Down to move, Enter/Space to confirm, q to quit.\n"
     );
 
@@ -39,7 +39,7 @@ fn main() -> std::io::Result<()> {
         menu = menu.item(item);
     }
 
-    Mkui::new()?.child(menu).run()?;
+    Mikui::new()?.child(menu).run()?;
 
     match chosen.borrow().as_ref() {
         Some(label) => println!("Last confirmed: {label}"),

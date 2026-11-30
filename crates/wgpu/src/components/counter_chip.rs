@@ -27,7 +27,7 @@
 //! screen's top edge), and its x-position clamps so it never runs off the
 //! left/right edge.
 
-use mkui_text::{bitmap_scale, measure_line_width, GLYPH_ADVANCE_PX, GLYPH_CELL_WIDTH_PX};
+use mikui_text::{bitmap_scale, measure_line_width, GLYPH_ADVANCE_PX, GLYPH_CELL_WIDTH_PX};
 
 use crate::theme::CounterChipStyle;
 use crate::types::{CornerRadii, Icon, IconId, Point, Quad, Rect, Scene, Size, Stroke, TextStyle};
@@ -49,7 +49,7 @@ pub struct CounterChipRegions {
 }
 
 /// Width of `tooltip` at `text_style`'s font size, in pixels, plus a small
-/// safety margin. The base measurement is not a guess: `mkui-text::bitmap`
+/// safety margin. The base measurement is not a guess: `mikui-text::bitmap`
 /// ships the same pure, font-load-free formula (`bitmap_scale` +
 /// `measure_line_width` over the fixed-advance
 /// `GLYPH_ADVANCE_PX`/`GLYPH_CELL_WIDTH_PX` constants) that
@@ -149,7 +149,7 @@ pub fn counter_chip(
 
         let raw_text_width = tooltip_text_width_px(tooltip, &style.tooltip_text_style);
         // Cap the text to what the bubble can hold inside the viewport — a
-        // tooltip wider than the screen must shrink (mkui-text's own
+        // tooltip wider than the screen must shrink (mikui-text's own
         // wrap/ellipsis path, driven by the narrower `text_rect` below,
         // handles the overflow) rather than draw a bubble wider than the
         // screen itself.
@@ -528,7 +528,7 @@ mod tests {
         // its root: `max_glyphs_for_width` at the exact width this
         // component now hands `label()` must always fit every character —
         // not just the four reported lengths.
-        use mkui_text::max_glyphs_for_width;
+        use mikui_text::max_glyphs_for_width;
 
         let theme = WgpuTheme::default();
         let style = theme.counter_chip();
@@ -538,8 +538,8 @@ mod tests {
             let text_width = tooltip_text_width_px(&tooltip, &style.tooltip_text_style);
 
             let scale = bitmap_scale(style.tooltip_text_style.font_size_px);
-            let advance = mkui_text::GLYPH_ADVANCE_PX * scale;
-            let glyph_width = mkui_text::GLYPH_CELL_WIDTH_PX * scale;
+            let advance = mikui_text::GLYPH_ADVANCE_PX * scale;
+            let glyph_width = mikui_text::GLYPH_CELL_WIDTH_PX * scale;
             let max_glyphs = max_glyphs_for_width(text_width, advance, glyph_width);
 
             assert!(

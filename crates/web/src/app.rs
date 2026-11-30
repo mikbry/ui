@@ -1,5 +1,5 @@
 use crate::renderer::WebRenderer;
-use mkui_core::theme::{ColorTheme, ThemeMode};
+use mikui_core::theme::{ColorTheme, ThemeMode};
 use std::str::FromStr;
 use wasm_bindgen::prelude::*;
 
@@ -152,8 +152,8 @@ impl WebApp {
                 _ => "default",
             };
 
-            let _ = storage.set_item("mkui-theme-mode", theme_mode);
-            let _ = storage.set_item("mkui-color-theme", color_theme);
+            let _ = storage.set_item("mikui-theme-mode", theme_mode);
+            let _ = storage.set_item("mikui-color-theme", color_theme);
         }
     }
 
@@ -162,7 +162,7 @@ impl WebApp {
 
         if let Ok(Some(storage)) = window().local_storage() {
             // Load theme mode
-            if let Ok(Some(mode)) = storage.get_item("mkui-theme-mode") {
+            if let Ok(Some(mode)) = storage.get_item("mikui-theme-mode") {
                 self.theme_mode = match mode.as_str() {
                     "light" => ThemeMode::Light,
                     "dark" => ThemeMode::Dark,
@@ -172,7 +172,7 @@ impl WebApp {
             }
 
             // Load color theme
-            if let Ok(Some(theme_str)) = storage.get_item("mkui-color-theme") {
+            if let Ok(Some(theme_str)) = storage.get_item("mikui-color-theme") {
                 if let Ok(color_theme) = ColorTheme::from_str(&theme_str) {
                     self.color_theme = color_theme;
                     self.cached_theme_class = Some(self.color_theme.to_class().to_string());

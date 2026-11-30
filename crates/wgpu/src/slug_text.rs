@@ -3,47 +3,47 @@
 //! Slug lane, and expand a component's [`Primitive::Text`] into Slug + bitmap
 //! primitives when a Slug-registered face is selected.
 //!
-//! This is the seam between the text system and the GPU: `mkui-text` produces
-//! resolved outlines (font units, y-up) and `mkui-vector2d` encodes them into
+//! This is the seam between the text system and the GPU: `mikui-text` produces
+//! resolved outlines (font units, y-up) and `mikui-vector2d` encodes them into
 //! size-independent Slug blobs; [`place_slug_run`] places each glyph at its
 //! screen-pixel pen position and hands the renderer a [`PlacedSlugGlyph`] it
 //! can push into a [`Scene`](crate::Scene) as a
 //! [`Primitive::SlugGlyph`]. The font-unit→pixel
 //! scale and the y-up→y-down flip are applied downstream by
-//! `mkui-vector2d-wgpu`'s packing — this function only computes the pen origin
+//! `mikui-vector2d-wgpu`'s packing — this function only computes the pen origin
 //! and the per-unit scale.
 //!
 //! [`expand_slug_text`] is #171 Part B.2's component call site: it is the
-//! function a wgpu render pass drives to route `mkui-core`/`mkui-wgpu`
+//! function a wgpu render pass drives to route `mikui-core`/`mikui-wgpu`
 //! component text (every widget that renders text lowers to a
 //! [`Primitive::Text`] — there is exactly one text-bearing primitive kind in
 //! this renderer, so this one seam covers Button/Card/Label/Heading/whatever
 //! the widget set exposes without touching how any of them are authored)
 //! through the Slug lane instead of the bitmap lane.
 //!
-//! `mkui-text` never names a WGPU type (it emits outlines, not primitives); the
+//! `mikui-text` never names a WGPU type (it emits outlines, not primitives); the
 //! conversion lives here, in the renderer crate, under the `slug` feature.
 
-use mkui_text::{
+use mikui_text::{
     Affine2Fixed, FontId, HintingMode, LayoutRun, LayoutSpec, OutlineKey, TextRenderClass,
     TextSystem, VariationSettings,
 };
-use mkui_vector2d::{extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugGlyphKey};
-use mkui_vector2d_wgpu::PlacedSlugGlyph;
+use mikui_vector2d::{extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugGlyphKey};
+use mikui_vector2d_wgpu::PlacedSlugGlyph;
 
 use crate::tessellation::map_align;
 use crate::types::{Color, Point, Primitive, Rect, Size, Text, TextAlign, TextStyle};
 
 /// One glyph within a Slug-class run whose extraction into a
 /// [`PlacedSlugGlyph`] failed — the SFNT-to-Slug bridge
-/// (`mkui_vector2d::TextExtractionError`) named a composite glyph, a
+/// (`mikui_vector2d::TextExtractionError`) named a composite glyph, a
 /// non-quadratic curve, or missing outline data. The caller degrades this
 /// specific glyph to the bitmap lane (#171 Part B.2's fallible per-glyph
 /// fallback); every other glyph in the run still renders through Slug.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BitmapFallbackGlyph {
     /// Index into the source text's `chars()` (the run's
-    /// [`LayoutGlyph::cluster`](mkui_text::LayoutGlyph::cluster)) — recovers
+    /// [`LayoutGlyph::cluster`](mikui_text::LayoutGlyph::cluster)) — recovers
     /// the character to rasterize through the bitmap lane. Consulted only
     /// when `fallback_char` is `None`: a synthesized glyph with no
     /// corresponding source-text position (e.g. one of #182's ellipsis
@@ -51,7 +51,7 @@ pub struct BitmapFallbackGlyph {
     /// since `fallback_char` already names its literal character directly.
     pub cluster: u32,
     /// The literal character to rasterize, copied from the run glyph's
-    /// [`LayoutGlyph::fallback_char`](mkui_text::LayoutGlyph::fallback_char)
+    /// [`LayoutGlyph::fallback_char`](mikui_text::LayoutGlyph::fallback_char)
     /// when it is `Some` — a layout-synthesized glyph (an ellipsis) names
     /// its own character here because `cluster` does not index one. `None`
     /// for an ordinary glyph, whose character the caller recovers from
@@ -83,7 +83,7 @@ pub struct SlugRunResult {
 ///
 /// Each glyph is extracted through [`extract_slug_glyph`] (#171 Part B.2
 /// consuming #169/#170's Part B.1 bridge) when `text_system` exposes a
-/// concrete [`SfntFace`](mkui_text::SfntFace) for `run.font_id` via
+/// concrete [`SfntFace`](mikui_text::SfntFace) for `run.font_id` via
 /// [`TextSystem::sfnt_face`] — the bridge checks `cache` **before** decoding,
 /// so a warm cache never re-decodes or re-encodes. A `TextExtractionError`
 /// (composite glyph, non-quadratic curve, or missing outline data) routes the
@@ -101,7 +101,7 @@ pub struct SlugRunResult {
 /// codebase doesn't parse the SFNT `OS/2.sCapHeight` table, so nominal font
 /// size is the documented proxy metric) and `origin_px` is left **unsnapped**
 /// — #157 Phase 3's small-text baseline snap is applied downstream in
-/// `mkui-vector2d-wgpu`'s `pack`, where the frame's fresh `device_pixel_ratio`
+/// `mikui-vector2d-wgpu`'s `pack`, where the frame's fresh `device_pixel_ratio`
 /// is available every render (Codex round 1 of the Phase 3 PR review
 /// correctly rejected an earlier revision that baked a caller-supplied DPR in
 /// here, at scene-construction time, before the real per-frame DPR is known
@@ -184,7 +184,7 @@ pub fn place_slug_run(
 /// Rewrite `primitives`, expanding any [`Primitive::Text`] that resolves (laid
 /// out under `slug_font_id`) into at least one [`TextRenderClass::Slug`] run
 /// into [`Primitive::SlugGlyph`]s — #171 Part B.2's component call site: every
-/// `mkui-core`/`mkui-wgpu` widget that renders text lowers to a
+/// `mikui-core`/`mikui-wgpu` widget that renders text lowers to a
 /// [`Primitive::Text`], so this single seam covers the whole widget set
 /// without touching how any component is authored.
 ///
@@ -283,7 +283,7 @@ fn expand_text_primitive(
     // would double-apply a vertical offset on top of the baseline placement
     // below.
     let bmp_height =
-        mkui_text::GLYPH_CELL_HEIGHT_PX * mkui_text::bitmap_scale(text.style.font_size_px);
+        mikui_text::GLYPH_CELL_HEIGHT_PX * mikui_text::bitmap_scale(text.style.font_size_px);
 
     let chars: Vec<char> = text.content.chars().collect();
     let mut out = Vec::new();
@@ -360,7 +360,7 @@ fn expand_text_primitive(
 /// recovered from `glyph_id`, which `SfntProvider::classify` always sets to
 /// `normalize_bitmap_char` of the character it stands for — exact for a
 /// genuine per-character fallback, where it matches the source text 1:1.
-fn bitmap_fallback_span(glyphs: &[mkui_text::LayoutGlyph]) -> String {
+fn bitmap_fallback_span(glyphs: &[mikui_text::LayoutGlyph]) -> String {
     glyphs
         .iter()
         .filter_map(|g| g.fallback_char.or_else(|| char::from_u32(g.glyph_id)))
@@ -399,11 +399,11 @@ fn bitmap_text_primitive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_text::{
+    use mikui_text::{
         normalize_bitmap_char, CompositeTextSystem, FontQuery, GlyphCacheKey, GlyphFormat,
         GlyphImage, LayoutGlyph, LayoutSpec, SfntFace, TextError,
     };
-    use mkui_vector2d::SlugConfig;
+    use mikui_vector2d::SlugConfig;
 
     const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
 
@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn cap_height_px_reflects_the_run_font_size() {
         // #157 Phase 3: `place_slug_run` no longer snaps the baseline itself
-        // (that moved to `mkui-vector2d-wgpu::pack`, where the frame's fresh
+        // (that moved to `mikui-vector2d-wgpu::pack`, where the frame's fresh
         // `device_pixel_ratio` is available) — it only tags each placed
         // glyph with the cap-height proxy the adapter gates on.
         let (sys, run) = registered_run(12.0);
@@ -508,7 +508,7 @@ mod tests {
     fn a_glyph_id_extraction_failure_degrades_to_bitmap_fallback_not_a_dropped_glyph() {
         // Force a typed `TextExtractionError` deterministically (an
         // out-of-`u16`-range glyph id, exactly like
-        // `mkui-vector2d`'s own `sfnt_bridge` test suite) rather than relying
+        // `mikui-vector2d`'s own `sfnt_bridge` test suite) rather than relying
         // on an exotic composite-glyph fixture. Before #171 this glyph was
         // silently dropped (`continue`); it must now surface as a bitmap
         // fallback candidate instead.
@@ -551,7 +551,7 @@ mod tests {
 
     /// Builds a `Text` primitive sized to exactly one line — matching how
     /// `walker.rs::render_text`/`render_button` actually box every
-    /// mkui-core widget's text today (`Size::new(content_width, line_height)`).
+    /// mikui-core widget's text today (`Size::new(content_width, line_height)`).
     /// A box tall enough for more than one line intentionally bails
     /// `expand_slug_text` to the bitmap lane; see
     /// `a_multiline_capable_box_stays_on_the_bitmap_lane`.
@@ -678,7 +678,7 @@ mod tests {
     /// exactly those glyphs, reproducing — on the bundled, embeddable Abel
     /// fixture — the same outline-extraction failure a review caught with a
     /// real font whose ellipsis/dot glyph is a composite outline
-    /// `mkui-vector2d`'s SFNT-to-Slug bridge rejects (that font can't be
+    /// `mikui-vector2d`'s SFNT-to-Slug bridge rejects (that font can't be
     /// bundled here).
     struct ForceEllipsisExtractionFailure {
         inner: CompositeTextSystem,

@@ -1,6 +1,6 @@
-use mkui::prelude::*;
-use mkui_core::components::{Button, Card, Image, ImageFit, ScrollArea, Text, TextField, View};
-use mkui_core::headless::{ButtonVariant, TextVariant};
+use mikui::prelude::*;
+use mikui_core::components::{Button, Card, Image, ImageFit, ScrollArea, Text, TextField, View};
+use mikui_core::headless::{ButtonVariant, TextVariant};
 
 /// A 64x64 checkerboard with a distinct color pair per quadrant
 /// (orange/blue, red/yellow, green/purple, cyan/magenta — 8px cells),
@@ -9,7 +9,7 @@ use mkui_core::headless::{ButtonVariant, TextVariant};
 /// just *some* decodable PNG bytes to prove the decoded-bytes source
 /// path end to end across every backend (ADR 0015 step 7). The
 /// original 8x8 two-tone version (#196) made every demo row below
-/// illegible: `mkui-layout` has no leaf-node `h-*` override, so the
+/// illegible: `mikui-layout` has no leaf-node `h-*` override, so the
 /// `flex-1` rows' height stayed pinned at the source's native 8px no
 /// matter how wide the box grew. A larger, more clearly patterned
 /// source makes the natural-size row recognizable and the
@@ -28,8 +28,8 @@ const CHECKERBOARD_PNG: &[u8] = &[
 ];
 
 // Create the common showcase UI structure
-pub fn create_showcase_ui() -> Result<Mkui, MkuiError> {
-    Ok(Mkui::new()?
+pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
+    Ok(Mikui::new()?
         .child(
             // #328: wrapped in a `ScrollArea` instead of a plain `View` —
             // a one-token, purely structural swap (same `.class`/`.child`
@@ -210,7 +210,7 @@ pub fn create_showcase_ui() -> Result<Mkui, MkuiError> {
                                 )
                                 .child(
                                     // Text field showcase section (#312) — promoted from
-                                    // mkui-wgpu's wgpu-local chrome into the shared contract,
+                                    // mikui-wgpu's wgpu-local chrome into the shared contract,
                                     // following the same `Card` promotion pattern (#270/#301,
                                     // ADR 0015). Exercised through every backend's canonical
                                     // showcase (that ADR's step 7), not only each crate's own
@@ -284,7 +284,7 @@ pub fn create_showcase_ui() -> Result<Mkui, MkuiError> {
                                         )
                                         .child(
                                             // `flex-1` grows the box to the row's full width —
-                                            // mkui-layout's only per-leaf sizing lever (there is
+                                            // mikui-layout's only per-leaf sizing lever (there is
                                             // no standalone `w-*`/`h-*` leaf override) — while
                                             // height stays the image's own intrinsic 64px, so the
                                             // box ends up far wider than tall relative to the
@@ -376,7 +376,7 @@ pub fn create_showcase_ui() -> Result<Mkui, MkuiError> {
 // -------------------------------------------------------------------------
 
 /// Component gallery UI — a plain catalogue of every component currently
-/// promoted into the shared `mkui-core` contract (today: [`Button`] and
+/// promoted into the shared `mikui-core` contract (today: [`Button`] and
 /// [`Card`]), one section per component with its meaningful state variants
 /// shown side by side. Unlike [`create_showcase_ui`]'s marketing-style
 /// landing page, this tree carries no branding content — its only job is
@@ -388,11 +388,11 @@ pub fn create_showcase_ui() -> Result<Mkui, MkuiError> {
 /// each promotion PR — add that component's section here rather than
 /// letting the gallery go stale the way the landing-page showcase did
 /// before #310.
-pub fn create_gallery_ui() -> Result<Mkui, MkuiError> {
+pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
     // #328: wrapped in a `ScrollArea` instead of a plain `View`, same
     // additive swap `create_showcase_ui` got — content that doesn't fit
     // the window scrolls/stays reachable instead of overlapping.
-    Ok(Mkui::new()?.child(
+    Ok(Mikui::new()?.child(
         ScrollArea::new()
             .class("flex-1")
             .child(gallery_header())
@@ -423,12 +423,12 @@ fn gallery_header() -> View {
                 View::new()
                     .class("flex items-center space-x-4")
                     .child(
-                        Text::new("mkui Component Gallery")
+                        Text::new("mikui Component Gallery")
                             .variant(TextVariant::Heading2)
                             .class("text-xl font-semibold"),
                     )
                     .child(
-                        Text::new("Every shared mkui-core contract component, one section each")
+                        Text::new("Every shared mikui-core contract component, one section each")
                             .variant(TextVariant::Caption)
                             .class("text-sm text-muted-foreground mt-2"),
                     ),
@@ -614,18 +614,18 @@ pub fn image_section() -> Card {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_core::components::Mkui as CoreMkui;
-    use mkui_runtime::NodeKind;
+    use mikui_core::components::Mikui as CoreMikui;
+    use mikui_runtime::NodeKind;
 
     /// #310 — the Button section must render all six `ButtonVariant`s
     /// (primary/secondary/destructive/outline/ghost/link) plus a disabled
     /// state, side by side, inside a `Card`. Lowers into a backend-free
-    /// `mkui_core::components::Mkui` tree (no `wgpu`/`web`/`console`
+    /// `mikui_core::components::Mikui` tree (no `wgpu`/`web`/`console`
     /// feature required) so this runs under the default `--workspace` test
-    /// leg, the same way `mkui-core`'s own `components.rs` tests do.
+    /// leg, the same way `mikui-core`'s own `components.rs` tests do.
     #[test]
     fn button_section_renders_all_six_variants_plus_a_disabled_state() {
-        let app = CoreMkui::new().child(button_section());
+        let app = CoreMikui::new().child(button_section());
         let root = app.tree().get(app.tree().root()).unwrap();
         let card = app.tree().get(root.children[0]).unwrap();
         assert!(matches!(card.kind, NodeKind::Card(_)));
@@ -654,7 +654,7 @@ mod tests {
     /// carrying a footer action row, side by side.
     #[test]
     fn card_section_renders_a_default_card_and_a_card_with_action_buttons() {
-        let app = CoreMkui::new().child(card_section());
+        let app = CoreMikui::new().child(card_section());
         let root = app.tree().get(app.tree().root()).unwrap();
         let section = app.tree().get(root.children[0]).unwrap();
         assert_eq!(section.children.len(), 2, "heading + card row");
@@ -680,7 +680,7 @@ mod tests {
     /// disabled, and invalid states side by side.
     #[test]
     fn text_field_section_renders_placeholder_disabled_and_invalid_states() {
-        let app = CoreMkui::new().child(text_field_section());
+        let app = CoreMikui::new().child(text_field_section());
         let root = app.tree().get(app.tree().root()).unwrap();
         let card = app.tree().get(root.children[0]).unwrap();
         assert!(matches!(card.kind, NodeKind::Card(_)));
@@ -710,7 +710,7 @@ mod tests {
     /// coverage in a static capture.
     #[test]
     fn scroll_area_section_wraps_overflowing_content_in_a_scroll_area() {
-        let app = CoreMkui::new().child(scroll_area_section());
+        let app = CoreMikui::new().child(scroll_area_section());
         let root = app.tree().get(app.tree().root()).unwrap();
         let section = app.tree().get(root.children[0]).unwrap();
         assert_eq!(section.children.len(), 2, "heading + card");
@@ -728,7 +728,7 @@ mod tests {
     /// (natural, contain, cover) `create_showcase_ui`'s own Image card does.
     #[test]
     fn image_section_renders_natural_contain_and_cover_variants() {
-        let app = CoreMkui::new().child(image_section());
+        let app = CoreMikui::new().child(image_section());
         let root = app.tree().get(app.tree().root()).unwrap();
         let card = app.tree().get(root.children[0]).unwrap();
         assert!(matches!(card.kind, NodeKind::Card(_)));
@@ -756,13 +756,13 @@ mod tests {
 
     /// #355 — `CHECKERBOARD_PNG` must actually decode to the larger,
     /// clearly patterned 64x64 source the fix swapped in, not silently
-    /// regress back toward the illegible 8x8 original. `mkui_core`'s own
+    /// regress back toward the illegible 8x8 original. `mikui_core`'s own
     /// decoder (not the OS image tooling used to author the bytes) is
     /// what this asserts against, since that's what the showcase itself
     /// relies on at runtime via `.expect(...)`.
     #[test]
     fn checkerboard_png_decodes_to_the_64x64_fix_size() {
-        let image = mkui_core::components::Image::from_encoded(CHECKERBOARD_PNG)
+        let image = mikui_core::components::Image::from_encoded(CHECKERBOARD_PNG)
             .expect("hardcoded checkerboard PNG always decodes");
         assert_eq!(image.width(), 64);
         assert_eq!(image.height(), 64);

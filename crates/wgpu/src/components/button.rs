@@ -56,7 +56,7 @@ use crate::types::{
 #[cfg(feature = "slug")]
 use crate::types::PlacedVectorPath;
 #[cfg(feature = "slug")]
-use mkui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Stroke as PathStroke, Vec2, VectorPath};
+use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Stroke as PathStroke, Vec2, VectorPath};
 
 use super::label;
 

@@ -1,8 +1,8 @@
-# Contributing to mkui
+# Contributing to mikui
 
 ## CI cost discipline
 
-GitHub Actions billing for mkui is real money (~$1 per full PR CI run; a
+GitHub Actions billing for mikui is real money (~$1 per full PR CI run; a
 substrate PR with 3–5 review rounds is 3–5× that). `.github/workflows/ci.yml`
 already trims cost automatically:
 

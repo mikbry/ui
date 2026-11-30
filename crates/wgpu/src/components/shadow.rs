@@ -25,7 +25,7 @@ use crate::tessellation::clamp_corner_radii;
 #[cfg(feature = "slug")]
 use crate::types::{Color, CornerRadii, PlacedVectorPath};
 #[cfg(feature = "slug")]
-use mkui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 #[cfg(feature = "slug")]
 use std::sync::Arc;
 

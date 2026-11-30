@@ -121,7 +121,7 @@ pub(crate) fn image_vertices(placed: &PlacedImage, width: f32, height: f32) -> [
 /// filtering sampler, both fragment-only.
 pub(crate) fn image_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("mkui-wgpu Image Bind Group Layout"),
+        label: Some("mikui-wgpu Image Bind Group Layout"),
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -151,7 +151,7 @@ pub(crate) fn image_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupL
 /// draw does.
 pub(crate) fn image_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("mkui-wgpu Image Sampler"),
+        label: Some("mikui-wgpu Image Sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
         address_mode_w: wgpu::AddressMode::ClampToEdge,
@@ -173,11 +173,11 @@ pub(crate) fn build_image_pipeline(
     bind_group_layout: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("mkui-wgpu Image Shader"),
+        label: Some("mikui-wgpu Image Shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("image.wgsl").into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("mkui-wgpu Image Pipeline Layout"),
+        label: Some("mikui-wgpu Image Pipeline Layout"),
         bind_group_layouts: &[Some(bind_group_layout)],
         immediate_size: 0,
     });
@@ -187,7 +187,7 @@ pub(crate) fn build_image_pipeline(
         write_mask: wgpu::ColorWrites::ALL,
     })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("mkui-wgpu Image Pipeline"),
+        label: Some("mikui-wgpu Image Pipeline"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
@@ -217,7 +217,7 @@ pub(crate) fn build_image_pipeline(
 /// returning a view. `Rgba8UnormSrgb` (not plain `Rgba8Unorm`) so sampling
 /// it in `image.wgsl` linearizes RGB on read, matching every other lane's
 /// contract: composite into the linear intermediate in linear light (ADR
-/// 0006 §"Color space + blending"). `mkui_core::image::decode_rgba8`'s
+/// 0006 §"Color space + blending"). `mikui_core::image::decode_rgba8`'s
 /// output is sRGB-perceptual RGB with linear (straight) alpha — exactly
 /// what an `*Srgb` format view expects (alpha is never gamma-encoded by
 /// the format, only RGB is).
@@ -234,7 +234,7 @@ pub(crate) fn upload_rgba8_srgb(
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("mkui-wgpu Image Texture"),
+        label: Some("mikui-wgpu Image Texture"),
         size,
         mip_level_count: 1,
         sample_count: 1,
@@ -277,10 +277,10 @@ fn decode_and_upload_image(
     bytes: &[u8],
 ) -> Option<wgpu::TextureView> {
     let format = match encoding {
-        ImageEncoding::Png => mkui_runtime::ImageFormat::Png,
-        ImageEncoding::WebP => mkui_runtime::ImageFormat::WebP,
+        ImageEncoding::Png => mikui_runtime::ImageFormat::Png,
+        ImageEncoding::WebP => mikui_runtime::ImageFormat::WebP,
     };
-    let decoded = mkui_core::image::decode_rgba8(bytes, format).ok()?;
+    let decoded = mikui_core::image::decode_rgba8(bytes, format).ok()?;
     // `create_texture` validation panics on a dimension past the device's
     // advertised limit (8192 on the default limit set) rather than
     // returning an error — guard it here instead of letting a too-large
@@ -338,7 +338,7 @@ impl ImageTextures {
 
     fn build_bind_group(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mkui-wgpu Image Bind Group"),
+            label: Some("mikui-wgpu Image Bind Group"),
             layout: &self.bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -355,7 +355,7 @@ impl ImageTextures {
 
     /// Register a host-owned texture view (already in VRAM — this crate
     /// never decodes or uploads anything for it) and return the opaque
-    /// handle an `mkui_runtime::TextureHandle` embeds. `view`'s format
+    /// handle an `mikui_runtime::TextureHandle` embeds. `view`'s format
     /// should be (or be an `*Srgb` reinterpretation of) an sRGB format, the
     /// same linearize-on-sample contract [`upload_rgba8_srgb`] gives a
     /// decoded-bytes texture — otherwise the host's image looks washed out
@@ -381,7 +381,7 @@ impl ImageTextures {
     /// Resolve `source` to a bind group to draw with. `None` means: a
     /// `Host` handle nothing (or no longer) registered, or an `Encoded`
     /// decode failure — bytes that passed
-    /// `mkui_core::components::Image::from_encoded`'s construction-time
+    /// `mikui_core::components::Image::from_encoded`'s construction-time
     /// validation but somehow fail here regardless. Either way the caller
     /// skips drawing that one primitive rather than panicking the frame.
     ///
@@ -430,7 +430,7 @@ pub(crate) fn image_vertex_buffer(
 ) -> wgpu::Buffer {
     let vertices = image_vertices(placed, viewport_width, viewport_height);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("mkui-wgpu Image Vertices"),
+        label: Some("mikui-wgpu Image Vertices"),
         contents: bytemuck::cast_slice(&vertices),
         usage: wgpu::BufferUsages::VERTEX,
     })

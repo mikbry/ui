@@ -40,7 +40,7 @@
 //! simplification this headless path accepts rather than re-implementing
 //! the full interleaved `LaneDraw` sequence `render()` builds.
 
-use mkui_text::TextSystem;
+use mikui_text::TextSystem;
 
 use super::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
 use super::image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
@@ -71,7 +71,7 @@ pub fn capture_scene_rgba(
     offscreen: &OffscreenRenderer,
     scene: &Scene,
     text_system: &dyn TextSystem,
-    slug_font_id: Option<mkui_text::FontId>,
+    slug_font_id: Option<mikui_text::FontId>,
 ) -> Result<Vec<u8>, OffscreenError> {
     let (width, height) = offscreen.size();
     offscreen.clear(super::clear_color());
@@ -79,7 +79,7 @@ pub fn capture_scene_rgba(
     let device = offscreen.device();
     let queue = offscreen.queue();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("mkui-wgpu Offscreen Capture Encoder"),
+        label: Some("mikui-wgpu Offscreen Capture Encoder"),
     });
 
     let mut embedded =
@@ -150,7 +150,7 @@ fn draw_images(
     let commands = build_render_commands(&scene.primitives, classify_primitive);
     let mut clip_stack: Vec<Rect> = Vec::new();
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("mkui-wgpu Offscreen Capture Image Pass"),
+        label: Some("mikui-wgpu Offscreen Capture Image Pass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view,
             depth_slice: None,
@@ -284,7 +284,7 @@ mod tests {
     mod gpu {
         use std::sync::Arc;
 
-        use mkui_text::BitmapTextSystem;
+        use mikui_text::BitmapTextSystem;
 
         use super::super::*;
         use crate::types::{Color, CornerRadii, ImageEncoding, ImageSource, Point, Quad, Size};
@@ -340,7 +340,7 @@ mod tests {
             ]
         }
 
-        /// `cargo test -p mkui-wgpu --features gpu-tests --locked capture::tests::gpu`
+        /// `cargo test -p mikui-wgpu --features gpu-tests --locked capture::tests::gpu`
         /// — a 96×64 scene with a pure-red `Quad` on the left third, a
         /// pure-blue decoded-bytes `Image` on the right third, and the
         /// background clear color showing through the middle third. Proves

@@ -12,7 +12,7 @@ const cli = join(modules, '@tailwindcss/cli/dist/index.mjs');
 if (!existsSync(cli)) throw new Error('Install examples/web-showcase dependencies with npm ci, or set TAILWIND_NODE_MODULES.');
 const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
   ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
-const temp = mkdtempSync(join(tmpdir(), 'mkui-cascade-'));
+const temp = mkdtempSync(join(tmpdir(), 'mikui-cascade-'));
 const fixture = join(temp, 'examples/web-recipe-smoke');
 mkdirSync(fixture, { recursive: true });
 mkdirSync(join(temp, 'crates/web'), { recursive: true });
@@ -42,7 +42,7 @@ try {
     if (mode !== 'plain') {
       // Negative control reproduces the shipped ordering, without the prelude.
       let source = mode === 'regressed' ? input
-        .replace('@layer theme, base, mkui-defaults, components, utilities;', '')
+        .replace('@layer theme, base, mikui-defaults, components, utilities;', '')
         .replace('@import "tailwindcss" source(none);\n@import "../../crates/web/styles.css";',
           '@import "../../crates/web/styles.css";\n@import "tailwindcss" source(none);') : input;
       if (mode === 'showcase') {

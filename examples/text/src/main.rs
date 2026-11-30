@@ -8,7 +8,7 @@
 //!   encodes its outlines through #65, and renders "Mag" through #66's Slug lane
 //!   in a window beside a bitmap label.
 
-use mkui_text::{CompositeTextSystem, FontId, LayoutSpec, TextSystem};
+use mikui_text::{CompositeTextSystem, FontId, LayoutSpec, TextSystem};
 
 const ABEL: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
 
@@ -49,16 +49,16 @@ fn gpu_demo() -> Result<(), Box<dyn std::error::Error>> {
         "rendering {} scene primitive(s) (Abel Slug + bitmap) — close the window to exit",
         scene.primitives.len()
     );
-    mkui_wgpu::Mkui::with_scene(scene).run()?;
+    mikui_wgpu::Mikui::with_scene(scene).run()?;
     Ok(())
 }
 
 /// Compose one Abel "Mag" line on the Slug lane plus a bitmap label, in a
 /// `Scene` the renderer draws in `Scene::primitives` paint order.
 #[cfg(feature = "slug")]
-fn build_scene() -> mkui_wgpu::Scene {
-    use mkui_vector2d::{SlugBlobCache, SlugConfig};
-    use mkui_wgpu::{
+fn build_scene() -> mikui_wgpu::Scene {
+    use mikui_vector2d::{SlugBlobCache, SlugConfig};
+    use mikui_wgpu::{
         place_slug_run, Color, FontFaceId, Point, Rect, Scene, Size, Text, TextAlign, TextStyle,
     };
 

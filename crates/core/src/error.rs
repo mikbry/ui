@@ -1,4 +1,4 @@
-//! Workspace-wide error type for mkui operations.
+//! Workspace-wide error type for mikui operations.
 //!
 //! Built on `thiserror`. Variants stay narrow on purpose; if a call site does
 //! not fit cleanly, add a new variant rather than smuggle structure through a
@@ -6,16 +6,16 @@
 
 use thiserror::Error;
 
-/// Completely abstract error type for mkui operations.
+/// Completely abstract error type for mikui operations.
 ///
-/// `MkuiError` is `Send + Sync` on native targets so it can flow through
-/// `Result<_, MkuiError>` across spawned tasks if backends introduce async at
-/// the edges (e.g. `pollster::block_on` in `mkui-wgpu`). On `wasm32` the
+/// `MikuiError` is `Send + Sync` on native targets so it can flow through
+/// `Result<_, MikuiError>` across spawned tasks if backends introduce async at
+/// the edges (e.g. `pollster::block_on` in `mikui-wgpu`). On `wasm32` the
 /// `JsValue` variant is enabled and the enum is intentionally `!Send + !Sync`
 /// — errors there are local to the single-threaded WASM context.
 #[derive(Debug, Error)]
 #[non_exhaustive]
-pub enum MkuiError {
+pub enum MikuiError {
     /// Initialization error (e.g., backend failed to create a UI context).
     #[error("initialization: {0}")]
     Initialization(String),
@@ -30,7 +30,7 @@ pub enum MkuiError {
 
     /// Text-system error (font registration, layout, rasterization).
     #[error("text: {0}")]
-    Text(#[from] mkui_text::TextError),
+    Text(#[from] mikui_text::TextError),
 
     /// Error surfaced by the web/WASM backend's `JsValue` boundary.
     ///
@@ -47,7 +47,7 @@ pub enum MkuiError {
     Generic(String),
 }
 
-impl MkuiError {
+impl MikuiError {
     pub fn initialization(message: impl Into<String>) -> Self {
         Self::Initialization(message.into())
     }
@@ -65,28 +65,28 @@ impl MkuiError {
     }
 }
 
-impl From<String> for MkuiError {
+impl From<String> for MikuiError {
     fn from(msg: String) -> Self {
-        MkuiError::Generic(msg)
+        MikuiError::Generic(msg)
     }
 }
 
-impl From<&str> for MkuiError {
+impl From<&str> for MikuiError {
     fn from(msg: &str) -> Self {
-        MkuiError::Generic(msg.to_string())
+        MikuiError::Generic(msg.to_string())
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-impl From<wasm_bindgen::JsValue> for MkuiError {
+impl From<wasm_bindgen::JsValue> for MikuiError {
     fn from(value: wasm_bindgen::JsValue) -> Self {
-        MkuiError::JsValue(value)
+        MikuiError::JsValue(value)
     }
 }
 
-// `MkuiError` must stay `Send + Sync` on native targets (rustdoc on the enum
+// `MikuiError` must stay `Send + Sync` on native targets (rustdoc on the enum
 // promises it so backends can carry errors across spawned tasks, e.g.
-// `pollster::block_on` in `mkui-wgpu`). This whole module — rather than just
+// `pollster::block_on` in `mikui-wgpu`). This whole module — rather than just
 // the one `#[test]` — is native-only: on `wasm32` nothing would be left in
 // it once the assertion is cfg'd out, leaving a dangling `use super::*;`.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -94,9 +94,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mkui_error_is_send_sync_on_native() {
+    fn mikui_error_is_send_sync_on_native() {
         fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<MkuiError>();
+        assert_send_sync::<MikuiError>();
     }
 }
 
@@ -105,24 +105,24 @@ mod wasm_tests {
     use super::*;
     use wasm_bindgen::JsValue;
 
-    // Exercises the acceptance criterion directly: `MkuiError` must keep an
+    // Exercises the acceptance criterion directly: `MikuiError` must keep an
     // ergonomic `JsValue` conversion on wasm32 (`?` through `From`) without
     // relying on thiserror's `#[from]` error-source machinery, which
     // `JsValue` cannot satisfy (it is not `std::error::Error`).
-    fn convert(result: Result<(), JsValue>) -> Result<(), MkuiError> {
+    fn convert(result: Result<(), JsValue>) -> Result<(), MikuiError> {
         result?;
         Ok(())
     }
 
     #[test]
-    fn js_value_converts_into_mkui_error_through_try_operator() {
+    fn js_value_converts_into_mikui_error_through_try_operator() {
         let err = convert(Err(JsValue::from_str("boom"))).unwrap_err();
-        assert!(matches!(err, MkuiError::JsValue(_)));
+        assert!(matches!(err, MikuiError::JsValue(_)));
     }
 
     #[test]
     fn js_value_error_display_includes_the_debug_rendering() {
-        let err = MkuiError::from(JsValue::from_str("boom"));
+        let err = MikuiError::from(JsValue::from_str("boom"));
         assert!(err.to_string().starts_with("js: "));
     }
 }

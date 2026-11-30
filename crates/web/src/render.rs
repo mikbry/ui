@@ -1,16 +1,16 @@
-//! Web renderer — walks an [`mkui_runtime::AppTree`] and produces DOM.
+//! Web renderer — walks an [`mikui_runtime::AppTree`] and produces DOM.
 //!
 //! Sprint 4: the renderer consumes the runtime tree directly. Built-in node
 //! kinds (`View`, `Text`, `Button`) render through fixed paths inside this
 //! module; [`NodeKind::Custom`] dispatches through [`WebRendererRegistry`]
 //! keyed by `type_name`, so downstream crates can plug in `Card`, `Tabs`,
-//! `Separator`, … without forking `mkui-web`.
+//! `Separator`, … without forking `mikui-web`.
 //!
 //! ## Adding a custom component
 //!
 //! ```ignore
-//! use mkui_web::render::{CustomWebRenderable, WebRendererRegistry};
-//! use mkui_runtime::AppTree;
+//! use mikui_web::render::{CustomWebRenderable, WebRendererRegistry};
+//! use mikui_runtime::AppTree;
 //! use wasm_bindgen::JsValue;
 //! use web_sys::{Document, Element};
 //!
@@ -37,7 +37,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use mkui_runtime::{
+use mikui_runtime::{
     AppTree, ButtonVariant, ImageFit, ImageFormat, ImageSource, NodeId, NodeKind, RuntimeSignal,
 };
 use wasm_bindgen::prelude::*;
@@ -142,8 +142,8 @@ impl WebRendererRegistry {
             return fallback(document, props, self, tree);
         }
         let msg = format!(
-            "mkui-web: no renderer registered for custom node type {type_name:?}. \
-             Register a CustomWebRenderable via Mkui::register or install a fallback."
+            "mikui-web: no renderer registered for custom node type {type_name:?}. \
+             Register a CustomWebRenderable via Mikui::register or install a fallback."
         );
         debug_assert!(false, "{msg}");
         Err(JsValue::from_str(&msg))
@@ -267,8 +267,8 @@ fn render_node(
 
 fn render_button(
     tree: &AppTree,
-    node: &mkui_runtime::Node,
-    b: &mkui_runtime::ButtonProps,
+    node: &mikui_runtime::Node,
+    b: &mikui_runtime::ButtonProps,
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
@@ -307,7 +307,7 @@ fn render_button(
             // FnMut(JsValue)`, so a borrowed `&AppTree` can't cross into
             // the closure — but a thread-local pointer (the pre-#305
             // design) is scoped to the *process*, not the mount: a second
-            // `Mkui::run()` in the same document overwrites it, so a stale
+            // `Mikui::run()` in the same document overwrites it, so a stale
             // closure from the first mount resolves its action against the
             // second mount's registry whenever the two reuse the same raw
             // `ActionId`. Cloning `owner` here ties resolution to the exact
@@ -332,14 +332,14 @@ fn render_button(
 }
 
 /// Fire `(index, generation)` against `owner` and propagate its
-/// [`mkui_runtime::RuntimeCtx`] signals to that tree.
+/// [`mikui_runtime::RuntimeCtx`] signals to that tree.
 ///
 /// ## Listener ownership
 ///
 /// Each button's onclick closure (installed in [`render_button`]) holds a
 /// strong `Rc` clone of the tree it was rendered from — not a lookup
 /// through shared/global state. That is what scopes dispatch to "the tree
-/// that owns the mount": two `Mkui::run()` calls in the same document, even
+/// that owns the mount": two `Mikui::run()` calls in the same document, even
 /// if their trees allocated the same raw `ActionId`, each resolve through
 /// their own closure's own `owner`, never each other's.
 ///
@@ -358,7 +358,7 @@ fn render_button(
 /// non-dirty `RuntimeCtx` with no emitted signals, so a stale click is a
 /// silent no-op rather than firing a recycled slot's unrelated callback.
 fn fire_action(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
-    let id = mkui_runtime::ActionId::from_raw(index, generation);
+    let id = mikui_runtime::ActionId::from_raw(index, generation);
     // Fire on an immutable borrow (the registry only needs `&self`), then
     // re-borrow mutably to propagate the dirty bit if needed. Splitting the
     // borrows keeps `RefCell` happy without holding a mutable borrow across
@@ -377,7 +377,7 @@ fn fire_action(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> boo
 
 /// Convert a UTF-16 code-unit offset (the unit JS string indices and a
 /// native `<input>`'s `selectionStart`/`selectionEnd` use) into a UTF-8
-/// byte offset into `s` (#312 — the unit `mkui_runtime::TextFieldProps`
+/// byte offset into `s` (#312 — the unit `mikui_runtime::TextFieldProps`
 /// carries). Required because the two units diverge for any character
 /// outside the Basic Latin range (accents, CJK, emoji): treating a
 /// `selectionStart` value as a byte offset directly would misplace the
@@ -394,7 +394,7 @@ fn utf16_offset_to_byte_offset(s: &str, utf16_offset: usize) -> usize {
 }
 
 /// The inverse of [`utf16_offset_to_byte_offset`] (#329): convert a UTF-8
-/// byte offset — the unit `mkui_runtime::TextFieldProps::caret`/`anchor`
+/// byte offset — the unit `mikui_runtime::TextFieldProps::caret`/`anchor`
 /// carry — into the UTF-16 code-unit offset `setSelectionRange` expects.
 /// Needed to restore a field's supplied `caret`/`anchor` on render, the
 /// mirror image of [`sync_text_field`] reading them back out.
@@ -422,7 +422,7 @@ fn byte_offset_to_utf16_offset(s: &str, byte_offset: usize) -> usize {
 /// (`start <= end`) regardless of which end the user is actually dragging
 /// from; `selectionDirection` says which end is the live caret, so this
 /// re-derives the directional `(caret, anchor)` pair
-/// `mkui_runtime::TextFieldProps` carries, then converts both from UTF-16
+/// `mikui_runtime::TextFieldProps` carries, then converts both from UTF-16
 /// code units to UTF-8 bytes via `utf16_offset_to_byte_offset`. Returns
 /// `true` if anything in the tree actually changed.
 fn sync_text_field(
@@ -456,7 +456,7 @@ fn sync_text_field(
 }
 
 /// Focus the `TextField` node at `(index, generation)` as `owner`'s one
-/// live [`mkui_runtime::AppTree::focused_text_field`] (#312). Called from
+/// live [`mikui_runtime::AppTree::focused_text_field`] (#312). Called from
 /// a `TextField`'s `onfocus` closure installed in [`render_text_field`].
 fn focus_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -> bool {
     let id = NodeId::from_raw(index, generation);
@@ -465,15 +465,15 @@ fn focus_text_field(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) -
 
 /// Blur whichever `TextField` is focused in `owner`, if any (#312). Called
 /// from a `TextField`'s `onblur` closure — a singleton clear, same as
-/// [`mkui_runtime::AppTree::blur_text_field`] itself, since only one field
+/// [`mikui_runtime::AppTree::blur_text_field`] itself, since only one field
 /// is ever focused at a time.
 fn blur_text_field(owner: &Rc<RefCell<AppTree>>) -> bool {
     owner.borrow_mut().blur_text_field()
 }
 
-/// Renders [`mkui_runtime::NodeKind::TextField`] (#312) through a real
+/// Renders [`mikui_runtime::NodeKind::TextField`] (#312) through a real
 /// `<input>` — a native element gets focus/caret/selection, keyboard
-/// editing, and IME composition for free, which is exactly the "mkui-web
+/// editing, and IME composition for free, which is exactly the "mikui-web
 /// becomes a renderer of the contract" promise ADR 0015 describes for
 /// `Card`, now for an interactive leaf instead of a static container.
 /// `disabled`/`invalid` map to the real `disabled` attribute and the
@@ -487,8 +487,8 @@ fn blur_text_field(owner: &Rc<RefCell<AppTree>>) -> bool {
 /// restores the supplied `caret`/`anchor` on the native element at render
 /// time — `set_value` alone always leaves the caret at the end.
 fn render_text_field(
-    node: &mkui_runtime::Node,
-    field: &mkui_runtime::TextFieldProps,
+    node: &mikui_runtime::Node,
+    field: &mikui_runtime::TextFieldProps,
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
@@ -617,16 +617,16 @@ fn render_text_field(
 /// Renders an `Image` node (#196).
 ///
 /// [`ImageSource::Encoded`] gets the "native `<img>`" half of the issue's
-/// web option: the bytes mkui-core already decoded once (to validate them
+/// web option: the bytes mikui-core already decoded once (to validate them
 /// and recover `width`/`height`) are handed to the browser's *own* decoder
-/// as a `data:` URI, so mkui-web never re-decodes or re-encodes anything.
+/// as a `data:` URI, so mikui-web never re-decodes or re-encodes anything.
 /// [`ImageSource::Texture`] has no web equivalent — a host's GPU texture
 /// handle names a resource this backend cannot see — so it renders as the
 /// documented placeholder `styles.css`/`DEFAULT_COMPONENT_CSS` style under
 /// `.image-texture-placeholder`.
 fn render_image(
-    node: &mkui_runtime::Node,
-    img: &mkui_runtime::ImageProps,
+    node: &mikui_runtime::Node,
+    img: &mikui_runtime::ImageProps,
     document: &Document,
 ) -> Result<Element, JsValue> {
     let fit_class = match img.fit {

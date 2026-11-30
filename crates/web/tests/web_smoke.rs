@@ -1,13 +1,13 @@
-//! Smoke tests for the `mkui-web` backend contract.
+//! Smoke tests for the `mikui-web` backend contract.
 //!
 //! The DOM-touching paths only work in a real browser, but the contract
 //! surface — the prelude re-exports + the `WebRendererRegistry` — is pure
-//! Rust and can be checked natively. Backend-level construction (`Mkui::new`)
-//! is browser-only; we exercise the lowering through `mkui_core::Mkui`
+//! Rust and can be checked natively. Backend-level construction (`Mikui::new`)
+//! is browser-only; we exercise the lowering through `mikui_core::Mikui`
 //! which is host-runnable.
 
-use mkui_runtime::NodeKind;
-use mkui_web::prelude::*;
+use mikui_runtime::NodeKind;
+use mikui_web::prelude::*;
 
 #[test]
 fn registry_starts_without_custom_renderers() {
@@ -19,7 +19,7 @@ fn registry_starts_without_custom_renderers() {
 
 #[test]
 fn nested_view_tree_lowers_into_runtime_with_correct_counts() {
-    let core = mkui_core::components::Mkui::new()
+    let core = mikui_core::components::Mikui::new()
         .child(Text::new("Title").variant(TextVariant::Heading1))
         .child(
             View::new()
@@ -48,7 +48,7 @@ fn card_and_disabled_button_lower_into_runtime_correctly() {
     // #270 + #245: the Card promotion and the button-disabled fold-in,
     // exercised through the same lowering path `render_tree` consumes
     // (DOM construction itself needs a real browser — see the module doc).
-    let core = mkui_core::components::Mkui::new().child(
+    let core = mikui_core::components::Mikui::new().child(
         Card::new()
             .class("p-6")
             .child(Text::new("inside"))
@@ -73,7 +73,7 @@ fn text_field_lowers_into_runtime_with_its_props() {
     // #312: exercised through the same lowering path `render_tree`
     // consumes — DOM construction itself needs a real browser (see the
     // module doc).
-    let core = mkui_core::components::Mkui::new().child(
+    let core = mikui_core::components::Mikui::new().child(
         TextField::new("hi")
             .placeholder("Email")
             .disabled(false)

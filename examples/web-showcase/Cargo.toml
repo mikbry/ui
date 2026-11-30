@@ -10,10 +10,10 @@ crate-type = ["cdylib"]
 
 [dependencies]
 showcase-common = { path = "../showcase-common", features = ["web"] }
-mkui = { path = "../../crates/mkui", features = ["web"] }
+mikui = { path = "../../crates/mkui", features = ["web"] }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true }
 
 [features]
 default = ["console_error_panic_hook"]
-console_error_panic_hook = ["mkui/console_error_panic_hook"]
+console_error_panic_hook = ["mikui/console_error_panic_hook"]

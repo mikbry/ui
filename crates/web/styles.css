@@ -1,9 +1,9 @@
-/* Opt-in component defaults. Order mkui-defaults after reset/base layers and
+/* Opt-in component defaults. Order mikui-defaults after reset/base layers and
    before application override layers (including Tailwind utilities).
    See README.md for the layer-order declaration. No reset or
    global theme: variables are read from the application, with neutral fallbacks.
    A low-priority layer and zero-specificity selectors allow consumer overrides. */
-@layer mkui-defaults {
+@layer mikui-defaults {
   :where(.card) {
     background-color: var(--card, #fff);
     color: var(--card-foreground, #18181b);
@@ -24,7 +24,7 @@
      directly — no extra wrapper/overflow:hidden needed. `object-fit`
      governs contain/cover once the box's CSS size (set via application
      `w-*`/`h-*` classes, same as any other node) differs from the
-     `width`/`height` attributes mkui-web sets from the node's intrinsic
+     `width`/`height` attributes mikui-web sets from the node's intrinsic
      size. */
   :where(img.image) {
     display: block;
@@ -58,8 +58,8 @@
 
   /* #312: a real <input>, styled through the same opt-in recipe as .card
      above. aria-invalid is the shadcn convention (not a built-in shadcn
-     Input visual, but mkui's own visible treatment for it, matching
-     mkui-wgpu's destructive-stroke chrome and mkui-console's marker). */
+     Input visual, but mikui's own visible treatment for it, matching
+     mikui-wgpu's destructive-stroke chrome and mikui-console's marker). */
   :where(.text-field) {
     background-color: var(--background, #fff);
     color: var(--foreground, #18181b);

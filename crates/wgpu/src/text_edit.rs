@@ -79,7 +79,7 @@ impl TextEditState {
     }
 
     /// Build state from an existing `(value, caret, anchor)` triple — the
-    /// shape `mkui_runtime::TextFieldProps` carries (#312) — rather than
+    /// shape `mikui_runtime::TextFieldProps` carries (#312) — rather than
     /// always placing the caret at the end like [`Self::new`]. `caret`/
     /// `anchor` are clamped to a valid char boundary within `value` the
     /// same way `AppTree::set_text_field_value` does, so a caller
@@ -112,7 +112,7 @@ impl TextEditState {
     /// no selection, otherwise the byte offset the selection extends
     /// *from* (which may be before or after [`Self::caret`]). Unlike
     /// [`Self::selection`], this is not normalized to `start <= end`: it's
-    /// the shape `mkui_runtime::TextFieldProps::anchor` carries, so a
+    /// the shape `mikui_runtime::TextFieldProps::anchor` carries, so a
     /// caller writing this state back into the tree (e.g. after a
     /// Shift+Left/Right key) round-trips it exactly rather than losing
     /// which end is the moving one.
@@ -287,7 +287,7 @@ impl TextEditState {
     }
 
     /// Insert host-supplied clipboard text at the caret, replacing the
-    /// selection. `mkui` never reads the OS clipboard itself (#206) — the
+    /// selection. `mikui` never reads the OS clipboard itself (#206) — the
     /// host hands the string in after reading it.
     pub fn paste(&mut self, s: &str) {
         self.insert_str(s);
@@ -434,7 +434,7 @@ fn strip_line_breaks_with_cursor(s: &str, cursor: usize) -> (std::borrow::Cow<'_
 /// The byte offset of the char immediately before `byte_idx` (which must be
 /// a valid char boundary), or `0` at the start of the string.
 /// Clamp `pos` to `[0, s.len()]`, then snap down to the nearest UTF-8 char
-/// boundary at or before it (#312). Mirrors `mkui_runtime::tree`'s private
+/// boundary at or before it (#312). Mirrors `mikui_runtime::tree`'s private
 /// helper of the same name/shape — kept duplicated rather than shared
 /// across the crate boundary, same as the rest of this module's pure
 /// byte-offset logic.

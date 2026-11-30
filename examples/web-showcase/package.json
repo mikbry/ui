@@ -1,5 +1,5 @@
 {
-  "name": "mkui-web-showcase",
+  "name": "mikui-web-showcase",
   "version": "0.1.0",
   "scripts": {
     "build-css": "npx @tailwindcss/cli -i ./styles.css -o ./dist/styles.css --minify",

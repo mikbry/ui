@@ -17,9 +17,9 @@
 
 use std::sync::Arc;
 
-use mkui_text::{CompositeTextSystem, FontId, LayoutSpec, TextRenderClass, TextSystem};
-use mkui_vector2d::{SlugBlobCache, SlugConfig};
-use mkui_vector2d_wgpu::{PlacedSlugGlyph, SlugAdapter};
+use mikui_text::{CompositeTextSystem, FontId, LayoutSpec, TextRenderClass, TextSystem};
+use mikui_vector2d::{SlugBlobCache, SlugConfig};
+use mikui_vector2d_wgpu::{PlacedSlugGlyph, SlugAdapter};
 
 use super::offscreen::{OffscreenRenderer, BYTES_PER_PIXEL};
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
@@ -106,7 +106,7 @@ fn render_slug(
 /// A solid-red fullscreen-triangle pipeline that stands in for the bitmap/UI
 /// lane in the cross-provider compositing test.
 ///
-/// `mkui-wgpu`'s production bitmap render path (the `UiTriangles` /
+/// `mikui-wgpu`'s production bitmap render path (the `UiTriangles` /
 /// `BitmapText` arm of `Renderer::render`) lives inside the windowed
 /// `Renderer` and is wired to its private `ui_pipeline`, viewport projection,
 /// and per-frame tessellation. Reaching that machinery from a surfaceless test

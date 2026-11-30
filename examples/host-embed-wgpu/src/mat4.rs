@@ -1,7 +1,7 @@
 //! Minimal column-major 4x4 matrix math for the host's own 3D pass.
 //!
 //! The example is a "host" standing in for a real game/engine — it is not
-//! part of mkui's own render stack, so it hand-rolls just enough matrix math
+//! part of mikui's own render stack, so it hand-rolls just enough matrix math
 //! to place and spin a cube rather than pulling in a general-purpose linear
 //! algebra crate for one rotating mesh. `Mat4` is column-major (four
 //! columns of four `f32`s), matching WGSL's `mat4x4<f32>` uniform layout

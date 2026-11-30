@@ -1,7 +1,7 @@
-//! Scene-emitting UI components for mkui-wgpu.
+//! Scene-emitting UI components for mikui-wgpu.
 //! Components are small free functions that append primitives to a `Scene`.
 //!
-//! The surface mirrors [`miklabs/ui`] (`mkui-core::components`) and
+//! The surface mirrors [`miklabs/ui`] (`mikui-core::components`) and
 //! [shadcn/ui]: every view is composed from `Card`, `Button`, `TextField`,
 //! `Slider`, `Toggle`, `ChipGroup`, `SegmentedSelect`, `Scrollbar`, `Swatch`,
 //! `Label`, `Text`. Each component takes a `variant` and a `size` and
@@ -45,7 +45,7 @@
 //! [`segmented_select`] are pure render functions — they take whatever
 //! `checked`/`fraction`/`selected` the caller holds this frame and draw it,
 //! same as every other widget here. The actual keyboard/gamepad-driven state
-//! transitions live in [`mkui_core::headless`] (`Toggle`, `Slider`,
+//! transitions live in [`mikui_core::headless`] (`Toggle`, `Slider`,
 //! `SegmentedSelect`): identical logic across every backend, which a future
 //! gamepad-button mapping (#203) also calls into. See each module's doc
 //! comment for the paired headless type.

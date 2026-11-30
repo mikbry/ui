@@ -3,8 +3,8 @@ requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "mkui-py"
-description = "Python bindings for mkui cross-platform UI library"
+name = "mikui-py"
+description = "Python bindings for mikui cross-platform UI library"
 license = { text = "MIT OR Apache-2.0" }
 authors = [
     { name = "miklabs", email = "contact@miklabs.com" }
@@ -37,4 +37,4 @@ Documentation = "https://docs.miklabs.com/ui"
 
 [tool.maturin]
 features = ["pyo3/extension-module"]
-module-name = "mkui_py"
+module-name = "mikui_py"

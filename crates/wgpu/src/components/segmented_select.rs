@@ -16,7 +16,7 @@
 //! `to_target(index)`.
 //!
 //! Keyboard/gamepad operability (issue #190) is delivered by
-//! [`mkui_core::headless::SegmentedSelect`] — its `handle_key_down` already
+//! [`mikui_core::headless::SegmentedSelect`] — its `handle_key_down` already
 //! moves `selected` on the arrow keys / Home / End, and is the hook a
 //! future gamepad-button mapping (#203) would call into. This widget only
 //! renders whatever `selected` the caller currently holds each frame.
@@ -213,7 +213,7 @@ mod tests {
     /// selection without any logic of its own.
     #[test]
     fn headless_segmented_select_arrow_keys_drive_the_highlighted_segment() {
-        use mkui_core::headless::{
+        use mikui_core::headless::{
             KeyboardInteractable, SegmentedSelect as HeadlessSegmentedSelect,
         };
 

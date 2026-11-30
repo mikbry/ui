@@ -1,6 +1,6 @@
 //! Minimal native-window example.
 //!
-//! Opens a winit window via `Mkui::run()` and paints a clear color plus a
+//! Opens a winit window via `Mikui::run()` and paints a clear color plus a
 //! single quad emitted by the existing `Scene` API. This is the smoke
 //! test referenced by issue #20's acceptance criteria — the window
 //! shouldn't show anything more elaborate than that, so any visual
@@ -10,7 +10,7 @@
 //! workspace package, so the `-p <package>` form is correct — not the
 //! `cargo run --example <name>` form, which does not apply here.
 
-use mkui_wgpu::{Color, CornerRadii, Mkui, Point, Primitive, Quad, Rect, Scene, Size};
+use mikui_wgpu::{Color, CornerRadii, Mikui, Point, Primitive, Quad, Rect, Scene, Size};
 
 /// Build the single-quad demo scene. Factored out of `main` so the
 /// displayless render-input test (#93 regression gate) can assert it
@@ -32,15 +32,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `Scene` API (ADR 0006). The native-window smoke deliberately
     // exercises this direct-to-renderer path so a regression in the
     // tessellation pipeline still shows up here.
-    let mkui = Mkui::with_scene(build_scene());
-    mkui.run()?;
+    let mikui = Mikui::with_scene(build_scene());
+    mikui.run()?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_wgpu::tessellate_scene;
+    use mikui_wgpu::tessellate_scene;
 
     #[test]
     fn build_scene_tessellates_to_non_empty_triangles() {

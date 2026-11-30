@@ -1,6 +1,6 @@
 # shadcn/ui parity fixture (#278, #353)
 
-A runnable, side-by-side comparison of the production `mkui-web` DOM
+A runnable, side-by-side comparison of the production `mikui-web` DOM
 renderer against a pinned public shadcn/ui reference: `Card` and `Button`
 (#278), widened to `Input` and `Scroll Area` (#353) — every component
 that's been promoted into the shared `NodeKind` contract with a direct
@@ -9,8 +9,8 @@ and screenshottable independently of the wgpu backend.
 
 - `index.html` — the human-facing side-by-side viewer (two `<iframe>`s,
   theme + viewport toggles). Open this to look at the comparison live.
-- `mkui.html` — the `mkui-web` pane. Mounts `src/lib.rs`'s fixture through
-  `mkui_web::Mkui`.
+- `mikui.html` — the `mikui-web` pane. Mounts `src/lib.rs`'s fixture through
+  `mikui_web::Mikui`.
 - `shadcn.html` — the shadcn/ui reference pane. Static markup using the
   pinned component source's own class strings and `data-slot` attributes,
   compiled with the project's locked Tailwind 4.
@@ -52,7 +52,7 @@ npm ci --prefix examples/web-showcase   # once, for the locked Tailwind 4 CLI
 examples/shadcn-parity/build.sh
 ```
 
-This builds the `mkui-web` wasm module (`pkg/`, via `wasm-pack`) and
+This builds the `mikui-web` wasm module (`pkg/`, via `wasm-pack`) and
 compiles the shadcn reference pane's CSS (`dist/shadcn.css`, via the
 Tailwind 4 CLI already locked in `examples/web-showcase/node_modules` —
 `shadcn-source.css`'s `@import "tailwindcss"` resolves against a
@@ -80,9 +80,9 @@ Zero additional npm dependencies: it serves this directory with a small
 `examples/web-recipe-smoke/check-cascade.mjs`), and writes 16 PNGs plus a
 `manifest.json` into `screenshots/`:
 
-- `{mkui,shadcn}-{light,dark}-{desktop,narrow}.png` — the button row's
+- `{mikui,shadcn}-{light,dark}-{desktop,narrow}.png` — the button row's
   fourth button focused (`?focus=button`, the default; #278's original 8).
-- `{mkui,shadcn}-{light,dark}-{desktop,narrow}-input-focus.png` — the same
+- `{mikui,shadcn}-{light,dark}-{desktop,narrow}-input-focus.png` — the same
   8 shots again, but with `?focus=input` instead: the input row's fourth
   field focused, the button row's left unfocused (#353's "focused" state).
   Exactly one element is ever focused per page load, never both — see
@@ -98,7 +98,7 @@ meaningfully against the 1280px desktop baseline.
 
 Each capture is verified two ways before it's accepted: the screenshot
 itself, and a separate `--dump-dom` pass asserting the page's own
-in-browser self-check (embedded in `mkui.html`/`shadcn.html`, same
+in-browser self-check (embedded in `mikui.html`/`shadcn.html`, same
 `data-smoke` pattern as `web-recipe-smoke`) reports `data-smoke="pass"`.
 That self-check asserts, on both panes: the focus target and the disabled
 button are both plain `button[type="button"]`; the disabled button carries
@@ -122,7 +122,7 @@ default) or the input row's fourth field
 (`.parity-input-focus-target` / `#input-focus-target`, `?focus=input`,
 #353) — never both, so every screenshot already shows a `:focus-visible`
 ring somewhere. A real, trusted `Tab` keypress is a manual check — open
-`mkui.html`/`shadcn.html` directly (not through `index.html`, which has no
+`mikui.html`/`shadcn.html` directly (not through `index.html`, which has no
 `?focus=` toggle of its own and always loads its `<iframe>`s at
 `?theme=light` with no `focus` param, so a plain `.focus()`-ed button) —
 click into the page, then `Tab`; `.focus()` is this fixture's reproducible
@@ -132,7 +132,7 @@ a trusted click in `web-recipe-smoke`.
 ## Host-side contract test
 
 `src/lib.rs`'s `#[cfg(test)]` module asserts the fixture's shape against
-the shared `mkui-core` `AppTree` directly — one `Card`, six `Button`s,
+the shared `mikui-core` `AppTree` directly — one `Card`, six `Button`s,
 exactly one disabled, the expected label/variant/disabled combinations,
 four `TextField`s (default/disabled/invalid, matching
 `examples/showcase-common`'s own matrix, plus a fourth "Keyboard focus"
@@ -141,24 +141,24 @@ with no browser, as part of `cargo test --workspace`.
 
 ## Behavior and accessibility comparison
 
-| Check | mkui-web | shadcn/ui (pinned) |
+| Check | mikui-web | shadcn/ui (pinned) |
 |---|---|---|
-| Button element | `<button type="button">` | `<button data-slot="button" data-variant="…" data-size="…" type="button">` (same native semantics; shadcn additionally exposes variant/size as data attributes for styling hooks, mkui-web does not) |
+| Button element | `<button type="button">` | `<button data-slot="button" data-variant="…" data-size="…" type="button">` (same native semantics; shadcn additionally exposes variant/size as data attributes for styling hooks, mikui-web does not) |
 | Disabled semantics | Native `disabled` attribute. `opacity: 0.5`. | Native `disabled` attribute. `opacity: 0.5`. |
 | Disabled + overlap (**intentional difference**, see `crates/web/styles.css`) | `pointer-events: auto` — the painted (dimmed) button still blocks clicks to anything beneath it. | `disabled:pointer-events-none` — clicks pass through to whatever is underneath. |
-| Keyboard focus | `:focus-visible` → `border-color` + `0 0 0 3px` ring in `--ring` at 50% opacity (hand-matched in `mkui.css`). | `focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50` (same visual recipe, Tailwind-generated). |
+| Keyboard focus | `:focus-visible` → `border-color` + `0 0 0 3px` ring in `--ring` at 50% opacity (hand-matched in `mikui.css`). | `focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50` (same visual recipe, Tailwind-generated). |
 | Tab order | Native; no `tabindex` set. | Native; no `tabindex` set. |
 | Card DOM structure (**known gap**, tracked in #276) | One flat `<div class="card">`; header/description/content/footer are plain nested `<div>`/`<p>` this fixture's own classes target — no dedicated sub-component API. | `data-slot="card"` plus distinct `card-header`/`card-title`/`card-description`/`card-content`/`card-footer` slot elements, each independently stylable. |
 | Card corner radius | Reads `--radius` directly (`crates/web/styles.css`'s `DEFAULT_COMPONENT_CSS`): `0.625rem`. | Tailwind's `rounded-xl`, mapped to `--radius-xl: calc(var(--radius) * 1.4)` = `0.875rem`. |
-| Button chrome CSS | `mkui-web` ships none (`DEFAULT_COMPONENT_CSS` only covers `Card` + disabled opacity, see `crates/web/styles.css`) — this fixture's `mkui.css` is a hand-matched approximation of the pinned recipe below, not generated from it. | Generated by Tailwind 4 from `button.tsx`'s `cva` string, compiled via `shadcn-source.css`. |
-| Button dark-mode outline fill | Flat `background-color: var(--background)` in both themes (no dark-specific rule in `mkui.css`). | `dark:bg-input/30` gives the outline variant a faint fill in dark mode that `light` mode doesn't have. |
-| Theming mechanism | `mkui_web::WebApp` applies its own `dark` class to `<body>` from `ThemeMode::System`/`prefers-color-scheme` *during* wasm init, before this fixture's page script runs — `mkui.html`'s `setTheme()` re-applies the requested `?theme=`/`postMessage` value to `<body>` *after* `init()` resolves so it wins the cascade. See the comment in `mkui.html`. | Plain `.dark` class on `<html>`, toggled directly by this fixture's own script; no competing framework-level logic. |
-| Input element (#353) | `<input type="text" class="text-field …">` — native `disabled` attribute, `aria-invalid="true"` on invalid. | `<input data-slot="input" type="text" class="…">` (same native semantics; shadcn additionally exposes a `data-slot` styling hook, mkui-web does not). |
-| Input chrome CSS (#353) | `mkui_web::DEFAULT_COMPONENT_CSS`'s `.text-field` recipe: `border-radius: var(--radius)` (0.625rem), `padding: 0.375rem 0.75rem`, one border color/opacity, placeholder color inherited from the browser default (no `::placeholder` rule), no dark-mode-specific fill. | Tailwind-generated from `input.tsx`'s `cn(...)` string: `h-9` (36px, taller than mkui's padding-derived ~30px — visible in the committed screenshots' input rows), `rounded-md` (0.5rem), `px-3 py-1`, `shadow-xs`, `placeholder:text-muted-foreground`, `dark:bg-input/30` fill, and `16px` text below the `md:` breakpoint (mkui-web inherits the page's 14px at every width). |
+| Button chrome CSS | `mikui-web` ships none (`DEFAULT_COMPONENT_CSS` only covers `Card` + disabled opacity, see `crates/web/styles.css`) — this fixture's `mikui.css` is a hand-matched approximation of the pinned recipe below, not generated from it. | Generated by Tailwind 4 from `button.tsx`'s `cva` string, compiled via `shadcn-source.css`. |
+| Button dark-mode outline fill | Flat `background-color: var(--background)` in both themes (no dark-specific rule in `mikui.css`). | `dark:bg-input/30` gives the outline variant a faint fill in dark mode that `light` mode doesn't have. |
+| Theming mechanism | `mikui_web::WebApp` applies its own `dark` class to `<body>` from `ThemeMode::System`/`prefers-color-scheme` *during* wasm init, before this fixture's page script runs — `mikui.html`'s `setTheme()` re-applies the requested `?theme=`/`postMessage` value to `<body>` *after* `init()` resolves so it wins the cascade. See the comment in `mikui.html`. | Plain `.dark` class on `<html>`, toggled directly by this fixture's own script; no competing framework-level logic. |
+| Input element (#353) | `<input type="text" class="text-field …">` — native `disabled` attribute, `aria-invalid="true"` on invalid. | `<input data-slot="input" type="text" class="…">` (same native semantics; shadcn additionally exposes a `data-slot` styling hook, mikui-web does not). |
+| Input chrome CSS (#353) | `mikui_web::DEFAULT_COMPONENT_CSS`'s `.text-field` recipe: `border-radius: var(--radius)` (0.625rem), `padding: 0.375rem 0.75rem`, one border color/opacity, placeholder color inherited from the browser default (no `::placeholder` rule), no dark-mode-specific fill. | Tailwind-generated from `input.tsx`'s `cn(...)` string: `h-9` (36px, taller than mikui's padding-derived ~30px — visible in the committed screenshots' input rows), `rounded-md` (0.5rem), `px-3 py-1`, `shadow-xs`, `placeholder:text-muted-foreground`, `dark:bg-input/30` fill, and `16px` text below the `md:` breakpoint (mikui-web inherits the page's 14px at every width). |
 | Input keyboard focus (#353) | `:focus-visible` → same 2px solid outline recipe as `.text-field:focus-visible` (`crates/web/styles.css`). | `focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50` (same visual recipe Button uses, Tailwind-generated). Both panes' screenshots show this on the input row's fourth field at `?focus=input` (default/omitted: the button row's fourth button instead — see "Screenshot workflow" above). |
 | Input invalid state (#353) | `border-color: var(--destructive)` unconditionally while `aria-invalid="true"` (`crates/web/styles.css`). | `aria-invalid:border-destructive` unconditionally, but `aria-invalid:ring-destructive/20` only *adds a ring color* — no ring paints until `focus-visible:ring-[3px]` also applies. Unfocused, both panes show only a destructive border; this fixture's invalid field is never the `?focus=` target, so no screenshot shows a ring on it. |
 | Input disabled + overlap (**intentional difference**, same rationale as Button's row above) | `pointer-events: auto` — the dimmed input still blocks clicks to anything beneath it. | `disabled:pointer-events-none disabled:cursor-not-allowed` — clicks pass through, cursor signals non-interactivity. |
-| Scroll Area DOM structure (**structural difference**, #353 — not expected to converge) | A single `div.scroll-area` — both the scroll container and the viewport are the same element; the browser's native `overflow-y: auto` does the scrolling. | `data-slot="scroll-area"` (a plain `position: relative` wrapper) around a separate `data-slot="scroll-area-viewport"` (the actual `overflow` box) — Radix's `Root`/`Viewport` split, reproduced here per `scroll-area.tsx`'s own JSX. mkui-web's single-`<div>` shape mirrors `Card`'s existing (#276) flat structure; there's no plan to split it into a root/viewport pair just to match Radix's internal composition. |
+| Scroll Area DOM structure (**structural difference**, #353 — not expected to converge) | A single `div.scroll-area` — both the scroll container and the viewport are the same element; the browser's native `overflow-y: auto` does the scrolling. | `data-slot="scroll-area"` (a plain `position: relative` wrapper) around a separate `data-slot="scroll-area-viewport"` (the actual `overflow` box) — Radix's `Root`/`Viewport` split, reproduced here per `scroll-area.tsx`'s own JSX. mikui-web's single-`<div>` shape mirrors `Card`'s existing (#276) flat structure; there's no plan to split it into a root/viewport pair just to match Radix's internal composition. |
 | Scroll Area scrollbar chrome (**documented gap**, tracked in #362) | Browser-native scrollbar on the `.scroll-area` box. | Real shadcn/Radix renders its own `data-slot="scroll-area-scrollbar"`/`scroll-area-thumb` divs, sized and positioned by Radix's own `ResizeObserver`-driven JS — not a CSS-only recipe. `shadcn.html` deliberately does **not** reproduce those divs here: a static copy with no sizing logic would always render a full-track-height thumb regardless of the content/viewport ratio, which is actively misleading, not a faithful approximation. Both panes rely on the browser's native scrollbar instead. Moot for the committed screenshots either way: `capture.mjs` passes Chrome `--hide-scrollbars`, which hides the *native* scrollbar from every shot on both panes; the self-check's `scrollHeight > clientHeight` assertion, not a visual scrollbar comparison, is what actually proves the box is bounded. |
 | Scroll Area `Tab` reachability (#353) | Reachable. | Reachable. Both sides report `element.tabIndex === -1` and set no explicit `tabindex` anywhere, yet both are genuinely included in the real sequential `Tab` order — confirmed empirically with a CDP-driven walk of actual dispatched `Tab` keypresses (not just a script `.focus()` call) on both pages, landing on the scroll box right after the input row on each. This is Chrome's "[keyboard-focusable scrollers](https://developer.chrome.com/blog/keyboard-focusable-scrollers)" feature (shipped ~Chrome 132): any scrollable overflow box with no focusable descendant becomes a `Tab` stop by default, *regardless* of its reported `tabIndex`. A `-1` does **not** exclude it here — an earlier draft of this table asserted the opposite without checking real keyboard navigation, which this re-verification corrected. |
 | Scroll Area focus ring once `Tab`-reached (#353) | Visible — the browser's own default `:focus-visible` outline paints (confirmed via a real screenshot after the `Tab` walk above), since `.scroll-area` carries no override in `DEFAULT_COMPONENT_CSS`. | Not visible, despite `scroll-area-viewport` carrying `focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1` in its own pinned class string — confirmed via the same real-`Tab`-plus-screenshot method: the box looks identical to its unfocused state. `getComputedStyle`/`:matches(':focus-visible')` read back inconsistently for this specific focus path in headless Chrome (even on elements a real screenshot confirms *do* show a ring), so this row is screenshot-verified, not computed-style-verified. Likely cause: real Radix sets its own explicit `tabIndex` on the mounted viewport at runtime (Chromium's focus-visible heuristic treats an explicitly-tabindexed keyboard focus differently than the browser's own native scroller-focusability fallback this static reproduction falls back to) — not visible in `scroll-area.tsx`'s own source, so not something this fixture's "pin the file's own JSX verbatim" approach would ever reproduce without running real Radix. |
@@ -186,7 +186,7 @@ minimum" reason:
   `ResizeObserver`-driven sizing (see the comparison table row above) —
   would require hand-rolling a chunk of Radix's own JS, not just copying
   class strings. Filed as #362.
-- A live `?focus=` toggle in `index.html` (today: only `mkui.html`/
+- A live `?focus=` toggle in `index.html` (today: only `mikui.html`/
   `shadcn.html` read it directly; `index.html`'s iframes always load at
   the `?focus=button` default). `capture.mjs` and the host test cover both
   focus states without it.

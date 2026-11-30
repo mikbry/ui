@@ -1,6 +1,6 @@
-# mkui C++ Example
+# mikui C++ Example
 
-This example demonstrates how to use mkui from C++ code with modern C++17 features to create a cross-platform console application.
+This example demonstrates how to use mikui from C++ code with modern C++17 features to create a cross-platform console application.
 
 ## Features
 
@@ -15,7 +15,7 @@ This example demonstrates how to use mkui from C++ code with modern C++17 featur
 
 ### Prerequisites
 
-- Rust toolchain (to build the mkui library)
+- Rust toolchain (to build the mikui library)
 - C++17 compatible compiler (g++, clang++, MSVC)
 - Make (optional)
 
@@ -37,7 +37,7 @@ make clean
 ```bash
 # First, build the Rust library
 cd ../..
-cargo build --release -p mkui-c
+cargo build --release -p mikui-c
 
 # Then build the C++ example
 cd examples/cpp-example
@@ -46,8 +46,8 @@ g++ -std=c++17 -Wall -Wextra -O2 \
     -I../../bindings/cpp \
     main.cpp \
     -L../../target/release \
-    -lmkui_c -ldl -lpthread -lm \
-    -o mkui_cpp_example
+    -lmikui_c -ldl -lpthread -lm \
+    -o mikui_cpp_example
 ```
 
 ## Code Structure
@@ -66,7 +66,7 @@ The example demonstrates modern C++ best practices:
 
 ```cpp
 // Automatic memory management with smart pointers
-auto app = mkui::createApp();  // std::unique_ptr<mkui::App>
+auto app = mikui::createApp();  // std::unique_ptr<mikui::App>
 
 // No need for manual cleanup - destructor handles it
 // app goes out of scope automatically
@@ -77,8 +77,8 @@ auto app = mkui::createApp();  // std::unique_ptr<mkui::App>
 ```cpp
 try {
     app->runConsole();
-} catch (const mkui::MkuiException& e) {
-    std::cerr << "mkui Error: " << e.what() 
+} catch (const mikui::MikuiException& e) {
+    std::cerr << "mikui Error: " << e.what() 
               << " (code: " << e.code() << ")" << std::endl;
     return 1;
 } catch (const std::exception& e) {
@@ -92,10 +92,10 @@ try {
 ```cpp
 auto root = app->root();
 auto container = app->viewChild(root, "container mx-auto px-4");
-app->textChild(container, "Welcome!", mkui::TextVariant::Heading1,
+app->textChild(container, "Welcome!", mikui::TextVariant::Heading1,
                "text-2xl font-bold");
-app->buttonChild(container, "Get Started", mkui::ButtonVariant::Primary);
-app->buttonChild(container, "Learn More", mkui::ButtonVariant::Secondary);
+app->buttonChild(container, "Get Started", mikui::ButtonVariant::Primary);
+app->buttonChild(container, "Learn More", mikui::ButtonVariant::Secondary);
 ```
 
 Each child constructor takes an explicit parent `NodeId` and returns the
@@ -106,52 +106,52 @@ chaining is gone — see `main.cpp` for the canonical handle-based shape.
 
 ```cpp
 auto row = app->viewChild(app->root(), "flex gap-2");
-app->buttonChild(row, "Submit", mkui::ButtonVariant::Primary);
-app->buttonChild(row, "Cancel", mkui::ButtonVariant::Secondary);
-app->buttonChild(row, "Delete", mkui::ButtonVariant::Destructive);
+app->buttonChild(row, "Submit", mikui::ButtonVariant::Primary);
+app->buttonChild(row, "Cancel", mikui::ButtonVariant::Secondary);
+app->buttonChild(row, "Delete", mikui::ButtonVariant::Destructive);
 ```
 
 ## API Reference
 
 ### Classes
 
-#### `mkui::App`
+#### `mikui::App`
 
-RAII wrapper around `MkuiApp*`.
+RAII wrapper around `MikuiApp*`.
 
 **Methods:**
 - `root()` — root `NodeId`
 - `viewChild(parent, className)` — append view
 - `textChild(parent, content, variant, className)` — append text
-- `buttonChild(parent, label, variant, className, onPress)` — append button (pass `mkui::kNoAction` for no callback)
-- `registerCallback(std::function<void()>)` — register callable, returns `MkuiActionId`
+- `buttonChild(parent, label, variant, className, onPress)` — append button (pass `mikui::kNoAction` for no callback)
+- `registerCallback(std::function<void()>)` — register callable, returns `MikuiActionId`
 - `runConsole()` — run real interactive console backend
 - `snapshotJson()` — canonical JSON snapshot of the tree
 - `static version()` — library version
 
-#### `mkui::MkuiException` (`what()`, `code()`) — exception type.
+#### `mikui::MikuiException` (`what()`, `code()`) — exception type.
 
 ### Enums
 
-#### `mkui::ButtonVariant` — Primary / Secondary / Destructive / Outline / Ghost / Link.
-#### `mkui::TextVariant` — Body / Heading1 / Heading2 / Heading3 / Caption / Label / Code.
+#### `mikui::ButtonVariant` — Primary / Secondary / Destructive / Outline / Ghost / Link.
+#### `mikui::TextVariant` — Body / Heading1 / Heading2 / Heading3 / Caption / Label / Code.
 
 ## Example Usage Patterns
 
 ### Simple Application
 
 ```cpp
-#include "mkui.hpp"
+#include "mikui.hpp"
 
 int main() {
     try {
-        auto app = mkui::createApp();
+        auto app = mikui::createApp();
         auto root = app->root();
         app->textChild(root, "Hello, World!",
-                       mkui::TextVariant::Heading1, "text-xl");
-        app->buttonChild(root, "OK", mkui::ButtonVariant::Primary);
+                       mikui::TextVariant::Heading1, "text-xl");
+        app->buttonChild(root, "OK", mikui::ButtonVariant::Primary);
         app->runConsole();
-    } catch (const mkui::MkuiException& e) {
+    } catch (const mikui::MikuiException& e) {
         std::cerr << "Error: " << e.what() << std::endl;
         return 1;
     }
@@ -162,30 +162,30 @@ int main() {
 ### Complex Layout
 
 ```cpp
-auto app = mkui::createApp();
+auto app = mikui::createApp();
 auto root = app->root();
 
 auto page = app->viewChild(root, "min-h-screen flex flex-col");
 
 auto header = app->viewChild(page, "border-b");
-app->textChild(header, "My Application", mkui::TextVariant::Heading1,
+app->textChild(header, "My Application", mikui::TextVariant::Heading1,
                "text-2xl font-bold");
 
 auto content = app->viewChild(page, "flex-1 container mx-auto px-4 py-8");
-app->textChild(content, "Welcome to mkui!", mkui::TextVariant::Heading1,
+app->textChild(content, "Welcome to mikui!", mikui::TextVariant::Heading1,
                "text-4xl font-bold text-center");
 app->textChild(content, "Cross-platform UI library",
-               mkui::TextVariant::Caption,
+               mikui::TextVariant::Caption,
                "text-xl text-muted-foreground text-center");
 
 auto actions = app->viewChild(content, "flex gap-4 justify-center");
-app->buttonChild(actions, "Get Started", mkui::ButtonVariant::Primary);
-app->buttonChild(actions, "Documentation", mkui::ButtonVariant::Outline);
+app->buttonChild(actions, "Get Started", mikui::ButtonVariant::Primary);
+app->buttonChild(actions, "Documentation", mikui::ButtonVariant::Outline);
 ```
 
 ## CSS Styling
 
-The C++ API supports the same Tailwind-style classes as other mkui implementations:
+The C++ API supports the same Tailwind-style classes as other mikui implementations:
 
 ### Layout Classes
 ```cpp
@@ -195,11 +195,11 @@ app->viewChild(parent, "container mx-auto max-w-4xl");
 
 ### Typography Classes
 ```cpp
-app->textChild(parent, "Title", mkui::TextVariant::Heading1,
+app->textChild(parent, "Title", mikui::TextVariant::Heading1,
                "text-4xl font-bold");
-app->textChild(parent, "Subtitle", mkui::TextVariant::Caption,
+app->textChild(parent, "Subtitle", mikui::TextVariant::Caption,
                "text-xl text-muted-foreground");
-app->textChild(parent, "Body", mkui::TextVariant::Body,
+app->textChild(parent, "Body", mikui::TextVariant::Body,
                "text-base leading-none");
 ```
 
@@ -213,7 +213,7 @@ app->viewChild(parent, "space-y-8");     // vertical gap between children
 ## Running
 
 ```bash
-./mkui_cpp_example
+./mikui_cpp_example
 ```
 
 Use arrow keys to navigate, Enter to interact with buttons, and 'q' to quit.
@@ -233,7 +233,7 @@ The C++ wrapper handles all memory management automatically:
 
 1. **C++17 Required**: Use `-std=c++17` or newer
 2. **Missing Headers**: Ensure both C and C++ headers are in include path
-3. **Linking**: Make sure to link against the mkui_c library
+3. **Linking**: Make sure to link against the mikui_c library
 
 ### Runtime Issues
 

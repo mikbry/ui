@@ -1,17 +1,17 @@
 //! Web-side component wrappers.
 //!
-//! Each backend turns the shared [`mkui_core::components`] tree into its own
+//! Each backend turns the shared [`mikui_core::components`] tree into its own
 //! drawable form. For the browser that means concrete `web_sys::Element`
 //! wrappers ([`WebButton`], [`WebToggle`]) that pair the headless logic from
-//! [`mkui_core::headless`] with DOM construction and event wiring.
+//! [`mikui_core::headless`] with DOM construction and event wiring.
 //!
-//! This module is the web counterpart of `mkui_console::components` and
-//! `mkui_wgpu::components` — backend-specific component scaffolding that
-//! sits above [`mkui_core`] and below the high-level [`crate::Mkui`]
+//! This module is the web counterpart of `mikui_console::components` and
+//! `mikui_wgpu::components` — backend-specific component scaffolding that
+//! sits above [`mikui_core`] and below the high-level [`crate::Mikui`]
 //! orchestrator.
 
 use crate::utils::document;
-use mkui_core::headless::{
+use mikui_core::headless::{
     Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant, Focusable,
     Toggle as HeadlessToggle, ToggleBuilder,
 };
@@ -170,22 +170,22 @@ impl WebToggle {
         let label_text = label.into();
 
         let container = document.create_element("div")?;
-        container.set_class_name("mkui-toggle");
+        container.set_class_name("mikui-toggle");
 
         let label_elem = document.create_element("label")?;
-        label_elem.set_class_name("mkui-toggle-label");
+        label_elem.set_class_name("mikui-toggle-label");
 
         let checkbox = document
             .create_element("input")?
             .dyn_into::<HtmlInputElement>()?;
         checkbox.set_type("checkbox");
-        checkbox.set_class_name("mkui-toggle-input");
+        checkbox.set_class_name("mikui-toggle-input");
 
         let switch = document.create_element("span")?;
-        switch.set_class_name("mkui-toggle-switch");
+        switch.set_class_name("mikui-toggle-switch");
 
         let text = document.create_element("span")?;
-        text.set_class_name("mkui-toggle-text");
+        text.set_class_name("mikui-toggle-text");
         text.set_text_content(Some(&label_text));
 
         label_elem.append_child(&checkbox)?;
@@ -239,18 +239,18 @@ impl WebToggle {
     }
 
     fn update_classes(&self) {
-        let mut classes = vec!["mkui-toggle"];
+        let mut classes = vec!["mikui-toggle"];
 
         if self.inner.is_checked() {
-            classes.push("mkui-toggle--checked");
+            classes.push("mikui-toggle--checked");
         }
 
         if self.inner.is_disabled() {
-            classes.push("mkui-toggle--disabled");
+            classes.push("mikui-toggle--disabled");
         }
 
         if self.inner.is_focused() {
-            classes.push("mkui-toggle--focused");
+            classes.push("mikui-toggle--focused");
         }
 
         self.element.set_class_name(&classes.join(" "));

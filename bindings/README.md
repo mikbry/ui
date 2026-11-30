@@ -1,13 +1,13 @@
-# mkui C/C++ Bindings
+# mikui C/C++ Bindings
 
-This directory contains C and C++ bindings for the mkui UI library, enabling developers to create cross-platform applications using C or C++.
+This directory contains C and C++ bindings for the mikui UI library, enabling developers to create cross-platform applications using C or C++.
 
 ## Structure
 
 ```
 bindings/
 ├── cpp/
-│   └── mkui.hpp          # Modern C++ wrapper (C++17)
+│   └── mikui.hpp          # Modern C++ wrapper (C++17)
 └── README.md             # This file
 ```
 
@@ -24,18 +24,18 @@ bindings/
 ### C++ (Recommended)
 
 ```cpp
-#include "mkui.hpp"
+#include "mikui.hpp"
 
 int main() {
     try {
-        auto app = mkui::createApp();
+        auto app = mikui::createApp();
         auto root = app->root();
         auto container = app->viewChild(root, "container");
         app->textChild(container, "Hello, World!",
-                       mkui::TextVariant::Heading1, "text-xl font-bold");
-        app->buttonChild(container, "Click me!", mkui::ButtonVariant::Primary);
+                       mikui::TextVariant::Heading1, "text-xl font-bold");
+        app->buttonChild(container, "Click me!", mikui::ButtonVariant::Primary);
         app->runConsole();
-    } catch (const mkui::MkuiException& e) {
+    } catch (const mikui::MikuiException& e) {
         std::cerr << "Error: " << e.what() << std::endl;
         return 1;
     }
@@ -46,22 +46,22 @@ int main() {
 ### C
 
 ```c
-#include "mkui_c.h"
+#include "mikui_c.h"
 
 int main() {
-    MkuiApp* app = mkui_app_new();
+    MikuiApp* app = mikui_app_new();
     if (!app) return 1;
 
-    MkuiNodeId root = mkui_app_root(app);
-    MkuiNodeId container = mkui_app_view_child(app, root, "container");
-    mkui_app_text_child(app, container, "Hello, World!",
-                        MKUI_TEXT_HEADING_1, "text-xl font-bold");
-    mkui_app_button_child(app, container, "Click me!", MKUI_BUTTON_PRIMARY, "",
-                          (MkuiActionId){UINT32_MAX, UINT32_MAX});
+    MikuiNodeId root = mikui_app_root(app);
+    MikuiNodeId container = mikui_app_view_child(app, root, "container");
+    mikui_app_text_child(app, container, "Hello, World!",
+                        MIKUI_TEXT_HEADING_1, "text-xl font-bold");
+    mikui_app_button_child(app, container, "Click me!", MIKUI_BUTTON_PRIMARY, "",
+                          (MikuiActionId){UINT32_MAX, UINT32_MAX});
 
-    MkuiResult result = mkui_app_run_console(app);
-    mkui_app_free(app);
-    return result.code == MKUI_SUCCESS ? 0 : 1;
+    MikuiResult result = mikui_app_run_console(app);
+    mikui_app_free(app);
+    return result.code == MIKUI_SUCCESS ? 0 : 1;
 }
 ```
 
@@ -69,7 +69,7 @@ int main() {
 
 ### Prerequisites
 
-- Rust toolchain (for building the mkui library)
+- Rust toolchain (for building the mikui library)
 - C/C++ compiler (gcc, clang, or MSVC)
 - Make (optional, for using provided Makefiles)
 
@@ -77,8 +77,8 @@ int main() {
 
 1. **Build the Rust library**:
    ```bash
-   cd /path/to/mkui
-   cargo build --release -p mkui-c
+   cd /path/to/mikui
+   cargo build --release -p mikui-c
    ```
 
 2. **Build C example**:
@@ -95,48 +95,48 @@ int main() {
 
 ## API Reference
 
-### C++ API (mkui.hpp)
+### C++ API (mikui.hpp)
 
 #### Classes
 
-- **`mkui::App`**: Main application class with RAII semantics
-- **`mkui::MkuiException`**: Exception class for error handling
+- **`mikui::App`**: Main application class with RAII semantics
+- **`mikui::MikuiException`**: Exception class for error handling
 
 #### Methods
 
 - **`App::root()`**: Return the runtime tree's root `NodeId`.
 - **`App::viewChild(parent, className)`**: Append a view under `parent`.
 - **`App::textChild(parent, content, variant, className)`**: Append text.
-- **`App::buttonChild(parent, label, variant, className, onPress)`**: Append an enabled button (original six-argument C ABI). Pass `mkui::kNoAction` for no callback.
-- **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MkuiActionId`.
+- **`App::buttonChild(parent, label, variant, className, onPress)`**: Append an enabled button (original six-argument C ABI). Pass `mikui::kNoAction` for no callback.
+- **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`.
 - **`App::runConsole()`**: Start the real interactive console backend (Sprint 4 restored — pre-Sprint-4 round-7 shipped a stub).
 - **`App::snapshotJson()`**: Canonical JSON snapshot of the tree (parity test fixture).
 
 #### Enums
 
-- **`mkui::ButtonVariant`**: Primary, Secondary, Destructive, Outline, Ghost, Link.
-- **`mkui::TextVariant`**: Body, Heading1, Heading2, Heading3, Caption, Label, Code.
+- **`mikui::ButtonVariant`**: Primary, Secondary, Destructive, Outline, Ghost, Link.
+- **`mikui::TextVariant`**: Body, Heading1, Heading2, Heading3, Caption, Label, Code.
 
-### C API (mkui_c.h)
+### C API (mikui_c.h)
 
 #### Types
 
-- **`MkuiApp*`**: Opaque application handle.
-- **`MkuiNodeId`**: `(index, generation)` pair identifying a node — generation guards against use-after-free.
-- **`MkuiActionId`**: Same shape, separate arena, identifies an action callback.
-- **`MkuiResult`**: Operation result with `MkuiErrorCode` + message string.
+- **`MikuiApp*`**: Opaque application handle.
+- **`MikuiNodeId`**: `(index, generation)` pair identifying a node — generation guards against use-after-free.
+- **`MikuiActionId`**: Same shape, separate arena, identifies an action callback.
+- **`MikuiResult`**: Operation result with `MikuiErrorCode` + message string.
 
 #### Functions
 
-- **`mkui_app_new()`** / **`mkui_app_free(app)`**: Lifecycle.
-- **`mkui_app_root(app)`**: Return root `NodeId`.
-- **`mkui_app_view_child(app, parent, class_name)`**: Append view under `parent`.
-- **`mkui_app_text_child(app, parent, content, variant, class_name)`**: Append text.
-- **`mkui_app_button_child(app, parent, label, variant, class_name, on_press)`**: Append an enabled button (original six-argument C ABI).
-- **`mkui_app_button_child_with_disabled(app, parent, label, variant, class_name, on_press, disabled)`**: Append a button with explicit state (`0` enabled, any nonzero value disabled).
-- **`mkui_app_register_callback(app, fn, user_data)`**: Register C callback, returns `MkuiActionId`.
-- **`mkui_app_run_console(app)`**: Run the real interactive console backend.
-- **`mkui_app_snapshot_json(app)`**: Allocates a JSON snapshot string (host frees with `mkui_free_error_message`).
+- **`mikui_app_new()`** / **`mikui_app_free(app)`**: Lifecycle.
+- **`mikui_app_root(app)`**: Return root `NodeId`.
+- **`mikui_app_view_child(app, parent, class_name)`**: Append view under `parent`.
+- **`mikui_app_text_child(app, parent, content, variant, class_name)`**: Append text.
+- **`mikui_app_button_child(app, parent, label, variant, class_name, on_press)`**: Append an enabled button (original six-argument C ABI).
+- **`mikui_app_button_child_with_disabled(app, parent, label, variant, class_name, on_press, disabled)`**: Append a button with explicit state (`0` enabled, any nonzero value disabled).
+- **`mikui_app_register_callback(app, fn, user_data)`**: Register C callback, returns `MikuiActionId`.
+- **`mikui_app_run_console(app)`**: Run the real interactive console backend.
+- **`mikui_app_snapshot_json(app)`**: Allocates a JSON snapshot string (host frees with `mikui_free_error_message`).
 
 The C++ `App::buttonChild` wrapper uses the disabled-aware entry point with a
 trailing `bool disabled = false`; Python `App.button_child` likewise defaults
@@ -151,23 +151,23 @@ exact member-function-pointer type must append `bool`; default arguments do
 not apply when calling through the pointer:
 
 ```cpp
-using ButtonChild = mkui::NodeId (mkui::App::*)(
-    mkui::NodeId, const std::string&, mkui::ButtonVariant,
-    const std::string&, MkuiActionId, bool);
-ButtonChild addButton = &mkui::App::buttonChild;
-// Given a mkui::App object named app:
-// (app.*addButton)(app.root(), "Enabled", mkui::ButtonVariant::Primary,
-//                  "", mkui::kNoAction, false);
+using ButtonChild = mikui::NodeId (mikui::App::*)(
+    mikui::NodeId, const std::string&, mikui::ButtonVariant,
+    const std::string&, MikuiActionId, bool);
+ButtonChild addButton = &mikui::App::buttonChild;
+// Given a mikui::App object named app:
+// (app.*addButton)(app.root(), "Enabled", mikui::ButtonVariant::Primary,
+//                  "", mikui::kNoAction, false);
 ```
 
 The generated C header and both exported entry points can be exercised on macOS:
 
 ```sh
-cargo build -p mkui-c --locked
+cargo build -p mikui-c --locked
 cc -std=c11 -Wall -Wextra -Werror -I crates/c/include \
-  crates/c/tests/button_abi.c -L target/debug -lmkui_c \
-  -Wl,-rpath,"$PWD/target/debug" -o /tmp/mkui-button-abi
-/tmp/mkui-button-abi
+  crates/c/tests/button_abi.c -L target/debug -lmikui_c \
+  -Wl,-rpath,"$PWD/target/debug" -o /tmp/mikui-button-abi
+/tmp/mikui-button-abi
 ```
 
 ## Styling
@@ -177,9 +177,9 @@ Both C and C++ APIs support CSS-like class names for styling:
 ```cpp
 auto root = app->root();
 auto row = app->viewChild(root, "flex items-center justify-between");
-app->textChild(row, "Title", mkui::TextVariant::Heading1,
+app->textChild(row, "Title", mikui::TextVariant::Heading1,
                "text-4xl font-bold text-center");
-app->buttonChild(row, "Submit", mkui::ButtonVariant::Primary, "px-4 py-2");
+app->buttonChild(row, "Submit", mikui::ButtonVariant::Primary, "px-4 py-2");
 ```
 
 Common classes:
@@ -194,17 +194,17 @@ Common classes:
 ```cpp
 try {
     app->runConsole();
-} catch (const mkui::MkuiException& e) {
+} catch (const mikui::MikuiException& e) {
     std::cout << "Error: " << e.what() << " (code: " << e.code() << ")" << std::endl;
 }
 ```
 
 ### C
 ```c
-MkuiResult result = mkui_app_run_console(app);
-if (result.code != MKUI_SUCCESS) {
+MikuiResult result = mikui_app_run_console(app);
+if (result.code != MIKUI_SUCCESS) {
     printf("Error: %s\n", result.message);
-    mkui_free_error_message((char*)result.message);
+    mikui_free_error_message((char*)result.message);
 }
 ```
 

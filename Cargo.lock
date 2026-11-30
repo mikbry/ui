@@ -164,10 +164,10 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 name = "atoms-on-wgpu"
 version = "0.10.0"
 dependencies = [
- "mkui-core",
- "mkui-runtime",
- "mkui-text",
- "mkui-wgpu",
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-text",
+ "mikui-wgpu",
  "serde_json",
 ]
 
@@ -393,7 +393,7 @@ dependencies = [
 name = "component-gallery"
 version = "0.10.0"
 dependencies = [
- "mkui",
+ "mikui",
  "showcase-common",
 ]
 
@@ -410,7 +410,7 @@ dependencies = [
 name = "console-showcase"
 version = "0.10.0"
 dependencies = [
- "mkui",
+ "mikui",
  "showcase-common",
 ]
 
@@ -770,9 +770,9 @@ dependencies = [
 name = "headless-showcase"
 version = "0.10.0"
 dependencies = [
- "mkui-core",
- "mkui-web",
- "mkui-wgpu",
+ "mikui-core",
+ "mikui-web",
+ "mikui-wgpu",
 ]
 
 [[package]]
@@ -792,10 +792,10 @@ name = "host-embed-wgpu"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
- "mkui-core",
- "mkui-text",
- "mkui-vector2d",
- "mkui-wgpu",
+ "mikui-core",
+ "mikui-text",
+ "mikui-vector2d",
+ "mikui-wgpu",
  "pollster",
  "wgpu",
  "winit",
@@ -1013,6 +1013,156 @@ dependencies = [
 ]
 
 [[package]]
+name = "mikui"
+version = "0.10.0"
+dependencies = [
+ "mikui-console",
+ "mikui-core",
+ "mikui-web",
+ "mikui-wgpu",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "mikui-c"
+version = "0.10.0"
+dependencies = [
+ "cbindgen",
+ "libc",
+ "mikui",
+ "mikui-console",
+ "mikui-core",
+ "mikui-runtime",
+]
+
+[[package]]
+name = "mikui-console"
+version = "0.10.0"
+dependencies = [
+ "crossterm",
+ "mikui-core",
+ "mikui-runtime",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "mikui-core"
+version = "0.10.0"
+dependencies = [
+ "image-webp",
+ "mikui-runtime",
+ "mikui-text",
+ "png",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "mikui-hud"
+version = "0.10.0"
+
+[[package]]
+name = "mikui-layout"
+version = "0.10.0"
+dependencies = [
+ "mikui-runtime",
+ "mikui-text",
+ "serde_json",
+]
+
+[[package]]
+name = "mikui-py"
+version = "0.10.0"
+dependencies = [
+ "mikui",
+ "mikui-console",
+ "mikui-core",
+ "mikui-runtime",
+ "pyo3",
+ "pyo3-build-config",
+ "showcase-common",
+]
+
+[[package]]
+name = "mikui-runtime"
+version = "0.10.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mikui-text"
+version = "0.10.0"
+dependencies = [
+ "thiserror 1.0.69",
+ "ttf-parser",
+]
+
+[[package]]
+name = "mikui-vector2d"
+version = "0.10.0"
+dependencies = [
+ "mikui-text",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "mikui-vector2d-svg"
+version = "0.10.0"
+dependencies = [
+ "mikui-vector2d",
+ "roxmltree",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "mikui-vector2d-wgpu"
+version = "0.10.0"
+dependencies = [
+ "bytemuck",
+ "mikui-vector2d",
+ "wgpu",
+]
+
+[[package]]
+name = "mikui-web"
+version = "0.10.0"
+dependencies = [
+ "console_error_panic_hook",
+ "js-sys",
+ "mikui-core",
+ "mikui-runtime",
+ "serde_json",
+ "thiserror 1.0.69",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
+name = "mikui-wgpu"
+version = "0.10.0"
+dependencies = [
+ "bytemuck",
+ "mikui-core",
+ "mikui-layout",
+ "mikui-runtime",
+ "mikui-text",
+ "mikui-vector2d",
+ "mikui-vector2d-wgpu",
+ "png",
+ "pollster",
+ "serde_json",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "minicov"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1042,156 +1192,6 @@ dependencies = [
  "log",
  "wasi 0.11.1+wasi-snapshot-preview1",
  "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "mkui"
-version = "0.10.0"
-dependencies = [
- "mkui-console",
- "mkui-core",
- "mkui-web",
- "mkui-wgpu",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "mkui-c"
-version = "0.10.0"
-dependencies = [
- "cbindgen",
- "libc",
- "mkui",
- "mkui-console",
- "mkui-core",
- "mkui-runtime",
-]
-
-[[package]]
-name = "mkui-console"
-version = "0.10.0"
-dependencies = [
- "crossterm",
- "mkui-core",
- "mkui-runtime",
- "serde_json",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "mkui-core"
-version = "0.10.0"
-dependencies = [
- "image-webp",
- "mkui-runtime",
- "mkui-text",
- "png",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "mkui-hud"
-version = "0.10.0"
-
-[[package]]
-name = "mkui-layout"
-version = "0.10.0"
-dependencies = [
- "mkui-runtime",
- "mkui-text",
- "serde_json",
-]
-
-[[package]]
-name = "mkui-py"
-version = "0.10.0"
-dependencies = [
- "mkui",
- "mkui-console",
- "mkui-core",
- "mkui-runtime",
- "pyo3",
- "pyo3-build-config",
- "showcase-common",
-]
-
-[[package]]
-name = "mkui-runtime"
-version = "0.10.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mkui-text"
-version = "0.10.0"
-dependencies = [
- "thiserror 1.0.69",
- "ttf-parser",
-]
-
-[[package]]
-name = "mkui-vector2d"
-version = "0.10.0"
-dependencies = [
- "mkui-text",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "mkui-vector2d-svg"
-version = "0.10.0"
-dependencies = [
- "mkui-vector2d",
- "roxmltree",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "mkui-vector2d-wgpu"
-version = "0.10.0"
-dependencies = [
- "bytemuck",
- "mkui-vector2d",
- "wgpu",
-]
-
-[[package]]
-name = "mkui-web"
-version = "0.10.0"
-dependencies = [
- "console_error_panic_hook",
- "js-sys",
- "mkui-core",
- "mkui-runtime",
- "serde_json",
- "thiserror 1.0.69",
- "wasm-bindgen",
- "wasm-bindgen-test",
- "web-sys",
-]
-
-[[package]]
-name = "mkui-wgpu"
-version = "0.10.0"
-dependencies = [
- "bytemuck",
- "mkui-core",
- "mkui-layout",
- "mkui-runtime",
- "mkui-text",
- "mkui-vector2d",
- "mkui-vector2d-wgpu",
- "png",
- "pollster",
- "serde_json",
- "wgpu",
- "winit",
 ]
 
 [[package]]
@@ -1236,7 +1236,7 @@ dependencies = [
 name = "native-showcase"
 version = "0.10.0"
 dependencies = [
- "mkui",
+ "mikui",
  "showcase-common",
 ]
 
@@ -1244,7 +1244,7 @@ dependencies = [
 name = "native-window"
 version = "0.10.0"
 dependencies = [
- "mkui-wgpu",
+ "mikui-wgpu",
 ]
 
 [[package]]
@@ -2093,9 +2093,9 @@ dependencies = [
 name = "shadcn-parity"
 version = "0.10.0"
 dependencies = [
- "mkui-core",
- "mkui-runtime",
- "mkui-web",
+ "mikui-core",
+ "mikui-runtime",
+ "mikui-web",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -2110,9 +2110,9 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 name = "showcase-common"
 version = "0.10.0"
 dependencies = [
- "mkui",
- "mkui-core",
- "mkui-runtime",
+ "mikui",
+ "mikui-core",
+ "mikui-runtime",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -2305,9 +2305,9 @@ dependencies = [
 name = "text"
 version = "0.10.0"
 dependencies = [
- "mkui-text",
- "mkui-vector2d",
- "mkui-wgpu",
+ "mikui-text",
+ "mikui-vector2d",
+ "mikui-wgpu",
 ]
 
 [[package]]
@@ -2490,8 +2490,8 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 name = "vector-showcase"
 version = "0.10.0"
 dependencies = [
- "mkui-vector2d",
- "mkui-wgpu",
+ "mikui-vector2d",
+ "mikui-wgpu",
 ]
 
 [[package]]
@@ -2731,8 +2731,8 @@ dependencies = [
 name = "web-recipe-smoke"
 version = "0.10.0"
 dependencies = [
- "mkui-core",
- "mkui-web",
+ "mikui-core",
+ "mikui-web",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -2741,7 +2741,7 @@ dependencies = [
 name = "web-showcase"
 version = "0.10.0"
 dependencies = [
- "mkui",
+ "mikui",
  "showcase-common",
  "wasm-bindgen",
  "web-sys",
@@ -2928,9 +2928,9 @@ dependencies = [
 name = "wgpu-screenshot"
 version = "0.10.0"
 dependencies = [
- "mkui-core",
- "mkui-text",
- "mkui-wgpu",
+ "mikui-core",
+ "mikui-text",
+ "mikui-wgpu",
  "png",
  "showcase-common",
  "wgpu",

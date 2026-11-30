@@ -1,26 +1,26 @@
 #![forbid(unsafe_code)]
-//! # mkui-vector2d-wgpu — native WGPU adapter for the Slug glyph lane
+//! # mikui-vector2d-wgpu — native WGPU adapter for the Slug glyph lane
 //!
-//! This crate owns the **GPU half** of mkui's vector text lane (#66). It packs
-//! the backend-neutral [`SlugGlyph`] blobs produced by `mkui-vector2d` (#65)
+//! This crate owns the **GPU half** of mikui's vector text lane (#66). It packs
+//! the backend-neutral [`SlugGlyph`] blobs produced by `mikui-vector2d` (#65)
 //! into WGPU storage buffers, owns the Slug WGSL coverage pipeline, and records
 //! a Slug draw into a caller-supplied render pass.
 //!
 //! ## Ownership ADR (#64)
 //!
 //! ```text
-//! mkui-vector2d        ->  mkui-text             (CPU paths; no GPU)
-//! mkui-vector2d-wgpu   ->  mkui-vector2d + wgpu  (this crate; GPU packing)
-//! mkui-wgpu            ->  mkui-vector2d-wgpu    (consumes the adapter)
+//! mikui-vector2d        ->  mikui-text             (CPU paths; no GPU)
+//! mikui-vector2d-wgpu   ->  mikui-vector2d + wgpu  (this crate; GPU packing)
+//! mikui-wgpu            ->  mikui-vector2d-wgpu    (consumes the adapter)
 //! ```
 //!
-//! - This crate **never depends on `mkui-wgpu`** — it is consumed by it, not
+//! - This crate **never depends on `mikui-wgpu`** — it is consumed by it, not
 //!   the other way around.
 //! - This crate **owns no window, surface, adapter selection, or frame
 //!   lifecycle**. [`SlugAdapter::new`] is initialised from a borrowed
 //!   `&wgpu::Device` plus the target color format; [`SlugAdapter::prepare`]
 //!   borrows `&wgpu::Device` + `&wgpu::Queue`. Surface negotiation, the render
-//!   pass, clear/load/store, and present all stay in `mkui-wgpu`.
+//!   pass, clear/load/store, and present all stay in `mikui-wgpu`.
 //! - Browser WebGPU is out of scope (#66) — native WGPU only.
 //!
 //! ## What it owns
@@ -28,7 +28,7 @@
 //! - [`SlugAdapter`] — the render pipeline, bind-group layout, and WGSL.
 //! - [`PlacedSlugGlyph`] — a pre-encoded glyph blob plus its on-screen placement
 //!   (pen origin, pixels-per-font-unit scale, fill colour).
-//! - [`PlacedVectorPath`] / [`PlacedStroke`] — an arbitrary `mkui-vector2d`
+//! - [`PlacedVectorPath`] / [`PlacedStroke`] — an arbitrary `mikui-vector2d`
 //!   [`VectorPath`] fill, or a [`Stroke`]d centreline, placed on screen and
 //!   encoded to the *same* coverage records at [`SlugAdapter::prepare_paths`]
 //!   time (Sprint 8 §3.1 Wave 1, #138).
@@ -39,7 +39,7 @@
 //! One dilated quad is emitted per glyph. The fragment shader maps each pixel
 //! back to font-unit space, selects the horizontal band, and accumulates a
 //! single-horizontal-ray anti-aliased coverage over that band's curves (the
-//! `mkui-vector2d` band membership/ordering is consumed verbatim, never
+//! `mikui-vector2d` band membership/ordering is consumed verbatim, never
 //! recomputed). Output is straight-alpha and composited with standard alpha
 //! blending so a Slug draw is load/store compatible with the UI/bitmap lanes in
 //! one render pass.
@@ -50,7 +50,7 @@
 //! rendering an arbitrary [`VectorPath`] or a [`Stroke`] needs no new GPU
 //! record kind — only extra CPU prepare-time work, plus (#304) one `u32`
 //! read in `calc_coverage` for the fill rule. A fill is encoded with
-//! `mkui-vector2d`'s `encode_vector_path` (cubics subdivided, the path's own
+//! `mikui-vector2d`'s `encode_vector_path` (cubics subdivided, the path's own
 //! [`VectorPath::fill`] and [`VectorPath::transform`] both honoured); a
 //! stroke is first lowered to a fillable outline with `stroke_to_fill`
 //! (which carries the centreline's transform onto that outline, but always
@@ -63,7 +63,7 @@
 //! carries the winding rule down into each packed `Glyph`'s `fill_rule`
 //! field, which `slug.wgsl`'s `calc_coverage` reads to choose non-zero vs.
 //! even-odd coverage — the only place either rule is actually rasterized;
-//! everything upstream of the GPU (this crate's `pack`, `mkui-vector2d`'s
+//! everything upstream of the GPU (this crate's `pack`, `mikui-vector2d`'s
 //! encoders) is rule-agnostic geometry.
 
 use std::sync::Arc;
@@ -71,12 +71,12 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-pub use mkui_vector2d::{
+pub use mikui_vector2d::{
     BandRange, Bounds, DashPattern, FillRule, GlyphBounds, LineCap, LineJoin, PathCommand,
     SlugCurve, SlugGlyph, Stroke, Vec2, VectorPath,
 };
 
-use mkui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
+use mikui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
 
 /// Half a *physical* pixel, expressed in font units via a glyph's own
 /// placement scale and the frame's logical→physical pixel ratio (#157 Phase 2
@@ -86,7 +86,7 @@ use mkui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
 ///
 /// `scale_px_per_unit` and every other coordinate this crate packs
 /// (`origin_px`, `viewport_px`) are in the caller's own pixel space, which in
-/// mkui-wgpu's real windowed renderer is *logical* pixels — the physical
+/// mikui-wgpu's real windowed renderer is *logical* pixels — the physical
 /// surface can carry more device pixels per logical pixel on a HiDPI display
 /// (`device_pixel_ratio > 1.0`). Dilating by a flat `0.5` in that logical
 /// space would shrink to less than half a *physical* pixel at 1x and grow
@@ -98,14 +98,14 @@ use mkui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
 /// split (an offscreen render whose `viewport_px` already equals the
 /// physical target, e.g. this crate's own tests) pass `1.0`.
 ///
-/// mkui's screen transform is otherwise a uniform, axis-aligned scale +
+/// mikui's screen transform is otherwise a uniform, axis-aligned scale +
 /// translate — no rotation, skew, or perspective. The reference adapter's
 /// vertex shader (`slug_dilate`, "A Decade of Slug" § Dynamic Dilation)
 /// derives the equivalent half-pixel expansion from the render's full
 /// Jacobian so it stays correct under an arbitrary transform; for the
-/// transform mkui actually ships, that general computation collapses to this
+/// transform mikui actually ships, that general computation collapses to this
 /// closed form. Full per-render MVP/viewport-derived dynamic dilation is
-/// deliberately out of scope for this mission (mkui doesn't ship
+/// deliberately out of scope for this mission (mikui doesn't ship
 /// perspective/transform text yet).
 fn half_pixel_dilation_units(scale_px_per_unit: f32, device_pixel_ratio: f32) -> f32 {
     0.5 / (device_pixel_ratio.max(f32::EPSILON) * scale_px_per_unit.max(f32::EPSILON))
@@ -140,7 +140,7 @@ fn snap_to_physical_pixel(value_px: f32, device_pixel_ratio: f32) -> f32 {
 /// projection so the neutral crate never sees a screen coordinate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedSlugGlyph {
-    /// The size-independent outline blob from `mkui-vector2d`.
+    /// The size-independent outline blob from `mikui-vector2d`.
     pub blob: Arc<SlugGlyph>,
     /// Screen-pixel position (y-down) of the glyph's font-unit origin. Always
     /// the caller's *unsnapped* pen position — see `cap_height_px` below.
@@ -452,7 +452,7 @@ pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> Packe
     packed
 }
 
-/// Native WGPU adapter that renders `mkui-vector2d` Slug glyph blobs.
+/// Native WGPU adapter that renders `mikui-vector2d` Slug glyph blobs.
 ///
 /// Owns only the pipeline + bind-group layout. It holds no device, queue,
 /// surface, or per-frame buffers — those are borrowed at [`prepare`] time and
@@ -471,7 +471,7 @@ impl SlugAdapter {
     /// Build the Slug pipeline for `target_format` at `sample_count`. The
     /// device is borrowed — the adapter takes no ownership of GPU lifecycle.
     /// `sample_count` must match the render pass the pipeline is later bound
-    /// into (mkui-wgpu#156): a pipeline built at one sample count cannot draw
+    /// into (mikui-wgpu#156): a pipeline built at one sample count cannot draw
     /// into an attachment multisampled at another. Draws through
     /// `slug.wgsl`'s pass-through `"fs_slug"` entry point; see
     /// [`Self::with_fragment_entry_point`] for the one caller that needs a
@@ -486,10 +486,10 @@ impl SlugAdapter {
 
     /// Build the Slug pipeline for `target_format` at `sample_count`, drawing
     /// through `fragment_entry_point` instead of the default pass-through
-    /// `"fs_slug"`. Exists for `mkui_wgpu::render::embedded::EmbeddedRenderer`
+    /// `"fs_slug"`. Exists for `mikui_wgpu::render::embedded::EmbeddedRenderer`
     /// (#234), which must pick `"fs_slug_encode_srgb"` when the host's draw
     /// target has no automatic sRGB encode on write — see `slug.wgsl` for
-    /// both entry points and `mkui-wgpu`'s `EmbeddedColorSpace` for the
+    /// both entry points and `mikui-wgpu`'s `EmbeddedColorSpace` for the
     /// color-space contract this mirrors (`ui_triangles.wgsl`'s
     /// `fs_ui_triangles` / `fs_ui_triangles_encode_srgb` pair). Every other
     /// caller keeps using [`Self::new`].
@@ -500,12 +500,12 @@ impl SlugAdapter {
         sample_count: u32,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mkui-vector2d-wgpu Slug Shader"),
+            label: Some("mikui-vector2d-wgpu Slug Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("slug.wgsl").into()),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mkui-vector2d-wgpu Slug Bind Group Layout"),
+            label: Some("mikui-vector2d-wgpu Slug Bind Group Layout"),
             entries: &[
                 uniform_entry(0),
                 storage_entry(1),
@@ -516,7 +516,7 @@ impl SlugAdapter {
         });
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mkui-vector2d-wgpu Slug Pipeline Layout"),
+            label: Some("mikui-vector2d-wgpu Slug Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
@@ -528,7 +528,7 @@ impl SlugAdapter {
         })];
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mkui-vector2d-wgpu Slug Pipeline"),
+            label: Some("mikui-vector2d-wgpu Slug Pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -626,7 +626,7 @@ impl SlugAdapter {
     /// Each item encodes to the shared [`SlugGlyph`] records exactly as
     /// [`Self::prepare_paths`] does; only the instance ordering within the
     /// packed batch differs, so a caller composing several scene primitives'
-    /// fill(s)/stroke(s) into one draw (the `mkui-wgpu` `VectorPath` render
+    /// fill(s)/stroke(s) into one draw (the `mikui-wgpu` `VectorPath` render
     /// lane) can interleave them to match scene paint order.
     pub fn prepare_path_paints(
         &self,
@@ -664,7 +664,7 @@ impl SlugAdapter {
             _pad: [0.0, 0.0],
         };
         let viewport_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mkui-vector2d-wgpu Slug Viewport"),
+            label: Some("mikui-vector2d-wgpu Slug Viewport"),
             contents: bytemuck::bytes_of(&viewport),
             usage: wgpu::BufferUsages::UNIFORM,
         });
@@ -677,7 +677,7 @@ impl SlugAdapter {
         let glyph_buffer = storage_buffer(device, "Slug Glyphs", &packed.glyphs);
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mkui-vector2d-wgpu Slug Bind Group"),
+            label: Some("mikui-vector2d-wgpu Slug Bind Group"),
             layout: &self.bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -709,7 +709,7 @@ impl SlugAdapter {
         let _ = queue;
 
         // Sum of all five buffers above — a host building a GPU-memory
-        // estimate (mkui-wgpu's #263) has no other way to see these, since
+        // estimate (mikui-wgpu's #263) has no other way to see these, since
         // `_buffers` itself stays private to keep this type a simple
         // draw-ready handle rather than exposing its internal buffer count
         // and ordering as part of the public contract.
@@ -755,7 +755,7 @@ impl PreparedSlug {
 
     /// Total GPU buffer bytes this frame's Slug draw allocated (viewport +
     /// curves + bands + indices + glyph storage buffers) — for a host
-    /// building a GPU-memory estimate (mkui-wgpu's #263).
+    /// building a GPU-memory estimate (mikui-wgpu's #263).
     pub fn memory_bytes(&self) -> u64 {
         self.memory_bytes
     }
@@ -807,11 +807,11 @@ fn pad_one<T: Pod + Zeroable>(mut data: Vec<T>) -> Vec<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_vector2d::{
+    use mikui_vector2d::{
         encode_slug_glyph, Bounds, FillRule, PathCommand, SlugConfig, Vec2, VectorPath,
     };
 
-    /// A closed triangle with one quadratic — the same shape mkui-vector2d's
+    /// A closed triangle with one quadratic — the same shape mikui-vector2d's
     /// golden test uses, so the packed records are easy to reason about.
     fn triangle_blob() -> Arc<SlugGlyph> {
         let path = VectorPath::new(
@@ -939,7 +939,7 @@ mod tests {
     #[test]
     fn dilation_stays_half_a_physical_pixel_across_device_pixel_ratios() {
         // Codex R1 review of #161: dilating by a flat amount in the caller's
-        // *logical*-pixel space (mkui-wgpu's real windowed renderer projects
+        // *logical*-pixel space (mikui-wgpu's real windowed renderer projects
         // Slug quads against the logical viewport, #97) would shrink to less
         // than half a physical pixel at 1x and grow past it at 2x/3x. The
         // dilation in *logical* px must shrink as `device_pixel_ratio` grows
@@ -1178,7 +1178,7 @@ mod tests {
 
     // ---- VectorPath + Stroke lanes (#138) -----------------------------------
 
-    use mkui_vector2d::Stroke;
+    use mikui_vector2d::Stroke;
 
     fn fill_triangle() -> PlacedVectorPath {
         PlacedVectorPath {

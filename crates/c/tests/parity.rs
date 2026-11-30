@@ -12,7 +12,7 @@
 //!
 //! ## Why the snapshots are byte-equal
 //!
-//! - Both frontends ultimately mutate the same `mkui_runtime::AppTree`
+//! - Both frontends ultimately mutate the same `mikui_runtime::AppTree`
 //!   via the same `push_*_unchecked` helpers, in the same order.
 //! - `ActionId` allocation is order-dependent. Both frontends register
 //!   their action *before* the button that references it, so the id is
@@ -26,15 +26,15 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_void;
 use std::ptr;
 
-use mkui_c::*;
-use mkui_runtime::snapshot::TreeSnapshot;
-use mkui_runtime::{ButtonVariant, TextVariant};
+use mikui_c::*;
+use mikui_runtime::snapshot::TreeSnapshot;
+use mikui_runtime::{ButtonVariant, TextVariant};
 
 /// Build the canonical reference tree directly through the runtime API.
 /// This is what every binding should produce when the same logical
 /// construction is mirrored through its public surface.
 fn build_reference_tree_json() -> String {
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let root = tree.root();
     let header = tree
         .push_view(root, "flex items-center justify-between")
@@ -59,56 +59,56 @@ extern "C" fn noop_callback(_user_data: *mut c_void) {}
 /// Build the same tree via the public C FFI surface and return the JSON
 /// snapshot.
 unsafe fn build_c_tree_json() -> String {
-    let app = mkui_app_new();
-    assert!(!app.is_null(), "mkui_app_new must succeed");
-    let root = mkui_app_root(app);
+    let app = mikui_app_new();
+    assert!(!app.is_null(), "mikui_app_new must succeed");
+    let root = mikui_app_root(app);
 
     let header_class = CString::new("flex items-center justify-between").unwrap();
-    let header = mkui_app_view_child(app, root, header_class.as_ptr());
+    let header = mikui_app_view_child(app, root, header_class.as_ptr());
 
     let title_content = CString::new("Title").unwrap();
     let title_class = CString::new("text-2xl font-bold").unwrap();
-    mkui_app_text_child(
+    mikui_app_text_child(
         app,
         header,
         title_content.as_ptr(),
-        MKUI_TEXT_HEADING_1,
+        MIKUI_TEXT_HEADING_1,
         title_class.as_ptr(),
     );
 
     // Register the action before constructing the button — matches the
     // reference tree's ordering so the resulting `ActionId` is `(0, 0)`.
-    let action = mkui_app_register_callback(app, Some(noop_callback), ptr::null_mut());
+    let action = mikui_app_register_callback(app, Some(noop_callback), ptr::null_mut());
 
     let ok_label = CString::new("OK").unwrap();
     let ok_class = CString::new("p-6").unwrap();
-    mkui_app_button_child(
+    mikui_app_button_child(
         app,
         header,
         ok_label.as_ptr(),
-        MKUI_BUTTON_PRIMARY,
+        MIKUI_BUTTON_PRIMARY,
         ok_class.as_ptr(),
         action,
     );
 
     let content_class = CString::new("flex-1").unwrap();
-    let content = mkui_app_view_child(app, root, content_class.as_ptr());
+    let content = mikui_app_view_child(app, root, content_class.as_ptr());
 
     let body_content = CString::new("Body").unwrap();
     let body_class = CString::new("text-foreground").unwrap();
-    mkui_app_text_child(
+    mikui_app_text_child(
         app,
         content,
         body_content.as_ptr(),
-        MKUI_TEXT_BODY,
+        MIKUI_TEXT_BODY,
         body_class.as_ptr(),
     );
 
-    let json_ptr = mkui_app_snapshot_json(app);
+    let json_ptr = mikui_app_snapshot_json(app);
     assert!(!json_ptr.is_null(), "snapshot must succeed");
     let json = CStr::from_ptr(json_ptr).to_str().unwrap().to_string();
-    mkui_free_error_message(json_ptr);
-    mkui_app_free(app);
+    mikui_free_error_message(json_ptr);
+    mikui_app_free(app);
     json
 }
 
@@ -149,14 +149,14 @@ fn c_ffi_and_rust_runtime_produce_byte_identical_snapshots() {
 /// remove the view through each, then confirm each binding's
 /// post-removal lookup rejects the stale id — and that neither panics
 /// doing so (round-8's `ffi_guard` would turn a Rust panic into an
-/// `MkuiErrorCode::MkuiRuntimeError` instead of unwinding across the
+/// `MikuiErrorCode::MikuiRuntimeError` instead of unwinding across the
 /// `extern "C"` boundary, but there should be no panic to catch here at
 /// all).
 #[test]
 fn remove_node_rejects_a_stale_id_identically_in_rust_and_c() {
     // Rust reference: `AppTree::remove_node` returns the removed node
     // once, then `None` on a repeat call with the same (now-stale) id.
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let root = tree.root();
     let view = tree.push_view(root, "").unwrap();
     assert!(tree.remove_node(view).is_some());
@@ -169,37 +169,37 @@ fn remove_node_rejects_a_stale_id_identically_in_rust_and_c() {
         "Rust: a second remove on the same id must be rejected, not panic"
     );
 
-    // C FFI: `mkui_app_remove_node` mirrors the same contract —
-    // `MkuiSuccess` once, `MkuiInvalidParameter` (never a panic) after.
+    // C FFI: `mikui_app_remove_node` mirrors the same contract —
+    // `MikuiSuccess` once, `MikuiInvalidParameter` (never a panic) after.
     // SAFETY: single-threaded test; every pointer comes from a
     // `Box::into_raw` we own.
     unsafe {
-        let app = mkui_app_new();
-        let root = mkui_app_root(app);
+        let app = mikui_app_new();
+        let root = mikui_app_root(app);
         let class = CString::new("").unwrap();
-        let view = mkui_app_view_child(app, root, class.as_ptr());
-        assert_ne!(view.index, u32::MAX, "mkui_app_view_child must succeed");
+        let view = mikui_app_view_child(app, root, class.as_ptr());
+        assert_ne!(view.index, u32::MAX, "mikui_app_view_child must succeed");
 
-        let first = mkui_app_remove_node(app, view);
+        let first = mikui_app_remove_node(app, view);
         assert!(
-            matches!(first.code, MkuiErrorCode::MkuiSuccess),
+            matches!(first.code, MikuiErrorCode::MikuiSuccess),
             "C: first remove must succeed"
         );
-        let second = mkui_app_remove_node(app, view);
+        let second = mikui_app_remove_node(app, view);
         assert!(
-            matches!(second.code, MkuiErrorCode::MkuiInvalidParameter),
+            matches!(second.code, MikuiErrorCode::MikuiInvalidParameter),
             "C: a second remove on the same id must be rejected, not panic"
         );
 
-        mkui_app_free(app);
+        mikui_app_free(app);
     }
 }
 
 /// Cross-binding invariant for #83: removing a `Button` must stop its
 /// `on_press` action from firing, in both Rust and C — each rejects it
 /// the way that binding already rejects any stale id (Rust: a silent
-/// no-op through `ActionRegistry::fire`; C: `MkuiInvalidParameter` from
-/// `mkui_app_fire_action`, never a panic, even though `mkui_app_remove_node`
+/// no-op through `ActionRegistry::fire`; C: `MikuiInvalidParameter` from
+/// `mikui_app_fire_action`, never a panic, even though `mikui_app_remove_node`
 /// unregistered the action in the *runtime* registry while the C
 /// binding's own `callbacks` table — keyed by the same `ActionId` but
 /// tracking its own copy of `generation` — is a separate piece of state
@@ -210,7 +210,7 @@ fn removing_a_buttons_node_rejects_its_action_identically_in_rust_and_c() {
     // silent no-op (it returns a default `RuntimeCtx`, never panics) —
     // this is `ActionRegistry::get`'s existing stale-id contract, exercised
     // here through the same remove path `AppTree::remove_node` uses.
-    let mut tree = mkui_runtime::AppTree::new();
+    let mut tree = mikui_runtime::AppTree::new();
     let root = tree.root();
     let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
     let button = tree
@@ -227,8 +227,8 @@ fn removing_a_buttons_node_rejects_its_action_identically_in_rust_and_c() {
         "Rust: firing the unregistered id must be a no-op"
     );
 
-    // C FFI: `mkui_app_fire_action` must reject the id with
-    // `MkuiInvalidParameter`, not re-invoke the callback.
+    // C FFI: `mikui_app_fire_action` must reject the id with
+    // `MikuiInvalidParameter`, not re-invoke the callback.
     // SAFETY: single-threaded test; every pointer comes from a
     // `Box::into_raw` we own.
     unsafe {
@@ -239,27 +239,27 @@ fn removing_a_buttons_node_rejects_its_action_identically_in_rust_and_c() {
         }
 
         let counter = std::cell::Cell::new(0u32);
-        let app = mkui_app_new();
-        let root = mkui_app_root(app);
+        let app = mikui_app_new();
+        let root = mikui_app_root(app);
         let action =
-            mkui_app_register_callback(app, Some(cb), (&counter) as *const _ as *mut c_void);
+            mikui_app_register_callback(app, Some(cb), (&counter) as *const _ as *mut c_void);
         let class = CString::new("").unwrap();
         let label = CString::new("ok").unwrap();
-        let button = mkui_app_button_child(
+        let button = mikui_app_button_child(
             app,
             root,
             label.as_ptr(),
-            MKUI_BUTTON_PRIMARY,
+            MIKUI_BUTTON_PRIMARY,
             class.as_ptr(),
             action,
         );
 
-        let removal = mkui_app_remove_node(app, button);
-        assert!(matches!(removal.code, MkuiErrorCode::MkuiSuccess));
+        let removal = mikui_app_remove_node(app, button);
+        assert!(matches!(removal.code, MikuiErrorCode::MikuiSuccess));
 
-        let fire = mkui_app_fire_action(app, action);
+        let fire = mikui_app_fire_action(app, action);
         assert!(
-            matches!(fire.code, MkuiErrorCode::MkuiInvalidParameter),
+            matches!(fire.code, MikuiErrorCode::MikuiInvalidParameter),
             "C: firing a removed button's action must be rejected"
         );
         assert_eq!(
@@ -268,7 +268,7 @@ fn removing_a_buttons_node_rejects_its_action_identically_in_rust_and_c() {
             "C: the callback must not run after its node was removed"
         );
 
-        mkui_app_free(app);
+        mikui_app_free(app);
     }
 }
 
@@ -278,7 +278,7 @@ fn removing_a_buttons_node_rejects_its_action_identically_in_rust_and_c() {
 #[test]
 fn disabled_button_produces_byte_identical_snapshots_in_rust_and_c() {
     let rust_json = {
-        let mut tree = mkui_runtime::AppTree::new();
+        let mut tree = mikui_runtime::AppTree::new();
         let root = tree.root();
         tree.push_button_with_disabled(root, "Save", ButtonVariant::Primary, "", None, true)
             .unwrap();
@@ -288,28 +288,28 @@ fn disabled_button_produces_byte_identical_snapshots_in_rust_and_c() {
     // SAFETY: single-threaded test; every pointer comes from a
     // `Box::into_raw`/`CString` we own and free/drop within this scope.
     let c_json = unsafe {
-        let app = mkui_app_new();
-        let root = mkui_app_root(app);
+        let app = mikui_app_new();
+        let root = mikui_app_root(app);
         let label = CString::new("Save").unwrap();
         let empty = CString::new("").unwrap();
-        let no_callback = MkuiActionId {
+        let no_callback = MikuiActionId {
             index: u32::MAX,
             generation: u32::MAX,
         };
-        mkui_app_button_child_with_disabled(
+        mikui_app_button_child_with_disabled(
             app,
             root,
             label.as_ptr(),
-            MKUI_BUTTON_PRIMARY,
+            MIKUI_BUTTON_PRIMARY,
             empty.as_ptr(),
             no_callback,
             1,
         );
-        let json_ptr = mkui_app_snapshot_json(app);
+        let json_ptr = mikui_app_snapshot_json(app);
         assert!(!json_ptr.is_null());
         let json = CStr::from_ptr(json_ptr).to_str().unwrap().to_string();
-        mkui_free_error_message(json_ptr);
-        mkui_app_free(app);
+        mikui_free_error_message(json_ptr);
+        mikui_app_free(app);
         json
     };
 
@@ -317,13 +317,13 @@ fn disabled_button_produces_byte_identical_snapshots_in_rust_and_c() {
     assert!(c_json.contains("\"disabled\":true"));
 }
 
-/// #339: `mkui_app_scroll_area_child` must snapshot byte-identically to
+/// #339: `mikui_app_scroll_area_child` must snapshot byte-identically to
 /// the Rust reference builder, including a child view attached under
 /// the scroll area (proving it's a real container, not a leaf).
 #[test]
 fn scroll_area_child_produces_byte_identical_snapshots_in_rust_and_c() {
     let rust_json = {
-        let mut tree = mkui_runtime::AppTree::new();
+        let mut tree = mikui_runtime::AppTree::new();
         let root = tree.root();
         let scroll_area = tree
             .push_scroll_area(root, "flex-1 overflow-y-auto")
@@ -336,31 +336,31 @@ fn scroll_area_child_produces_byte_identical_snapshots_in_rust_and_c() {
     // SAFETY: single-threaded test; every pointer comes from a
     // `Box::into_raw` we own or a `CString` that outlives the call.
     let c_json = unsafe {
-        let app = mkui_app_new();
-        let root = mkui_app_root(app);
+        let app = mikui_app_new();
+        let root = mikui_app_root(app);
         let class = CString::new("flex-1 overflow-y-auto").unwrap();
-        let scroll_area = mkui_app_scroll_area_child(app, root, class.as_ptr());
+        let scroll_area = mikui_app_scroll_area_child(app, root, class.as_ptr());
         assert_ne!(
             scroll_area.index,
             u32::MAX,
-            "mkui_app_scroll_area_child must succeed"
+            "mikui_app_scroll_area_child must succeed"
         );
 
         let body_content = CString::new("Body").unwrap();
         let empty_class = CString::new("").unwrap();
-        mkui_app_text_child(
+        mikui_app_text_child(
             app,
             scroll_area,
             body_content.as_ptr(),
-            MKUI_TEXT_BODY,
+            MIKUI_TEXT_BODY,
             empty_class.as_ptr(),
         );
 
-        let json_ptr = mkui_app_snapshot_json(app);
+        let json_ptr = mikui_app_snapshot_json(app);
         assert!(!json_ptr.is_null());
         let json = CStr::from_ptr(json_ptr).to_str().unwrap().to_string();
-        mkui_free_error_message(json_ptr);
-        mkui_app_free(app);
+        mikui_free_error_message(json_ptr);
+        mikui_app_free(app);
         json
     };
 
@@ -376,7 +376,7 @@ fn snapshot_is_deterministic_across_repeated_construction() {
     let b = build_reference_tree_json();
     assert_eq!(a, b);
 
-    // SAFETY: each call constructs and frees its own MkuiApp.
+    // SAFETY: each call constructs and frees its own MikuiApp.
     let c1 = unsafe { build_c_tree_json() };
     let c2 = unsafe { build_c_tree_json() };
     assert_eq!(c1, c2);

@@ -5,8 +5,8 @@
 **/dist
 **/build
 **/.env
-**/mkui_c_example
-**/mkui_cpp_example
+**/mikui_c_example
+**/mikui_cpp_example
 **/.venv
 **/__pycache__
 **/*.pyc

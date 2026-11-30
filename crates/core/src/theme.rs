@@ -1,10 +1,10 @@
 //! Backend-agnostic theme contracts.
 //!
-//! `mkui-core` describes themes as abstract values: a [`ThemeMode`] (light /
+//! `mikui-core` describes themes as abstract values: a [`ThemeMode`] (light /
 //! dark / system) and a [`ColorTheme`] catalog entry. Backends are
 //! responsible for translating these into platform-specific colors, CSS
-//! classes, or terminal styles — those translations live in `mkui-web`,
-//! `mkui-console`, `mkui-wgpu`, etc., never here.
+//! classes, or terminal styles — those translations live in `mikui-web`,
+//! `mikui-console`, `mikui-wgpu`, etc., never here.
 
 use std::fmt;
 use std::str::FromStr;

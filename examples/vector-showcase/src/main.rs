@@ -2,7 +2,7 @@
 //!
 //! Renders button / card / dot as a 3x2 grid: the left column is a
 //! showcase-local faceted-polygon approximation of the same rounded-rect
-//! shape every atom in `mkui-wgpu::components` draws via `Quad` +
+//! shape every atom in `mikui-wgpu::components` draws via `Quad` +
 //! `CornerRadii::all(r)` (see the "Scope note" below for why it isn't the
 //! real `Quad` path); the right column emits the identical rounded-rect
 //! geometry through
@@ -29,10 +29,10 @@
 //!   approximation as the left — the zero-API-break contract #140-#142
 //!   commit to for the real atoms, mirrored here for this demo's own shapes.
 //! - `HEADLESS=1` (either build) exits after a single walk pass — see
-//!   `mkui_wgpu::Mkui::run`.
+//!   `mikui_wgpu::Mikui::run`.
 //!
 //! Scope note (acceptance criterion "triangulated column shows visible
-//! polygons"): at the time this showcase was written, `mkui-wgpu`'s shared
+//! polygons"): at the time this showcase was written, `mikui-wgpu`'s shared
 //! native tessellator (`tessellate_quad`/`push_rect`) did not consume
 //! `Quad::corner_radii` at all — a rounded `Quad` rendered as a plain
 //! square there, not a faceted polygon. That was the exact,
@@ -62,8 +62,8 @@
 //! contrast the issue asks for without touching code #142 depends on. The
 //! on-screen caption below names this explicitly.
 
-use mkui_wgpu::components::label;
-use mkui_wgpu::{
+use mikui_wgpu::components::label;
+use mikui_wgpu::{
     Color, CornerRadii, FontFaceId, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle,
 };
 
@@ -100,7 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "vector-primitives showcase: {} scene primitive(s) — close the window to exit",
         scene.primitives.len()
     );
-    mkui_wgpu::Mkui::with_scene(scene).run()?;
+    mikui_wgpu::Mikui::with_scene(scene).run()?;
     Ok(())
 }
 
@@ -145,7 +145,7 @@ fn row_label_style() -> TextStyle {
 }
 
 /// Facet count per 90° rounded corner for the showcase's own "triangulated"
-/// baseline (not `mkui-wgpu`'s shared tessellator — see the module docs). A
+/// baseline (not `mikui-wgpu`'s shared tessellator — see the module docs). A
 /// full circle (4 corners) comes out a 12-gon: deliberately low enough to
 /// read as visibly polygonal next to the vector lane's true curve at the
 /// dot row's ~55px radius, with no zoom.
@@ -351,7 +351,7 @@ fn border_interior(rect: Rect, radius: f32, width: f32) -> (Rect, f32) {
 /// The showcase's local "triangulated" baseline: a faceted-polygon
 /// approximation of the same rounded-rect `vector_rounded_rect` draws
 /// smoothly, rasterized entirely from `Quad` rows (see the module docs for
-/// why this doesn't touch `mkui-wgpu`'s shared tessellator). A `stroke` is a
+/// why this doesn't touch `mikui-wgpu`'s shared tessellator). A `stroke` is a
 /// true ring around the fill (see [`push_faceted_ring_and_fill`]) — not an
 /// underlay — so a translucent fill composites against the same background
 /// in both columns.
@@ -397,18 +397,18 @@ fn faceted_rounded_rect(
 const CIRCLE_ARC_HANDLE: f32 = 0.552_284_8;
 
 /// Build a rounded-rectangle path (`0..w, 0..h`, `moveTo` + `lineTo` +
-/// `cubicTo` per corner) in the `mkui-vector2d-wgpu` adapter's **y-up**
+/// `cubicTo` per corner) in the `mikui-vector2d-wgpu` adapter's **y-up**
 /// convention: path-local `y = 0` is the rect's screen-space *bottom* edge
 /// and increasing `y` goes *up* toward the top edge (`VectorPath stays in
 /// its own units, y-up; the adapter performs the y-flip`, per
-/// `mkui_vector2d_wgpu::PlacedVectorPath`'s own doc comment). Pair with an
+/// `mikui_vector2d_wgpu::PlacedVectorPath`'s own doc comment). Pair with an
 /// `origin_px` at the rect's bottom-left (`[rect.origin.x,
 /// rect.height_end()]`), not its top-left — using the rect's top-left here
 /// would place every shape above where it belongs, shifted up by its own
 /// height.
 #[cfg(feature = "slug")]
-fn rounded_rect_commands(w: f32, h: f32, r: f32) -> Vec<mkui_vector2d::PathCommand> {
-    use mkui_vector2d::{PathCommand, Vec2};
+fn rounded_rect_commands(w: f32, h: f32, r: f32) -> Vec<mikui_vector2d::PathCommand> {
+    use mikui_vector2d::{PathCommand, Vec2};
 
     let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
     let k = r * CIRCLE_ARC_HANDLE;
@@ -458,7 +458,7 @@ fn vector_rounded_rect(
     fill: Color,
     stroke: Option<(Color, f32)>,
 ) {
-    use mkui_vector2d::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+    use mikui_vector2d::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
     use std::sync::Arc;
 
     let w = rect.size.width;
@@ -501,7 +501,7 @@ fn vector_rounded_rect(
     }
     let path = VectorPath::new(commands, FillRule::NonZero, bounds);
 
-    scene.vector_path(mkui_wgpu::PlacedVectorPath {
+    scene.vector_path(mikui_wgpu::PlacedVectorPath {
         path: Arc::new(path),
         stroke: None,
         stroke_color: Color::rgba(0.0, 0.0, 0.0, 0.0),
@@ -608,7 +608,7 @@ fn build_scene() -> Scene {
     label(
         &mut scene,
         Rect::new(Point::new(COL_LEFT_X, 104.0), Size::new(COL_WIDTH, 36.0)),
-        "(not mkui-wgpu's shared Quad tessellator — a showcase-local polygon raster; see #212)",
+        "(not mikui-wgpu's shared Quad tessellator — a showcase-local polygon raster; see #212)",
         caption_style(),
     );
 
@@ -652,7 +652,7 @@ fn build_scene() -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_wgpu::Primitive;
+    use mikui_wgpu::Primitive;
 
     /// Lower/upper bound on the number of `Quad`s one row of
     /// `push_faceted_ring_and_fill`/`push_faceted_polygon_fill` can emit: at
@@ -748,7 +748,7 @@ mod tests {
                 }
                 #[cfg(feature = "slug")]
                 Primitive::VectorPath(v) => {
-                    let local = mkui_vector2d::Vec2::new(
+                    let local = mikui_vector2d::Vec2::new(
                         (point.x - v.origin_px[0]) / v.scale_px_per_unit,
                         (v.origin_px[1] - point.y) / v.scale_px_per_unit,
                     );
@@ -758,7 +758,7 @@ mod tests {
                         }
                     }
                     if let Some(stroke) = &v.stroke {
-                        let outline = mkui_vector2d::stroke_to_fill(&v.path, stroke);
+                        let outline = mikui_vector2d::stroke_to_fill(&v.path, stroke);
                         if vector_path_contains(&outline, local) {
                             colors.push(v.stroke_color);
                         }
@@ -774,8 +774,8 @@ mod tests {
     /// edges are exact; subdividing quadratic corners is sufficient here
     /// because probes are in the middle of straight edges, far from arcs.
     #[cfg(feature = "slug")]
-    fn vector_path_contains(path: &mkui_vector2d::VectorPath, p: mkui_vector2d::Vec2) -> bool {
-        use mkui_vector2d::{encode_vector_path, SlugConfig, Vec2};
+    fn vector_path_contains(path: &mikui_vector2d::VectorPath, p: mikui_vector2d::Vec2) -> bool {
+        use mikui_vector2d::{encode_vector_path, SlugConfig, Vec2};
 
         let glyph = encode_vector_path(path, &SlugConfig::new(8, 8, 1)).unwrap();
         let mut winding = 0;
@@ -847,7 +847,7 @@ mod tests {
     }
 
     /// Regression test for the y-axis bug a code review caught before merge:
-    /// `mkui_vector2d_wgpu::PlacedVectorPath` is y-up (increasing path-y goes
+    /// `mikui_vector2d_wgpu::PlacedVectorPath` is y-up (increasing path-y goes
     /// *up* the screen), the opposite of this crate's y-down `Rect`. Getting
     /// it wrong silently shifts every vector shape above where it belongs by
     /// its own height — nothing panics, nothing fails to compile, it just
@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn vector_path_screen_bbox_matches_its_row_position_and_size() {
         let scene = build_scene();
-        let paths: Vec<&mkui_wgpu::PlacedVectorPath> = scene
+        let paths: Vec<&mikui_wgpu::PlacedVectorPath> = scene
             .primitives
             .iter()
             .filter_map(|p| match p {
@@ -1108,7 +1108,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn dot_corner_arcs_approximate_a_true_circle() {
-        use mkui_vector2d::{PathCommand, Vec2};
+        use mikui_vector2d::{PathCommand, Vec2};
 
         let diameter = 110.0_f32;
         let r = diameter * 0.5;
@@ -1142,12 +1142,12 @@ mod tests {
 
     #[cfg(feature = "slug")]
     fn cubic_bezier_point(
-        p0: mkui_vector2d::Vec2,
-        p1: mkui_vector2d::Vec2,
-        p2: mkui_vector2d::Vec2,
-        p3: mkui_vector2d::Vec2,
+        p0: mikui_vector2d::Vec2,
+        p1: mikui_vector2d::Vec2,
+        p2: mikui_vector2d::Vec2,
+        p3: mikui_vector2d::Vec2,
         t: f32,
-    ) -> mkui_vector2d::Vec2 {
+    ) -> mikui_vector2d::Vec2 {
         let mt = 1.0 - t;
         let x = mt * mt * mt * p0.x
             + 3.0 * mt * mt * t * p1.x
@@ -1157,6 +1157,6 @@ mod tests {
             + 3.0 * mt * mt * t * p1.y
             + 3.0 * mt * t * t * p2.y
             + t * t * t * p3.y;
-        mkui_vector2d::Vec2::new(x, y)
+        mikui_vector2d::Vec2::new(x, y)
     }
 }

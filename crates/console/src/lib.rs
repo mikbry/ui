@@ -1,14 +1,14 @@
 #![forbid(unsafe_code)]
-//! # mkui-console — terminal/TUI backend for mkui
+//! # mikui-console — terminal/TUI backend for mikui
 //!
-//! `mkui-console` is one of the *backend crates* of the mkui workspace. It
-//! consumes the shared component contract defined in [`mkui_core`] and
+//! `mikui-console` is one of the *backend crates* of the mikui workspace. It
+//! consumes the shared component contract defined in [`mikui_core`] and
 //! turns it into terminal output via `crossterm`.
 //!
-//! ## Module layout (aligned with [`mkui_web`] / [`mkui_wgpu`])
+//! ## Module layout (aligned with [`mikui_web`] / [`mikui_wgpu`])
 //!
 //! Every backend exposes the same five-module shape so the bridge crate
-//! ([`mkui`]) can dispatch against a uniform surface and follow-up backends
+//! ([`mikui`]) can dispatch against a uniform surface and follow-up backends
 //! have a template to copy:
 //!
 //! - [`app`] — backend app object ([`app::ConsoleApp`]); long-lived
@@ -16,21 +16,21 @@
 //! - [`renderer`] — output surface ([`renderer::ConsoleRenderer`]); the
 //!   only place that talks to `crossterm` / `stdout`.
 //! - [`components`] — backend-specific projections of the
-//!   [`mkui_core::components`] tree ([`components::ConsoleButton`],
+//!   [`mikui_core::components`] tree ([`components::ConsoleButton`],
 //!   [`components::Line`], and the [`components::walk_tree`] walker).
-//! - [`high_level`] — the [`Mkui`] entry point that composes the three
-//!   above; this is what the bridge crate ([`mkui`]) re-exports.
+//! - [`high_level`] — the [`Mikui`] entry point that composes the three
+//!   above; this is what the bridge crate ([`mikui`]) re-exports.
 //! - [`prelude`] — one-glob import for end users.
 //!
 //! ## What does *not* belong here
 //!
 //! Cross-platform component types, headless logic, theme primitives, layout
-//! contracts, and input event shapes live in [`mkui_core`]. The console
+//! contracts, and input event shapes live in [`mikui_core`]. The console
 //! backend depends on the contract crate — it never redefines those types.
 //!
-//! [`mkui`]: https://docs.rs/mkui
-//! [`mkui_web`]: https://docs.rs/mkui-web
-//! [`mkui_wgpu`]: https://docs.rs/mkui-wgpu
+//! [`mikui`]: https://docs.rs/mikui
+//! [`mikui_web`]: https://docs.rs/mikui-web
+//! [`mikui_wgpu`]: https://docs.rs/mikui-wgpu
 
 pub mod app;
 pub mod components;
@@ -40,5 +40,5 @@ pub mod renderer;
 
 pub use app::ConsoleApp;
 pub use components::{ConsoleButton, Line};
-pub use high_level::Mkui;
+pub use high_level::Mikui;
 pub use renderer::ConsoleRenderer;
