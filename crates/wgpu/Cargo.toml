@@ -55,6 +55,17 @@ mikui-text = { path = "../text" }
 # walker still owned its own hand-rolled layout math.
 mikui-layout = { path = "../layout" }
 serde_json = { workspace = true }
+# `wgpu`/`bytemuck` are all-target (#277): `render::embedded::EmbeddedRenderer`
+# plus the free pipeline/tessellation helpers it shares with the native
+# `render::Renderer` (`build_ui_pipeline`, `gui_vertices`, `scissor_rect_px`,
+# …) carry no winit/pollster dependency and compile unmodified against
+# wgpu's own `webgpu` backend on `wasm32` — see `render/mod.rs`'s per-item
+# `cfg(not(target_arch = "wasm32"))` gates for the winit-owned `Renderer`
+# shell itself, which stays native-only below. `mikui-web`'s `webgpu`
+# feature is the wasm32 consumer of `EmbeddedRenderer` (a browser-owned
+# `<canvas>` host, mirroring `examples/host-embed-wgpu`'s native one).
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
 
 # Native Slug adapter (#66), pulled in only by the `slug` feature. Kept out of
 # the `cfg(not(wasm32))` target table so the `slug` feature and its
@@ -74,9 +85,7 @@ path = "../vector2d"
 optional = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wgpu = { workspace = true }
 winit = { workspace = true }
-bytemuck = { workspace = true }
 pollster = { workspace = true }
 
 # `mikui-vector2d` is no longer a dev-dependency: since #67 it is an optional

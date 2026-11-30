@@ -54,6 +54,8 @@
 pub const DEFAULT_COMPONENT_CSS: &str = include_str!("../styles.css");
 
 pub mod app;
+#[cfg(all(target_arch = "wasm32", feature = "webgpu"))]
+pub mod canvas;
 pub mod components;
 pub mod high_level;
 pub mod prelude;

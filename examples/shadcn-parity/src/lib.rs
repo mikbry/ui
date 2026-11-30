@@ -126,7 +126,12 @@ fn scroll_area() -> ScrollArea {
     area
 }
 
-#[cfg(target_arch = "wasm32")]
+// Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
+// below: `#[wasm_bindgen(start)]` runs unconditionally on module init, so
+// building this crate with `webgpu-canvas` must not also compile this DOM
+// `start()` in — the canvas pane's `pkg-canvas/` build has no `#app`
+// mount target for it to find (#277).
+#[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{buttons, card, inputs, scroll_area};
     use wasm_bindgen::prelude::*;
@@ -143,6 +148,154 @@ mod web {
             .child(inputs())
             .child(scroll_area())
             .run()
+    }
+}
+
+/// WebGPU canvas pane (#277, third pane alongside `mikui.html`/`shadcn.html`
+/// in `index.html`). Separate `#[wasm_bindgen]` entry point from `web::start`
+/// above, built into its own `pkg-canvas/` artifact (`build.sh`) so the DOM
+/// pane's own `pkg/` stays free of `mikui-wgpu`/`wgpu`. Renders the *same*
+/// `card()`/`buttons()`/`inputs()`/`scroll_area()` fixture the DOM and
+/// shadcn/ui reference panes show, through `mikui-wgpu`'s pipeline via
+/// `mikui_web::canvas::mount` (ADR 0012's host-owned-GPU path).
+#[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
+mod canvas_demo {
+    use super::{buttons, card, inputs, scroll_area};
+    use mikui_wgpu::{Color, WgpuRendererRegistry, WgpuTheme};
+    use std::cell::RefCell;
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen::JsCast;
+
+    thread_local! {
+        /// Test/debug introspection only (#277, `webgpu-smoke.mjs`) — holds
+        /// the mounted pane's handle so [`debug_is_armed`] can read it from a
+        /// standalone exported function, since `canvas_start` returns no
+        /// value of its own for a browser test to hold onto.
+        static CANVAS_HANDLE: RefCell<Option<mikui_web::canvas::CanvasHandle>> =
+            const { RefCell::new(None) };
+    }
+
+    /// Test/debug introspection only — see [`mikui_web::canvas::CanvasHandle::debug_is_armed`].
+    /// `false` (rather than a panic) before `canvas_start` has mounted.
+    #[wasm_bindgen]
+    pub fn debug_is_armed() -> bool {
+        CANVAS_HANDLE.with(|cell| cell.borrow().as_ref().is_some_and(|h| h.debug_is_armed()))
+    }
+
+    /// Test/debug introspection only — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_scroll_offset_sum`].
+    #[wasm_bindgen]
+    pub fn debug_scroll_offset_sum() -> f32 {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|h| h.debug_scroll_offset_sum())
+                .unwrap_or(0.0)
+        })
+    }
+
+    /// `mikui-wgpu` ships no built-in light theme (`WgpuTheme::default()` is
+    /// a dark palette) — pixel parity with shadcn's own light tokens is
+    /// #278's DOM-path concern, not this pane's. This is a plausible,
+    /// hand-picked light palette so the "Light" toggle visibly changes the
+    /// canvas pane in real time, same as the other two panes.
+    fn light_theme() -> WgpuTheme {
+        let mut theme = WgpuTheme::default();
+        let t = &mut theme.tokens;
+        t.surface = Color::rgba(0.98, 0.98, 0.97, 1.0);
+        t.surface_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
+        t.card_fill = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        t.card_border = Color::rgba(0.0, 0.0, 0.0, 0.12);
+        t.border = Color::rgba(0.0, 0.0, 0.0, 0.12);
+        t.body_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
+        t.muted = Color::rgba(0.93, 0.93, 0.92, 1.0);
+        t.muted_foreground = Color::rgba(0.40, 0.40, 0.42, 1.0);
+        t.button_secondary_idle_fill = Color::rgba(0.93, 0.93, 0.92, 1.0);
+        t.button_ghost_idle_fill = Color::rgba(0.93, 0.93, 0.92, 0.0);
+        t.button_ghost_active_fill = Color::rgba(0.88, 0.88, 0.87, 1.0);
+        t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
+        t.surface_sunken = Color::rgba(0.95, 0.95, 0.94, 1.0);
+        t.scrollbar_track = Color::rgba(0.0, 0.0, 0.0, 0.08);
+        t.card_selected_fill = Color::rgba(0.90, 0.90, 0.89, 1.0);
+        theme
+    }
+
+    fn dark_theme() -> WgpuTheme {
+        WgpuTheme::default()
+    }
+
+    fn theme_for(value: Option<&str>) -> WgpuTheme {
+        match value {
+            Some("dark") => dark_theme(),
+            _ => light_theme(),
+        }
+    }
+
+    /// Reads `?<name>=` from the page's own URL — same `?theme=` query
+    /// param `mikui.html`/`shadcn.html` read on load (see `index.html`'s
+    /// `src="./mikui.html?theme=light"`). This pane's own initial theme
+    /// comes from this, not a default, so a page load straight into
+    /// `?theme=dark` (or a test harness navigating directly to
+    /// `webgpu.html?theme=dark`) matches the other two panes immediately.
+    fn query_param(name: &str) -> Option<String> {
+        let search = web_sys::window()?.location().search().ok()?;
+        let search = search.strip_prefix('?').unwrap_or(&search);
+        search.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            (key == name).then(|| value.to_string())
+        })
+    }
+
+    /// Mounted by `webgpu.html` as `await init(); await canvas_start();` —
+    /// an `async fn` under `#[wasm_bindgen]` returns a JS `Promise`, so a
+    /// `CanvasError` (no WebGPU adapter/device — ADR 0013's Rust-side
+    /// unsupported-WebGPU contract) surfaces to JS as a rejected promise
+    /// `webgpu.html` catches and shows its fallback message for. The JS-side
+    /// half of that contract — never calling this at all when
+    /// `navigator.gpu` doesn't exist — lives in `webgpu.html` itself.
+    #[wasm_bindgen]
+    pub async fn canvas_start() -> Result<(), JsValue> {
+        let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
+        let document = window
+            .document()
+            .ok_or_else(|| JsValue::from_str("no document"))?;
+        let canvas: web_sys::HtmlCanvasElement = document
+            .get_element_by_id("mikui-canvas")
+            .ok_or_else(|| JsValue::from_str("missing #mikui-canvas"))?
+            .dyn_into()?;
+
+        let core = mikui_core::components::Mikui::new()
+            .child(card())
+            .child(buttons())
+            .child(inputs())
+            .child(scroll_area());
+        let registry = WgpuRendererRegistry::with_defaults();
+
+        let initial_theme = theme_for(query_param("theme").as_deref());
+        let handle = mikui_web::canvas::mount(canvas, core, registry, initial_theme)
+            .await
+            .map_err(JsValue::from)?;
+
+        CANVAS_HANDLE.with(|cell| *cell.borrow_mut() = Some(handle.clone()));
+
+        let message_handle = handle;
+        let onmessage = Closure::wrap(Box::new(move |event: web_sys::MessageEvent| {
+            let data = event.data();
+            let msg_type = js_sys::Reflect::get(&data, &JsValue::from_str("type"))
+                .ok()
+                .and_then(|v| v.as_string());
+            if msg_type.as_deref() != Some("theme") {
+                return;
+            }
+            let value = js_sys::Reflect::get(&data, &JsValue::from_str("value"))
+                .ok()
+                .and_then(|v| v.as_string());
+            message_handle.set_theme(theme_for(value.as_deref()));
+        }) as Box<dyn FnMut(web_sys::MessageEvent)>);
+        window.add_event_listener_with_callback("message", onmessage.as_ref().unchecked_ref())?;
+        onmessage.forget();
+
+        Ok(())
     }
 }
 

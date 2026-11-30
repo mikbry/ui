@@ -10,6 +10,13 @@ root="$(cd "$here/../.." && pwd)"
 echo "Building the mikui-web pane (wasm)..."
 wasm-pack build "$here" --target web --dev --no-opt --out-dir pkg
 
+# #277: the opt-in WebGPU canvas pane. A *separate* wasm-pack build (its own
+# `#[wasm_bindgen]` entry point, `canvas_start` — see src/lib.rs's
+# `canvas_demo` module) so the DOM pane's own pkg/ above stays free of
+# mikui-wgpu/wgpu.
+echo "Building the WebGPU canvas pane (wasm)..."
+wasm-pack build "$here" --target web --dev --no-opt --out-dir pkg-canvas --features webgpu-canvas
+
 echo "Compiling the shadcn/ui reference pane CSS..."
 modules="${TAILWIND_NODE_MODULES:-$root/examples/web-showcase/node_modules}"
 cli="$modules/@tailwindcss/cli/dist/index.mjs"
