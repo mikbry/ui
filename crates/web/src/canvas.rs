@@ -118,6 +118,19 @@ impl CanvasApp {
         let hovered_node = self
             .pointer
             .hovered(&self.hit_tests, self.device_pixel_ratio);
+        // #366: `armed_node` is the pressed-and-awaiting-release counterpart
+        // to `hovered_node` — `render_button` paints an enabled button's
+        // `active_*` fill while either is true. Filtered to an enabled
+        // `Button` the same way the native `WgpuApp::update_armed_node`
+        // filters `PointerState::armed` (not load-bearing here the way it
+        // is natively — there's no `WalkCache` for an unfiltered value to
+        // needlessly flush — but kept identical for the same semantics).
+        let armed_node = self.pointer.armed().filter(|&id| {
+            matches!(
+                self.core.tree().get(id).map(|n| &n.kind),
+                Some(NodeKind::Button(b)) if !b.disabled
+            )
+        });
         let options = WalkOptions {
             viewport,
             theme: self.theme,
@@ -126,6 +139,7 @@ impl CanvasApp {
             caret_visible: true,
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
+            armed_node,
         };
         let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
             Ok(output) => output,
@@ -248,7 +262,13 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    fn on_pointer_down(&mut self) {
+    /// `x`/`y` are the same physical-pixel coordinates `on_pointer_move`
+    /// takes — a `pointerdown` carries its own position independently of
+    /// whatever `pointermove` last recorded (a touch tap, or any down/up
+    /// that fires with no preceding move, would otherwise hit-test against
+    /// a stale or absent cursor).
+    fn on_pointer_down(&mut self, x: f64, y: f64) {
+        self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
@@ -256,7 +276,9 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    fn on_pointer_up(&mut self) {
+    /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`.
+    fn on_pointer_up(&mut self, x: f64, y: f64) {
+        self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
@@ -271,12 +293,20 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    fn on_wheel(&mut self, cursor_x: f64, cursor_y: f64, delta_y: f64) {
+    /// `delta_mode` is `WheelEvent.deltaMode` (`DOM_DELTA_PIXEL` = 0,
+    /// `DOM_DELTA_LINE` = 1, `DOM_DELTA_PAGE` = 2) — some mice/trackpads and
+    /// browsers report line- or page-granularity deltas, not pixels;
+    /// treating every mode's raw value as pixels under-scrolls a
+    /// line/page-mode notch to a few pixels. Mirrors how the native
+    /// `WgpuApp`'s `WindowEvent::MouseWheel` handling tells winit's
+    /// `MouseScrollDelta::LineDelta` from `PixelDelta` before building a
+    /// `WheelDelta`, generalized to DOM's third (page) mode.
+    fn on_wheel(&mut self, cursor_x: f64, cursor_y: f64, delta_y: f64, delta_mode: u32) {
         self.pointer.update_cursor_raw(cursor_x, cursor_y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
-        let Some((scroll_id, _)) = self
+        let Some((scroll_id, scroll_rect)) = self
             .scroll_areas
             .iter()
             .copied()
@@ -288,12 +318,35 @@ impl CanvasApp {
             return;
         };
         let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        let mut state = ScrollState::new(f32::MAX / 4.0, 0.0);
+        // `viewport_len` only matters for `scroll_pages` below (a page is
+        // defined as one viewport's worth) — `apply_wheel`'s Lines/Pixels
+        // arms don't consult it, hence the same unbounded-content trick
+        // (`f32::MAX / 4.0`) the native `apply_wheel_to_scroll_area` uses.
+        let mut state = ScrollState::new(f32::MAX / 4.0, scroll_rect.size.height);
         state.scroll_to(current);
-        state.apply_wheel(
-            WheelDelta::Pixels(delta_y as f32),
-            Self::WHEEL_LINE_HEIGHT_PX,
-        );
+        const DOM_DELTA_LINE: u32 = 1;
+        const DOM_DELTA_PAGE: u32 = 2;
+        match delta_mode {
+            DOM_DELTA_LINE => {
+                state.apply_wheel(
+                    WheelDelta::Lines(delta_y as f32),
+                    Self::WHEEL_LINE_HEIGHT_PX,
+                );
+            }
+            DOM_DELTA_PAGE => {
+                // `ScrollState` has no fractional-page notion — round to the
+                // nearest whole page, at least one when `delta_y` is
+                // nonzero, same direction as the raw delta.
+                let pages = (delta_y.abs().round().max(1.0) * delta_y.signum()) as i32;
+                state.scroll_pages(pages);
+            }
+            _ => {
+                state.apply_wheel(
+                    WheelDelta::Pixels(delta_y as f32),
+                    Self::WHEEL_LINE_HEIGHT_PX,
+                );
+            }
+        }
         self.scroll_offsets.insert(scroll_id, state.offset());
         self.rebuild_and_render();
     }
@@ -326,6 +379,18 @@ impl CanvasHandle {
     /// [`WgpuTheme`] its own UI toggle selected.
     pub fn set_theme(&self, theme: WgpuTheme) {
         self.inner.borrow_mut().set_theme(theme);
+    }
+
+    /// Test/debug introspection only — whether a node is currently
+    /// pointer-armed (pressed, awaiting release). Exists so a browser smoke
+    /// test can assert pointer-input edge cases (a tap with no preceding
+    /// `pointermove`, a non-primary-button press that must *not* arm
+    /// anything) deterministically, without reading back WebGPU canvas
+    /// pixels — unreliable even for a visibly-rendered frame (see
+    /// `examples/shadcn-parity/webgpu-smoke.mjs`'s own note on this). Not
+    /// part of this module's actual rendering/input contract.
+    pub fn debug_is_armed(&self) -> bool {
+        self.inner.borrow().pointer.armed().is_some()
     }
 }
 
@@ -467,8 +532,18 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
 
     {
         let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |_event: web_sys::PointerEvent| {
-            app.borrow_mut().on_pointer_down();
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            // Primary button only (`button() == 0`) — same convention
+            // `crate::pointer::left_button_state` enforces natively: a
+            // right/middle-click must never arm (and, on release, fire) a
+            // canvas button.
+            if event.button() != 0 {
+                return;
+            }
+            let (left, top, dpr) = canvas_origin(&app);
+            let x = (event.client_x() as f64 - left) * dpr;
+            let y = (event.client_y() as f64 - top) * dpr;
+            app.borrow_mut().on_pointer_down(x, y);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());
@@ -477,8 +552,14 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
 
     {
         let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |_event: web_sys::PointerEvent| {
-            app.borrow_mut().on_pointer_up();
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            if event.button() != 0 {
+                return;
+            }
+            let (left, top, dpr) = canvas_origin(&app);
+            let x = (event.client_x() as f64 - left) * dpr;
+            let y = (event.client_y() as f64 - top) * dpr;
+            app.borrow_mut().on_pointer_up(x, y);
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("pointerup", closure.as_ref().unchecked_ref());
@@ -502,7 +583,8 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_wheel(x, y, event.delta_y());
+            app.borrow_mut()
+                .on_wheel(x, y, event.delta_y(), event.delta_mode());
         }) as Box<dyn FnMut(web_sys::WheelEvent)>);
         let _ = canvas.add_event_listener_with_callback("wheel", closure.as_ref().unchecked_ref());
         closure.forget();
@@ -511,15 +593,58 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
     if let Some(window) = web_sys::window() {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            let rect = app.borrow().canvas.get_bounding_client_rect();
-            let dpr = web_sys::window()
-                .map(|w| w.device_pixel_ratio())
-                .unwrap_or(1.0)
-                .max(0.0001);
-            app.borrow_mut()
-                .resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+            resize_from_current_layout(&app);
         }) as Box<dyn FnMut(web_sys::Event)>);
         let _ = window.add_event_listener_with_callback("resize", closure.as_ref().unchecked_ref());
         closure.forget();
     }
+
+    // `window`'s own `resize` event (above) fires only when the *browser
+    // viewport* changes — not when this canvas's own layout box changes for
+    // some other reason (a CSS/flex/grid reflow, or — the exact
+    // `shadcn-parity` scenario this module's own `mount` is built for — an
+    // `<iframe>` whose `width` attribute a host page toggles without the
+    // iframe's own outer window ever resizing). A `ResizeObserver` on the
+    // canvas element itself catches both cases; kept alongside the window
+    // listener (harmless, idempotent overlap) rather than replacing it, in
+    // case a host's layout changes without `ResizeObserver` ever firing for
+    // some reason.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(
+            move |_entries: js_sys::Array, _observer: web_sys::ResizeObserver| {
+                resize_from_current_layout(&app);
+            },
+        )
+            as Box<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>);
+        match web_sys::ResizeObserver::new(closure.as_ref().unchecked_ref()) {
+            Ok(observer) => {
+                observer.observe(canvas);
+                // Leaked deliberately, same as every other listener here:
+                // both the closure and the observer itself must outlive
+                // this function, and this canvas is meant to stay observed
+                // for the page's lifetime.
+                closure.forget();
+                std::mem::forget(observer);
+            }
+            Err(err) => {
+                web_sys::console::warn_1(
+                    &format!("mikui-web canvas: ResizeObserver unavailable: {err:?}").into(),
+                );
+            }
+        }
+    }
+}
+
+/// Shared by the `window` `resize` listener and the canvas's own
+/// `ResizeObserver` — re-reads the canvas's current layout box +
+/// `devicePixelRatio` and reconfigures the surface to match.
+fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
+    let rect = app.borrow().canvas.get_bounding_client_rect();
+    let dpr = web_sys::window()
+        .map(|w| w.device_pixel_ratio())
+        .unwrap_or(1.0)
+        .max(0.0001);
+    app.borrow_mut()
+        .resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
 }

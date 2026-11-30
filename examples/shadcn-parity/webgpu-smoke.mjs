@@ -79,7 +79,7 @@ const port = server.address().port;
 // `--disable-gpu` and no `--virtual-time-budget` shorter than 10s: a real
 // WebGPU adapter/device negotiation is cross-process IPC to the GPU process,
 // slower than this fixture's other (pure-DOM/CSS) smoke tests' few seconds.
-async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' } = {}) {
+async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBudget }) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-webgpu-smoke-'));
   try {
     const result = await run(chrome, [
@@ -91,9 +91,9 @@ async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' }
       // than the thing each check is actually isolating.
       `--window-size=${windowSize}`,
       `--force-device-scale-factor=${scaleFactor}`,
-      '--dump-dom', '--virtual-time-budget=10000',
+      '--dump-dom', `--virtual-time-budget=${virtualTimeBudget}`,
       url,
-    ], { timeout: 30000 });
+    ], { timeout: 45000 });
     if (result.status !== 0) {
       throw new Error(`chrome exited ${result.status}\n${result.stderr}`);
     }
@@ -101,6 +101,27 @@ async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' }
   } finally {
     rmSync(userDataDir, { recursive: true, force: true });
   }
+}
+
+// WebGPU adapter/device negotiation is real cross-process IPC to the GPU
+// process; under load (several headless Chrome instances launched back to
+// back, each spinning up its own GPU process) it can occasionally take
+// longer than one `--virtual-time-budget` window, leaving the page's own
+// `data-smoke` unset (`#result` still reads "RUNNING") even though nothing
+// is actually wrong — confirmed empirically: a run that hits this and a
+// plain re-run of the same check both pass given more time. Retry with a
+// larger budget rather than either flaking or papering over it with one
+// large fixed budget that slows every *normal* run down.
+async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' } = {}) {
+  const budgets = [10000, 20000, 30000];
+  let last;
+  for (const virtualTimeBudget of budgets) {
+    last = await dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBudget });
+    if (smokeState(last) !== null) {
+      return last;
+    }
+  }
+  return last;
 }
 
 function smokeState(dom) {
@@ -111,6 +132,13 @@ function smokeState(dom) {
 function canvasSize(dom) {
   const match = dom.match(/<canvas id="mikui-canvas"[^>]*\bwidth="(\d+)"[^>]*\bheight="(\d+)"/);
   return match ? { width: Number(match[1]), height: Number(match[2]) } : null;
+}
+
+// `name` is the exact HTML attribute name — JS `dataset.fooBar` reflects as
+// `data-foo-bar` (kebab-case), not `data-fooBar`; pass it already converted.
+function dataAttr(dom, name) {
+  const match = dom.match(new RegExp(`data-${name}="([a-zA-Z]+)"`));
+  return match?.[1] ?? null;
 }
 
 try {
@@ -169,6 +197,26 @@ try {
       );
     }
     console.log(`PASS: HiDPI backing store scales (1x ${size1x.width}x${size1x.height} -> 2x ${size2x.width}x${size2x.height})`);
+  }
+
+  // 4. Pointer-input edge cases (`?testInput=1`, see webgpu.html's own
+  // comment on why `debug_is_armed()` is the assertable signal here rather
+  // than a screenshot): a tap with no preceding `pointermove` still arms
+  // correctly, and a non-primary-button press never arms anything.
+  {
+    const dom = await dumpDom(chrome, `${base}?testInput=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testInput=1 run did not mount cleanly\n${dom}`);
+    }
+    const tapWithoutMove = dataAttr(dom, 'tap-without-move-armed');
+    if (tapWithoutMove !== 'true') {
+      throw new Error(`expected a tap with no preceding pointermove to arm, got data-tap-without-move-armed="${tapWithoutMove}"\n${dom}`);
+    }
+    const rightClick = dataAttr(dom, 'right-click-armed');
+    if (rightClick !== 'false') {
+      throw new Error(`expected a non-primary-button press to never arm, got data-right-click-armed="${rightClick}"\n${dom}`);
+    }
+    console.log('PASS: pointer-input edge cases (tap without prior move, primary-button-only activation)');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

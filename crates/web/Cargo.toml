@@ -36,7 +36,8 @@ web-sys = { workspace = true, features = [
     # Opt-in `webgpu` canvas path only (#277).
     "PointerEvent",
     "WheelEvent",
-    "DomRect"
+    "DomRect",
+    "ResizeObserver"
 ] }
 js-sys = { workspace = true }
 thiserror = { workspace = true }

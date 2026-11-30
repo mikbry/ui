@@ -73,7 +73,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
         // `canvas_start` (Rust) looks up #mikui-canvas itself, reads this
         // page's own `?theme=` for its initial palette, and installs its
@@ -82,6 +82,34 @@
         await canvas_start();
         result.textContent = 'PASS';
         document.documentElement.dataset.smoke = 'pass';
+
+        // `?testInput=1` (webgpu-smoke.mjs only): exercises two pointer-input
+        // edge cases that need no prior page state and leave no visible
+        // trace a screenshot could check — `debug_is_armed()` (test-only,
+        // see mikui_web::canvas::CanvasHandle) is the synchronous signal
+        // instead. Dispatching a DOM event runs every listener synchronously
+        // before `dispatchEvent` returns, so checking right after is safe.
+        if (params.get('testInput') === '1') {
+          const rect = canvas.getBoundingClientRect();
+          // Inside the card footer's "Cancel" button at this fixture's fixed
+          // layout and this test's fixed --window-size.
+          const x = rect.left + 30, y = rect.top + 80;
+          const fire = (type, button) => canvas.dispatchEvent(
+            new PointerEvent(type, { clientX: x, clientY: y, button, bubbles: true }),
+          );
+
+          // Case 1: a tap with no preceding `pointermove` (every other check
+          // above already moved the pointer at least once via test B below,
+          // so this must run first) must still hit-test and arm correctly.
+          fire('pointerdown', 0);
+          document.documentElement.dataset.tapWithoutMoveArmed = String(debug_is_armed());
+          fire('pointerup', 0);
+
+          // Case 2: a non-primary-button press must never arm anything.
+          fire('pointerdown', 2);
+          document.documentElement.dataset.rightClickArmed = String(debug_is_armed());
+          fire('pointerup', 2);
+        }
       } catch (error) {
         showFallback(error?.message ?? String(error));
       }

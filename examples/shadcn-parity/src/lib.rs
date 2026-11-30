@@ -162,8 +162,25 @@ mod web {
 mod canvas_demo {
     use super::{buttons, card, inputs, scroll_area};
     use mikui_wgpu::{Color, WgpuRendererRegistry, WgpuTheme};
+    use std::cell::RefCell;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
+
+    thread_local! {
+        /// Test/debug introspection only (#277, `webgpu-smoke.mjs`) — holds
+        /// the mounted pane's handle so [`debug_is_armed`] can read it from a
+        /// standalone exported function, since `canvas_start` returns no
+        /// value of its own for a browser test to hold onto.
+        static CANVAS_HANDLE: RefCell<Option<mikui_web::canvas::CanvasHandle>> =
+            const { RefCell::new(None) };
+    }
+
+    /// Test/debug introspection only — see [`mikui_web::canvas::CanvasHandle::debug_is_armed`].
+    /// `false` (rather than a panic) before `canvas_start` has mounted.
+    #[wasm_bindgen]
+    pub fn debug_is_armed() -> bool {
+        CANVAS_HANDLE.with(|cell| cell.borrow().as_ref().is_some_and(|h| h.debug_is_armed()))
+    }
 
     /// `mikui-wgpu` ships no built-in light theme (`WgpuTheme::default()` is
     /// a dark palette) — pixel parity with shadcn's own light tokens is
@@ -246,6 +263,8 @@ mod canvas_demo {
         let handle = mikui_web::canvas::mount(canvas, core, registry, initial_theme)
             .await
             .map_err(JsValue::from)?;
+
+        CANVAS_HANDLE.with(|cell| *cell.borrow_mut() = Some(handle.clone()));
 
         let message_handle = handle;
         let onmessage = Closure::wrap(Box::new(move |event: web_sys::MessageEvent| {

@@ -215,19 +215,51 @@ node examples/shadcn-parity/webgpu-smoke.mjs
 ```
 
 Same `node:http` + headless-Chrome pattern as `capture.mjs`/
-`web-recipe-smoke/check-cascade.mjs`. Asserts three things, each as its
-own headless Chrome launch:
+`web-recipe-smoke/check-cascade.mjs` — deliberately *not* `--disable-gpu`
+(every other pure-DOM/CSS smoke test in this repo passes that; this one
+needs the opposite). Each check below is its own headless Chrome launch,
+retried with a larger `--virtual-time-budget` if the page hasn't settled
+yet — real WebGPU adapter/device negotiation is cross-process IPC to the
+GPU process, and under load (several of these launches back to back) it
+can occasionally outrun one budget window with nothing actually wrong:
 
 1. **WebGPU available** (the default on a recent headless Chrome): the
-   canvas pane reports `data-smoke="pass"` and a screenshot of `#mikui-canvas`
-   is not blank.
-2. **`navigator.gpu` undefined** (an init script deletes it before the page
-   loads): the fallback message appears, `data-smoke="unsupported"`, and
-   the other two panes (opened directly, not through this check) are
-   unaffected — the DOM path never depends on WebGPU.
-3. **HiDPI**: the same "available" check at `deviceScaleFactor: 2`,
-   confirming a click at the button's logical center still hits it (hit
-   testing agrees with the scaled canvas).
+   canvas pane reports `data-smoke="pass"` with a positive canvas
+   backing-store size.
+2. **`?simulateUnsupportedWebgpu=1`** (`webgpu.html`'s own deterministic
+   override — see its comment on why this is a query param rather than a
+   Chrome flag or a CDP init script): the fallback message renders and the
+   page reports `data-smoke="unsupported"`.
+3. **HiDPI**: the "available" check again at `deviceScaleFactor: 2`,
+   confirming the canvas's backing store actually scales with it (1x
+   width/height strictly smaller than 2x), not just that the page still
+   mounts.
+4. **Pointer-input edge cases** (`?testInput=1`): a synthetic tap
+   (`pointerdown`+`pointerup`) dispatched with no preceding `pointermove`
+   still arms correctly, and a synthetic non-primary-button
+   (`button: 2`) press never arms anything — both asserted via
+   `debug_is_armed()`, a test-only introspection export (see
+   `mikui_web::canvas::CanvasHandle::debug_is_armed`'s doc), since a WebGPU
+   canvas's actual pixels aren't a reliable thing to read back from outside
+   the page (`toDataURL`/`drawImage`-based copies of this exact pane came
+   back blank in manual testing even on a frame that visibly rendered).
+
+**Verified manually, not by this script**: wheel-event `deltaMode`
+handling (`DOM_DELTA_LINE`/`DOM_DELTA_PAGE`, not just the assumed-pixel
+default) and the canvas's `ResizeObserver` (container-driven resizes with
+no `window` resize event, e.g. an `<iframe>` whose `width` attribute a
+host page toggles — exactly `index.html`'s own viewport-toggle scenario).
+Both are real, confirmed-working behavior (the `ResizeObserver` case was
+re-confirmed against this exact iframe-attribute scenario, twice,
+end to end: an iframe's `width` shrunk from 1200 to 500 with no window
+resize, and the canvas's backing store followed), but `ResizeObserver`'s
+browser-internal callback timing is gated to real rendering-step
+opportunities that `--virtual-time-budget`'s virtualized clock doesn't
+reliably drive in headless Chrome — an automated check here flaked
+(timed out) in roughly half of repeated local runs even with a 30s
+budget, which would just make CI noisy without catching a real
+regression. Not wired in; a future CDP-driven (not `--dump-dom`-driven)
+smoke test could cover it properly.
 
 ## Deferred
 
