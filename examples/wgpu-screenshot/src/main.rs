@@ -10,8 +10,8 @@
 //! ```
 //!
 //! Needs the `offscreen` feature (off by default — see `Cargo.toml`) and a
-//! real GPU adapter at run time: [`mkui_wgpu::OffscreenRenderer::with_backends`]
-//! is called here with [`wgpu::Backends::PRIMARY`], so whichever backend the
+//! real GPU adapter at run time: `mkui_wgpu::OffscreenRenderer::with_backends`
+//! is called here with `wgpu::Backends::PRIMARY`, so whichever backend the
 //! local machine actually has (Metal on macOS, Vulkan/Lavapipe in CI) works —
 //! unlike the library's own `gpu-tests` acceptance suite, which pins
 //! Vulkan+CPU specifically for cross-machine determinism (see
