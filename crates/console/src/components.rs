@@ -164,7 +164,7 @@ pub enum Line {
     /// flattened `[page/total_pages]` line rather than a real clipped
     /// viewport, per ADR 0015's "no nested-box model" console rule. Printed
     /// immediately after the currently-visible window of the area's
-    /// flattened content — see [`push_scroll_area_lines`].
+    /// flattened content — see `push_scroll_area_lines`.
     ScrollIndicator {
         page: usize,
         total_pages: usize,
