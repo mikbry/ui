@@ -32,6 +32,40 @@
 //! `sm:*` (a responsive breakpoint, not a component state) and
 //! `transition-colors` remain documented no-ops: they parse cleanly and
 //! contribute nothing to `ResolvedStyle`, same as before #269.
+//!
+//! ## Backend wiring of state variants (#294)
+//!
+//! `hover:`/`focus:`/`disabled:`/`active:` parse into [`StateStyle`] here,
+//! but parsing is not consuming — each backend decides for itself whether
+//! and how its own interaction-state signal feeds [`ResolvedStyle::hover_colors`]
+//! / [`ResolvedStyle::disabled_colors`]:
+//!
+//! - **`mkui-console`** (#269) applies `hover_colors()` while a `Button` is
+//!   the current keyboard selection — a terminal's closest equivalent to
+//!   mouse hover — and (#294) `disabled_colors()` while a `Button` is
+//!   disabled.
+//! - **`mkui-wgpu`** (#294) feeds its real pointer-hover `NodeId`
+//!   (`crate::pointer::PointerState::hovered` in that crate) into the paint
+//!   walker as host-side view state — see `crate::walker::WalkOptions::hovered_node`
+//!   there, the same "not tree data" treatment #328 gave `ScrollArea`
+//!   offsets — and applies `hover_colors()`/`disabled_colors()` in
+//!   `render_button`, mirroring the console precedent above.
+//! - **`mkui-web` needs no wiring at all.** `crates/web/src/render.rs`
+//!   forwards `node.class.raw()` straight into `set_class_name` (it never
+//!   consumes `ResolvedStyle`), so `hover:`/`focus:`/`disabled:`/`active:`
+//!   classes already get real state-variant behavior for free from the
+//!   browser's own `:hover`/`:focus`/`:disabled`/`:active` pseudo-classes
+//!   plus a Tailwind build step — orthogonal to this parser. This is a
+//!   **documentation-only closure**: there is nothing here for `mkui-web`
+//!   to consume. One caveat worth tracking: a class recognised by *this*
+//!   parser is not automatically real CSS — Tailwind's JIT still needs the
+//!   literal class text somewhere under its `content` globs, or in its
+//!   `safelist` (`examples/web-showcase/tailwind.config.js` today
+//!   safelists `hover:bg-accent` etc. but not every `ResolvedStyle`-parsed
+//!   state-variant/role pairing).
+//!
+//! `active:`/`focus:` have no real backend consumer yet on any backend —
+//! tracked as a follow-up, same as `mkui-wgpu` hover on a non-`Button` leaf.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -215,6 +249,17 @@ impl ResolvedStyle {
     /// that state holds, rather than needing real mouse-hover tracking.
     pub fn hover_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
         self.hover.as_ref().map(|h| (h.background, h.foreground))
+    }
+
+    /// Background/foreground override declared by a `disabled:` state
+    /// variant, if the class string carried one. `None` when no
+    /// `disabled:` token was present — see [`Self::hover_colors`], which
+    /// this mirrors. A backend only consults this while its own `disabled`
+    /// flag is already `true`; this method itself does not know whether
+    /// the node is disabled (#294 — `mkui-wgpu`'s `render_button` and
+    /// `mkui-console`'s `button_styled_content` are its first consumers).
+    pub fn disabled_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
+        self.disabled.as_ref().map(|d| (d.background, d.foreground))
     }
 }
 

@@ -221,6 +221,17 @@ pub struct WgpuApp {
     /// dragged id no longer appears in `scroll_areas`.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_drag: Option<(NodeId, crate::scroll::ScrollState)>,
+    /// The real pointer's currently-hovered `NodeId` (#294), as last
+    /// computed by [`WgpuApp::update_hovered_node`] — threaded into
+    /// [`WalkOptions::hovered_node`] every rebuild, same lifetime as
+    /// `scroll_offsets`. Only ever `Some` for an enabled `Button` whose own
+    /// `ResolvedStyle::hover` carries a color override — see
+    /// `update_hovered_node`'s doc for why that filter matters (an
+    /// unfiltered hover `NodeId` would mark the tree dirty, and so flush
+    /// [`crate::walker::WalkCache`] wholesale, on every plain mouse move
+    /// over *any* node, not just a `hover:`-styled `Button`).
+    #[cfg(not(target_arch = "wasm32"))]
+    hovered_node: Option<NodeId>,
 }
 
 /// Lower bound [`WgpuApp::set_ui_scale`] clamps to — small enough to still
@@ -360,6 +371,8 @@ impl WgpuApp {
             scroll_content_lens: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_drag: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            hovered_node: None,
         }
     }
 
@@ -652,6 +665,7 @@ impl WgpuApp {
             #[cfg(not(feature = "slug"))]
             slug_font_id: None,
             scroll_offsets: &self.scroll_offsets,
+            hovered_node: self.hovered_node,
         };
         let (output, scroll_areas) = {
             let core_ref = core.borrow();
@@ -1279,6 +1293,49 @@ impl WgpuApp {
         true
     }
 
+    /// Recompute [`WgpuApp::hovered_node`] from the live cursor against the
+    /// last rebuild's `hit_tests` (#294) and update it if it changed.
+    /// Returns `true` exactly when it changed — the caller's signal to
+    /// `mark_dirty` + rebuild, the same "something changed outside the
+    /// tracked setters" escape hatch `AppTree::mark_dirty`'s own docs
+    /// describe (hover is host-side view state no `subtree_revision`
+    /// tracks, same category as #328's scroll offsets).
+    ///
+    /// Deliberately filters `self.pointer.hovered`'s raw result down to
+    /// `Some` only for an enabled `Button` whose own `ResolvedStyle::hover`
+    /// carries a color override (`hover_colors().is_some()`): a `NodeId`
+    /// this narrow never changes except on a genuine enter/leave of a
+    /// `hover:`-styled `Button`, so an ordinary mouse move over plain
+    /// content, or over a `Button` with no `hover:` class, costs nothing —
+    /// no `mark_dirty` call, no rebuild, no [`crate::walker::WalkCache`]
+    /// flush. A caller that skipped this filter and fed every raw hovered
+    /// `NodeId` through would flush the whole walk cache on every pixel of
+    /// cursor motion, since [`WalkOptions`]'s docs tie `hovered_node`
+    /// changes to a whole-cache flush via `AppTree::epoch`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_hovered_node(&mut self) -> bool {
+        let scale = self.cursor_scale_factor();
+        let raw_hover = self.pointer.hovered(&self.hit_tests, scale);
+        let filtered_hover = raw_hover.filter(|&id| {
+            let Some(core) = self.core.as_ref() else {
+                return false;
+            };
+            let core_ref = core.borrow();
+            core_ref.tree().get(id).is_some_and(|node| {
+                matches!(&node.kind, NodeKind::Button(b) if !b.disabled)
+                    && node.resolved.hover_colors().is_some()
+            })
+        });
+        if filtered_hover == self.hovered_node {
+            return false;
+        }
+        self.hovered_node = filtered_hover;
+        if let Some(core) = self.core.as_ref() {
+            core.borrow_mut().tree_mut().mark_dirty();
+        }
+        true
+    }
+
     /// End an in-progress scrollbar-thumb drag, if any (#335). Returns
     /// `true` if a drag was actually ended — the caller's signal that
     /// this press/release pair was a scrollbar gesture, not a normal
@@ -1691,11 +1748,35 @@ impl ApplicationHandler for WgpuApp {
                         state.window.request_redraw();
                     }
                 }
+                // #294: a `hover:`-styled `Button` entered or left — see
+                // `update_hovered_node`'s own doc for why this is cheap on
+                // every other cursor motion. Independent of the M2 bridge
+                // above: this must redraw on every platform, not just
+                // macOS during an active resize.
+                if self.update_hovered_node() {
+                    self.rebuild_scene_from_tree();
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
+                    }
+                }
             }
             WindowEvent::CursorLeft { .. } => {
                 // Mouse left the window: cancel any armed press without
-                // firing (Codex round-10 Q4 — drag-cancel affordance).
-                self.pointer.cancel();
+                // firing (Codex round-10 Q4 — drag-cancel affordance), and
+                // mark the cursor itself absent — `on_cursor_left` (not the
+                // plain `cancel` this used before #294) — so
+                // `PointerState::hovered` stops reporting the last node
+                // under the (now-stale) latched position once the pointer
+                // has actually left the window. Without this, a `hover:`
+                // override painted just before the mouse left would stick
+                // forever: `cancel` alone never clears `cursor_present`.
+                self.pointer.on_cursor_left();
+                if self.update_hovered_node() {
+                    self.rebuild_scene_from_tree();
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
+                    }
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if self.apply_wheel_to_scroll_area(delta) {
@@ -2390,6 +2471,111 @@ mod tests {
             app.pointer.armed(),
             Some(hit.node),
             "a click computed via the bare OS factor (ignoring ui_scale) must miss the button"
+        );
+    }
+
+    /// #294: `update_hovered_node` tracks pointer enter/leave of a
+    /// `hover:`-styled `Button` — the method `WindowEvent::CursorMoved`/
+    /// `CursorLeft` call, exercised directly here since neither event
+    /// variant is reachable without a live window (same constraint
+    /// `wheel_scrolls_the_scroll_area_and_a_later_click_lands_on_the_scrolled_button`
+    /// documents for `WindowEvent::MouseWheel`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_hovered_node_tracks_pointer_enter_and_leave() {
+        use mkui_core::components::{Button, Mkui as CoreMkui};
+
+        let core = CoreMkui::new().child(Button::new("Save").class("hover:bg-card"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the button must produce a hit-test entry");
+
+        // Off the button: no hover, nothing changes.
+        assert_eq!(app.hovered_node, None);
+        assert!(!app.update_hovered_node());
+
+        // Move onto the button.
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+            (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        assert!(
+            app.update_hovered_node(),
+            "entering the hover-styled button must report a change"
+        );
+        assert_eq!(app.hovered_node, Some(hit.node));
+        assert!(
+            !app.update_hovered_node(),
+            "a second check with no cursor motion must report no change"
+        );
+
+        // `CursorLeft`'s own handler calls `on_cursor_left`, not `cancel`
+        // (#294) — `cancel` alone leaves `cursor_present` true, which
+        // would make `update_hovered_node` keep reporting this button
+        // hovered forever.
+        app.pointer.on_cursor_left();
+        assert!(
+            app.update_hovered_node(),
+            "leaving the window must report a change"
+        );
+        assert_eq!(app.hovered_node, None);
+    }
+
+    /// #294: a hover-styled `Button`'s painted fill must actually flip
+    /// when `update_hovered_node` reports a change and the scene rebuilds
+    /// — the end-to-end path `WindowEvent::CursorMoved`'s new branch
+    /// drives, proven here the same indirect way
+    /// `update_hovered_node_tracks_pointer_enter_and_leave` is (no live
+    /// window to dispatch a real `CursorMoved` through).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hover_enter_rebuilds_the_scene_with_the_override_fill() {
+        use crate::types::Primitive;
+        use mkui_core::components::{Button, Mkui as CoreMkui};
+
+        let core = CoreMkui::new().child(Button::new("Save").class("hover:bg-card"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let hit = *app.hit_tests.first().unwrap();
+        let idle_fill = app
+            .scene()
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("button must paint a quad");
+
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+            (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        assert!(app.update_hovered_node());
+        // `update_hovered_node` already called `mark_dirty` on the change
+        // (mirroring the `CursorMoved`/`CursorLeft` handlers' own
+        // `rebuild_scene_from_tree` call right after it) — `update_frame`
+        // must therefore see the tree dirty and actually rebuild.
+        assert!(app.update_frame());
+        let hovered_fill = app
+            .scene()
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .unwrap();
+        assert_ne!(
+            idle_fill, hovered_fill,
+            "the rebuilt scene must carry the hover: override, not the stale idle fill"
         );
     }
 

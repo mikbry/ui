@@ -525,7 +525,22 @@ fn button_styled_content(
     // while parked on it (underline) — a selected disabled row must not
     // render pixel-identical to an unselected one, same reasoning as
     // `MenuListItem`'s leading `"> "` marker.
+    //
+    // #294: a `disabled:*` class override wins over the flat grey, the
+    // same precedence `hover_colors()` gets below — `mkui-console`'s first
+    // real consumer of `ResolvedStyle::disabled_colors()`. The underline
+    // selection cue still applies on top; only the fill/text color
+    // changes.
     if button.disabled {
+        if let Some((bg, fg)) = button.style.disabled_colors() {
+            if bg.is_some() || fg.is_some() {
+                return if is_selected {
+                    hover_styled(text, bg, fg).underlined()
+                } else {
+                    hover_styled(text, bg, fg)
+                };
+            }
+        }
         return if is_selected {
             text.dark_grey().underlined()
         } else {
@@ -885,6 +900,50 @@ mod tests {
         // The keyboard cursor must still be visible while parked on a
         // disabled row — a selected disabled button must not render
         // pixel-identical to an unselected one.
+        let selected = button_styled_content(button, true);
+        let unselected = button_styled_content(button, false);
+        assert_ne!(
+            selected.style().attributes,
+            unselected.style().attributes,
+            "selected and unselected disabled rows must differ (the cursor cue)"
+        );
+    }
+
+    /// #294 acceptance criterion: `disabled:` is the state variant that
+    /// gets a real backend consumer (mirroring #269's `hover:` console
+    /// treatment) — a `disabled:*` class override wins over the flat grey
+    /// while the button is disabled, in both selection states.
+    #[test]
+    fn disabled_state_variant_overrides_the_flat_grey() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        app = app.child(
+            CoreButton::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("disabled:bg-card disabled:text-muted-foreground")
+                .disabled(true),
+        );
+        app.build_layout();
+
+        let Selectable::Button(button) = &app.selectables[0] else {
+            panic!("expected a Button selectable")
+        };
+
+        for selected in [true, false] {
+            let styled = button_styled_content(button, selected);
+            assert_eq!(
+                styled.style().background_color,
+                Some(color_role_to_crossterm(ColorRole::Card)),
+                "disabled: override must win over the flat grey"
+            );
+            assert_eq!(
+                styled.style().foreground_color,
+                Some(color_role_to_crossterm(ColorRole::MutedForeground)),
+            );
+        }
+
+        // The selection cursor cue (underline) must still distinguish a
+        // selected disabled row from an unselected one, same as the flat-grey
+        // path.
         let selected = button_styled_content(button, true);
         let unselected = button_styled_content(button, false);
         assert_ne!(
