@@ -2,16 +2,29 @@ use mkui::prelude::*;
 use mkui_core::components::{Button, Card, Image, ImageFit, ScrollArea, Text, TextField, View};
 use mkui_core::headless::{ButtonVariant, TextVariant};
 
-/// A tiny (8x8) orange/blue checkerboard, generated once at
-/// `python3 -c` time (see the #196 PR body) rather than shipped as a
-/// binary asset file — the showcase needs no real-world image, just
-/// *some* decodable PNG bytes to prove the decoded-bytes source path end
-/// to end across every backend (ADR 0015 step 7).
+/// A 64x64 checkerboard with a distinct color pair per quadrant
+/// (orange/blue, red/yellow, green/purple, cyan/magenta — 8px cells),
+/// generated once at `python3 -c` time (see #355) rather than shipped
+/// as a binary asset file — the showcase needs no real-world image,
+/// just *some* decodable PNG bytes to prove the decoded-bytes source
+/// path end to end across every backend (ADR 0015 step 7). The
+/// original 8x8 two-tone version (#196) made every demo row below
+/// illegible: `mkui-layout` has no leaf-node `h-*` override, so the
+/// `flex-1` rows' height stayed pinned at the source's native 8px no
+/// matter how wide the box grew. A larger, more clearly patterned
+/// source makes the natural-size row recognizable and the
+/// Contain/Cover rows' letterboxing vs. cropping visibly distinct.
 const CHECKERBOARD_PNG: &[u8] = &[
-    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0,
-    0, 0, 196, 15, 190, 139, 0, 0, 0, 30, 73, 68, 65, 84, 120, 218, 99, 120, 86, 167, 244, 31, 25,
-    155, 204, 184, 141, 130, 25, 232, 160, 0, 93, 0, 93, 3, 29, 20, 0, 0, 34, 83, 165, 97, 145,
-    176, 137, 73, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 64, 0, 0, 0, 64, 8, 6,
+    0, 0, 0, 170, 105, 113, 222, 0, 0, 0, 174, 73, 68, 65, 84, 120, 218, 237, 216, 49, 21, 66, 49,
+    16, 4, 192, 40, 161, 142, 8, 148, 160, 9, 17, 52, 223, 1, 34, 16, 17, 17, 56, 8, 40, 216, 20,
+    121, 169, 110, 138, 45, 183, 216, 169, 238, 93, 155, 87, 155, 41, 183, 251, 39, 102, 183, 63,
+    122, 143, 249, 142, 156, 221, 126, 3, 0, 0, 0, 0, 0, 0, 10, 3, 156, 30, 184, 234, 159, 30, 184,
+    234, 3, 0, 0, 0, 0, 0, 0, 149, 1, 92, 130, 0, 0, 0, 0, 0, 0, 128, 127, 128, 75, 16, 0, 0, 0, 0,
+    0, 0, 168, 7, 208, 223, 143, 153, 242, 252, 143, 72, 217, 239, 143, 152, 209, 95, 49, 187, 125,
+    0, 0, 0, 0, 0, 0, 160, 50, 192, 249, 129, 185, 127, 122, 224, 170, 15, 0, 0, 0, 0, 0, 0, 84, 6,
+    112, 9, 2, 0, 0, 0, 0, 0, 0, 254, 1, 46, 65, 0, 0, 0, 0, 0, 0, 160, 28, 192, 15, 141, 15, 2,
+    89, 57, 218, 85, 40, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
 
 // Create the common showcase UI structure
@@ -258,7 +271,7 @@ pub fn create_showcase_ui() -> Result<Mkui, MkuiError> {
                                                 )
                                         )
                                         .child(
-                                            // Natural size: the 8x8 checkerboard at its own
+                                            // Natural size: the 64x64 checkerboard at its own
                                             // intrinsic dimensions — no `flex-1`, so the box
                                             // matches the source exactly and neither fit mode
                                             // has anything to do.
@@ -273,7 +286,7 @@ pub fn create_showcase_ui() -> Result<Mkui, MkuiError> {
                                             // `flex-1` grows the box to the row's full width —
                                             // mkui-layout's only per-leaf sizing lever (there is
                                             // no standalone `w-*`/`h-*` leaf override) — while
-                                            // height stays the image's own intrinsic 8px, so the
+                                            // height stays the image's own intrinsic 64px, so the
                                             // box ends up far wider than tall relative to the
                                             // square source. Contain scales the image down to
                                             // fit *within* that box (here: it already fits both
@@ -575,6 +588,20 @@ mod tests {
             "create_gallery_ui's doc comment must note that growing coverage \
              is the expected follow-up as #270 promotes more components"
         );
+    }
+
+    /// #355 — `CHECKERBOARD_PNG` must actually decode to the larger,
+    /// clearly patterned 64x64 source the fix swapped in, not silently
+    /// regress back toward the illegible 8x8 original. `mkui_core`'s own
+    /// decoder (not the OS image tooling used to author the bytes) is
+    /// what this asserts against, since that's what the showcase itself
+    /// relies on at runtime via `.expect(...)`.
+    #[test]
+    fn checkerboard_png_decodes_to_the_64x64_fix_size() {
+        let image = mkui_core::components::Image::from_encoded(CHECKERBOARD_PNG)
+            .expect("hardcoded checkerboard PNG always decodes");
+        assert_eq!(image.width(), 64);
+        assert_eq!(image.height(), 64);
     }
 
     /// Issue #94 — every one of the seven `showcase-common` button actions
