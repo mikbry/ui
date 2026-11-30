@@ -80,6 +80,26 @@ they dim and block pointer hits on their painted surface without activating.
 Do not add `pointer-events: none` to disabled buttons when overlapping controls
 must remain blocked. Scope custom hover effects to `:enabled:hover`.
 
+### `hover:`/`focus:`/`disabled:`/`active:` classes need no backend wiring (#294)
+
+`mkui-runtime`'s class parser (#269) resolves these state-variant prefixes
+into `ResolvedStyle::hover`/`::focus`/`::disabled`/`::active` for backends
+that have no native state-pseudo-class equivalent (`mkui-console`'s
+keyboard-selection treatment, `mkui-wgpu`'s pointer-hover-driven paint
+walker). `mkui-web` is not one of those backends: `render.rs` forwards
+`node.class.raw()` straight into `set_class_name` and never consumes
+`ResolvedStyle`, so a `hover:bg-card`-shaped class already gets the
+browser's own real `:hover`/`:focus`/`:disabled`/`:active` behavior, no
+different from any other utility class on the element. This is a
+documentation-only closure for this backend — there is nothing for
+`mkui-web` to wire.
+
+One caveat: the parser recognising a class does not make it real CSS on
+its own. A Tailwind build still needs that literal class text under its
+`content` globs, or in its `safelist` — `examples/web-showcase/tailwind.config.js`
+safelists a few hand-picked `hover:*`/`focus-visible:*`/`disabled:*`
+utilities today, not every role `ResolvedStyle`'s parser recognizes.
+
 The standalone [browser smoke fixture](../../examples/web-recipe-smoke/README.md)
 checks actual computed styles, consumer overrides, inheritance, and overlapping
 disabled/active button dispatch through the public web entry point. Its separate

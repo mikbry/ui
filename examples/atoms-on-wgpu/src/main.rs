@@ -180,6 +180,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &std::collections::HashMap::new(),
+            hovered_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         assert!(

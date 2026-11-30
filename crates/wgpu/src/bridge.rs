@@ -161,6 +161,12 @@ pub struct WgpuRenderCtx<'a> {
     /// able to undo *this* `ScrollArea`'s own shift, not an inner one's,
     /// silently undercounting the outer `ScrollArea`'s real content.
     pub scroll_content_lens: &'a HashMap<NodeId, f32>,
+    /// The real pointer's currently-hovered `NodeId`, if any (#294) —
+    /// threaded straight through from [`crate::walker::WalkOptions::hovered_node`],
+    /// see that field's doc for the full contract. `render_button` is the
+    /// only built-in reader today; exposed to custom renderers too for the
+    /// same reason `scroll_offsets` is.
+    pub hovered_node: Option<NodeId>,
 }
 
 /// Registry of custom-component handlers keyed by `type_name`. Built-in
@@ -653,6 +659,7 @@ mod tests {
             text_system: &text_system,
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
+            hovered_node: None,
         };
 
         let outcome = registry
@@ -720,6 +727,7 @@ mod tests {
             text_system: &text_system,
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
+            hovered_node: None,
         };
 
         registry
@@ -765,6 +773,7 @@ mod tests {
             text_system,
             scroll_offsets: empty_scroll_offsets(),
             scroll_content_lens: empty_scroll_offsets(),
+            hovered_node: None,
         }
     }
 
