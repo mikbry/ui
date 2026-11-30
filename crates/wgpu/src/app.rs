@@ -2150,10 +2150,14 @@ mod tests {
             .scroll_areas
             .first()
             .expect("the ScrollArea must produce a scroll_areas entry");
-        let hit_before = *app
-            .hit_tests
-            .first()
-            .expect("the button must produce a hit-test entry");
+        // #349: four lines of text already exceed the 64px box before the
+        // button, so unscrolled it sits entirely past the box's bottom —
+        // clipped out of view, it must register no hit-test entry at all,
+        // the same way it paints nothing there.
+        assert!(
+            app.hit_tests.is_empty(),
+            "a button entirely scrolled past the ScrollArea's own box must not be hit-testable"
+        );
 
         let cursor_over_scroll_area = Point::new(
             scroll_rect.origin.x + scroll_rect.size.width / 2.0,
@@ -2184,13 +2188,14 @@ mod tests {
         let hit_after = *app
             .hit_tests
             .first()
-            .expect("the button must still produce a hit-test entry once scrolled");
+            .expect("the button must produce a hit-test entry once scrolled into view");
         assert!(
-            hit_after.rect.origin.y < hit_before.rect.origin.y,
-            "the button's hit-test rect must move up with the scrolled content: \
-             before {} after {}",
-            hit_before.rect.origin.y,
-            hit_after.rect.origin.y
+            hit_after.rect.origin.y >= scroll_rect.origin.y - 0.01
+                && hit_after.rect.height_end() <= scroll_rect.height_end() + 0.01,
+            "the scrolled-into-view button's hit-test rect must stay within the \
+             ScrollArea's own box: {:?} vs box {:?}",
+            hit_after.rect,
+            scroll_rect
         );
 
         // A click at the button's *new* (scrolled) center must arm it.

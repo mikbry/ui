@@ -1269,6 +1269,7 @@ fn render_scroll_area(
     // painted *after* `pop_clip`, unclipped — it is always laid out inside
     // `rect` already, so the clip would be a no-op for it anyway.
     ctx.scene.push_clip(rect);
+    let hits_start = ctx.hits.len();
     walk_children(
         tree,
         &node.children,
@@ -1280,6 +1281,38 @@ fn render_scroll_area(
         stats,
     )?;
     ctx.scene.pop_clip();
+
+    // #349 (review follow-up): hit-test entries get the same scissoring as
+    // painted primitives, applied as a post-filter here rather than at each
+    // push site — every hit the subtree pushed, whether from a built-in
+    // renderer or a `Custom` one reaching `ctx.hits` directly, lands in
+    // `ctx.hits[hits_start..]` by the time `walk_children` returns, so this
+    // one pass catches all of them regardless of where they came from.
+    // Doing it here (in the ScrollArea's own frame, which #328 already
+    // forces to never be `WalkCache`-served — see `stats.saw_custom` above)
+    // also means a *descendant*'s cache entry can safely still cache its
+    // own hits unclipped: whatever gets replayed from that cache next frame
+    // passes back through this same filter again, against whatever this
+    // ScrollArea's box is *that* frame, so a stale clip baked into a cached
+    // entry is never possible. Nesting composes for free: an inner
+    // `ScrollArea` already clipped its own range before returning, so this
+    // narrows it again by the outer box, leaving the intersection of both.
+    let clipped: Vec<HitTestEntry> = ctx
+        .hits
+        .drain(hits_start..)
+        .filter_map(|hit| {
+            let clipped_rect = rect.intersect(hit.rect);
+            if clipped_rect.size.width <= 0.0 || clipped_rect.size.height <= 0.0 {
+                None
+            } else {
+                Some(HitTestEntry {
+                    rect: clipped_rect,
+                    ..hit
+                })
+            }
+        })
+        .collect();
+    ctx.hits.extend(clipped);
 
     // Painted after the content (not before, like `render_card`'s
     // background chrome) so the scrollbar sits on top of whatever it
@@ -2480,6 +2513,16 @@ mod tests {
     /// against) by the same clamped amount — if these ever disagreed, a
     /// scrolled button would render in one place and only be clickable
     /// in another.
+    ///
+    /// Only two lines precede the button (#349 follow-up): with the
+    /// original four, the button's top already sat past the box's bottom
+    /// edge even unscrolled, so — now that hit-test rects are clipped the
+    /// same way painted primitives are — it would register no hit entry
+    /// at all in either scroll state, and this test couldn't isolate
+    /// "does the offset propagate" from "is the entry visible at all".
+    /// Two lines keep the button's top inside the box at both offsets
+    /// tested below, so only its bottom edge is ever clipped — that
+    /// doesn't move `rect.origin`, which is all this test compares.
     #[test]
     fn scroll_offset_shifts_a_descendants_rect_and_hit_entry_together() {
         let action = std::cell::Cell::new(0u32);
@@ -2488,18 +2531,17 @@ mod tests {
                 View::new()
                     .child(CoreText::new("line one"))
                     .child(CoreText::new("line two"))
-                    .child(CoreText::new("line three"))
-                    .child(CoreText::new("line four"))
                     .child(Button::new("Scrolled")),
             ),
         );
         let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
 
         let unscrolled = walk(&core);
-        // Well within the clamp range (five lines of real text comfortably
-        // exceed a 64px box by more than this) — the clamp itself is
-        // covered by the box-height test above; this one isolates "does
-        // the offset propagate at all" from "is the clamp exact".
+        // Within the clamp range but small enough that the button's top
+        // stays inside the box both before and after scrolling (see the
+        // doc comment above) — the clamp itself is covered by the
+        // box-height test above; this one isolates "does the offset
+        // propagate at all" from "is the clamp exact".
         let scroll_offsets = HashMap::from([(scroll_id, 5.0)]);
         let scrolled = walk_with_scroll_offsets(&core, &scroll_offsets);
         let _ = action; // not fired; this test only checks position agreement.
@@ -2548,6 +2590,144 @@ mod tests {
             hit_before.rect.origin.y,
             hit_after.rect.origin.y
         );
+    }
+
+    /// #349 (review follow-up to #336): a control fully scrolled past its
+    /// `ScrollArea`'s own box paints nothing there (`render_scroll_area`'s
+    /// `PushClip`/`PopClip` bracket already proved that) — it must not be
+    /// *hit-testable* there either. Before this fix, `render_button` always
+    /// pushed the button's full, unclipped rect into `hits` regardless of
+    /// any active clip, so a click at the button's original (now-invisible)
+    /// position still armed it.
+    #[test]
+    fn a_control_fully_scrolled_out_of_view_receives_no_hit_at_its_original_rect() {
+        use crate::types::Point;
+
+        let core = CoreMkui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(CoreText::new("line one"))
+                    .child(CoreText::new("line two"))
+                    .child(CoreText::new("line three"))
+                    .child(CoreText::new("line four"))
+                    .child(Button::new("Hidden").on_press(|| {})),
+            ),
+        );
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let view_id = core.tree().get(scroll_id).unwrap().children[0];
+        let button_id = *core.tree().get(view_id).unwrap().children.last().unwrap();
+
+        // Unscrolled: four lines of text (80px) already exceed the 64px
+        // box, so the button starts entirely past its bottom edge before
+        // any scroll offset is even applied.
+        let out = walk(&core);
+        let button_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == button_id)
+            .expect(
+                "the button must still have a layout entry — #328's \
+                     overflow-not-overlap contract keeps layout unclipped",
+            )
+            .rect;
+        assert!(
+            button_rect.origin.y
+                > out
+                    .layouts
+                    .iter()
+                    .find(|l| l.node == scroll_id)
+                    .unwrap()
+                    .rect
+                    .height_end(),
+            "precondition: the button's own (unclipped) layout rect must \
+             start past the ScrollArea's box, or this test cannot tell a \
+             clipped hit-test from a visible one"
+        );
+        assert!(
+            out.hit_tests.is_empty(),
+            "a button entirely past its ScrollArea's own box must register \
+             no hit-test entry at all"
+        );
+
+        // Reviewer's confirmed repro, restated directly: a press at the
+        // button's original (unclipped) center must not resolve to it.
+        let original_center = Point::new(
+            button_rect.origin.x + button_rect.size.width / 2.0,
+            button_rect.origin.y + button_rect.size.height / 2.0,
+        );
+        assert!(
+            crate::pointer::hit_test(&out.hit_tests, original_center).is_none(),
+            "a press at a fully-clipped control's original rect must miss"
+        );
+    }
+
+    /// #349: nested `ScrollArea`s must intersect *every* ancestor clip, not
+    /// just the innermost one — a descendant that's fully visible within
+    /// its own immediate `ScrollArea` can still be scrolled out of an
+    /// *outer* `ScrollArea`'s box once that outer one scrolls too. Scrolls
+    /// both areas across a handful of offset combinations and checks the
+    /// invariant that every surviving hit-test rect stays within the
+    /// intersection of both boxes — never just the inner one.
+    #[test]
+    fn nested_scroll_areas_intersect_every_ancestor_clip_not_just_the_innermost() {
+        let build_core = || {
+            CoreMkui::new().child(
+                ScrollArea::new().class("h-16").child(
+                    View::new()
+                        .child(
+                            ScrollArea::new()
+                                .class("h-16")
+                                .child(Button::new("Nested").on_press(|| {})),
+                        )
+                        .child(CoreText::new("line one"))
+                        .child(CoreText::new("line two"))
+                        .child(CoreText::new("line three")),
+                ),
+            )
+        };
+        let sample = build_core();
+        let outer_id = sample.tree().get(sample.tree().root()).unwrap().children[0];
+        let view_id = sample.tree().get(outer_id).unwrap().children[0];
+        let inner_id = sample.tree().get(view_id).unwrap().children[0];
+
+        for outer_offset in [0.0_f32, 5.0, 10.0, 20.0] {
+            let core = build_core();
+            let scroll_offsets = HashMap::from([(outer_id, outer_offset), (inner_id, 0.0_f32)]);
+            let out = walk_with_scroll_offsets(&core, &scroll_offsets);
+
+            let outer_rect = out
+                .layouts
+                .iter()
+                .find(|l| l.node == outer_id)
+                .unwrap()
+                .rect;
+            let inner_rect = out
+                .layouts
+                .iter()
+                .find(|l| l.node == inner_id)
+                .unwrap()
+                .rect;
+            let bound_top = outer_rect.origin.y.max(inner_rect.origin.y);
+            let bound_bottom = outer_rect.height_end().min(inner_rect.height_end());
+
+            assert!(
+                !out.hit_tests.is_empty(),
+                "at outer offset {outer_offset}, the button is still at least \
+                 partially within both boxes and must still register a hit — \
+                 an empty list here would make the loop below pass vacuously"
+            );
+            for hit in &out.hit_tests {
+                assert!(
+                    hit.rect.origin.y >= bound_top - 0.01
+                        && hit.rect.height_end() <= bound_bottom + 0.01,
+                    "at outer offset {outer_offset}, a surviving hit-test rect {:?} \
+                     must stay within the intersection of the outer box {outer_rect:?} \
+                     and the inner box {inner_rect:?} ([{bound_top}, {bound_bottom}]), \
+                     not just the inner one",
+                    hit.rect
+                );
+            }
+        }
     }
 
     /// The `origin`/`size`-carrying rect of any primitive that has one, or
