@@ -140,6 +140,34 @@ fn disabled_button_produces_byte_identical_snapshots_in_rust_and_py() {
     assert!(py_json.contains("\"disabled\":true"));
 }
 
+/// #339: `App::scroll_area_child` must snapshot byte-identically to the
+/// Rust reference builder, including a child attached under the scroll
+/// area (proving it's a real container, not a leaf).
+#[test]
+fn scroll_area_child_produces_byte_identical_snapshots_in_rust_and_py() {
+    let rust_json = {
+        let mut tree = mkui_runtime::AppTree::new();
+        let root = tree.root();
+        let scroll_area = tree
+            .push_scroll_area(root, "flex-1 overflow-y-auto")
+            .unwrap();
+        tree.push_text(scroll_area, "Body", TextVariant::Body, "")
+            .unwrap();
+        TreeSnapshot::of(&tree).to_json()
+    };
+
+    let app = App::new_for_test();
+    let root = app.root();
+    let scroll_area = app
+        .scroll_area_child(root, "flex-1 overflow-y-auto")
+        .unwrap();
+    app.text_child(scroll_area, "Body", TextVariant::Body.to_ffi(), "")
+        .unwrap();
+    let py_json = app.snapshot_json();
+
+    assert_eq!(rust_json, py_json);
+}
+
 #[test]
 fn remove_node_detaches_the_node_and_rejects_the_stale_id_afterward() {
     // Cross-binding parity for #83: `App::remove_node` mirrors
@@ -215,6 +243,24 @@ fn stale_parent_raises_python_value_error() {
         generation: u32::MAX,
     };
     let result = app.view_child(stale, "");
+    assert!(result.is_err(), "stale parent must produce an error");
+    let err_text = result.unwrap_err().to_string();
+    assert!(
+        err_text.contains("stale") || err_text.contains("invalid"),
+        "expected stale/invalid in error message, got: {err_text}"
+    );
+}
+
+#[test]
+fn scroll_area_child_stale_parent_raises_python_value_error() {
+    // Same guard as `stale_parent_raises_python_value_error`, exercised
+    // through `scroll_area_child` (#339).
+    let app = App::new_for_test();
+    let stale = PyNodeId {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+    let result = app.scroll_area_child(stale, "");
     assert!(result.is_err(), "stale parent must produce an error");
     let err_text = result.unwrap_err().to_string();
     assert!(

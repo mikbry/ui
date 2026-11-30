@@ -112,6 +112,17 @@ struct MkuiNodeId mkui_app_view_child(struct MkuiApp *app,
                                       const char *class_name);
 
 /**
+ * Append a `ScrollArea` under `parent` (#339) — a viewport-clipping
+ * container. Mirrors [`mkui_app_view_child`] exactly; the only
+ * difference is the `NodeKind` tag a layout engine/renderer dispatches
+ * on. Returns the new node's id, or `MkuiNodeId{index=UINT_MAX,
+ * generation=UINT_MAX}` on error.
+ */
+struct MkuiNodeId mkui_app_scroll_area_child(struct MkuiApp *app,
+                                             struct MkuiNodeId parent,
+                                             const char *class_name);
+
+/**
  * Append a `Text` under `parent`.
  */
 struct MkuiNodeId mkui_app_text_child(struct MkuiApp *app,
