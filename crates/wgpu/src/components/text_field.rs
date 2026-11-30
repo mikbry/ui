@@ -13,19 +13,23 @@
 //! existing call site ([`crate::builder::UiBuilder::number_row`]) shows a
 //! read-only numeric value, not an editable field.
 //!
-//! Caret/selection x-positions are a per-char-count approximation (see
-//! [`approx_x_offset`]), not real glyph measurement — `mkui-text` carries the
-//! glyph advances needed for exact placement (`LayoutGlyph::x_advance_px`),
-//! but no caller-facing measurement API exposes them yet pending #182
-//! ("text layout ... measurement"). Visually this reads fine for the typical
-//! immediate-mode HUD use case (short single-line values) with a
-//! roughly-monospace-ish font; it's a known approximation to tighten once
-//! #182 lands, not a correctness bug in the logical editing model
-//! ([`TextEditState`]), which operates on exact byte offsets throughout.
-
+//! Caret/selection/composing-underline x-positions come from real glyph
+//! measurement (#351, via [`glyph_offsets`]) against the same `&dyn
+//! TextSystem` + `FontId` the caller's render pass paints the value text
+//! with — not the flat `font_size_px * 0.5` per-char guess this module used
+//! before #182 (exact measurement) landed. Measured **unwrapped**
+//! (`max_width_px: None`): a field's value never wraps, and `TextAlign::Start`
+//! means the unwrapped prefix up to any byte offset lands at the same x the
+//! actual single-line paint produces — except once the value overflows the
+//! field's own rect, where the real paint pass's `max_width_px: Some(width)`
+//! may ellipsize/clip it and this module's offsets drift from the painted
+//! glyphs; a known, narrow gap (not addressed here) rather than the
+//! systemic flat-approximation one.
+use crate::tessellation::map_align;
 use crate::text_edit::TextEditState;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
+use mkui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
 
@@ -41,6 +45,75 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
     });
 }
 
+/// Byte offset → x-offset (from the text box's own origin) for every char
+/// boundary in `text`, laid out once under `text_system`/`font_id` so the
+/// three [`text_field_editable`] call sites (selection start/end,
+/// composing-underline start/end, caret) can each index it instead of
+/// re-running layout.
+///
+/// Indexed by char count, not byte count: a [`mkui_text::LayoutGlyph::cluster`]
+/// counts chars into the source text (see `mkui-text`'s bitmap/composite
+/// providers), not bytes, so every byte offset this module receives is first
+/// converted via [`char_index`]. `offsets[n]` for `n` in `0..=text.chars().count()`
+/// is the x-offset immediately before the `n`-th char — `offsets[chars().count()]`
+/// is the position past the last char (where the caret sits at
+/// [`TextEditState::caret`]'s end-of-text value). Assumes the one-glyph-per-
+/// source-char contract every provider in this codebase holds for ordinary
+/// (non-ellipsized) text — true here because layout is unwrapped, so the
+/// `max_width_px`-gated ellipsis synthesis (#182) that would otherwise emit a
+/// glyph with no real `cluster` never triggers.
+fn glyph_offsets(
+    text_system: &dyn TextSystem,
+    text: &str,
+    font_id: FontId,
+    text_style: &TextStyle,
+) -> Vec<f32> {
+    let char_count = text.chars().count();
+    let mut offsets = vec![0.0_f32; char_count + 1];
+    if text.is_empty() {
+        return offsets;
+    }
+
+    let spec = LayoutSpec {
+        font_id,
+        font_generation: 0,
+        font_size_px: text_style.font_size_px,
+        line_height_px: text_style.line_height_px.max(text_style.font_size_px),
+        align: map_align(TextAlign::Start),
+        max_lines: None,
+        hinting: HintingMode::None,
+        variations: VariationSettings::empty(),
+        synthesis_flags: 0,
+    };
+    let runs = text_system.layout(text, &spec, None);
+    for run in &runs {
+        for glyph in &run.glyphs {
+            let cluster = glyph.cluster as usize;
+            if cluster >= char_count {
+                // Out-of-range sentinel (#182's synthesized-glyph contract) —
+                // never produced here since `max_width_px: None` above never
+                // triggers ellipsis synthesis, but guard against it rather
+                // than panic on a future layout-provider change.
+                continue;
+            }
+            let start = run.origin_x_px + glyph.x_px;
+            let end = start + glyph.x_advance_px;
+            offsets[cluster] = start;
+            offsets[cluster + 1] = offsets[cluster + 1].max(end);
+        }
+    }
+    offsets
+}
+
+/// `offsets[char_index(text, byte_idx)]` — the real x-offset for a byte
+/// offset into `text`, converting via char count the same way the pre-#351
+/// `approx_x_offset` did (byte offsets from [`TextEditState`] are always on
+/// char boundaries, so counting chars up to `byte_idx` is exact, never an
+/// approximation in its own right).
+fn char_index(text: &str, byte_idx: usize) -> usize {
+    text[..byte_idx].chars().count()
+}
+
 /// Text input chrome. Draws the input box and right-aligned value text;
 /// focus / editing state is supplied by the caller each frame.
 pub fn text_field(scene: &mut Scene, rect: Rect, value: impl Into<String>, style: InputStyle) {
@@ -54,26 +127,14 @@ pub fn text_field(scene: &mut Scene, rect: Rect, value: impl Into<String>, style
     label(scene, text_rect, value, text_style);
 }
 
-/// Approximate advance width per char, used only to place the caret and
-/// selection highlight. See the module doc for why this isn't exact glyph
-/// measurement.
-fn approx_char_advance_px(text_style: &TextStyle) -> f32 {
-    text_style.font_size_px * 0.5
-}
-
-/// Approximate x offset, from the start of the text box, of the byte
-/// position `byte_idx` within `text`. Counts chars (not bytes) up to
-/// `byte_idx` so multi-byte UTF-8 text isn't over-counted.
-fn approx_x_offset(text: &str, byte_idx: usize, text_style: &TextStyle) -> f32 {
-    let chars_before = text[..byte_idx].chars().count() as f32;
-    chars_before * approx_char_advance_px(text_style)
-}
-
 /// Editable single-line text field: input chrome, left-aligned text,
 /// a selection highlight, an IME-composing underline, and a caret (#185).
 ///
 /// `state` is caller-owned and persists across frames, like
 /// [`crate::pointer::PointerState`] — this function only reads it to draw.
+/// `text_system`/`font_id` (#351) are the exact font the caller's render
+/// pass paints `state.text()` with — mismatching them here would place the
+/// caret/selection against a different glyph set than what's on screen.
 /// `caret_visible` lets the caller blink the caret (toggle a timer) without
 /// this function needing to know about time; pass `true` every frame for a
 /// steady caret.
@@ -86,6 +147,8 @@ pub fn text_field_editable(
     rect: Rect,
     state: &TextEditState,
     style: InputStyle,
+    text_system: &dyn TextSystem,
+    font_id: FontId,
     caret_visible: bool,
 ) -> Rect {
     input_box(scene, rect, &style);
@@ -96,10 +159,19 @@ pub fn text_field_editable(
         ..style.text_style
     };
     let text = state.text();
+    let offsets = glyph_offsets(text_system, text, font_id, &text_style);
+    // Clamped to the text box's own right edge (#351 review follow-up):
+    // once the value overflows `text_rect` (the one edge case the module
+    // doc flags — unwrapped measurement here vs. the real paint pass's
+    // width-clamped/ellipsized layout), an unclamped x would paint the
+    // caret/selection/underline past the input's own border.
+    let max_x = text_rect.origin.x + text_rect.size.width;
+    let x_for =
+        |byte_idx: usize| (text_rect.origin.x + offsets[char_index(text, byte_idx)]).min(max_x);
 
     if let Some((start, end)) = state.selection() {
-        let x0 = text_rect.origin.x + approx_x_offset(text, start, &text_style);
-        let x1 = text_rect.origin.x + approx_x_offset(text, end, &text_style);
+        let x0 = x_for(start);
+        let x1 = x_for(end);
         scene.quad(Quad {
             rect: Rect::new(
                 Point::new(x0, text_rect.origin.y),
@@ -114,9 +186,14 @@ pub fn text_field_editable(
     label(scene, text_rect, text, text_style);
 
     if let Some((start, end)) = state.composing() {
-        let x0 = text_rect.origin.x + approx_x_offset(text, start, &text_style);
-        let x1 = text_rect.origin.x + approx_x_offset(text, end, &text_style);
-        let underline_width = (x1 - x0).max(approx_char_advance_px(&text_style) * 0.25);
+        let x0 = x_for(start);
+        let x1 = x_for(end);
+        // Minimum underline width for a zero-width composing run (e.g. a
+        // single combining IME candidate not yet shaped to its final
+        // width) — a fraction of the font's own size rather than the old
+        // flat per-char advance guess, matching its prior magnitude
+        // (`font_size_px * 0.5 * 0.25`).
+        let underline_width = (x1 - x0).max(text_style.font_size_px * 0.125);
         scene.quad(Quad {
             rect: Rect::new(
                 Point::new(x0, text_rect.height_end() - 1.0),
@@ -129,7 +206,7 @@ pub fn text_field_editable(
     }
 
     if caret_visible {
-        let x = text_rect.origin.x + approx_x_offset(text, state.caret(), &text_style);
+        let x = x_for(state.caret());
         scene.quad(Quad {
             rect: Rect::new(
                 Point::new(x, text_rect.origin.y),
@@ -149,6 +226,7 @@ mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
     use crate::types::{Point, Primitive, Size};
+    use mkui_text::BitmapTextSystem;
 
     #[test]
     fn text_field_draws_box_and_text() {
@@ -187,8 +265,17 @@ mod tests {
     fn text_field_editable_draws_box_text_and_caret() {
         let mut scene = Scene::new(Size::new(240.0, 80.0));
         let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
         let state = TextEditState::new("hello");
-        text_field_editable(&mut scene, editable_rect(), &state, theme.input(true), true);
+        text_field_editable(
+            &mut scene,
+            editable_rect(),
+            &state,
+            theme.input(true),
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
 
         // Input box + caret bar; no selection, no composing.
         assert_eq!(quad_count(&scene), 2);
@@ -202,12 +289,15 @@ mod tests {
     fn text_field_editable_omits_caret_when_not_visible() {
         let mut scene = Scene::new(Size::new(240.0, 80.0));
         let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
         let state = TextEditState::new("hello");
         text_field_editable(
             &mut scene,
             editable_rect(),
             &state,
             theme.input(true),
+            &text_system,
+            FontId::BITMAP,
             false,
         );
 
@@ -219,12 +309,21 @@ mod tests {
     fn text_field_editable_draws_selection_highlight() {
         let mut scene = Scene::new(Size::new(240.0, 80.0));
         let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
         let mut state = TextEditState::new("hello");
         state.move_home(false);
         state.move_right(true);
         state.move_right(true);
         let rect = editable_rect();
-        text_field_editable(&mut scene, rect, &state, theme.input(true), true);
+        text_field_editable(
+            &mut scene,
+            rect,
+            &state,
+            theme.input(true),
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
 
         // Input box + selection highlight + caret bar.
         assert_eq!(quad_count(&scene), 3);
@@ -244,16 +343,33 @@ mod tests {
     #[test]
     fn text_field_editable_caret_x_advances_with_caret_position() {
         let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
         let rect = editable_rect();
 
         let mut scene_start = Scene::new(Size::new(240.0, 80.0));
         let mut state = TextEditState::new("hello");
         state.move_home(false);
-        text_field_editable(&mut scene_start, rect, &state, theme.input(true), true);
+        text_field_editable(
+            &mut scene_start,
+            rect,
+            &state,
+            theme.input(true),
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
 
         let mut scene_end = Scene::new(Size::new(240.0, 80.0));
         state.move_end(false);
-        text_field_editable(&mut scene_end, rect, &state, theme.input(true), true);
+        text_field_editable(
+            &mut scene_end,
+            rect,
+            &state,
+            theme.input(true),
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
 
         let caret_x = |scene: &Scene| -> f32 {
             scene
@@ -274,10 +390,19 @@ mod tests {
     fn text_field_editable_draws_composing_underline() {
         let mut scene = Scene::new(Size::new(240.0, 80.0));
         let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
         let mut state = TextEditState::new("ab");
         state.move_left(false);
         state.set_composing("n", None);
-        text_field_editable(&mut scene, editable_rect(), &state, theme.input(true), true);
+        text_field_editable(
+            &mut scene,
+            editable_rect(),
+            &state,
+            theme.input(true),
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
 
         // Input box + composing underline + caret bar.
         assert_eq!(quad_count(&scene), 3);
@@ -285,5 +410,66 @@ mod tests {
             p,
             Primitive::Text(text) if text.content == "anb"
         )));
+    }
+
+    /// #351 regression: a caret placed after a multi-byte UTF-8 character
+    /// must advance by exactly that one glyph's advance, not by its byte
+    /// length — `char_index`'s whole job is converting the byte offset
+    /// `TextEditState` hands every call site into the char count
+    /// `LayoutGlyph::cluster` actually indexes.
+    #[test]
+    fn text_field_editable_caret_advances_one_glyph_per_multi_byte_char() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = editable_rect();
+
+        // "é" is a single char but 2 UTF-8 bytes; "e" (ASCII) is 1 byte.
+        // Both strings have the same char count (3), so a correct,
+        // char-count-based caret lands at the same x for both once moved
+        // to the end — a byte-count-based one would overshoot on "héllo".
+        let mut scene_ascii = Scene::new(Size::new(240.0, 80.0));
+        let mut ascii_state = TextEditState::new("hel");
+        ascii_state.move_end(false);
+        text_field_editable(
+            &mut scene_ascii,
+            rect,
+            &ascii_state,
+            theme.input(true),
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
+
+        let mut scene_utf8 = Scene::new(Size::new(240.0, 80.0));
+        let mut utf8_state = TextEditState::new("hél");
+        utf8_state.move_end(false);
+        text_field_editable(
+            &mut scene_utf8,
+            rect,
+            &utf8_state,
+            theme.input(true),
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
+
+        let caret_x = |scene: &Scene| -> f32 {
+            scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) if q.rect.size.width <= 1.5 => Some(q.rect.origin.x),
+                    _ => None,
+                })
+                .next_back()
+                .expect("caret quad present")
+        };
+
+        assert_eq!(
+            caret_x(&scene_ascii),
+            caret_x(&scene_utf8),
+            "both 3-char strings must place the end-of-text caret at the \
+             same x regardless of \"é\"'s extra UTF-8 byte"
+        );
     }
 }
