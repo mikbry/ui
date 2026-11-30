@@ -359,6 +359,41 @@ pub unsafe extern "C" fn mkui_app_view_child(
     })
 }
 
+/// Append a `ScrollArea` under `parent` (#339) — a viewport-clipping
+/// container. Mirrors [`mkui_app_view_child`] exactly; the only
+/// difference is the `NodeKind` tag a layout engine/renderer dispatches
+/// on. Returns the new node's id, or `MkuiNodeId{index=UINT_MAX,
+/// generation=UINT_MAX}` on error.
+#[no_mangle]
+pub unsafe extern "C" fn mkui_app_scroll_area_child(
+    app: *mut MkuiApp,
+    parent: MkuiNodeId,
+    class_name: *const c_char,
+) -> MkuiNodeId {
+    ffi_guard(invalid_node(), || {
+        if app.is_null() {
+            return invalid_node();
+        }
+        // SAFETY: see `mkui_app_view_child`.
+        let app_ref = unsafe { &mut *app };
+        let class = match unsafe { read_class(class_name) } {
+            Ok(c) => c,
+            Err(_) => return invalid_node(),
+        };
+        let style = StyleClass::from_str(class);
+        if style.parse().is_err() {
+            return invalid_node();
+        }
+        // P1 guard (Codex round 8): see `mkui_app_view_child`.
+        let mut tree = app_ref.tree.borrow_mut();
+        if !parent_is_live(&tree, parent) {
+            return invalid_node();
+        }
+        let id = tree.push_scroll_area_unchecked(parent.into(), style);
+        id.into()
+    })
+}
+
 /// Append a `Text` under `parent`.
 #[no_mangle]
 pub unsafe extern "C" fn mkui_app_text_child(
@@ -1070,6 +1105,9 @@ mod tests {
             let v = mkui_app_view_child(app, stale, class.as_ptr());
             assert_eq!(v, invalid_node(), "stale parent must surface as invalid");
 
+            let sa = mkui_app_scroll_area_child(app, stale, class.as_ptr());
+            assert_eq!(sa, invalid_node(), "stale parent must surface as invalid");
+
             let t =
                 mkui_app_text_child(app, stale, content.as_ptr(), MKUI_TEXT_BODY, class.as_ptr());
             assert_eq!(t, invalid_node());
@@ -1093,6 +1131,9 @@ mod tests {
             };
             let v2 = mkui_app_view_child(app, wrong_gen, class.as_ptr());
             assert_eq!(v2, invalid_node());
+
+            let sa2 = mkui_app_scroll_area_child(app, wrong_gen, class.as_ptr());
+            assert_eq!(sa2, invalid_node());
 
             mkui_app_free(app);
         }
@@ -1150,6 +1191,16 @@ mod tests {
         unsafe {
             test_panic::arm();
             let id = mkui_app_view_child(dummy_app(), invalid_node(), ptr::null());
+            assert_eq!(id, invalid_node());
+        }
+    }
+
+    #[test]
+    fn panic_scroll_area_child_returns_invalid_node() {
+        // SAFETY: handle never dereferenced.
+        unsafe {
+            test_panic::arm();
+            let id = mkui_app_scroll_area_child(dummy_app(), invalid_node(), ptr::null());
             assert_eq!(id, invalid_node());
         }
     }

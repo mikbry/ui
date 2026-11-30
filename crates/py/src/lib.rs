@@ -173,6 +173,27 @@ impl App {
         Ok(id.into())
     }
 
+    /// Append a `ScrollArea` under `parent` (#339) — a viewport-clipping
+    /// container. Mirrors [`Self::view_child`] exactly; the only
+    /// difference is the `NodeKind` tag a layout engine/renderer dispatches
+    /// on. `class_name` is optional.
+    #[pyo3(signature = (parent, class_name=""))]
+    pub fn scroll_area_child(&self, parent: PyNodeId, class_name: &str) -> PyResult<PyNodeId> {
+        let style = StyleClass::from_str(class_name);
+        style
+            .parse()
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let mut tree = self.tree.borrow_mut();
+        // P1 guard — see `view_child`.
+        if tree.get(parent.into()).is_none() {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "stale or invalid parent NodeId",
+            ));
+        }
+        let id = tree.push_scroll_area_unchecked(parent.into(), style);
+        Ok(id.into())
+    }
+
     /// Append a `Text` under `parent`.
     #[pyo3(signature = (parent, content, variant, class_name=""))]
     pub fn text_child(
