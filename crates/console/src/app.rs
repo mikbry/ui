@@ -28,6 +28,11 @@ pub struct ConsoleApp {
     renderer: ConsoleRenderer,
     last_terminal_size: (u16, u16),
     selected_index: usize,
+    /// Current 0-indexed page every `ScrollArea` in the tree pages through
+    /// in lockstep (#337) — see [`crate::components::ScrollWindow`]'s own
+    /// doc for why a single global cursor, rather than per-area state, is
+    /// the minimum viable default here.
+    scroll_page: usize,
 }
 
 impl ConsoleApp {
@@ -38,6 +43,7 @@ impl ConsoleApp {
             renderer,
             last_terminal_size,
             selected_index: 0,
+            scroll_page: 0,
         })
     }
 
@@ -91,6 +97,53 @@ impl ConsoleApp {
             self.selected_index = len - 1;
         }
     }
+
+    pub fn scroll_page(&self) -> usize {
+        self.scroll_page
+    }
+
+    /// PageDown (#337): advance to the next page. Unlike `select_next`,
+    /// this does not wrap — a document pager going past the last page
+    /// should stay there, not jump back to the start. `clamp_scroll_page`
+    /// (called after every rebuild, from the real content's page count)
+    /// is what actually keeps this in range; this method just counts up.
+    pub fn scroll_page_down(&mut self) {
+        self.scroll_page += 1;
+    }
+
+    /// PageUp (#337): step back a page, floored at 0.
+    pub fn scroll_page_up(&mut self) {
+        self.scroll_page = self.scroll_page.saturating_sub(1);
+    }
+
+    /// Snap the stored page back into `[0, total_pages)` — needed because
+    /// `scroll_page_down` counts up unconditionally (it has no way to know
+    /// any `ScrollArea`'s real content length) and because content can
+    /// shrink out from under an already-advanced page. Mirrors
+    /// `mkui-wgpu`'s own post-layout scroll-offset clamp.
+    pub fn clamp_scroll_page(&mut self, total_pages: usize) {
+        let max_index = total_pages.saturating_sub(1);
+        if self.scroll_page > max_index {
+            self.scroll_page = max_index;
+        }
+    }
+
+    /// Snap `selected_index` back into `[0, len)` (`0` if `len == 0`) —
+    /// needed once a `ScrollArea` can page (#337): paging to a page with
+    /// fewer controls than the previous one shrinks `len` out from under
+    /// an already-advanced cursor the same way a rebuilt tree's shorter
+    /// content can shrink `clamp_scroll_page`'s own bound. Without this,
+    /// an index that was valid on a longer page silently survives onto a
+    /// shorter one — nothing renders as selected, and Enter/Space land on
+    /// whatever stale index `self.selectables.get(...)` happens to miss.
+    /// Called from `Mkui::build_layout` right after `self.selectables` is
+    /// rebuilt, mirroring `clamp_scroll_page`'s own call site and shape.
+    pub fn clamp_selected_index(&mut self, len: usize) {
+        let max_index = len.saturating_sub(1);
+        if self.selected_index > max_index {
+            self.selected_index = max_index;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -127,5 +180,74 @@ mod tests {
         let mut app = ConsoleApp::new().unwrap();
         app.set_selected_index(2);
         assert_eq!(app.selected_index(), 2);
+    }
+
+    #[test]
+    fn scroll_page_down_and_up_step_without_wrapping() {
+        let mut app = ConsoleApp::new().unwrap();
+        assert_eq!(app.scroll_page(), 0);
+
+        app.scroll_page_down();
+        app.scroll_page_down();
+        assert_eq!(app.scroll_page(), 2);
+
+        app.scroll_page_up();
+        assert_eq!(app.scroll_page(), 1);
+
+        // Floored at 0, not wrapped to the last page (#337: a document
+        // pager going past either end should stay there).
+        app.scroll_page_up();
+        app.scroll_page_up();
+        assert_eq!(app.scroll_page(), 0);
+    }
+
+    #[test]
+    fn clamp_scroll_page_snaps_back_into_range() {
+        let mut app = ConsoleApp::new().unwrap();
+        app.scroll_page_down();
+        app.scroll_page_down();
+        app.scroll_page_down();
+        assert_eq!(app.scroll_page(), 3);
+
+        app.clamp_scroll_page(2);
+        assert_eq!(
+            app.scroll_page(),
+            1,
+            "page 3 must clamp down to the last valid index of 2 total pages"
+        );
+
+        app.clamp_scroll_page(10);
+        assert_eq!(
+            app.scroll_page(),
+            1,
+            "clamping against a larger total must not move an in-range page"
+        );
+    }
+
+    #[test]
+    fn clamp_selected_index_snaps_back_into_range() {
+        let mut app = ConsoleApp::new().unwrap();
+        app.set_selected_index(19);
+
+        app.clamp_selected_index(5);
+        assert_eq!(
+            app.selected_index(),
+            4,
+            "index 19 must clamp down to the last valid index of 5 selectables"
+        );
+
+        app.clamp_selected_index(10);
+        assert_eq!(
+            app.selected_index(),
+            4,
+            "clamping against a larger len must not move an in-range index"
+        );
+
+        app.clamp_selected_index(0);
+        assert_eq!(
+            app.selected_index(),
+            0,
+            "an empty selectables list must clamp to 0, not underflow"
+        );
     }
 }

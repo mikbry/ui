@@ -352,13 +352,11 @@ never moves when its content scrolls, so `render_scroll_area` poisons
 its own cache entry (`stats.saw_custom = true`, the same mechanism a
 `Custom` node's unknowable external state already uses) — without it, a
 second frame at a different offset would hit the stale cached paint
-from the first. `mkui-console` renders it transparently, same as a
-plain `View` — the terminal has no pixel-level viewport to clip against
-and the user's own terminal emulator already provides scrollback, so
-unlike `Card`'s chrome (a real visual cue drawable with box-drawing
-characters) there is no console-native analogue to fall back to (point
-6's "renders" bar is satisfied by "doesn't drop content from the flow",
-the same bar `Image`'s `[image WxH]` stub clears).
+from the first. `mkui-console` originally rendered it transparently,
+same as a plain `View`, on the reasoning that the terminal has no
+pixel-level viewport to clip against and the user's own terminal
+emulator already provides scrollback — #337 (below) replaces that with
+a real per-area paginated window.
 
 **`mkui-wgpu` has no clip/scissor on scrolled content.** `Scene` carries
 no generic clip-rect primitive today (confirmed:
@@ -381,12 +379,71 @@ input-routing design (hit-testing the thumb through a drag gesture, a
 focus model for keyboard, a gamepad abstraction that doesn't exist yet)
 meaningfully bigger than the wheel path this promotion did ship;
 tracked as #335. The clip/scissor gap above is #336. Real per-area
-console scrolling is #337. Min-content width for the row (width) axis'
-own shrink floor (a pre-existing, orthogonal gap this promotion's column-
-axis fix did not touch) is #338. `mkui-c`/`mkui-py` constructors are
-#339, same shape as every prior promotion's FFI gap.
+console scrolling was #337, completed below. Min-content width for the
+row (width) axis' own shrink floor (a pre-existing, orthogonal gap this
+promotion's column-axis fix did not touch) is #338. `mkui-c`/`mkui-py`
+constructors are #339, same shape as every prior promotion's FFI gap.
 
-### Component status (2026-11-26)
+### ScrollArea console pagination: the sixth completed case (#337)
+
+`mkui-console` had no console-native scroll primitive at all for
+`ScrollArea` — it fell through to the plain-`View` pass-through case
+above, relying entirely on the user's own terminal emulator for
+scrollback. #337 gives it one, following the same "some backend-native
+visual cue, not pixel parity" bar (point 6) `Image`'s `[image WxH]`
+stub and `Card`'s border-rule chrome already clear: a `ScrollArea`'s
+flattened content is windowed into fixed-size pages (sized from the
+live terminal row count — `mkui-layout`'s px-based box budget never
+reaches this backend at all, so there is no other size signal to use),
+each followed by a `[page/total_pages]` `Line::ScrollIndicator`, with
+PageUp/PageDown stepping between pages.
+
+Scroll position (`ConsoleApp::scroll_page`) is host-side view state,
+never tree data — same `NodeKind::ScrollArea` doc-comment rule
+`mkui-wgpu`'s own `HashMap<NodeId, f32>` offsets already follow — but
+unlike `mkui-wgpu`'s per-`NodeId` map, it is a single global page index
+every `ScrollArea` in the tree pages through in lockstep. The console
+has no focus/hit-testing model to route PageUp/PageDown to one
+`ScrollArea` among several the way a mouse-wheel event's hit test
+does for `mkui-wgpu`, and designing one is meaningfully bigger than
+this issue (`mkui-wgpu`'s own equivalent per-area routing design is
+still only partially done — drag/keyboard/gamepad on the promoted
+component is #335). A single global cursor is exactly right for the
+common case this issue and #328 both ship against — the whole page
+wrapped in one root-spanning `ScrollArea` — and a defensible default
+otherwise; independent per-area console scroll focus is deferred,
+tracked as #345.
+
+A `Button`/`MenuList` item/`TextField` on a page that isn't currently
+shown is excluded from the console's unified keyboard-selection cursor
+entirely (`crate::components::push_scroll_area_lines` only copies a
+window's own controls into the real `selectables` list, remapping
+their indices) — a hidden control must not be reachable by Up/Down any
+more than a hidden `Line` is visible. `Mkui::build_layout` clamps both
+`ConsoleApp::scroll_page` and `selected_index` back into range against
+the just-rebuilt content every time, since paging can shrink either
+bound out from under an already-advanced cursor.
+
+A `ScrollArea` nested inside another one's window renders its full
+flattened content transparently — exactly the plain-`View` pass-
+through case this promotion otherwise replaces — rather than also
+paginating independently: windowing an already-windowed stream a
+second time does not compose (an outer page can land entirely past an
+inner area's real content, stranding it behind nothing but the inner
+area's own orphaned indicator line). Only the outermost `ScrollArea` in
+a given nesting chain actually paginates; `walk_children`'s `scroll:
+Option<ScrollWindow>` parameter is `None` for exactly this reason once
+already inside one.
+
+Page size is not simply `terminal height - a flat margin`: `Mkui::
+build_layout_for_height` runs an unbounded probe walk first (`ScrollWindow
+{ page_lines: usize::MAX, .. }`) to measure how many of this frame's
+lines sit outside every top-level `ScrollArea` (a heading above it, a
+footer below), then sizes the real page from what's left — a flat
+margin alone let sibling content silently steal rows a fixed-size page
+assumed it had, overflowing the terminal by exactly that much.
+
+### Component status (2026-11-30)
 
 | Component | `mkui-core`/`mkui-runtime` | `mkui-wgpu` | `mkui-web` | `mkui-console` | Status |
 |---|---|---|---|---|---|
@@ -394,7 +451,7 @@ axis fix did not touch) is #338. `mkui-c`/`mkui-py` constructors are
 | Card | `NodeKind::Card` (#270) | yes | yes | yes (border rule) | **Done** (chrome only — see #195 for image/grid/states) |
 | Text field (Input) | `NodeKind::TextField` (+`disabled`/`invalid`, #312) | yes (typing/caret/selection; clipboard/IME wiring deferred — #317) | yes (native `<input>`) | yes (typed input; caret/selection deferred — #317) | **Done** (#185's editing logic unchanged; #317 tracks the deferred platform integrations) |
 | Image | `NodeKind::Image` (#196) | yes (new textured-quad pipeline) | yes (`<img>` + placeholder for the texture source) | yes (`[image WxH]` stub) | **Done** (standalone `Renderer` only — `EmbeddedRenderer`/offscreen live lane, FFI constructors deferred) |
-| Scroll area | `NodeKind::ScrollArea` (#328) | yes (scrollbar chrome via `components::scroll_area` + live mouse-wheel input; drag/keyboard/gamepad on the promoted component deferred — #335) | yes (native `overflow-y: auto`) | yes (transparent pass-through — no console-native scroll primitive, #337) | **Done** (clip/scissor for non-root-spanning use — #336; FFI constructors shipped in #339) |
+| Scroll area | `NodeKind::ScrollArea` (#328) | yes (scrollbar chrome via `components::scroll_area` + live mouse-wheel input; drag/keyboard/gamepad on the promoted component deferred — #335) | yes (native `overflow-y: auto`) | yes (paginated `[page/total_pages]` window + PageUp/PageDown stepping, #337; independent per-area focus deferred — #345) | **Done** (clip/scissor for non-root-spanning use — #336; FFI constructors shipped in #339) |
 | Badge, Dot, Tooltip, Toast | — | `mkui-wgpu`-only (badge/dot/tooltip reachable via `NodeKind::Custom`, wgpu-registered only) | no | no | Not promoted |
 | Dialog, Slider, Toggle, Segmented select, Chip group, Progress bar, Panels | — | `mkui-wgpu`-only | no | no | Not promoted |
 

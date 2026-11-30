@@ -14,7 +14,7 @@ use mkui_core::components::Component;
 use mkui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
-use crate::components::{walk_tree, Line, Selectable};
+use crate::components::{walk_tree, Line, ScrollWindow, Selectable};
 use crate::renderer::ConsoleRenderer;
 
 /// Console backend for the shared `mkui-core` component tree.
@@ -27,6 +27,23 @@ pub struct Mkui {
     /// `Vec`, so Up/Down/Enter navigate and activate whichever kind of
     /// control the cursor currently lands on (#189 round 3).
     selectables: Vec<Selectable>,
+    /// #312: whether the currently-selected row is in typed-input edit
+    /// mode. A `TextField` can't just read arrow keys as "type into
+    /// me" — Up/Down/Left/Right are this loop's existing navigation
+    /// keys — so Enter toggles a dedicated edit mode (vim-style modal
+    /// editing) the same way a real `<input>` needs a click to focus
+    /// before typing does anything: while `editing` is set, every key
+    /// `run()`'s match handles is interpreted as *content* for the
+    /// selected field instead of navigation, and Enter/Esc commits back
+    /// out to navigation. Caret/selection are a documented follow-up
+    /// (#312's own acceptance criteria allow this for console
+    /// specifically) — editing only ever appends/removes at the end of
+    /// the value.
+    ///
+    /// A struct field rather than a local in `run()` (#337 round 3) so
+    /// `handle_resize` can clear it from outside the loop body too — see
+    /// that method's own doc for why a resize must end the edit session.
+    editing: bool,
 }
 
 impl Mkui {
@@ -36,6 +53,7 @@ impl Mkui {
             core: mkui_core::components::Mkui::new(),
             layout: Vec::new(),
             selectables: Vec::new(),
+            editing: false,
         })
     }
 
@@ -49,6 +67,7 @@ impl Mkui {
             core,
             layout: Vec::new(),
             selectables: Vec::new(),
+            editing: false,
         })
     }
 
@@ -61,14 +80,18 @@ impl Mkui {
     pub fn run(mut self) -> std::io::Result<()> {
         self.build_layout();
 
-        if self.selectables.is_empty() {
+        let has_scroll_area = self.has_scroll_area();
+        if self.selectables.is_empty() && !has_scroll_area {
             // No interactive controls at all (not even a MenuList with no
-            // items) — render once without the "Press q/Esc" footer and
-            // return. The footer would advertise keys the program never
-            // reads. A MenuList with items always has *something* here
-            // now, so a menu-only tree takes the interactive path below
-            // instead of this early return (#189 round 3).
-            return self.render(false, false);
+            // items) and nothing to page through either — render once
+            // without the "Press q/Esc" footer and return. The footer
+            // would advertise keys the program never reads. A MenuList
+            // with items always has *something* here now, so a menu-only
+            // tree takes the interactive path below instead of this early
+            // return (#189 round 3); a `ScrollArea`-only tree (#337) does
+            // too, since PageUp/PageDown still needs the loop even with
+            // zero selectables.
+            return self.render(false);
         }
 
         // Seed the cursor from a `MenuList`'s construction-time
@@ -85,28 +108,14 @@ impl Mkui {
 
         self.app.renderer().enter_alt_screen()?;
 
-        // #312: whether the currently-selected row is in typed-input edit
-        // mode. A `TextField` can't just read arrow keys as "type into
-        // me" — Up/Down/Left/Right are this loop's existing navigation
-        // keys — so Enter toggles a dedicated edit mode (vim-style modal
-        // editing) the same way a real `<input>` needs a click to focus
-        // before typing does anything: while `editing` is set, every key
-        // this match handles is interpreted as *content* for the
-        // selected field instead of navigation, and Enter/Esc commits
-        // back out to navigation. Caret/selection are a documented
-        // follow-up (#312's own acceptance criteria allow this for
-        // console specifically) — editing only ever appends/removes at
-        // the end of the value.
-        let mut editing = false;
-
         loop {
             let current_size = self.app.renderer().size();
             if current_size != self.app.last_terminal_size() {
-                self.app.set_last_terminal_size(current_size);
                 self.app.renderer().clear_all()?;
+                self.handle_resize(current_size);
             }
 
-            self.render(true, editing)?;
+            self.render(true)?;
 
             let evt = event::read()?;
             match evt {
@@ -118,8 +127,8 @@ impl Mkui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
-                Event::Key(KeyEvent { code, .. }) if editing => match code {
-                    KeyCode::Enter | KeyCode::Esc => editing = false,
+                Event::Key(KeyEvent { code, .. }) if self.editing => match code {
+                    KeyCode::Enter | KeyCode::Esc => self.editing = false,
                     KeyCode::Backspace => self.edit_selected_text_field(|value| {
                         value.pop();
                     }),
@@ -137,11 +146,19 @@ impl Mkui {
                     }
                     KeyCode::Enter => match self.selectables.get(self.app.selected_index()) {
                         Some(Selectable::TextField(field)) if !field.disabled => {
-                            editing = true;
+                            self.editing = true;
                         }
                         _ => self.activate_selected(),
                     },
                     KeyCode::Char(' ') => self.activate_selected(),
+                    KeyCode::PageDown => {
+                        self.app.scroll_page_down();
+                        self.build_layout();
+                    }
+                    KeyCode::PageUp => {
+                        self.app.scroll_page_up();
+                        self.build_layout();
+                    }
                     KeyCode::Char('q') | KeyCode::Esc => break,
                     _ => {}
                 },
@@ -209,15 +226,53 @@ impl Mkui {
         self.build_layout();
     }
 
+    /// Whether the current layout contains a `ScrollArea` (#337) — detected
+    /// via its `Line::ScrollIndicator`, the only trace a `ScrollArea`
+    /// leaves in the flattened layout once walked.
+    fn has_scroll_area(&self) -> bool {
+        self.layout
+            .iter()
+            .any(|line| matches!(line, Line::ScrollIndicator { .. }))
+    }
+
     fn build_layout(&mut self) {
-        let mut layout = Vec::new();
-        let mut selectables = Vec::new();
-        walk_tree(self.core.tree(), &mut layout, &mut selectables);
+        let (_, height) = self.app.renderer().size();
+        let (layout, selectables, stats) =
+            build_layout_for_height(self.core.tree(), self.app.scroll_page(), height);
+        self.app.clamp_scroll_page(stats.max_total_pages);
+        self.app.clamp_selected_index(selectables.len());
         self.layout = layout;
         self.selectables = selectables;
     }
 
-    fn render(&self, interactive: bool, editing: bool) -> std::io::Result<()> {
+    /// React to the terminal having resized since the last frame (#337
+    /// round 3): record the new size, rebuild the layout at it (a
+    /// `ScrollArea`'s page size is derived from the terminal's own row
+    /// count — see `build_layout`/`build_layout_for_height` — so a resize
+    /// changes how many lines fit per page), and exit typed-input edit
+    /// mode.
+    ///
+    /// The last step matters because the rebuild a resize triggers can
+    /// shift *which* control now occupies `self.app.selected_index()` — a
+    /// different page budget can leave the same index pointing at a
+    /// different row than before, even after `clamp_selected_index` keeps
+    /// it merely in-bounds (#337 round 2's own fix guarantees "a valid
+    /// index," not "the same field"). If an edit session survived that,
+    /// a later keystroke would silently edit whatever (possibly
+    /// different) field now sits there instead of the one the user was
+    /// actually editing. Unconditionally ending the session on resize —
+    /// the same "commit back to navigation" outcome Enter/Esc already
+    /// produce, just triggered by a different event — is simpler and
+    /// safer than tracking whether the specific field being edited
+    /// survived the rebuild at the same index.
+    fn handle_resize(&mut self, size: (u16, u16)) {
+        self.app.set_last_terminal_size(size);
+        self.build_layout();
+        self.editing = false;
+    }
+
+    fn render(&self, interactive: bool) -> std::io::Result<()> {
+        let editing = self.editing;
         let renderer: &ConsoleRenderer = self.app.renderer();
         let (width, height) = renderer.size();
         let width = width as usize;
@@ -250,6 +305,14 @@ impl Mkui {
                 }
                 Line::CardBottom => {
                     renderer.print_styled(2, current_row, card_border_row(false).dark_grey())?;
+                    current_row += 1;
+                }
+                Line::ScrollIndicator { page, total_pages } => {
+                    renderer.print_styled(
+                        2,
+                        current_row,
+                        format!("[{page}/{total_pages}]").dark_grey(),
+                    )?;
                     current_row += 1;
                 }
                 Line::Image { width, height } => {
@@ -319,12 +382,20 @@ impl Mkui {
 
         if interactive {
             let instructions = if editing {
-                "Type to edit | Enter/Esc: Done editing"
+                "Type to edit | Enter/Esc: Done editing".to_string()
             } else {
-                "↑↓/←→: Select | Space/Enter: Activate | q: Quit"
+                let mut parts = Vec::new();
+                if !self.selectables.is_empty() {
+                    parts.push("↑↓/←→: Select | Space/Enter: Activate");
+                }
+                if self.has_scroll_area() {
+                    parts.push("PgUp/PgDn: Scroll");
+                }
+                parts.push("q: Quit");
+                parts.join(" | ")
             };
             let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
-            renderer.print_footer(instr_y as u16, instructions)?;
+            renderer.print_footer(instr_y as u16, &instructions)?;
         }
 
         renderer.flush()?;
@@ -341,6 +412,86 @@ impl Mkui {
 /// "good enough to read as boxed" choice `button_styled_content`'s `[ ]`
 /// bracketing already makes for a button.
 const CARD_BORDER_WIDTH: usize = 40;
+
+/// Structural rows `render()` always reserves regardless of content: the
+/// top margin `current_row` starts at (2) plus the footer's own gap below
+/// the last content row (2). This is *on top of* whatever non-`ScrollArea`
+/// lines (a heading above it, a footer section below) this particular
+/// frame happens to have — see `build_layout_for_height`, which measures
+/// those separately each rebuild rather than assuming this flat constant
+/// alone ever covers them (#337 round 2: it didn't, and a heading above a
+/// full-height `ScrollArea` overflowed the terminal by exactly the
+/// heading's own row count).
+const SCROLL_WINDOW_MARGIN: usize = 4;
+
+/// How many flattened lines make up one `ScrollArea` page (#337) for a
+/// terminal that is `height` rows tall, given `non_scroll_lines` other
+/// lines this frame (headings, footers, anything outside any `ScrollArea`)
+/// and `scroll_area_count` top-level `ScrollArea`s sharing the remaining
+/// budget equally (the console has no per-area sizing — every `ScrollArea`
+/// in a frame currently gets the same page size). Always at least 1, so a
+/// cramped terminal still makes progress one line at a time instead of
+/// dividing by zero or showing nothing.
+fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: usize) -> usize {
+    let scroll_area_count = scroll_area_count.max(1);
+    let available = (height as usize)
+        .saturating_sub(SCROLL_WINDOW_MARGIN)
+        .saturating_sub(non_scroll_lines)
+        // Each top-level `ScrollArea` prints its own `[page/total_pages]`
+        // indicator row in addition to its windowed content.
+        .saturating_sub(scroll_area_count);
+    (available / scroll_area_count).max(1)
+}
+
+/// Walk `tree` into a flattened layout + selectables, sized against a
+/// terminal that is `height` rows tall (#337 round 2).
+///
+/// Pulled out of [`Mkui::build_layout`] as a free function taking `height`
+/// as a plain parameter — rather than reading it from
+/// `ConsoleRenderer::size()` internally — so the pagination-budget
+/// arithmetic is unit-testable against any height, not just whatever a
+/// headless test's real `crossterm::size()` fallback happens to report.
+///
+/// Runs two passes: a probe walk with an effectively unbounded
+/// [`ScrollWindow::page_lines`] (`usize::MAX`, so every top-level
+/// `ScrollArea` shows its entire content unwindowed on "page 1 of 1") to
+/// measure how many of this frame's lines sit *outside* any `ScrollArea` —
+/// a heading above it, a footer below — then the real, windowed walk sized
+/// against the budget that leaves. A single flat margin
+/// (`SCROLL_WINDOW_MARGIN`) can't know that, so without this probe a
+/// heading (or any other sibling content) above a `ScrollArea` silently
+/// stole rows a fixed-size page assumed it had, overflowing the terminal.
+fn build_layout_for_height(
+    tree: &mkui_runtime::AppTree,
+    scroll_page: usize,
+    height: u16,
+) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
+    let mut probe_layout = Vec::new();
+    let mut probe_selectables = Vec::new();
+    let probe_stats = walk_tree(
+        tree,
+        &mut probe_layout,
+        &mut probe_selectables,
+        ScrollWindow {
+            page: 0,
+            page_lines: usize::MAX,
+        },
+    );
+    let non_scroll_lines = probe_layout
+        .len()
+        .saturating_sub(probe_stats.total_scroll_content_lines)
+        .saturating_sub(probe_stats.scroll_area_count);
+    let page_lines = scroll_window_lines(height, non_scroll_lines, probe_stats.scroll_area_count);
+
+    let mut layout = Vec::new();
+    let mut selectables = Vec::new();
+    let scroll = ScrollWindow {
+        page: scroll_page,
+        page_lines,
+    };
+    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
+    (layout, selectables, stats)
+}
 
 /// One border row of a `Card`'s bordered box: `┌────┐` for the top,
 /// `└────┘` for the bottom.
@@ -885,5 +1036,209 @@ mod tests {
         let not_editing = text_field_styled_content(&field, true, false);
         assert_ne!(editing.content(), not_editing.content());
         assert!(editing.content().contains('\u{2588}'));
+    }
+
+    // ---- #337: ScrollArea pagination wiring ----
+
+    fn scroll_indicator_total_pages(app: &Mkui) -> usize {
+        app.layout
+            .iter()
+            .find_map(|l| match l {
+                Line::ScrollIndicator { total_pages, .. } => Some(*total_pages),
+                _ => None,
+            })
+            .expect("a ScrollArea must produce a ScrollIndicator line")
+    }
+
+    #[test]
+    fn page_down_and_page_up_move_through_a_scroll_areas_pages() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area = area.child(CoreButton::new(format!("Row {i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+
+        assert!(
+            app.has_scroll_area(),
+            "a tree with a ScrollArea must be detected as one"
+        );
+        assert!(
+            scroll_indicator_total_pages(&app) > 1,
+            "25 one-line rows must not fit on a single ~20-line page"
+        );
+
+        let first_page: Vec<String> = app.selectables.iter().map(|s| s.label().into()).collect();
+        assert_eq!(first_page[0], "Row 0");
+
+        app.app.scroll_page_down();
+        app.build_layout();
+        let second_page: Vec<String> = app.selectables.iter().map(|s| s.label().into()).collect();
+        assert_ne!(
+            first_page, second_page,
+            "PageDown must move the window to a different set of rows"
+        );
+
+        app.app.scroll_page_up();
+        app.build_layout();
+        let back_to_first: Vec<String> = app.selectables.iter().map(|s| s.label().into()).collect();
+        assert_eq!(
+            back_to_first, first_page,
+            "PageUp must return to exactly the first page"
+        );
+    }
+
+    #[test]
+    fn scroll_page_down_past_the_end_clamps_after_the_next_rebuild() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..5 {
+            area = area.child(CoreButton::new(format!("Row {i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+
+        for _ in 0..50 {
+            app.app.scroll_page_down();
+        }
+        app.build_layout();
+
+        let total_pages = scroll_indicator_total_pages(&app);
+        assert_eq!(
+            app.app.scroll_page(),
+            total_pages - 1,
+            "clamp_scroll_page (called from build_layout) must snap a runaway page \
+             count back into range"
+        );
+    }
+
+    #[test]
+    fn a_tree_with_no_scroll_area_has_none_detected() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        app = app.child(CoreButton::new("Save"));
+        app.build_layout();
+        assert!(!app.has_scroll_area());
+    }
+
+    /// Round-2 review regression: `build_layout` used to clamp
+    /// `ConsoleApp::scroll_page` against the rebuilt content's page count
+    /// but never did the equivalent for `selected_index` against the
+    /// rebuilt `selectables.len()`. Paging from a page with 20 controls
+    /// (cursor parked on the last one, index 19) to a final page with only
+    /// 5 left used to leave the cursor at 19 — nothing rendered as
+    /// selected, and Enter/Space would silently no-op against a
+    /// `selectables.get(19)` that was always `None`.
+    #[test]
+    fn selected_index_clamps_when_paging_to_a_page_with_fewer_controls() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area = area.child(CoreButton::new(format!("Row {i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+        let first_page_len = app.selectables.len();
+        assert!(
+            first_page_len < 25,
+            "the fallback 80x24 headless-test terminal must not fit all 25 \
+             rows on one page"
+        );
+
+        app.app.set_selected_index(first_page_len - 1);
+        app.app.scroll_page_down();
+        app.build_layout();
+
+        assert_eq!(
+            app.selectables.len(),
+            25 - first_page_len,
+            "the second (and last) page must have only the remaining rows"
+        );
+        assert!(
+            app.app.selected_index() < app.selectables.len(),
+            "selected_index ({}) must be clamped into the new, shorter \
+             selectables range (len {})",
+            app.app.selected_index(),
+            app.selectables.len()
+        );
+    }
+
+    /// Round-2 review regression: `scroll_window_lines` used to compute a
+    /// `ScrollArea`'s page size from the terminal's row count minus a flat
+    /// margin alone, with no awareness of how many rows this frame's OTHER
+    /// (non-`ScrollArea`) lines — a heading above it, say — actually
+    /// consume. On a 24-row terminal, a 2-line heading followed by a
+    /// `ScrollArea` with 25 one-line rows used to compute a 20-line page
+    /// (as if the heading didn't exist), pushing total content to 2
+    /// (margin) + 2 (heading) + 20 (page) + 1 (indicator) = 25 rows —
+    /// one past the terminal's last row.
+    #[test]
+    fn page_budget_accounts_for_a_heading_above_the_scroll_area_so_nothing_overflows() {
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area = area.child(CoreButton::new(format!("Row {i}")));
+        }
+        let app = Mkui::new().expect("init mkui-console").child(
+            View::new()
+                .child(Text::new("Heading").variant(TextVariant::Heading1))
+                .child(area),
+        );
+
+        let height: u16 = 24;
+        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), 0, height);
+
+        // `render()` starts printing content at row 2 (the top margin);
+        // every `Line` after that takes exactly one row (none of
+        // Heading/Button/ScrollIndicator span more than one row).
+        let content_rows = 2 + layout.len();
+        assert!(
+            content_rows <= height as usize,
+            "content rows ({content_rows}) must not exceed the terminal's \
+             {height} rows once the 2-line heading above the ScrollArea is \
+             accounted for in its page budget"
+        );
+    }
+
+    /// Round-3 review regression: `handle_resize`'s rebuild can shift
+    /// *which* field occupies `selected_index` (a different page budget
+    /// can leave the same index pointing at a different row), even though
+    /// `clamp_selected_index` (round 2) already guarantees that index
+    /// stays in-bounds. If `editing` survived a resize, a later keystroke
+    /// would silently edit whatever field now sits there instead of the
+    /// one the user was actually editing before the resize. Reproduces
+    /// the reviewer's own scenario: many `TextField`s in a `ScrollArea`,
+    /// editing the last control on a page, then a resize.
+    #[test]
+    fn resizing_mid_edit_exits_edit_mode_so_a_later_keystroke_cant_land_on_a_different_field() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..40 {
+            area = area.child(mkui_core::components::TextField::new(format!("field-{i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+
+        // Land on, and start "editing" (Enter's own effect in `run()`),
+        // the last control on the first page — the row most exposed to a
+        // page-boundary shift.
+        let first_page_len = app.selectables.len();
+        assert!(
+            first_page_len < 40,
+            "40 one-line TextFields must not all fit on one ~20-line page"
+        );
+        app.app.set_selected_index(first_page_len - 1);
+        app.editing = true;
+
+        // A resize that changes the page budget (#337 round 2's probe/
+        // budget logic) — the reviewer's repro used a 24 -> 25 row change.
+        app.handle_resize((100, 25));
+
+        assert!(
+            !app.editing,
+            "a resize must exit typed-input edit mode, regardless of \
+             whether the field at the old index is still the same one — \
+             otherwise a later keystroke could silently edit a different \
+             field than the one being edited before the resize"
+        );
     }
 }
