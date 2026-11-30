@@ -160,16 +160,69 @@ pub enum Line {
         width: u32,
         height: u32,
     },
+    /// Console-native scroll affordance for a `ScrollArea` node (#337): a
+    /// flattened `[page/total_pages]` line rather than a real clipped
+    /// viewport, per ADR 0015's "no nested-box model" console rule. Printed
+    /// immediately after the currently-visible window of the area's
+    /// flattened content — see [`push_scroll_area_lines`].
+    ScrollIndicator {
+        page: usize,
+        total_pages: usize,
+    },
+}
+
+/// The console's view of a `ScrollArea`'s live scroll state (#337) — host-
+/// side, never tree data, same as `mkui-wgpu`'s own `HashMap<NodeId, f32>`
+/// scroll offsets (see `NodeKind::ScrollArea`'s doc comment). `page` is the
+/// current 0-indexed page every `ScrollArea` in the tree pages through in
+/// lockstep (the console has no per-area focus model, so a single global
+/// cursor is the minimum viable default — see [`crate::app::ConsoleApp`]);
+/// `page_lines` is how many flattened lines make up one page.
+///
+/// `Default` yields `page_lines: usize::MAX`, i.e. "show everything on one
+/// page" — the right behavior for call sites (most existing tests) that
+/// don't care about pagination at all.
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollWindow {
+    pub page: usize,
+    pub page_lines: usize,
+}
+
+impl Default for ScrollWindow {
+    fn default() -> Self {
+        Self {
+            page: 0,
+            page_lines: usize::MAX,
+        }
+    }
 }
 
 /// Walk an [`AppTree`] and flatten it into lines + a unified list of
 /// interactive controls for the terminal renderer.
-pub fn walk_tree(tree: &AppTree, layout: &mut Vec<Line>, selectables: &mut Vec<Selectable>) {
-    let root = match tree.get(tree.root()) {
-        Some(node) => node,
-        None => return,
+///
+/// Returns the largest `total_pages` seen across every `ScrollArea` the
+/// walk encountered (`1` if the tree has none), so the caller can clamp its
+/// own stored [`ScrollWindow::page`] back into range once content shrinks —
+/// mirroring `mkui-wgpu`'s own post-layout scroll-offset clamp.
+pub fn walk_tree(
+    tree: &AppTree,
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    scroll: ScrollWindow,
+) -> usize {
+    let mut max_total_pages = 1;
+    let Some(root) = tree.get(tree.root()) else {
+        return max_total_pages;
     };
-    walk_children(tree, &root.children, layout, selectables);
+    walk_children(
+        tree,
+        &root.children,
+        layout,
+        selectables,
+        scroll,
+        &mut max_total_pages,
+    );
+    max_total_pages
 }
 
 fn walk_children(
@@ -177,6 +230,8 @@ fn walk_children(
     children: &[mkui_runtime::NodeId],
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
+    scroll: ScrollWindow,
+    max_total_pages: &mut usize,
 ) {
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
@@ -184,22 +239,42 @@ fn walk_children(
         };
         match &node.kind {
             NodeKind::View(_) => {
-                walk_children(tree, &node.children, layout, selectables);
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    max_total_pages,
+                );
             }
-            // #328 scope decision: the terminal has no pixel-level
-            // viewport to clip against, and the user's own terminal
-            // emulator already provides scrollback — unlike `Card`'s
-            // chrome (a real visual cue this backend can draw with plain
-            // box-drawing characters), a scroll viewport has no console-
-            // native analogue to fall back to (ADR 0015's "no nested-box
-            // model" rule). Rendered transparently, same as `View`; real
-            // per-area console scrolling is deferred to a follow-up.
+            // #337: paginated into fixed-size windows of flattened lines,
+            // each followed by a `[page/total_pages]` `Line::ScrollIndicator`
+            // — the terminal has no pixel-level viewport to clip against
+            // (ADR 0015's "no nested-box model" rule), so this is the
+            // console-native affordance in place of a real clipped
+            // viewport, same "some backend-native visual cue, not pixel
+            // parity" bar `Image`'s `[image WxH]` stub clears.
             NodeKind::ScrollArea(_) => {
-                walk_children(tree, &node.children, layout, selectables);
+                push_scroll_area_lines(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    max_total_pages,
+                );
             }
             NodeKind::Card(_) => {
                 layout.push(Line::CardTop);
-                walk_children(tree, &node.children, layout, selectables);
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    max_total_pages,
+                );
                 layout.push(Line::CardBottom);
             }
             NodeKind::Text(t) => {
@@ -255,10 +330,91 @@ fn walk_children(
                 // special case, added ad hoc rather than waiting on that
                 // registry). For now we recurse into any children so a
                 // custom container still surfaces its descendents.
-                walk_children(tree, &node.children, layout, selectables);
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    max_total_pages,
+                );
             }
         }
     }
+}
+
+/// Flatten a `ScrollArea`'s children (#337), then keep only the lines
+/// falling inside `scroll`'s current page, followed by a
+/// `Line::ScrollIndicator`.
+///
+/// Walks the subtree into scratch buffers first — `scoped_selectables`
+/// rather than the caller's real `selectables` — so a `Button`/`MenuList`
+/// item/`TextField` on a page that *isn't* currently shown never enters the
+/// unified cursor space `high_level::Mkui` navigates: a hidden control must
+/// not be reachable by Up/Down any more than a hidden `Line` is visible.
+/// Only the selectables referenced by the kept window's lines are copied
+/// into `selectables` (remapped to their new global index); everything
+/// else from this `ScrollArea` is dropped along with its off-window lines.
+fn push_scroll_area_lines(
+    tree: &AppTree,
+    children: &[mkui_runtime::NodeId],
+    layout: &mut Vec<Line>,
+    selectables: &mut Vec<Selectable>,
+    scroll: ScrollWindow,
+    max_total_pages: &mut usize,
+) {
+    let mut content = Vec::new();
+    let mut scoped_selectables = Vec::new();
+    walk_children(
+        tree,
+        children,
+        &mut content,
+        &mut scoped_selectables,
+        scroll,
+        max_total_pages,
+    );
+
+    let page_lines = scroll.page_lines.max(1);
+    let total_lines = content.len();
+    let total_pages = total_lines.div_ceil(page_lines).max(1);
+    *max_total_pages = (*max_total_pages).max(total_pages);
+
+    let page = scroll.page.min(total_pages - 1);
+    let start = page * page_lines;
+    let end = (start + page_lines).min(total_lines);
+
+    for line in &content[start..end] {
+        let remapped = match line {
+            Line::Button(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Button),
+            Line::MenuListItem(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::MenuListItem)
+            }
+            Line::TextField(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::TextField)
+            }
+            other => other.clone(),
+        };
+        layout.push(remapped);
+    }
+    layout.push(Line::ScrollIndicator {
+        page: page + 1,
+        total_pages,
+    });
+}
+
+/// Copy `scoped[local_index]` into the caller's real `selectables`,
+/// returning a `Line` of the same shape built from `selectables`'s new
+/// length — the global index a hidden-until-scrolled-into-view control
+/// gets once it actually lands on the visible page.
+fn remap_selectable(
+    local_index: usize,
+    scoped: &[Selectable],
+    selectables: &mut Vec<Selectable>,
+    make_line: impl Fn(usize) -> Line,
+) -> Line {
+    let global_index = selectables.len();
+    selectables.push(scoped[local_index].clone());
+    make_line(global_index)
 }
 
 /// Decode a `"menu_list"` [`NodeKind::Custom`] node's `props` (written by
@@ -318,7 +474,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         assert_eq!(selectables.len(), 1);
         let action = selectables[0]
@@ -342,7 +503,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         assert_eq!(selectables.len(), 1);
         let action = selectables[0].on_activate().expect("on_press");
@@ -359,7 +525,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         assert_eq!(selectables.len(), 1);
         assert!(matches!(layout.as_slice(), [Line::TextField(0)]));
@@ -403,7 +574,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         let lines: Vec<&Line> = layout
             .iter()
@@ -436,7 +612,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         let item_lines: Vec<usize> = layout
             .iter()
@@ -473,7 +654,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         let initial_flags: Vec<bool> = selectables
             .iter()
@@ -497,7 +683,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         let top = layout.iter().position(|l| *l == Line::CardTop);
         let bottom = layout.iter().position(|l| *l == Line::CardBottom);
@@ -524,7 +715,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         assert!(layout.contains(&Line::Image {
             width: 200,
@@ -546,7 +742,12 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         let Selectable::Button(button) = &selectables[0] else {
             panic!("expected a Button selectable")
@@ -573,12 +774,141 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables);
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
 
         let quit_action = selectables[1]
             .on_activate()
             .expect("on_select must produce an action for every item");
         app.tree().actions().fire(quit_action);
         assert_eq!(fired.get(), Some(1));
+    }
+
+    // ---- #337: ScrollArea pagination ----
+
+    #[test]
+    fn scroll_area_content_that_fits_one_page_reports_a_single_page() {
+        let app = Mkui::new().child(
+            View::new().child(
+                mkui_core::components::ScrollArea::new()
+                    .child(Button::new("A"))
+                    .child(Button::new("B")),
+            ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        let scroll = ScrollWindow {
+            page: 0,
+            page_lines: 10,
+        };
+        let total_pages = walk_tree(app.tree(), &mut layout, &mut selectables, scroll);
+
+        assert_eq!(total_pages, 1);
+        assert_eq!(selectables.len(), 2, "both buttons fit on the one page");
+        assert!(layout.contains(&Line::ScrollIndicator {
+            page: 1,
+            total_pages: 1
+        }));
+    }
+
+    #[test]
+    fn scroll_area_pagination_windows_lines_and_reports_the_right_totals() {
+        // Four one-line-each Button rows, two per page: page 1 of 2 must
+        // show exactly "A"/"B", page 2 of 2 exactly "C"/"D".
+        let build = || {
+            Mkui::new().child(
+                mkui_core::components::ScrollArea::new()
+                    .child(Button::new("A"))
+                    .child(Button::new("B"))
+                    .child(Button::new("C"))
+                    .child(Button::new("D")),
+            )
+        };
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        let total_pages = walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow {
+                page: 0,
+                page_lines: 2,
+            },
+        );
+        assert_eq!(total_pages, 2);
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(
+            labels,
+            vec!["A", "B"],
+            "page 1 must show only the first two rows"
+        );
+        assert!(layout.contains(&Line::ScrollIndicator {
+            page: 1,
+            total_pages: 2
+        }));
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow {
+                page: 1,
+                page_lines: 2,
+            },
+        );
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(
+            labels,
+            vec!["C", "D"],
+            "page 2 must show only the last two rows"
+        );
+        assert!(layout.contains(&Line::ScrollIndicator {
+            page: 2,
+            total_pages: 2
+        }));
+    }
+
+    #[test]
+    fn scroll_area_page_past_the_end_clamps_to_the_last_page_instead_of_panicking() {
+        let app = Mkui::new().child(
+            mkui_core::components::ScrollArea::new()
+                .child(Button::new("A"))
+                .child(Button::new("B")),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        let total_pages = walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow {
+                page: 99,
+                page_lines: 1,
+            },
+        );
+
+        assert_eq!(total_pages, 2);
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(
+            labels,
+            vec!["B"],
+            "an out-of-range page must clamp to the real last page, not panic on an \
+             out-of-bounds slice"
+        );
+        assert!(layout.contains(&Line::ScrollIndicator {
+            page: 2,
+            total_pages: 2
+        }));
     }
 }

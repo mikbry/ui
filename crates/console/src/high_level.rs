@@ -14,7 +14,7 @@ use mkui_core::components::Component;
 use mkui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
-use crate::components::{walk_tree, Line, Selectable};
+use crate::components::{walk_tree, Line, ScrollWindow, Selectable};
 use crate::renderer::ConsoleRenderer;
 
 /// Console backend for the shared `mkui-core` component tree.
@@ -61,13 +61,17 @@ impl Mkui {
     pub fn run(mut self) -> std::io::Result<()> {
         self.build_layout();
 
-        if self.selectables.is_empty() {
+        let has_scroll_area = self.has_scroll_area();
+        if self.selectables.is_empty() && !has_scroll_area {
             // No interactive controls at all (not even a MenuList with no
-            // items) — render once without the "Press q/Esc" footer and
-            // return. The footer would advertise keys the program never
-            // reads. A MenuList with items always has *something* here
-            // now, so a menu-only tree takes the interactive path below
-            // instead of this early return (#189 round 3).
+            // items) and nothing to page through either — render once
+            // without the "Press q/Esc" footer and return. The footer
+            // would advertise keys the program never reads. A MenuList
+            // with items always has *something* here now, so a menu-only
+            // tree takes the interactive path below instead of this early
+            // return (#189 round 3); a `ScrollArea`-only tree (#337) does
+            // too, since PageUp/PageDown still needs the loop even with
+            // zero selectables.
             return self.render(false, false);
         }
 
@@ -104,6 +108,11 @@ impl Mkui {
             if current_size != self.app.last_terminal_size() {
                 self.app.set_last_terminal_size(current_size);
                 self.app.renderer().clear_all()?;
+                // #337: a `ScrollArea`'s page size is derived from the
+                // terminal's own row count (see `build_layout`), so a
+                // resize changes how many lines fit per page — rebuild
+                // now rather than waiting for the next action/nav key.
+                self.build_layout();
             }
 
             self.render(true, editing)?;
@@ -142,6 +151,14 @@ impl Mkui {
                         _ => self.activate_selected(),
                     },
                     KeyCode::Char(' ') => self.activate_selected(),
+                    KeyCode::PageDown => {
+                        self.app.scroll_page_down();
+                        self.build_layout();
+                    }
+                    KeyCode::PageUp => {
+                        self.app.scroll_page_up();
+                        self.build_layout();
+                    }
                     KeyCode::Char('q') | KeyCode::Esc => break,
                     _ => {}
                 },
@@ -209,10 +226,25 @@ impl Mkui {
         self.build_layout();
     }
 
+    /// Whether the current layout contains a `ScrollArea` (#337) — detected
+    /// via its `Line::ScrollIndicator`, the only trace a `ScrollArea`
+    /// leaves in the flattened layout once walked.
+    fn has_scroll_area(&self) -> bool {
+        self.layout
+            .iter()
+            .any(|line| matches!(line, Line::ScrollIndicator { .. }))
+    }
+
     fn build_layout(&mut self) {
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(self.core.tree(), &mut layout, &mut selectables);
+        let (_, height) = self.app.renderer().size();
+        let scroll = ScrollWindow {
+            page: self.app.scroll_page(),
+            page_lines: scroll_window_lines(height),
+        };
+        let total_pages = walk_tree(self.core.tree(), &mut layout, &mut selectables, scroll);
+        self.app.clamp_scroll_page(total_pages);
         self.layout = layout;
         self.selectables = selectables;
     }
@@ -250,6 +282,14 @@ impl Mkui {
                 }
                 Line::CardBottom => {
                     renderer.print_styled(2, current_row, card_border_row(false).dark_grey())?;
+                    current_row += 1;
+                }
+                Line::ScrollIndicator { page, total_pages } => {
+                    renderer.print_styled(
+                        2,
+                        current_row,
+                        format!("[{page}/{total_pages}]").dark_grey(),
+                    )?;
                     current_row += 1;
                 }
                 Line::Image { width, height } => {
@@ -319,12 +359,20 @@ impl Mkui {
 
         if interactive {
             let instructions = if editing {
-                "Type to edit | Enter/Esc: Done editing"
+                "Type to edit | Enter/Esc: Done editing".to_string()
             } else {
-                "↑↓/←→: Select | Space/Enter: Activate | q: Quit"
+                let mut parts = Vec::new();
+                if !self.selectables.is_empty() {
+                    parts.push("↑↓/←→: Select | Space/Enter: Activate");
+                }
+                if self.has_scroll_area() {
+                    parts.push("PgUp/PgDn: Scroll");
+                }
+                parts.push("q: Quit");
+                parts.join(" | ")
             };
             let instr_y = (height.saturating_sub(1)).min(current_row as usize + 2);
-            renderer.print_footer(instr_y as u16, instructions)?;
+            renderer.print_footer(instr_y as u16, &instructions)?;
         }
 
         renderer.flush()?;
@@ -341,6 +389,25 @@ impl Mkui {
 /// "good enough to read as boxed" choice `button_styled_content`'s `[ ]`
 /// bracketing already makes for a button.
 const CARD_BORDER_WIDTH: usize = 40;
+
+/// Rows `render()` reserves outside a `ScrollArea`'s own page content: the
+/// top margin `current_row` starts at (2) plus room for the footer and its
+/// own spacer below the last content row. Subtracted from the terminal's
+/// row count to decide how many lines fit on one page (#337) — derived
+/// from the live terminal height rather than a fixed constant, unlike
+/// `CARD_BORDER_WIDTH`, because unlike a border's fixed glyph count a
+/// page's useful size really does depend on how tall the terminal is.
+const SCROLL_WINDOW_MARGIN: usize = 4;
+
+/// How many flattened lines make up one `ScrollArea` page (#337) for a
+/// terminal that is `height` rows tall. Always at least 1, so a terminal
+/// shorter than the margin still makes progress one line at a time instead
+/// of dividing by zero or showing nothing.
+fn scroll_window_lines(height: u16) -> usize {
+    (height as usize)
+        .saturating_sub(SCROLL_WINDOW_MARGIN)
+        .max(1)
+}
 
 /// One border row of a `Card`'s bordered box: `┌────┐` for the top,
 /// `└────┘` for the bottom.
@@ -885,5 +952,88 @@ mod tests {
         let not_editing = text_field_styled_content(&field, true, false);
         assert_ne!(editing.content(), not_editing.content());
         assert!(editing.content().contains('\u{2588}'));
+    }
+
+    // ---- #337: ScrollArea pagination wiring ----
+
+    fn scroll_indicator_total_pages(app: &Mkui) -> usize {
+        app.layout
+            .iter()
+            .find_map(|l| match l {
+                Line::ScrollIndicator { total_pages, .. } => Some(*total_pages),
+                _ => None,
+            })
+            .expect("a ScrollArea must produce a ScrollIndicator line")
+    }
+
+    #[test]
+    fn page_down_and_page_up_move_through_a_scroll_areas_pages() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area = area.child(CoreButton::new(format!("Row {i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+
+        assert!(
+            app.has_scroll_area(),
+            "a tree with a ScrollArea must be detected as one"
+        );
+        assert!(
+            scroll_indicator_total_pages(&app) > 1,
+            "25 one-line rows must not fit on a single ~20-line page"
+        );
+
+        let first_page: Vec<String> = app.selectables.iter().map(|s| s.label().into()).collect();
+        assert_eq!(first_page[0], "Row 0");
+
+        app.app.scroll_page_down();
+        app.build_layout();
+        let second_page: Vec<String> = app.selectables.iter().map(|s| s.label().into()).collect();
+        assert_ne!(
+            first_page, second_page,
+            "PageDown must move the window to a different set of rows"
+        );
+
+        app.app.scroll_page_up();
+        app.build_layout();
+        let back_to_first: Vec<String> = app.selectables.iter().map(|s| s.label().into()).collect();
+        assert_eq!(
+            back_to_first, first_page,
+            "PageUp must return to exactly the first page"
+        );
+    }
+
+    #[test]
+    fn scroll_page_down_past_the_end_clamps_after_the_next_rebuild() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..5 {
+            area = area.child(CoreButton::new(format!("Row {i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+
+        for _ in 0..50 {
+            app.app.scroll_page_down();
+        }
+        app.build_layout();
+
+        let total_pages = scroll_indicator_total_pages(&app);
+        assert_eq!(
+            app.app.scroll_page(),
+            total_pages - 1,
+            "clamp_scroll_page (called from build_layout) must snap a runaway page \
+             count back into range"
+        );
+    }
+
+    #[test]
+    fn a_tree_with_no_scroll_area_has_none_detected() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        app = app.child(CoreButton::new("Save"));
+        app.build_layout();
+        assert!(!app.has_scroll_area());
     }
 }
