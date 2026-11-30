@@ -1,15 +1,15 @@
-//! Browser fixture for issue #278 — a side-by-side comparison of the
-//! production `mkui-web` DOM renderer against a pinned, hand-vendored
+//! Browser fixture for issues #278 and #353 — a side-by-side comparison of
+//! the production `mkui-web` DOM renderer against a pinned, hand-vendored
 //! shadcn/ui reference (`index.html` + `shadcn.html`, see README.md).
 //!
-//! `card()` and `buttons()` build the shared `mkui-core` component tree used
-//! by both the host-side contract test below (`cargo test --workspace`,
-//! no browser) and the `#[wasm_bindgen(start)]` mount further down. Keeping
-//! the fixture as plain functions over `mkui_core::prelude::Mkui` lets the
-//! host test assert node kinds/variants/disabled flags without a wasm
-//! runtime, while `start()` feeds the identical shape into `mkui_web::Mkui`
-//! to produce the actual DOM `shadcn.html`'s hand-written markup is
-//! compared against.
+//! `card()`, `buttons()`, `inputs()`, and `scroll_area()` build the shared
+//! `mkui-core` component tree used by both the host-side contract test
+//! below (`cargo test --workspace`, no browser) and the
+//! `#[wasm_bindgen(start)]` mount further down. Keeping the fixture as
+//! plain functions over `mkui_core::prelude::Mkui` lets the host test
+//! assert node kinds/variants/disabled flags without a wasm runtime, while
+//! `start()` feeds the identical shape into `mkui_web::Mkui` to produce the
+//! actual DOM `shadcn.html`'s hand-written markup is compared against.
 #[cfg(any(test, target_arch = "wasm32"))]
 use mkui_core::prelude::*;
 
@@ -76,9 +76,59 @@ fn buttons() -> View {
         )
 }
 
+/// Input row: the default/disabled/invalid matrix `examples/showcase-common`
+/// already exercises for `TextField`, plus a fourth field both `mkui.html`
+/// and `shadcn.html` give programmatic keyboard focus when loaded with
+/// `?focus=input` — the #353 "focused" state, mirroring exactly how the
+/// button row's fourth button already covers `?focus=button` (the default,
+/// see `buttons()` above and README.md's screenshot workflow).
+#[cfg(any(test, target_arch = "wasm32"))]
+fn inputs() -> View {
+    View::new()
+        .class("parity-input-row")
+        .child(
+            TextField::new("")
+                .placeholder("Email")
+                .class("parity-input parity-input-default"),
+        )
+        .child(
+            TextField::new("disabled@example.com")
+                .disabled(true)
+                .class("parity-input parity-input-disabled"),
+        )
+        .child(
+            TextField::new("not-an-email")
+                .placeholder("Email")
+                .invalid(true)
+                .class("parity-input parity-input-invalid"),
+        )
+        .child(
+            TextField::new("")
+                .placeholder("Keyboard focus")
+                .class("parity-input parity-input-focus-target"),
+        )
+}
+
+/// Scroll area: a fixed-height box holding ten rows, deliberately taller
+/// than the box, so both panes must actually clip/scroll instead of
+/// overflowing visibly — the #328 "bounded height" case #353 asks for.
+/// `capture.mjs` passes Chrome `--hide-scrollbars`, so neither pane's
+/// scrollbar paints in a screenshot either way; the in-page self-check
+/// instead asserts `scrollHeight > clientHeight`, which is what actually
+/// proves the box is bounded (see README.md's comparison table for the
+/// scrollbar-chrome gap this leaves undocumented-by-screenshot).
+#[cfg(any(test, target_arch = "wasm32"))]
+fn scroll_area() -> ScrollArea {
+    let mut area = ScrollArea::new().class("parity-scroll");
+    for n in 1..=10 {
+        area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item"));
+    }
+    area
+}
+
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use super::{buttons, card};
+    use super::{buttons, card, inputs, scroll_area};
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(start)]
@@ -87,7 +137,12 @@ mod web {
         let style = document.create_element("style")?;
         style.set_text_content(Some(mkui_web::DEFAULT_COMPONENT_CSS));
         document.head().unwrap().append_child(&style)?;
-        mkui_web::Mkui::new()?.child(card()).child(buttons()).run()
+        mkui_web::Mkui::new()?
+            .child(card())
+            .child(buttons())
+            .child(inputs())
+            .child(scroll_area())
+            .run()
     }
 }
 
@@ -97,7 +152,11 @@ mod tests {
     use mkui_runtime::NodeKind;
 
     fn fixture() -> Mkui {
-        Mkui::new().child(card()).child(buttons())
+        Mkui::new()
+            .child(card())
+            .child(buttons())
+            .child(inputs())
+            .child(scroll_area())
     }
 
     #[test]
@@ -157,5 +216,62 @@ mod tests {
             .collect();
         assert!(labels.contains(&("Cancel", ButtonVariant::Outline)));
         assert!(labels.contains(&("Invite", ButtonVariant::Primary)));
+    }
+
+    #[test]
+    fn fixture_has_four_text_fields_covering_default_disabled_invalid_and_focus() {
+        let app = fixture();
+        let fields: Vec<(&str, &str, bool, bool)> = app
+            .tree()
+            .nodes()
+            .filter_map(|node| match &node.kind {
+                NodeKind::TextField(f) => Some((
+                    f.value.as_str(),
+                    f.placeholder.as_str(),
+                    f.disabled,
+                    f.invalid,
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            fields.len(),
+            4,
+            "default + disabled + invalid + focus-target text fields"
+        );
+        assert!(
+            fields.contains(&("", "Email", false, false)),
+            "default field is empty, enabled, and valid"
+        );
+        assert!(
+            fields.contains(&("disabled@example.com", "", true, false)),
+            "disabled field carries a value but is not invalid"
+        );
+        assert!(
+            fields.contains(&("not-an-email", "Email", false, true)),
+            "invalid field is enabled but flagged invalid"
+        );
+        assert!(
+            fields.contains(&("", "Keyboard focus", false, false)),
+            "focus-target field is empty, enabled, and valid"
+        );
+    }
+
+    #[test]
+    fn fixture_has_one_scroll_area_with_ten_rows() {
+        let app = fixture();
+        let scroll_areas = app
+            .tree()
+            .nodes()
+            .filter(|node| matches!(&node.kind, NodeKind::ScrollArea(_)))
+            .count();
+        assert_eq!(scroll_areas, 1, "exactly one ScrollArea node");
+
+        let rows = app
+            .tree()
+            .nodes()
+            .filter(|node| node.class.raw().contains("parity-scroll-item"))
+            .count();
+        assert_eq!(rows, 10, "ten rows, taller than the bounded box");
     }
 }
