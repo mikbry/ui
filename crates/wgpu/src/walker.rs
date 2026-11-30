@@ -1303,13 +1303,61 @@ fn render_scroll_area(
         .filter_map(|hit| {
             let clipped_rect = rect.intersect(hit.rect);
             if clipped_rect.size.width <= 0.0 || clipped_rect.size.height <= 0.0 {
-                None
-            } else {
-                Some(HitTestEntry {
-                    rect: clipped_rect,
-                    ..hit
-                })
+                return None;
             }
+            // #349 review round 2: `corner_radii` is only meaningful
+            // relative to the rect it was computed for (its own doc
+            // comment — "the rendered silhouette this entry hit-tests
+            // against"). A clip boundary is a hard rectangular cut, never
+            // a rounded one, so a corner on a side that actually got
+            // trimmed must lose its rounding — carrying the original
+            // radius forward against the *new*, smaller rect moves that
+            // corner's exclusion zone to the wrong place, rejecting clicks
+            // that land well inside the visibly painted (clipped)
+            // silhouette. Zeroing *every* corner whenever *any* edge is
+            // clipped would over-correct: a control clipped only on its
+            // bottom, say, still paints genuinely rounded top corners, and
+            // blanket-zeroing would re-admit clicks in their chamfered-off
+            // slivers (the exact #176 bug this entry's radii exist to
+            // prevent). Each corner is judged only by the two edges that
+            // meet there, so an intact corner keeps its real rounding and
+            // only a corner touching a clipped edge goes square. Composes
+            // for nested `ScrollArea`s too: an inner filter may already
+            // have zeroed some corners; the outer one can only zero more,
+            // never restore one.
+            const CLIP_EPSILON: f32 = 0.01;
+            let clip_left = hit.rect.origin.x < rect.origin.x - CLIP_EPSILON;
+            let clip_top = hit.rect.origin.y < rect.origin.y - CLIP_EPSILON;
+            let clip_right = hit.rect.width_end() > rect.width_end() + CLIP_EPSILON;
+            let clip_bottom = hit.rect.height_end() > rect.height_end() + CLIP_EPSILON;
+            let r = hit.corner_radii;
+            let corner_radii = CornerRadii {
+                top_left: if clip_top || clip_left {
+                    0.0
+                } else {
+                    r.top_left
+                },
+                top_right: if clip_top || clip_right {
+                    0.0
+                } else {
+                    r.top_right
+                },
+                bottom_right: if clip_bottom || clip_right {
+                    0.0
+                } else {
+                    r.bottom_right
+                },
+                bottom_left: if clip_bottom || clip_left {
+                    0.0
+                } else {
+                    r.bottom_left
+                },
+            };
+            Some(HitTestEntry {
+                rect: clipped_rect,
+                corner_radii,
+                ..hit
+            })
         })
         .collect();
     ctx.hits.extend(clipped);
@@ -2728,6 +2776,88 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// #349 review round 2: a clipped hit-test entry must not keep the
+    /// `corner_radii` it was computed for pre-clip *on the edges that were
+    /// actually clipped*. `rect_contains_rounded` tests a point against
+    /// the *current* rect's own corners, so carrying the original (larger
+    /// box's) radius forward against the new, smaller clipped rect moves
+    /// a clipped corner's rounded exclusion circle to the wrong place —
+    /// rejecting clicks well inside the visibly painted (clipped)
+    /// silhouette, right at the straight edge the clip itself cut, which
+    /// was never meant to look rounded at all. Zeroing *every* corner
+    /// whenever *any* edge is clipped would over-correct, though: an
+    /// intact corner (on edges the clip never touched) still paints
+    /// genuinely rounded, and blanket-zeroing would re-admit clicks in its
+    /// chamfered-off sliver — exactly the #176 bug these radii exist to
+    /// prevent in the first place.
+    ///
+    /// Reviewer's confirmed repro, reproduced directly: two text lines
+    /// (40px) plus a default button inside a `ScrollArea.h-16` (64px) —
+    /// the button's top sits inside the box (so its top corners stay
+    /// genuinely rounded), its bottom is clipped off (so its bottom
+    /// corners must go square), and a click 1px in from the clipped
+    /// rect's bottom-left corner lands well inside the stale pre-clip
+    /// exclusion radius (the default button corner radius, 8px) but on a
+    /// hard-clipped straight edge, not a rounded one.
+    #[test]
+    fn a_clipped_hit_test_entry_drops_corner_radii_only_on_the_edges_that_were_clipped() {
+        use crate::types::Point;
+
+        let core = CoreMkui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(CoreText::new("line one"))
+                    .child(CoreText::new("line two"))
+                    .child(Button::new("Clipped").on_press(|| {})),
+            ),
+        );
+        let out = walk(&core);
+
+        let hit = out
+            .hit_tests
+            .first()
+            .expect("the button's top sits inside the box; it must still register a hit");
+        assert_eq!(
+            (hit.corner_radii.bottom_left, hit.corner_radii.bottom_right),
+            (0.0, 0.0),
+            "the bottom corners sit on the clip's straight cut and must lose \
+             their stale, pre-clip rounding: {:?}",
+            hit.corner_radii
+        );
+        assert!(
+            hit.corner_radii.top_left > 0.0 && hit.corner_radii.top_right > 0.0,
+            "the top corners were never touched by the clip and must keep \
+             their real, painted rounding: {:?}",
+            hit.corner_radii
+        );
+
+        // A click 1px in from the clipped rect's bottom-left corner — well
+        // inside the stale (pre-fix) exclusion radius of that corner, but
+        // on the clip's straight cut, not a rounded edge, so it must hit.
+        let near_clipped_corner = Point::new(hit.rect.origin.x + 1.0, hit.rect.height_end() - 1.0);
+        assert!(
+            crate::pointer::hit_test(&out.hit_tests, near_clipped_corner).is_some(),
+            "a click just inside a clipped control's corner must hit it, not be \
+             rejected by a rounded-corner exclusion computed for the pre-clip rect: \
+             clicked {near_clipped_corner:?}, clipped rect {:?}",
+            hit.rect
+        );
+
+        // Negative control: a click 0.5px in from the *intact* top-left
+        // corner — inside the chamfered-off sliver of a real 8px rounded
+        // corner — must still miss. Blanket-zeroing every corner on any
+        // clip (the over-corrected fix this test guards against) would
+        // wrongly admit this click.
+        let intact_corner_sliver = Point::new(hit.rect.origin.x + 0.5, hit.rect.origin.y + 0.5);
+        assert!(
+            crate::pointer::hit_test(&out.hit_tests, intact_corner_sliver).is_none(),
+            "a click in the intact top-left corner's chamfered-off sliver \
+             must still miss — its rounding must not have been zeroed: \
+             clicked {intact_corner_sliver:?}, clipped rect {:?}",
+            hit.rect
+        );
     }
 
     /// The `origin`/`size`-carrying rect of any primitive that has one, or
