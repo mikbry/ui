@@ -1,4 +1,4 @@
-# mikui
+# Mik/ui by Miklabs
 
 *A modern, cross-platform UI toolkit for Rust, C, C++ & Python. Inspired by [shadcn/ui](https://ui.shadcn.com), [React Native](https://reactnative.dev), and [NativeWind](https://www.nativewind.dev).*
 
@@ -140,7 +140,7 @@ if __name__ == "__main__":
 
 ## 🎨 Styling with Utility Classes
 
-mikui uses a **Tailwind-like utility system** for layout, spacing, colors, and typography.
+Mik/ui uses a **Tailwind-like utility system** for layout, spacing, colors, and typography.
 
 Examples:
 
@@ -306,7 +306,7 @@ window.show();
 return app.exec();
 ```
 
-### mikui
+### Mik/ui
 
 ```cpp
 #include "mikui.hpp"
@@ -331,7 +331,7 @@ int main() {
 
 ## 🎮 Try the Showcases
 
-Experience mikui across different platforms and languages:
+Experience Mik/ui across different platforms and languages:
 
 ### Rust Showcases
 
@@ -525,7 +525,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 ## 💬 Community
 
 * Website: [miklabs.com/ui](https://miklabs.com/ui) (coming soon)
-* GitHub Discussions: [github.com/miklabs/ui/discussions](https://github.com/miklabs/ui/discussions)
+* GitHub Discussions: [github.com/mikbry/ui/discussions](https://github.com/mikbry/ui/discussions)
 * Discord: *coming soon*
 
 ---
