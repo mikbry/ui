@@ -645,106 +645,126 @@ impl WgpuApp {
     /// stale scene every frame on a false "changed" signal.
     #[cfg(not(target_arch = "wasm32"))]
     fn try_rebuild_scene_from_tree(&mut self) -> bool {
-        let Some(core) = self.core.as_ref() else {
+        if self.core.is_none() || self.registry.is_none() {
             return false;
-        };
-        let Some(registry) = self.registry.as_ref() else {
-            return false;
-        };
-        let options = WalkOptions {
-            viewport: self.scene.viewport,
-            theme: self.theme,
-            text_system: self.text_system.as_ref(),
-            // #311 review follow-up: the walker must measure against the
-            // same font the render pass actually paints with, not always
-            // the bitmap default — otherwise a wider/narrower Slug face can
-            // silently truncate or re-wrap text the walker measured against
-            // bitmap metrics.
-            #[cfg(feature = "slug")]
-            slug_font_id: self.slug_font_id,
-            #[cfg(not(feature = "slug"))]
-            slug_font_id: None,
-            scroll_offsets: &self.scroll_offsets,
-            hovered_node: self.hovered_node,
-        };
-        let (output, scroll_areas) = {
-            let core_ref = core.borrow();
-            let (out, _stats) = match walk_app_tree_cached(
-                core_ref.tree(),
-                registry,
-                &options,
-                &mut self.walk_cache,
-            ) {
-                Ok(pair) => pair,
-                Err(err) => {
-                    eprintln!("mkui-wgpu: walk_app_tree error: {err}");
-                    return false;
-                }
-            };
-            // #328: retained for `WindowEvent::MouseWheel` hit-testing —
-            // `out.layouts` itself is not kept past this rebuild, so the
-            // `ScrollArea` subset is copied out now while the tree
-            // (needed to check each layout entry's `NodeKind`) is still
-            // borrowed.
-            let scroll_areas: Vec<(NodeId, crate::types::Rect)> = out
-                .layouts
-                .iter()
-                .filter(|l| {
-                    matches!(
-                        core_ref.tree().get(l.node).map(|n| &n.kind),
-                        Some(NodeKind::ScrollArea(_))
-                    )
-                })
-                .map(|l| (l.node, l.rect))
-                .collect();
-            (out, scroll_areas)
-        };
-        // Clear dirty after the walk completes so a future action firing
-        // mid-walk does not get its dirty bit clobbered.
-        core.borrow_mut().tree_mut().clear_dirty();
-        self.scene = output.scene;
-        self.hit_tests = output.hit_tests;
-        self.scroll_areas = scroll_areas;
-        // #328: write back the *clamped* offsets this walk actually used,
-        // not the raw ones `options.scroll_offsets` fed in — otherwise an
-        // over-scroll (a fast wheel flick past the content's end, or a
-        // resize that shrank `content_len`) would only ever grow in
-        // `self.scroll_offsets`, and scrolling the other way would do
-        // nothing visible until the stored value worked its way back
-        // under the real max. This also drops any id for a `ScrollArea`
-        // that no longer exists in the tree.
-        self.scroll_offsets = output.scroll_offsets;
-        self.scroll_content_lens = output.scroll_content_lens;
-        // #335: a `ScrollArea` being dragged can disappear from the tree
-        // mid-gesture (e.g. an action fired by something else rebuilds a
-        // different shape) — drop the drag rather than let a later
-        // `CursorMoved` keep recomputing geometry against a stale rect.
-        if let Some((dragged_id, _)) = self.scroll_drag {
-            if !self.scroll_areas.iter().any(|&(id, _)| id == dragged_id) {
-                self.scroll_drag = None;
-            }
         }
-        // #294 review follow-up: this walk's `hit_tests` just replaced the
-        // ones `update_hovered_node` last checked against — any
-        // geometry-changing rebuild (a wheel/keyboard scroll, an
-        // action-fired layout change, a resize, or any other dirty-tree
-        // rebuild) can move a different control under a *stationary*
-        // cursor, and a caller (`WindowEvent::MouseWheel`'s own arm, for
-        // one — the confirmed report) is not required to know to recheck
-        // hover itself. Rechecking here, unconditionally, after every
-        // rebuild regardless of what triggered it, is the one place that
-        // can never miss a case: every rebuild path in this file funnels
-        // through this function. `self.scene`/`self.hit_tests` just
-        // assigned above were walked under the *previous* `hovered_node`
-        // (`options.hovered_node`, captured before this walk even ran), so
-        // a change here means they're already stale — re-walk once more
-        // under the corrected value rather than returning a stale-colored
-        // scene and relying on some future event to fix it. A fixed
-        // cursor position against now-fixed `hit_tests` can only flip
-        // `update_hovered_node`'s filtered result once, so this recurses
-        // at most one extra level in practice.
-        if self.update_hovered_node() {
-            return self.try_rebuild_scene_from_tree();
+        // #294 review follow-up (PR #360): a rebuild's own `hit_tests` can
+        // move a different control under a *stationary* cursor (a
+        // wheel/keyboard scroll, an action-fired layout change, a resize,
+        // or any other dirty-tree rebuild) — the caller that triggered
+        // this rebuild (`WindowEvent::MouseWheel`'s own arm, for one — the
+        // original confirmed report) is not required to know to recheck
+        // hover itself, so the loop below reruns `update_hovered_node`
+        // against each walk's own fresh `hit_tests` and walks again under
+        // the corrected value when that changed something, rather than
+        // returning a stale-colored scene and relying on some future
+        // event to fix it.
+        //
+        // This is bounded, not recursive (review round 2): `Custom`
+        // renderers are an explicitly supported extension point for
+        // `ctx.hovered_node` (see `WgpuRenderCtx::hovered_node`'s own
+        // doc), so a `Custom` renderer whose own hit region depends on
+        // whether some *other* node is currently hovered — e.g. a
+        // hover-triggered overlay anchored so it covers its own anchor
+        // control — can make the filtered hover result toggle forever
+        // (button, then the overlay displaces it to `None`, then the
+        // overlay's own region disappears once un-hovered, back to the
+        // button, …). That is a genuine conflict in what the tree itself
+        // describes, not something more walks could ever resolve, so
+        // `MAX_HOVER_RECONCILE_PASSES` caps it: every ordinary tree (where
+        // nothing's hit-testability depends on hover) settles within the
+        // first one or two extra passes, same as the original unbounded
+        // version's own reasoning claimed for *all* cases; an oscillating
+        // tree just stops at this cap instead of overflowing the stack,
+        // left with whichever pass's hover pick the loop last computed —
+        // an arbitrary but harmless choice between two states a real
+        // cursor position genuinely can't disambiguate further.
+        const MAX_HOVER_RECONCILE_PASSES: u8 = 4;
+        for _ in 0..MAX_HOVER_RECONCILE_PASSES {
+            // Re-borrowed fresh each pass (not hoisted above the loop):
+            // `self.update_hovered_node()` below needs `&mut self`, and a
+            // borrow of `self.core`/`self.registry` held across the whole
+            // loop (rather than ending, via NLL, at this iteration's last
+            // use of it) would conflict with that.
+            let core = self.core.as_ref().expect("checked Some above");
+            let registry = self.registry.as_ref().expect("checked Some above");
+            let options = WalkOptions {
+                viewport: self.scene.viewport,
+                theme: self.theme,
+                text_system: self.text_system.as_ref(),
+                // #311 review follow-up: the walker must measure against
+                // the same font the render pass actually paints with, not
+                // always the bitmap default — otherwise a wider/narrower
+                // Slug face can silently truncate or re-wrap text the
+                // walker measured against bitmap metrics.
+                #[cfg(feature = "slug")]
+                slug_font_id: self.slug_font_id,
+                #[cfg(not(feature = "slug"))]
+                slug_font_id: None,
+                scroll_offsets: &self.scroll_offsets,
+                hovered_node: self.hovered_node,
+            };
+            let (output, scroll_areas) = {
+                let core_ref = core.borrow();
+                let (out, _stats) = match walk_app_tree_cached(
+                    core_ref.tree(),
+                    registry,
+                    &options,
+                    &mut self.walk_cache,
+                ) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        eprintln!("mkui-wgpu: walk_app_tree error: {err}");
+                        return false;
+                    }
+                };
+                // #328: retained for `WindowEvent::MouseWheel` hit-testing
+                // — `out.layouts` itself is not kept past this rebuild, so
+                // the `ScrollArea` subset is copied out now while the tree
+                // (needed to check each layout entry's `NodeKind`) is
+                // still borrowed.
+                let scroll_areas: Vec<(NodeId, crate::types::Rect)> = out
+                    .layouts
+                    .iter()
+                    .filter(|l| {
+                        matches!(
+                            core_ref.tree().get(l.node).map(|n| &n.kind),
+                            Some(NodeKind::ScrollArea(_))
+                        )
+                    })
+                    .map(|l| (l.node, l.rect))
+                    .collect();
+                (out, scroll_areas)
+            };
+            // Clear dirty after the walk completes so a future action
+            // firing mid-walk does not get its dirty bit clobbered.
+            core.borrow_mut().tree_mut().clear_dirty();
+            self.scene = output.scene;
+            self.hit_tests = output.hit_tests;
+            self.scroll_areas = scroll_areas;
+            // #328: write back the *clamped* offsets this walk actually
+            // used, not the raw ones `options.scroll_offsets` fed in —
+            // otherwise an over-scroll (a fast wheel flick past the
+            // content's end, or a resize that shrank `content_len`) would
+            // only ever grow in `self.scroll_offsets`, and scrolling the
+            // other way would do nothing visible until the stored value
+            // worked its way back under the real max. This also drops any
+            // id for a `ScrollArea` that no longer exists in the tree.
+            self.scroll_offsets = output.scroll_offsets;
+            self.scroll_content_lens = output.scroll_content_lens;
+            // #335: a `ScrollArea` being dragged can disappear from the
+            // tree mid-gesture (e.g. an action fired by something else
+            // rebuilds a different shape) — drop the drag rather than let
+            // a later `CursorMoved` keep recomputing geometry against a
+            // stale rect.
+            if let Some((dragged_id, _)) = self.scroll_drag {
+                if !self.scroll_areas.iter().any(|&(id, _)| id == dragged_id) {
+                    self.scroll_drag = None;
+                }
+            }
+            if !self.update_hovered_node() {
+                return true;
+            }
         }
         true
     }
@@ -2598,6 +2618,105 @@ mod tests {
         assert_ne!(
             idle_fill, hovered_fill,
             "the rebuilt scene must carry the hover: override, not the stale idle fill"
+        );
+    }
+
+    /// Review round 2 on #294 (PR #360): `try_rebuild_scene_from_tree`'s
+    /// hover-reconciliation loop must terminate, not recurse/loop forever,
+    /// when a `Custom` renderer's own hit region depends on
+    /// `ctx.hovered_node` itself — an explicitly supported extension
+    /// point (`WgpuRenderCtx::hovered_node`'s own doc), not a hypothetical.
+    /// `OscillatingOverlay` below is the reviewer's exact repro shape: it
+    /// paints no hit region at all unless the anchor `Button` right
+    /// before it is the current `hovered_node`, and once it does, that
+    /// region exactly covers the anchor's own rect and is pushed *after*
+    /// it (so it wins the cursor in reverse-paint-order hit-testing). That
+    /// makes the filtered hover result toggle forever: anchor hovered ->
+    /// the overlay's non-`Button` hit displaces it to `None` -> the
+    /// overlay's region disappears once nothing is hovered -> the anchor
+    /// is hovered again -> ... This test only asserts the call returns
+    /// (no stack overflow) — an oscillating case has no single correct
+    /// stable `hovered_node`, so asserting a specific final value would
+    /// be asserting an arbitrary implementation detail, not a contract.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hover_reconciliation_terminates_when_a_custom_renderer_oscillates_hover() {
+        use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
+        use mkui_core::components::Mkui as CoreMkui;
+        use mkui_core::error::MkuiError;
+        use mkui_runtime::{ButtonVariant, Node};
+
+        struct OscillatingOverlay;
+        impl WgpuRenderable for OscillatingOverlay {
+            fn type_name(&self) -> &str {
+                "oscillating_overlay"
+            }
+            fn render(
+                &self,
+                node: &Node,
+                _props: &serde_json::Value,
+                ctx: &mut WgpuRenderCtx<'_>,
+            ) -> Result<WgpuRenderOutcome, MkuiError> {
+                if let Some(anchor) = ctx.hits.last().copied() {
+                    if ctx.hovered_node == Some(anchor.node) {
+                        ctx.hits.push(HitTestEntry {
+                            node: node.id,
+                            rect: anchor.rect,
+                            action: None,
+                            disabled: false,
+                            corner_radii: anchor.corner_radii,
+                            clip_rect: anchor.clip_rect,
+                        });
+                    }
+                }
+                Ok(WgpuRenderOutcome::ChildrenHandled)
+            }
+        }
+
+        let core = CoreMkui::new();
+        let mut registry = WgpuRendererRegistry::with_defaults();
+        registry.register(OscillatingOverlay);
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let anchor = {
+            let core = app.core().unwrap();
+            let mut core = core.borrow_mut();
+            let root = core.tree().root();
+            let anchor = core
+                .tree_mut()
+                .push_button(
+                    root,
+                    "Anchor",
+                    ButtonVariant::Primary,
+                    "hover:bg-card",
+                    None,
+                )
+                .unwrap();
+            core.tree_mut()
+                .push_custom(root, "oscillating_overlay", serde_json::Value::Null, "")
+                .unwrap();
+            anchor
+        };
+        assert!(app.update_frame());
+        let anchor_hit = *app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == anchor)
+            .expect("the anchor button must be hit-testable");
+
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            (anchor_hit.rect.origin.x + anchor_hit.rect.size.width / 2.0) as f64 * effective,
+            (anchor_hit.rect.origin.y + anchor_hit.rect.size.height / 2.0) as f64 * effective,
+        );
+        // Would stack-overflow before this fix (unbounded recursion); now
+        // bounded by `MAX_HOVER_RECONCILE_PASSES` and must simply return.
+        app.rebuild_scene_from_tree();
+        // Callable again without issue — the cap doesn't leave the app in
+        // some broken one-shot state.
+        app.rebuild_scene_from_tree();
+        assert!(
+            !app.hit_tests.is_empty(),
+            "the rebuild must still produce real hit-tests, cap or no cap"
         );
     }
 
