@@ -317,6 +317,56 @@ fn disabled_button_produces_byte_identical_snapshots_in_rust_and_c() {
     assert!(c_json.contains("\"disabled\":true"));
 }
 
+/// #339: `mkui_app_scroll_area_child` must snapshot byte-identically to
+/// the Rust reference builder, including a child view attached under
+/// the scroll area (proving it's a real container, not a leaf).
+#[test]
+fn scroll_area_child_produces_byte_identical_snapshots_in_rust_and_c() {
+    let rust_json = {
+        let mut tree = mkui_runtime::AppTree::new();
+        let root = tree.root();
+        let scroll_area = tree
+            .push_scroll_area(root, "flex-1 overflow-y-auto")
+            .unwrap();
+        tree.push_text(scroll_area, "Body", TextVariant::Body, "")
+            .unwrap();
+        TreeSnapshot::of(&tree).to_json()
+    };
+
+    // SAFETY: single-threaded test; every pointer comes from a
+    // `Box::into_raw` we own or a `CString` that outlives the call.
+    let c_json = unsafe {
+        let app = mkui_app_new();
+        let root = mkui_app_root(app);
+        let class = CString::new("flex-1 overflow-y-auto").unwrap();
+        let scroll_area = mkui_app_scroll_area_child(app, root, class.as_ptr());
+        assert_ne!(
+            scroll_area.index,
+            u32::MAX,
+            "mkui_app_scroll_area_child must succeed"
+        );
+
+        let body_content = CString::new("Body").unwrap();
+        let empty_class = CString::new("").unwrap();
+        mkui_app_text_child(
+            app,
+            scroll_area,
+            body_content.as_ptr(),
+            MKUI_TEXT_BODY,
+            empty_class.as_ptr(),
+        );
+
+        let json_ptr = mkui_app_snapshot_json(app);
+        assert!(!json_ptr.is_null());
+        let json = CStr::from_ptr(json_ptr).to_str().unwrap().to_string();
+        mkui_free_error_message(json_ptr);
+        mkui_app_free(app);
+        json
+    };
+
+    assert_eq!(rust_json, c_json);
+}
+
 #[test]
 fn snapshot_is_deterministic_across_repeated_construction() {
     // Sanity: building the same tree twice must produce the same JSON.

@@ -62,6 +62,16 @@ breaking changes can land on minor bumps).
   per-area console scrolling (#337), and `mkui-c`/`mkui-py` constructors
   (#339).
 
+- **`mkui-c`/`mkui-py` `ScrollArea` FFI constructors (#339).** Closes the
+  FFI gap `#328` deferred: `mkui_app_scroll_area_child(app, parent,
+  class)` in `mkui-c` and `App.scroll_area_child(parent, class="")` in
+  `mkui-py`, mirroring `mkui_app_view_child`/`view_child` exactly (same
+  `(parent, class)` shape — `ScrollAreaProps` carries no fields a
+  constructor would need to accept). A C or Python host can now build a
+  `ScrollArea` directly instead of only a Rust consumer. Parity-tested
+  byte-for-byte against the Rust reference builder in both bindings,
+  including a child node attached under the scroll area.
+
 - **`examples/shadcn-parity` — runnable side-by-side `mkui-web` vs.
   shadcn/ui parity fixture (#278).** Renders the shared `Card`/`Button`
   components through the production `mkui-web` DOM renderer next to a
