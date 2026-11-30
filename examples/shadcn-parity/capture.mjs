@@ -1,9 +1,10 @@
-// Zero-dependency screenshot workflow for the #278 shadcn/ui parity fixture.
-// Serves this directory over plain HTTP (so the wasm module and ES module
-// imports work — `file://` cannot), then drives headless Chrome the same
-// way examples/web-recipe-smoke/check-cascade.mjs does (`--screenshot`
+// Zero-dependency screenshot workflow for the #278/#353 shadcn/ui parity
+// fixture. Serves this directory over plain HTTP (so the wasm module and ES
+// module imports work — `file://` cannot), then drives headless Chrome the
+// same way examples/web-recipe-smoke/check-cascade.mjs does (`--screenshot`
 // instead of `--dump-dom`) to capture mkui.html and shadcn.html at every
-// {light, dark} x {1280, 500} combination into screenshots/.
+// {light, dark} x {1280, 500} x {button-focus, input-focus} combination into
+// screenshots/.
 //
 // Run `./build.sh` first (wasm pkg/ + compiled dist/shadcn.css). Usage:
 //   node capture.mjs
@@ -86,6 +87,12 @@ try {
   const viewports = [[1280, 'desktop'], [500, 'narrow']];
   const themes = ['light', 'dark'];
   const pages = ['mkui', 'shadcn'];
+  // #353: `button` (the default — #278's original coverage, unchanged file
+  // names) and `input` (the #353 "focused" Input state) are two different
+  // `?focus=` values on the same page, never both at once (see mkui.html/
+  // shadcn.html). `input` gets its own, clearly-suffixed file name rather
+  // than overwriting the `button` shot.
+  const focusModes = ['button', 'input'];
   const manifest = {
     generatedAt: new Date().toISOString(),
     chrome: chromeVersion,
@@ -98,35 +105,40 @@ try {
   for (const page of pages) {
     for (const theme of themes) {
       for (const [width, label] of viewports) {
-        const name = `${page}-${theme}-${label}.png`;
-        const userDataDir = mkdtempSync(join(tmpdir(), 'mkui-parity-'));
-        const result = await run(chrome, [
-          '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-          `--user-data-dir=${userDataDir}`, `--window-size=${width},900`,
-          '--force-device-scale-factor=1', '--hide-scrollbars',
-          `--screenshot=${join(outDir, name)}`, '--virtual-time-budget=4000',
-          `http://127.0.0.1:${port}/${page}.html?theme=${theme}`,
-        ], { timeout: 30000 });
-        rmSync(userDataDir, { recursive: true, force: true });
-        if (result.status !== 0) {
-          throw new Error(`${name}: chrome exited ${result.status}\n${result.stderr}`);
+        for (const focus of focusModes) {
+          const name = focus === 'input'
+            ? `${page}-${theme}-${label}-input-focus.png`
+            : `${page}-${theme}-${label}.png`;
+          const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}`;
+          const userDataDir = mkdtempSync(join(tmpdir(), 'mkui-parity-'));
+          const result = await run(chrome, [
+            '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+            `--user-data-dir=${userDataDir}`, `--window-size=${width},1200`,
+            '--force-device-scale-factor=1', '--hide-scrollbars',
+            `--screenshot=${join(outDir, name)}`, '--virtual-time-budget=4000',
+            url,
+          ], { timeout: 30000 });
+          rmSync(userDataDir, { recursive: true, force: true });
+          if (result.status !== 0) {
+            throw new Error(`${name}: chrome exited ${result.status}\n${result.stderr}`);
+          }
+          // The in-page self-check (see mkui.html/shadcn.html) sets this once
+          // its assertions pass; confirm it via --dump-dom rather than trust
+          // the screenshot alone.
+          const domUserDataDir = mkdtempSync(join(tmpdir(), 'mkui-parity-'));
+          const dom = (await run(chrome, [
+            '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+            `--user-data-dir=${domUserDataDir}`,
+            '--dump-dom', '--virtual-time-budget=4000',
+            url,
+          ], { timeout: 30000 })).stdout;
+          rmSync(domUserDataDir, { recursive: true, force: true });
+          if (!dom.includes('data-smoke="pass"')) {
+            throw new Error(`${name}: in-page self-check did not report data-smoke="pass"`);
+          }
+          manifest.shots.push({ name, page, theme, width, label, focus });
+          console.log(`captured ${name}`);
         }
-        // The in-page self-check (see mkui.html/shadcn.html) sets this once
-        // its assertions pass; confirm it via --dump-dom rather than trust
-        // the screenshot alone.
-        const domUserDataDir = mkdtempSync(join(tmpdir(), 'mkui-parity-'));
-        const dom = (await run(chrome, [
-          '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-          `--user-data-dir=${domUserDataDir}`,
-          '--dump-dom', '--virtual-time-budget=4000',
-          `http://127.0.0.1:${port}/${page}.html?theme=${theme}`,
-        ], { timeout: 30000 })).stdout;
-        rmSync(domUserDataDir, { recursive: true, force: true });
-        if (!dom.includes('data-smoke="pass"')) {
-          throw new Error(`${name}: in-page self-check did not report data-smoke="pass"`);
-        }
-        manifest.shots.push({ name, page, theme, width, label });
-        console.log(`captured ${name}`);
       }
     }
   }

@@ -1,9 +1,11 @@
-# shadcn/ui parity fixture (#278)
+# shadcn/ui parity fixture (#278, #353)
 
 A runnable, side-by-side comparison of the production `mkui-web` DOM
-renderer against a pinned public shadcn/ui reference, starting with `Card`
-and `Button`. No WebGPU: this is a pure DOM/CSS fixture, buildable and
-screenshottable independently of the wgpu backend.
+renderer against a pinned public shadcn/ui reference: `Card` and `Button`
+(#278), widened to `Input` and `Scroll Area` (#353) — every component
+that's been promoted into the shared `NodeKind` contract with a direct
+shadcn/ui equivalent. No WebGPU: this is a pure DOM/CSS fixture, buildable
+and screenshottable independently of the wgpu backend.
 
 - `index.html` — the human-facing side-by-side viewer (two `<iframe>`s,
   theme + viewport toggles). Open this to look at the comparison live.
@@ -23,16 +25,25 @@ comparison doesn't silently drift as shadcn/ui's registry changes:
 - Style: `new-york-v4`, base color: `neutral`
 - `Button`: `apps/v4/registry/new-york-v4/ui/button.tsx`
 - `Card`: `apps/v4/registry/new-york-v4/ui/card.tsx`
+- `Input` (#353): `apps/v4/registry/new-york-v4/ui/input.tsx`
+- `Scroll Area` (#353): `apps/v4/registry/new-york-v4/ui/scroll-area.tsx`
 - Design tokens: `apps/v4/registry/themes.ts` (the `"neutral"` theme's
   `cssVars`) + the `@theme inline` radius/color mapping from
   `apps/v4/app/globals.css`, with the docs-site-only utilities (code
   blocks, `steps`, etc.) stripped — see `tokens.css` and
   `shadcn-source.css`.
 
-Both `button.tsx`'s and `card.tsx`'s exact Tailwind class strings and
+`button.tsx`'s and `card.tsx`'s exact Tailwind class strings and
 `data-slot`/`data-variant`/`data-size` attributes are reproduced verbatim
 in `shadcn.html`; nothing here was written from memory of what shadcn/ui
-"usually" looks like.
+"usually" looks like. `input.tsx`'s class string (its three `cn(...)`
+fragments, concatenated) is reproduced the same way. `scroll-area.tsx` is a
+thin wrapper around Radix UI's `ScrollArea` primitive — `shadcn.html`
+reproduces that file's own JSX verbatim (the `Root`/`Viewport`
+`data-slot`s and class strings), but not Radix's own internal runtime
+output (its custom scrollbar/thumb divs, sized and positioned by Radix's
+own JS — tracked as a follow-up in #362); see "Behavior and
+accessibility comparison" below for why.
 
 ## Build
 
@@ -66,10 +77,16 @@ node examples/shadcn-parity/capture.mjs
 Zero additional npm dependencies: it serves this directory with a small
 `node:http` server, drives headless Chrome directly (the same
 `--screenshot`/`--dump-dom` pattern as
-`examples/web-recipe-smoke/check-cascade.mjs`), and writes 8 PNGs plus a
+`examples/web-recipe-smoke/check-cascade.mjs`), and writes 16 PNGs plus a
 `manifest.json` into `screenshots/`:
 
-- `{mkui,shadcn}-{light,dark}-{desktop,narrow}.png`
+- `{mkui,shadcn}-{light,dark}-{desktop,narrow}.png` — the button row's
+  fourth button focused (`?focus=button`, the default; #278's original 8).
+- `{mkui,shadcn}-{light,dark}-{desktop,narrow}-input-focus.png` — the same
+  8 shots again, but with `?focus=input` instead: the input row's fourth
+  field focused, the button row's left unfocused (#353's "focused" state).
+  Exactly one element is ever focused per page load, never both — see
+  "focuses" below.
 
 `desktop` is 1280px wide. `narrow` is 500px, not the 375px a phone would
 use — this Chrome build clamps `--window-size`'s headless viewport to a
@@ -85,29 +102,42 @@ in-browser self-check (embedded in `mkui.html`/`shadcn.html`, same
 `data-smoke` pattern as `web-recipe-smoke`) reports `data-smoke="pass"`.
 That self-check asserts, on both panes: the focus target and the disabled
 button are both plain `button[type="button"]`; the disabled button carries
-the native `disabled` attribute and 50% opacity; and the card's border is
-present. Re-run `capture.mjs` any time the fixture or CSS changes — the
+the native `disabled` attribute and 50% opacity; the card's border is
+present; the disabled input is a plain `input[type="text"]` with the
+native `disabled` attribute and 50% opacity; the invalid input sets
+`aria-invalid="true"`; and the scroll area's content actually overflows
+its bounded height (`scrollHeight > clientHeight`) — the assertion that
+proves "bounded height" is real, not just a screenshot that happens to
+look right. Re-run `capture.mjs` any time the fixture or CSS changes — the
 committed PNGs in `screenshots/` are this example's regression baseline,
 reviewable across runs via git's own image diff, on this same machine/
 Chrome version (recorded in `screenshots/manifest.json`); a different
 machine or Chrome version can shift anti-aliasing and should be judged by
 re-running the self-check, not by a raw pixel diff against the baseline.
 
-`capture.mjs` always focuses the fixture's fourth button
-(`.parity-btn-focus-target` / `#focus-target`) via `.focus()` before
-capturing, so every screenshot already shows the `:focus-visible` ring —
-there's no separate "focused" axis in the matrix. A real, trusted `Tab`
-keypress is a manual check (open `index.html`, click into a pane, press
-`Tab`); `.focus()` is this fixture's reproducible stand-in for CI/headless
-use, consistent with how `.click()` stands in for a trusted click in
-`web-recipe-smoke`.
+`capture.mjs` always focuses exactly one element via `.focus()` before
+capturing — either the button row's fourth button
+(`.parity-btn-focus-target` / `#focus-target`, `?focus=button`, the
+default) or the input row's fourth field
+(`.parity-input-focus-target` / `#input-focus-target`, `?focus=input`,
+#353) — never both, so every screenshot already shows a `:focus-visible`
+ring somewhere. A real, trusted `Tab` keypress is a manual check — open
+`mkui.html`/`shadcn.html` directly (not through `index.html`, which has no
+`?focus=` toggle of its own and always loads its `<iframe>`s at
+`?theme=light` with no `focus` param, so a plain `.focus()`-ed button) —
+click into the page, then `Tab`; `.focus()` is this fixture's reproducible
+stand-in for CI/headless use, consistent with how `.click()` stands in for
+a trusted click in `web-recipe-smoke`.
 
 ## Host-side contract test
 
 `src/lib.rs`'s `#[cfg(test)]` module asserts the fixture's shape against
 the shared `mkui-core` `AppTree` directly — one `Card`, six `Button`s,
-exactly one disabled, and the expected label/variant/disabled combinations
-— with no browser, as part of `cargo test --workspace`.
+exactly one disabled, the expected label/variant/disabled combinations,
+four `TextField`s (default/disabled/invalid, matching
+`examples/showcase-common`'s own matrix, plus a fourth "Keyboard focus"
+field mirroring the button row's), and one `ScrollArea` with ten rows —
+with no browser, as part of `cargo test --workspace`.
 
 ## Behavior and accessibility comparison
 
@@ -123,6 +153,15 @@ exactly one disabled, and the expected label/variant/disabled combinations
 | Button chrome CSS | `mkui-web` ships none (`DEFAULT_COMPONENT_CSS` only covers `Card` + disabled opacity, see `crates/web/styles.css`) — this fixture's `mkui.css` is a hand-matched approximation of the pinned recipe below, not generated from it. | Generated by Tailwind 4 from `button.tsx`'s `cva` string, compiled via `shadcn-source.css`. |
 | Button dark-mode outline fill | Flat `background-color: var(--background)` in both themes (no dark-specific rule in `mkui.css`). | `dark:bg-input/30` gives the outline variant a faint fill in dark mode that `light` mode doesn't have. |
 | Theming mechanism | `mkui_web::WebApp` applies its own `dark` class to `<body>` from `ThemeMode::System`/`prefers-color-scheme` *during* wasm init, before this fixture's page script runs — `mkui.html`'s `setTheme()` re-applies the requested `?theme=`/`postMessage` value to `<body>` *after* `init()` resolves so it wins the cascade. See the comment in `mkui.html`. | Plain `.dark` class on `<html>`, toggled directly by this fixture's own script; no competing framework-level logic. |
+| Input element (#353) | `<input type="text" class="text-field …">` — native `disabled` attribute, `aria-invalid="true"` on invalid. | `<input data-slot="input" type="text" class="…">` (same native semantics; shadcn additionally exposes a `data-slot` styling hook, mkui-web does not). |
+| Input chrome CSS (#353) | `mkui_web::DEFAULT_COMPONENT_CSS`'s `.text-field` recipe: `border-radius: var(--radius)` (0.625rem), `padding: 0.375rem 0.75rem`, one border color/opacity, placeholder color inherited from the browser default (no `::placeholder` rule), no dark-mode-specific fill. | Tailwind-generated from `input.tsx`'s `cn(...)` string: `h-9` (36px, taller than mkui's padding-derived ~30px — visible in the committed screenshots' input rows), `rounded-md` (0.5rem), `px-3 py-1`, `shadow-xs`, `placeholder:text-muted-foreground`, `dark:bg-input/30` fill, and `16px` text below the `md:` breakpoint (mkui-web inherits the page's 14px at every width). |
+| Input keyboard focus (#353) | `:focus-visible` → same 2px solid outline recipe as `.text-field:focus-visible` (`crates/web/styles.css`). | `focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50` (same visual recipe Button uses, Tailwind-generated). Both panes' screenshots show this on the input row's fourth field at `?focus=input` (default/omitted: the button row's fourth button instead — see "Screenshot workflow" above). |
+| Input invalid state (#353) | `border-color: var(--destructive)` unconditionally while `aria-invalid="true"` (`crates/web/styles.css`). | `aria-invalid:border-destructive` unconditionally, but `aria-invalid:ring-destructive/20` only *adds a ring color* — no ring paints until `focus-visible:ring-[3px]` also applies. Unfocused, both panes show only a destructive border; this fixture's invalid field is never the `?focus=` target, so no screenshot shows a ring on it. |
+| Input disabled + overlap (**intentional difference**, same rationale as Button's row above) | `pointer-events: auto` — the dimmed input still blocks clicks to anything beneath it. | `disabled:pointer-events-none disabled:cursor-not-allowed` — clicks pass through, cursor signals non-interactivity. |
+| Scroll Area DOM structure (**structural difference**, #353 — not expected to converge) | A single `div.scroll-area` — both the scroll container and the viewport are the same element; the browser's native `overflow-y: auto` does the scrolling. | `data-slot="scroll-area"` (a plain `position: relative` wrapper) around a separate `data-slot="scroll-area-viewport"` (the actual `overflow` box) — Radix's `Root`/`Viewport` split, reproduced here per `scroll-area.tsx`'s own JSX. mkui-web's single-`<div>` shape mirrors `Card`'s existing (#276) flat structure; there's no plan to split it into a root/viewport pair just to match Radix's internal composition. |
+| Scroll Area scrollbar chrome (**documented gap**, tracked in #362) | Browser-native scrollbar on the `.scroll-area` box. | Real shadcn/Radix renders its own `data-slot="scroll-area-scrollbar"`/`scroll-area-thumb` divs, sized and positioned by Radix's own `ResizeObserver`-driven JS — not a CSS-only recipe. `shadcn.html` deliberately does **not** reproduce those divs here: a static copy with no sizing logic would always render a full-track-height thumb regardless of the content/viewport ratio, which is actively misleading, not a faithful approximation. Both panes rely on the browser's native scrollbar instead. Moot for the committed screenshots either way: `capture.mjs` passes Chrome `--hide-scrollbars`, which hides the *native* scrollbar from every shot on both panes; the self-check's `scrollHeight > clientHeight` assertion, not a visual scrollbar comparison, is what actually proves the box is bounded. |
+| Scroll Area `Tab` reachability (#353) | Reachable. | Reachable. Both sides report `element.tabIndex === -1` and set no explicit `tabindex` anywhere, yet both are genuinely included in the real sequential `Tab` order — confirmed empirically with a CDP-driven walk of actual dispatched `Tab` keypresses (not just a script `.focus()` call) on both pages, landing on the scroll box right after the input row on each. This is Chrome's "[keyboard-focusable scrollers](https://developer.chrome.com/blog/keyboard-focusable-scrollers)" feature (shipped ~Chrome 132): any scrollable overflow box with no focusable descendant becomes a `Tab` stop by default, *regardless* of its reported `tabIndex`. A `-1` does **not** exclude it here — an earlier draft of this table asserted the opposite without checking real keyboard navigation, which this re-verification corrected. |
+| Scroll Area focus ring once `Tab`-reached (#353) | Visible — the browser's own default `:focus-visible` outline paints (confirmed via a real screenshot after the `Tab` walk above), since `.scroll-area` carries no override in `DEFAULT_COMPONENT_CSS`. | Not visible, despite `scroll-area-viewport` carrying `focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1` in its own pinned class string — confirmed via the same real-`Tab`-plus-screenshot method: the box looks identical to its unfocused state. `getComputedStyle`/`:matches(':focus-visible')` read back inconsistently for this specific focus path in headless Chrome (even on elements a real screenshot confirms *do* show a ring), so this row is screenshot-verified, not computed-style-verified. Likely cause: real Radix sets its own explicit `tabIndex` on the mounted viewport at runtime (Chromium's focus-visible heuristic treats an explicitly-tabindexed keyboard focus differently than the browser's own native scroller-focusability fallback this static reproduction falls back to) — not visible in `scroll-area.tsx`'s own source, so not something this fixture's "pin the file's own JSX verbatim" approach would ever reproduce without running real Radix. |
 
 Record further intentional differences you notice here as you extend this
 fixture — this table, not a follow-up issue, is the source of truth for
@@ -139,3 +178,15 @@ rather than blocking this PR:
   command).
 - True mobile-width (375px) viewport emulation via the DevTools Protocol,
   instead of headless Chrome's 500px `--window-size` floor.
+
+Out of scope for #353, deferred for the same "ship the load-bearing
+minimum" reason:
+
+- Reproducing Radix's `ScrollArea` scrollbar/thumb markup with real
+  `ResizeObserver`-driven sizing (see the comparison table row above) —
+  would require hand-rolling a chunk of Radix's own JS, not just copying
+  class strings. Filed as #362.
+- A live `?focus=` toggle in `index.html` (today: only `mkui.html`/
+  `shadcn.html` read it directly; `index.html`'s iframes always load at
+  the `?focus=button` default). `capture.mjs` and the host test cover both
+  focus states without it.

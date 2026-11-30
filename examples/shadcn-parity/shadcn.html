@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>shadcn/ui reference — Card + Button</title>
+<title>shadcn/ui reference — Card, Button, Input &amp; Scroll Area</title>
 <link rel="stylesheet" href="./tokens.css">
 <link rel="stylesheet" href="./dist/shadcn.css">
 <style>
@@ -10,6 +10,26 @@
   .parity-card { max-width: 24rem; }
   .parity-button-row { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
   .parity-card-footer { gap: 0.5rem; }
+  /* Usage classes (not Input's own chrome — input.tsx ships no width/stacking
+     opinion, same as how .parity-card's max-width above is this page's
+     choice, not card.tsx's). */
+  .parity-input-row { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1.5rem; max-width: 20rem; }
+  .parity-input { width: 100%; }
+  /* Usage classes for ScrollArea — scroll-area.tsx's own `<Root>` only ever
+     carries "relative" (plus the consumer's className); the bounded
+     height/width/border here is this page's choice, same relationship as
+     .parity-card's max-width to card.tsx. No `overflow: hidden` on the
+     root: real Radix's Root is unclipped (`position: relative` only) and
+     leaves actual scroll-clipping to the Viewport, which already has its
+     own `overflow: auto` below. A clip on the root here previously cut off
+     the focus ring `scroll-area-viewport`'s own pinned class string paints
+     (`focus-visible:ring-[3px]` etc. — see README.md's "Scroll Area focus
+     ring" row), since that ring extends past the full-size viewport's own
+     box edge, which coincides with the root's. */
+  .parity-scroll { height: 12rem; width: 20rem; margin-top: 1.5rem; border: 1px solid var(--border); border-radius: var(--radius-md); }
+  .parity-scroll-viewport { overflow: auto; }
+  .parity-scroll-item { padding: 0.5rem 0.75rem; font-size: 0.875rem; border-bottom: 1px solid var(--border); }
+  .parity-scroll-item:last-child { border-bottom: none; }
 </style>
 <body>
   <div data-slot="card" class="parity-card flex flex-col gap-6 rounded-xl border bg-card py-6 text-card-foreground shadow-sm">
@@ -31,6 +51,33 @@
     <button data-slot="button" data-variant="default" data-size="default" type="button" id="focus-target" class="parity-btn inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground hover:bg-primary/90 h-9 px-4 py-2 has-[>svg]:px-3">Keyboard focus</button>
   </div>
 
+  <div class="parity-input-row">
+    <input data-slot="input" type="text" placeholder="Email" class="parity-input parity-input-default h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40">
+    <input data-slot="input" type="text" value="disabled@example.com" disabled class="parity-input parity-input-disabled h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40">
+    <input data-slot="input" type="text" value="not-an-email" placeholder="Email" aria-invalid="true" class="parity-input parity-input-invalid h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40">
+    <input data-slot="input" type="text" placeholder="Keyboard focus" id="input-focus-target" class="parity-input parity-input-focus-target h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40">
+  </div>
+
+  <!-- #353: Root + Viewport reproduce scroll-area.tsx's own JSX verbatim
+       (data-slot attributes, exact Tailwind class strings). The ScrollBar/
+       Thumb/Corner subcomponents are deliberately not reproduced here — see
+       README.md's comparison table for why a static copy of those would be
+       actively misleading, not a faithful parity gap. -->
+  <div data-slot="scroll-area" class="parity-scroll relative">
+    <div data-slot="scroll-area-viewport" class="parity-scroll-viewport size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1">
+      <p class="parity-scroll-item">Item 01</p>
+      <p class="parity-scroll-item">Item 02</p>
+      <p class="parity-scroll-item">Item 03</p>
+      <p class="parity-scroll-item">Item 04</p>
+      <p class="parity-scroll-item">Item 05</p>
+      <p class="parity-scroll-item">Item 06</p>
+      <p class="parity-scroll-item">Item 07</p>
+      <p class="parity-scroll-item">Item 08</p>
+      <p class="parity-scroll-item">Item 09</p>
+      <p class="parity-scroll-item">Item 10</p>
+    </div>
+  </div>
+
   <pre id="result">RUNNING</pre>
   <script type="module">
     const params = new URLSearchParams(location.search);
@@ -44,17 +91,36 @@
     const result = document.querySelector('#result');
     const assert = (ok, message) => { if (!ok) throw new Error(message); };
     try {
-      const focusTarget = document.querySelector('#focus-target');
+      // #353: `?focus=input` moves the programmatic keyboard focus onto the
+      // input row's fourth field instead of the button row's fourth button
+      // — exactly one element is ever focused per page load (never both).
+      // See README.md's screenshot workflow.
+      const buttonFocusTarget = document.querySelector('#focus-target');
+      const inputFocusTarget = document.querySelector('#input-focus-target');
+      const focusMode = params.get('focus') === 'input' ? 'input' : 'button';
+      const focusTarget = focusMode === 'input' ? inputFocusTarget : buttonFocusTarget;
       focusTarget.focus();
       const disabled = document.querySelector('[data-variant="default"][disabled]');
       const card = document.querySelector('[data-slot="card"]');
 
-      assert(focusTarget.matches('button[type="button"]'), 'focus target is a plain button');
+      assert(buttonFocusTarget.matches('button[type="button"]'), 'button focus target is a plain button');
       assert(disabled.matches('button[type="button"]'), 'disabled button is a plain button');
       assert(disabled.disabled, 'disabled button has the native disabled attribute');
       assert(getComputedStyle(disabled).opacity === '0.5', 'disabled opacity');
       assert(getComputedStyle(disabled).pointerEvents === 'none', 'disabled:pointer-events-none lets clicks pass through');
       assert(getComputedStyle(card).borderTopWidth === '1px', 'card border is present');
+
+      const disabledInput = document.querySelector('.parity-input-disabled');
+      const invalidInput = document.querySelector('.parity-input-invalid');
+      const scrollViewport = document.querySelector('[data-slot="scroll-area-viewport"]');
+
+      assert(inputFocusTarget.matches('input[type="text"]'), 'input focus target is a plain text input');
+      assert(disabledInput.matches('input[type="text"]'), 'disabled input is a plain text input');
+      assert(disabledInput.disabled, 'disabled input has the native disabled attribute');
+      assert(getComputedStyle(disabledInput).opacity === '0.5', 'disabled input opacity');
+      assert(invalidInput.getAttribute('aria-invalid') === 'true', 'invalid input sets aria-invalid');
+      assert(document.activeElement === focusTarget, `focus mode "${focusMode}" target is the active element`);
+      assert(scrollViewport.scrollHeight > scrollViewport.clientHeight, 'scroll area content overflows its bounded height');
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';
