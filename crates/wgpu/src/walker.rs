@@ -246,6 +246,15 @@ pub struct WalkOutput {
     /// its way back under the real max. A `ScrollArea` id with no entry
     /// here is not a `ScrollArea` in the tree at all (or no longer is).
     pub scroll_offsets: HashMap<NodeId, f32>,
+    /// Each live `ScrollArea`'s real content length (#335), the same
+    /// value `apply_scroll_offsets` measured and `render_scroll_area`
+    /// sized its scrollbar chrome from (via
+    /// [`WgpuRenderCtx::scroll_content_lens`](crate::bridge::WgpuRenderCtx::scroll_content_lens)).
+    /// A host needs this, alongside `scroll_offsets`, to recompute the
+    /// exact track/thumb geometry [`crate::components::scroll_area_regions`]
+    /// painted for drag/keyboard-paging hit-testing — same population rule
+    /// as `scroll_offsets` (one entry per live `ScrollArea`).
+    pub scroll_content_lens: HashMap<NodeId, f32>,
 }
 
 /// Per-call counters [`walk_app_tree_cached`] returns alongside its
@@ -802,6 +811,7 @@ fn walk_app_tree_inner(
             hit_tests,
             layouts,
             scroll_offsets: clamped_scroll_offsets,
+            scroll_content_lens,
         },
         stats,
     ))
@@ -1195,8 +1205,11 @@ fn render_card(
 
 /// Width of the vertical scrollbar track `render_scroll_area` paints,
 /// matching the `track_width` convention `components::scroll_area`'s own
-/// tests use.
-const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
+/// tests use. `pub(crate)` (#335) so `app.rs` can recompute the exact same
+/// track/thumb geometry (`components::scroll_area_regions`) for drag and
+/// keyboard-paging hit-testing, rather than hard-coding its own copy of
+/// this value.
+pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
 
 /// Renders [`mkui_runtime::NodeKind::ScrollArea`] (#328): promoted from
 /// this crate's wgpu-local `components::scroll_area`/`scrollbar` (#194)
