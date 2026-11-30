@@ -62,6 +62,31 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
 /// (non-ellipsized) text — true here because layout is unwrapped, so the
 /// `max_width_px`-gated ellipsis synthesis (#182) that would otherwise emit a
 /// glyph with no real `cluster` never triggers.
+///
+/// Strips a **leading** whitespace run before handing anything to
+/// `text_system` (#351 review follow-up), recording every position up to
+/// and including it as `0.0`. Both shipped providers' word-wrap helpers
+/// (`mkui-text`'s `bitmap::wrap_paragraph` / `composite`'s
+/// `wrap_paragraph_by_width`) silently drop a line's own leading whitespace
+/// — correct for a continuation line after a wrapped break, but (a latent
+/// bug of its own in those shared, paragraph-reflow-oriented helpers, out
+/// of this function's scope to fix generally) it also fires on a
+/// paragraph's very first line. Left alone, that renumbers `cluster`
+/// relative to the *trimmed* line instead of the original `text` — for
+/// `BitmapTextSystem` specifically, reusing this function's raw `cluster`
+/// as a char index then silently aliased every post-trim position onto the
+/// wrong offset (confirmed repro: `" hi"` put the end-of-text caret at the
+/// box's left edge instead of after the `'i'`). `CompositeTextSystem`'s own
+/// *unbounded* layout (what this function calls) happens not to trim at
+/// all, so its `cluster` was never wrong in isolation — but the real
+/// (bounded) paint path it measures against does trim, so leaving it alone
+/// would have measured the leading run as taking real width while nothing
+/// visible renders for it. Pre-stripping here sidesteps both: this
+/// function decides, once, uniformly for every provider, that a leading
+/// whitespace run renders with zero width (matching what the real paint
+/// path already does for both shipped providers), instead of depending on
+/// whichever provider's own internal trim behavior this call happens to
+/// hit.
 fn glyph_offsets(
     text_system: &dyn TextSystem,
     text: &str,
@@ -74,6 +99,22 @@ fn glyph_offsets(
         return offsets;
     }
 
+    let leading_ws_chars = text.chars().take_while(|c| c.is_whitespace()).count();
+    let leading_ws_bytes: usize = text
+        .chars()
+        .take(leading_ws_chars)
+        .map(char::len_utf8)
+        .sum();
+    let rest = &text[leading_ws_bytes..];
+    if rest.is_empty() {
+        // Entirely whitespace: every position, including end-of-text,
+        // renders at the box origin — there is no real content left to
+        // measure, mirroring the empty line the paint path's own trim
+        // would collapse this down to.
+        return offsets;
+    }
+    let rest_char_count = char_count - leading_ws_chars;
+
     let spec = LayoutSpec {
         font_id,
         font_generation: 0,
@@ -85,21 +126,22 @@ fn glyph_offsets(
         variations: VariationSettings::empty(),
         synthesis_flags: 0,
     };
-    let runs = text_system.layout(text, &spec, None);
+    let runs = text_system.layout(rest, &spec, None);
     for run in &runs {
         for glyph in &run.glyphs {
             let cluster = glyph.cluster as usize;
-            if cluster >= char_count {
+            if cluster >= rest_char_count {
                 // Out-of-range sentinel (#182's synthesized-glyph contract) —
                 // never produced here since `max_width_px: None` above never
                 // triggers ellipsis synthesis, but guard against it rather
                 // than panic on a future layout-provider change.
                 continue;
             }
+            let char_idx = leading_ws_chars + cluster;
             let start = run.origin_x_px + glyph.x_px;
             let end = start + glyph.x_advance_px;
-            offsets[cluster] = start;
-            offsets[cluster + 1] = offsets[cluster + 1].max(end);
+            offsets[char_idx] = start;
+            offsets[char_idx + 1] = offsets[char_idx + 1].max(end);
         }
     }
     offsets
@@ -470,6 +512,130 @@ mod tests {
             caret_x(&scene_utf8),
             "both 3-char strings must place the end-of-text caret at the \
              same x regardless of \"é\"'s extra UTF-8 byte"
+        );
+    }
+
+    /// #351 review follow-up regression (`BitmapTextSystem`): a leading
+    /// space must not corrupt the char-index mapping. Before
+    /// `glyph_offsets` stripped it itself, `BitmapTextSystem`'s own
+    /// `wrap_paragraph` silently dropped the leading space and renumbered
+    /// `cluster` from 0 for the kept "hi" — leaving every position past it
+    /// (including end-of-text) stuck at the array's zeroed default, so the
+    /// caret snapped back to the box's left edge instead of landing after
+    /// the "i".
+    #[test]
+    fn text_field_editable_caret_after_leading_space_lands_past_the_rendered_text() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = editable_rect();
+
+        let caret_x_for = |value: &str| -> f32 {
+            let mut scene = Scene::new(Size::new(240.0, 80.0));
+            let mut state = TextEditState::new(value);
+            state.move_end(false);
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                theme.input(true),
+                &text_system,
+                FontId::BITMAP,
+                true,
+            );
+            scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) if q.rect.size.width <= 1.5 => Some(q.rect.origin.x),
+                    _ => None,
+                })
+                .next_back()
+                .expect("caret quad present")
+        };
+
+        let left_edge = rect.inset(theme.input(true).padding).origin.x;
+        let leading_space_end = caret_x_for(" hi");
+        let no_space_end = caret_x_for("hi");
+
+        assert!(
+            leading_space_end > left_edge,
+            "end-of-text caret for a leading-space value must land past \
+             the box's left edge, not snap back to it (confirmed repro: \
+             \" hi\" previously landed at x={left_edge})"
+        );
+        assert_eq!(
+            leading_space_end, no_space_end,
+            "a leading whitespace run renders with zero width (mirroring \
+             the real paint path's own leading-whitespace drop), so \
+             \" hi\" and \"hi\" must place the end-of-text caret at the \
+             same x"
+        );
+    }
+
+    /// #351 review follow-up regression (`CompositeTextSystem`/Slug):
+    /// unlike `BitmapTextSystem`, this provider's *unbounded* layout
+    /// (what `glyph_offsets` calls) never trimmed the leading space on its
+    /// own — so in isolation its `cluster` indices were never wrong — but
+    /// the real (bounded) paint path this measures against does drop a
+    /// leading whitespace run, the same as bitmap's. Left alone, that
+    /// would have measured the leading space as contributing real advance
+    /// width while nothing visible renders for it: a caret visibly
+    /// offset from the text it's supposedly sitting next to. Asserts the
+    /// same "renders at zero width" contract `glyph_offsets` now enforces
+    /// uniformly for every provider.
+    #[test]
+    fn text_field_editable_caret_after_leading_space_lands_past_the_rendered_text_slug() {
+        use mkui_text::CompositeTextSystem;
+
+        // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
+        // fixture, never bundled into this crate's shipped (non-test) code.
+        const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let theme = WgpuTheme::default();
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let rect = editable_rect();
+
+        let caret_x_for = |value: &str| -> f32 {
+            let mut scene = Scene::new(Size::new(240.0, 80.0));
+            let mut state = TextEditState::new(value);
+            state.move_end(false);
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                theme.input(true),
+                &text_system,
+                font_id,
+                true,
+            );
+            scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) if q.rect.size.width <= 1.5 => Some(q.rect.origin.x),
+                    _ => None,
+                })
+                .next_back()
+                .expect("caret quad present")
+        };
+
+        let left_edge = rect.inset(theme.input(true).padding).origin.x;
+        let leading_space_end = caret_x_for(" hi");
+        let no_space_end = caret_x_for("hi");
+
+        assert!(
+            leading_space_end > left_edge,
+            "end-of-text caret for a leading-space value must land past \
+             the box's left edge (x={left_edge})"
+        );
+        assert_eq!(
+            leading_space_end, no_space_end,
+            "a leading whitespace run must render with zero width, \
+             matching the real (bounded) paint path's own leading-\
+             whitespace drop for this provider too"
         );
     }
 }
