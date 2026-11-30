@@ -223,6 +223,19 @@ pub enum Primitive {
     /// pipeline, on the ordered command stream (see [`crate::render_command`]).
     #[cfg(feature = "slug")]
     VectorPath(PlacedVectorPath),
+    /// Begin a clip scope (#336): every primitive pushed after this one, up
+    /// to the matching [`Primitive::PopClip`], must be scissored to `rect`
+    /// — intersected with whatever clip scope is already active, so a
+    /// nested scope (e.g. a `ScrollArea` inside another) only ever narrows,
+    /// never widens past an ancestor's own bound (see [`Rect::intersect`]).
+    /// `rect` is logical-pixel scene space like every other geometry value
+    /// here (ADR 0006 §"Viewport units contract"). Carries no geometry to
+    /// tessellate on its own — the ordered render path
+    /// (`render_command::RenderLane::Clip`) consumes it to drive the active
+    /// GPU scissor rect instead.
+    PushClip(Rect),
+    /// End the most recently opened [`Primitive::PushClip`] scope.
+    PopClip,
 }
 
 /// An arbitrary [`mkui_vector2d_wgpu::VectorPath`] fill and/or stroke, placed
@@ -599,6 +612,23 @@ impl Rect {
     pub fn width_end(self) -> f32 {
         self.origin.x + self.size.width
     }
+
+    /// The overlap of `self` and `other`, size clamped to non-negative —
+    /// a disjoint pair returns a zero-area rect at the near corner rather
+    /// than a negative-size one, so callers never special-case "no
+    /// overlap" apart from "a real sliver". Used to narrow a nested clip
+    /// scope against its parent's (#336): a scope can only ever shrink,
+    /// never grow past an ancestor's own bound.
+    pub fn intersect(self, other: Rect) -> Rect {
+        let x0 = self.origin.x.max(other.origin.x);
+        let y0 = self.origin.y.max(other.origin.y);
+        let x1 = self.width_end().min(other.width_end());
+        let y1 = self.height_end().min(other.height_end());
+        Rect::new(
+            Point::new(x0, y0),
+            Size::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
+        )
+    }
 }
 
 impl Insets {
@@ -700,6 +730,16 @@ impl Scene {
 
     pub fn push(&mut self, primitive: Primitive) {
         self.primitives.push(primitive);
+    }
+
+    /// Open a clip scope (#336): see [`Primitive::PushClip`].
+    pub fn push_clip(&mut self, rect: Rect) {
+        self.push(Primitive::PushClip(rect));
+    }
+
+    /// Close the most recently opened [`Scene::push_clip`] scope.
+    pub fn pop_clip(&mut self) {
+        self.push(Primitive::PopClip);
     }
 
     pub fn shadow(&mut self, shadow: Shadow) {
@@ -811,6 +851,56 @@ impl fmt::Display for FontFaceId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rect_intersect_overlapping_rects_returns_the_shared_region() {
+        let a = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 100.0));
+        let b = Rect::new(Point::new(40.0, 60.0), Size::new(100.0, 100.0));
+        let overlap = a.intersect(b);
+        assert_eq!(overlap.origin, Point::new(40.0, 60.0));
+        assert_eq!(overlap.size, Size::new(60.0, 40.0));
+    }
+
+    #[test]
+    fn rect_intersect_disjoint_rects_returns_zero_area() {
+        let a = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        let b = Rect::new(Point::new(100.0, 100.0), Size::new(10.0, 10.0));
+        let overlap = a.intersect(b);
+        assert_eq!(overlap.size, Size::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn rect_intersect_is_a_strict_narrowing_never_wider_than_either_input() {
+        // #336's nested-clip-scope contract: intersecting an inner
+        // ScrollArea's own box with an outer one's already-active clip must
+        // never produce something bigger than either source rect.
+        let outer = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 50.0));
+        let inner = Rect::new(Point::new(-30.0, -30.0), Size::new(500.0, 500.0));
+        let narrowed = outer.intersect(inner);
+        assert!(narrowed.size.width <= outer.size.width);
+        assert!(narrowed.size.height <= outer.size.height);
+        assert!(narrowed.size.width <= inner.size.width);
+        assert!(narrowed.size.height <= inner.size.height);
+    }
+
+    #[test]
+    fn scene_push_clip_and_pop_clip_push_matching_primitives_in_order() {
+        let mut scene = Scene::new(Size::new(800.0, 600.0));
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 64.0));
+        scene.push_clip(rect);
+        scene.quad(Quad {
+            rect,
+            fill: Color::rgb(1.0, 1.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_clip();
+
+        assert_eq!(scene.primitives.len(), 3);
+        assert!(matches!(scene.primitives[0], Primitive::PushClip(r) if r == rect));
+        assert!(matches!(scene.primitives[1], Primitive::Quad(_)));
+        assert!(matches!(scene.primitives[2], Primitive::PopClip));
+    }
 
     #[test]
     fn stack_cursor_flows_vertically() {

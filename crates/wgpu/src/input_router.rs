@@ -654,6 +654,7 @@ mod tests {
             node: NodeId::from_raw(idx, 0),
             action: None,
             corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
         }
     }
 
@@ -666,6 +667,7 @@ mod tests {
             node: NodeId::from_raw(idx, 0),
             action: None,
             corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
         }
     }
 
