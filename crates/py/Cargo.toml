@@ -14,7 +14,7 @@ name = "mikui_py"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mikui = { path = "../mkui" }
+mikui = { path = "../mikui" }
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime", features = ["snapshot"] }
 mikui-console = { path = "../console", optional = true }

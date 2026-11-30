@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 showcase-common = { path = "../showcase-common", features = ["web"] }
-mikui = { path = "../../crates/mkui", features = ["web"] }
+mikui = { path = "../../crates/mikui", features = ["web"] }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true }
 

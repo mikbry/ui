@@ -14,7 +14,7 @@ members = [
     "crates/console",          # Terminal/TUI renderer
     "crates/c",                # C/C++ bindings
     "crates/py",               # Python bindings
-    "crates/mkui",             # Bridge crate
+    "crates/mikui",            # Bridge crate
     "examples/showcase-common", # Common showcase components
     "examples/headless-showcase", # Headless components demo
     "examples/console-showcase", # Console/Terminal UI demo
@@ -62,7 +62,7 @@ default-members = [
     "crates/console",
     "crates/c",
     "crates/py",
-    "crates/mkui",
+    "crates/mikui",
     "examples/showcase-common",
     "examples/headless-showcase",
     "examples/native-window",
