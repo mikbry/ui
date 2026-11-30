@@ -14,7 +14,13 @@ slug = ["mkui-wgpu/slug"]
 [dependencies]
 mkui-core = { path = "../../crates/core" }
 mkui-runtime = { path = "../../crates/runtime" }
-mkui-wgpu = { path = "../../crates/wgpu" }
+# `default-features = false`: `mkui-wgpu`'s own crate default pulls in
+# `slug` (#285). Without this, this crate has no `default` feature of its
+# own to suppress it with, so even a plain `cargo build` (let alone
+# `--no-default-features`) would still silently get Slug via `mkui-wgpu`'s
+# default (#323). This crate's own `slug` feature forward above is the only
+# path to turning it on.
+mkui-wgpu = { path = "../../crates/wgpu", default-features = false }
 serde_json = { workspace = true }
 
 [dev-dependencies]
