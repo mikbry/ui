@@ -240,6 +240,26 @@ pub struct WalkOptions<'a> {
     /// real host (`WgpuApp`) owns one across frames, mutated by its own
     /// wheel-input handling.
     pub scroll_offsets: &'a HashMap<NodeId, f32>,
+    /// The `NodeId` the real pointer currently hovers, if any (#294) — host
+    /// side view state, same category as `scroll_offsets` above and never
+    /// tree data (an `AppTree` has no pointer). `None` for a host with no
+    /// pointer device, before the first `CursorMoved`, or whenever the
+    /// cursor sits over nothing hoverable. `render_button` reads this to
+    /// apply a `hover:` state-variant color override — see
+    /// [`mkui_runtime::style`]'s module docs, "Backend wiring of state
+    /// variants" section, for the `mkui-console`/`mkui-web` comparison.
+    ///
+    /// A real host (`WgpuApp`) only ever sets this to an enabled `Button`
+    /// whose own `ResolvedStyle::hover` is `Some` (`WgpuApp`'s hover
+    /// tracking filters on exactly that) — any other value changes the
+    /// *input* to every paint decision without changing a single pixel,
+    /// which would otherwise force a wasteful whole-cache flush (see
+    /// [`WalkCache`]'s docs) on every plain mouse move. Nothing here
+    /// enforces that filter, though: a caller that hands in some other
+    /// `NodeId` just gets a no-op `render_button` check (`ctx.hovered_node
+    /// == Some(node.id)` is false for every `Button`), not a crash — tests
+    /// below rely on this to probe the exact-match condition directly.
+    pub hovered_node: Option<NodeId>,
 }
 
 /// Output of one [`walk_app_tree`] pass: the freshly built scene, the
@@ -337,6 +357,17 @@ struct CacheEntry {
 /// cache up front whenever either differs from the last call, or whenever
 /// [`AppTree::epoch`] has moved (the coarse "something changed outside the
 /// tracked setters" signal — see that method's docs).
+///
+/// `WalkOptions::hovered_node` (#294) rides the same `epoch` escape hatch
+/// rather than growing its own dimension on `CacheKey`: it is host-side
+/// view state no `subtree_revision` tracks, exactly the case `AppTree::mark_dirty`'s
+/// docs describe — so a real host (`WgpuApp`) calls `mark_dirty` whenever
+/// its tracked hover `NodeId` changes, which bumps `epoch` and flushes this
+/// cache wholesale on the next `walk_app_tree_cached` call before the new
+/// hover value is ever read. Without that call, a cached `Button` subtree
+/// would keep splicing in colors computed under the *previous* hover
+/// value forever — `walk_app_tree_cached`'s own module-level test
+/// (`cached_walk_flushes_on_hover_change`) pins this down directly.
 #[derive(Default)]
 pub struct WalkCache {
     entries: HashMap<NodeId, CacheEntry>,
@@ -809,6 +840,7 @@ fn walk_app_tree_inner(
             text_system: options.text_system,
             scroll_offsets: &clamped_scroll_offsets,
             scroll_content_lens: &scroll_content_lens,
+            hovered_node: options.hovered_node,
         };
 
         if let Some(root) = tree.get(tree.root()) {
@@ -1457,6 +1489,13 @@ fn render_text(
     });
 }
 
+/// Renders [`mkui_runtime::NodeKind::Button`]. `button.disabled` and
+/// `ctx.hovered_node` (#294) each may pick a `ResolvedStyle`-carried color
+/// override for this node's fill/label — see the two branches below and
+/// [`mkui_runtime::style`]'s module docs ("Backend wiring of state
+/// variants") for how `ctx.hovered_node` gets here in the first place
+/// (`WgpuApp`'s real pointer-hover tracking, threaded through
+/// [`WalkOptions::hovered_node`]).
 fn render_button(
     node: &mkui_runtime::Node,
     button: &mkui_runtime::ButtonProps,
@@ -1472,11 +1511,38 @@ fn render_button(
     // factor `components::button::button_with` applies, and — below —
     // retains an inert silhouette to block controls painted underneath.
     // Only enabled buttons get the expanded touch-target strips.
+    //
+    // #294: a `disabled:*` class override (`ResolvedStyle::disabled_colors`)
+    // picks the fill/label *role* in place of the button's own idle
+    // fill/label — `mkui-console`'s `button_styled_content` mirrors this —
+    // but `DISABLED_ALPHA_FACTOR` still dims whatever color results, so a
+    // disabled button stays visually distinct from its enabled look even
+    // when the class string authors a disabled-specific color (#245's
+    // invariant). `StateStyle` carries no border role, so `stroke_color`
+    // is always the dimmed idle stroke, override or not — same as hover's
+    // treatment below leaves the border alone.
     let (fill, stroke_color, label_color) = if button.disabled {
+        let (bg_override, fg_override) = node.resolved.disabled_colors().unwrap_or((None, None));
+        let fill = bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme));
+        let label = fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme));
         (
-            style.idle_fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
+            fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
             style.idle_stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            style.idle_label.multiply_alpha(DISABLED_ALPHA_FACTOR),
+            label.multiply_alpha(DISABLED_ALPHA_FACTOR),
+        )
+    } else if ctx.hovered_node == Some(node.id) {
+        // #294: the real pointer is over this `Button` and its class
+        // string carried a `hover:` override — the override's role(s)
+        // win outright (no dimming), mirroring `mkui-console`'s `hover:`
+        // precedence (#269): a `hover:` token with no matching role
+        // (`bg_override`/`fg_override` both `None`) falls through to the
+        // plain idle look below, same as `button.style.hover_colors()`
+        // returning `None` entirely.
+        let (bg_override, fg_override) = node.resolved.hover_colors().unwrap_or((None, None));
+        (
+            bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme)),
+            style.idle_stroke,
+            fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme)),
         )
     } else {
         (style.idle_fill, style.idle_stroke, style.idle_label)
@@ -1887,6 +1953,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -1953,6 +2020,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -2100,6 +2168,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
         let bitmap_out =
             walk_app_tree(core.tree(), &registry, &bitmap_options).expect("walk (bitmap)");
@@ -2111,6 +2180,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: Some(font_id),
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
         let slug_out = walk_app_tree(core.tree(), &registry, &slug_options).expect("walk (slug)");
         let slug_width = text_primitives(&slug_out.scene)[0].rect.size.width;
@@ -2372,6 +2442,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets,
+            hovered_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -3125,6 +3196,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
+            hovered_node: None,
         };
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_0, &mut cache).expect("walk 0");
@@ -3137,6 +3209,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &offsets_5,
+            hovered_node: None,
         };
         let (out_5, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_5, &mut cache).expect("walk 5");
@@ -3368,6 +3441,178 @@ mod tests {
         assert!(
             !idle_out.hit_tests.is_empty(),
             "sanity: the idle twin must still register hit entries"
+        );
+    }
+
+    /// #294 acceptance criterion: `mkui-wgpu`'s real pointer hover feeds
+    /// back into `ResolvedStyle::hover_colors()` for a `Button` at paint
+    /// time, mirroring `mkui-console`'s `hover:` treatment (#269).
+    #[test]
+    fn hover_state_variant_overrides_fill_and_label_only_while_pointer_hovers_it() {
+        let find_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("button must paint a quad")
+        };
+
+        let core = CoreMkui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("hover:bg-card hover:text-foreground")
+                .on_press(|| {}),
+        );
+        let not_hovered = walk(&core);
+        let button_id = not_hovered.hit_tests[0].node;
+        let idle_fill = find_fill(&not_hovered);
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let hovered_options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(button_id),
+        };
+        let hovered_out =
+            walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
+        let hovered_fill = find_fill(&hovered_out);
+        assert_eq!(
+            hovered_fill,
+            color_role_fill(ColorRole::Card, &WgpuTheme::default()),
+            "hover: override must win while the pointer hovers this exact node"
+        );
+        assert_ne!(
+            idle_fill, hovered_fill,
+            "the un-hovered walk must keep the idle fill"
+        );
+
+        // A hover on some *other* `NodeId` (not this button) must not
+        // apply the override — the exact-match condition, not "hover is
+        // active anywhere".
+        let other_id = NodeId::from_raw(button_id.index().wrapping_add(1), button_id.generation());
+        let mismatched_options = WalkOptions {
+            hovered_node: Some(other_id),
+            ..hovered_options
+        };
+        let mismatched_out =
+            walk_app_tree(core.tree(), &registry, &mismatched_options).expect("walk mismatched");
+        assert_eq!(
+            find_fill(&mismatched_out),
+            idle_fill,
+            "hovering a different node must not override this button's fill"
+        );
+    }
+
+    /// #294: `hover:` never applies to a disabled button, mirroring
+    /// `mkui-console`'s rule (`button_styled_content`'s own #245 doc) that
+    /// `hover:`/variant styling never wins over the disabled look.
+    #[test]
+    fn hover_state_variant_never_applies_to_a_disabled_button() {
+        let core = CoreMkui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("hover:bg-card hover:text-foreground")
+                .disabled(true)
+                .on_press(|| {}),
+        );
+        let plain = walk(&core);
+        let button_id = plain.hit_tests[0].node;
+        let plain_fill = plain
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("disabled button must still paint a quad");
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(button_id),
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+        let hovered_fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            hovered_fill, plain_fill,
+            "a disabled button's fill must not change even if `ctx.hovered_node` names it"
+        );
+    }
+
+    /// #294 acceptance criterion: `disabled:` is the state variant that
+    /// gets a real backend consumer on `mkui-wgpu` too (mirroring
+    /// `mkui-console`'s #269 `hover:` treatment) — its color role wins
+    /// over the plain idle role, but `DISABLED_ALPHA_FACTOR` still dims
+    /// the result so #245's "visually distinct regardless of variant"
+    /// invariant holds either way.
+    #[test]
+    fn disabled_state_variant_overrides_role_color_but_still_dims() {
+        let theme = WgpuTheme::default();
+        let core = CoreMkui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("disabled:bg-card disabled:text-foreground")
+                .disabled(true)
+                .on_press(|| {}),
+        );
+        let out = walk(&core);
+        let fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("disabled button must still paint a quad");
+
+        let expected =
+            color_role_fill(ColorRole::Card, &theme).multiply_alpha(DISABLED_ALPHA_FACTOR);
+        assert_eq!(
+            fill, expected,
+            "disabled: override role must be dimmed by the same factor as the plain disabled look"
+        );
+
+        let plain_disabled = CoreMkui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true)
+                .on_press(|| {}),
+        );
+        let plain_out = walk(&plain_disabled);
+        let plain_fill = plain_out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .unwrap();
+        assert_ne!(
+            fill, plain_fill,
+            "the disabled: override must differ from the default disabled-dim look"
         );
     }
 
@@ -3632,6 +3877,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -3796,6 +4042,7 @@ mod tests {
                     text_system: &text_system,
                     slug_font_id: None,
                     scroll_offsets: &HashMap::new(),
+                    hovered_node: None,
                 };
                 let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -3952,6 +4199,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
 
         let mut tree_without_badge = AppTree::new();
@@ -4041,6 +4289,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
 
         let mut tree = AppTree::new();
@@ -4091,6 +4340,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
 
         let mut baseline_tree = AppTree::new();
@@ -4153,7 +4403,76 @@ mod tests {
             text_system,
             slug_font_id: None,
             scroll_offsets: empty_scroll_offsets(),
+            hovered_node: None,
         }
+    }
+
+    /// #294: a hover-`NodeId` change must flush [`WalkCache`] wholesale —
+    /// the same policy a theme or viewport change already gets (see
+    /// `WalkCache`'s own docs) — or a cached `Button` subtree would keep
+    /// splicing in colors computed under a stale `hovered_node` forever.
+    /// `tree.mark_dirty()` between calls stands in for what a real host
+    /// (`WgpuApp::update_hovered_node`) does on every hover change; a
+    /// stateless [`walk_app_tree`] call could never catch this bug, since
+    /// it never reuses anything across calls to begin with.
+    #[test]
+    fn cached_walk_flushes_on_hover_change() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let button = tree
+            .push_button(
+                root,
+                "Save",
+                ButtonVariant::Primary,
+                "hover:bg-card hover:text-foreground",
+                None,
+            )
+            .unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let viewport = Size::new(800.0, 600.0);
+        let mut cache = WalkCache::new();
+        let fill_of = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("button must paint a quad")
+        };
+
+        let mut options = hud_options(&text_system, viewport);
+        let (not_hovered, _) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("walk 1");
+        let idle_fill = fill_of(&not_hovered);
+
+        // Simulate `WgpuApp::update_hovered_node` entering the button: the
+        // real host always pairs a `hovered_node` change with `mark_dirty`
+        // (see that method's doc) — the escape hatch that bumps
+        // `AppTree::epoch` and so flushes the cache below.
+        tree.mark_dirty();
+        options.hovered_node = Some(button);
+        let (hovered, _) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("walk 2");
+        let hovered_fill = fill_of(&hovered);
+        assert_ne!(
+            idle_fill, hovered_fill,
+            "the cache must not keep splicing the pre-hover fill once hovered_node changes"
+        );
+
+        // Leaving again must flip it straight back.
+        tree.mark_dirty();
+        options.hovered_node = None;
+        let (not_hovered_again, _) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("walk 3");
+        assert_eq!(
+            fill_of(&not_hovered_again),
+            idle_fill,
+            "the cache must not keep splicing the hovered fill once hovered_node clears"
+        );
     }
 
     /// Acceptance #3: editing one leaf's text must not force a full-tree
@@ -4352,6 +4671,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             scroll_offsets: &HashMap::new(),
+            hovered_node: None,
         };
 
         let (out, stats) =
