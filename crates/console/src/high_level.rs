@@ -530,14 +530,21 @@ fn button_styled_content(
     // same precedence `hover_colors()` gets below — `mkui-console`'s first
     // real consumer of `ResolvedStyle::disabled_colors()`. The underline
     // selection cue still applies on top; only the fill/text color
-    // changes.
+    // changes. Deliberately `disabled_styled`, not `hover_styled` (review
+    // round 3): `hover_styled` always bolds its text, which is correct
+    // for hover emphasis but reads as bright/emphasized for a disabled
+    // row — directly against this function's own "a disabled button dims
+    // ... regardless of variant" policy a few lines up. A role an author
+    // didn't override on one channel still gets that channel's plain
+    // disabled look (the flat grey foreground, no background), same as
+    // the no-override path right below.
     if button.disabled {
         if let Some((bg, fg)) = button.style.disabled_colors() {
             if bg.is_some() || fg.is_some() {
                 return if is_selected {
-                    hover_styled(text, bg, fg).underlined()
+                    disabled_styled(text, bg, fg).underlined()
                 } else {
-                    hover_styled(text, bg, fg)
+                    disabled_styled(text, bg, fg)
                 };
             }
         }
@@ -641,6 +648,32 @@ fn hover_styled(
     if let Some(role) = fg {
         styled = styled.with(color_role_to_crossterm(role));
     }
+    if let Some(role) = bg {
+        styled = styled.on(color_role_to_crossterm(role));
+    }
+    styled
+}
+
+/// Apply a `disabled:` state-variant's `(background, foreground)`
+/// `ColorRole` override to `text` for a disabled row (#294). Unlike
+/// [`hover_styled`], never bolds — a disabled control must keep reading
+/// as visually dimmed/inert, not emphasized, regardless of whether its
+/// class string authored a specific color for either channel. A channel
+/// the override leaves `None` keeps the plain disabled look: `dark_grey`
+/// for the foreground (matching the no-override path's own
+/// `text.dark_grey()`), no background at all for the background (same
+/// "no `.on(...)` call" default that path has too) — so a role an author
+/// set on only one channel doesn't silently gain the other channel's
+/// idle/variant color back.
+fn disabled_styled(
+    text: String,
+    bg: Option<ColorRole>,
+    fg: Option<ColorRole>,
+) -> StyledContent<String> {
+    let mut styled = match fg {
+        Some(role) => text.with(color_role_to_crossterm(role)),
+        None => text.dark_grey(),
+    };
     if let Some(role) = bg {
         styled = styled.on(color_role_to_crossterm(role));
     }
@@ -915,6 +948,8 @@ mod tests {
     /// while the button is disabled, in both selection states.
     #[test]
     fn disabled_state_variant_overrides_the_flat_grey() {
+        use crossterm::style::Attribute;
+
         let mut app = Mkui::new().expect("init mkui-console");
         app = app.child(
             CoreButton::new("Save")
@@ -938,6 +973,16 @@ mod tests {
             assert_eq!(
                 styled.style().foreground_color,
                 Some(color_role_to_crossterm(ColorRole::MutedForeground)),
+            );
+            // Review round 3: a disabled override must still *read* as
+            // disabled — `hover_styled` (the hover: path's own helper)
+            // unconditionally bolds, which is correct for hover emphasis
+            // but would make a disabled row look bright/emphasized
+            // instead of dimmed, directly against this function's own
+            // documented disabled policy.
+            assert!(
+                !styled.style().attributes.has(Attribute::Bold),
+                "a disabled: color override must not read as bold/emphasized"
             );
         }
 
