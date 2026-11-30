@@ -182,6 +182,7 @@ mod tests {
             caret_visible: true,
             scroll_offsets: &std::collections::HashMap::new(),
             hovered_node: None,
+            armed_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         assert!(
