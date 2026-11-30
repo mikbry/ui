@@ -53,6 +53,12 @@ pub struct Mikui {
     /// threaded into the `WgpuApp` on `.run()` so the declarative path renders
     /// against a custom/composite text system instead of the bitmap default,
     /// and is **never** replaced during `run` or a per-frame rebuild.
+    ///
+    /// Read only by [`Mikui::into_app`], which is native-only (`Mikui::run`'s
+    /// winit event loop) — a wasm32 host (#277) drives its own canvas loop
+    /// directly against `walk_app_tree`/`EmbeddedRenderer` instead of
+    /// `Mikui::run`, so this field is legitimately write-only there today.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     text_system: Option<Arc<dyn TextSystem>>,
     /// Optional `FontId` component text should route through the Slug lane
     /// against (#311), set via [`Mikui::with_slug_font`]. Threaded into the

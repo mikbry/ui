@@ -9,6 +9,7 @@
 //! 0006 §"`with_scene` as the retained low-level escape hatch".
 
 use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;

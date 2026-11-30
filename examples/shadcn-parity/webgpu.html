@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>mikui-web — WebGPU canvas (#277)</title>
+<link rel="stylesheet" href="./tokens.css">
+<style>
+  /* Page chrome only — not part of the parity fixture. */
+  body { margin: 0; padding: 0; background: var(--background); color: var(--foreground); }
+  #mikui-canvas { display: block; width: 100%; height: 100vh; touch-action: none; }
+  #fallback {
+    display: none; padding: 24px; font: 13px/1.6 system-ui, sans-serif;
+    color: var(--muted-foreground); max-width: 32rem;
+  }
+  #fallback strong { color: var(--foreground); }
+  #fallback code {
+    background: var(--secondary); color: var(--secondary-foreground);
+    padding: 0.1rem 0.3rem; border-radius: 0.25rem;
+  }
+  #result { padding: 4px 12px; font: 11px/1.4 monospace; color: var(--muted-foreground); }
+</style>
+<body>
+  <canvas id="mikui-canvas"></canvas>
+  <div id="fallback" role="status">
+    <p><strong>WebGPU is not available in this browser.</strong></p>
+    <p>
+      The canvas renderer (<a href="https://github.com/mikbry/ui/issues/277">#277</a>) is
+      an explicitly opt-in path — the production <code>mikui-web</code> DOM renderer (first
+      pane) and the shadcn/ui reference (second pane) both render with or without WebGPU.
+    </p>
+  </div>
+  <pre id="result">RUNNING</pre>
+  <script type="module">
+    const canvas = document.querySelector('#mikui-canvas');
+    const fallback = document.querySelector('#fallback');
+    const result = document.querySelector('#result');
+
+    // Test-observability only: `canvas_start` (Rust) is what actually reacts
+    // to this message and redraws the canvas — this listener just mirrors
+    // which theme was last requested onto the DOM, since pixel readback from
+    // a WebGPU canvas is unreliable (`toDataURL` often reports blank) and
+    // `webgpu-smoke.mjs` needs *something* synchronous to assert against to
+    // confirm the real-time toggle actually reached this pane.
+    window.addEventListener('message', (event) => {
+      if (event.data?.type === 'theme') {
+        document.documentElement.dataset.appliedTheme = event.data.value;
+      }
+    });
+
+    // ADR 0013's unsupported-WebGPU contract, JS half: never even import the
+    // wasm module (let alone call into wgpu's adapter/device negotiation)
+    // when `navigator.gpu` doesn't exist. The Rust-side half — an adapter
+    // that exists but can't actually be acquired (a blocklisted GPU, a
+    // headless browser) — surfaces as a rejected promise from
+    // `canvas_start()`, caught below in the same way.
+    function showFallback(reason) {
+      canvas.style.display = 'none';
+      fallback.style.display = 'block';
+      result.textContent = `UNSUPPORTED: ${reason}`;
+      document.documentElement.dataset.smoke = 'unsupported';
+    }
+
+    // `?simulateUnsupportedWebgpu=1` is this test's deterministic override
+    // for "no WebGPU" (webgpu-smoke.mjs) — real Chrome flags for disabling
+    // WebGPU (e.g. `--disable-features=WebGPU`) don't reliably remove
+    // `navigator.gpu` across Chrome versions, and this repo's smoke tests
+    // avoid CDP/`Page.addScriptToEvaluateOnNewDocument`-style setup in favor
+    // of a plain `?` param, same as `?focus=`/`?theme=` elsewhere in this
+    // fixture.
+    const params = new URLSearchParams(location.search);
+    const simulateUnsupported = params.get('simulateUnsupportedWebgpu') === '1';
+
+    if (simulateUnsupported || !('gpu' in navigator)) {
+      showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
+    } else {
+      try {
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum } = await import('./pkg-canvas/shadcn_parity.js');
+        await init();
+        // `canvas_start` (Rust) looks up #mikui-canvas itself, reads this
+        // page's own `?theme=` for its initial palette, and installs its
+        // own 'message' listener for index.html's theme-toggle postMessage
+        // — nothing else for this page's own script to wire up.
+        await canvas_start();
+        result.textContent = 'PASS';
+        document.documentElement.dataset.smoke = 'pass';
+
+        // `?testInput=1` (webgpu-smoke.mjs only): exercises two pointer-input
+        // edge cases that need no prior page state and leave no visible
+        // trace a screenshot could check — `debug_is_armed()` (test-only,
+        // see mikui_web::canvas::CanvasHandle) is the synchronous signal
+        // instead. Dispatching a DOM event runs every listener synchronously
+        // before `dispatchEvent` returns, so checking right after is safe.
+        if (params.get('testInput') === '1') {
+          const rect = canvas.getBoundingClientRect();
+          // Inside the card footer's "Cancel" button at this fixture's fixed
+          // layout and this test's fixed --window-size.
+          const x = rect.left + 30, y = rect.top + 80;
+          const fire = (type, button) => canvas.dispatchEvent(
+            new PointerEvent(type, { clientX: x, clientY: y, button, bubbles: true }),
+          );
+
+          // Case 1: a tap with no preceding `pointermove` (every other check
+          // above already moved the pointer at least once via test B below,
+          // so this must run first) must still hit-test and arm correctly.
+          fire('pointerdown', 0);
+          document.documentElement.dataset.tapWithoutMoveArmed = String(debug_is_armed());
+          fire('pointerup', 0);
+
+          // Case 2: a non-primary-button press must never arm anything.
+          fire('pointerdown', 2);
+          document.documentElement.dataset.rightClickArmed = String(debug_is_armed());
+          fire('pointerup', 2);
+        }
+
+        // `?testWheel=zero|quarter|full` (webgpu-smoke.mjs only, one value
+        // per page load — the offset isn't reset between dispatches, so a
+        // single page tests exactly one delta): regression coverage for the
+        // `DOM_DELTA_PAGE` fix in `CanvasApp::wheel_delta` (crates/web/src/canvas.rs)
+        // — a zero `deltaY` must scroll nothing, and a fractional `deltaY`
+        // must scroll proportionally, not jump a full page. This page's
+        // window is deliberately short (`webgpu-smoke.mjs` passes a small
+        // `windowSize` for this check) so the fixture's ScrollArea actually
+        // overflows and has somewhere to scroll to.
+        const wheelTest = params.get('testWheel');
+        if (wheelTest) {
+          const rect = canvas.getBoundingClientRect();
+          // Inside the fixture's ScrollArea (below the card/buttons/inputs)
+          // at this test's fixed --window-size.
+          const x = rect.left + 100, y = rect.top + rect.height - 50;
+          const deltaY = { zero: 0, quarter: 0.25, full: 1 }[wheelTest] ?? 0;
+          canvas.dispatchEvent(new WheelEvent('wheel', {
+            clientX: x, clientY: y, deltaY, deltaMode: 2 /* DOM_DELTA_PAGE */, bubbles: true,
+          }));
+          document.documentElement.dataset.wheelOffset = String(debug_scroll_offset_sum());
+        }
+      } catch (error) {
+        showFallback(error?.message ?? String(error));
+      }
+    }
+  </script>
+</body>
+</html>

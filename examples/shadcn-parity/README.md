@@ -1,20 +1,31 @@
-# shadcn/ui parity fixture (#278, #353)
+# shadcn/ui parity fixture (#277, #278, #353)
 
 A runnable, side-by-side comparison of the production `mikui-web` DOM
 renderer against a pinned public shadcn/ui reference: `Card` and `Button`
 (#278), widened to `Input` and `Scroll Area` (#353) — every component
 that's been promoted into the shared `NodeKind` contract with a direct
-shadcn/ui equivalent. No WebGPU: this is a pure DOM/CSS fixture, buildable
-and screenshottable independently of the wgpu backend.
+shadcn/ui equivalent. The DOM/shadcn panes are a pure DOM/CSS fixture,
+buildable and screenshottable independently of the wgpu backend. A third,
+opt-in pane (#277) renders the *same* fixture through `mikui-wgpu`'s
+pipeline inside a WebGPU `<canvas>`, falling back to a plain message in a
+browser without WebGPU — see `mikui_web::canvas`'s module docs for what
+that path does and doesn't cover yet.
 
-- `index.html` — the human-facing side-by-side viewer (two `<iframe>`s,
+- `index.html` — the human-facing side-by-side viewer (three `<iframe>`s,
   theme + viewport toggles). Open this to look at the comparison live.
 - `mikui.html` — the `mikui-web` pane. Mounts `src/lib.rs`'s fixture through
   `mikui_web::Mikui`.
 - `shadcn.html` — the shadcn/ui reference pane. Static markup using the
   pinned component source's own class strings and `data-slot` attributes,
   compiled with the project's locked Tailwind 4.
-- `capture.mjs` — the screenshot workflow (below).
+- `webgpu.html` (#277) — the WebGPU canvas pane. Feature-detects
+  `navigator.gpu` before importing its own wasm build at all; mounts the
+  same fixture through `mikui_web::canvas::mount` (`canvas_start`, built
+  with the `webgpu-canvas` Cargo feature into a separate `pkg-canvas/`
+  artifact so the DOM pane's `pkg/` stays wgpu-free).
+- `capture.mjs` — the screenshot workflow (below). Covers the DOM/shadcn
+  panes only — the canvas pane's own browser smoke test is
+  `webgpu-smoke.mjs`.
 
 ## Pinned reference
 
@@ -52,12 +63,14 @@ npm ci --prefix examples/web-showcase   # once, for the locked Tailwind 4 CLI
 examples/shadcn-parity/build.sh
 ```
 
-This builds the `mikui-web` wasm module (`pkg/`, via `wasm-pack`) and
-compiles the shadcn reference pane's CSS (`dist/shadcn.css`, via the
-Tailwind 4 CLI already locked in `examples/web-showcase/node_modules` —
-`shadcn-source.css`'s `@import "tailwindcss"` resolves against a
-`node_modules` symlink `build.sh` creates and never commits; see
-`.gitignore`). Set `TAILWIND_NODE_MODULES` to use a different install.
+This builds the `mikui-web` wasm module (`pkg/`, via `wasm-pack`), the
+WebGPU canvas pane's own wasm module (`pkg-canvas/`, `--features
+webgpu-canvas`), and compiles the shadcn reference pane's CSS
+(`dist/shadcn.css`, via the Tailwind 4 CLI already locked in
+`examples/web-showcase/node_modules` — `shadcn-source.css`'s `@import
+"tailwindcss"` resolves against a `node_modules` symlink `build.sh`
+creates and never commits; see `.gitignore`). Set `TAILWIND_NODE_MODULES`
+to use a different install.
 
 ## Run
 
@@ -66,7 +79,9 @@ python3 -m http.server 8000 --directory examples/shadcn-parity
 ```
 
 Open `http://localhost:8000/index.html`. Toggle theme (light/dark) and
-viewport (desktop/narrow) above the two panes; both update together.
+viewport (desktop/narrow) above the panes; all three update together. The
+third pane needs a browser with WebGPU (recent Chrome/Edge); anything else
+shows its fallback message instead of a blank canvas.
 
 ## Screenshot workflow
 
@@ -167,6 +182,97 @@ Record further intentional differences you notice here as you extend this
 fixture — this table, not a follow-up issue, is the source of truth for
 "the two sides disagree here on purpose."
 
+## WebGPU canvas pane (#277)
+
+`webgpu.html` renders the *same* `card()`/`buttons()`/`inputs()`/
+`scroll_area()` fixture the other two panes show, through `mikui-wgpu`'s
+pipeline (`mikui_web::canvas::mount`, ADR 0012's host-owned-GPU path —
+the same one `examples/host-embed-wgpu` drives natively) inside a
+WebGPU-backed `<canvas>`. It responds to `index.html`'s theme toggle in
+real time (its own `postMessage` listener, wired by `canvas_start` itself)
+and to the width toggle (a `window` `resize` listener re-reads the
+canvas's layout box + `devicePixelRatio` and reconfigures the WebGPU
+surface — the HiDPI/resize half of #277's acceptance criteria). Pointer
+input (hover, click, wheel-scroll) routes through the same backend-neutral
+state machines (`PointerState`, `ScrollState`) the native `InputRouter`
+(#176) is itself built from — see `crates/web/src/canvas.rs`'s module docs
+for exactly what is and isn't reused, and why.
+
+**Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
+`Image` primitive lane yet (#250); no Slug/vector-glyph text lane — this
+pane depends on `mikui-wgpu` with `default-features = false`, so text is
+bitmap-rendered, same as any other `--no-default-features` consumer;
+typing into the canvas pane's `TextField` is not wired up (it renders,
+and is hit-testable, but doesn't accept keyboard text edits yet). None of
+these affect the DOM or shadcn/ui panes. The real-device acceptance
+criteria in #180 are a separate, explicit prerequisite before recommending
+this path for production mobile — not evaluated here.
+
+### Browser smoke test
+
+```sh
+node examples/shadcn-parity/webgpu-smoke.mjs
+```
+
+Same `node:http` + headless-Chrome pattern as `capture.mjs`/
+`web-recipe-smoke/check-cascade.mjs` — deliberately *not* `--disable-gpu`
+(every other pure-DOM/CSS smoke test in this repo passes that; this one
+needs the opposite). Each check below is its own headless Chrome launch,
+retried with a larger `--virtual-time-budget` if the page hasn't settled
+yet — real WebGPU adapter/device negotiation is cross-process IPC to the
+GPU process, and under load (several of these launches back to back) it
+can occasionally outrun one budget window with nothing actually wrong:
+
+1. **WebGPU available** (the default on a recent headless Chrome): the
+   canvas pane reports `data-smoke="pass"` with a positive canvas
+   backing-store size.
+2. **`?simulateUnsupportedWebgpu=1`** (`webgpu.html`'s own deterministic
+   override — see its comment on why this is a query param rather than a
+   Chrome flag or a CDP init script): the fallback message renders and the
+   page reports `data-smoke="unsupported"`.
+3. **HiDPI**: the "available" check again at `deviceScaleFactor: 2`,
+   confirming the canvas's backing store actually scales with it (1x
+   width/height strictly smaller than 2x), not just that the page still
+   mounts.
+4. **Pointer-input edge cases** (`?testInput=1`): a synthetic tap
+   (`pointerdown`+`pointerup`) dispatched with no preceding `pointermove`
+   still arms correctly, and a synthetic non-primary-button
+   (`button: 2`) press never arms anything — both asserted via
+   `debug_is_armed()`, a test-only introspection export (see
+   `mikui_web::canvas::CanvasHandle::debug_is_armed`'s doc), since a WebGPU
+   canvas's actual pixels aren't a reliable thing to read back from outside
+   the page (`toDataURL`/`drawImage`-based copies of this exact pane came
+   back blank in manual testing even on a frame that visibly rendered).
+5. **`DOM_DELTA_PAGE` wheel-scroll regression** (`?testWheel=zero` /
+   `quarter` / `full`, at a short `--window-size` so the fixture's
+   `ScrollArea` actually overflows): a zero `deltaY` scrolls nothing, and a
+   quarter-page `deltaY` scrolls a proportional quarter — not a full page —
+   asserted via `debug_scroll_offset_sum()`, the same test-only-export
+   pattern as `debug_is_armed()` above. `crates/web/src/canvas.rs` also has
+   `#[wasm_bindgen_test]` unit coverage of the pure conversion
+   (`CanvasApp::wheel_delta`) directly; this script's version is the one
+   that's actually *run* in this sandbox (no chromedriver available here
+   for `wasm-pack test --headless --chrome`) and is what caught the
+   original bug when deliberately reintroduced: a `f64::signum()`-based
+   "round up to whole pages" conversion scrolled a full page on both a zero
+   delta (`signum(0.0) == 1.0`, never `0.0`) and a quarter-page delta
+   (`.max(1.0)` rounds every nonzero fraction up to one whole page).
+
+**Verified manually, not by this script**: the canvas's `ResizeObserver`
+(container-driven resizes with no `window` resize event, e.g. an
+`<iframe>` whose `width` attribute a host page toggles — exactly
+`index.html`'s own viewport-toggle scenario). Real, confirmed-working
+behavior — re-confirmed against this exact iframe-attribute scenario,
+twice, end to end: an iframe's `width` shrunk from 1200 to 500 with no
+window resize, and the canvas's backing store followed — but its
+browser-internal callback timing is gated to real rendering-step
+opportunities that `--virtual-time-budget`'s virtualized clock doesn't
+reliably drive in headless Chrome: an automated check here flaked (timed
+out) in roughly half of repeated local runs even with a 30s budget, which
+would just make CI noisy without catching a real regression. Not wired
+in; a future CDP-driven (not `--dump-dom`-driven) smoke test could cover
+it properly.
+
 ## Deferred
 
 Out of scope for #278's acceptance criteria, filed as follow-up candidates
@@ -190,3 +296,21 @@ minimum" reason:
   `shadcn.html` read it directly; `index.html`'s iframes always load at
   the `?focus=button` default). `capture.mjs` and the host test cover both
   focus states without it.
+
+Out of scope for #277, filed as #372:
+
+- Keyboard text editing on the canvas pane's `TextField` (`TextEditState`
+  ↔ `AppTree` sync) — the control renders and is hit-testable, but typing
+  into it does nothing today.
+- A wasm32-shaped adapter for `mikui-wgpu`'s `InputRouter` (#176) — this
+  pane composes the lower-level `PointerState`/`ScrollState` primitives
+  directly instead, since it has no dialog/modal surface for
+  `InputRouter`'s Tab-focus-trap contract to apply to; a future canvas
+  host that *does* want a modal (a HUD confirm dialog, say) would want
+  that adapter rather than re-deriving this pane's approach.
+
+Out of scope for #277, unrelated to this pane specifically:
+
+- `Primitive::Backdrop`/`Primitive::Image` support in
+  `EmbeddedRenderer::render_into` — already tracked by #250.
+- Wiring `webgpu-smoke.mjs` into CI, same status as `capture.mjs` above.
