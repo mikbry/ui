@@ -27,6 +27,23 @@ pub struct Mkui {
     /// `Vec`, so Up/Down/Enter navigate and activate whichever kind of
     /// control the cursor currently lands on (#189 round 3).
     selectables: Vec<Selectable>,
+    /// #312: whether the currently-selected row is in typed-input edit
+    /// mode. A `TextField` can't just read arrow keys as "type into
+    /// me" — Up/Down/Left/Right are this loop's existing navigation
+    /// keys — so Enter toggles a dedicated edit mode (vim-style modal
+    /// editing) the same way a real `<input>` needs a click to focus
+    /// before typing does anything: while `editing` is set, every key
+    /// `run()`'s match handles is interpreted as *content* for the
+    /// selected field instead of navigation, and Enter/Esc commits back
+    /// out to navigation. Caret/selection are a documented follow-up
+    /// (#312's own acceptance criteria allow this for console
+    /// specifically) — editing only ever appends/removes at the end of
+    /// the value.
+    ///
+    /// A struct field rather than a local in `run()` (#337 round 3) so
+    /// `handle_resize` can clear it from outside the loop body too — see
+    /// that method's own doc for why a resize must end the edit session.
+    editing: bool,
 }
 
 impl Mkui {
@@ -36,6 +53,7 @@ impl Mkui {
             core: mkui_core::components::Mkui::new(),
             layout: Vec::new(),
             selectables: Vec::new(),
+            editing: false,
         })
     }
 
@@ -49,6 +67,7 @@ impl Mkui {
             core,
             layout: Vec::new(),
             selectables: Vec::new(),
+            editing: false,
         })
     }
 
@@ -72,7 +91,7 @@ impl Mkui {
             // return (#189 round 3); a `ScrollArea`-only tree (#337) does
             // too, since PageUp/PageDown still needs the loop even with
             // zero selectables.
-            return self.render(false, false);
+            return self.render(false);
         }
 
         // Seed the cursor from a `MenuList`'s construction-time
@@ -89,33 +108,14 @@ impl Mkui {
 
         self.app.renderer().enter_alt_screen()?;
 
-        // #312: whether the currently-selected row is in typed-input edit
-        // mode. A `TextField` can't just read arrow keys as "type into
-        // me" — Up/Down/Left/Right are this loop's existing navigation
-        // keys — so Enter toggles a dedicated edit mode (vim-style modal
-        // editing) the same way a real `<input>` needs a click to focus
-        // before typing does anything: while `editing` is set, every key
-        // this match handles is interpreted as *content* for the
-        // selected field instead of navigation, and Enter/Esc commits
-        // back out to navigation. Caret/selection are a documented
-        // follow-up (#312's own acceptance criteria allow this for
-        // console specifically) — editing only ever appends/removes at
-        // the end of the value.
-        let mut editing = false;
-
         loop {
             let current_size = self.app.renderer().size();
             if current_size != self.app.last_terminal_size() {
-                self.app.set_last_terminal_size(current_size);
                 self.app.renderer().clear_all()?;
-                // #337: a `ScrollArea`'s page size is derived from the
-                // terminal's own row count (see `build_layout`), so a
-                // resize changes how many lines fit per page — rebuild
-                // now rather than waiting for the next action/nav key.
-                self.build_layout();
+                self.handle_resize(current_size);
             }
 
-            self.render(true, editing)?;
+            self.render(true)?;
 
             let evt = event::read()?;
             match evt {
@@ -127,8 +127,8 @@ impl Mkui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
-                Event::Key(KeyEvent { code, .. }) if editing => match code {
-                    KeyCode::Enter | KeyCode::Esc => editing = false,
+                Event::Key(KeyEvent { code, .. }) if self.editing => match code {
+                    KeyCode::Enter | KeyCode::Esc => self.editing = false,
                     KeyCode::Backspace => self.edit_selected_text_field(|value| {
                         value.pop();
                     }),
@@ -146,7 +146,7 @@ impl Mkui {
                     }
                     KeyCode::Enter => match self.selectables.get(self.app.selected_index()) {
                         Some(Selectable::TextField(field)) if !field.disabled => {
-                            editing = true;
+                            self.editing = true;
                         }
                         _ => self.activate_selected(),
                     },
@@ -245,7 +245,34 @@ impl Mkui {
         self.selectables = selectables;
     }
 
-    fn render(&self, interactive: bool, editing: bool) -> std::io::Result<()> {
+    /// React to the terminal having resized since the last frame (#337
+    /// round 3): record the new size, rebuild the layout at it (a
+    /// `ScrollArea`'s page size is derived from the terminal's own row
+    /// count — see `build_layout`/`build_layout_for_height` — so a resize
+    /// changes how many lines fit per page), and exit typed-input edit
+    /// mode.
+    ///
+    /// The last step matters because the rebuild a resize triggers can
+    /// shift *which* control now occupies `self.app.selected_index()` — a
+    /// different page budget can leave the same index pointing at a
+    /// different row than before, even after `clamp_selected_index` keeps
+    /// it merely in-bounds (#337 round 2's own fix guarantees "a valid
+    /// index," not "the same field"). If an edit session survived that,
+    /// a later keystroke would silently edit whatever (possibly
+    /// different) field now sits there instead of the one the user was
+    /// actually editing. Unconditionally ending the session on resize —
+    /// the same "commit back to navigation" outcome Enter/Esc already
+    /// produce, just triggered by a different event — is simpler and
+    /// safer than tracking whether the specific field being edited
+    /// survived the rebuild at the same index.
+    fn handle_resize(&mut self, size: (u16, u16)) {
+        self.app.set_last_terminal_size(size);
+        self.build_layout();
+        self.editing = false;
+    }
+
+    fn render(&self, interactive: bool) -> std::io::Result<()> {
+        let editing = self.editing;
         let renderer: &ConsoleRenderer = self.app.renderer();
         let (width, height) = renderer.size();
         let width = width as usize;
@@ -1169,6 +1196,49 @@ mod tests {
             "content rows ({content_rows}) must not exceed the terminal's \
              {height} rows once the 2-line heading above the ScrollArea is \
              accounted for in its page budget"
+        );
+    }
+
+    /// Round-3 review regression: `handle_resize`'s rebuild can shift
+    /// *which* field occupies `selected_index` (a different page budget
+    /// can leave the same index pointing at a different row), even though
+    /// `clamp_selected_index` (round 2) already guarantees that index
+    /// stays in-bounds. If `editing` survived a resize, a later keystroke
+    /// would silently edit whatever field now sits there instead of the
+    /// one the user was actually editing before the resize. Reproduces
+    /// the reviewer's own scenario: many `TextField`s in a `ScrollArea`,
+    /// editing the last control on a page, then a resize.
+    #[test]
+    fn resizing_mid_edit_exits_edit_mode_so_a_later_keystroke_cant_land_on_a_different_field() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..40 {
+            area = area.child(mkui_core::components::TextField::new(format!("field-{i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+
+        // Land on, and start "editing" (Enter's own effect in `run()`),
+        // the last control on the first page — the row most exposed to a
+        // page-boundary shift.
+        let first_page_len = app.selectables.len();
+        assert!(
+            first_page_len < 40,
+            "40 one-line TextFields must not all fit on one ~20-line page"
+        );
+        app.app.set_selected_index(first_page_len - 1);
+        app.editing = true;
+
+        // A resize that changes the page budget (#337 round 2's probe/
+        // budget logic) — the reviewer's repro used a 24 -> 25 row change.
+        app.handle_resize((100, 25));
+
+        assert!(
+            !app.editing,
+            "a resize must exit typed-input edit mode, regardless of \
+             whether the field at the old index is still the same one — \
+             otherwise a later keystroke could silently edit a different \
+             field than the one being edited before the resize"
         );
     }
 }
