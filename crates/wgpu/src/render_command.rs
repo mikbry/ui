@@ -55,6 +55,11 @@ pub enum RenderLane {
     /// feature-gated: texture sampling has no vector-pipeline dependency,
     /// just a dedicated pipeline/shader.
     Image,
+    /// `Primitive::PushClip`/`Primitive::PopClip` markers (#336). Carries no
+    /// geometry of its own — the renderer updates its active clip-rect
+    /// stack from these instead of drawing anything, then scissors every
+    /// later drawable lane's draw calls to the result.
+    Clip,
 }
 
 /// One ordered draw command: a lane plus the contiguous `Scene::primitives`
@@ -74,6 +79,8 @@ pub enum RenderCommand {
     Backdrop(Range<usize>),
     /// Image primitives (#196) for `primitives[range]`.
     Image(Range<usize>),
+    /// Clip markers (#336) for `primitives[range]`.
+    Clip(Range<usize>),
 }
 
 impl RenderCommand {
@@ -86,6 +93,7 @@ impl RenderCommand {
             RenderCommand::VectorPath(_) => RenderLane::VectorPath,
             RenderCommand::Backdrop(_) => RenderLane::Backdrop,
             RenderCommand::Image(_) => RenderLane::Image,
+            RenderCommand::Clip(_) => RenderLane::Clip,
         }
     }
 
@@ -97,7 +105,8 @@ impl RenderCommand {
             | RenderCommand::SlugGlyphs(r)
             | RenderCommand::VectorPath(r)
             | RenderCommand::Backdrop(r)
-            | RenderCommand::Image(r) => r.clone(),
+            | RenderCommand::Image(r)
+            | RenderCommand::Clip(r) => r.clone(),
         }
     }
 
@@ -109,6 +118,7 @@ impl RenderCommand {
             RenderLane::VectorPath => RenderCommand::VectorPath(range),
             RenderLane::Backdrop => RenderCommand::Backdrop(range),
             RenderLane::Image => RenderCommand::Image(range),
+            RenderLane::Clip => RenderCommand::Clip(range),
         }
     }
 }
@@ -141,6 +151,10 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // Backdrop: a dedicated textured-quad pipeline, no vector-pipeline
         // dependency.
         Primitive::Image(_) => RenderLane::Image,
+        // Clip markers (#336) are never tessellated or drawn — they only
+        // drive the renderer's active scissor rect — so they get their own
+        // lane rather than silently riding along with `UiTriangles`.
+        Primitive::PushClip(_) | Primitive::PopClip => RenderLane::Clip,
     }
 }
 
@@ -299,6 +313,49 @@ mod tests {
     #[test]
     fn classify_routes_backdrop_to_its_own_lane() {
         assert_eq!(classify_primitive(&backdrop()), RenderLane::Backdrop);
+    }
+
+    fn push_clip() -> Primitive {
+        Primitive::PushClip(Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 64.0)))
+    }
+
+    #[test]
+    fn classify_routes_clip_markers_to_their_own_lane() {
+        assert_eq!(classify_primitive(&push_clip()), RenderLane::Clip);
+        assert_eq!(classify_primitive(&Primitive::PopClip), RenderLane::Clip);
+    }
+
+    #[test]
+    fn clip_markers_route_to_their_own_lane_preserving_paint_order() {
+        // UI, Clip, UI, Clip, UI — same no-global-regroup invariant as every
+        // other lane above: a `ScrollArea`'s `PushClip`/`PopClip` bracket
+        // must not get merged with an unrelated triangle run on either side.
+        let prims = vec![quad(), push_clip(), quad(), Primitive::PopClip, quad()];
+        let cmds = build_render_commands(&prims, classify_primitive);
+        assert_eq!(
+            cmds,
+            vec![
+                RenderCommand::UiTriangles(0..1),
+                RenderCommand::Clip(1..2),
+                RenderCommand::UiTriangles(2..3),
+                RenderCommand::Clip(3..4),
+                RenderCommand::UiTriangles(4..5),
+            ]
+        );
+    }
+
+    #[test]
+    fn adjacent_clip_markers_coalesce_into_one_command() {
+        let prims = vec![push_clip(), Primitive::PopClip];
+        let cmds = build_render_commands(&prims, classify_primitive);
+        assert_eq!(cmds, vec![RenderCommand::Clip(0..2)]);
+    }
+
+    #[test]
+    fn clip_lane_and_primitives_accessors_agree_with_variant() {
+        let cmd = RenderCommand::Clip(6..8);
+        assert_eq!(cmd.lane(), RenderLane::Clip);
+        assert_eq!(cmd.primitives(), 6..8);
     }
 
     #[test]

@@ -329,6 +329,14 @@ impl BackdropBlur {
     /// `target.draw_target` when this is called — pass 1 samples `source`,
     /// which a still-open pass targeting the same texture cannot do. See
     /// the module docs.
+    /// `scissor` is the physical-pixel GPU scissor box (#336, `(x, y, width,
+    /// height)`) pass 2's composite draw is restricted to — e.g. the
+    /// `ScrollArea` the backdrop sits inside, converted to physical pixels
+    /// by `render::scissor_rect_px`. Callers resolve the `None`-clip and
+    /// empty-after-clamping cases themselves (the latter by skipping this
+    /// call entirely — `wgpu` rejects a zero-size scissor rect) and always
+    /// pass a real, non-empty box here.
+    #[allow(clippy::too_many_arguments)] // `scissor` (#336) joins the existing load-bearing composite inputs; same escape hatch as `draw_pass_segment`.
     pub fn composite(
         &self,
         device: &wgpu::Device,
@@ -336,6 +344,7 @@ impl BackdropBlur {
         target: BackdropCompositeTarget<'_>,
         backdrop: &Backdrop,
         device_pixel_ratio: f32,
+        scissor: (u32, u32, u32, u32),
     ) {
         let BackdropCompositeTarget {
             source,
@@ -466,6 +475,8 @@ impl BackdropBlur {
             pass.set_pipeline(&self.composite_pipeline);
             pass.set_bind_group(0, &composite_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+            let (x, y, width, height) = scissor;
+            pass.set_scissor_rect(x, y, width, height);
             pass.draw(0..vertices.len() as u32, 0..1);
         }
     }
@@ -732,6 +743,7 @@ mod tests {
                     },
                     &backdrop,
                     1.0,
+                    (0, 0, size, size),
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -764,6 +776,7 @@ mod tests {
                     },
                     &backdrop,
                     1.0,
+                    (0, 0, size, size),
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -880,6 +893,7 @@ mod tests {
                     },
                     &backdrop,
                     1.0,
+                    (0, 0, size, size),
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -950,6 +964,7 @@ mod tests {
                 },
                 &backdrop,
                 1.0,
+                (0, 0, size, size),
             );
             host.queue().submit(Some(encoder.finish()));
 
@@ -1079,6 +1094,7 @@ mod tests {
                 },
                 &backdrop,
                 1.0,
+                (0, 0, size, size),
             );
 
             // The always-opened trailing segment after the last `Backdrop`

@@ -1260,6 +1260,15 @@ fn render_scroll_area(
     let mut state = ScrollState::new(content_len, rect.size.height);
     state.scroll_to(offset);
 
+    // #336: scissor every primitive this subtree emits to the ScrollArea's
+    // own box — without this, a scrolled-past child simply paints past the
+    // box's edge with nothing to stop it, overlapping whatever sits beside
+    // or below the ScrollArea in the tree (harmless only for the
+    // sole-root-spanning-ScrollArea case this crate shipped first, where
+    // nothing else shares the window). The scrollbar chrome below is
+    // painted *after* `pop_clip`, unclipped — it is always laid out inside
+    // `rect` already, so the clip would be a no-op for it anyway.
+    ctx.scene.push_clip(rect);
     walk_children(
         tree,
         &node.children,
@@ -1270,6 +1279,7 @@ fn render_scroll_area(
         cache,
         stats,
     )?;
+    ctx.scene.pop_clip();
 
     // Painted after the content (not before, like `render_card`'s
     // background chrome) so the scrollbar sits on top of whatever it
@@ -2537,6 +2547,97 @@ mod tests {
             "hit-test rect must move with the scrolled content: before {} after {}",
             hit_before.rect.origin.y,
             hit_after.rect.origin.y
+        );
+    }
+
+    /// The `origin`/`size`-carrying rect of any primitive that has one, or
+    /// `None` for `PushClip`/`PopClip` and other geometry-free primitives.
+    /// Local to this test module — used to find the subtree's own
+    /// scrolled-past content below, not a general-purpose accessor.
+    fn primitive_rect(primitive: &Primitive) -> Option<Rect> {
+        match primitive {
+            Primitive::Quad(q) => Some(q.rect),
+            Primitive::Text(t) => Some(t.rect),
+            Primitive::Icon(i) => Some(i.rect),
+            _ => None,
+        }
+    }
+
+    /// #336 regression: a `ScrollArea` with a sibling directly below it,
+    /// scrolled to a nonzero offset, must not paint its scrolled-past
+    /// content over that sibling. Checked at the `Scene::primitives` level
+    /// (the same level every other render-output test in this module
+    /// works at) rather than with a GPU pixel readback: `render_scroll_area`
+    /// must bracket its whole subtree in a `PushClip(own_rect)` /
+    /// `PopClip` pair, which is what the renderer's ordered command path
+    /// (`render_command::RenderLane::Clip`) turns into an actual GPU
+    /// scissor rect at draw time (see `render::mod`'s `scissor_rect_px`).
+    #[test]
+    fn render_scroll_area_brackets_its_subtree_in_a_clip_scope_bounded_to_its_own_box() {
+        let core = CoreMkui::new()
+            .child(
+                ScrollArea::new().class("h-16").child(
+                    View::new()
+                        .child(CoreText::new("line one"))
+                        .child(CoreText::new("line two"))
+                        .child(CoreText::new("line three"))
+                        .child(CoreText::new("line four"))
+                        .child(CoreText::new("line five")),
+                ),
+            )
+            .child(CoreText::new("sibling below"));
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        // A modest, non-maximal offset — at the clamped *max* offset the
+        // content's bottom lines up exactly with the box's own bottom, so
+        // nothing would overflow past it even with no clip at all, making
+        // the test pass vacuously. This offset is well short of that.
+        let scroll_offsets = HashMap::from([(scroll_id, 5.0)]);
+        let out = walk_with_scroll_offsets(&core, &scroll_offsets);
+
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea must have its own layout entry")
+            .rect;
+
+        let push_idx = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushClip(r) if *r == scroll_rect))
+            .expect("render_scroll_area must open a clip scope bounded to its own box");
+        let pop_idx = out.scene.primitives[push_idx..]
+            .iter()
+            .position(|p| matches!(p, Primitive::PopClip))
+            .map(|offset| push_idx + offset)
+            .expect("every PushClip must have a matching PopClip");
+
+        // Precondition: the bracketed subtree really does contain a
+        // primitive extending past the ScrollArea's own bottom edge — the
+        // #328 overflow-not-overlap layout contract the test above this
+        // one already covers, restated here so this test cannot pass
+        // vacuously if that contract ever regresses and nothing inside the
+        // bracket overflows at all.
+        let bracket_has_overflowing_primitive = out.scene.primitives[push_idx + 1..pop_idx]
+            .iter()
+            .filter_map(primitive_rect)
+            .any(|r| r.height_end() > scroll_rect.height_end() + 0.01);
+        assert!(
+            bracket_has_overflowing_primitive,
+            "the bracketed subtree must contain at least one primitive \
+             extending past the ScrollArea's own box, or this test cannot \
+             distinguish a clipped render from an unclipped one"
+        );
+
+        // The sibling paints after the bracket closes, outside it.
+        let sibling_idx = out.scene.primitives[pop_idx..]
+            .iter()
+            .position(|p| matches!(p, Primitive::Text(t) if t.content == "sibling below"));
+        assert!(
+            sibling_idx.is_some(),
+            "the sibling below the ScrollArea must paint after its clip scope closes"
         );
     }
 
