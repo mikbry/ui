@@ -1795,9 +1795,15 @@ fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
 fn color_role_fill(role: ColorRole, theme: &WgpuTheme) -> Color {
     match role {
         ColorRole::Card => theme.tokens.card_fill,
-        // `ColorRole` is `#[non_exhaustive]` and today only `bg-card` ever
-        // sets `ResolvedStyle::background` — the other roles are text-only.
-        // Fall back to the neutral surface token rather than panic.
+        // #352: `hover:bg-accent` (showcase-common's Ghost/Link button
+        // feedback) — reuse the Ghost variant's own hover fill rather than
+        // a new dedicated token, since that's exactly what shadcn's
+        // `--accent` is: the hover background for chromeless buttons.
+        ColorRole::Accent => theme.tokens.button_ghost_active_fill,
+        // `ColorRole` is `#[non_exhaustive]` and today only `bg-card` /
+        // `bg-accent` ever set `ResolvedStyle::background` — the other
+        // roles are text-only. Fall back to the neutral surface token
+        // rather than panic.
         _ => theme.tokens.surface,
     }
 }
@@ -1809,6 +1815,9 @@ fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
         ColorRole::CardForeground => theme.tokens.surface_foreground,
         ColorRole::Foreground => theme.tokens.surface_foreground,
         ColorRole::MutedForeground => theme.tokens.muted_foreground,
+        // #352: `hover:text-accent-foreground` pairs with `Accent`'s fill —
+        // same surface-foreground tone as the other foreground roles above.
+        ColorRole::AccentForeground => theme.tokens.surface_foreground,
         _ => theme.tokens.surface_foreground,
     }
 }
@@ -3441,6 +3450,22 @@ mod tests {
         );
         assert_eq!(texts[2].style.color, theme.tokens.surface_foreground);
         assert_eq!(texts[3].style.color, theme.body_style().color);
+    }
+
+    /// #352: `Accent`/`AccentForeground` must resolve to a themed color
+    /// rather than silently falling back to a generic default, the same
+    /// way `Card`/`CardForeground` already do above.
+    #[test]
+    fn accent_color_role_resolves_to_a_themed_color() {
+        let theme = WgpuTheme::default();
+        assert_eq!(
+            color_role_fill(ColorRole::Accent, &theme),
+            theme.tokens.button_ghost_active_fill,
+        );
+        assert_eq!(
+            color_role_foreground(ColorRole::AccentForeground, &theme),
+            theme.tokens.surface_foreground,
+        );
     }
 
     /// Regression (#186 review): widening the touch target must not widen
