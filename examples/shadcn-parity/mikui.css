@@ -1,4 +1,4 @@
-/* Button chrome for the mkui-web pane. `mkui_web::DEFAULT_COMPONENT_CSS`
+/* Button chrome for the mikui-web pane. `mikui_web::DEFAULT_COMPONENT_CSS`
    (injected by src/lib.rs's `start()`) only ships Card fill/border/radius/
    shadow and disabled-button opacity — no `.btn` sizing, color or focus
    ring at all (crates/web/styles.css). This file is this example's own
@@ -104,7 +104,7 @@
 
 /* Input/ScrollArea (#353) usage classes — layout only. Border, radius,
    padding, focus ring, disabled opacity, and the aria-invalid border all
-   come from `mkui_web::DEFAULT_COMPONENT_CSS`'s `.text-field`/`.scroll-area`
+   come from `mikui_web::DEFAULT_COMPONENT_CSS`'s `.text-field`/`.scroll-area`
    recipe (crates/web/styles.css), same as `.card` above supplies Card's own
    chrome; see README.md's comparison table for where that recipe and the
    pinned shadcn/ui classes below diverge. */

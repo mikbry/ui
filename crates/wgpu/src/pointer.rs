@@ -34,7 +34,7 @@ use winit::dpi::PhysicalPosition;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::{ElementState, MouseButton};
 
-use mkui_runtime::{ActionId, NodeId};
+use mikui_runtime::{ActionId, NodeId};
 
 use crate::types::{rect_contains, rect_contains_rounded, Point};
 use crate::walker::HitTestEntry;
@@ -267,8 +267,8 @@ pub(crate) fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&
 mod tests {
     use super::*;
     use crate::types::{CornerRadii, Rect, Size};
-    use mkui_runtime::ActionId as RtActionId;
-    use mkui_runtime::NodeId;
+    use mikui_runtime::ActionId as RtActionId;
+    use mikui_runtime::NodeId;
 
     fn entry_with_action(
         x: f32,

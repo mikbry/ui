@@ -1,4 +1,4 @@
-//! Backend theme tokens and variant resolvers for mkui-wgpu.
+//! Backend theme tokens and variant resolvers for mikui-wgpu.
 //! `WgpuTheme` maps semantic tokens and shadcn-style variants into concrete
 //! colors, typography, spacing, and component chrome.
 //!
@@ -185,7 +185,7 @@ pub struct SpacingTokens {
     /// [`WgpuTheme::glass_panel_style`] (#187).
     pub blur_radius_glass: f32,
     /// Fixed button height (#287) — previously a `walker.rs`-local
-    /// `BUTTON_HEIGHT_PX` constant the `mkui_layout::LeafMeasure`
+    /// `BUTTON_HEIGHT_PX` constant the `mikui_layout::LeafMeasure`
     /// implementation had no way to read; now the single source of truth
     /// for both `walker::render_button` and `walker::WgpuLeafMeasure`.
     pub button_height: f32,
@@ -851,8 +851,8 @@ impl WgpuTheme {
     /// Invalid-state text input chrome (#312 — the shadcn `aria-invalid`
     /// convention's wgpu visual treatment): [`Self::input`]'s chrome with
     /// the stroke swapped to `destructive` so an invalid field reads as
-    /// such regardless of focus, mirroring `mkui-web`'s
-    /// `[aria-invalid="true"]` CSS rule and `mkui-console`'s invalid
+    /// such regardless of focus, mirroring `mikui-web`'s
+    /// `[aria-invalid="true"]` CSS rule and `mikui-console`'s invalid
     /// marker. A separate method rather than an `invalid: bool` parameter
     /// on [`Self::input`] so that method's existing callers (including
     /// the pre-#312 `UiBuilder::number_row`) keep compiling unchanged.

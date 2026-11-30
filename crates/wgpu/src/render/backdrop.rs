@@ -4,7 +4,7 @@
 //! rounded, blurred panel over it.
 //!
 //! [`BackdropBlur`] is deliberately standalone, parallel to
-//! `mkui_vector2d_wgpu::SlugAdapter`: it owns only its own pipelines, bind
+//! `mikui_vector2d_wgpu::SlugAdapter`: it owns only its own pipelines, bind
 //! group layout, sampler, and scratch texture, built against a borrowed
 //! `device` and the target's own color format. That is what lets it be
 //! driven directly against #106's surfaceless `super::offscreen::OffscreenRenderer`
@@ -157,7 +157,7 @@ impl BackdropBlur {
     /// `width`/`height` are the target's physical-pixel size; the scratch
     /// texture is sized to match and recreated by [`Self::resize`].
     /// `sample_count` must match the pass 2 draw target [`Self::composite`]
-    /// is later called with (mkui-wgpu#156): the windowed renderer's live
+    /// is later called with (mikui-wgpu#156): the windowed renderer's live
     /// MSAA color attachment when MSAA is active, or `1` for the resolved
     /// single-sample intermediate (and every GPU test's offscreen target,
     /// which has no MSAA attachment of its own).
@@ -169,11 +169,11 @@ impl BackdropBlur {
         sample_count: u32,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mkui-wgpu Backdrop Shader"),
+            label: Some("mikui-wgpu Backdrop Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("backdrop.wgsl").into()),
         });
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mkui-wgpu Backdrop Bind Group Layout"),
+            label: Some("mikui-wgpu Backdrop Bind Group Layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -204,7 +204,7 @@ impl BackdropBlur {
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mkui-wgpu Backdrop Pipeline Layout"),
+            label: Some("mikui-wgpu Backdrop Pipeline Layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
@@ -220,7 +220,7 @@ impl BackdropBlur {
         })];
 
         let blur_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mkui-wgpu Backdrop Blur Pipeline"),
+            label: Some("mikui-wgpu Backdrop Blur Pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -242,7 +242,7 @@ impl BackdropBlur {
         });
 
         let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("mkui-wgpu Backdrop Composite Pipeline"),
+            label: Some("mikui-wgpu Backdrop Composite Pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -273,7 +273,7 @@ impl BackdropBlur {
         });
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("mkui-wgpu Backdrop Sampler"),
+            label: Some("mikui-wgpu Backdrop Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
@@ -358,12 +358,12 @@ impl BackdropBlur {
         // Pass 1: horizontal blur, `source` -> `self.scratch_view`.
         let blur_params = BlurParams { texel, sigma, step };
         let blur_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mkui-wgpu Backdrop Blur Params"),
+            label: Some("mikui-wgpu Backdrop Blur Params"),
             contents: bytemuck::bytes_of(&blur_params),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let blur_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mkui-wgpu Backdrop Blur Bind Group"),
+            label: Some("mikui-wgpu Backdrop Blur Bind Group"),
             layout: &self.bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -382,7 +382,7 @@ impl BackdropBlur {
         });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mkui-wgpu Backdrop Blur Pass"),
+                label: Some("mikui-wgpu Backdrop Blur Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &self.scratch_view,
                     depth_slice: None,
@@ -421,7 +421,7 @@ impl BackdropBlur {
             return;
         }
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mkui-wgpu Backdrop Composite Vertices"),
+            label: Some("mikui-wgpu Backdrop Composite Vertices"),
             contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
@@ -433,12 +433,12 @@ impl BackdropBlur {
         };
         let composite_params_buffer =
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mkui-wgpu Backdrop Composite Params"),
+                label: Some("mikui-wgpu Backdrop Composite Params"),
                 contents: bytemuck::bytes_of(&composite_params),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
         let composite_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mkui-wgpu Backdrop Composite Bind Group"),
+            label: Some("mikui-wgpu Backdrop Composite Bind Group"),
             layout: &self.bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -457,7 +457,7 @@ impl BackdropBlur {
         });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mkui-wgpu Backdrop Composite Pass"),
+                label: Some("mikui-wgpu Backdrop Composite Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: draw_target,
                     depth_slice: None,
@@ -489,7 +489,7 @@ fn create_scratch_view(
     height: u32,
 ) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("mkui-wgpu Backdrop Blur Scratch"),
+        label: Some("mikui-wgpu Backdrop Blur Scratch"),
         size: wgpu::Extent3d {
             width,
             height,
@@ -837,7 +837,7 @@ mod tests {
                 }));
                 let triangles = crate::tessellate_primitives(
                     &scene.primitives,
-                    &mkui_text::BitmapTextSystem::new(),
+                    &mikui_text::BitmapTextSystem::new(),
                     1.0,
                 );
                 let vertices = crate::render::gui_vertices(&triangles, size as f32, size as f32);
@@ -977,12 +977,12 @@ mod tests {
             );
         }
 
-        /// Regression for mkui-wgpu#156: a `BackdropCompositeTarget` that
+        /// Regression for mikui-wgpu#156: a `BackdropCompositeTarget` that
         /// routes pass 2 into the live MSAA attachment (not the resolved
         /// intermediate) must survive a later UI pass segment's
         /// `LoadOp::Load` + resolve — including the all-empty trailing
         /// segment `Renderer::render` always opens after the last
-        /// `Backdrop`. Before the mkui-wgpu#156 fix, `composite` always drew
+        /// `Backdrop`. Before the mikui-wgpu#156 fix, `composite` always drew
         /// into the resolved single-sample intermediate directly; the next
         /// segment's multisample attachment never saw the edit, and its own
         /// end-of-pass resolve stamped the stale pre-backdrop average back
@@ -1083,7 +1083,7 @@ mod tests {
 
             // The `Backdrop` itself: routed through the live MSAA
             // attachment, resolving back into the intermediate — the
-            // mkui-wgpu#156 fix under test.
+            // mikui-wgpu#156 fix under test.
             blur.composite(
                 device,
                 &mut encoder,
@@ -1184,7 +1184,7 @@ mod tests {
                 "the backdrop's blue tint over the center pixel must survive the \
                  trailing empty segment's load+resolve — got pure red back, meaning \
                  that segment's resolve overwrote the backdrop with stale \
-                 pre-composite MSAA samples (the mkui-wgpu#156 regression)"
+                 pre-composite MSAA samples (the mikui-wgpu#156 regression)"
             );
         }
     }

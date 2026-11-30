@@ -3,7 +3,7 @@
 // Use the cbindgen-generated C header directly — the prior hand-maintained
 // forward declarations drifted from the FFI when the Sprint 4 handle API
 // landed. Include the generated header instead.
-#include "../../crates/c/include/mkui_c.h"
+#include "../../crates/c/include/mikui_c.h"
 
 #include <functional>
 #include <memory>
@@ -12,24 +12,24 @@
 #include <unordered_map>
 #include <utility>
 
-namespace mkui {
+namespace mikui {
 
-/// Exception thrown when mkui operations fail.
-class MkuiException : public std::runtime_error {
+/// Exception thrown when mikui operations fail.
+class MikuiException : public std::runtime_error {
 public:
-    explicit MkuiException(const std::string& message)
+    explicit MikuiException(const std::string& message)
         : std::runtime_error(message) {}
 
-    explicit MkuiException(MkuiErrorCode code, const std::string& message)
+    explicit MikuiException(MikuiErrorCode code, const std::string& message)
         : std::runtime_error(message), error_code_(code) {}
 
-    MkuiErrorCode code() const noexcept { return error_code_; }
+    MikuiErrorCode code() const noexcept { return error_code_; }
 
 private:
-    MkuiErrorCode error_code_ = MKUI_RUNTIME_ERROR;
+    MikuiErrorCode error_code_ = MIKUI_RUNTIME_ERROR;
 };
 
-/// Button variant enumeration — wire-compatible with `MKUI_BUTTON_*`.
+/// Button variant enumeration — wire-compatible with `MIKUI_BUTTON_*`.
 enum class ButtonVariant : int {
     Primary = 0,
     Secondary = 1,
@@ -39,7 +39,7 @@ enum class ButtonVariant : int {
     Link = 5,
 };
 
-/// Text variant enumeration — wire-compatible with `MKUI_TEXT_*`.
+/// Text variant enumeration — wire-compatible with `MIKUI_TEXT_*`.
 enum class TextVariant : int {
     Body = 0,
     Heading1 = 1,
@@ -51,24 +51,24 @@ enum class TextVariant : int {
 };
 
 /// Sentinel value for "no callback" on a button.
-inline constexpr MkuiActionId kNoAction{UINT32_MAX, UINT32_MAX};
+inline constexpr MikuiActionId kNoAction{UINT32_MAX, UINT32_MAX};
 
 /// Sentinel returned when a child-constructor call fails (invalid class,
 /// stale parent, etc.).
-inline constexpr MkuiNodeId kInvalidNode{UINT32_MAX, UINT32_MAX};
+inline constexpr MikuiNodeId kInvalidNode{UINT32_MAX, UINT32_MAX};
 
-/// Strongly-typed wrapper around `MkuiNodeId`. Construction is implicit so
+/// Strongly-typed wrapper around `MikuiNodeId`. Construction is implicit so
 /// fluent chaining feels natural; equality compares both index and
 /// generation (the use-after-free guard).
 class NodeId {
 public:
     NodeId() = default;
-    NodeId(MkuiNodeId raw) : raw_(raw) {}
+    NodeId(MikuiNodeId raw) : raw_(raw) {}
 
     bool valid() const noexcept {
         return raw_.index != kInvalidNode.index || raw_.generation != kInvalidNode.generation;
     }
-    MkuiNodeId raw() const noexcept { return raw_; }
+    MikuiNodeId raw() const noexcept { return raw_; }
     uint32_t index() const noexcept { return raw_.index; }
     uint32_t generation() const noexcept { return raw_.generation; }
 
@@ -78,23 +78,23 @@ public:
     bool operator!=(const NodeId& other) const noexcept { return !(*this == other); }
 
 private:
-    MkuiNodeId raw_ = kInvalidNode;
+    MikuiNodeId raw_ = kInvalidNode;
 };
 
-/// RAII wrapper for mkui applications using the Sprint 4 handle-based API.
+/// RAII wrapper for mikui applications using the Sprint 4 handle-based API.
 class App {
 public:
-    /// Create a new mkui application.
-    App() : app_(mkui_app_new()) {
+    /// Create a new mikui application.
+    App() : app_(mikui_app_new()) {
         if (!app_) {
-            throw MkuiException(MKUI_INITIALIZATION_FAILED,
-                                "Failed to initialize mkui application");
+            throw MikuiException(MIKUI_INITIALIZATION_FAILED,
+                                "Failed to initialize mikui application");
         }
     }
 
     ~App() {
         if (app_) {
-            mkui_app_free(app_);
+            mikui_app_free(app_);
         }
     }
 
@@ -110,7 +110,7 @@ public:
     App& operator=(App&& other) noexcept {
         if (this != &other) {
             if (app_) {
-                mkui_app_free(app_);
+                mikui_app_free(app_);
             }
             app_ = other.app_;
             callbacks_ = std::move(other.callbacks_);
@@ -120,11 +120,11 @@ public:
     }
 
     /// Root node — children attach under this or one of its descendants.
-    NodeId root() const { return NodeId(mkui_app_root(app_)); }
+    NodeId root() const { return NodeId(mikui_app_root(app_)); }
 
     /// Append a `View` under `parent`.
     NodeId viewChild(NodeId parent, const std::string& className = "") {
-        return NodeId(mkui_app_view_child(app_, parent.raw(),
+        return NodeId(mikui_app_view_child(app_, parent.raw(),
                                           className.empty() ? nullptr : className.c_str()));
     }
 
@@ -132,7 +132,7 @@ public:
     NodeId textChild(NodeId parent, const std::string& content,
                      TextVariant variant = TextVariant::Body,
                      const std::string& className = "") {
-        return NodeId(mkui_app_text_child(
+        return NodeId(mikui_app_text_child(
             app_, parent.raw(), content.c_str(), static_cast<int>(variant),
             className.empty() ? nullptr : className.c_str()));
     }
@@ -142,9 +142,9 @@ public:
     NodeId buttonChild(NodeId parent, const std::string& label,
                        ButtonVariant variant = ButtonVariant::Primary,
                        const std::string& className = "",
-                       MkuiActionId onPress = kNoAction,
+                       MikuiActionId onPress = kNoAction,
                        bool disabled = false) {
-        return NodeId(mkui_app_button_child_with_disabled(
+        return NodeId(mikui_app_button_child_with_disabled(
             app_, parent.raw(), label.c_str(), static_cast<int>(variant),
             className.empty() ? nullptr : className.c_str(), onPress,
             disabled ? 1 : 0));
@@ -153,8 +153,8 @@ public:
     /// Register a C++ callable as an action callback. The returned id
     /// is what `buttonChild` accepts. The callable is kept alive on
     /// the C++ side for the lifetime of the `App`.
-    MkuiActionId registerCallback(std::function<void()> fn) {
-        MkuiActionId id = mkui_app_register_callback(app_, &trampoline,
+    MikuiActionId registerCallback(std::function<void()> fn) {
+        MikuiActionId id = mikui_app_register_callback(app_, &trampoline,
                                                      reinterpret_cast<void*>(next_callback_id_));
         callbacks_[next_callback_id_] = std::move(fn);
         ++next_callback_id_;
@@ -163,31 +163,31 @@ public:
 
     /// Run the real interactive console backend (Sprint 4 restored
     /// the actual backend invocation; the round-7 stub `println` is gone).
-    void runConsole() { checkResult(mkui_app_run_console(app_)); }
+    void runConsole() { checkResult(mikui_app_run_console(app_)); }
 
     /// Canonical JSON snapshot of the current tree — what the parity
     /// tests compare against the Rust reference.
     std::string snapshotJson() const {
-        char* raw = mkui_app_snapshot_json(app_);
+        char* raw = mikui_app_snapshot_json(app_);
         if (!raw) {
-            throw MkuiException(MKUI_RUNTIME_ERROR, "snapshot returned null");
+            throw MikuiException(MIKUI_RUNTIME_ERROR, "snapshot returned null");
         }
         std::string s(raw);
-        mkui_free_error_message(raw);
+        mikui_free_error_message(raw);
         return s;
     }
 
     /// Library version.
-    static std::string version() { return std::string(mkui_version()); }
+    static std::string version() { return std::string(mikui_version()); }
 
 private:
-    void checkResult(const MkuiResult& result) {
-        if (result.code != MKUI_SUCCESS) {
+    void checkResult(const MikuiResult& result) {
+        if (result.code != MIKUI_SUCCESS) {
             std::string message = result.message ? result.message : "Unknown error";
             if (result.message) {
-                mkui_free_error_message(const_cast<char*>(result.message));
+                mikui_free_error_message(const_cast<char*>(result.message));
             }
-            throw MkuiException(result.code, message);
+            throw MikuiException(result.code, message);
         }
     }
 
@@ -213,7 +213,7 @@ private:
         return current;
     }
 
-    MkuiApp* app_;
+    MikuiApp* app_;
     std::unordered_map<uintptr_t, std::function<void()>> callbacks_;
     uintptr_t next_callback_id_ = 1;
 };
@@ -221,4 +221,4 @@ private:
 /// Convenience factory.
 inline std::unique_ptr<App> createApp() { return std::make_unique<App>(); }
 
-} // namespace mkui
+} // namespace mikui

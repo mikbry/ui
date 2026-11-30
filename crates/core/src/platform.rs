@@ -1,13 +1,13 @@
-//! Platform services the embedding host provides to mkui.
+//! Platform services the embedding host provides to mikui.
 //!
 //! The OS clipboard and the native share sheet are host/platform
-//! capabilities — `mkui-core` cannot reach them directly today, and once a
+//! capabilities — `mikui-core` cannot reach them directly today, and once a
 //! deployment target is sandboxed (issue #173's wgpu-host-embedding effort)
 //! it must not try. [`PlatformHost`] is the contract: the embedding
 //! application implements it against whatever OS API it has access to
 //! (`web_sys::Clipboard` / `navigator.share` on web, `NSPasteboard` /
 //! `UIActivityViewController` on Apple platforms, `arboard` + a custom share
-//! sheet on desktop, …) and hands mkui a handle to it. mkui-core ships no
+//! sheet on desktop, …) and hands mikui a handle to it. mikui-core ships no
 //! OS-touching implementation — only [`NoopPlatformHost`], a safe default
 //! for headless targets and tests.
 //!
@@ -18,8 +18,8 @@
 //!
 //! ```ignore
 //! use std::rc::Rc;
-//! use mkui_core::prelude::*;
-//! use mkui_core::platform::{NoopPlatformHost, PlatformHost};
+//! use mikui_core::prelude::*;
+//! use mikui_core::platform::{NoopPlatformHost, PlatformHost};
 //!
 //! let host: Rc<dyn PlatformHost> = Rc::new(NoopPlatformHost);
 //! let button = Button::new("Copy link").on_press(move || {
@@ -27,10 +27,10 @@
 //! });
 //! ```
 //!
-//! mkui never sees the concrete host type and never calls an OS API itself —
+//! mikui never sees the concrete host type and never calls an OS API itself —
 //! the call happens inside application-authored code when the action fires.
 
-use crate::error::MkuiError;
+use crate::error::MikuiError;
 
 /// A native-share request. Every field is optional; a [`PlatformHost`]
 /// implementation decides how to honor whichever subset is populated (for
@@ -66,26 +66,26 @@ impl ShareRequest {
     }
 }
 
-/// Platform services an mkui host implements on behalf of the UI.
+/// Platform services an mikui host implements on behalf of the UI.
 ///
-/// `mkui-core` deliberately ships no implementation of this trait beyond
+/// `mikui-core` deliberately ships no implementation of this trait beyond
 /// [`NoopPlatformHost`] — per the crate's own contract-crate rule (no
 /// `wasm-bindgen`, `web-sys`, or OS-facing dependencies), every real
 /// implementation lives in host/application code. An action reaches the
 /// clipboard or the share sheet only by calling through a `PlatformHost` the
-/// host supplied; `mkui-core` makes no filesystem or network calls as part
+/// host supplied; `mikui-core` makes no filesystem or network calls as part
 /// of this contract.
 pub trait PlatformHost {
     /// Copy `text` to the system clipboard.
-    fn copy_to_clipboard(&self, text: &str) -> Result<(), MkuiError>;
+    fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError>;
 
     /// Open the OS-native share sheet for `request`.
-    fn share(&self, request: ShareRequest) -> Result<(), MkuiError>;
+    fn share(&self, request: ShareRequest) -> Result<(), MikuiError>;
 }
 
 /// A [`PlatformHost`] that performs no OS work and always succeeds.
 ///
-/// This is the only [`PlatformHost`] `mkui-core` ships. It is the right
+/// This is the only [`PlatformHost`] `mikui-core` ships. It is the right
 /// default for headless targets (CI, server-side rendering) and the natural
 /// double for unit tests that exercise an action without a real clipboard or
 /// share sheet.
@@ -93,11 +93,11 @@ pub trait PlatformHost {
 pub struct NoopPlatformHost;
 
 impl PlatformHost for NoopPlatformHost {
-    fn copy_to_clipboard(&self, _text: &str) -> Result<(), MkuiError> {
+    fn copy_to_clipboard(&self, _text: &str) -> Result<(), MikuiError> {
         Ok(())
     }
 
-    fn share(&self, _request: ShareRequest) -> Result<(), MkuiError> {
+    fn share(&self, _request: ShareRequest) -> Result<(), MikuiError> {
         Ok(())
     }
 }
@@ -145,12 +145,12 @@ mod tests {
     }
 
     impl PlatformHost for RecordingPlatformHost {
-        fn copy_to_clipboard(&self, text: &str) -> Result<(), MkuiError> {
+        fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError> {
             self.clipboard_calls.borrow_mut().push(text.to_string());
             Ok(())
         }
 
-        fn share(&self, request: ShareRequest) -> Result<(), MkuiError> {
+        fn share(&self, request: ShareRequest) -> Result<(), MikuiError> {
             self.share_calls.borrow_mut().push(request);
             Ok(())
         }
@@ -158,19 +158,19 @@ mod tests {
 
     #[test]
     fn ui_action_round_trips_through_a_host_provided_implementation() {
-        use crate::components::{Button, Mkui};
+        use crate::components::{Button, Mikui};
 
         let host = Rc::new(RecordingPlatformHost::default());
         let host_in = Rc::clone(&host);
 
-        let app = Mkui::new().child(Button::new("Copy link").on_press(move || {
+        let app = Mikui::new().child(Button::new("Copy link").on_press(move || {
             host_in
                 .copy_to_clipboard("https://example.com/post/42")
                 .expect("noop/test host must not fail");
         }));
 
         let root = app.tree().get(app.tree().root()).unwrap();
-        let mkui_runtime::NodeKind::Button(button) =
+        let mikui_runtime::NodeKind::Button(button) =
             &app.tree().get(root.children[0]).unwrap().kind
         else {
             panic!("expected Button");

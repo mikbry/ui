@@ -1,14 +1,14 @@
 #![forbid(unsafe_code)]
-//! # mkui-vector2d — backend-neutral 2D paths + Slug glyph encoder
+//! # mikui-vector2d — backend-neutral 2D paths + Slug glyph encoder
 //!
-//! `mkui-vector2d` owns the **CPU/path** half of mkui's vector text lane: a
+//! `mikui-vector2d` owns the **CPU/path** half of mikui's vector text lane: a
 //! renderer-independent path/curve model and a deterministic Slug-style glyph
 //! curve/band encoder. Per the Sprint 7 ownership ADR (#64) it sits one layer
-//! above `mkui-text` and one layer below any GPU adapter:
+//! above `mikui-text` and one layer below any GPU adapter:
 //!
 //! ```text
-//! mkui-vector2d  ->  mkui-text          (this crate; no GPU)
-//! mkui-vector2d-wgpu  ->  mkui-vector2d + wgpu   (#66; GPU packing)
+//! mikui-vector2d  ->  mikui-text          (this crate; no GPU)
+//! mikui-vector2d-wgpu  ->  mikui-vector2d + wgpu   (#66; GPU packing)
 //! ```
 //!
 //! ## What this crate owns
@@ -33,24 +33,24 @@
 //!   plus its content-derived [`encode::VectorPathKey`] and
 //!   [`encode::VectorPathBlobCache`]. Emits the same [`slug::SlugGlyph`] record
 //!   contract as the glyph lane.
-//! - [`outline`] — the faithful 1:1 conversion of `mkui-text`'s resolved
+//! - [`outline`] — the faithful 1:1 conversion of `mikui-text`'s resolved
 //!   [`GlyphOutline`] into a [`path::VectorPath`]
 //!   ([`outline::glyph_outline_to_path`]). Conversion never reapplies
 //!   variation, synthesis, affine transform, or bounds — the outline arrives
-//!   fully resolved from `mkui-text`.
+//!   fully resolved from `mikui-text`.
 //! - [`slug`] — the deterministic [`slug::encode_slug_glyph`] encoder and the
 //!   [`slug::SlugBlobCache`], keyed by the collision-free
 //!   [`slug::SlugGlyphKey`].
 //! - [`sfnt_bridge`] — the fallible SFNT → [`slug::SlugGlyph`] extraction
 //!   bridge ([`sfnt_bridge::extract_slug_glyph`], #169): resolves an
-//!   `mkui-text` [`SfntFace`] glyph outline, converts it, and encodes it
+//!   `mikui-text` [`SfntFace`] glyph outline, converts it, and encodes it
 //!   through [`slug::SlugBlobCache::encode_with_units_per_em`], with a typed
 //!   [`sfnt_bridge::TextExtractionError`] for composite glyphs, non-quadratic
 //!   curves, and missing outline data.
 //!
 //! The canonical fixed-point identity values the key is built from
 //! ([`VariationSettings`], [`Affine2Fixed`]) and the outline request/data
-//! contract ([`GlyphOutline`], [`OutlineKey`]) are **owned by `mkui-text`**
+//! contract ([`GlyphOutline`], [`OutlineKey`]) are **owned by `mikui-text`**
 //! (#61); this crate consumes and re-exports them, it does not redefine them.
 //!
 //! ## What this crate must NOT own
@@ -66,7 +66,7 @@
 //! cache**: the encoded curve/band blob depends only on font identity, glyph
 //! id, variations, synthesis, and the outline-local affine — never on pixel
 //! size, hinting, or subpixel position. It is deliberately separate from
-//! `mkui-text`'s **size-dependent bitmap raster cache** (`GlyphCacheKey` /
+//! `mikui-text`'s **size-dependent bitmap raster cache** (`GlyphCacheKey` /
 //! `GlyphImage`), which keys on pixel size and subpixel variant because a
 //! rasterized bitmap *does* change with size. One outline blob serves every
 //! pixel size; one raster bitmap serves exactly one.
@@ -99,10 +99,10 @@ pub use slug::{
 pub use stroke::{DashPattern, LineCap, LineJoin, Stroke};
 pub use stroke_expand::stroke_to_fill;
 
-// Re-export the `mkui-text`-owned identity + outline contract this crate keys
-// on and consumes, so downstream consumers need not also name `mkui-text` for
-// these types. `mkui-text` remains their single source of truth (#61).
-pub use mkui_text::{
+// Re-export the `mikui-text`-owned identity + outline contract this crate keys
+// on and consumes, so downstream consumers need not also name `mikui-text` for
+// these types. `mikui-text` remains their single source of truth (#61).
+pub use mikui_text::{
     Affine2Fixed, Fixed16_16, FontId, FontIdAllocator, GlyphOutline, LayoutGlyph, LayoutRun,
     OpenTypeTag, OutlineBounds, OutlineCommand, OutlineKey, SfntError, SfntFace, SfntMetrics,
     TextRenderClass, VariationAxis, VariationSettings,

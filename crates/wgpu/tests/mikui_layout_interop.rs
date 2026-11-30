@@ -1,23 +1,23 @@
 //! Proves issue #63's acceptance criterion "wgpu walker can consume
 //! computed rects instead of owning permanent layout logic". Issue #287
 //! did the real swap this test originally only proved *compatible*: the
-//! walker's `walk_app_tree` now calls `mkui_layout::compute_layout` itself,
-//! via the same `mkui_wgpu::walker::WgpuLeafMeasure` this test builds below
+//! walker's `walk_app_tree` now calls `mikui_layout::compute_layout` itself,
+//! via the same `mikui_wgpu::walker::WgpuLeafMeasure` this test builds below
 //! (promoted from this file's own one-off `WgpuTextMeasure` sketch once
 //! that was proven compatible — see `walker.rs`'s "Layout model" docs and
-//! `mkui-layout`'s crate-level "Status" section). This test now exists to
-//! guard the conversion from `mkui_layout`'s own rects into
-//! `mkui_wgpu::types::Rect` — the exact type `WalkOutput::layouts` uses —
+//! `mikui-layout`'s crate-level "Status" section). This test now exists to
+//! guard the conversion from `mikui_layout`'s own rects into
+//! `mikui_wgpu::types::Rect` — the exact type `WalkOutput::layouts` uses —
 //! independently of the full walk, using the walker's real measurer rather
 //! than a parallel copy that could drift from it.
 
-use mkui_core::components::{Button, Mkui as CoreMkui, Text as CoreText, View};
-use mkui_core::headless::{ButtonVariant, TextVariant};
-use mkui_layout::{compute_layout, Point as LayoutPoint, Rect as LayoutRect, Size as LayoutSize};
-use mkui_text::BitmapTextSystem;
-use mkui_wgpu::theme::WgpuTheme;
-use mkui_wgpu::types::{Point as WgpuPoint, Rect as WgpuRect, Size as WgpuSize};
-use mkui_wgpu::walker::WgpuLeafMeasure;
+use mikui_core::components::{Button, Mikui as CoreMikui, Text as CoreText, View};
+use mikui_core::headless::{ButtonVariant, TextVariant};
+use mikui_layout::{compute_layout, Point as LayoutPoint, Rect as LayoutRect, Size as LayoutSize};
+use mikui_text::BitmapTextSystem;
+use mikui_wgpu::theme::WgpuTheme;
+use mikui_wgpu::types::{Point as WgpuPoint, Rect as WgpuRect, Size as WgpuSize};
+use mikui_wgpu::walker::WgpuLeafMeasure;
 
 fn layout_point_to_wgpu(p: LayoutPoint) -> WgpuPoint {
     WgpuPoint { x: p.x, y: p.y }
@@ -38,8 +38,8 @@ fn layout_rect_to_wgpu(r: LayoutRect) -> WgpuRect {
 }
 
 #[test]
-fn mkui_layout_rects_convert_cleanly_into_wgpu_types_and_cover_every_visible_node() {
-    let core = CoreMkui::new().child(
+fn mikui_layout_rects_convert_cleanly_into_wgpu_types_and_cover_every_visible_node() {
+    let core = CoreMikui::new().child(
         View::new()
             .class("flex items-center justify-between px-4 h-16")
             .child(CoreText::new("miklabs/ui").variant(TextVariant::Heading2))

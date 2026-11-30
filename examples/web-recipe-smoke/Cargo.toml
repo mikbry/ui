@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mkui-core = { path = "../../crates/core" }
-mkui-web = { path = "../../crates/web" }
+mikui-core = { path = "../../crates/core" }
+mikui-web = { path = "../../crates/web" }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true }

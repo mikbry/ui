@@ -29,7 +29,7 @@ use crate::tessellation::map_align;
 use crate::text_edit::TextEditState;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
-use mkui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
+use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
 
@@ -51,8 +51,8 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
 /// composing-underline start/end, caret) can each index it instead of
 /// re-running layout.
 ///
-/// Indexed by char count, not byte count: a [`mkui_text::LayoutGlyph::cluster`]
-/// counts chars into the source text (see `mkui-text`'s bitmap/composite
+/// Indexed by char count, not byte count: a [`mikui_text::LayoutGlyph::cluster`]
+/// counts chars into the source text (see `mikui-text`'s bitmap/composite
 /// providers), not bytes, so every byte offset this module receives is first
 /// converted via [`char_index`]. `offsets[n]` for `n` in `0..=text.chars().count()`
 /// is the x-offset immediately before the `n`-th char — `offsets[chars().count()]`
@@ -66,7 +66,7 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
 /// Strips a **leading** whitespace run before handing anything to
 /// `text_system` (#351 review follow-up), recording every position up to
 /// and including it as `0.0`. Both shipped providers' word-wrap helpers
-/// (`mkui-text`'s `bitmap::wrap_paragraph` / `composite`'s
+/// (`mikui-text`'s `bitmap::wrap_paragraph` / `composite`'s
 /// `wrap_paragraph_by_width`) silently drop a line's own leading whitespace
 /// — correct for a continuation line after a wrapped break, but (a latent
 /// bug of its own in those shared, paragraph-reflow-oriented helpers, out
@@ -268,7 +268,7 @@ mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
     use crate::types::{Point, Primitive, Size};
-    use mkui_text::BitmapTextSystem;
+    use mikui_text::BitmapTextSystem;
 
     #[test]
     fn text_field_draws_box_and_text() {
@@ -585,7 +585,7 @@ mod tests {
     /// uniformly for every provider.
     #[test]
     fn text_field_editable_caret_after_leading_space_lands_past_the_rendered_text_slug() {
-        use mkui_text::CompositeTextSystem;
+        use mikui_text::CompositeTextSystem;
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
         // fixture, never bundled into this crate's shipped (non-test) code.

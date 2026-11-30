@@ -1,22 +1,22 @@
-//! WGPU triangle renderer for mkui UI primitives.
+//! WGPU triangle renderer for mikui UI primitives.
 //! Owns surface configuration, render pipelines, vertex upload, and frame
 //! submission for tessellated UI triangles.
 //!
 //! # Kept vs dropped — port of the upstream reference
 //!
 //! The reference renderer this port draws from (an unrelated 3D scene
-//! viewer) is a 2 854-line, multi-pass pipeline. mkui only needs the load-
+//! viewer) is a 2 854-line, multi-pass pipeline. mikui only needs the load-
 //! bearing 2D UI slice; the rest is 3D-scene concerns that have no place
 //! in a UI renderer.
 //!
 //! **Kept**
 //!
-//! - `Renderer::new` adapter / device / queue / surface negotiation. mkui
+//! - `Renderer::new` adapter / device / queue / surface negotiation. mikui
 //!   picks the first sRGB surface format, falls back to the default, and
 //!   defaults to `Fifo` present mode — same shape as the reference.
 //! - MSAA capability probe (`pick_sample_count`). Both the swapchain color
 //!   format **and** the depth format have to advertise the requested
-//!   sample count, otherwise pipeline creation fails at runtime. mkui ships
+//!   sample count, otherwise pipeline creation fails at runtime. mikui ships
 //!   without depth (the UI pass writes directly to the swapchain), so the
 //!   probe only needs the color flags — see `pick_sample_count`.
 //! - UI vertex / fragment entry points. Pixel-space scene coordinates →
@@ -32,7 +32,7 @@
 //! **Dropped** (each with one-line rationale)
 //!
 //! - **3D scene pass** (`vs_scene` / `fs_scene`, lighting uniforms,
-//!   per-material shading, vertex AO, tone mapping). mkui has no 3D
+//!   per-material shading, vertex AO, tone mapping). mikui has no 3D
 //!   scene — every primitive the tessellator emits is a flat colored
 //!   triangle.
 //! - **Shadow map pass** (`vs_shadow`, depth-only pipeline, PCF sampler,
@@ -68,15 +68,15 @@ use image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::types::{Backdrop, Rect};
 use crate::{tessellate_primitives, GuiTriangle, Scene};
-use mkui_core::error::MkuiError;
-use mkui_text::TextSystem;
+use mikui_core::error::MikuiError;
+use mikui_text::TextSystem;
 
 #[cfg(feature = "slug")]
-use mkui_text::FontId;
+use mikui_text::FontId;
 #[cfg(feature = "slug")]
-use mkui_vector2d::{SlugBlobCache, SlugConfig};
+use mikui_vector2d::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
-use mkui_vector2d_wgpu::{
+use mikui_vector2d_wgpu::{
     PathPaint, PlacedSlugGlyph, PlacedStroke as AdapterPlacedStroke,
     PlacedVectorPath as AdapterPlacedVectorPath, PreparedSlug, SlugAdapter,
 };
@@ -134,7 +134,7 @@ impl LaneDraw {
 }
 
 /// Host-owned GPU and frame — borrowed-resources entry point for embedding
-/// mkui inside a third-party `wgpu` host (#175). Parallel to [`Renderer`]
+/// mikui inside a third-party `wgpu` host (#175). Parallel to [`Renderer`]
 /// (which owns instance/adapter/device/queue/surface via winit): see
 /// [`embedded::EmbeddedRenderer`], which owns neither and records its pass
 /// into the host's own command encoder and texture view instead.
@@ -190,7 +190,7 @@ mod sfnt_slug_gpu;
 #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
 mod button_vector_gpu;
 
-/// Reference-adapter parity self-check for #157 Phase 1 — diffs mkui's Slug
+/// Reference-adapter parity self-check for #157 Phase 1 — diffs mikui's Slug
 /// output against the ratified `reference-harness/` goldens. Same dual gate
 /// as [`slug_gpu`].
 #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
@@ -374,7 +374,7 @@ pub struct Renderer {
 impl Renderer {
     /// Async constructor — requests an adapter, creates the device + queue,
     /// configures the surface, builds the UI pipeline.
-    pub async fn new(window: Arc<Window>) -> Result<Self, MkuiError> {
+    pub async fn new(window: Arc<Window>) -> Result<Self, MikuiError> {
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -382,7 +382,7 @@ impl Renderer {
         let instance = wgpu::Instance::default();
         let surface = instance
             .create_surface(window.clone())
-            .map_err(|e| MkuiError::initialization(format!("create_surface failed: {e}")))?;
+            .map_err(|e| MikuiError::initialization(format!("create_surface failed: {e}")))?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -392,17 +392,17 @@ impl Renderer {
                 apply_limit_buckets: false,
             })
             .await
-            .map_err(|e| MkuiError::initialization(format!("request_adapter failed: {e}")))?;
+            .map_err(|e| MikuiError::initialization(format!("request_adapter failed: {e}")))?;
 
         let (device, queue) = adapter
             .request_device(&device_descriptor())
             .await
-            .map_err(|e| MkuiError::initialization(format!("request_device failed: {e}")))?;
+            .map_err(|e| MikuiError::initialization(format!("request_device failed: {e}")))?;
 
         let capabilities = surface.get_capabilities(&adapter);
         let default_format =
             capabilities.formats.first().copied().ok_or_else(|| {
-                MkuiError::initialization("surface advertised no supported formats")
+                MikuiError::initialization("surface advertised no supported formats")
             })?;
         let format = capabilities
             .formats
@@ -416,12 +416,12 @@ impl Renderer {
             .copied()
             .find(|mode| *mode == wgpu::PresentMode::Fifo)
             .or_else(|| capabilities.present_modes.first().copied())
-            .ok_or_else(|| MkuiError::initialization("surface advertised no present modes"))?;
+            .ok_or_else(|| MikuiError::initialization("surface advertised no present modes"))?;
         let alpha_mode = capabilities
             .alpha_modes
             .first()
             .copied()
-            .ok_or_else(|| MkuiError::initialization("surface advertised no alpha modes"))?;
+            .ok_or_else(|| MikuiError::initialization("surface advertised no alpha modes"))?;
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -450,7 +450,7 @@ impl Renderer {
             .flags;
         let sample_count = pick_sample_count(color_flags, MSAA_SAMPLE_COUNT_PREF);
         eprintln!(
-            "mkui-wgpu: MSAA sample_count={sample_count} (preferred={MSAA_SAMPLE_COUNT_PREF}) \
+            "mikui-wgpu: MSAA sample_count={sample_count} (preferred={MSAA_SAMPLE_COUNT_PREF}) \
              on {INTERMEDIATE_FORMAT:?}"
         );
 
@@ -541,7 +541,7 @@ impl Renderer {
 
     /// Register a GPU texture a host already created on this renderer's
     /// own [`Self::device`]/[`Self::queue`] — "already in VRAM" (#196) —
-    /// returning the [`mkui_runtime::TextureHandle`] an `Image::from_texture`
+    /// returning the [`mikui_runtime::TextureHandle`] an `Image::from_texture`
     /// call embeds into the tree. `view` must be a `D2`, non-multisampled,
     /// filterable-float view (`TextureSampleType::Float { filterable: true
     /// }` — an ordinary color texture qualifies; a depth/stencil or
@@ -550,9 +550,9 @@ impl Renderer {
     /// format should also be (or be an `*Srgb` reinterpretation of) an
     /// sRGB format, so sampling it linearizes the same way a
     /// decoded-bytes `Image`'s texture does — see
-    /// [`mkui_core::components::Image::from_texture`]'s own docs.
-    pub fn register_texture(&mut self, view: &wgpu::TextureView) -> mkui_runtime::TextureHandle {
-        mkui_runtime::TextureHandle(
+    /// [`mikui_core::components::Image::from_texture`]'s own docs.
+    pub fn register_texture(&mut self, view: &wgpu::TextureView) -> mikui_runtime::TextureHandle {
+        mikui_runtime::TextureHandle(
             self.image_textures
                 .register_host_texture(&self.device, view),
         )
@@ -563,7 +563,7 @@ impl Renderer {
     /// tearing down a texture it owns is not obligated to call this first,
     /// but doing so frees the bind group promptly instead of only on the
     /// next [`Self::register_texture`] cache churn.
-    pub fn unregister_texture(&mut self, handle: mkui_runtime::TextureHandle) {
+    pub fn unregister_texture(&mut self, handle: mikui_runtime::TextureHandle) {
         self.image_textures.unregister_host_texture(handle.0);
     }
 
@@ -617,7 +617,7 @@ impl Renderer {
         &mut self,
         scene: &Scene,
         text_system: &dyn TextSystem,
-    ) -> Result<RenderOutcome, MkuiError> {
+    ) -> Result<RenderOutcome, MikuiError> {
         let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
@@ -641,7 +641,7 @@ impl Renderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("mkui-wgpu UI Encoder"),
+                label: Some("mikui-wgpu UI Encoder"),
             });
 
         // Derive the ordered command stream from `Scene::primitives` and build
@@ -706,7 +706,7 @@ impl Renderer {
             let buffer = self
                 .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("mkui-wgpu UI Vertices"),
+                    label: Some("mikui-wgpu UI Vertices"),
                     contents: bytemuck::cast_slice(&vertices),
                     usage: wgpu::BufferUsages::VERTEX,
                 });
@@ -917,7 +917,7 @@ impl Renderer {
                 // attachment when MSAA is active, resolving back into
                 // `intermediate_view`, never the resolved intermediate
                 // directly (see `backdrop::BackdropBlur`'s "Compositing back
-                // into the live MSAA attachment" doc note — mkui-wgpu#156).
+                // into the live MSAA attachment" doc note — mikui-wgpu#156).
                 // #336: a clip that has narrowed to nothing (e.g. an inner
                 // `ScrollArea` scrolled past an outer one's already-active
                 // clip) skips the whole backdrop draw rather than asking
@@ -970,7 +970,7 @@ impl Renderer {
         // See `present.wgsl` + ADR 0006 §"Color space + blending".
         {
             let mut present = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("mkui-wgpu Present Pass"),
+                label: Some("mikui-wgpu Present Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     depth_slice: None,
@@ -1060,7 +1060,7 @@ fn draw_pass_segment(
         },
     };
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("mkui-wgpu UI Pass"),
+        label: Some("mikui-wgpu UI Pass"),
         color_attachments: &[Some(color_attachment)],
         depth_stencil_attachment: None,
         timestamp_writes: None,
@@ -1163,7 +1163,7 @@ pub(crate) fn scissor_rect_px(
 /// Collect the [`PlacedSlugGlyph`]s carried by a primitive slice, in order.
 ///
 /// This is the scene-level seam between the renderer and the
-/// `mkui-vector2d-wgpu` adapter (#66): scenes carry Slug glyphs as
+/// `mikui-vector2d-wgpu` adapter (#66): scenes carry Slug glyphs as
 /// [`Primitive::SlugGlyph`] variants, and the ordered render path hands each
 /// `SlugGlyphs` command's slice here to recover the glyphs for that lane run.
 /// #67's outline text system emits these primitives directly, so its glyphs
@@ -1233,7 +1233,7 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::Plac
 /// through unchanged to [`AdapterPlacedStroke`] — no local reinterpretation of
 /// stroke units; `width_px` is already in the path's own unit space, scaled
 /// to screen pixels by `scale_px_per_unit` downstream exactly as the fill
-/// geometry is (see `mkui_vector2d_wgpu::PlacedStroke`'s own docs). An item
+/// geometry is (see `mikui_vector2d_wgpu::PlacedStroke`'s own docs). An item
 /// with neither `fill_color` nor `stroke` set paints nothing and contributes
 /// no paint to the result (checked here, not deferred to
 /// `encode_fill`/`encode_stroke`, though those would also skip it).
@@ -1319,7 +1319,7 @@ fn enable_presents_with_transaction(surface: &wgpu::Surface<'static>) {
 /// out of the window-bound path without changing its behavior (#106).
 pub(crate) fn device_descriptor() -> wgpu::DeviceDescriptor<'static> {
     wgpu::DeviceDescriptor {
-        label: Some("mkui-wgpu Device"),
+        label: Some("mikui-wgpu Device"),
         required_features: wgpu::Features::empty(),
         required_limits: wgpu::Limits::default(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
@@ -1370,11 +1370,11 @@ pub(crate) fn build_ui_pipeline(
     fragment_entry_point: &str,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("mkui-wgpu UI Shader"),
+        label: Some("mikui-wgpu UI Shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("ui_triangles.wgsl").into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("mkui-wgpu UI Pipeline Layout"),
+        label: Some("mikui-wgpu UI Pipeline Layout"),
         bind_group_layouts: &[],
         immediate_size: 0,
     });
@@ -1384,7 +1384,7 @@ pub(crate) fn build_ui_pipeline(
         write_mask: wgpu::ColorWrites::ALL,
     })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("mkui-wgpu UI Pipeline"),
+        label: Some("mikui-wgpu UI Pipeline"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
@@ -1415,7 +1415,7 @@ pub(crate) fn build_ui_pipeline(
 /// `TEXTURE_BINDING` so the present pass can sample it.
 fn create_intermediate_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("mkui-wgpu Linear Intermediate"),
+        label: Some("mikui-wgpu Linear Intermediate"),
         size: wgpu::Extent3d {
             width: width.max(1),
             height: height.max(1),
@@ -1441,7 +1441,7 @@ fn create_msaa_color_view(
         return None;
     }
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("mkui-wgpu UI MSAA Color"),
+        label: Some("mikui-wgpu UI MSAA Color"),
         size: wgpu::Extent3d {
             width: width.max(1),
             height: height.max(1),
@@ -1469,11 +1469,11 @@ fn build_present_pipeline(
     surface_format: wgpu::TextureFormat,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("mkui-wgpu Present Shader"),
+        label: Some("mikui-wgpu Present Shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("present.wgsl").into()),
     });
     let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("mkui-wgpu Present Bind Group Layout"),
+        label: Some("mikui-wgpu Present Bind Group Layout"),
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -1504,7 +1504,7 @@ fn build_present_pipeline(
         ],
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("mkui-wgpu Present Pipeline Layout"),
+        label: Some("mikui-wgpu Present Pipeline Layout"),
         bind_group_layouts: &[Some(&bind_group_layout)],
         immediate_size: 0,
     });
@@ -1515,7 +1515,7 @@ fn build_present_pipeline(
         write_mask: wgpu::ColorWrites::ALL,
     })];
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("mkui-wgpu Present Pipeline"),
+        label: Some("mikui-wgpu Present Pipeline"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
@@ -1540,7 +1540,7 @@ fn build_present_pipeline(
 
 fn create_present_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("mkui-wgpu Present Sampler"),
+        label: Some("mikui-wgpu Present Sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
         address_mode_w: wgpu::AddressMode::ClampToEdge,
@@ -1568,7 +1568,7 @@ fn present_flags_bytes(surface_is_srgb: bool) -> [u32; 4] {
 fn create_present_flags_buffer(device: &wgpu::Device, surface_is_srgb: bool) -> wgpu::Buffer {
     let data = present_flags_bytes(surface_is_srgb);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("mkui-wgpu Present Flags"),
+        label: Some("mikui-wgpu Present Flags"),
         contents: bytemuck::cast_slice(&data),
         usage: wgpu::BufferUsages::UNIFORM,
     })
@@ -1582,7 +1582,7 @@ fn create_present_bind_group(
     flags_buffer: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("mkui-wgpu Present Bind Group"),
+        label: Some("mikui-wgpu Present Bind Group"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
@@ -1693,13 +1693,13 @@ fn render_input_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkui_text::BitmapTextSystem;
+    use mikui_text::BitmapTextSystem;
 
     #[cfg(feature = "slug")]
     #[test]
     fn scene_slug_glyphs_collects_only_slug_primitives_in_order() {
-        use mkui_vector2d::Vec2;
-        use mkui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
         use std::sync::Arc;
 
         let make = |color: [f32; 4]| PlacedSlugGlyph {
@@ -1748,7 +1748,7 @@ mod tests {
 
     #[cfg(feature = "slug")]
     fn test_vector_path(fill_color: f32) -> crate::PlacedVectorPath {
-        use mkui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
+        use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
         use std::sync::Arc;
 
         crate::PlacedVectorPath {
@@ -1796,7 +1796,7 @@ mod tests {
     #[cfg(feature = "slug")]
     #[test]
     fn vector_path_paints_orders_fill_before_stroke_per_primitive_and_linearizes_color() {
-        use mkui_vector2d_wgpu::{LineCap, LineJoin, Stroke};
+        use mikui_vector2d_wgpu::{LineCap, LineJoin, Stroke};
 
         // Primitive A carries both a fill and a stroke; primitive B is
         // fill-only. The ordered output must be [A.fill, A.stroke, B.fill] —

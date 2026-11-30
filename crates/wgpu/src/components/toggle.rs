@@ -7,7 +7,7 @@
 //! thumb position in tests.
 //!
 //! Keyboard/gamepad operability (issue #190) is delivered by
-//! [`mkui_core::headless::Toggle`] — its `handle_key_down` already flips
+//! [`mikui_core::headless::Toggle`] — its `handle_key_down` already flips
 //! `checked` on `" "` / `"Enter"`, and is the hook a future gamepad-button
 //! mapping (#203) would call into. This widget only renders whatever
 //! `checked` the caller currently holds each frame; like every other widget
@@ -79,7 +79,7 @@ mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
     use crate::types::{Primitive, Size};
-    use mkui_core::headless::{HeadlessComponent, KeyboardInteractable, Toggle as HeadlessToggle};
+    use mikui_core::headless::{HeadlessComponent, KeyboardInteractable, Toggle as HeadlessToggle};
 
     fn rect() -> Rect {
         Rect::new(Point::new(10.0, 10.0), Size::new(40.0, 20.0))

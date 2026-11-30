@@ -37,7 +37,7 @@ use super::{
 };
 use crate::theme::CardStyle;
 use crate::{components, Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke};
-use mkui_vector2d_wgpu::SlugAdapter;
+use mikui_vector2d_wgpu::SlugAdapter;
 
 const W: u32 = 64;
 const H: u32 = 64;
@@ -226,7 +226,7 @@ fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
     ]
 }
 
-/// `cargo test -p mkui-wgpu --features 'gpu-tests slug' card_vector_vs_triangulated`
+/// `cargo test -p mikui-wgpu --features 'gpu-tests slug' card_vector_vs_triangulated`
 /// — the exact name Sprint 8 plan v2 §4.3 and issue #141's acceptance
 /// criteria name.
 ///

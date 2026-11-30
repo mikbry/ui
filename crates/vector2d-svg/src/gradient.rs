@@ -25,7 +25,7 @@ pub struct Stop {
 
 /// A gradient's geometry, already resolved from `objectBoundingBox`
 /// fractions into the painted shape's own local coordinate space (the same
-/// pre-[`mkui_vector2d::Affine2`] space as that shape's [`mkui_vector2d::VectorPath::commands`],
+/// pre-[`mikui_vector2d::Affine2`] space as that shape's [`mikui_vector2d::VectorPath::commands`],
 /// y-flipped identically — see [`crate::document`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GradientKind {

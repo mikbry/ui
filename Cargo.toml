@@ -7,7 +7,7 @@ members = [
     "crates/layout",           # Backend-neutral flex layout engine over AppTree (#63)
     "crates/vector2d",         # Backend-neutral 2D paths/curves + Slug glyph encoder (Sprint 7)
     "crates/vector2d-wgpu",      # Native WGPU adapter for Slug glyph blobs (Sprint 7, #66)
-    "crates/vector2d-svg",      # Sanitized-subset SVG parser + mkui-vector2d lowering (#201)
+    "crates/vector2d-svg",      # Sanitized-subset SVG parser + mikui-vector2d lowering (#201)
     "crates/wgpu",             # WGPU-facing scene primitives and declarative builders
     "crates/hud",              # Second-class, host-reusable HUD plumbing (ADR 0013, #290)
     "crates/web",              # Web/WASM renderer
@@ -20,24 +20,24 @@ members = [
     "examples/console-showcase", # Console/Terminal UI demo
     "examples/web-showcase",   # Web/WASM showcase
     "examples/web-recipe-smoke", # Standalone public web recipe browser smoke
-    "examples/shadcn-parity",  # mkui-web vs. pinned shadcn/ui side-by-side parity fixture (#278)
+    "examples/shadcn-parity",  # mikui-web vs. pinned shadcn/ui side-by-side parity fixture (#278)
     "examples/native-window",  # Native winit + wgpu window
     "examples/atoms-on-wgpu",  # Wgpu badge + dot atoms via AppTree (Sprint 5)
     "examples/native-showcase", # Cross-binding showcase on the wgpu backend (Sprint 5)
     "examples/component-gallery", # Native catalogue of every contract-level component (#310)
     "examples/text",           # Minimal Slug + bitmap text smoke binary (Sprint 7 #67)
     "examples/vector-showcase", # Sprint 8 Wave 2: vector-primitives showcase (#143)
-    "examples/host-embed-wgpu", # Host-owned GPU and frame: lit 3D scene + mkui HUD in one submission (#175)
+    "examples/host-embed-wgpu", # Host-owned GPU and frame: lit 3D scene + mikui HUD in one submission (#175)
     "examples/wgpu-screenshot", # Headless wgpu screenshot capture via #106's offscreen harness (#354)
 ]
 
 # The backend-pinned showcase examples each enable a primary backend feature
-# on the `mkui` bridge crate (`console` / `web` / `wgpu`). Since #102 the
+# on the `mikui` bridge crate (`console` / `web` / `wgpu`). Since #102 the
 # bridge enforces exactly one primary backend at compile time (no silent
 # precedence — see ADR 0006). Cargo unifies a shared dependency's features
 # across every member built in one invocation, so building them all together
 # (`cargo build`, `cargo test --workspace`, …) would enable conflicting
-# backends on `mkui` at once and trip the `compile_error!` guard.
+# backends on `mikui` at once and trip the `compile_error!` guard.
 #
 # `default-members` therefore excludes them from bare/aggregate commands; they
 # build package-aware (`cargo build -p console-showcase`, the `trunk` wasm
@@ -102,8 +102,8 @@ ratatui = "0.28"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
-# Image decode (mkui-core's `Image` component, #196). `png` was previously
-# only an `mkui-wgpu` dev-dependency (golden-image comparison in tests);
+# Image decode (mikui-core's `Image` component, #196). `png` was previously
+# only an `mikui-wgpu` dev-dependency (golden-image comparison in tests);
 # it is pinned to the same version here. `image-webp` is the image-rs
 # project's own pure-Rust WebP decoder — no `unsafe`, same vetted lineage as
 # `png`. Deliberately narrow: no general multi-format decoder (`image`), no
@@ -111,7 +111,7 @@ serde_json = "1.0"
 png = "0.17.16"
 image-webp = "0.2"
 
-# Native rendering (mkui-wgpu)
+# Native rendering (mikui-wgpu)
 wgpu = "30.0.1"
 winit = "0.30.12"
 bytemuck = { version = "1.25.0", features = ["derive"] }

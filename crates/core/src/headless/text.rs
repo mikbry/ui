@@ -2,10 +2,10 @@ use super::traits::{Focusable, HeadlessComponent};
 use crate::event::Event;
 use crate::state::State;
 
-// `TextVariant` lives in `mkui-runtime` so every binding sees the same enum
-// without going through `mkui-core`. The re-export keeps the historical
-// `mkui_core::headless::TextVariant` path stable.
-pub use mkui_runtime::TextVariant;
+// `TextVariant` lives in `mikui-runtime` so every binding sees the same enum
+// without going through `mikui-core`. The re-export keeps the historical
+// `mikui_core::headless::TextVariant` path stable.
+pub use mikui_runtime::TextVariant;
 
 /// State for a text component
 #[derive(Debug, Clone, Default)]

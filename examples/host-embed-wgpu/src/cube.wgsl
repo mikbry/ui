@@ -1,7 +1,7 @@
 // The host's own lit 3D pass (#175 demo). Per-face Lambertian shading is
 // baked into each vertex's color on the CPU (see `build_cube_vertices` in
 // main.rs) rather than computed here — the shader only projects and shades
-// through; this keeps the pass's GPU side identical in shape to mkui's own
+// through; this keeps the pass's GPU side identical in shape to mikui's own
 // UI pipeline (`ui_triangles.wgsl`), which also receives pre-shaded
 // per-vertex color.
 

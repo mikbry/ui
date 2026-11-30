@@ -4,11 +4,11 @@
 //! repetition (extra coordinate groups after a command letter reuse it,
 //! with `M`/`m` repeating as `L`/`l`), the `S`/`T` smooth-reflection rule,
 //! and elliptical arcs (lowered to cubics by [`crate::arc`]). Output is a
-//! flat [`mkui_vector2d::PathCommand`] list in the **same SVG (y-down)
+//! flat [`mikui_vector2d::PathCommand`] list in the **same SVG (y-down)
 //! space** the numbers were authored in — see [`crate::transform`] for why
 //! the y-flip is deferred to [`crate::document`].
 
-use mkui_vector2d::{PathCommand, Vec2};
+use mikui_vector2d::{PathCommand, Vec2};
 
 use crate::arc::arc_to_cubics;
 use crate::number::NumberScanner;

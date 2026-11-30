@@ -1,37 +1,37 @@
-# Makefile for mkui C++ example
-TARGET = mkui_cpp_example
+# Makefile for mikui C++ example
+TARGET = mikui_cpp_example
 CXX = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra -O2
 
 # Paths
-MKUI_ROOT = ../..
-MKUI_C_TARGET = $(MKUI_ROOT)/target/release
-MKUI_C_INCLUDE = $(MKUI_ROOT)/crates/c/include
-MKUI_CPP_INCLUDE = $(MKUI_ROOT)/bindings/cpp
+MIKUI_ROOT = ../..
+MIKUI_C_TARGET = $(MIKUI_ROOT)/target/release
+MIKUI_C_INCLUDE = $(MIKUI_ROOT)/crates/c/include
+MIKUI_CPP_INCLUDE = $(MIKUI_ROOT)/bindings/cpp
 
 # Source files
 SOURCES = main.cpp
 
 # Library paths and names
-LDFLAGS = -L$(MKUI_C_TARGET)
-LIBS = -lmkui_c -ldl -lpthread -lm
+LDFLAGS = -L$(MIKUI_C_TARGET)
+LIBS = -lmikui_c -ldl -lpthread -lm
 
 # Include paths
-INCLUDES = -I$(MKUI_C_INCLUDE) -I$(MKUI_CPP_INCLUDE)
+INCLUDES = -I$(MIKUI_C_INCLUDE) -I$(MIKUI_CPP_INCLUDE)
 
 # Default target
 all: $(TARGET)
 
 # Build the Rust library first
-$(MKUI_C_TARGET)/libmkui_c.a:
-	cd $(MKUI_ROOT) && cargo build --release -p mkui-c
+$(MIKUI_C_TARGET)/libmikui_c.a:
+	cd $(MIKUI_ROOT) && cargo build --release -p mikui-c
 
 # Generate the C header
-$(MKUI_C_INCLUDE)/mkui_c.h: $(MKUI_C_TARGET)/libmkui_c.a
+$(MIKUI_C_INCLUDE)/mikui_c.h: $(MIKUI_C_TARGET)/libmikui_c.a
 	# Header is generated as part of the build process
 
 # Build the C++ example
-$(TARGET): $(SOURCES) $(MKUI_C_TARGET)/libmkui_c.a $(MKUI_C_INCLUDE)/mkui_c.h
+$(TARGET): $(SOURCES) $(MIKUI_C_TARGET)/libmikui_c.a $(MIKUI_C_INCLUDE)/mikui_c.h
 	$(CXX) $(CXXFLAGS) $(INCLUDES) $(SOURCES) $(LDFLAGS) $(LIBS) -o $(TARGET)
 
 # Clean build artifacts
@@ -40,7 +40,7 @@ clean:
 
 # Clean everything including Rust artifacts
 clean-all: clean
-	cd $(MKUI_ROOT) && cargo clean
+	cd $(MIKUI_ROOT) && cargo clean
 
 # Run the example
 run: $(TARGET)

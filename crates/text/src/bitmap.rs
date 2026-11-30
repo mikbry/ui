@@ -27,7 +27,7 @@ use crate::system::{
 };
 
 /// Family name reported by [`TextSystem::families`] for the bitmap face.
-pub const BITMAP_FAMILY: &str = "mkui-bitmap-5x7";
+pub const BITMAP_FAMILY: &str = "mikui-bitmap-5x7";
 
 /// Width of a bitmap glyph cell, in source pixels (before scale).
 pub const GLYPH_CELL_WIDTH_PX: f32 = 5.0;

@@ -1,14 +1,14 @@
 #![forbid(unsafe_code)]
-//! # mkui-web — WebAssembly/DOM backend for mkui
+//! # mikui-web — WebAssembly/DOM backend for mikui
 //!
-//! `mkui-web` is one of the *backend crates* of the mkui workspace. It
-//! consumes the shared component contract defined in [`mkui_core`] and
+//! `mikui-web` is one of the *backend crates* of the mikui workspace. It
+//! consumes the shared component contract defined in [`mikui_core`] and
 //! turns it into a live DOM tree via `wasm-bindgen` and `web-sys`.
 //!
-//! ## Module layout (aligned with [`mkui_console`] / [`mkui_wgpu`])
+//! ## Module layout (aligned with [`mikui_console`] / [`mikui_wgpu`])
 //!
 //! Every backend exposes the same five-module shape so the bridge crate
-//! ([`mkui`]) can dispatch against a uniform surface and follow-up backends
+//! ([`mikui`]) can dispatch against a uniform surface and follow-up backends
 //! have a template to copy:
 //!
 //! - [`app`] — backend app object ([`app::WebApp`]); long-lived state
@@ -16,11 +16,11 @@
 //! - [`renderer`] — output surface ([`renderer::WebRenderer`]); the only
 //!   place that owns the root DOM element and handles mounting/clearing.
 //! - [`components`] — backend-specific projections of the
-//!   [`mkui_core::components`] tree ([`components::WebButton`],
+//!   [`mikui_core::components`] tree ([`components::WebButton`],
 //!   [`components::WebToggle`]) that pair headless logic with concrete
 //!   `web_sys::Element` wrappers.
-//! - [`high_level`] — the [`Mkui`] entry point that composes the three
-//!   above; this is what the bridge crate ([`mkui`]) re-exports.
+//! - [`high_level`] — the [`Mikui`] entry point that composes the three
+//!   above; this is what the bridge crate ([`mikui`]) re-exports.
 //! - [`prelude`] — one-glob import for end users.
 //!
 //! The [`utils`] module contains tiny `window()` / `document()` helpers
@@ -31,24 +31,24 @@
 //! Dispatch goes through the [`render::WebRendererRegistry`] in [`render`].
 //! Downstream crates that ship their own components implement
 //! [`render::CustomWebRenderable`] on their types and call
-//! [`Mkui::register`](high_level::Mkui::register) at app construction; the
-//! built-in [`mkui_core::components::View`] /
-//! [`Text`](mkui_core::components::Text) /
-//! [`Button`](mkui_core::components::Button) all flow through the same
+//! [`Mikui::register`](high_level::Mikui::register) at app construction; the
+//! built-in [`mikui_core::components::View`] /
+//! [`Text`](mikui_core::components::Text) /
+//! [`Button`](mikui_core::components::Button) all flow through the same
 //! path. See [`render`] for the full contract.
 //!
 //! ## What does *not* belong here
 //!
 //! Cross-platform component types, headless logic, theme primitives, layout
-//! contracts, and input event shapes live in [`mkui_core`]. The web backend
+//! contracts, and input event shapes live in [`mikui_core`]. The web backend
 //! depends on the contract crate — it never redefines those types.
 //!
-//! [`mkui`]: https://docs.rs/mkui
-//! [`mkui_console`]: https://docs.rs/mkui-console
-//! [`mkui_wgpu`]: https://docs.rs/mkui-wgpu
+//! [`mikui`]: https://docs.rs/mikui
+//! [`mikui_console`]: https://docs.rs/mikui-console
+//! [`mikui_wgpu`]: https://docs.rs/mikui-wgpu
 
 /// Opt-in default Card chrome and disabled Button styling, without a global
-/// reset or theme mutation. Order `mkui-defaults` after reset/base layers and
+/// reset or theme mutation. Order `mikui-defaults` after reset/base layers and
 /// before application override layers; CSS variables and consumer rules override
 /// the defaults. See the crate README for Tailwind layer ordering.
 pub const DEFAULT_COMPONENT_CSS: &str = include_str!("../styles.css");
@@ -63,7 +63,7 @@ pub mod utils;
 
 pub use app::WebApp;
 pub use components::{WebButton, WebToggle};
-pub use high_level::Mkui;
+pub use high_level::Mikui;
 // `ThemeSelector` was removed in Sprint 4 (issue #51) — the v0.4.x version
 // implemented `WebRenderable` directly, which the runtime substrate
 // rewrite obsoleted. Restoring it as a real component that lowers through

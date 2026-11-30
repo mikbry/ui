@@ -1,7 +1,7 @@
 # Public web recipe browser smoke
 
-This standalone consumer uses `mkui_web::Mkui`, shared `Card`/`Button` builders,
-and `mkui_web::DEFAULT_COMPONENT_CSS`. It imports no showcase CSS or components
+This standalone consumer uses `mikui_web::Mikui`, shared `Card`/`Button` builders,
+and `mikui_web::DEFAULT_COMPONENT_CSS`. It imports no showcase CSS or components
 and requires no npm dependencies or Tailwind compilation.
 
 From the repository root, using the Rust toolchain with the WASM target installed:
@@ -21,7 +21,7 @@ selection and native disabled semantics; this is not a trusted OS input test.
 
 For an automated smoke, a headless Chromium invocation can use `--dump-dom
 --virtual-time-budget=10000` against the served URL; require `data-smoke="pass"`
-in its output. `pkg/` is generated and ignored. `cargo test -p mkui-web` is a
+in its output. `pkg/` is generated and ignored. `cargo test -p mikui-web` is a
 separate host-only contract suite and does not replace this browser check.
 
 ## Tailwind cascade regression

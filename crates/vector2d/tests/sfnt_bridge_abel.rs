@@ -5,13 +5,13 @@
 
 use std::sync::Arc;
 
-use mkui_vector2d::{
+use mikui_vector2d::{
     extract_slug_glyph, Affine2Fixed, FontId, FontIdAllocator, SfntFace, SlugBlobCache, SlugConfig,
     SlugGlyphKey, TextExtractionError, VariationSettings,
 };
 
-// The Abel fixture is owned by the `mkui-text` crate's test tree; this suite
-// consumes it through `mkui-vector2d`'s public re-exports, the same pattern
+// The Abel fixture is owned by the `mikui-text` crate's test tree; this suite
+// consumes it through `mikui-vector2d`'s public re-exports, the same pattern
 // `tests/slug_slice.rs` (#67) already uses.
 const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
 
@@ -43,7 +43,7 @@ fn glyph_m_matches_the_calibrated_font_unit_bounds() {
 
     let glyph = extract_slug_glyph(&mut cache, key_for(font_id, gid as u32), &face).unwrap();
 
-    // Same calibrated bounds `mkui-text`'s sfnt_abel.rs oracle asserts.
+    // Same calibrated bounds `mikui-text`'s sfnt_abel.rs oracle asserts.
     assert_eq!(
         (
             glyph.bounds.x_min,

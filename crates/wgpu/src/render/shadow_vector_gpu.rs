@@ -38,7 +38,7 @@ use crate::components::panel;
 use crate::tessellation::tessellate_scene;
 use crate::theme::{PanelStyle, ShadowStyle};
 use crate::types::{Color, CornerRadii, Insets, Point, Rect, Scene, Shadow, Size, Stroke};
-use mkui_vector2d_wgpu::SlugAdapter;
+use mikui_vector2d_wgpu::SlugAdapter;
 
 const W: u32 = 64;
 const H: u32 = 64;

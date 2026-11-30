@@ -104,11 +104,11 @@ pub enum InputEvent {
     Blur,
 }
 
-/// Outcome of routing one host-forwarded event through mkui's input router.
+/// Outcome of routing one host-forwarded event through mikui's input router.
 ///
 /// An embedding host (e.g. a `wgpu` game forwarding `winit` events into
-/// mkui, per the embedding contract tracked at #173/#176) needs a per-event
-/// answer to "did mkui want this?" so it knows whether to also feed the
+/// mikui, per the embedding contract tracked at #173/#176) needs a per-event
+/// answer to "did mikui want this?" so it knows whether to also feed the
 /// event to its own gameplay input (movement, camera look, hotkeys, ...).
 /// `Routed` is that answer. Each backend's concrete router (hit-testing,
 /// pointer capture, keyboard focus) decides the value; this type is just
@@ -116,11 +116,11 @@ pub enum InputEvent {
 /// consumed/not-consumed contract.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Routed {
-    /// mkui consumed the event. The host must not also act on it — e.g. a
+    /// mikui consumed the event. The host must not also act on it — e.g. a
     /// click that landed on a HUD button, or a key swallowed by a focused
     /// text field.
     Consumed,
-    /// mkui had no interest in the event. The host's own input layer is
+    /// mikui had no interest in the event. The host's own input layer is
     /// free to process it as usual. The default: absent any other signal,
     /// an event is the host's.
     #[default]
@@ -128,7 +128,7 @@ pub enum Routed {
 }
 
 impl Routed {
-    /// Build a `Routed` from a boolean "did mkui want this" predicate.
+    /// Build a `Routed` from a boolean "did mikui want this" predicate.
     /// Lets callers write `Routed::from_consumed(hit.is_some())` instead of
     /// a manual `if`.
     pub fn from_consumed(consumed: bool) -> Self {

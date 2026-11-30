@@ -7,7 +7,7 @@
 //! no floating-point ambiguity and no pre-hashed lossy summaries.
 //!
 //! These are text/font domain types — they deliberately do **not** depend on
-//! `mkui-vector2d`. Scene/layout placement is not an outline transform and
+//! `mikui-vector2d`. Scene/layout placement is not an outline transform and
 //! must never enter a cache key; only the outline-local transform does.
 
 use crate::system::TextError;

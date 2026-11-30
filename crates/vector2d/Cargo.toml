@@ -1,5 +1,5 @@
 [package]
-name = "mkui-vector2d"
+name = "mikui-vector2d"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,4 +10,4 @@ description = "Backend-neutral 2D path/curve model + deterministic Slug glyph cu
 
 [dependencies]
 thiserror = { workspace = true }
-mkui-text = { path = "../text" }
+mikui-text = { path = "../text" }

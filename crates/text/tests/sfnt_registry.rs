@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use mkui_text::{
+use mikui_text::{
     Affine2Fixed, CompositeTextSystem, FontId, FontQuery, FontSource, LayoutSpec, OutlineKey,
     TextAlign, TextEngine, TextError, TextRenderClass, TextSystem, VariationSettings,
 };
@@ -100,16 +100,16 @@ fn provider_local_id_reverse_routes_outline_requests() {
     );
 
     // A Slug/outline face is not CPU-rasterized: typed UnsupportedRaster.
-    let raster_key = mkui_text::GlyphCacheKey {
+    let raster_key = mikui_text::GlyphCacheKey {
         font_id: id,
         font_generation: 0,
         glyph_id: gid as u32,
         size_px_q26_6: 24 * 64,
         variations: VariationSettings::empty(),
-        format: mkui_text::GlyphFormat::Alpha,
+        format: mikui_text::GlyphFormat::Alpha,
         subpixel_variant: 0,
         synthesis_flags: 0,
-        hinting: mkui_text::HintingMode::None,
+        hinting: mikui_text::HintingMode::None,
         transform: Affine2Fixed::IDENTITY,
     };
     assert_eq!(
@@ -391,7 +391,7 @@ fn slug_lane_caps_at_max_lines_and_ellipsizes_the_tail() {
         Some(gid) => last_glyph.glyph_id == gid as u32,
         None => {
             let dot_slug = face.glyph_index('.').map(|g| g as u32);
-            let dot_bitmap = mkui_text::normalize_bitmap_char('.') as u32;
+            let dot_bitmap = mikui_text::normalize_bitmap_char('.') as u32;
             Some(last_glyph.glyph_id) == dot_slug.map(Some).unwrap_or(Some(dot_bitmap))
         }
     };
