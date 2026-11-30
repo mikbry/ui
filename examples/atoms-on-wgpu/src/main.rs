@@ -179,6 +179,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &std::collections::HashMap::new(),
             hovered_node: None,
         };

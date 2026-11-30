@@ -234,6 +234,16 @@ pub struct WalkOptions<'a> {
     pub theme: WgpuTheme,
     pub text_system: &'a dyn TextSystem,
     pub slug_font_id: Option<FontId>,
+    /// Blink-timer phase (#351) for the currently-[`AppTree::focused_text_field`]
+    /// — `render_text_field` paints a caret only while this is `true`.
+    /// Unrelated to `focused` itself: a field's input chrome stays steady
+    /// (fill/stroke/placeholder) regardless of blink phase, only the caret
+    /// bar it draws through [`crate::components::text_field_editable`]
+    /// toggles. `true` is the correct default for every caller that has no
+    /// blink timer of its own (every test, `examples/atoms-on-wgpu`,
+    /// headless `walk_app_tree` callers) — it reproduces the pre-#351
+    /// steady-caret behavior rather than silently going dark.
+    pub caret_visible: bool,
     /// Live scroll offset per `ScrollArea` node (#328) — see
     /// [`WgpuRenderCtx::scroll_offsets`]'s doc comment. The common case
     /// (no live host, or nothing scrolled yet) passes an empty map; a
@@ -841,6 +851,8 @@ fn walk_app_tree_inner(
             scroll_offsets: &clamped_scroll_offsets,
             scroll_content_lens: &scroll_content_lens,
             hovered_node: options.hovered_node,
+            slug_font_id: options.slug_font_id,
+            caret_visible: options.caret_visible,
         };
 
         if let Some(root) = tree.get(tree.root()) {
@@ -1087,14 +1099,27 @@ fn walk_node(
         NodeKind::Button(b) => {
             render_button(node, b, ctx, rect.unwrap_or_else(fallback_rect), layouts)
         }
-        NodeKind::TextField(f) => render_text_field(
-            tree,
-            node,
-            f,
-            ctx,
-            rect.unwrap_or_else(fallback_rect),
-            layouts,
-        ),
+        NodeKind::TextField(f) => {
+            // #351: a focused field's caret visibility is the host's own
+            // blink-timer phase (`ctx.caret_visible`), which never touches
+            // `AppTree::subtree_revision` — without this, `walk_node_or_cached`
+            // would freeze the caret at whatever phase it was in when this
+            // subtree was first cached, the same hazard `render_scroll_area`
+            // already guards against for live scroll offset (see its own
+            // `stats.saw_custom = true` above). An unfocused field paints no
+            // caret regardless of blink phase, so it's still safely cacheable.
+            if !f.disabled && tree.focused_text_field() == Some(node.id) {
+                stats.saw_custom = true;
+            }
+            render_text_field(
+                tree,
+                node,
+                f,
+                ctx,
+                rect.unwrap_or_else(fallback_rect),
+                layouts,
+            )
+        }
         NodeKind::Image(img) => {
             render_image(node, img, ctx, rect.unwrap_or_else(fallback_rect), layouts)
         }
@@ -1673,7 +1698,19 @@ fn render_text_field(
 
     let state =
         crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
-    let text_rect = crate::components::text_field_editable(ctx.scene, rect, &state, style, focused);
+    // #351: the caret itself additionally blinks on top of `focused` — the
+    // chrome (`style`, from `focused` above) stays steady regardless of
+    // blink phase, matching a real `<input>` whose border doesn't flicker.
+    let show_caret = focused && ctx.caret_visible;
+    let text_rect = crate::components::text_field_editable(
+        ctx.scene,
+        rect,
+        &state,
+        style,
+        ctx.text_system,
+        ctx.slug_font_id.unwrap_or(FontId::BITMAP),
+        show_caret,
+    );
 
     // The placeholder is never part of `TextEditState` (#185's logical
     // model has no notion of one) — painted separately, only while the
@@ -1952,6 +1989,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
@@ -2019,6 +2057,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
@@ -2167,6 +2206,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
@@ -2179,6 +2219,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: Some(font_id),
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
@@ -2441,6 +2482,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets,
             hovered_node: None,
         };
@@ -3195,6 +3237,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
             hovered_node: None,
         };
@@ -3208,6 +3251,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &offsets_5,
             hovered_node: None,
         };
@@ -3391,6 +3435,160 @@ mod tests {
         );
     }
 
+    /// The caret additionally requires `WalkOptions::caret_visible` (#351)
+    /// — a focused field with the blink phase currently "off" paints no
+    /// caret, the same box-only output as an unfocused field. Distinct
+    /// from `caret_paints_only_while_the_field_is_focused`: that test
+    /// covers the `focused` axis, this one the blink-phase axis built on
+    /// top of it.
+    #[test]
+    fn caret_hides_while_focused_but_the_blink_phase_is_off() {
+        let mut core = CoreMkui::new().child(mkui_core::components::TextField::new("hi"));
+        let field = texts_first_node(&core);
+        core.tree_mut().focus_text_field(field);
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: false,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+        let quads = out
+            .scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .count();
+        assert_eq!(
+            quads, 1,
+            "a focused field must still omit the caret bar while the blink phase is off"
+        );
+    }
+
+    /// #351 regression: before the walker's `NodeKind::TextField` arm
+    /// poisoned caching for the currently-focused field,
+    /// `walk_app_tree_cached` would splice the first-cached caret
+    /// visibility back in on every later call with the same
+    /// `subtree_revision`/`rect`/`foreground` — exactly the state a blink
+    /// timer produces frame to frame (nothing in the tree itself changes,
+    /// only `WalkOptions::caret_visible`) — silently freezing the caret
+    /// instead of letting it blink.
+    #[test]
+    fn focused_field_caret_blink_is_never_served_stale_from_the_cache() {
+        let mut core = CoreMkui::new().child(mkui_core::components::TextField::new("hi"));
+        let field = texts_first_node(&core);
+        core.tree_mut().focus_text_field(field);
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+
+        let visible_options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+        };
+        let (visible_out, _) =
+            walk_app_tree_cached(core.tree(), &registry, &visible_options, &mut cache)
+                .expect("walk (visible)");
+        let visible_quads = visible_out
+            .scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .count();
+
+        let hidden_options = WalkOptions {
+            caret_visible: false,
+            ..visible_options
+        };
+        let (hidden_out, _) =
+            walk_app_tree_cached(core.tree(), &registry, &hidden_options, &mut cache)
+                .expect("walk (hidden)");
+        let hidden_quads = hidden_out
+            .scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .count();
+
+        assert_eq!(
+            visible_quads,
+            hidden_quads + 1,
+            "toggling caret_visible across two cached walks of the same \
+             unchanged tree must still toggle the painted caret bar, not \
+             replay the first walk's cached primitives"
+        );
+    }
+
+    /// #351 core regression: before real glyph measurement, the caret
+    /// advanced by a flat `font_size_px * 0.5` per char regardless of
+    /// which characters were actually typed, so four narrow "i"s and four
+    /// wide "m"s landed the caret at the exact same x. Against a real
+    /// proportional face (Abel, via Slug), they must not — mirrors
+    /// `button_measurement_honors_the_selected_slug_font_not_bitmap_metrics`'s
+    /// fixture setup.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+    #[test]
+    fn caret_measurement_honors_the_selected_slug_font_not_a_flat_per_char_guess() {
+        use mkui_text::CompositeTextSystem;
+
+        // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
+        // fixture, never bundled into this crate's shipped (non-test) code.
+        const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let registry = WgpuRendererRegistry::with_defaults();
+
+        let caret_x_for = |value: &str| -> f32 {
+            let mut core = CoreMkui::new().child(mkui_core::components::TextField::new(value));
+            let field = texts_first_node(&core);
+            core.tree_mut().focus_text_field(field);
+            let options = WalkOptions {
+                viewport: Size::new(800.0, 600.0),
+                theme: WgpuTheme::default(),
+                text_system: &text_system,
+                slug_font_id: Some(font_id),
+                caret_visible: true,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+            };
+            let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) if q.rect.size.width <= 1.5 => Some(q.rect.origin.x),
+                    _ => None,
+                })
+                .next_back()
+                .expect("caret quad present")
+        };
+
+        let narrow_end = caret_x_for("iiii");
+        let wide_end = caret_x_for("mmmm");
+
+        assert!(
+            wide_end > narrow_end,
+            "real glyph measurement must place the caret further right \
+             after four wide 'm's than after four narrow 'i's \
+             (narrow={narrow_end}, wide={wide_end})"
+        );
+    }
+
     /// Disabled chrome keeps one inert silhouette in paint order, without
     /// the active button's expanded touch target.
     #[test]
@@ -3477,6 +3675,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
         };
@@ -3541,6 +3740,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
         };
@@ -3876,6 +4076,7 @@ mod tests {
             theme,
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
@@ -4041,6 +4242,7 @@ mod tests {
                     theme: WgpuTheme::default(),
                     text_system: &text_system,
                     slug_font_id: None,
+                    caret_visible: true,
                     scroll_offsets: &HashMap::new(),
                     hovered_node: None,
                 };
@@ -4198,6 +4400,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
@@ -4288,6 +4491,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
@@ -4339,6 +4543,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
@@ -4402,6 +4607,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: empty_scroll_offsets(),
             hovered_node: None,
         }
@@ -4670,6 +4876,7 @@ mod tests {
             theme: theme_b,
             text_system: &text_system,
             slug_font_id: None,
+            caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
         };
