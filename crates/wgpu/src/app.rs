@@ -724,6 +724,28 @@ impl WgpuApp {
                 self.scroll_drag = None;
             }
         }
+        // #294 review follow-up: this walk's `hit_tests` just replaced the
+        // ones `update_hovered_node` last checked against — any
+        // geometry-changing rebuild (a wheel/keyboard scroll, an
+        // action-fired layout change, a resize, or any other dirty-tree
+        // rebuild) can move a different control under a *stationary*
+        // cursor, and a caller (`WindowEvent::MouseWheel`'s own arm, for
+        // one — the confirmed report) is not required to know to recheck
+        // hover itself. Rechecking here, unconditionally, after every
+        // rebuild regardless of what triggered it, is the one place that
+        // can never miss a case: every rebuild path in this file funnels
+        // through this function. `self.scene`/`self.hit_tests` just
+        // assigned above were walked under the *previous* `hovered_node`
+        // (`options.hovered_node`, captured before this walk even ran), so
+        // a change here means they're already stale — re-walk once more
+        // under the corrected value rather than returning a stale-colored
+        // scene and relying on some future event to fix it. A fixed
+        // cursor position against now-fixed `hit_tests` can only flip
+        // `update_hovered_node`'s filtered result once, so this recurses
+        // at most one extra level in practice.
+        if self.update_hovered_node() {
+            return self.try_rebuild_scene_from_tree();
+        }
         true
     }
 
@@ -2677,6 +2699,92 @@ mod tests {
             app.pointer.armed(),
             Some(hit_after.node),
             "a click at the scrolled button's new position must hit it"
+        );
+    }
+
+    /// Review follow-up on #294 (PR #360): scrolling content so a
+    /// *different* control ends up under a stationary cursor must move
+    /// `hovered_node` to it — and off whatever control the cursor used to
+    /// sit over — even though the mouse itself never moves.
+    /// `apply_wheel_to_scroll_area` then `rebuild_scene_from_tree` is
+    /// exactly the sequence `WindowEvent::MouseWheel`'s own arm runs; the
+    /// fix lives inside `try_rebuild_scene_from_tree` itself (it reruns
+    /// `update_hovered_node` against the fresh post-walk `hit_tests` and
+    /// walks once more if that changed something), so this test
+    /// deliberately never calls `update_hovered_node` or
+    /// `update_cursor_raw` after the initial cursor placement — proving
+    /// the plain rebuild path alone is enough, with no caller-side
+    /// reconciliation required.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scrolling_under_a_stationary_cursor_moves_hover_to_the_newly_positioned_button() {
+        use crate::types::Point;
+        use mkui_core::components::{Button, Mkui as CoreMkui, ScrollArea, View};
+
+        // The box is exactly one button tall (`h-9` = 9 * 4px = 36px,
+        // matching `BUTTON_HEIGHT_PX`'s theme default), so only one of
+        // the two stacked buttons is ever in view at a time, and a full
+        // scroll moves the second one into exactly the screen region the
+        // first one occupied — the cursor never has to move for a
+        // different node to end up under it.
+        let core = CoreMkui::new().child(
+            ScrollArea::new().class("h-9").child(
+                View::new()
+                    .child(Button::new("Alpha").class("hover:bg-card"))
+                    .child(Button::new("Beta").class("hover:bg-card")),
+            ),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+
+        // A point squarely inside the button's own body (it's narrower
+        // than the full-width box, and this must land clear of its
+        // touch-target padding slivers too — not just anywhere in the
+        // box) — and never moved again for the rest of this test.
+        let stationary = Point::new(scroll_rect.origin.x + 32.0, scroll_rect.origin.y + 18.0);
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            stationary.x as f64 * effective,
+            stationary.y as f64 * effective,
+        );
+        app.rebuild_scene_from_tree();
+        let alpha_node = crate::pointer::hit_test(&app.hit_tests, stationary)
+            .expect("the stationary point must be hit-testable before any scroll")
+            .node;
+        assert_eq!(
+            app.hovered_node,
+            Some(alpha_node),
+            "sanity: the stationary cursor must start out hovering Alpha"
+        );
+
+        // Scroll far enough to fully replace Alpha with Beta in the box.
+        assert!(
+            app.apply_wheel_to_scroll_area(MouseScrollDelta::LineDelta(0.0, -3.0)),
+            "a wheel event over the ScrollArea must change its stored offset"
+        );
+        assert!(app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0);
+
+        // The real `WindowEvent::MouseWheel` arm's own call. No cursor
+        // motion, no explicit `update_hovered_node` call here.
+        app.rebuild_scene_from_tree();
+
+        let beta_node = crate::pointer::hit_test(&app.hit_tests, stationary)
+            .expect("the stationary point must be hit-testable after scrolling")
+            .node;
+        assert_ne!(
+            beta_node, alpha_node,
+            "sanity: a different node now occupies the stationary point"
+        );
+        assert_eq!(
+            app.hovered_node,
+            Some(beta_node),
+            "hover must move to the newly-positioned button even though the mouse never moved"
         );
     }
 
