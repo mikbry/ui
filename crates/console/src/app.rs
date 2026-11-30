@@ -127,6 +127,23 @@ impl ConsoleApp {
             self.scroll_page = max_index;
         }
     }
+
+    /// Snap `selected_index` back into `[0, len)` (`0` if `len == 0`) —
+    /// needed once a `ScrollArea` can page (#337): paging to a page with
+    /// fewer controls than the previous one shrinks `len` out from under
+    /// an already-advanced cursor the same way a rebuilt tree's shorter
+    /// content can shrink `clamp_scroll_page`'s own bound. Without this,
+    /// an index that was valid on a longer page silently survives onto a
+    /// shorter one — nothing renders as selected, and Enter/Space land on
+    /// whatever stale index `self.selectables.get(...)` happens to miss.
+    /// Called from `Mkui::build_layout` right after `self.selectables` is
+    /// rebuilt, mirroring `clamp_scroll_page`'s own call site and shape.
+    pub fn clamp_selected_index(&mut self, len: usize) {
+        let max_index = len.saturating_sub(1);
+        if self.selected_index > max_index {
+            self.selected_index = max_index;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -204,6 +221,33 @@ mod tests {
             app.scroll_page(),
             1,
             "clamping against a larger total must not move an in-range page"
+        );
+    }
+
+    #[test]
+    fn clamp_selected_index_snaps_back_into_range() {
+        let mut app = ConsoleApp::new().unwrap();
+        app.set_selected_index(19);
+
+        app.clamp_selected_index(5);
+        assert_eq!(
+            app.selected_index(),
+            4,
+            "index 19 must clamp down to the last valid index of 5 selectables"
+        );
+
+        app.clamp_selected_index(10);
+        assert_eq!(
+            app.selected_index(),
+            4,
+            "clamping against a larger len must not move an in-range index"
+        );
+
+        app.clamp_selected_index(0);
+        assert_eq!(
+            app.selected_index(),
+            0,
+            "an empty selectables list must clamp to 0, not underflow"
         );
     }
 }

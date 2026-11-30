@@ -236,15 +236,11 @@ impl Mkui {
     }
 
     fn build_layout(&mut self) {
-        let mut layout = Vec::new();
-        let mut selectables = Vec::new();
         let (_, height) = self.app.renderer().size();
-        let scroll = ScrollWindow {
-            page: self.app.scroll_page(),
-            page_lines: scroll_window_lines(height),
-        };
-        let total_pages = walk_tree(self.core.tree(), &mut layout, &mut selectables, scroll);
-        self.app.clamp_scroll_page(total_pages);
+        let (layout, selectables, stats) =
+            build_layout_for_height(self.core.tree(), self.app.scroll_page(), height);
+        self.app.clamp_scroll_page(stats.max_total_pages);
+        self.app.clamp_selected_index(selectables.len());
         self.layout = layout;
         self.selectables = selectables;
     }
@@ -390,23 +386,84 @@ impl Mkui {
 /// bracketing already makes for a button.
 const CARD_BORDER_WIDTH: usize = 40;
 
-/// Rows `render()` reserves outside a `ScrollArea`'s own page content: the
-/// top margin `current_row` starts at (2) plus room for the footer and its
-/// own spacer below the last content row. Subtracted from the terminal's
-/// row count to decide how many lines fit on one page (#337) — derived
-/// from the live terminal height rather than a fixed constant, unlike
-/// `CARD_BORDER_WIDTH`, because unlike a border's fixed glyph count a
-/// page's useful size really does depend on how tall the terminal is.
+/// Structural rows `render()` always reserves regardless of content: the
+/// top margin `current_row` starts at (2) plus the footer's own gap below
+/// the last content row (2). This is *on top of* whatever non-`ScrollArea`
+/// lines (a heading above it, a footer section below) this particular
+/// frame happens to have — see `build_layout_for_height`, which measures
+/// those separately each rebuild rather than assuming this flat constant
+/// alone ever covers them (#337 round 2: it didn't, and a heading above a
+/// full-height `ScrollArea` overflowed the terminal by exactly the
+/// heading's own row count).
 const SCROLL_WINDOW_MARGIN: usize = 4;
 
 /// How many flattened lines make up one `ScrollArea` page (#337) for a
-/// terminal that is `height` rows tall. Always at least 1, so a terminal
-/// shorter than the margin still makes progress one line at a time instead
-/// of dividing by zero or showing nothing.
-fn scroll_window_lines(height: u16) -> usize {
-    (height as usize)
+/// terminal that is `height` rows tall, given `non_scroll_lines` other
+/// lines this frame (headings, footers, anything outside any `ScrollArea`)
+/// and `scroll_area_count` top-level `ScrollArea`s sharing the remaining
+/// budget equally (the console has no per-area sizing — every `ScrollArea`
+/// in a frame currently gets the same page size). Always at least 1, so a
+/// cramped terminal still makes progress one line at a time instead of
+/// dividing by zero or showing nothing.
+fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: usize) -> usize {
+    let scroll_area_count = scroll_area_count.max(1);
+    let available = (height as usize)
         .saturating_sub(SCROLL_WINDOW_MARGIN)
-        .max(1)
+        .saturating_sub(non_scroll_lines)
+        // Each top-level `ScrollArea` prints its own `[page/total_pages]`
+        // indicator row in addition to its windowed content.
+        .saturating_sub(scroll_area_count);
+    (available / scroll_area_count).max(1)
+}
+
+/// Walk `tree` into a flattened layout + selectables, sized against a
+/// terminal that is `height` rows tall (#337 round 2).
+///
+/// Pulled out of [`Mkui::build_layout`] as a free function taking `height`
+/// as a plain parameter — rather than reading it from
+/// `ConsoleRenderer::size()` internally — so the pagination-budget
+/// arithmetic is unit-testable against any height, not just whatever a
+/// headless test's real `crossterm::size()` fallback happens to report.
+///
+/// Runs two passes: a probe walk with an effectively unbounded
+/// [`ScrollWindow::page_lines`] (`usize::MAX`, so every top-level
+/// `ScrollArea` shows its entire content unwindowed on "page 1 of 1") to
+/// measure how many of this frame's lines sit *outside* any `ScrollArea` —
+/// a heading above it, a footer below — then the real, windowed walk sized
+/// against the budget that leaves. A single flat margin
+/// (`SCROLL_WINDOW_MARGIN`) can't know that, so without this probe a
+/// heading (or any other sibling content) above a `ScrollArea` silently
+/// stole rows a fixed-size page assumed it had, overflowing the terminal.
+fn build_layout_for_height(
+    tree: &mkui_runtime::AppTree,
+    scroll_page: usize,
+    height: u16,
+) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
+    let mut probe_layout = Vec::new();
+    let mut probe_selectables = Vec::new();
+    let probe_stats = walk_tree(
+        tree,
+        &mut probe_layout,
+        &mut probe_selectables,
+        ScrollWindow {
+            page: 0,
+            page_lines: usize::MAX,
+        },
+    );
+    let non_scroll_lines = probe_layout
+        .len()
+        .saturating_sub(probe_stats.total_scroll_content_lines)
+        .saturating_sub(probe_stats.scroll_area_count);
+    let page_lines = scroll_window_lines(height, non_scroll_lines, probe_stats.scroll_area_count);
+
+    let mut layout = Vec::new();
+    let mut selectables = Vec::new();
+    let scroll = ScrollWindow {
+        page: scroll_page,
+        page_lines,
+    };
+    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
+    (layout, selectables, stats)
 }
 
 /// One border row of a `Card`'s bordered box: `┌────┐` for the top,
@@ -1035,5 +1092,83 @@ mod tests {
         app = app.child(CoreButton::new("Save"));
         app.build_layout();
         assert!(!app.has_scroll_area());
+    }
+
+    /// Round-2 review regression: `build_layout` used to clamp
+    /// `ConsoleApp::scroll_page` against the rebuilt content's page count
+    /// but never did the equivalent for `selected_index` against the
+    /// rebuilt `selectables.len()`. Paging from a page with 20 controls
+    /// (cursor parked on the last one, index 19) to a final page with only
+    /// 5 left used to leave the cursor at 19 — nothing rendered as
+    /// selected, and Enter/Space would silently no-op against a
+    /// `selectables.get(19)` that was always `None`.
+    #[test]
+    fn selected_index_clamps_when_paging_to_a_page_with_fewer_controls() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area = area.child(CoreButton::new(format!("Row {i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+        let first_page_len = app.selectables.len();
+        assert!(
+            first_page_len < 25,
+            "the fallback 80x24 headless-test terminal must not fit all 25 \
+             rows on one page"
+        );
+
+        app.app.set_selected_index(first_page_len - 1);
+        app.app.scroll_page_down();
+        app.build_layout();
+
+        assert_eq!(
+            app.selectables.len(),
+            25 - first_page_len,
+            "the second (and last) page must have only the remaining rows"
+        );
+        assert!(
+            app.app.selected_index() < app.selectables.len(),
+            "selected_index ({}) must be clamped into the new, shorter \
+             selectables range (len {})",
+            app.app.selected_index(),
+            app.selectables.len()
+        );
+    }
+
+    /// Round-2 review regression: `scroll_window_lines` used to compute a
+    /// `ScrollArea`'s page size from the terminal's row count minus a flat
+    /// margin alone, with no awareness of how many rows this frame's OTHER
+    /// (non-`ScrollArea`) lines — a heading above it, say — actually
+    /// consume. On a 24-row terminal, a 2-line heading followed by a
+    /// `ScrollArea` with 25 one-line rows used to compute a 20-line page
+    /// (as if the heading didn't exist), pushing total content to 2
+    /// (margin) + 2 (heading) + 20 (page) + 1 (indicator) = 25 rows —
+    /// one past the terminal's last row.
+    #[test]
+    fn page_budget_accounts_for_a_heading_above_the_scroll_area_so_nothing_overflows() {
+        let mut area = mkui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area = area.child(CoreButton::new(format!("Row {i}")));
+        }
+        let app = Mkui::new().expect("init mkui-console").child(
+            View::new()
+                .child(Text::new("Heading").variant(TextVariant::Heading1))
+                .child(area),
+        );
+
+        let height: u16 = 24;
+        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), 0, height);
+
+        // `render()` starts printing content at row 2 (the top margin);
+        // every `Line` after that takes exactly one row (none of
+        // Heading/Button/ScrollIndicator span more than one row).
+        let content_rows = 2 + layout.len();
+        assert!(
+            content_rows <= height as usize,
+            "content rows ({content_rows}) must not exceed the terminal's \
+             {height} rows once the 2-line heading above the ScrollArea is \
+             accounted for in its page budget"
+        );
     }
 }

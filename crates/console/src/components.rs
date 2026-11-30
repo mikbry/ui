@@ -197,41 +197,80 @@ impl Default for ScrollWindow {
     }
 }
 
+/// Aggregated pagination facts [`walk_tree`] collects across every *top-
+/// level* `ScrollArea` it windows (#337 round 2) — one whose own content is
+/// itself not already inside another `ScrollArea`'s window; a nested one
+/// renders transparently and contributes nothing here (see
+/// `push_scroll_area_lines`'s doc for why).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScrollStats {
+    /// The largest `total_pages` any one top-level `ScrollArea` reported,
+    /// `1` if the tree had none — what the caller clamps its stored
+    /// [`ScrollWindow::page`] against, mirroring `mkui-wgpu`'s own
+    /// post-layout scroll-offset clamp.
+    pub max_total_pages: usize,
+    /// How many top-level `ScrollArea`s were windowed this walk.
+    pub scroll_area_count: usize,
+    /// Sum, across every top-level `ScrollArea`, of its own *unwindowed*
+    /// flattened content line count — i.e. how many lines its content
+    /// would take with no pagination applied at all. Lets a caller work
+    /// out how many of this frame's lines sit *outside* any `ScrollArea`
+    /// (a heading above it, a footer below) by subtracting this (plus
+    /// `scroll_area_count`, one `Line::ScrollIndicator` per area) from the
+    /// walked layout's own length.
+    pub total_scroll_content_lines: usize,
+}
+
+impl ScrollStats {
+    fn record_scroll_area(&mut self, total_pages: usize, total_lines: usize) {
+        self.max_total_pages = self.max_total_pages.max(total_pages);
+        self.scroll_area_count += 1;
+        self.total_scroll_content_lines += total_lines;
+    }
+}
+
 /// Walk an [`AppTree`] and flatten it into lines + a unified list of
 /// interactive controls for the terminal renderer.
 ///
-/// Returns the largest `total_pages` seen across every `ScrollArea` the
-/// walk encountered (`1` if the tree has none), so the caller can clamp its
-/// own stored [`ScrollWindow::page`] back into range once content shrinks —
-/// mirroring `mkui-wgpu`'s own post-layout scroll-offset clamp.
+/// See [`ScrollStats`] for what the return value reports.
 pub fn walk_tree(
     tree: &AppTree,
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     scroll: ScrollWindow,
-) -> usize {
-    let mut max_total_pages = 1;
+) -> ScrollStats {
+    let mut stats = ScrollStats {
+        max_total_pages: 1,
+        ..ScrollStats::default()
+    };
     let Some(root) = tree.get(tree.root()) else {
-        return max_total_pages;
+        return stats;
     };
     walk_children(
         tree,
         &root.children,
         layout,
         selectables,
-        scroll,
-        &mut max_total_pages,
+        Some(scroll),
+        &mut stats,
     );
-    max_total_pages
+    stats
 }
 
+/// `scroll` is `Some` while still outside any `ScrollArea` — a `ScrollArea`
+/// encountered here is a *top-level* one and gets windowed/paginated
+/// (`push_scroll_area_lines`). Once inside one, recursive calls switch it
+/// to `None`: a `ScrollArea` nested inside another's window renders fully,
+/// transparently, same as a plain `View` — see `push_scroll_area_lines`'s
+/// doc for why double-windowing an already-windowed stream is wrong rather
+/// than just a rarer case to also paginate.
 fn walk_children(
     tree: &AppTree,
     children: &[mkui_runtime::NodeId],
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
-    scroll: ScrollWindow,
-    max_total_pages: &mut usize,
+    scroll: Option<ScrollWindow>,
+    stats: &mut ScrollStats,
 ) {
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
@@ -239,14 +278,7 @@ fn walk_children(
         };
         match &node.kind {
             NodeKind::View(_) => {
-                walk_children(
-                    tree,
-                    &node.children,
-                    layout,
-                    selectables,
-                    scroll,
-                    max_total_pages,
-                );
+                walk_children(tree, &node.children, layout, selectables, scroll, stats);
             }
             // #337: paginated into fixed-size windows of flattened lines,
             // each followed by a `[page/total_pages]` `Line::ScrollIndicator`
@@ -254,27 +286,27 @@ fn walk_children(
             // (ADR 0015's "no nested-box model" rule), so this is the
             // console-native affordance in place of a real clipped
             // viewport, same "some backend-native visual cue, not pixel
-            // parity" bar `Image`'s `[image WxH]` stub clears.
-            NodeKind::ScrollArea(_) => {
-                push_scroll_area_lines(
-                    tree,
-                    &node.children,
-                    layout,
-                    selectables,
-                    scroll,
-                    max_total_pages,
-                );
-            }
+            // parity" bar `Image`'s `[image WxH]` stub clears. Only while
+            // `scroll` is still `Some` (#337 round 2) — see this
+            // function's own doc.
+            NodeKind::ScrollArea(_) => match scroll {
+                Some(window) => {
+                    push_scroll_area_lines(
+                        tree,
+                        &node.children,
+                        layout,
+                        selectables,
+                        window,
+                        stats,
+                    );
+                }
+                None => {
+                    walk_children(tree, &node.children, layout, selectables, None, stats);
+                }
+            },
             NodeKind::Card(_) => {
                 layout.push(Line::CardTop);
-                walk_children(
-                    tree,
-                    &node.children,
-                    layout,
-                    selectables,
-                    scroll,
-                    max_total_pages,
-                );
+                walk_children(tree, &node.children, layout, selectables, scroll, stats);
                 layout.push(Line::CardBottom);
             }
             NodeKind::Text(t) => {
@@ -330,14 +362,7 @@ fn walk_children(
                 // special case, added ad hoc rather than waiting on that
                 // registry). For now we recurse into any children so a
                 // custom container still surfaces its descendents.
-                walk_children(
-                    tree,
-                    &node.children,
-                    layout,
-                    selectables,
-                    scroll,
-                    max_total_pages,
-                );
+                walk_children(tree, &node.children, layout, selectables, scroll, stats);
             }
         }
     }
@@ -355,13 +380,26 @@ fn walk_children(
 /// Only the selectables referenced by the kept window's lines are copied
 /// into `selectables` (remapped to their new global index); everything
 /// else from this `ScrollArea` is dropped along with its off-window lines.
+///
+/// The scratch walk passes `None` for its own `scroll` (#337 round 2): a
+/// `ScrollArea` nested inside this one must not *also* get windowed. Doing
+/// so used to double-paginate — this `ScrollArea`'s own `start..end` slice
+/// would re-slice content that was *already* sliced down to one inner
+/// page, so a later outer page could land entirely past the inner area's
+/// real content (nothing but its lone `ScrollIndicator` line survives, and
+/// the rest of the inner area's rows become permanently unreachable). A
+/// nested `ScrollArea` instead renders its full flattened content, exactly
+/// like a plain `View` — ADR 0015 already frames the console as a flat,
+/// no-nested-box-model view, so "doesn't additionally paginate" is a
+/// natural reading of that for a `ScrollArea` inside another one's window,
+/// not a workaround.
 fn push_scroll_area_lines(
     tree: &AppTree,
     children: &[mkui_runtime::NodeId],
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     scroll: ScrollWindow,
-    max_total_pages: &mut usize,
+    stats: &mut ScrollStats,
 ) {
     let mut content = Vec::new();
     let mut scoped_selectables = Vec::new();
@@ -370,14 +408,14 @@ fn push_scroll_area_lines(
         children,
         &mut content,
         &mut scoped_selectables,
-        scroll,
-        max_total_pages,
+        None,
+        stats,
     );
 
     let page_lines = scroll.page_lines.max(1);
     let total_lines = content.len();
     let total_pages = total_lines.div_ceil(page_lines).max(1);
-    *max_total_pages = (*max_total_pages).max(total_pages);
+    stats.record_scroll_area(total_pages, total_lines);
 
     let page = scroll.page.min(total_pages - 1);
     let start = page * page_lines;
@@ -806,9 +844,9 @@ mod tests {
             page: 0,
             page_lines: 10,
         };
-        let total_pages = walk_tree(app.tree(), &mut layout, &mut selectables, scroll);
+        let stats = walk_tree(app.tree(), &mut layout, &mut selectables, scroll);
 
-        assert_eq!(total_pages, 1);
+        assert_eq!(stats.max_total_pages, 1);
         assert_eq!(selectables.len(), 2, "both buttons fit on the one page");
         assert!(layout.contains(&Line::ScrollIndicator {
             page: 1,
@@ -833,7 +871,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        let total_pages = walk_tree(
+        let stats = walk_tree(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -842,7 +880,7 @@ mod tests {
                 page_lines: 2,
             },
         );
-        assert_eq!(total_pages, 2);
+        assert_eq!(stats.max_total_pages, 2);
         let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
         assert_eq!(
             labels,
@@ -888,7 +926,7 @@ mod tests {
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        let total_pages = walk_tree(
+        let stats = walk_tree(
             app.tree(),
             &mut layout,
             &mut selectables,
@@ -898,7 +936,7 @@ mod tests {
             },
         );
 
-        assert_eq!(total_pages, 2);
+        assert_eq!(stats.max_total_pages, 2);
         let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
         assert_eq!(
             labels,
@@ -910,5 +948,74 @@ mod tests {
             page: 2,
             total_pages: 2
         }));
+    }
+
+    /// #337 round 2 regression: a `ScrollArea` nested inside another one's
+    /// window used to get windowed TWICE — once by its own
+    /// `push_scroll_area_lines` call, once again when the outer area
+    /// re-sliced that already-sliced content as if it were plain lines.
+    /// With two lines per page and four nested buttons A-D, the bug made
+    /// outer page 2 show nothing but the (by-then-orphaned) inner
+    /// indicator line — C and D became permanently unreachable. The fix:
+    /// a nested `ScrollArea` renders its full flattened content
+    /// (transparently, like a plain `View`) and only the outer one
+    /// paginates.
+    #[test]
+    fn nested_scroll_area_is_not_double_paginated() {
+        let build = || {
+            Mkui::new().child(
+                mkui_core::components::ScrollArea::new().child(
+                    mkui_core::components::ScrollArea::new()
+                        .child(Button::new("A"))
+                        .child(Button::new("B"))
+                        .child(Button::new("C"))
+                        .child(Button::new("D")),
+                ),
+            )
+        };
+        let scroll_of = |page: usize| ScrollWindow {
+            page,
+            page_lines: 2,
+        };
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        let stats = walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0));
+
+        // Exactly one `ScrollIndicator` (the outer area's own) — the inner
+        // area must not produce a second one of its own.
+        let indicator_count = layout
+            .iter()
+            .filter(|l| matches!(l, Line::ScrollIndicator { .. }))
+            .count();
+        assert_eq!(
+            indicator_count, 1,
+            "a nested ScrollArea must not paginate (and so must not emit its \
+             own indicator) independently of its outer ScrollArea"
+        );
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(labels, vec!["A", "B"], "outer page 1 of 2 must show A, B");
+        assert_eq!(stats.max_total_pages, 2, "4 rows at 2/page is 2 pages");
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1));
+
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(
+            labels,
+            vec!["C", "D"],
+            "outer page 2 of 2 must show the real remaining rows C, D — not just \
+             an orphaned inner indicator with C/D unreachable"
+        );
+        assert_eq!(
+            layout
+                .iter()
+                .filter(|l| matches!(l, Line::ScrollIndicator { .. }))
+                .count(),
+            1
+        );
     }
 }

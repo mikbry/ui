@@ -419,7 +419,29 @@ shown is excluded from the console's unified keyboard-selection cursor
 entirely (`crate::components::push_scroll_area_lines` only copies a
 window's own controls into the real `selectables` list, remapping
 their indices) — a hidden control must not be reachable by Up/Down any
-more than a hidden `Line` is visible.
+more than a hidden `Line` is visible. `Mkui::build_layout` clamps both
+`ConsoleApp::scroll_page` and `selected_index` back into range against
+the just-rebuilt content every time, since paging can shrink either
+bound out from under an already-advanced cursor.
+
+A `ScrollArea` nested inside another one's window renders its full
+flattened content transparently — exactly the plain-`View` pass-
+through case this promotion otherwise replaces — rather than also
+paginating independently: windowing an already-windowed stream a
+second time does not compose (an outer page can land entirely past an
+inner area's real content, stranding it behind nothing but the inner
+area's own orphaned indicator line). Only the outermost `ScrollArea` in
+a given nesting chain actually paginates; `walk_children`'s `scroll:
+Option<ScrollWindow>` parameter is `None` for exactly this reason once
+already inside one.
+
+Page size is not simply `terminal height - a flat margin`: `Mkui::
+build_layout_for_height` runs an unbounded probe walk first (`ScrollWindow
+{ page_lines: usize::MAX, .. }`) to measure how many of this frame's
+lines sit outside every top-level `ScrollArea` (a heading above it, a
+footer below), then sizes the real page from what's left — a flat
+margin alone let sibling content silently steal rows a fixed-size page
+assumed it had, overflowing the terminal by exactly that much.
 
 ### Component status (2026-11-30)
 
