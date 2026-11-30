@@ -88,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             slug_font_id,
             "image",
             960.0,
-            180.0,
+            380.0,
             showcase_common::image_section(),
             out_dir,
         )?,
