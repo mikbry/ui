@@ -137,7 +137,7 @@ function canvasSize(dom) {
 // `name` is the exact HTML attribute name — JS `dataset.fooBar` reflects as
 // `data-foo-bar` (kebab-case), not `data-fooBar`; pass it already converted.
 function dataAttr(dom, name) {
-  const match = dom.match(new RegExp(`data-${name}="([a-zA-Z]+)"`));
+  const match = dom.match(new RegExp(`data-${name}="([^"]*)"`));
   return match?.[1] ?? null;
 }
 
@@ -217,6 +217,41 @@ try {
       throw new Error(`expected a non-primary-button press to never arm, got data-right-click-armed="${rightClick}"\n${dom}`);
     }
     console.log('PASS: pointer-input edge cases (tap without prior move, primary-button-only activation)');
+  }
+
+  // 5. `DOM_DELTA_PAGE` wheel regression (`?testWheel=…`, see webgpu.html's
+  // own comment): a zero deltaY must scroll nothing, and a fractional
+  // deltaY must scroll proportionally, never jump a full page. Each value
+  // is its own page load (the offset isn't reset mid-page) at a short
+  // --window-size so the fixture's ScrollArea actually overflows — a prior
+  // version of this conversion used `f64::signum()` to round up to whole
+  // pages, which returns `1.0` (never `0.0`) for a `0.0` input and rounded
+  // every nonzero delta up to a full page regardless of magnitude.
+  {
+    const narrow = { windowSize: '1280,500' };
+    const zeroDom = await dumpDom(chrome, `${base}?testWheel=zero`, narrow);
+    const quarterDom = await dumpDom(chrome, `${base}?testWheel=quarter`, narrow);
+    const fullDom = await dumpDom(chrome, `${base}?testWheel=full`, narrow);
+    for (const [label, dom] of [['zero', zeroDom], ['quarter', quarterDom], ['full', fullDom]]) {
+      if (smokeState(dom) !== 'pass') {
+        throw new Error(`?testWheel=${label} run did not mount cleanly\n${dom}`);
+      }
+    }
+    const zeroOffset = Number(dataAttr(zeroDom, 'wheel-offset'));
+    const quarterOffset = Number(dataAttr(quarterDom, 'wheel-offset'));
+    const fullOffset = Number(dataAttr(fullDom, 'wheel-offset'));
+    if (zeroOffset !== 0) {
+      throw new Error(`a zero-deltaY page-mode wheel event must not scroll, got offset ${zeroOffset}`);
+    }
+    if (!(quarterOffset > 0)) {
+      throw new Error(`a fractional-deltaY page-mode wheel event must scroll something, got offset ${quarterOffset}`);
+    }
+    if (!(quarterOffset < fullOffset)) {
+      throw new Error(
+        `a quarter-page deltaY must scroll less than a full-page deltaY, got quarter=${quarterOffset} full=${fullOffset} (a prior bug rounded both up to the same full-page jump)`,
+      );
+    }
+    console.log(`PASS: DOM_DELTA_PAGE wheel scroll (zero=${zeroOffset} quarter=${quarterOffset} full=${fullOffset})`);
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

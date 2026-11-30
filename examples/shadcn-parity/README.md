@@ -243,23 +243,35 @@ can occasionally outrun one budget window with nothing actually wrong:
    canvas's actual pixels aren't a reliable thing to read back from outside
    the page (`toDataURL`/`drawImage`-based copies of this exact pane came
    back blank in manual testing even on a frame that visibly rendered).
+5. **`DOM_DELTA_PAGE` wheel-scroll regression** (`?testWheel=zero` /
+   `quarter` / `full`, at a short `--window-size` so the fixture's
+   `ScrollArea` actually overflows): a zero `deltaY` scrolls nothing, and a
+   quarter-page `deltaY` scrolls a proportional quarter — not a full page —
+   asserted via `debug_scroll_offset_sum()`, the same test-only-export
+   pattern as `debug_is_armed()` above. `crates/web/src/canvas.rs` also has
+   `#[wasm_bindgen_test]` unit coverage of the pure conversion
+   (`CanvasApp::wheel_delta`) directly; this script's version is the one
+   that's actually *run* in this sandbox (no chromedriver available here
+   for `wasm-pack test --headless --chrome`) and is what caught the
+   original bug when deliberately reintroduced: a `f64::signum()`-based
+   "round up to whole pages" conversion scrolled a full page on both a zero
+   delta (`signum(0.0) == 1.0`, never `0.0`) and a quarter-page delta
+   (`.max(1.0)` rounds every nonzero fraction up to one whole page).
 
-**Verified manually, not by this script**: wheel-event `deltaMode`
-handling (`DOM_DELTA_LINE`/`DOM_DELTA_PAGE`, not just the assumed-pixel
-default) and the canvas's `ResizeObserver` (container-driven resizes with
-no `window` resize event, e.g. an `<iframe>` whose `width` attribute a
-host page toggles — exactly `index.html`'s own viewport-toggle scenario).
-Both are real, confirmed-working behavior (the `ResizeObserver` case was
-re-confirmed against this exact iframe-attribute scenario, twice,
-end to end: an iframe's `width` shrunk from 1200 to 500 with no window
-resize, and the canvas's backing store followed), but `ResizeObserver`'s
+**Verified manually, not by this script**: the canvas's `ResizeObserver`
+(container-driven resizes with no `window` resize event, e.g. an
+`<iframe>` whose `width` attribute a host page toggles — exactly
+`index.html`'s own viewport-toggle scenario). Real, confirmed-working
+behavior — re-confirmed against this exact iframe-attribute scenario,
+twice, end to end: an iframe's `width` shrunk from 1200 to 500 with no
+window resize, and the canvas's backing store followed — but its
 browser-internal callback timing is gated to real rendering-step
 opportunities that `--virtual-time-budget`'s virtualized clock doesn't
-reliably drive in headless Chrome — an automated check here flaked
-(timed out) in roughly half of repeated local runs even with a 30s
-budget, which would just make CI noisy without catching a real
-regression. Not wired in; a future CDP-driven (not `--dump-dom`-driven)
-smoke test could cover it properly.
+reliably drive in headless Chrome: an automated check here flaked (timed
+out) in roughly half of repeated local runs even with a 30s budget, which
+would just make CI noisy without catching a real regression. Not wired
+in; a future CDP-driven (not `--dump-dom`-driven) smoke test could cover
+it properly.
 
 ## Deferred
 

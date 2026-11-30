@@ -182,6 +182,18 @@ mod canvas_demo {
         CANVAS_HANDLE.with(|cell| cell.borrow().as_ref().is_some_and(|h| h.debug_is_armed()))
     }
 
+    /// Test/debug introspection only — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_scroll_offset_sum`].
+    #[wasm_bindgen]
+    pub fn debug_scroll_offset_sum() -> f32 {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|h| h.debug_scroll_offset_sum())
+                .unwrap_or(0.0)
+        })
+    }
+
     /// `mikui-wgpu` ships no built-in light theme (`WgpuTheme::default()` is
     /// a dark palette) — pixel parity with shadcn's own light tokens is
     /// #278's DOM-path concern, not this pane's. This is a plausible,

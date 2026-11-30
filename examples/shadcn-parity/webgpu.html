@@ -73,7 +73,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
         // `canvas_start` (Rust) looks up #mikui-canvas itself, reads this
         // page's own `?theme=` for its initial palette, and installs its
@@ -109,6 +109,28 @@
           fire('pointerdown', 2);
           document.documentElement.dataset.rightClickArmed = String(debug_is_armed());
           fire('pointerup', 2);
+        }
+
+        // `?testWheel=zero|quarter|full` (webgpu-smoke.mjs only, one value
+        // per page load — the offset isn't reset between dispatches, so a
+        // single page tests exactly one delta): regression coverage for the
+        // `DOM_DELTA_PAGE` fix in `CanvasApp::wheel_delta` (crates/web/src/canvas.rs)
+        // — a zero `deltaY` must scroll nothing, and a fractional `deltaY`
+        // must scroll proportionally, not jump a full page. This page's
+        // window is deliberately short (`webgpu-smoke.mjs` passes a small
+        // `windowSize` for this check) so the fixture's ScrollArea actually
+        // overflows and has somewhere to scroll to.
+        const wheelTest = params.get('testWheel');
+        if (wheelTest) {
+          const rect = canvas.getBoundingClientRect();
+          // Inside the fixture's ScrollArea (below the card/buttons/inputs)
+          // at this test's fixed --window-size.
+          const x = rect.left + 100, y = rect.top + rect.height - 50;
+          const deltaY = { zero: 0, quarter: 0.25, full: 1 }[wheelTest] ?? 0;
+          canvas.dispatchEvent(new WheelEvent('wheel', {
+            clientX: x, clientY: y, deltaY, deltaMode: 2 /* DOM_DELTA_PAGE */, bubbles: true,
+          }));
+          document.documentElement.dataset.wheelOffset = String(debug_scroll_offset_sum());
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));

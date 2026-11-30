@@ -318,37 +318,46 @@ impl CanvasApp {
             return;
         };
         let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        // `viewport_len` only matters for `scroll_pages` below (a page is
-        // defined as one viewport's worth) — `apply_wheel`'s Lines/Pixels
-        // arms don't consult it, hence the same unbounded-content trick
-        // (`f32::MAX / 4.0`) the native `apply_wheel_to_scroll_area` uses.
-        let mut state = ScrollState::new(f32::MAX / 4.0, scroll_rect.size.height);
+        // `apply_wheel`'s Lines/Pixels arms don't consult `ScrollState`'s own
+        // `viewport_len`, hence the same unbounded-content trick
+        // (`f32::MAX / 4.0`) the native `apply_wheel_to_scroll_area` uses —
+        // `wheel_delta` below always converts to a pixel/line `WheelDelta`,
+        // never a whole-page `scroll_pages` call (which *does* need a real
+        // `viewport_len`), so this placeholder is correct here regardless.
+        let mut state = ScrollState::new(f32::MAX / 4.0, 0.0);
         state.scroll_to(current);
+        state.apply_wheel(
+            Self::wheel_delta(delta_y, delta_mode, scroll_rect.size.height),
+            Self::WHEEL_LINE_HEIGHT_PX,
+        );
+        self.scroll_offsets.insert(scroll_id, state.offset());
+        self.rebuild_and_render();
+    }
+
+    /// Converts a raw `WheelEvent` delta + its `deltaMode` into a
+    /// `WheelDelta` `ScrollState::apply_wheel` understands. `viewport_height`
+    /// is the scroll area's own current rect height, needed only for
+    /// `DOM_DELTA_PAGE`'s conversion.
+    ///
+    /// `DOM_DELTA_PAGE`'s standard semantic is `deltaY == 1.0` meaning one
+    /// full viewport height — converting straight to a pixel delta here
+    /// (rather than rounding to a whole-page count and calling
+    /// `ScrollState::scroll_pages`) preserves `deltaY == 0.0` as *no* scroll
+    /// and a fractional `deltaY` as a proportionally fractional scroll. An
+    /// earlier version of this function instead computed
+    /// `(delta_y.abs().round().max(1.0) * delta_y.signum()) as i32` pages:
+    /// `f64::signum()` returns `1.0` (never `0.0`) for a `0.0` input, so
+    /// that version scrolled a full page on a zero delta, and `.max(1.0)`
+    /// rounded every nonzero-but-fractional delta up to a full page too —
+    /// see the regression tests below for both cases.
+    fn wheel_delta(delta_y: f64, delta_mode: u32, viewport_height: f32) -> WheelDelta {
         const DOM_DELTA_LINE: u32 = 1;
         const DOM_DELTA_PAGE: u32 = 2;
         match delta_mode {
-            DOM_DELTA_LINE => {
-                state.apply_wheel(
-                    WheelDelta::Lines(delta_y as f32),
-                    Self::WHEEL_LINE_HEIGHT_PX,
-                );
-            }
-            DOM_DELTA_PAGE => {
-                // `ScrollState` has no fractional-page notion — round to the
-                // nearest whole page, at least one when `delta_y` is
-                // nonzero, same direction as the raw delta.
-                let pages = (delta_y.abs().round().max(1.0) * delta_y.signum()) as i32;
-                state.scroll_pages(pages);
-            }
-            _ => {
-                state.apply_wheel(
-                    WheelDelta::Pixels(delta_y as f32),
-                    Self::WHEEL_LINE_HEIGHT_PX,
-                );
-            }
+            DOM_DELTA_LINE => WheelDelta::Lines(delta_y as f32),
+            DOM_DELTA_PAGE => WheelDelta::Pixels((delta_y * viewport_height as f64) as f32),
+            _ => WheelDelta::Pixels(delta_y as f32),
         }
-        self.scroll_offsets.insert(scroll_id, state.offset());
-        self.rebuild_and_render();
     }
 
     fn fire_action(&mut self, click: ClickHit) {
@@ -391,6 +400,16 @@ impl CanvasHandle {
     /// part of this module's actual rendering/input contract.
     pub fn debug_is_armed(&self) -> bool {
         self.inner.borrow().pointer.armed().is_some()
+    }
+
+    /// Test/debug introspection only — sum of every tracked `ScrollArea`'s
+    /// current offset. With exactly one `ScrollArea` in the tree (every
+    /// fixture `webgpu-smoke.mjs` drives today), this is just that area's
+    /// offset. Exists for the same reason [`Self::debug_is_armed`] does: a
+    /// WebGPU canvas's pixels aren't a reliable thing to read back from
+    /// outside the page to assert a wheel-scroll regression against.
+    pub fn debug_scroll_offset_sum(&self) -> f32 {
+        self.inner.borrow().scroll_offsets.values().sum()
     }
 }
 
@@ -647,4 +666,67 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .max(0.0001);
     app.borrow_mut()
         .resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // `wasm_bindgen_test` is required (not plain `#[test]`) because this
+    // whole crate target is `wasm32-unknown-unknown` when `webgpu` is
+    // enabled — the Rust native test harness doesn't run there at all. CI
+    // only compiles these (`cargo test -p mikui-web --target
+    // wasm32-unknown-unknown --no-run`, no browser/chromedriver available);
+    // running them for real is `wasm-pack test --headless --chrome
+    // crates/web --features webgpu` locally, same documented gap as every
+    // other `#[wasm_bindgen_test]` in this crate.
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn page_mode_zero_delta_scrolls_nothing() {
+        // Regression: `f64::signum()` returns `1.0` (never `0.0`) for a
+        // `0.0` input, so a prior version of `wheel_delta` that rounded up
+        // to `.max(1.0)` whole pages always produced a full-page scroll
+        // here instead of none — a horizontal-only page-mode wheel event
+        // (deltaY == 0.0) must not move a vertical ScrollArea at all.
+        assert_eq!(
+            CanvasApp::wheel_delta(0.0, 2, 180.0),
+            WheelDelta::Pixels(0.0)
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn page_mode_fractional_delta_scrolls_proportionally() {
+        // Regression: the same prior version's `.max(1.0)` rounded *every*
+        // nonzero delta up to a full page, losing all granularity — a
+        // quarter-page notch must scroll a quarter of the viewport, not the
+        // whole 180px.
+        assert_eq!(
+            CanvasApp::wheel_delta(0.25, 2, 180.0),
+            WheelDelta::Pixels(45.0)
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn page_mode_whole_delta_scrolls_one_full_viewport() {
+        assert_eq!(
+            CanvasApp::wheel_delta(1.0, 2, 180.0),
+            WheelDelta::Pixels(180.0)
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn line_mode_passes_the_raw_delta_through_as_lines() {
+        assert_eq!(
+            CanvasApp::wheel_delta(3.0, 1, 180.0),
+            WheelDelta::Lines(3.0)
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn pixel_mode_passes_the_raw_delta_through_as_pixels() {
+        assert_eq!(
+            CanvasApp::wheel_delta(42.0, 0, 180.0),
+            WheelDelta::Pixels(42.0)
+        );
+    }
 }
