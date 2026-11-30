@@ -22,4 +22,4 @@ slug = ["showcase-common/slug", "mikui/slug"]
 # `--no-default-features --features wgpu` really does suppress Slug instead
 # of it leaking back in through either dependency's own default.
 showcase-common = { path = "../showcase-common", default-features = false }
-mikui = { path = "../../crates/mkui", default-features = false }
+mikui = { path = "../../crates/mikui", default-features = false }

@@ -63,6 +63,21 @@ breaking changes can land on minor bumps).
   which describe the project as it was at the time they were written and
   are left as-is.
 
+- **`git mv crates/mkui crates/mikui`, completing on-disk consistency with
+  #357 (#368).** #357 deliberately left this one directory unrenamed (the
+  bridge crate's directory happened to be exactly its old package name with
+  no `mkui-` prefix to strip, unlike every other crate directory). Every
+  live reference to the `crates/mkui` path — the workspace `members`/
+  `default-members` lists, the `crates/py` and `crates/c` sibling relative
+  `path = "../mkui"` dependencies, the example crates' `path =
+  "../../crates/mkui"` dependencies, a CI workflow comment, and README.md's
+  crate-layout section — now points at `crates/mikui`. Purely cosmetic:
+  directory names are invisible to consumers, so this has no effect on
+  Cargo package names, Rust import paths, or binding identifiers, all of
+  which #357 already completed. Historical `CHANGELOG.md` entries and ADRs
+  that name the old `crates/mkui*` paths as of when they were written are
+  left as-is, per the same rule #357 followed.
+
 ### Fixed
 - **`mkui-wgpu` `TextField` caret/selection/composing-underline positions now
   come from real glyph measurement, and the caret blinks (#351).**

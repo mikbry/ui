@@ -498,7 +498,7 @@ jobs:
       - run: cargo test -p vector-showcase --no-default-features --locked
       # host-embed-wgpu: its own `slug` feature is default-on (#259, `default
       # = ["slug"]`). #323 pinned `default-features = false` on its
-      # `mikui-wgpu` dependency entry (mirroring `crates/mkui`'s #311 fix one
+      # `mikui-wgpu` dependency entry (mirroring `crates/mikui`'s #311 fix one
       # layer down), so `--no-default-features` is now the real opt-out
       # instead of silently inheriting `mikui-wgpu`'s own crate default
       # regardless. Nothing else builds this with `--no-default-features` —

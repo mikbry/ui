@@ -174,7 +174,7 @@ mikui is organized around a single contract crate that every backend consumes.
 Backend-specific code never leaks into the contract.
 
 Crate directories omit the `mikui-` prefix (for example, `mikui-core` lives in
-`crates/core`); the bridge remains in `crates/mkui`. Cargo package names, Rust
+`crates/core`); the `mikui` bridge crate lives in `crates/mikui`. Cargo package names, Rust
 imports, and `cargo -p mikui-…` commands keep their existing names.
 
 | Crate         | Responsibility                                                                                                                  | Maturity                                                      |
