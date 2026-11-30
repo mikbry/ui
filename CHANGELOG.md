@@ -7,7 +7,34 @@ breaking changes can land on minor bumps).
 
 ## [Unreleased]
 
-### Added
+### Fixed
+- **`mkui-wgpu` `TextField` caret/selection/composing-underline positions now
+  come from real glyph measurement, and the caret blinks (#351).**
+  `components::text_field::text_field_editable` previously placed the
+  caret, selection highlight, and IME-composing underline with a flat
+  `font_size_px * 0.5` per-char approximation — visibly wrong against a
+  real proportional font (e.g. a Slug-rendered face), where the caret
+  landed away from the end of the typed text instead of immediately after
+  it. It now lays out the field's value once per frame through
+  `&dyn TextSystem` (the same `FontId` — `WalkOptions::slug_font_id`, now
+  also threaded onto `bridge::WgpuRenderCtx` — the render pass actually
+  paints the value with) and indexes the resulting glyph x-offsets by
+  char count, fixing the systemic flat-approximation gap; one narrow edge
+  case remains where the value overflows the field's own box (documented
+  in the module doc, clamped to the box's right edge rather than painting
+  past it). Separately, `render_text_field` previously passed `focused`
+  straight through as `caret_visible` with no blink timer anywhere in the
+  wgpu app's render loop, so a focused caret was steadily visible and
+  never toggled off. `WgpuApp` now owns a wall-clock blink phase
+  (`WalkOptions::caret_visible`, ~500ms half-period, restarted on
+  click-to-focus and on every applied edit) driven by a
+  `ControlFlow::WaitUntil`-armed `about_to_wait` tick that wakes only
+  while a text field is focused; `walk_node_or_cached`'s per-subtree cache
+  is poisoned for the currently-focused field (mirroring the existing
+  `ScrollArea` live-scroll-offset precedent) so the blink can't freeze
+  behind a cache hit. The host-embedding `update_frame` path (no live
+  winit window, so nothing ever ticks the blink) keeps a steady caret
+  instead of freezing at an arbitrary wall-clock-derived phase.
 - **`mkui-vector2d-svg` — sanitized-subset SVG parser + `mkui-vector2d`
   lowering (#201).** Renders host-supplied vector art (icons, portraits)
   limited to a deliberately small subset: shapes (`path circle ellipse rect

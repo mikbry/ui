@@ -25,7 +25,7 @@ use crate::types::{Scene, Size};
 use winit::{
     application::ApplicationHandler,
     event::{MouseScrollDelta, WindowEvent},
-    event_loop::ActiveEventLoop,
+    event_loop::{ActiveEventLoop, ControlFlow},
     window::{Window, WindowAttributes, WindowId},
 };
 
@@ -232,6 +232,38 @@ pub struct WgpuApp {
     /// over *any* node, not just a `hover:`-styled `Button`).
     #[cfg(not(target_arch = "wasm32"))]
     hovered_node: Option<NodeId>,
+    /// Anchor instant for the caret blink's phase (#351): `caret_on`
+    /// (below) toggles every [`CARET_BLINK_HALF_PERIOD_MS`] since this
+    /// instant, so the blink phase is a pure function of elapsed time
+    /// rather than a mutable toggle a frame could increment twice (or
+    /// zero times) depending on how many `about_to_wait` ticks land
+    /// inside one half-period. Set in [`WgpuApp::new`], and restarted by
+    /// `handle_text_field_focus_click` (on a newly-focused field) and
+    /// `apply_focused_text_field_key` (on every applied edit) — matching
+    /// common `<input>` UX, where typing or gaining focus always shows
+    /// the caret rather than leaving it to join whatever phase happens to
+    /// already be running.
+    #[cfg(not(target_arch = "wasm32"))]
+    caret_blink_anchor: std::time::Instant,
+    /// Blink phase as of the last `about_to_wait` tick that actually
+    /// looked at it (#351) — `None` until a text field is first focused.
+    /// Compared against the live phase on every tick so a redraw is only
+    /// requested on an actual on/off transition, not on every tick that
+    /// merely happens to land while a field is focused (e.g. continuous
+    /// `CursorMoved` events already ticking `about_to_wait` far more often
+    /// than the blink rate). Reset to `None` on blur so the next focus
+    /// starts its own comparison fresh rather than comparing against a
+    /// stale phase from a previous field.
+    #[cfg(not(target_arch = "wasm32"))]
+    caret_blink_last_visible: Option<bool>,
+    /// One-shot flag (#351, mirrors [`WgpuApp::redraw_requested`]'s shape):
+    /// set when `on_about_to_wait_tick` observes the blink phase actually
+    /// flip, consumed by `WindowEvent::RedrawRequested` to force a scene
+    /// rebuild even though the tree itself isn't dirty — `AppTree::is_dirty`
+    /// has no way to see host-side blink-timer state, so without this the
+    /// caret would never actually repaint on a toggle.
+    #[cfg(not(target_arch = "wasm32"))]
+    caret_blink_redraw_pending: bool,
 }
 
 /// Lower bound [`WgpuApp::set_ui_scale`] clamps to — small enough to still
@@ -313,6 +345,36 @@ const RESIZE_REDRAW_PUMP_TICKS: u8 = 60;
 #[cfg(not(target_arch = "wasm32"))]
 const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 
+/// Caret blink half-period in milliseconds (#351) — one on/off half-cycle;
+/// the standard ~500ms a desktop text caret sits in each state (the common
+/// Windows/macOS/GTK default range).
+#[cfg(not(target_arch = "wasm32"))]
+const CARET_BLINK_HALF_PERIOD_MS: u64 = 500;
+
+/// Pure caret-blink phase (#351): a 50%-duty-cycle square wave with no
+/// mutable toggle state, so every caller computing it from the same
+/// `elapsed` agrees — `on_about_to_wait_tick` (deciding whether to wake)
+/// and `try_rebuild_scene_from_tree` (deciding whether to paint) can never
+/// drift out of sync the way a separately-incremented bool could.
+#[cfg(not(target_arch = "wasm32"))]
+fn caret_on(elapsed: std::time::Duration) -> bool {
+    (elapsed.as_millis() / CARET_BLINK_HALF_PERIOD_MS as u128).is_multiple_of(2)
+}
+
+/// The next instant `caret_on` flips, given it last computed `elapsed` at
+/// `anchor + elapsed` (#351) — used to arm `ControlFlow::WaitUntil` so the
+/// event loop wakes exactly on the next transition instead of polling.
+#[cfg(not(target_arch = "wasm32"))]
+fn next_caret_blink_deadline(
+    anchor: std::time::Instant,
+    elapsed: std::time::Duration,
+) -> std::time::Instant {
+    let half_period_ms = CARET_BLINK_HALF_PERIOD_MS as u128;
+    let periods_elapsed = elapsed.as_millis() / half_period_ms;
+    let next_boundary_ms = (periods_elapsed + 1) * half_period_ms;
+    anchor + std::time::Duration::from_millis(next_boundary_ms as u64)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 struct WgpuAppState {
@@ -373,6 +435,12 @@ impl WgpuApp {
             scroll_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             hovered_node: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            caret_blink_anchor: std::time::Instant::now(),
+            #[cfg(not(target_arch = "wasm32"))]
+            caret_blink_last_visible: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            caret_blink_redraw_pending: false,
         }
     }
 
@@ -703,6 +771,22 @@ impl WgpuApp {
                 slug_font_id: None,
                 scroll_offsets: &self.scroll_offsets,
                 hovered_node: self.hovered_node,
+                // #351: freshly computed from wall-clock elapsed time on
+                // every rebuild, not from `caret_blink_last_visible` (which
+                // exists only to decide whether `on_about_to_wait_tick` owes
+                // a redraw) — whatever triggered this particular rebuild,
+                // the caret must paint the phase that's actually current
+                // right now. `self.state.is_none()` — no live winit window —
+                // means there is no `about_to_wait` tick driving the blink
+                // (the host-embedding `update_frame` path, the scene-only
+                // pre-`run()` state, and headless smoke mode all rebuild
+                // through here with no window at all): without this guard
+                // those hosts would get a caret whose visibility is an
+                // arbitrary function of wall-clock time since construction,
+                // frozen wherever it happened to land — a steady caret, as
+                // before #351, is strictly better than that for a host with
+                // no driver to ever toggle it again.
+                caret_visible: self.state.is_none() || caret_on(self.caret_blink_anchor.elapsed()),
             };
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();
@@ -1486,12 +1570,23 @@ impl WgpuApp {
                 .get(*id)
                 .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
         });
-        let mut core_mut = core.borrow_mut();
-        let tree = core_mut.tree_mut();
-        match focusable {
-            Some(id) => tree.focus_text_field(id),
-            None => tree.blur_text_field(),
+        let newly_focused = focusable.is_some();
+        let changed = {
+            let mut core_mut = core.borrow_mut();
+            let tree = core_mut.tree_mut();
+            match focusable {
+                Some(id) => tree.focus_text_field(id),
+                None => tree.blur_text_field(),
+            }
+        };
+        if changed && newly_focused {
+            // #351: restart the blink phase so a newly-focused field's
+            // caret starts visible instead of silently joining whatever
+            // phase already happens to be running (which could be "off").
+            self.caret_blink_anchor = std::time::Instant::now();
+            self.caret_blink_last_visible = None;
         }
+        changed
     }
 
     /// Blur whichever `TextField` is focused, if any (#312). Returns
@@ -1585,6 +1680,12 @@ impl WgpuApp {
             state.caret(),
             state.anchor(),
         );
+        // #351: restart the blink phase on every applied edit, so the
+        // caret is visible right at the insertion point instead of
+        // silently invisible for up to half a blink period purely because
+        // of when the key happened to land.
+        self.caret_blink_anchor = std::time::Instant::now();
+        self.caret_blink_last_visible = None;
         true
     }
 }
@@ -1938,14 +2039,21 @@ impl ApplicationHandler for WgpuApp {
             }
             WindowEvent::RedrawRequested => {
                 self.sync_renderer_to_current_window_size();
-                // If the tree dirtied between events, rebuild before painting.
+                // If the tree dirtied between events, rebuild before
+                // painting — or (#351) if the caret blink phase flipped
+                // since the last rebuild: `AppTree::is_dirty` has no way
+                // to see that host-side timer state, so without also
+                // checking `caret_blink_redraw_pending` here the caret
+                // would never actually repaint on a toggle.
                 let needs_rebuild = self
                     .core
                     .as_ref()
                     .map(|c| c.borrow().tree().is_dirty())
-                    .unwrap_or(false);
+                    .unwrap_or(false)
+                    || self.caret_blink_redraw_pending;
                 if needs_rebuild {
                     self.rebuild_scene_from_tree();
+                    self.caret_blink_redraw_pending = false;
                 }
                 // Render inside a scoped borrow, reconfiguring in place on
                 // `NeedsReconfigure`, then drop the borrow so the first-paint
@@ -2003,8 +2111,24 @@ impl ApplicationHandler for WgpuApp {
     /// doesn't touch the renderer/surface config, so it needs one redraw,
     /// not a 60-tick swapchain-transition bridge). Cleared unconditionally
     /// every tick — a one-shot ask, not a standing need.
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        self.on_about_to_wait_tick();
+    ///
+    /// Also arms the caret blink's own wakeup (#351): unlike the
+    /// resize/`redraw_requested` pumps above (which ride the default
+    /// `ControlFlow::Wait` and simply request another redraw as fast as
+    /// the OS presents one), an idle window with a focused text field has
+    /// no other event to ride — nothing else would ever wake this loop
+    /// again. `on_about_to_wait_tick`'s return value is the next instant
+    /// the blink phase flips, or `None` while nothing is focused; this is
+    /// the one call site with a real `ActiveEventLoop` to arm or disarm
+    /// `ControlFlow::WaitUntil` with it, so idle-with-nothing-focused stays
+    /// true `Wait` (no periodic wakeups) while idle-with-focus wakes
+    /// exactly on each transition, never more often.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let next_blink_deadline = self.on_about_to_wait_tick();
+        event_loop.set_control_flow(match next_blink_deadline {
+            Some(deadline) => ControlFlow::WaitUntil(deadline),
+            None => ControlFlow::Wait,
+        });
     }
 }
 
@@ -2012,11 +2136,21 @@ impl WgpuApp {
     /// `about_to_wait`'s actual logic, factored out so it's callable from
     /// a unit test without a live `ActiveEventLoop` (which can't be
     /// constructed outside a running winit event loop) — `about_to_wait`
-    /// itself never reads its `_event_loop` parameter, so delegating to
-    /// this costs nothing. See [`WgpuApp::redraw_requested`]'s doc for why
-    /// this tick also doubles as that flag's sole consumer.
+    /// itself never reads its `_event_loop` parameter beyond the
+    /// `set_control_flow` call this method's return value feeds, so
+    /// delegating costs nothing. See [`WgpuApp::redraw_requested`]'s doc
+    /// for why this tick also doubles as that flag's sole consumer.
+    ///
+    /// Returns the next instant the caret blink phase (#351) flips, or
+    /// `None` when no text field is currently focused — `about_to_wait`
+    /// arms/disarms `ControlFlow::WaitUntil` from this directly. A tick
+    /// fires for many reasons unrelated to blink (any `WindowEvent` drives
+    /// one), so this only requests a redraw / sets
+    /// `caret_blink_redraw_pending` on an actual on→off or off→on
+    /// transition versus `caret_blink_last_visible`, never merely because
+    /// a tick happened to land while a field is focused.
     #[cfg(not(target_arch = "wasm32"))]
-    fn on_about_to_wait_tick(&mut self) {
+    fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         self.frame_counter = self.frame_counter.saturating_add(1);
         if self.resize_redraw_pump_armed() || self.redraw_requested {
             if let Some(state) = self.state.as_ref() {
@@ -2024,6 +2158,26 @@ impl WgpuApp {
             }
         }
         self.redraw_requested = false;
+
+        let focused = self
+            .core
+            .as_ref()
+            .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
+        if !focused {
+            self.caret_blink_last_visible = None;
+            return None;
+        }
+
+        let elapsed = self.caret_blink_anchor.elapsed();
+        let now_visible = caret_on(elapsed);
+        if self.caret_blink_last_visible != Some(now_visible) {
+            self.caret_blink_last_visible = Some(now_visible);
+            self.caret_blink_redraw_pending = true;
+            if let Some(state) = self.state.as_ref() {
+                state.window.request_redraw();
+            }
+        }
+        Some(next_caret_blink_deadline(self.caret_blink_anchor, elapsed))
     }
 }
 
@@ -2031,6 +2185,135 @@ impl WgpuApp {
 mod tests {
     use super::*;
     use crate::Size;
+
+    /// Pure 50%-duty-cycle square wave (#351): "on" for the first half
+    /// of each period, "off" for the second, with no mutable toggle state
+    /// to drift — exercised directly with hand-built `Duration`s rather
+    /// than a real clock, matching `on_about_to_wait_tick`'s own tests
+    /// (which never drive a live `ActiveEventLoop`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn caret_on_toggles_every_half_period() {
+        use std::time::Duration;
+
+        assert!(caret_on(Duration::from_millis(0)), "phase starts visible");
+        assert!(
+            caret_on(Duration::from_millis(CARET_BLINK_HALF_PERIOD_MS - 1)),
+            "still visible just before the first half-period boundary"
+        );
+        assert!(
+            !caret_on(Duration::from_millis(CARET_BLINK_HALF_PERIOD_MS)),
+            "flips at the first half-period boundary"
+        );
+        assert!(
+            !caret_on(Duration::from_millis(2 * CARET_BLINK_HALF_PERIOD_MS - 1)),
+            "still hidden just before the second boundary"
+        );
+        assert!(
+            caret_on(Duration::from_millis(2 * CARET_BLINK_HALF_PERIOD_MS)),
+            "flips back to visible at the second boundary (one full period)"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn next_caret_blink_deadline_lands_exactly_on_the_next_boundary() {
+        use std::time::Duration;
+
+        let anchor = std::time::Instant::now();
+        let elapsed = Duration::from_millis(CARET_BLINK_HALF_PERIOD_MS + 10);
+        let deadline = next_caret_blink_deadline(anchor, elapsed);
+        assert_eq!(
+            deadline,
+            anchor + Duration::from_millis(2 * CARET_BLINK_HALF_PERIOD_MS),
+            "must land on the next unreached half-period boundary, not the \
+             one `elapsed` already passed"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn on_about_to_wait_tick_wakes_only_while_a_text_field_is_focused() {
+        let core =
+            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+
+        assert!(
+            app.on_about_to_wait_tick().is_none(),
+            "no field focused: no periodic wakeup armed, preserving idle quiescence"
+        );
+
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        let deadline = app
+            .on_about_to_wait_tick()
+            .expect("a focused field must arm a blink wakeup");
+        assert!(deadline > std::time::Instant::now());
+        assert!(
+            app.caret_blink_redraw_pending,
+            "the first tick while focused must request a redraw — the \
+             phase genuinely transitions from \"not yet observed\" to a \
+             real value"
+        );
+
+        app.caret_blink_redraw_pending = false;
+        assert!(
+            app.on_about_to_wait_tick().is_some(),
+            "still armed on the very next tick, same focus"
+        );
+        assert!(
+            !app.caret_blink_redraw_pending,
+            "a second tick within the same half-period must not \
+             re-request a redraw — nothing about the phase changed"
+        );
+    }
+
+    /// #351 regression: `update_frame` (the host-embedding entry point —
+    /// no live winit window, so no `about_to_wait` tick ever drives the
+    /// blink) must keep painting a steady caret regardless of the blink
+    /// anchor's phase. Before `try_rebuild_scene_from_tree` special-cased
+    /// `self.state.is_none()`, this host got whatever `caret_on` happened
+    /// to compute from wall-clock time since construction — frozen
+    /// wherever it landed, since nothing here ever ticks it again.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_frame_keeps_a_steady_caret_with_no_live_window() {
+        let core =
+            mkui_core::components::Mkui::new().child(mkui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        // Backdate the anchor well into the blink-off half-period.
+        app.caret_blink_anchor = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(
+                CARET_BLINK_HALF_PERIOD_MS + 250,
+            ))
+            .expect("backdating under a second never underflows");
+        assert!(
+            !caret_on(app.caret_blink_anchor.elapsed()),
+            "sanity: the backdated anchor must actually land in the off phase"
+        );
+
+        assert!(
+            app.update_frame(),
+            "a freshly focused, dirty tree must still rebuild"
+        );
+        let has_caret_quad = app
+            .scene()
+            .primitives
+            .iter()
+            .any(|p| matches!(p, crate::types::Primitive::Quad(q) if q.rect.size.width <= 1.5));
+        assert!(
+            has_caret_quad,
+            "update_frame (no live winit window) must paint a steady \
+             caret regardless of blink phase — there is no `about_to_wait` \
+             driver to ever toggle it back on for this host"
+        );
+    }
 
     #[test]
     fn new_holds_initial_scene() {
@@ -2433,7 +2716,7 @@ mod tests {
         app.redraw_requested = true;
         let before_frame_counter = app.frame_counter;
 
-        app.on_about_to_wait_tick();
+        let _ = app.on_about_to_wait_tick();
 
         assert!(
             !app.redraw_requested,

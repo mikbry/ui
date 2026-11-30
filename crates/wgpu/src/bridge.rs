@@ -167,6 +167,16 @@ pub struct WgpuRenderCtx<'a> {
     /// only built-in reader today; exposed to custom renderers too for the
     /// same reason `scroll_offsets` is.
     pub hovered_node: Option<NodeId>,
+    /// Mirrors [`crate::walker::WalkOptions::slug_font_id`] (#351): the
+    /// `FontId` real glyph measurement (caret/selection placement in
+    /// `render_text_field`) must lay out against to match what the render
+    /// pass's own Slug expansion (`crate::slug_text::expand_slug_text`)
+    /// paints — `None` means the bitmap default, same as every other
+    /// slug_font_id-shaped field in this crate.
+    pub slug_font_id: Option<mkui_text::FontId>,
+    /// Mirrors [`crate::walker::WalkOptions::caret_visible`] (#351) — see
+    /// its doc comment.
+    pub caret_visible: bool,
 }
 
 /// Registry of custom-component handlers keyed by `type_name`. Built-in
@@ -660,6 +670,8 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
             hovered_node: None,
+            slug_font_id: None,
+            caret_visible: true,
         };
 
         let outcome = registry
@@ -728,6 +740,8 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
             hovered_node: None,
+            slug_font_id: None,
+            caret_visible: true,
         };
 
         registry
@@ -774,6 +788,8 @@ mod tests {
             scroll_offsets: empty_scroll_offsets(),
             scroll_content_lens: empty_scroll_offsets(),
             hovered_node: None,
+            slug_font_id: None,
+            caret_visible: true,
         }
     }
 
