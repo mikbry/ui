@@ -358,7 +358,7 @@ const CARET_BLINK_HALF_PERIOD_MS: u64 = 500;
 /// drift out of sync the way a separately-incremented bool could.
 #[cfg(not(target_arch = "wasm32"))]
 fn caret_on(elapsed: std::time::Duration) -> bool {
-    (elapsed.as_millis() / CARET_BLINK_HALF_PERIOD_MS as u128) % 2 == 0
+    (elapsed.as_millis() / CARET_BLINK_HALF_PERIOD_MS as u128).is_multiple_of(2)
 }
 
 /// The next instant `caret_on` flips, given it last computed `elapsed` at
