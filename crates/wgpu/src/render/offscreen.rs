@@ -426,9 +426,17 @@ mod tests {
     }
 
     // ---- GPU harness tests (require a Vulkan + CPU adapter / Lavapipe) -----
+    //
+    // Gated on `gpu-tests` specifically, not just this module's own
+    // `offscreen` gate (#354 split, see `Cargo.toml`): a consumer that
+    // depends on this crate with only `offscreen` enabled (e.g.
+    // `examples/wgpu-screenshot`, which needs `OffscreenRenderer` itself but
+    // must not drag every GPU acceptance test in this crate into its own
+    // `cargo test --workspace`) must not compile — let alone run — these.
 
     /// Provision the harness, asserting the Vulkan + CPU adapter contract.
     /// Adapter/device unavailability fails the test — no silent skip (#106).
+    #[cfg(feature = "gpu-tests")]
     fn harness(width: u32, height: u32) -> OffscreenRenderer {
         let renderer = OffscreenRenderer::new(width, height)
             .expect("offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner");
@@ -451,6 +459,7 @@ mod tests {
         renderer
     }
 
+    #[cfg(feature = "gpu-tests")]
     #[test]
     fn clear_to_known_color_reads_back_exactly() {
         let renderer = harness(64, 64);
@@ -473,6 +482,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "gpu-tests")]
     #[test]
     fn draw_solid_triangle_changes_pixels_vs_clear_baseline() {
         let renderer = harness(64, 64);
@@ -578,6 +588,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "gpu-tests")]
     #[test]
     fn readback_handles_non_256_aligned_row_width() {
         // width 100 → 400 unpadded bytes/row, not a multiple of 256 → padded

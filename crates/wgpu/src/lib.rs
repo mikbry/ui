@@ -106,9 +106,11 @@ pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
 pub use high_level::Mkui;
 pub use pointer::{hit_test, ClickHit, PointerState};
+#[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
+pub use render::capture::capture_scene_rgba;
 #[cfg(not(target_arch = "wasm32"))]
 pub use render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
-#[cfg(all(not(target_arch = "wasm32"), feature = "gpu-tests"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::offscreen::{OffscreenError, OffscreenRenderer};
 #[cfg(not(target_arch = "wasm32"))]
 pub use render::{RenderOutcome, Renderer};

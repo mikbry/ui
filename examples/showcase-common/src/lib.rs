@@ -400,7 +400,17 @@ pub fn create_gallery_ui() -> Result<Mkui, MkuiError> {
                 View::new()
                     .class("container mx-auto py-8 px-4 max-w-4xl space-y-8")
                     .child(button_section())
-                    .child(card_section()),
+                    .child(card_section())
+                    // #354: Input/ScrollArea join Button/Card as the four
+                    // sections `examples/wgpu-screenshot` captures and
+                    // compares against the same pinned shadcn/ui reference
+                    // `examples/shadcn-parity` uses.
+                    .child(text_field_section())
+                    .child(scroll_area_section())
+                    // #354: Image has no shadcn equivalent to compare
+                    // against — it's a self-contained golden screenshot,
+                    // primarily exercising the capture pipeline itself.
+                    .child(image_section()),
             ),
     ))
 }
@@ -443,7 +453,7 @@ fn section_heading(name: &str, variants: &str) -> View {
 
 /// Every `ButtonVariant` plus a disabled state, side by side — the gallery's
 /// Button section.
-fn button_section() -> Card {
+pub fn button_section() -> Card {
     Card::new()
         .class("p-6")
         .child(section_heading(
@@ -469,7 +479,7 @@ fn button_section() -> Card {
 
 /// A default `Card` next to one carrying a footer action row — the
 /// gallery's Card section.
-fn card_section() -> View {
+pub fn card_section() -> View {
     View::new()
         .class("space-y-4")
         .child(section_heading("Card", "default · with actions"))
@@ -510,6 +520,94 @@ fn card_section() -> View {
                                 .child(Button::new("Confirm").variant(ButtonVariant::Primary)),
                         ),
                 ),
+        )
+}
+
+/// The three `TextField` states `create_showcase_ui` already exercises
+/// (placeholder, disabled, invalid) — the gallery's Input section. Named
+/// "Input" in the heading (matching shadcn/ui's naming for the same
+/// component) even though the underlying component type is `TextField`
+/// (#312's promoted name).
+pub fn text_field_section() -> Card {
+    Card::new()
+        .class("p-6")
+        .child(section_heading("Input", "placeholder · disabled · invalid"))
+        .child(
+            View::new()
+                .class("flex flex-col gap-4")
+                .child(TextField::new("").placeholder("Email"))
+                .child(TextField::new("disabled@example.com").disabled(true))
+                .child(
+                    TextField::new("not-an-email")
+                        .placeholder("Email")
+                        .invalid(true),
+                ),
+        )
+}
+
+/// A fixed-height `ScrollArea` wrapping content taller than its own box
+/// (#354), so the scrollbar thumb — sized to the content:viewport ratio by
+/// `render_scroll_area` (#328) — shows partial coverage rather than filling
+/// the whole track, the same overflow state shadcn/ui's own `ScrollArea`
+/// demo shows.
+pub fn scroll_area_section() -> View {
+    View::new()
+        .class("space-y-4")
+        .child(section_heading(
+            "Scroll Area",
+            "fixed-height viewport, overflowing content, scrollbar thumb",
+        ))
+        .child(
+            Card::new().class("p-2").child(
+                ScrollArea::new().class("h-48").child(
+                    View::new()
+                        .class("flex flex-col gap-2 p-2")
+                        .child(Text::new("Item 1").variant(TextVariant::Caption))
+                        .child(Text::new("Item 2").variant(TextVariant::Caption))
+                        .child(Text::new("Item 3").variant(TextVariant::Caption))
+                        .child(Text::new("Item 4").variant(TextVariant::Caption))
+                        .child(Text::new("Item 5").variant(TextVariant::Caption))
+                        .child(Text::new("Item 6").variant(TextVariant::Caption))
+                        .child(Text::new("Item 7").variant(TextVariant::Caption))
+                        .child(Text::new("Item 8").variant(TextVariant::Caption))
+                        .child(Text::new("Item 9").variant(TextVariant::Caption))
+                        .child(Text::new("Item 10").variant(TextVariant::Caption)),
+                ),
+            ),
+        )
+}
+
+/// The three `Image` fit variants `create_showcase_ui` already exercises
+/// (natural size, `Contain`, `Cover`) against the same hardcoded
+/// checkerboard — the gallery's Image section. No shadcn/ui equivalent to
+/// compare against (#354's own scope note); this section exists to exercise
+/// the capture pipeline's `Primitive::Image` pass, not to produce a
+/// comparison.
+pub fn image_section() -> Card {
+    Card::new()
+        .class("p-6")
+        .child(section_heading("Image", "natural size · contain · cover"))
+        .child(
+            View::new().class("flex mb-4").child(
+                Image::from_encoded(CHECKERBOARD_PNG)
+                    .expect("hardcoded checkerboard PNG always decodes"),
+            ),
+        )
+        .child(
+            View::new().class("flex mb-4").child(
+                Image::from_encoded(CHECKERBOARD_PNG)
+                    .expect("hardcoded checkerboard PNG always decodes")
+                    .class("flex-1")
+                    .fit(ImageFit::Contain),
+            ),
+        )
+        .child(
+            View::new().class("flex").child(
+                Image::from_encoded(CHECKERBOARD_PNG)
+                    .expect("hardcoded checkerboard PNG always decodes")
+                    .class("flex-1")
+                    .fit(ImageFit::Cover),
+            ),
         )
 }
 
@@ -576,6 +674,72 @@ mod tests {
         );
         let action_row = app.tree().get(with_actions.children[2]).unwrap();
         assert_eq!(action_row.children.len(), 2, "Cancel + Confirm buttons");
+    }
+
+    /// #354 — the Input (`TextField`) section must render the placeholder,
+    /// disabled, and invalid states side by side.
+    #[test]
+    fn text_field_section_renders_placeholder_disabled_and_invalid_states() {
+        let app = CoreMkui::new().child(text_field_section());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let card = app.tree().get(root.children[0]).unwrap();
+        assert!(matches!(card.kind, NodeKind::Card(_)));
+        assert_eq!(card.children.len(), 2, "heading + field column");
+
+        let column = app.tree().get(card.children[1]).unwrap();
+        assert_eq!(column.children.len(), 3, "placeholder/disabled/invalid");
+        let fields: Vec<_> = column
+            .children
+            .iter()
+            .map(|&id| {
+                let node = app.tree().get(id).unwrap();
+                let NodeKind::TextField(field) = &node.kind else {
+                    panic!("expected every field-column child to be a TextField");
+                };
+                field.clone()
+            })
+            .collect();
+        assert!(fields[0].value.is_empty() && !fields[0].disabled && !fields[0].invalid);
+        assert!(fields[1].disabled);
+        assert!(fields[2].invalid);
+    }
+
+    /// #354 — the Scroll Area section must wrap a `ScrollArea` whose content
+    /// column holds more rows than fit in its own fixed-height box, so the
+    /// scrollbar thumb (sized to the content:viewport ratio) shows partial
+    /// coverage in a static capture.
+    #[test]
+    fn scroll_area_section_wraps_overflowing_content_in_a_scroll_area() {
+        let app = CoreMkui::new().child(scroll_area_section());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let section = app.tree().get(root.children[0]).unwrap();
+        assert_eq!(section.children.len(), 2, "heading + card");
+
+        let card = app.tree().get(section.children[1]).unwrap();
+        assert!(matches!(card.kind, NodeKind::Card(_)));
+        let scroll_area = app.tree().get(card.children[0]).unwrap();
+        assert!(matches!(scroll_area.kind, NodeKind::ScrollArea(_)));
+
+        let column = app.tree().get(scroll_area.children[0]).unwrap();
+        assert_eq!(column.children.len(), 10, "ten overflowing rows");
+    }
+
+    /// #354 — the Image section must render the same three fit variants
+    /// (natural, contain, cover) `create_showcase_ui`'s own Image card does.
+    #[test]
+    fn image_section_renders_natural_contain_and_cover_variants() {
+        let app = CoreMkui::new().child(image_section());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let card = app.tree().get(root.children[0]).unwrap();
+        assert!(matches!(card.kind, NodeKind::Card(_)));
+        assert_eq!(card.children.len(), 4, "heading + 3 fit-variant rows");
+
+        for &row_id in &card.children[1..] {
+            let row = app.tree().get(row_id).unwrap();
+            assert_eq!(row.children.len(), 1, "one Image per row");
+            let image = app.tree().get(row.children[0]).unwrap();
+            assert!(matches!(image.kind, NodeKind::Image(_)));
+        }
     }
 
     /// #310 acceptance: "note that expectation in the gallery's own doc
