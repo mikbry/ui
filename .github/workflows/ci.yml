@@ -468,8 +468,12 @@ jobs:
       # default — kept explicit for resilience).
       - run: cargo clippy -p mkui-wgpu --features slug --all-targets --locked -- -D warnings
       - run: cargo test -p mkui-wgpu --features slug --locked
-      # The example forwarding `slug` down to the backend (redundant with
-      # default; resilience leg).
+      # The example forwarding `slug` down to the backend. #323 pinned
+      # `default-features = false` on atoms-on-wgpu's own `mkui-wgpu`
+      # dependency entry, so — unlike before #323, when this line was
+      # redundant with `--workspace` picking up `mkui-wgpu`'s crate default —
+      # this is now the ONLY thing outside `--workspace` unification that
+      # exercises atoms-on-wgpu's Slug-on path at all.
       - run: cargo clippy -p atoms-on-wgpu --features slug --all-targets --locked -- -D warnings
       - run: cargo build -p atoms-on-wgpu --features slug --locked
       # #67's text example: the GPU smoke (Abel Slug + bitmap) with `slug` on
@@ -492,6 +496,62 @@ jobs:
       - run: cargo build -p text --no-default-features --locked
       - run: cargo clippy -p vector-showcase --no-default-features --all-targets --locked -- -D warnings
       - run: cargo test -p vector-showcase --no-default-features --locked
+      # host-embed-wgpu: its own `slug` feature is default-on (#259, `default
+      # = ["slug"]`). #323 pinned `default-features = false` on its
+      # `mkui-wgpu` dependency entry (mirroring `crates/mkui`'s #311 fix one
+      # layer down), so `--no-default-features` is now the real opt-out
+      # instead of silently inheriting `mkui-wgpu`'s own crate default
+      # regardless. Nothing else builds this with `--no-default-features` —
+      # new coverage, same shape as the `atoms-on-wgpu`/`text`/
+      # `vector-showcase` lines above.
+      - run: cargo clippy -p host-embed-wgpu --no-default-features --all-targets --locked -- -D warnings
+      - run: cargo build -p host-embed-wgpu --no-default-features --locked
+      # A build succeeding above proves neither configuration FAILS to
+      # compile — it does not prove the resolver actually picked the Slug
+      # lane (or didn't). #323 was exactly this: `--no-default-features`
+      # built successfully both before and after the fix, with `slug`
+      # silently still resolved ON the whole time — only `cargo tree`'s
+      # resolved dependency graph (whether `mkui-vector2d-wgpu`, the Slug
+      # GPU-resource crate `mkui-wgpu` only pulls in when its `slug` feature
+      # is active, is present) catches that. Pure manifest/lockfile
+      # resolution, no compilation involved, immune to build-cache warmth —
+      # mirrors the `mkui-examples` job's `component-gallery`/
+      # `native-showcase` assertions from #311/#330.
+      - name: Assert atoms-on-wgpu --features slug resolves the Slug lane ON
+        run: |
+          set -euo pipefail
+          if ! cargo tree -p atoms-on-wgpu --features slug --locked | grep -q 'mkui-vector2d-wgpu'; then
+            echo "::error::atoms-on-wgpu --features slug no longer resolves mkui-wgpu's slug feature — mkui-vector2d-wgpu missing from the graph"
+            exit 1
+          fi
+      - name: Assert atoms-on-wgpu default build resolves the Slug lane OFF (#323)
+        run: |
+          set -euo pipefail
+          if cargo tree -p atoms-on-wgpu --locked | grep -q 'mkui-vector2d-wgpu'; then
+            echo "::error::slug leaked into atoms-on-wgpu's own default build via mkui-wgpu's crate default (#323 regressed)"
+            exit 1
+          fi
+      - name: Assert atoms-on-wgpu --no-default-features resolves the Slug lane OFF (#323)
+        run: |
+          set -euo pipefail
+          if cargo tree -p atoms-on-wgpu --no-default-features --locked | grep -q 'mkui-vector2d-wgpu'; then
+            echo "::error::slug leaked into atoms-on-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
+            exit 1
+          fi
+      - name: Assert host-embed-wgpu default build resolves the Slug lane ON
+        run: |
+          set -euo pipefail
+          if ! cargo tree -p host-embed-wgpu --locked | grep -q 'mkui-vector2d-wgpu'; then
+            echo "::error::host-embed-wgpu's default build no longer resolves mkui-wgpu's slug feature — mkui-vector2d-wgpu missing from the graph (#259 regressed)"
+            exit 1
+          fi
+      - name: Assert host-embed-wgpu --no-default-features resolves the Slug lane OFF (#323)
+        run: |
+          set -euo pipefail
+          if cargo tree -p host-embed-wgpu --no-default-features --locked | grep -q 'mkui-vector2d-wgpu'; then
+            echo "::error::slug leaked into host-embed-wgpu's --no-default-features build (bitmap opt-out path broken, #323 regressed)"
+            exit 1
+          fi
       - run: cargo build -p vector-showcase --no-default-features --locked
 
   mkui-backend-matrix:

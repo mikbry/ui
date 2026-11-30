@@ -29,7 +29,12 @@ default = ["slug"]
 [dependencies]
 # The "host": owns its own wgpu instance/adapter/device/queue/surface and a
 # lit 3D cube pass, exactly like a real game/engine host would (#175).
-mkui-wgpu = { path = "../../crates/wgpu" }
+# `default-features = false`: `mkui-wgpu`'s own crate default pulls in
+# `slug` (#285). Without this, `--no-default-features` on this crate (see
+# the `slug` feature above) can't turn Slug off, since `mkui-wgpu` would
+# still bring it in via its own default (#323). This crate's own `slug`
+# feature forward is the only path to turning it on.
+mkui-wgpu = { path = "../../crates/wgpu", default-features = false }
 mkui-text = { path = "../../crates/text" }
 # Only for the `#[cfg(test)]` CPU proof that HUD text actually routes through
 # the Slug lane (`SlugBlobCache`/`SlugConfig`) — optional, forwarded by `slug`
