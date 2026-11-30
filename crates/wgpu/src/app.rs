@@ -179,18 +179,48 @@ pub struct WgpuApp {
     /// persists; frames re-render a dirty tree rather than rebuilding it
     /// — see `AppTree::mark_dirty`), so keying on them directly (rather
     /// than, say, a per-frame rebuilt index) is safe. Threaded into
-    /// [`WalkOptions::scroll_offsets`] every rebuild; `WindowEvent::MouseWheel`
-    /// is the only writer today — drag/keyboard/gamepad input on the
-    /// promoted component is a follow-up (`ScrollState` itself already
-    /// supports all four, #194).
+    /// [`WalkOptions::scroll_offsets`] every rebuild. `WindowEvent::MouseWheel`
+    /// (#328), a scrollbar-thumb drag (`WindowEvent::MouseInput` +
+    /// `CursorMoved`), and arrow/Page Up/Down/Home/End keys
+    /// (`WindowEvent::KeyboardInput`) all write here now (#335); gamepad
+    /// stick/d-pad input remains a follow-up — `apply_stick` has no
+    /// device-polling abstraction to read from yet (`ScrollState` itself
+    /// already implements all four, #194).
     #[cfg(not(target_arch = "wasm32"))]
     scroll_offsets: HashMap<NodeId, f32>,
     /// `(node, rect)` for every `ScrollArea` the last rebuild walked,
     /// in document order — `WindowEvent::MouseWheel` hit-tests the
-    /// latched cursor against these to find which one to scroll.
+    /// latched cursor against these to find which one to scroll; (#335)
+    /// drag and keyboard-paging reuse the same vector.
     /// Replaced wholesale each rebuild, same lifetime as `hit_tests`.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_areas: Vec<(NodeId, crate::types::Rect)>,
+    /// Each live `ScrollArea`'s real content length as of the last
+    /// rebuild (#335), from [`crate::walker::WalkOutput::scroll_content_lens`]
+    /// — alongside `scroll_offsets`/`scroll_areas`, needed to recompute
+    /// the exact track/thumb geometry
+    /// [`crate::components::scroll_area_regions`] painted, for drag
+    /// hit-testing and keyboard paging without re-walking the tree. Same
+    /// population rule as `scroll_offsets`: one entry per live
+    /// `ScrollArea`, written back wholesale on every rebuild.
+    #[cfg(not(target_arch = "wasm32"))]
+    scroll_content_lens: HashMap<NodeId, f32>,
+    /// In-progress scrollbar-thumb drag (#335): the dragged `ScrollArea`'s
+    /// id and a live [`crate::scroll::ScrollState`] seeded from its
+    /// content/viewport length and offset at the moment the drag began,
+    /// carried across `CursorMoved` events so [`crate::scroll::ScrollState::drag_to`]
+    /// tracks the grabbed point (not a re-center) the same way any other
+    /// caller of that method gets. `None` when no drag is in progress.
+    /// Cleared on `MouseInput::Released` and on `Escape`; deliberately
+    /// **not** cleared on `CursorLeft` — the latched cursor position
+    /// itself survives a `CursorLeft` for the same gesture-ownership
+    /// reason [`crate::pointer::PointerState::physical_pos`] does, so a
+    /// release that arrives after the cursor has left the window still
+    /// ends the drag normally instead of leaving it stuck open.
+    /// Defensively dropped in `try_rebuild_scene_from_tree` if the
+    /// dragged id no longer appears in `scroll_areas`.
+    #[cfg(not(target_arch = "wasm32"))]
+    scroll_drag: Option<(NodeId, crate::scroll::ScrollState)>,
 }
 
 /// Lower bound [`WgpuApp::set_ui_scale`] clamps to — small enough to still
@@ -326,6 +356,10 @@ impl WgpuApp {
             scroll_offsets: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_areas: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            scroll_content_lens: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            scroll_drag: None,
         }
     }
 
@@ -666,6 +700,16 @@ impl WgpuApp {
         // under the real max. This also drops any id for a `ScrollArea`
         // that no longer exists in the tree.
         self.scroll_offsets = output.scroll_offsets;
+        self.scroll_content_lens = output.scroll_content_lens;
+        // #335: a `ScrollArea` being dragged can disappear from the tree
+        // mid-gesture (e.g. an action fired by something else rebuilds a
+        // different shape) — drop the drag rather than let a later
+        // `CursorMoved` keep recomputing geometry against a stale rect.
+        if let Some((dragged_id, _)) = self.scroll_drag {
+            if !self.scroll_areas.iter().any(|&(id, _)| id == dragged_id) {
+                self.scroll_drag = None;
+            }
+        }
         true
     }
 
@@ -1066,11 +1110,26 @@ impl WgpuApp {
             .any(|s| matches!(s, RuntimeSignal::RequestRedraw))
     }
 
+    /// Innermost `ScrollArea` (smallest viewport rect, matching
+    /// `apply_wheel_to_scroll_area`'s #328 tie-break) whose viewport
+    /// contains `cursor`, if any. Shared routing rule: `apply_key_to_scroll_area`
+    /// (#335) reuses it for arrow/Page Up/Down keys so hover-routed
+    /// keyboard input lands on the same `ScrollArea` wheel input would.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scroll_area_at(&self, cursor: crate::types::Point) -> Option<(NodeId, crate::types::Rect)> {
+        self.scroll_areas
+            .iter()
+            .copied()
+            .filter(|(_, rect)| crate::types::rect_contains(*rect, cursor))
+            .min_by(|(_, a), (_, b)| {
+                (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height))
+            })
+    }
+
     /// Routes a `WindowEvent::MouseWheel` to whichever `ScrollArea` the
-    /// latched cursor sits over (#328) — the innermost one (smallest
-    /// rect area) when more than one contains it, though the showcase
-    /// token set never nests them. Returns `true` if the stored offset
-    /// actually changed, so the caller knows to rebuild/redraw.
+    /// latched cursor sits over (#328) — see [`Self::scroll_area_at`].
+    /// Returns `true` if the stored offset actually changed, so the
+    /// caller knows to rebuild/redraw.
     ///
     /// The *real* clamp against content/viewport length runs at the next
     /// rebuild's `apply_scroll_offsets` pass (`walker.rs`) against freshly
@@ -1085,14 +1144,7 @@ impl WgpuApp {
         let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) else {
             return false;
         };
-        let Some(&(scroll_id, _)) = self
-            .scroll_areas
-            .iter()
-            .filter(|(_, rect)| crate::types::rect_contains(*rect, cursor))
-            .min_by(|(_, a), (_, b)| {
-                (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height))
-            })
-        else {
+        let Some((scroll_id, _)) = self.scroll_area_at(cursor) else {
             return false;
         };
         let wheel_delta = match delta {
@@ -1117,6 +1169,196 @@ impl WgpuApp {
         let mut state = crate::scroll::ScrollState::new(f32::MAX / 4.0, 0.0);
         state.scroll_to(current);
         state.apply_wheel(wheel_delta, WHEEL_LINE_HEIGHT_PX);
+        let new_offset = state.offset();
+        if (new_offset - current).abs() < f32::EPSILON {
+            return false;
+        }
+        self.scroll_offsets.insert(scroll_id, new_offset);
+        true
+    }
+
+    /// Begin a scrollbar-thumb drag if `cursor` lands on a live
+    /// `ScrollArea`'s painted thumb rect (#335), recomputing that rect
+    /// via [`crate::components::scroll_area_regions`] — the same pure
+    /// geometry `render_scroll_area` draws from — against the content/
+    /// viewport length and offset the last rebuild stored. Only a
+    /// `ScrollArea` the renderer actually drew a scrollbar for
+    /// (`ScrollState::is_scrollable`) can be hit; the walker skips
+    /// painting one at all otherwise, so a cursor "inside" its track rect
+    /// must not arm a drag against chrome nothing rendered. Returns
+    /// `true` if a drag began — the caller must not also run its normal
+    /// press-to-arm click handling for this press.
+    ///
+    /// Iterates `scroll_areas` in **reverse**: `render_scroll_area`
+    /// (`walker.rs`) paints a `ScrollArea`'s own scrollbar *after*
+    /// recursing into its children, so for two nested, visually-
+    /// overlapping `ScrollArea`s (e.g. an inner one flush against its
+    /// ancestor's edge, both scrollbars sharing the same screen column)
+    /// the *outer* one's chrome paints last — on top — even though its
+    /// `NodeLayout` entry (and so its `scroll_areas` position) is pushed
+    /// after the inner one's for the same completion-order reason. A
+    /// forward scan would match the inner (visually covered) thumb first;
+    /// reverse order checks the most-recently-painted (topmost) one
+    /// first, mirroring [`crate::pointer::hit_entry`]'s own "iterate in
+    /// reverse, latest-painted wins" convention for ordinary hit-testing.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
+        for &(scroll_id, rect) in self.scroll_areas.iter().rev() {
+            let content_len = self
+                .scroll_content_lens
+                .get(&scroll_id)
+                .copied()
+                .unwrap_or(rect.size.height);
+            let mut state = crate::scroll::ScrollState::new(content_len, rect.size.height);
+            state.scroll_to(self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0));
+            if !state.is_scrollable() {
+                continue;
+            }
+            let regions = crate::components::scroll_area_regions(
+                rect,
+                crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+                &state,
+                self.theme.scrollbar().min_thumb_len,
+            );
+            if !crate::types::rect_contains(regions.thumb_rect, cursor) {
+                continue;
+            }
+            let track_origin_y = regions.track_rect.origin.y;
+            let thumb_pos = regions.thumb_rect.origin.y - track_origin_y;
+            state.begin_drag(
+                cursor.y - track_origin_y,
+                thumb_pos,
+                regions.thumb_rect.size.height,
+            );
+            self.scroll_drag = Some((scroll_id, state));
+            return true;
+        }
+        false
+    }
+
+    /// Continue an in-progress scrollbar-thumb drag to `cursor` (#335);
+    /// a no-op returning `false` if no drag is in progress. Recomputes
+    /// the dragged `ScrollArea`'s current rect/content length each call
+    /// (not just once at drag start) via [`ScrollState::set_extent`] and
+    /// [`crate::components::scroll_area_regions`], so a window resize
+    /// mid-drag re-clamps against fresh geometry instead of a stale
+    /// snapshot — the grab offset itself (`ScrollState`'s own internal
+    /// `drag_grab`) still anchors to wherever the thumb was first
+    /// grabbed, exactly as [`ScrollState::drag_to`] already guarantees
+    /// for any other caller.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
+        let Some((scroll_id, state)) = self.scroll_drag.as_mut() else {
+            return false;
+        };
+        let scroll_id = *scroll_id;
+        let Some(&(_, rect)) = self.scroll_areas.iter().find(|&&(id, _)| id == scroll_id) else {
+            // The dragged ScrollArea dropped out of the tree mid-gesture;
+            // stop rather than drag against stale geometry.
+            self.scroll_drag = None;
+            return false;
+        };
+        let content_len = self
+            .scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or(rect.size.height);
+        state.set_extent(content_len, rect.size.height);
+        let regions = crate::components::scroll_area_regions(
+            rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            state,
+            self.theme.scrollbar().min_thumb_len,
+        );
+        state.drag_to(
+            regions.track_rect.size.height,
+            regions.thumb_rect.size.height,
+            cursor.y - regions.track_rect.origin.y,
+        );
+        self.scroll_offsets.insert(scroll_id, state.offset());
+        true
+    }
+
+    /// End an in-progress scrollbar-thumb drag, if any (#335). Returns
+    /// `true` if a drag was actually ended — the caller's signal that
+    /// this press/release pair was a scrollbar gesture, not a normal
+    /// click: `WindowEvent::MouseInput`'s `Released` arm must return
+    /// early rather than also running click-fire / text-field-blur logic
+    /// against whatever (if anything) the release happens to land on.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn end_scroll_thumb_drag(&mut self) -> bool {
+        self.scroll_drag.take().is_some()
+    }
+
+    /// Resolves which `ScrollArea` an arrow/Page Up/Down/Home/End key
+    /// event targets (#335): the nearest `ScrollArea` ancestor of the
+    /// currently-focused `TextField`, if any — so paging a long form
+    /// scrolls it the same way a native page would — walked via
+    /// [`mkui_runtime::Node::parent`]; or, when nothing is focused or the
+    /// focused field has no `ScrollArea` ancestor, whichever `ScrollArea`
+    /// the cursor currently hovers, mirroring [`Self::scroll_area_at`]'s
+    /// wheel-input routing rule (#328). `mkui-wgpu` has no dedicated
+    /// scroll-area focus model yet (#335's own scope note); this is the
+    /// minimal stand-in rather than inventing one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scroll_area_for_key(&self) -> Option<(NodeId, crate::types::Rect)> {
+        if let Some(core) = self.core.as_ref() {
+            let core_ref = core.borrow();
+            let tree = core_ref.tree();
+            if let Some(mut id) = tree.focused_text_field() {
+                while let Some(node) = tree.get(id) {
+                    if matches!(node.kind, NodeKind::ScrollArea(_)) {
+                        if let Some(hit) = self.scroll_areas.iter().find(|&&(sid, _)| sid == id) {
+                            return Some(*hit);
+                        }
+                        break;
+                    }
+                    let Some(parent) = node.parent else { break };
+                    id = parent;
+                }
+            }
+        }
+        let cursor = self.pointer.cursor_logical(self.cursor_scale_factor())?;
+        self.scroll_area_at(cursor)
+    }
+
+    /// Apply one arrow/Page Up/Down/Home/End key press as scroll input
+    /// (#335) to [`Self::scroll_area_for_key`]'s target. Returns `true`
+    /// if the stored offset actually changed. The caller must only call
+    /// this once [`Self::apply_focused_text_field_key`] has already
+    /// returned `false` for the same key — whenever a `TextField` is
+    /// focused, Home/End stay its own caret-move keys (handled there,
+    /// not re-derived here), and arrow keys carry no composed `text` so
+    /// that method already falls through for them regardless.
+    ///
+    /// Unlike [`Self::apply_wheel_to_scroll_area`]'s deliberately
+    /// unbounded floor-only clamp, the real content length is available
+    /// here (`scroll_content_lens`, #335), so this clamps
+    /// `scroll_pages`/`scroll_to_end` against the actual content length
+    /// rather than leaving an overscroll for the next rebuild to quietly
+    /// correct.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_key_to_scroll_area(&mut self, physical_key: PhysicalKey) -> bool {
+        let Some((scroll_id, rect)) = self.scroll_area_for_key() else {
+            return false;
+        };
+        let content_len = self
+            .scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or(rect.size.height);
+        let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let mut state = crate::scroll::ScrollState::new(content_len, rect.size.height);
+        state.scroll_to(current);
+        match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowDown) => state.scroll_lines(1, WHEEL_LINE_HEIGHT_PX),
+            PhysicalKey::Code(KeyCode::ArrowUp) => state.scroll_lines(-1, WHEEL_LINE_HEIGHT_PX),
+            PhysicalKey::Code(KeyCode::PageDown) => state.scroll_pages(1),
+            PhysicalKey::Code(KeyCode::PageUp) => state.scroll_pages(-1),
+            PhysicalKey::Code(KeyCode::Home) => state.scroll_to_start(),
+            PhysicalKey::Code(KeyCode::End) => state.scroll_to_end(),
+            _ => return false,
+        }
         let new_offset = state.offset();
         if (new_offset - current).abs() < f32::EPSILON {
             return false;
@@ -1419,6 +1661,17 @@ impl ApplicationHandler for WgpuApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer.update_cursor(position);
+                // #335: continue an in-progress scrollbar-thumb drag on
+                // every move — unlike the M2 redraw bridge just below,
+                // this must redraw regardless of the active-resize window.
+                if let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) {
+                    if self.update_scroll_thumb_drag(cursor) {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
+                    }
+                }
                 // M2 (#101): during the active-resize window, cursor motion
                 // directly schedules a redraw — INDEPENDENT of the resize
                 // pump's counter (Codex 2026-06-09 #101 review P1#2 + P2#2).
@@ -1468,10 +1721,12 @@ impl ApplicationHandler for WgpuApp {
                     && event.state == ElementState::Pressed
                 {
                     // User-driven cancel: Escape clears the armed slot
-                    // without firing, and blurs any focused text field
-                    // (#312) so a stray release can't resurrect either.
+                    // without firing, blurs any focused text field (#312),
+                    // and ends an in-progress scrollbar drag (#335) so a
+                    // stray release can't resurrect any of them.
                     self.pointer.cancel();
-                    if self.blur_focused_text_field() {
+                    let drag_ended = self.end_scroll_thumb_drag();
+                    if self.blur_focused_text_field() || drag_ended {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -1479,12 +1734,19 @@ impl ApplicationHandler for WgpuApp {
                     }
                     return;
                 }
-                if event.state == ElementState::Pressed
-                    && self.apply_focused_text_field_key(event.physical_key, event.text.as_deref())
-                {
-                    self.rebuild_scene_from_tree();
-                    if let Some(state) = self.state.as_ref() {
-                        state.window.request_redraw();
+                if event.state == ElementState::Pressed {
+                    // #335: only try scroll-area keys once the focused
+                    // `TextField` path (if any) has already declined this
+                    // key — Home/End stay the field's own caret-move keys
+                    // while one is focused.
+                    let changed = self
+                        .apply_focused_text_field_key(event.physical_key, event.text.as_deref())
+                        || self.apply_key_to_scroll_area(event.physical_key);
+                    if changed {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
                     }
                 }
             }
@@ -1497,11 +1759,24 @@ impl ApplicationHandler for WgpuApp {
                 };
                 match state {
                     ElementState::Pressed => {
+                        // #335: a press on a scrollbar thumb begins a
+                        // drag instead of the normal press-to-arm click
+                        // gesture — it must not also arm a tree node.
+                        if self.begin_scroll_thumb_drag(cursor) {
+                            return;
+                        }
                         // Press-to-arm: record the topmost-hit node;
                         // never fire on press (Codex round-10 Q4).
                         self.pointer.on_press(&self.hit_tests, cursor);
                     }
                     ElementState::Released => {
+                        // #335: ending a drag is not a click — it must
+                        // not fire an action or blur a focused text field
+                        // just because the release landed outside every
+                        // hit-test entry.
+                        if self.end_scroll_thumb_drag() {
+                            return;
+                        }
                         let click = self.pointer.on_release(&self.hit_tests, cursor);
                         // #312: a click on a `TextField` focuses it instead
                         // of firing (text fields never carry an action);
@@ -2344,6 +2619,514 @@ mod tests {
             "a 20-physical-pixel PixelDelta at a 2.0 effective scale factor \
              must store a 10-logical-pixel offset, not 20: got {stored}"
         );
+    }
+
+    // ---- #335: thumb-drag + keyboard input on the promoted ScrollArea ----
+
+    /// Builds the same tall-`ScrollArea` fixture the wheel tests use, plus
+    /// enough extra lines that `max_offset` comfortably exceeds one
+    /// viewport-height — the keyboard Page Up/Down tests need that
+    /// headroom so a single Page Down isn't already clamped to the end.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tall_scroll_area_app(line_count: usize) -> WgpuApp {
+        use mkui_core::components::{Mkui as CoreMkui, ScrollArea, Text as CoreText, View};
+
+        let mut content = View::new();
+        for i in 0..line_count {
+            content = content.child(CoreText::new(format!("line {i}")));
+        }
+        let core = CoreMkui::new().child(ScrollArea::new().class("h-16").child(content));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        app
+    }
+
+    /// Finds the first `TextField` anywhere in the tree (depth-irrelevant —
+    /// used by tests that nest one inside a `ScrollArea`).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn find_text_field(app: &WgpuApp) -> NodeId {
+        let core = app.core.as_ref().expect("app built with_app_tree");
+        let core_ref = core.borrow();
+        let id = core_ref
+            .tree()
+            .nodes()
+            .find(|n| matches!(n.kind, NodeKind::TextField(_)))
+            .expect("fixture must contain a TextField")
+            .id;
+        id
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn thumb_drag_moves_the_offset_and_preserves_the_grab_point() {
+        use crate::types::Point;
+
+        let mut app = tall_scroll_area_app(12);
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let content_len = app
+            .scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .expect("a live ScrollArea must report its content length");
+        let min_thumb_len = app.theme.scrollbar().min_thumb_len;
+
+        let state_at_top = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        assert!(
+            state_at_top.is_scrollable(),
+            "fixture must overflow its 16-unit box for this test to mean anything"
+        );
+        let regions = crate::components::scroll_area_regions(
+            scroll_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            &state_at_top,
+            min_thumb_len,
+        );
+
+        // Grab the thumb 5px into its length, not at its center.
+        let grab_point = Point::new(
+            regions.thumb_rect.origin.x + 1.0,
+            regions.thumb_rect.origin.y + 5.0,
+        );
+        app.pointer
+            .update_cursor_raw(grab_point.x as f64, grab_point.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+        assert!(
+            app.begin_scroll_thumb_drag(cursor),
+            "a press on the painted thumb must begin a drag"
+        );
+
+        // Move the cursor 1px further down.
+        let moved = Point::new(grab_point.x, grab_point.y + 1.0);
+        app.pointer
+            .update_cursor_raw(moved.x as f64, moved.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+        assert!(app.update_scroll_thumb_drag(cursor));
+
+        let new_offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let mut state_after = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        state_after.scroll_to(new_offset);
+        let regions_after = crate::components::scroll_area_regions(
+            scroll_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            &state_after,
+            min_thumb_len,
+        );
+        let thumb_pos_before = regions.thumb_rect.origin.y - regions.track_rect.origin.y;
+        let thumb_pos_after = regions_after.thumb_rect.origin.y - regions_after.track_rect.origin.y;
+        assert!(
+            (thumb_pos_after - (thumb_pos_before + 1.0)).abs() < 0.5,
+            "the thumb should advance ~1px from the grabbed point, not jump \
+             to re-center under the cursor: before {thumb_pos_before} after {thumb_pos_after}"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn thumb_drag_press_and_release_do_not_arm_a_click_or_blur_a_focused_text_field() {
+        use crate::types::Point;
+        use mkui_core::components::{
+            Mkui as CoreMkui, ScrollArea, Text as CoreText, TextField, View,
+        };
+
+        let core = CoreMkui::new().child(TextField::new("hi")).child(
+            ScrollArea::new().class("h-16").child({
+                let mut content = View::new();
+                for i in 0..12 {
+                    content = content.child(CoreText::new(format!("line {i}")));
+                }
+                content
+            }),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let field = text_field_node(&app);
+        assert!(app.handle_text_field_focus_click(Some(field)));
+
+        let (_, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let min_thumb_len = app.theme.scrollbar().min_thumb_len;
+        let content_len = *app
+            .scroll_content_lens
+            .values()
+            .next()
+            .expect("the ScrollArea must report a content length");
+        let state = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        let regions = crate::components::scroll_area_regions(
+            scroll_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            &state,
+            min_thumb_len,
+        );
+        let on_thumb = Point::new(
+            regions.thumb_rect.origin.x + 1.0,
+            regions.thumb_rect.origin.y + 1.0,
+        );
+        app.pointer
+            .update_cursor_raw(on_thumb.x as f64, on_thumb.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+
+        assert!(app.begin_scroll_thumb_drag(cursor));
+        assert!(
+            app.pointer.armed().is_none(),
+            "a thumb press must not arm the pointer's own press-to-arm state"
+        );
+
+        assert!(app.end_scroll_thumb_drag());
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(field),
+            "ending a thumb drag must not blur the focused text field — the \
+             MouseInput::Released arm returns early on a drag, never \
+             reaching handle_text_field_focus_click"
+        );
+    }
+
+    /// Regression: an outer `ScrollArea` with an inner `ScrollArea` flush
+    /// against its top-left edge as the very first child — both
+    /// scrollbars sit in the same screen column, both thumbs start at the
+    /// very top of their own track, so a cursor there lands inside both
+    /// `thumb_rect`s at once. `render_scroll_area` paints a `ScrollArea`'s
+    /// own scrollbar *after* recursing into its children, so the outer
+    /// one's chrome is the one actually visible at that point — a press
+    /// there must drag the outer `ScrollArea`, not the inner one that
+    /// happens to finish (and so get pushed into `scroll_areas`) first.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn thumb_drag_prefers_the_visually_topmost_overlapping_scrollbar() {
+        use crate::types::Point;
+        use mkui_core::components::{Mkui as CoreMkui, ScrollArea, Text as CoreText, View};
+
+        let mut inner_content = View::new();
+        for i in 0..12 {
+            inner_content = inner_content.child(CoreText::new(format!("inner {i}")));
+        }
+        let mut outer_content =
+            View::new().child(ScrollArea::new().class("h-8").child(inner_content));
+        for i in 0..12 {
+            outer_content = outer_content.child(CoreText::new(format!("outer {i}")));
+        }
+        let core = CoreMkui::new().child(ScrollArea::new().class("h-16").child(outer_content));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.scroll_areas.len(),
+            2,
+            "fixture must produce two nested ScrollAreas"
+        );
+        // The inner (h-8 = 32px) ScrollArea's own box is shorter than the
+        // outer (h-16 = 64px) one's — use that to tell them apart rather
+        // than assuming a fixed Vec position.
+        let (outer_id, outer_rect) = *app
+            .scroll_areas
+            .iter()
+            .max_by(|(_, a), (_, b)| a.size.height.total_cmp(&b.size.height))
+            .expect("two entries were just asserted above");
+        let (inner_id, inner_rect) = *app
+            .scroll_areas
+            .iter()
+            .find(|&&(id, _)| id != outer_id)
+            .expect("two entries were just asserted above");
+        assert_ne!(outer_id, inner_id);
+        assert!(
+            inner_rect.size.height < outer_rect.size.height,
+            "fixture precondition: inner (h-8) must be shorter than outer (h-16): \
+             inner {} outer {}",
+            inner_rect.size.height,
+            outer_rect.size.height
+        );
+
+        let outer_content_len = app
+            .scroll_content_lens
+            .get(&outer_id)
+            .copied()
+            .expect("the outer ScrollArea must report a content length");
+        let inner_content_len = app
+            .scroll_content_lens
+            .get(&inner_id)
+            .copied()
+            .expect("the inner ScrollArea must report a content length");
+        assert!(
+            outer_content_len > outer_rect.size.height,
+            "fixture precondition: outer must overflow its own box"
+        );
+        assert!(
+            inner_content_len > inner_rect.size.height,
+            "fixture precondition: inner must overflow its own box"
+        );
+
+        let min_thumb_len = app.theme.scrollbar().min_thumb_len;
+        let outer_state =
+            crate::scroll::ScrollState::new(outer_content_len, outer_rect.size.height);
+        let outer_regions = crate::components::scroll_area_regions(
+            outer_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            &outer_state,
+            min_thumb_len,
+        );
+        let inner_state =
+            crate::scroll::ScrollState::new(inner_content_len, inner_rect.size.height);
+        let inner_regions = crate::components::scroll_area_regions(
+            inner_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            &inner_state,
+            min_thumb_len,
+        );
+
+        // A point 1px inside both thumbs' top-left corner — valid only if
+        // the fixture actually produced the overlapping-chrome scenario
+        // this test exists to exercise.
+        let probe = Point::new(
+            outer_regions.thumb_rect.origin.x + 1.0,
+            outer_regions.thumb_rect.origin.y + 1.0,
+        );
+        assert!(
+            crate::types::rect_contains(outer_regions.thumb_rect, probe)
+                && crate::types::rect_contains(inner_regions.thumb_rect, probe),
+            "fixture precondition: the probe point must land inside BOTH \
+             thumb rects for this to be a meaningful regression test — \
+             outer thumb {:?} inner thumb {:?}",
+            outer_regions.thumb_rect,
+            inner_regions.thumb_rect
+        );
+
+        app.pointer
+            .update_cursor_raw(probe.x as f64, probe.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+        assert!(app.begin_scroll_thumb_drag(cursor));
+        let (dragged_id, _) = app.scroll_drag.expect("a drag must have begun");
+        assert_eq!(
+            dragged_id, outer_id,
+            "the outer ScrollArea's scrollbar paints last (on top) at this \
+             overlapping screen position — a press there must drag it, \
+             not the inner one that happens to finish first and so sit \
+             earlier in scroll_areas' Vec order"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn press_away_from_the_thumb_does_not_begin_a_drag() {
+        use crate::types::Point;
+
+        let mut app = tall_scroll_area_app(12);
+        let (_, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        // Well inside the viewport, but nowhere near the thumb strip at
+        // the right edge.
+        let cursor_point = Point::new(scroll_rect.origin.x + 2.0, scroll_rect.origin.y + 2.0);
+        app.pointer
+            .update_cursor_raw(cursor_point.x as f64, cursor_point.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+
+        assert!(!app.begin_scroll_thumb_drag(cursor));
+        assert!(app.scroll_drag.is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn unscrollable_scroll_area_never_begins_a_thumb_drag() {
+        use crate::types::Point;
+        use mkui_core::components::{Mkui as CoreMkui, ScrollArea, Text as CoreText};
+
+        // Content fits entirely inside the box — no scrollbar is ever
+        // painted for this ScrollArea.
+        let core = CoreMkui::new().child(
+            ScrollArea::new()
+                .class("h-64")
+                .child(CoreText::new("short")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (_, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        // Anywhere along the track strip at the viewport's right edge —
+        // where a thumb would be, if one were painted.
+        let cursor_point = Point::new(scroll_rect.width_end() - 2.0, scroll_rect.origin.y + 2.0);
+        app.pointer
+            .update_cursor_raw(cursor_point.x as f64, cursor_point.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+
+        assert!(!app.begin_scroll_thumb_drag(cursor));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arrow_keys_scroll_the_hovered_scroll_area_by_one_line() {
+        use crate::types::Point;
+
+        let mut app = tall_scroll_area_app(12);
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let cursor_point = Point::new(
+            scroll_rect.origin.x + scroll_rect.size.width / 2.0,
+            scroll_rect.origin.y + scroll_rect.size.height / 2.0,
+        );
+        app.pointer
+            .update_cursor_raw(cursor_point.x as f64, cursor_point.y as f64);
+
+        assert!(app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::ArrowDown)));
+        let offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        assert!(
+            (offset - WHEEL_LINE_HEIGHT_PX).abs() < 0.01,
+            "ArrowDown must scroll by exactly one line: got {offset}"
+        );
+
+        assert!(app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::ArrowUp)));
+        let offset_back = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        assert_eq!(offset_back, 0.0, "ArrowUp must scroll back up by one line");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn page_down_pages_by_a_viewport_height_and_end_reaches_the_max() {
+        use crate::types::Point;
+
+        let mut app = tall_scroll_area_app(12);
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let viewport_len = scroll_rect.size.height;
+        let content_len = app
+            .scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .expect("the ScrollArea must report a content length");
+        let max_offset = content_len - viewport_len;
+        assert!(
+            max_offset > viewport_len,
+            "fixture needs more than one page of headroom for this test \
+             to mean anything: max_offset {max_offset} viewport_len {viewport_len}"
+        );
+
+        let cursor_point = Point::new(
+            scroll_rect.origin.x + scroll_rect.size.width / 2.0,
+            scroll_rect.origin.y + scroll_rect.size.height / 2.0,
+        );
+        app.pointer
+            .update_cursor_raw(cursor_point.x as f64, cursor_point.y as f64);
+
+        assert!(app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::PageDown)));
+        let offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        assert!(
+            (offset - viewport_len).abs() < 0.01,
+            "PageDown must scroll by exactly one viewport height: got {offset}"
+        );
+
+        assert!(app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::End)));
+        let offset_end = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        assert!(
+            (offset_end - max_offset).abs() < 0.01,
+            "End must scroll all the way to max_offset: got {offset_end}, max {max_offset}"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn key_scroll_routes_to_the_scroll_area_containing_the_focused_text_field_over_the_hovered_one()
+    {
+        use crate::types::Point;
+        use mkui_core::components::{
+            Mkui as CoreMkui, ScrollArea, Text as CoreText, TextField, View,
+        };
+
+        // Area A: hovered by the cursor, no TextField, not scrollable.
+        // Area B: contains the focused TextField, tall enough to scroll,
+        // and is NOT hovered.
+        let mut area_b_content = View::new().child(TextField::new("hi"));
+        for i in 0..12 {
+            area_b_content = area_b_content.child(CoreText::new(format!("line {i}")));
+        }
+        let core = CoreMkui::new()
+            .child(
+                ScrollArea::new()
+                    .class("h-16")
+                    .child(CoreText::new("short")),
+            )
+            .child(ScrollArea::new().class("h-16").child(area_b_content));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.scroll_areas.len(),
+            2,
+            "fixture must produce two ScrollAreas"
+        );
+        let (area_a_id, area_a_rect) = app.scroll_areas[0];
+        let (area_b_id, _) = app.scroll_areas[1];
+        assert_ne!(area_a_id, area_b_id);
+
+        let field = find_text_field(&app);
+        assert!(app.handle_text_field_focus_click(Some(field)));
+
+        // Hover over area A, nowhere near area B.
+        let cursor_point = Point::new(
+            area_a_rect.origin.x + area_a_rect.size.width / 2.0,
+            area_a_rect.origin.y + area_a_rect.size.height / 2.0,
+        );
+        app.pointer
+            .update_cursor_raw(cursor_point.x as f64, cursor_point.y as f64);
+
+        assert!(app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::PageDown)));
+        assert!(
+            app.scroll_offsets.get(&area_a_id).copied().unwrap_or(0.0) == 0.0,
+            "the hovered-but-unfocused area must not move"
+        );
+        assert!(
+            app.scroll_offsets.get(&area_b_id).copied().unwrap_or(0.0) > 0.0,
+            "the ScrollArea containing the focused TextField must scroll, \
+             even though the cursor hovers a different one"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn key_scroll_with_nothing_focused_or_hovered_is_a_noop() {
+        let mut app = tall_scroll_area_app(12);
+        // No cursor latched yet, nothing focused.
+        assert!(!app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::PageDown)));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
