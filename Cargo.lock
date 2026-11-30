@@ -2925,6 +2925,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wgpu-screenshot"
+version = "0.10.0"
+dependencies = [
+ "mkui-core",
+ "mkui-text",
+ "mkui-wgpu",
+ "png",
+ "showcase-common",
+ "wgpu",
+]
+
+[[package]]
 name = "wgpu-types"
 version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

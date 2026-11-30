@@ -152,11 +152,24 @@ mod backdrop;
 mod image;
 
 /// Surfaceless offscreen renderer + readback harness (#106). Gated behind the
-/// `gpu-tests` feature so the displayless default CI `test` job needs no Vulkan
-/// ICD; the dedicated Lavapipe GPU job enables it. Reused by the #66 Slug and
-/// #67 font GPU acceptance tests.
-#[cfg(feature = "gpu-tests")]
+/// `offscreen` feature (implied by `gpu-tests`, see that feature's own doc in
+/// `Cargo.toml`) so the displayless default CI `test` job needs no Vulkan
+/// ICD; the dedicated Lavapipe GPU job enables `gpu-tests`. Reused by the #66
+/// Slug and #67 font GPU acceptance tests, and by #354's headless capture
+/// (below).
+#[cfg(feature = "offscreen")]
 pub mod offscreen;
+
+/// Headless screenshot capture (#354): composes [`embedded::EmbeddedRenderer`]
+/// and a small dedicated `Primitive::Image` pass against
+/// [`offscreen::OffscreenRenderer`]'s target, then a CPU-side sRGB encode (no
+/// present pass off the windowed path). Gated the same as `offscreen` — it
+/// draws into that module's harness and has no reason to exist without it.
+/// Deliberately **not** gated on `gpu-tests`: a consumer that only wants to
+/// call this (e.g. `examples/wgpu-screenshot`) must not also pull every GPU
+/// acceptance test in this crate into its own `cargo test --workspace`.
+#[cfg(feature = "offscreen")]
+pub mod capture;
 
 /// Offscreen GPU acceptance tests for the Slug lane (#66). Compiled only in
 /// test builds that enable both `gpu-tests` (the #106 surfaceless harness) and

@@ -1,0 +1,37 @@
+[package]
+name = "wgpu-screenshot"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+# Slug default ON, mirroring `component-gallery`'s own default (#330) — a
+# plain `cargo run -p wgpu-screenshot --release --features offscreen`
+# captures the same Abel/Slug-rendered text the interactive gallery shows by
+# default. `--no-default-features --features offscreen` is the bitmap-
+# fallback opt-out path (same shape `component-gallery`'s `wgpu`/`slug`
+# split uses).
+default = ["slug"]
+slug = ["mkui-wgpu/slug"]
+# `OffscreenRenderer`/`capture_scene_rgba` (#354/#106) — deliberately **not**
+# part of `default`: unlike `slug`, this needs a real GPU adapter at *run*
+# time (no silent skip — see `mkui-wgpu`'s own `offscreen` feature doc), so
+# a plain `cargo build`/`clippy --workspace` must not require one. Pass this
+# explicitly: `cargo run -p wgpu-screenshot --release --features offscreen`.
+offscreen = ["mkui-wgpu/offscreen"]
+
+[dependencies]
+# Section builders only (`button_section`/`card_section`/…) — this binary
+# never touches `showcase-common::create_gallery_ui`/`create_showcase_ui`
+# (the `mkui` bridge-crate-dependent entry points), so it depends on neither
+# `showcase-common`'s own feature forwards nor the `mkui` bridge crate
+# itself: it builds `mkui_core::components::Mkui` trees directly and drives
+# them through `mkui-wgpu`'s `WgpuApp`, the same shape `host-embed-wgpu`
+# already uses (no `mkui` dependency there either).
+showcase-common = { path = "../showcase-common" }
+mkui-core = { path = "../../crates/core" }
+mkui-wgpu = { path = "../../crates/wgpu", default-features = false }
+mkui-text = { path = "../../crates/text" }
+wgpu = { workspace = true }
+png = { workspace = true }

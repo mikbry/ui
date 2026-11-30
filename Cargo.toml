@@ -28,6 +28,7 @@ members = [
     "examples/text",           # Minimal Slug + bitmap text smoke binary (Sprint 7 #67)
     "examples/vector-showcase", # Sprint 8 Wave 2: vector-primitives showcase (#143)
     "examples/host-embed-wgpu", # Host-owned GPU and frame: lit 3D scene + mkui HUD in one submission (#175)
+    "examples/wgpu-screenshot", # Headless wgpu screenshot capture via #106's offscreen harness (#354)
 ]
 
 # The backend-pinned showcase examples each enable a primary backend feature
@@ -67,6 +68,7 @@ default-members = [
     "examples/native-window",
     "examples/atoms-on-wgpu",
     "examples/host-embed-wgpu",
+    "examples/wgpu-screenshot",
 ]
 
 [workspace.package]

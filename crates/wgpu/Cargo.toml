@@ -8,13 +8,23 @@ repository.workspace = true
 description = "WGPU-oriented scene primitives and declarative builders for mkui"
 
 [features]
-# Surfaceless offscreen GPU test harness (`render::offscreen`) + its readback
-# tests. Off by default so the displayless default CI `test` job needs no
-# Vulkan ICD installed; the dedicated Lavapipe GPU job (`.github/workflows`)
-# turns it on. The harness selects `Backends::VULKAN` and asserts a
-# Vulkan + CPU adapter, so it only runs where Mesa/Lavapipe is provisioned.
-# See issue #106.
-gpu-tests = []
+# Surfaceless offscreen harness (`render::offscreen`) + the headless scene
+# capture built on it (`render::capture`, #354) — just the GPU
+# infrastructure, no `#[test]` fn that actually drives an adapter. A
+# consumer that only wants to *call* `OffscreenRenderer`/`capture_scene_rgba`
+# (e.g. `examples/wgpu-screenshot`) depends on this, not `gpu-tests` below —
+# unconditionally requesting `gpu-tests` from a normal (non-dev) dependency
+# would pull every `#[cfg(all(test, feature = "gpu-tests"))]` GPU acceptance
+# test in this crate into `cargo test --workspace` on any machine that
+# depends on it, defeating the whole point of the split below.
+offscreen = []
+# `offscreen`'s own readback tests, PLUS every other GPU acceptance test in
+# this crate (`#[cfg(all(test, feature = "gpu-tests"))]`). Off by default so
+# the displayless default CI `test` job needs no Vulkan ICD installed; the
+# dedicated Lavapipe GPU job (`.github/workflows`) turns it on. The harness
+# selects `Backends::VULKAN` and asserts a Vulkan + CPU adapter, so it only
+# runs where Mesa/Lavapipe is provisioned. See issue #106.
+gpu-tests = ["offscreen"]
 
 # Slug vector-glyph + VectorPath lane (#66, #140/#141/#142). Default ON as of
 # the mkui goal/course-correction review (2026-11-17, tracked internally) —

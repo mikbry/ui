@@ -38,33 +38,20 @@ and walks without panicking.
 
 ## Capturing a screenshot
 
-There is no in-process screenshot capture in `mkui-wgpu` today (see ADR
-0006, "Visual regression / screenshot diff infrastructure" — deferred).
-Until that lands, capture is a manual, OS-native step:
+As of #354, capture is automated — no more manual OS screenshot tools.
+`examples/wgpu-screenshot` drives each of this gallery's sections (via the
+same `examples/showcase-common` section builders this gallery itself uses)
+through #106's offscreen harness instead of a real window, and writes one
+PNG per section:
 
-1. Run the gallery with a fixed window size by leaving it at its default
-   (do not resize the window) — this keeps captures comparable across
-   runs: `cargo run -p component-gallery --release`.
-2. Capture the window:
-   - **macOS**: `Cmd+Shift+4`, then `Space`, then click the `mkui` window
-     — or from a terminal, `screencapture -w component-gallery.png` and
-     click the window when prompted. Requires Screen Recording permission
-     for the terminal/IDE running the command (System Settings → Privacy
-     & Security → Screen Recording).
-   - **Linux**: `gnome-screenshot -w -f component-gallery.png` (GNOME) or
-     your window manager's equivalent windowed-capture binding.
-   - **Windows**: `Win+Shift+S`, select the window region, paste into an
-     image editor and save as `component-gallery.png`.
-3. Name the file after the section(s) it's meant to document (e.g.
-   `component-gallery-button.png`, `component-gallery-card.png`) and
-   attach it to the PR or issue comment it supports, rather than
-   committing it to the repo — the gallery itself is the reproducible
-   source of truth; a screenshot is a point-in-time illustration of it.
+```sh
+cargo run -p wgpu-screenshot --release --features offscreen
+```
 
-This matches the workflow #278's web/shadcn-parity fixture documents for
-its own side-by-side screenshots, so the two fixtures stay comparable in
-process even though this one has no external reference image to diff
-against.
+See `examples/wgpu-screenshot/README.md` for the full command reference,
+the per-section canvas sizes, and — for Button/Card/Input/Scroll Area — a
+documented comparison table against the same pinned shadcn/ui reference
+`examples/shadcn-parity` uses.
 
 ## Growing this gallery
 
