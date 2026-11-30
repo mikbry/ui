@@ -1293,8 +1293,7 @@ impl WgpuApp {
             let core_ref = core.borrow();
             let tree = core_ref.tree();
             if let Some(mut id) = tree.focused_text_field() {
-                loop {
-                    let Some(node) = tree.get(id) else { break };
+                while let Some(node) = tree.get(id) {
                     if matches!(node.kind, NodeKind::ScrollArea(_)) {
                         if let Some(hit) = self.scroll_areas.iter().find(|&&(sid, _)| sid == id) {
                             return Some(*hit);
