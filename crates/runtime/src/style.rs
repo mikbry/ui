@@ -238,6 +238,8 @@ pub enum ColorRole {
     CardForeground,
     Foreground,
     MutedForeground,
+    Accent,
+    AccentForeground,
 }
 
 /// Parse failure surfaced by [`StyleClass::parse`]'s `Result` signature.
@@ -335,6 +337,8 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "text-card-foreground" => out.foreground = Some(ColorRole::CardForeground),
         "text-foreground" => out.foreground = Some(ColorRole::Foreground),
         "text-muted-foreground" => out.foreground = Some(ColorRole::MutedForeground),
+        "bg-accent" => out.background = Some(ColorRole::Accent),
+        "text-accent-foreground" => out.foreground = Some(ColorRole::AccentForeground),
         "shadow-sm" => out.shadow_sm = true,
         other => {
             if !try_apply_scale(other, out) {
@@ -373,6 +377,14 @@ fn apply_state_variant(
         "text-muted-foreground" => StateStyle {
             background: None,
             foreground: Some(ColorRole::MutedForeground),
+        },
+        "bg-accent" => StateStyle {
+            background: Some(ColorRole::Accent),
+            foreground: None,
+        },
+        "text-accent-foreground" => StateStyle {
+            background: None,
+            foreground: Some(ColorRole::AccentForeground),
         },
         _ => {
             *unknown_count += 1;
@@ -693,6 +705,33 @@ mod tests {
                 foreground: None,
             })
         );
+        assert_eq!(r.unknown_count, 0);
+    }
+
+    #[test]
+    fn accent_hover_variant_resolves_to_a_color_override() {
+        // #352: showcase-common's GitHub button declares
+        // `hover:bg-accent hover:text-accent-foreground` (a ghost/link
+        // button's canonical hover feedback) — both tokens must resolve
+        // rather than fall through to the unknown-token path.
+        let s = StyleClass::from_str("hover:bg-accent hover:text-accent-foreground");
+        let r = s.parse().unwrap();
+        assert_eq!(
+            r.hover_colors(),
+            Some((Some(ColorRole::Accent), Some(ColorRole::AccentForeground))),
+        );
+        assert_eq!(r.unknown_count, 0);
+    }
+
+    #[test]
+    fn accent_base_tokens_also_resolve() {
+        // #352 acceptance criterion: `apply_token`'s base match arm (not
+        // just the `hover:` suffix) recognizes `bg-accent` /
+        // `text-accent-foreground` too.
+        let s = StyleClass::from_str("bg-accent text-accent-foreground");
+        let r = s.parse().unwrap();
+        assert_eq!(r.background, Some(ColorRole::Accent));
+        assert_eq!(r.foreground, Some(ColorRole::AccentForeground));
         assert_eq!(r.unknown_count, 0);
     }
 

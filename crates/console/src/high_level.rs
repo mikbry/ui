@@ -641,6 +641,14 @@ fn color_role_to_crossterm(role: ColorRole) -> Color {
         ColorRole::Card => Color::Grey,
         ColorRole::CardForeground | ColorRole::Foreground => Color::White,
         ColorRole::MutedForeground => Color::DarkGrey,
+        // #352: `hover:bg-accent`/`hover:text-accent-foreground` (the
+        // GitHub button's Ghost/Link hover feedback). Must not both fall
+        // back to the shared `_ => Color::White` arm below — `hover_styled`
+        // applies `bg`/`fg` from the same role-to-color map, so a shared
+        // fallback would paint white-on-white and erase the selected
+        // button's label.
+        ColorRole::Accent => Color::Blue,
+        ColorRole::AccentForeground => Color::White,
         // `ColorRole` is `#[non_exhaustive]`.
         _ => Color::White,
     }
@@ -855,6 +863,42 @@ mod tests {
             not_selected.style().background_color,
             Some(color_role_to_crossterm(ColorRole::Card)),
             "hover: override must not apply while a different row is selected"
+        );
+    }
+
+    /// #352: `Accent`/`AccentForeground` must map to distinct colors.
+    /// Both used to fall through the shared `_ => Color::White` arm before
+    /// this issue added them to `ColorRole`, which would have made this
+    /// combination paint white-on-white and erase the selected button's
+    /// label the moment #352's two tokens stopped being dropped as unknown.
+    #[test]
+    fn accent_hover_variant_renders_distinct_from_its_own_foreground() {
+        let mut app = Mkui::new().expect("init mkui-console");
+        app = app.child(
+            CoreButton::new("GitHub")
+                .variant(ButtonVariant::Ghost)
+                .class("hover:bg-accent hover:text-accent-foreground"),
+        );
+        app.build_layout();
+
+        let Selectable::Button(button) = &app.selectables[0] else {
+            panic!("expected a Button selectable")
+        };
+
+        let selected = button_styled_content(button, true);
+        let style = selected.style();
+        assert_eq!(
+            style.background_color,
+            Some(color_role_to_crossterm(ColorRole::Accent)),
+        );
+        assert_eq!(
+            style.foreground_color,
+            Some(color_role_to_crossterm(ColorRole::AccentForeground)),
+        );
+        assert_ne!(
+            style.background_color, style.foreground_color,
+            "accent background and foreground must not collide into an \
+             unreadable same-color pair"
         );
     }
 
