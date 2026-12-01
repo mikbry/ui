@@ -151,9 +151,19 @@
       // approximates (does not claim to match) Radix's own unexported
       // minimum-thumb-size floor — see README.md's comparison table row.
       const MIN_THUMB_SIZE = 20;
+      // The track carries `p-px` (1px padding on every side, from its own
+      // pinned class string) — `clientHeight` includes that padding, but
+      // the thumb must size/move within the *padded* inner box (the same
+      // box real Radix's own layout confines its thumb to), not the full
+      // clientHeight, or the thumb overshoots the track's padded edge by
+      // the padding amount at full scroll.
+      const trackInnerHeight = () => {
+        const trackStyle = getComputedStyle(scrollTrack);
+        return scrollTrack.clientHeight - parseFloat(trackStyle.paddingTop) - parseFloat(trackStyle.paddingBottom);
+      };
       const updateScrollThumb = () => {
         const { scrollHeight, clientHeight, scrollTop } = scrollViewport;
-        const trackHeight = scrollTrack.clientHeight;
+        const trackHeight = trackInnerHeight();
         const thumbHeight = Math.min(
           trackHeight,
           Math.max(MIN_THUMB_SIZE, (clientHeight / scrollHeight) * trackHeight),
@@ -168,8 +178,25 @@
       new ResizeObserver(updateScrollThumb).observe(scrollViewport);
       updateScrollThumb();
 
-      assert(scrollThumb.getBoundingClientRect().height < scrollTrack.clientHeight, 'thumb is proportionally shorter than the track, not a full-track-height bar');
+      // The thumb's rendered bounds must stay within the track's *padded
+      // inner* box, not just its full clientHeight — `assertThumbWithinTrack`
+      // checks against the track's actual padding-adjusted edges so a
+      // regression of the `p-px` bug above would fail this, not just a
+      // raw-clientHeight comparison that the bug itself would still pass.
+      const assertThumbWithinTrack = (label) => {
+        const trackRect = scrollTrack.getBoundingClientRect();
+        const trackStyle = getComputedStyle(scrollTrack);
+        const innerTop = trackRect.top + parseFloat(trackStyle.paddingTop);
+        const innerBottom = trackRect.bottom - parseFloat(trackStyle.paddingBottom);
+        const thumbRect = scrollThumb.getBoundingClientRect();
+        const epsilon = 0.5; // sub-pixel layout rounding
+        assert(thumbRect.top >= innerTop - epsilon, `thumb top stays within the track's padded inner box (${label})`);
+        assert(thumbRect.bottom <= innerBottom + epsilon, `thumb bottom stays within the track's padded inner box (${label})`);
+      };
+
+      assert(scrollThumb.getBoundingClientRect().height < trackInnerHeight(), 'thumb is proportionally shorter than the track, not a full-track-height bar');
       assert(scrollThumb.getBoundingClientRect().height >= MIN_THUMB_SIZE, 'thumb never shrinks below the minimum size floor');
+      assertThumbWithinTrack('at top');
 
       // Scroll to the bottom and back to prove the thumb offset actually
       // tracks scroll position, then restore the pre-scroll view so this
@@ -179,6 +206,7 @@
       scrollViewport.scrollTop = scrollViewport.scrollHeight - scrollViewport.clientHeight;
       updateScrollThumb();
       assert(scrollThumb.style.transform !== transformAtOriginalScroll, 'thumb offset moves when the viewport scrolls');
+      assertThumbWithinTrack('at max scroll');
       scrollViewport.scrollTop = originalScrollTop;
       updateScrollThumb();
 
