@@ -345,6 +345,22 @@ impl CanvasApp {
         }
     }
 
+    /// DOM `blur` entry point (#372): the canvas itself losing real DOM
+    /// keyboard focus — Tab away, or a click landing on some other real DOM
+    /// element outside the canvas — must blur whichever `TextField` is
+    /// focused too. Without this, [`Self::handle_text_field_focus_click`]'s
+    /// click-elsewhere path and [`Self::on_key_down`]'s `Escape` path are
+    /// the *only* ways to clear `focused_text_field`, so the caret/focus
+    /// ring would keep rendering after the canvas has already lost keyboard
+    /// focus by some other means — and the next `keydown` the canvas
+    /// receives (once it regains focus) would silently resume editing a
+    /// field the user never re-clicked.
+    fn on_canvas_blur(&mut self) {
+        if self.core.tree_mut().blur_text_field() {
+            self.rebuild_and_render();
+        }
+    }
+
     fn on_pointer_leave(&mut self) {
         self.pointer.on_cursor_left();
         self.rebuild_and_render();
@@ -491,18 +507,24 @@ fn key_from_dom_key_string(dom_key: &str) -> Key {
 /// Apply one key press to whichever node `tree.focused_text_field()` names
 /// (#372), mirroring
 /// `mikui_wgpu::app::WgpuApp::apply_focused_text_field_key`'s native
-/// editing behavior exactly — built fresh each call from the node's
-/// current `value`/`caret`/`anchor` (`TextEditState::from_parts`), same as
-/// that method — just driven by the shared [`Key`] instead of a winit
+/// editing behavior — built fresh each call from the node's current
+/// `value`/`caret`/`anchor` (`TextEditState::from_parts`), same as that
+/// method — just driven by the shared [`Key`] instead of a winit
 /// `PhysicalKey` + composed text, since the DOM entry point
 /// [`CanvasApp::on_key_down`] has no winit type to switch on. `shift`/
 /// `ctrl`/`cmd` are this key event's own modifier flags.
 ///
+/// One deliberate divergence from the native method: select-all accepts
+/// `cmd` as well as `ctrl`. The native method only wires `ctrl_held` there
+/// (`cmd_held` has no shortcut of its own yet, a documented native gap) —
+/// but this is a *browser* entry point, where Cmd+A is the actual, expected
+/// select-all chord on macOS, not a convention this path can defer.
+///
 /// Returns `false` (nothing applied) when nothing is focused, the focused
 /// node is disabled or has gone stale, or `key` isn't one this path
-/// handles — including every Ctrl/Cmd-held key with no shortcut of its
-/// own, which must stay a no-op rather than fall through to insertion
-/// (same guard the native method applies). Deliberately out of scope
+/// handles — including every other Ctrl/Cmd-held key with no shortcut of
+/// its own, which must stay a no-op rather than fall through to insertion
+/// (same #329 guard the native method applies). Deliberately out of scope
 /// here, same as natively: real OS clipboard and IME composition —
 /// `TextEditState::copy`/`cut`/`paste`/`set_composing` remain exactly as
 /// shipped, just not yet wired to a live OS clipboard or an `Ime`-shaped
@@ -532,7 +554,9 @@ fn apply_focused_text_field_key(
         Key::End => state.move_end(shift),
         Key::Backspace => state.backspace(),
         Key::Delete => state.delete(),
-        Key::Char('a') | Key::Char('A') if ctrl => state.select_all(),
+        // Cmd+A (macOS) as well as Ctrl+A — see this function's own doc for
+        // why this accepts `cmd` where the native method doesn't.
+        Key::Char('a') | Key::Char('A') if ctrl || cmd => state.select_all(),
         // A Ctrl/Cmd-held key with no assigned shortcut above must be a
         // no-op, not fall through to insertion — same #329 guard the
         // native `apply_focused_text_field_key` applies.
@@ -708,10 +732,13 @@ fn canvas_origin(app: &Rc<RefCell<CanvasApp>>) -> (f64, f64, f64) {
 }
 
 /// Register the DOM listeners `mount` needs: pointer move/down/up/leave,
-/// keydown (#372, canvas text editing — only reaches this listener while
-/// the canvas itself holds DOM focus, see `mount`'s `set_tab_index` call),
-/// wheel, and window resize (for device-pixel-ratio and layout-driven size
-/// changes, e.g. the host page shrinking this canvas's `<iframe>`). Each
+/// keydown and blur (#372, canvas text editing — keydown only reaches this
+/// listener while the canvas itself holds DOM focus, see `mount`'s
+/// `set_tab_index` call; blur clears a focused `TextField` the moment that
+/// DOM focus is lost by any means, not just the click-elsewhere/Escape
+/// paths `CanvasApp` itself also handles), wheel, and window resize (for
+/// device-pixel-ratio and layout-driven size changes, e.g. the host page
+/// shrinking this canvas's `<iframe>`). Each
 /// closure clones `app` and is intentionally leaked (`Closure::forget`) —
 /// same convention as `crate::render`'s DOM component listeners — since
 /// the app is meant to live for the page's lifetime.
@@ -782,6 +809,15 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            app.borrow_mut().on_canvas_blur();
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = canvas.add_event_listener_with_callback("blur", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -990,6 +1026,23 @@ mod tests {
         assert_eq!(app.tree().focused_text_field(), None);
     }
 
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn external_dom_blur_clears_the_focused_field_independent_of_click_or_escape() {
+        // #372 regression: `CanvasApp::on_canvas_blur` (wired to the
+        // canvas's own DOM `blur` event — Tab-away, or a click landing on
+        // some other real DOM element entirely) must clear
+        // `focused_text_field` too, not just the click-elsewhere
+        // (`focus_or_blur_text_field`) and Escape (`on_key_down`) paths.
+        // Exercised directly against `AppTree::blur_text_field` — the same
+        // primitive `on_canvas_blur` calls — with no click/hit-test or key
+        // event involved at all.
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+        assert!(app.tree_mut().blur_text_field());
+        assert_eq!(app.tree().focused_text_field(), None);
+    }
+
     // ---- #372: canvas `TextField` keyboard editing ----
 
     #[wasm_bindgen_test::wasm_bindgen_test]
@@ -1055,6 +1108,31 @@ mod tests {
             false,
             true,
             false
+        ));
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.caret, 2);
+        assert_eq!(props.anchor, Some(0));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn cmd_a_selects_all_too() {
+        // #372 fix: unlike the native `WgpuApp` (which only wires
+        // `ctrl_held` for select-all — `cmd_held` has no shortcut there
+        // yet, a documented native gap), this browser entry point must
+        // also accept Cmd+A, the actual macOS select-all chord — otherwise
+        // it falls into the Ctrl/Cmd-held-with-no-shortcut no-op guard and
+        // a subsequent keystroke appends instead of replacing the
+        // selection.
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        assert!(apply_focused_text_field_key(
+            app.tree_mut(),
+            &Key::Char('a'),
+            false,
+            false,
+            true
         ));
         let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
             unreachable!()
