@@ -62,10 +62,20 @@
      focusable (so arrow keys can scroll it) with no explicit `tabindex`,
      but without a `:focus-visible` rule of its own it paints the browser's
      native blue outline instead of the themed ring every other focusable
-     component gets. Same recipe as `.text-field:focus-visible` below. */
+     component gets. Same recipe as `.text-field:focus-visible` below.
+     `outline: 2px solid transparent` (not `none`) is a required
+     `forced-colors` fallback, not dead code — Windows High Contrast /
+     `forced-colors: active` strips `box-shadow` entirely, so a keyboard
+     user there would see no focus indicator at all without a real
+     `outline` for it to recolor. Normal rendering is unaffected: a
+     transparent outline paints nothing. Same pattern Tailwind's
+     `outline-none` utility and Radix's own `scroll-area-viewport`
+     (`focus-visible:outline-1`, see examples/shadcn-parity/shadcn.html)
+     rely on. */
   :where(.scroll-area:focus-visible) {
     border-color: var(--ring, #3b82f6);
-    outline: none;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);
   }
 
@@ -120,9 +130,12 @@
     font-size: inherit;
   }
 
+  /* See the `.scroll-area:focus-visible` comment above: the transparent
+     `outline` (not `none`) is the required `forced-colors` fallback. */
   :where(.text-field:focus-visible) {
     border-color: var(--ring, #3b82f6);
-    outline: none;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);
   }
 

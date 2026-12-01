@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn scroll_area_focus_ring_matches_text_field_focus_ring() {
-        let ring_rule = "{\n    border-color: var(--ring, #3b82f6);\n    outline: none;\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);\n  }";
+        let ring_rule = "{\n    border-color: var(--ring, #3b82f6);\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);\n  }";
         let scroll_area_rule = format!(":where(.scroll-area:focus-visible) {ring_rule}");
         let text_field_rule = format!(":where(.text-field:focus-visible) {ring_rule}");
         assert!(
@@ -160,6 +160,22 @@ mod tests {
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&text_field_rule),
             "`.text-field:focus-visible` rule shape changed — update this test's expected CSS to match"
+        );
+    }
+
+    // A real (if transparent) `outline` must survive on both rules above —
+    // `outline: none` would make the focus ring invisible under Windows
+    // High Contrast / `forced-colors: active`, which strips `box-shadow`
+    // entirely. Separate from the lockstep test above so a regression here
+    // fails with an accessibility-specific message, not a generic "shape
+    // changed" one.
+    #[test]
+    fn focus_visible_rules_keep_a_real_outline_for_forced_colors_mode() {
+        assert!(
+            !DEFAULT_COMPONENT_CSS.contains("outline: none"),
+            "a `:focus-visible` rule sets `outline: none` — this hides the focus ring entirely \
+             under forced-colors mode (box-shadow is stripped there); use \
+             `outline: 2px solid transparent` instead so forced-colors has a real outline to recolor"
         );
     }
 
