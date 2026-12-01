@@ -27,7 +27,18 @@
      ring" row), since that ring extends past the full-size viewport's own
      box edge, which coincides with the root's. */
   .parity-scroll { height: 12rem; width: 20rem; margin-top: 1.5rem; border: 1px solid var(--border); border-radius: var(--radius-md); }
-  .parity-scroll-viewport { overflow: auto; }
+  /* #362: two more pieces of Radix's own runtime-injected styling that
+     scroll-area.tsx's pinned Tailwind class strings don't carry on their
+     own (same relationship `overflow: auto` below already has to Radix's
+     inline `overflow` style on the real Viewport — see the class-string
+     comment above). Radix's Viewport always hides the native scrollbar
+     (`scrollbar-width: none` + a `::-webkit-scrollbar` display:none rule)
+     since its own custom thumb below replaces it; and its ScrollAreaScrollbar
+     is positioned via an inset-0-on-the-track-edge inline style Radix computes
+     from its internal context, not a utility class. */
+  .parity-scroll-viewport { overflow: auto; scrollbar-width: none; }
+  .parity-scroll-viewport::-webkit-scrollbar { display: none; }
+  .parity-scroll-scrollbar { position: absolute; top: 0; right: 0; bottom: 0; }
   .parity-scroll-item { padding: 0.5rem 0.75rem; font-size: 0.875rem; border-bottom: 1px solid var(--border); }
   .parity-scroll-item:last-child { border-bottom: none; }
 </style>
@@ -58,11 +69,17 @@
     <input data-slot="input" type="text" placeholder="Keyboard focus" id="input-focus-target" class="parity-input parity-input-focus-target h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none selection:bg-primary selection:text-primary-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40">
   </div>
 
-  <!-- #353: Root + Viewport reproduce scroll-area.tsx's own JSX verbatim
-       (data-slot attributes, exact Tailwind class strings). The ScrollBar/
-       Thumb/Corner subcomponents are deliberately not reproduced here — see
-       README.md's comparison table for why a static copy of those would be
-       actively misleading, not a faithful parity gap. -->
+  <!-- #353/#362: Root + Viewport + ScrollBar + ScrollAreaThumb reproduce
+       scroll-area.tsx's own JSX verbatim (data-slot attributes, exact
+       Tailwind class strings); the thumb's real size/position is then
+       driven by the hand-written sizing routine below — see README.md's
+       comparison table for exactly what this does and doesn't reproduce.
+       No Corner element: scroll-area.tsx's JSX always includes
+       `<ScrollAreaPrimitive.Corner />`, but real Radix's Corner only ever
+       renders a DOM node when *both* scrollbars are visible at once — with
+       this fixture's content only ever overflowing vertically, real Radix
+       would render nothing for it either, so adding an empty div here
+       would be less faithful, not more. -->
   <div data-slot="scroll-area" class="parity-scroll relative">
     <div data-slot="scroll-area-viewport" class="parity-scroll-viewport size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1">
       <p class="parity-scroll-item">Item 01</p>
@@ -75,6 +92,9 @@
       <p class="parity-scroll-item">Item 08</p>
       <p class="parity-scroll-item">Item 09</p>
       <p class="parity-scroll-item">Item 10</p>
+    </div>
+    <div data-slot="scroll-area-scrollbar" data-orientation="vertical" class="parity-scroll-scrollbar flex touch-none p-px transition-colors select-none h-full w-2.5 border-l border-l-transparent">
+      <div data-slot="scroll-area-thumb" class="bg-border relative flex-1 rounded-full"></div>
     </div>
   </div>
 
@@ -113,6 +133,8 @@
       const disabledInput = document.querySelector('.parity-input-disabled');
       const invalidInput = document.querySelector('.parity-input-invalid');
       const scrollViewport = document.querySelector('[data-slot="scroll-area-viewport"]');
+      const scrollTrack = document.querySelector('[data-slot="scroll-area-scrollbar"]');
+      const scrollThumb = document.querySelector('[data-slot="scroll-area-thumb"]');
 
       assert(inputFocusTarget.matches('input[type="text"]'), 'input focus target is a plain text input');
       assert(disabledInput.matches('input[type="text"]'), 'disabled input is a plain text input');
@@ -121,6 +143,44 @@
       assert(invalidInput.getAttribute('aria-invalid') === 'true', 'invalid input sets aria-invalid');
       assert(document.activeElement === focusTarget, `focus mode "${focusMode}" target is the active element`);
       assert(scrollViewport.scrollHeight > scrollViewport.clientHeight, 'scroll area content overflows its bounded height');
+
+      // #362: a small, hand-written routine — no React/Radix runtime — that
+      // reproduces Radix's own ResizeObserver-driven thumb sizing: the same
+      // scrollHeight/clientHeight/scrollTop inputs Radix's internal state
+      // machine reads, fed into the same proportional-thumb formula. 20px
+      // approximates (does not claim to match) Radix's own unexported
+      // minimum-thumb-size floor — see README.md's comparison table row.
+      const MIN_THUMB_SIZE = 20;
+      const updateScrollThumb = () => {
+        const { scrollHeight, clientHeight, scrollTop } = scrollViewport;
+        const trackHeight = scrollTrack.clientHeight;
+        const thumbHeight = Math.min(
+          trackHeight,
+          Math.max(MIN_THUMB_SIZE, (clientHeight / scrollHeight) * trackHeight),
+        );
+        scrollThumb.style.height = `${thumbHeight}px`;
+        const maxScrollTop = scrollHeight - clientHeight;
+        const maxThumbOffset = trackHeight - thumbHeight;
+        const ratio = maxScrollTop > 0 ? scrollTop / maxScrollTop : 0;
+        scrollThumb.style.transform = `translateY(${ratio * maxThumbOffset}px)`;
+      };
+      scrollViewport.addEventListener('scroll', updateScrollThumb, { passive: true });
+      new ResizeObserver(updateScrollThumb).observe(scrollViewport);
+      updateScrollThumb();
+
+      assert(scrollThumb.getBoundingClientRect().height < scrollTrack.clientHeight, 'thumb is proportionally shorter than the track, not a full-track-height bar');
+      assert(scrollThumb.getBoundingClientRect().height >= MIN_THUMB_SIZE, 'thumb never shrinks below the minimum size floor');
+
+      // Scroll to the bottom and back to prove the thumb offset actually
+      // tracks scroll position, then restore the pre-scroll view so this
+      // self-check doesn't itself change what capture.mjs screenshots.
+      const originalScrollTop = scrollViewport.scrollTop;
+      const transformAtOriginalScroll = scrollThumb.style.transform;
+      scrollViewport.scrollTop = scrollViewport.scrollHeight - scrollViewport.clientHeight;
+      updateScrollThumb();
+      assert(scrollThumb.style.transform !== transformAtOriginalScroll, 'thumb offset moves when the viewport scrolls');
+      scrollViewport.scrollTop = originalScrollTop;
+      updateScrollThumb();
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';
