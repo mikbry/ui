@@ -241,6 +241,15 @@ pub struct WgpuApp {
     /// costs nothing.
     #[cfg(not(target_arch = "wasm32"))]
     armed_node: Option<NodeId>,
+    /// The keyboard Tab-focus cycle's current `NodeId`, if any (#388), as
+    /// last set by [`WgpuApp::apply_tab_press`] — threaded into
+    /// [`WalkOptions::focused_node`] every rebuild, same lifetime and
+    /// `WalkCache`-epoch-flush contract as `hovered_node`/`armed_node`
+    /// above. `None` until the first Tab press. Unlike those two, nothing
+    /// filters this down from a wider pointer-derived signal — it *is*
+    /// the signal, written directly by `apply_tab_press`.
+    #[cfg(not(target_arch = "wasm32"))]
+    focused_node: Option<NodeId>,
     /// Anchor instant for the caret blink's phase (#351): `caret_on`
     /// (below) toggles every [`CARET_BLINK_HALF_PERIOD_MS`] since this
     /// instant, so the blink phase is a pure function of elapsed time
@@ -446,6 +455,8 @@ impl WgpuApp {
             hovered_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             armed_node: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            focused_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_anchor: std::time::Instant::now(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -783,6 +794,7 @@ impl WgpuApp {
                 scroll_offsets: &self.scroll_offsets,
                 hovered_node: self.hovered_node,
                 armed_node: self.armed_node,
+                focused_node: self.focused_node,
                 // #351: freshly computed from wall-clock elapsed time on
                 // every rebuild, not from `caret_blink_last_visible` (which
                 // exists only to decide whether `on_about_to_wait_tick` owes
@@ -1506,6 +1518,161 @@ impl WgpuApp {
         true
     }
 
+    /// Keyboard Tab order for the current frame (#388): every enabled,
+    /// actionable `Button` (one with a live `on_press`, matching the same
+    /// "something Enter/Space could fire" bar a real `<button>` with no
+    /// handler wouldn't meaningfully stop at) plus every enabled
+    /// `TextField`, in document order. Deduplicated by `NodeId` — a
+    /// `Button`'s touch-target padding-strip entries (#186) repeat the
+    /// same node several times in `self.hit_tests`, and a Tab order must
+    /// list each control once.
+    ///
+    /// Checks `NodeKind` directly rather than trusting `hit.action` alone
+    /// — same filter `update_hovered_node`/`update_armed_node` already
+    /// apply — so a future `Custom`-renderer hit entry that happens to
+    /// carry an `action` can never become an invisible Tab stop
+    /// (`render_button` is the only thing that paints a ring; landing Tab
+    /// on anything else would show nothing). `ScrollArea` has no focus
+    /// model of its own yet (`scroll_area_for_key`'s own scope note);
+    /// gamepad/D-pad traversal is #203 — both out of this issue's scope.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn focus_order(&self) -> Vec<NodeId> {
+        let Some(core) = self.core.as_ref() else {
+            return Vec::new();
+        };
+        let core_ref = core.borrow();
+        let tree = core_ref.tree();
+        let mut order: Vec<NodeId> = Vec::new();
+        for hit in &self.hit_tests {
+            if hit.disabled || order.contains(&hit.node) {
+                continue;
+            }
+            let focusable = tree.get(hit.node).is_some_and(|node| match &node.kind {
+                NodeKind::Button(b) => !b.disabled && hit.action.is_some(),
+                NodeKind::TextField(f) => !f.disabled,
+                _ => false,
+            });
+            if focusable {
+                order.push(hit.node);
+            }
+        }
+        order
+    }
+
+    /// Move [`WgpuApp::focused_node`] to the next (`shift == false`) or
+    /// previous (`shift == true`, i.e. Shift+Tab) entry in
+    /// [`WgpuApp::focus_order`], wrapping at both ends — ordinary browser
+    /// Tab behavior (#388). Also syncs the tree's own `TextField` focus
+    /// (#312): landing on a `TextField` focuses it for typing exactly the
+    /// way a click would (mirrors `handle_text_field_focus_click`'s own
+    /// rule, including its blink-phase restart); leaving one blurs it.
+    /// Returns `true` if anything changed — the caller's signal to
+    /// rebuild + redraw; `false` only when nothing in the current frame
+    /// is focusable at all, or Tab would land back on the same node
+    /// (the single-focusable-entry case).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_tab_press(&mut self, shift: bool) -> bool {
+        let order = self.focus_order();
+        if order.is_empty() {
+            return false;
+        }
+        let len = order.len();
+        let current = self
+            .focused_node
+            .and_then(|id| order.iter().position(|&candidate| candidate == id));
+        let next = match current {
+            None => {
+                if shift {
+                    len - 1
+                } else {
+                    0
+                }
+            }
+            Some(index) => {
+                if shift {
+                    (index + len - 1) % len
+                } else {
+                    (index + 1) % len
+                }
+            }
+        };
+        let new_focus = order[next];
+        if Some(new_focus) == self.focused_node {
+            return false;
+        }
+        self.focused_node = Some(new_focus);
+
+        let Some(core) = self.core.as_ref() else {
+            return true;
+        };
+        let new_is_text_field = {
+            let core_ref = core.borrow();
+            core_ref
+                .tree()
+                .get(new_focus)
+                .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+        };
+        let focus_changed = {
+            let mut core_mut = core.borrow_mut();
+            let tree = core_mut.tree_mut();
+            if new_is_text_field {
+                tree.focus_text_field(new_focus)
+            } else {
+                tree.blur_text_field()
+            }
+        };
+        if focus_changed && new_is_text_field {
+            // #351: restart the blink phase so a newly Tab-focused field's
+            // caret starts visible instead of silently joining whatever
+            // phase already happens to be running, same as a click-focus.
+            self.caret_blink_anchor = std::time::Instant::now();
+            self.caret_blink_last_visible = None;
+        }
+        // `focus_text_field`/`blur_text_field` only `touch()` the node(s)
+        // whose own focus actually changed — they say nothing about a
+        // `Button` gaining/losing the ring, which needs the same whole-
+        // cache flush `update_hovered_node`/`update_armed_node` trigger on
+        // every change, since `render_button` reads `focused_node` the
+        // same way it reads those.
+        core.borrow_mut().tree_mut().mark_dirty();
+        true
+    }
+
+    /// Decide and apply a mouse click's consequence for
+    /// [`WgpuApp::focused_node`] (#388), alongside
+    /// [`WgpuApp::handle_text_field_focus_click`]'s own, separate
+    /// text-editing-focus decision for the very same click — `clicked`
+    /// is the same `NodeId` that call is handed. A click landing on an
+    /// enabled `TextField` sets `focused_node` to it, keeping a later Tab
+    /// press's "current position" in sync with what the click just
+    /// focused for typing. Any other outcome — a miss, a `Button`,
+    /// anything else — clears it, so a Tab-focused `Button`'s ring never
+    /// lingers once the mouse clicks elsewhere: real `:focus-visible`
+    /// convention is that a mouse-driven focus change shows no ring of
+    /// its own. Returns whether `focused_node` actually changed — the
+    /// caller's signal to rebuild.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_focused_node_on_click(&mut self, clicked: Option<NodeId>) -> bool {
+        let new_focus = clicked.filter(|&id| {
+            let Some(core) = self.core.as_ref() else {
+                return false;
+            };
+            let core_ref = core.borrow();
+            core_ref
+                .tree()
+                .get(id)
+                .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+        });
+        if new_focus == self.focused_node {
+            return false;
+        }
+        self.focused_node = new_focus;
+        if let Some(core) = self.core.as_ref() {
+            core.borrow_mut().tree_mut().mark_dirty();
+        }
+        true
+    }
+
     /// End an in-progress scrollbar-thumb drag, if any (#335). Returns
     /// `true` if a drag was actually ended — the caller's signal that
     /// this press/release pair was a scrollbar gesture, not a normal
@@ -2011,6 +2178,26 @@ impl ApplicationHandler for WgpuApp {
                     }
                     return;
                 }
+                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Tab))
+                    && event.state == ElementState::Pressed
+                {
+                    // #388: real keyboard Tab-focus traversal — checked
+                    // before the focused-`TextField`/scroll-area key paths
+                    // below so Tab always moves focus (never types a tab
+                    // character into a field or pages a scroll area),
+                    // matching ordinary browser Tab behavior. `shift_held`
+                    // (tracked by `WindowEvent::ModifiersChanged` above)
+                    // decides the direction, same convention
+                    // `InputRouter::decide_tab_press`'s modal-trap cycle
+                    // already uses for the embedding-host contract.
+                    if self.apply_tab_press(self.shift_held) {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
+                    }
+                    return;
+                }
                 if event.state == ElementState::Pressed {
                     // #335: only try scroll-area keys once the focused
                     // `TextField` path (if any) has already declined this
@@ -2077,8 +2264,17 @@ impl ApplicationHandler for WgpuApp {
                         // to a click elsewhere on the page.
                         let focus_changed =
                             self.handle_text_field_focus_click(click.map(|c| c.node));
+                        // #388: a click's keyboard-focus consequence,
+                        // independent of `focus_changed`'s text-editing
+                        // one above — see `sync_focused_node_on_click`'s
+                        // own doc for why a Button click still clears a
+                        // stale Tab-focus ring even though it changes
+                        // nothing `handle_text_field_focus_click` cares
+                        // about.
+                        let keyboard_focus_changed =
+                            self.sync_focused_node_on_click(click.map(|c| c.node));
                         let Some(click) = click else {
-                            if focus_changed || armed_changed {
+                            if focus_changed || keyboard_focus_changed || armed_changed {
                                 self.rebuild_scene_from_tree();
                                 if let Some(state) = self.state.as_ref() {
                                     state.window.request_redraw();
@@ -2089,7 +2285,11 @@ impl ApplicationHandler for WgpuApp {
                             // inside `on_release`. Nothing to fire.
                             return;
                         };
-                        if self.fire_action(click) || focus_changed || armed_changed {
+                        if self.fire_action(click)
+                            || focus_changed
+                            || keyboard_focus_changed
+                            || armed_changed
+                        {
                             // Action requested a redraw — rebuild from
                             // the (now-dirty) tree and ask winit for a
                             // redraw. The `request_redraw` call is made
@@ -3030,6 +3230,220 @@ mod tests {
             "leaving the window mid-press must report a change"
         );
         assert_eq!(app.armed_node, None);
+    }
+
+    /// #388: [`WgpuApp::focus_order`] must include only enabled, actionable
+    /// `Button`s and enabled `TextField`s, in document order — skipping a
+    /// disabled button, a button with no `on_press` handler at all (nothing
+    /// for Tab to meaningfully stop at), and a disabled `TextField`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn focus_order_lists_enabled_actionable_buttons_and_enabled_text_fields() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let core = CoreMikui::new()
+            .child(Button::new("Save").on_press(|| {}))
+            .child(Button::new("Disabled").on_press(|| {}).disabled(true))
+            .child(Button::new("Decorative"))
+            .child(TextField::new("hi"))
+            .child(TextField::new("bye").disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let node_for_label = |label: &str| -> NodeId {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == label))
+                .expect("fixture must contain this button")
+                .id;
+            id
+        };
+        let save_id = node_for_label("Save");
+        let disabled_id = node_for_label("Disabled");
+        let decorative_id = node_for_label("Decorative");
+
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            2,
+            "only the enabled, actionable button and the enabled text field \
+             belong in the Tab order: {order:?}"
+        );
+        assert_eq!(order[0], save_id, "document order: the button comes first");
+        assert!(
+            !order.contains(&disabled_id),
+            "a disabled button must never be a Tab stop"
+        );
+        assert!(
+            !order.contains(&decorative_id),
+            "a button with no action has nothing for Tab/Enter to fire, so it's not a Tab stop"
+        );
+    }
+
+    /// #388: Tab moves [`WgpuApp::focused_node`] forward through
+    /// [`WgpuApp::focus_order`] one entry at a time, wrapping from the
+    /// last entry back to the first; Shift+Tab reverses, wrapping from
+    /// `None` to the last entry and from the first back to the last —
+    /// ordinary browser Tab behavior.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_tab_press_cycles_forward_shift_reverses_and_wraps_at_both_ends() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+
+        let core = CoreMikui::new()
+            .child(Button::new("A").on_press(|| {}))
+            .child(Button::new("B").on_press(|| {}))
+            .child(Button::new("C").on_press(|| {}));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 3, "fixture must produce three Tab stops");
+
+        assert_eq!(app.focused_node, None);
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[0]));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[1]));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[2]));
+        assert!(
+            app.apply_tab_press(false),
+            "Tab from the last entry must wrap back to the first"
+        );
+        assert_eq!(app.focused_node, Some(order[0]));
+
+        assert!(
+            app.apply_tab_press(true),
+            "Shift+Tab from the first entry must wrap back to the last"
+        );
+        assert_eq!(app.focused_node, Some(order[2]));
+        assert!(app.apply_tab_press(true));
+        assert_eq!(app.focused_node, Some(order[1]));
+    }
+
+    /// #388/#312: tabbing onto a `TextField` must focus it for typing —
+    /// exactly the same tree-level focus `handle_text_field_focus_click`
+    /// grants a click — and tabbing away from it must blur it, so a
+    /// field left mid-edit doesn't keep swallowing keys once Tab has
+    /// moved on.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_tab_press_focuses_and_blurs_text_fields_like_a_click_would() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let core = CoreMikui::new()
+            .child(Button::new("A").on_press(|| {}))
+            .child(TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 2);
+        let text_field_id = order[1];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[0]));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            None,
+            "the button must not be treated as a text field focus"
+        );
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(text_field_id));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(text_field_id),
+            "tabbing onto a TextField must focus it for typing, same as a click"
+        );
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(order[0]));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            None,
+            "tabbing away from a focused TextField must blur it"
+        );
+    }
+
+    /// #388: with nothing focusable in the current frame, Tab must be a
+    /// pure no-op — no panic on an empty `focus_order`, no spurious
+    /// `focused_node` change, no rebuild signal.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_tab_press_is_a_no_op_with_nothing_focusable() {
+        use mikui_core::components::{Mikui as CoreMikui, Text as CoreText};
+
+        let core = CoreMikui::new().child(CoreText::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert!(!app.apply_tab_press(false));
+        assert_eq!(app.focused_node, None);
+        assert!(!app.apply_tab_press(true));
+        assert_eq!(app.focused_node, None);
+    }
+
+    /// #388: a Tab-focused `Button`'s ring must not linger once the
+    /// mouse clicks something else — `focused_node` is keyboard-focus
+    /// bookkeeping, and a mouse-driven focus change must clear it the
+    /// same way a real `:focus-visible` ring disappears on a mouse
+    /// interaction. A click on an enabled `TextField` still tracks it as
+    /// the current Tab position (so the next Tab press continues from
+    /// there, not from scratch); a click that misses everything clears
+    /// it outright.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_elsewhere_clears_a_stale_tab_focus_ring() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let core = CoreMikui::new()
+            .child(Button::new("A").on_press(|| {}))
+            .child(TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        let button_id = order[0];
+        let text_field_id = order[1];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(button_id));
+
+        assert!(app.sync_focused_node_on_click(Some(text_field_id)));
+        assert_eq!(
+            app.focused_node,
+            Some(text_field_id),
+            "clicking a TextField tracks it as the current Tab position"
+        );
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(button_id));
+        assert!(app.sync_focused_node_on_click(None));
+        assert_eq!(
+            app.focused_node, None,
+            "clicking empty space clears a stale ring"
+        );
     }
 
     /// #366: a pressed button's painted fill must actually flip to

@@ -131,7 +131,8 @@ use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings}
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
-    card, image as render_image_primitive, scroll_area, DISABLED_ALPHA_FACTOR, MIN_TOUCH_TARGET_PX,
+    card, emit_focus_ring, image as render_image_primitive, scroll_area, DISABLED_ALPHA_FACTOR,
+    MIN_TOUCH_TARGET_PX,
 };
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
@@ -280,6 +281,18 @@ pub struct WalkOptions<'a> {
     /// a class-declared `hover:` color override — see `render_button`'s
     /// own fill-selection doc for the exact precedence).
     pub armed_node: Option<NodeId>,
+    /// The `NodeId` the keyboard Tab-focus cycle currently sits on, if any
+    /// (#388) — host-side view state threaded through the same way
+    /// `hovered_node`/`armed_node` above are, and subject to the same
+    /// `WalkCache` epoch-flush contract: a real host (`WgpuApp`) calls
+    /// `mark_dirty` whenever its tracked focused `NodeId` changes (see
+    /// `WgpuApp::apply_tab_press`). `render_button` reads this to paint
+    /// the variant's `focus_ring_color` outset from the button, same
+    /// mechanism `crate::components::button::emit_focus_ring` already
+    /// renders for its own caller-supplied `focused` flag — this just
+    /// wires a real keyboard-focus signal into it instead of an explicit
+    /// per-call bool.
+    pub focused_node: Option<NodeId>,
 }
 
 /// Output of one [`walk_app_tree`] pass: the freshly built scene, the
@@ -862,6 +875,7 @@ fn walk_app_tree_inner(
             scroll_content_lens: &scroll_content_lens,
             hovered_node: options.hovered_node,
             armed_node: options.armed_node,
+            focused_node: options.focused_node,
             slug_font_id: options.slug_font_id,
             caret_visible: options.caret_visible,
         };
@@ -1658,6 +1672,20 @@ fn render_button(
         }),
     });
 
+    // #388: the real keyboard Tab-focus cycle (`WgpuApp::apply_tab_press`)
+    // threads its current node through `ctx.focused_node`, same pattern as
+    // `hovered_node`/`armed_node` above — paint the variant's own
+    // `focus_ring_color` outset from the button exactly the way
+    // `components::button::button_with`'s caller-supplied `focused` flag
+    // already does (`emit_focus_ring`), just driven by this real signal
+    // instead. A disabled button is never in the Tab order (`WgpuApp::focus_order`
+    // filters disabled hit entries out), but the check is kept here too so
+    // this paint path can never show a ring a disabled button structurally
+    // cannot have focused in the first place.
+    if !button.disabled && ctx.focused_node == Some(node.id) {
+        emit_focus_ring(ctx.scene, rect, style.corner_radius, style.focus_ring_color);
+    }
+
     let label_style = TextStyle {
         color: label_color,
         align: TextAlign::Center,
@@ -2089,6 +2117,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -2158,6 +2187,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -2308,6 +2338,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         let bitmap_out =
             walk_app_tree(core.tree(), &registry, &bitmap_options).expect("walk (bitmap)");
@@ -2322,6 +2353,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         let slug_out = walk_app_tree(core.tree(), &registry, &slug_options).expect("walk (slug)");
         let slug_width = text_primitives(&slug_out.scene)[0].rect.size.width;
@@ -2586,6 +2618,7 @@ mod tests {
             scroll_offsets,
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -3342,6 +3375,7 @@ mod tests {
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_0, &mut cache).expect("walk 0");
@@ -3357,6 +3391,7 @@ mod tests {
             scroll_offsets: &offsets_5,
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         let (out_5, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_5, &mut cache).expect("walk 5");
@@ -3623,6 +3658,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let quads = out
@@ -3664,6 +3700,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         let (visible_out, _) =
             walk_app_tree_cached(core.tree(), &registry, &visible_options, &mut cache)
@@ -3733,6 +3770,7 @@ mod tests {
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
+                focused_node: None,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -3847,6 +3885,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
+            focused_node: None,
         };
         let hovered_out =
             walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
@@ -3868,6 +3907,7 @@ mod tests {
         let mismatched_options = WalkOptions {
             hovered_node: Some(other_id),
             armed_node: None,
+            focused_node: None,
             ..hovered_options
         };
         let mismatched_out =
@@ -3914,6 +3954,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let hovered_fill = out
@@ -3969,6 +4010,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
         let hovered_fill = find_fill(&out);
@@ -4014,6 +4056,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
         let fill = out
@@ -4064,6 +4107,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: Some(button_id),
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed-not-hovered");
         let fill = out
@@ -4117,6 +4161,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: Some(button_id),
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let armed_fill = out
@@ -4131,6 +4176,117 @@ mod tests {
         assert_eq!(
             armed_fill, plain_fill,
             "a disabled button's fill must not change even if `ctx.armed_node` names it"
+        );
+    }
+
+    /// #388: an enabled, focused button must paint exactly one extra
+    /// `Quad` — the outset, transparent-fill, stroke-only focus ring
+    /// `components::button::emit_focus_ring` already renders for the
+    /// standalone `button_with`'s own `focused` flag — mirroring that
+    /// module's own `focus_ring_only_renders_when_focused_is_true` test,
+    /// but driven by the real `ctx.focused_node` signal `render_button`
+    /// now reads instead of a caller-supplied bool.
+    #[test]
+    fn focused_node_paints_the_buttons_focus_ring() {
+        fn quad_count(out: &WalkOutput) -> usize {
+            out.scene
+                .primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(_)))
+                .count()
+        }
+
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .on_press(|| {}),
+        );
+        let plain = walk(&core);
+        let button_id = plain.hit_tests[0].node;
+        let button_rect = plain.hit_tests[0].rect;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: Some(button_id),
+        };
+        let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        assert_eq!(
+            quad_count(&focused),
+            quad_count(&plain) + 1,
+            "a focused button must emit exactly one extra Quad for the ring"
+        );
+        let ring = focused
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect != button_rect => Some(q),
+                _ => None,
+            })
+            .expect("focused button must emit a ring Quad outside its own rect");
+        assert!(
+            ring.rect.origin.x < button_rect.origin.x && ring.rect.origin.y < button_rect.origin.y,
+            "the ring must be outset from the button, not drawn on top of it"
+        );
+        assert_eq!(ring.fill, Color::TRANSPARENT, "the ring must not fill");
+        assert!(ring.stroke.is_some(), "the ring must stroke");
+    }
+
+    /// A disabled button must never show a focus ring even if
+    /// `ctx.focused_node` names it — `WgpuApp::focus_order` never puts a
+    /// disabled node in the Tab order to begin with, but `render_button`
+    /// guards it independently too (mirrors `disabled_button_ignores_armed_node`
+    /// immediately above).
+    #[test]
+    fn disabled_button_ignores_focused_node() {
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true)
+                .on_press(|| {}),
+        );
+        let plain = walk(&core);
+        let button_id = plain.hit_tests[0].node;
+        let plain_quads = plain
+            .scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .count();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: Some(button_id),
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+        let focused_quads = out
+            .scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .count();
+        assert_eq!(
+            focused_quads, plain_quads,
+            "a disabled button's chrome must not gain a ring even if `ctx.focused_node` names it"
         );
     }
 
@@ -4170,6 +4326,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
         let theme = WgpuTheme::default();
@@ -4222,6 +4379,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
         let theme = WgpuTheme::default();
@@ -4271,6 +4429,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -4325,6 +4484,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -4370,6 +4530,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            focused_node: None,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -4712,6 +4873,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -4879,6 +5041,7 @@ mod tests {
                     scroll_offsets: &HashMap::new(),
                     hovered_node: None,
                     armed_node: None,
+                    focused_node: None,
                 };
                 let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -5038,6 +5201,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
 
         let mut tree_without_badge = AppTree::new();
@@ -5130,6 +5294,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
 
         let mut tree = AppTree::new();
@@ -5183,6 +5348,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
 
         let mut baseline_tree = AppTree::new();
@@ -5248,6 +5414,7 @@ mod tests {
             scroll_offsets: empty_scroll_offsets(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         }
     }
 
@@ -5518,6 +5685,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
         };
 
         let (out, stats) =
