@@ -74,3 +74,39 @@ pub use high_level::Mikui;
 // to building their own theme-picker via `View` + `Button` + an action.
 pub use render::{CustomWebRenderable, WebRendererRegistry};
 pub use renderer::WebRenderer;
+
+#[cfg(test)]
+mod tests {
+    use super::DEFAULT_COMPONENT_CSS;
+
+    // #387: `.scroll-area` is natively keyboard-focusable (Chrome grants
+    // focus to any `overflow-y: auto` container) but had no
+    // `:focus-visible` rule of its own, so the browser's native blue
+    // outline painted instead of the themed ring every other focusable
+    // component gets. Pins the rule's presence and keeps it in lockstep
+    // with `.text-field`'s established outline/offset/fallback recipe
+    // (crates/web/styles.css) so the two can't silently drift apart.
+    #[test]
+    fn scroll_area_has_a_focus_visible_rule() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area:focus-visible)"),
+            "DEFAULT_COMPONENT_CSS is missing a `.scroll-area:focus-visible` rule"
+        );
+    }
+
+    #[test]
+    fn scroll_area_focus_ring_matches_text_field_focus_ring() {
+        let ring_rule =
+            "{\n    outline: 2px solid var(--ring, #3b82f6);\n    outline-offset: 1px;\n  }";
+        let scroll_area_rule = format!(":where(.scroll-area:focus-visible) {ring_rule}");
+        let text_field_rule = format!(":where(.text-field:focus-visible) {ring_rule}");
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(&scroll_area_rule),
+            "`.scroll-area:focus-visible` doesn't match `.text-field:focus-visible`'s outline/offset/fallback convention"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(&text_field_rule),
+            "`.text-field:focus-visible` rule shape changed — update this test's expected CSS to match"
+        );
+    }
+}
