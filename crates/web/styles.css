@@ -25,7 +25,23 @@
        Safari 18.2+, Chrome 121+); the `::-webkit-scrollbar*` pair is the
        fallback for engines that don't read `scrollbar-color` yet. */
     scrollbar-color: var(--border, #e4e4e7) var(--muted, #f4f4f5);
-    scrollbar-width: thin;
+  }
+
+  /* `scrollbar-width` shipped in Safari 18.2, a release *before*
+     `scrollbar-color` (26.2) — and WebKit disables the legacy
+     `::-webkit-scrollbar*` pseudo-elements below as soon as a non-`auto`
+     `scrollbar-width` is recognized, independent of whether
+     `scrollbar-color` is also supported (webkit.org/b/258773). Setting
+     `scrollbar-width: thin` unconditionally would, on Safari 18.2–26.1,
+     disable the webkit fallback pair while `scrollbar-color` itself is
+     still unsupported there — leaving a thin but completely unthemed
+     scrollbar, worse than doing nothing. Gate it so it only lands on
+     engines that also understand `scrollbar-color`, where the two
+     properties are supposed to replace the legacy pseudo-elements. */
+  @supports (scrollbar-color: red blue) {
+    :where(.scroll-area) {
+      scrollbar-width: thin;
+    }
   }
 
   :where(.scroll-area)::-webkit-scrollbar {
