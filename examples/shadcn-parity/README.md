@@ -50,11 +50,15 @@ in `shadcn.html`; nothing here was written from memory of what shadcn/ui
 "usually" looks like. `input.tsx`'s class string (its three `cn(...)`
 fragments, concatenated) is reproduced the same way. `scroll-area.tsx` is a
 thin wrapper around Radix UI's `ScrollArea` primitive — `shadcn.html`
-reproduces that file's own JSX verbatim (the `Root`/`Viewport`
-`data-slot`s and class strings), but not Radix's own internal runtime
-output (its custom scrollbar/thumb divs, sized and positioned by Radix's
-own JS — tracked as a follow-up in #362); see "Behavior and
-accessibility comparison" below for why.
+reproduces that file's own JSX verbatim (the `Root`/`Viewport`/`ScrollBar`/
+`ScrollAreaThumb` `data-slot`s and class strings). #362 closed the one gap
+that verbatim-JSX approach couldn't cover on its own: Radix's own
+`ResizeObserver`-driven sizing of the thumb isn't in `scroll-area.tsx`'s
+source (it's Radix's internal runtime), so `shadcn.html` pairs the real
+markup with a small, hand-written vanilla-JS routine that sizes/positions
+the thumb proportionally to the content/viewport ratio — see "Behavior and
+accessibility comparison" below for exactly what that does and doesn't
+cover.
 
 ## Build
 
@@ -174,7 +178,7 @@ with no browser, as part of `cargo test --workspace`.
 | Input invalid state (#353) | `border-color: var(--destructive)` unconditionally while `aria-invalid="true"` (`crates/web/styles.css`). | `aria-invalid:border-destructive` unconditionally, but `aria-invalid:ring-destructive/20` only *adds a ring color* — no ring paints until `focus-visible:ring-[3px]` also applies. Unfocused, both panes show only a destructive border; this fixture's invalid field is never the `?focus=` target, so no screenshot shows a ring on it. |
 | Input disabled + overlap (**intentional difference**, same rationale as Button's row above) | `pointer-events: auto` — the dimmed input still blocks clicks to anything beneath it. | `disabled:pointer-events-none disabled:cursor-not-allowed` — clicks pass through, cursor signals non-interactivity. |
 | Scroll Area DOM structure (**structural difference**, #353 — not expected to converge) | A single `div.scroll-area` — both the scroll container and the viewport are the same element; the browser's native `overflow-y: auto` does the scrolling. | `data-slot="scroll-area"` (a plain `position: relative` wrapper) around a separate `data-slot="scroll-area-viewport"` (the actual `overflow` box) — Radix's `Root`/`Viewport` split, reproduced here per `scroll-area.tsx`'s own JSX. mikui-web's single-`<div>` shape mirrors `Card`'s existing (#276) flat structure; there's no plan to split it into a root/viewport pair just to match Radix's internal composition. |
-| Scroll Area scrollbar chrome (**documented gap**, tracked in #362) | Browser-native scrollbar on the `.scroll-area` box. | Real shadcn/Radix renders its own `data-slot="scroll-area-scrollbar"`/`scroll-area-thumb` divs, sized and positioned by Radix's own `ResizeObserver`-driven JS — not a CSS-only recipe. `shadcn.html` deliberately does **not** reproduce those divs here: a static copy with no sizing logic would always render a full-track-height thumb regardless of the content/viewport ratio, which is actively misleading, not a faithful approximation. Both panes rely on the browser's native scrollbar instead. Moot for the committed screenshots either way: `capture.mjs` passes Chrome `--hide-scrollbars`, which hides the *native* scrollbar from every shot on both panes; the self-check's `scrollHeight > clientHeight` assertion, not a visual scrollbar comparison, is what actually proves the box is bounded. |
+| Scroll Area scrollbar chrome (#362) | Browser-native scrollbar on the `.scroll-area` box. | `data-slot="scroll-area-scrollbar"`/`scroll-area-thumb` divs (`scroll-area.tsx`'s own class strings), sized and positioned by a small, hand-written vanilla-JS routine in `shadcn.html` — no React/Radix runtime dependency, just the same `scrollHeight`/`clientHeight`/`scrollTop` inputs Radix's own `ResizeObserver`-driven JS reads, fed into the same proportional-thumb formula, re-run on `scroll` and on `ResizeObserver`. The native scrollbar is hidden on the viewport (`scrollbar-width: none` + a `::-webkit-scrollbar` rule — see `shadcn.html`'s comment) so only the custom thumb paints, same as real Radix. **Not** reproduced (out of scope per #362, intentionally): Radix's `type`/`scrollHideDelay` hover-driven show/hide — this fixture's thumb is always visible rather than fading in/out. No `data-slot="scroll-area-corner"` div either: with this fixture's content only ever overflowing vertically, real Radix's `Corner` renders no DOM node under those conditions (it only appears when both scrollbars are visible at once), so omitting it here is the faithful choice, not a cut corner. Moot for the committed screenshots either way: `capture.mjs` passes Chrome `--hide-scrollbars`, which only affects the *native* scrollbar (already hidden on the shadcn pane regardless) — the custom thumb is an ordinary styled `<div>`, unaffected by that flag, and shows in every shot. |
 | Scroll Area `Tab` reachability (#353) | Reachable. | Reachable. Both sides report `element.tabIndex === -1` and set no explicit `tabindex` anywhere, yet both are genuinely included in the real sequential `Tab` order — confirmed empirically with a CDP-driven walk of actual dispatched `Tab` keypresses (not just a script `.focus()` call) on both pages, landing on the scroll box right after the input row on each. This is Chrome's "[keyboard-focusable scrollers](https://developer.chrome.com/blog/keyboard-focusable-scrollers)" feature (shipped ~Chrome 132): any scrollable overflow box with no focusable descendant becomes a `Tab` stop by default, *regardless* of its reported `tabIndex`. A `-1` does **not** exclude it here — an earlier draft of this table asserted the opposite without checking real keyboard navigation, which this re-verification corrected. |
 | Scroll Area focus ring once `Tab`-reached (#353) | Visible — the browser's own default `:focus-visible` outline paints (confirmed via a real screenshot after the `Tab` walk above), since `.scroll-area` carries no override in `DEFAULT_COMPONENT_CSS`. | Not visible, despite `scroll-area-viewport` carrying `focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1` in its own pinned class string — confirmed via the same real-`Tab`-plus-screenshot method: the box looks identical to its unfocused state. `getComputedStyle`/`:matches(':focus-visible')` read back inconsistently for this specific focus path in headless Chrome (even on elements a real screenshot confirms *do* show a ring), so this row is screenshot-verified, not computed-style-verified. Likely cause: real Radix sets its own explicit `tabIndex` on the mounted viewport at runtime (Chromium's focus-visible heuristic treats an explicitly-tabindexed keyboard focus differently than the browser's own native scroller-focusability fallback this static reproduction falls back to) — not visible in `scroll-area.tsx`'s own source, so not something this fixture's "pin the file's own JSX verbatim" approach would ever reproduce without running real Radix. |
 
@@ -286,12 +290,12 @@ rather than blocking this PR:
   instead of headless Chrome's 500px `--window-size` floor.
 
 Out of scope for #353, deferred for the same "ship the load-bearing
-minimum" reason:
+minimum" reason, since resolved by #362 (see the comparison table row
+above for what shipped and what's still intentionally not reproduced):
 
-- Reproducing Radix's `ScrollArea` scrollbar/thumb markup with real
-  `ResizeObserver`-driven sizing (see the comparison table row above) —
-  would require hand-rolling a chunk of Radix's own JS, not just copying
-  class strings. Filed as #362.
+- ~~Reproducing Radix's `ScrollArea` scrollbar/thumb markup with real
+  `ResizeObserver`-driven sizing~~ — done in #362 with a hand-written
+  vanilla-JS sizing routine.
 - A live `?focus=` toggle in `index.html` (today: only `mikui.html`/
   `shadcn.html` read it directly; `index.html`'s iframes always load at
   the `?focus=button` default). `capture.mjs` and the host test cover both
