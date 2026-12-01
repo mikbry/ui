@@ -128,8 +128,19 @@
   max-width: 20rem;
 }
 
+/* input.tsx carries `text-base md:text-sm` — 16px below Tailwind's default
+   `md:` breakpoint (768px), 14px at/above it. tokens.css's flat
+   `font-size: 14px` on `body` only matches the latter; this rule restores
+   the narrow-viewport divergence (#393). */
 .text-field.parity-input {
   width: 100%;
+  font-size: 16px;
+}
+
+@media (min-width: 768px) {
+  .text-field.parity-input {
+    font-size: 14px;
+  }
 }
 
 .scroll-area.parity-scroll {
