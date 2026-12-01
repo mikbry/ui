@@ -94,6 +94,33 @@ mod tests {
         );
     }
 
+    // #395: the native scrollbar `.scroll-area` relies on (see #328) rendered
+    // with no theming of its own — whatever the host OS/browser defaults to
+    // — while real shadcn/Radix always paints a theme-matched thumb. Pins
+    // the standard `scrollbar-color`/`scrollbar-width` rule plus the
+    // `::-webkit-scrollbar*` fallback pair so the minimal CSS-only fix
+    // (crates/web/styles.css) can't silently regress back to unstyled.
+    #[test]
+    fn scroll_area_has_themed_scrollbar_rules() {
+        assert!(
+            DEFAULT_COMPONENT_CSS
+                .contains("scrollbar-color: var(--border, #e4e4e7) var(--muted, #f4f4f5);"),
+            "DEFAULT_COMPONENT_CSS is missing a themed `scrollbar-color` rule on `.scroll-area`"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains("scrollbar-width: thin;"),
+            "DEFAULT_COMPONENT_CSS is missing `scrollbar-width: thin` on `.scroll-area`"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-track"),
+            "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-track` fallback for `.scroll-area`"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-thumb"),
+            "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-thumb` fallback for `.scroll-area`"
+        );
+    }
+
     #[test]
     fn scroll_area_focus_ring_matches_text_field_focus_ring() {
         let ring_rule =
