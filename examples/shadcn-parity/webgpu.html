@@ -6,7 +6,35 @@
 <style>
   /* Page chrome only — not part of the parity fixture. */
   body { margin: 0; padding: 0; background: var(--background); color: var(--foreground); }
-  #mikui-canvas { display: block; width: 100%; height: 100vh; touch-action: none; }
+  /* #374 review round 5: both `height: 100vh` AND `min-height: 100vh` —
+     not just one. `height` gives the canvas a *definite* height before
+     `mikui_web::canvas::CanvasApp::rebuild_and_render`'s first write: with
+     no definite height at all (not even `min-height` alone), a `<canvas>`
+     is a CSS replaced element whose auto-height for a given `width` comes
+     from its own `width`/`height` HTML attributes' ratio — which
+     `resize()` itself keeps rewriting to match whatever box height this
+     very algorithm just produced, a self-referential loop with no
+     connection to this fixture's actual content height (confirmed
+     empirically: it settled on the browser's unrelated 300×150 default
+     canvas ratio). `min-height` is what keeps the canvas filling the
+     viewport *after* that first write: an inline `height` always wins
+     over the stylesheet `height` above, so once it's written once, this
+     rule's own `height: 100vh` is permanently shadowed for this element —
+     without `min-height` as a separate floor (CSS composes the used
+     height as `max(height, min-height)` regardless of which layer each
+     came from), the canvas would stay pinned at whatever height it last
+     grew to even if the window were later resized taller, no longer
+     filling it the way `height: 100vh` alone did before any write ever
+     happened. `rebuild_and_render`'s write is grow-only (never writes a
+     *smaller* height), so `min-height` is what still lets the canvas grow
+     back toward a taller viewport on its own after that first write. */
+  #mikui-canvas {
+    display: block;
+    width: 100%;
+    height: 100vh;
+    min-height: 100vh;
+    touch-action: none;
+  }
   #fallback {
     display: none; padding: 24px; font: 13px/1.6 system-ui, sans-serif;
     color: var(--muted-foreground); max-width: 32rem;
@@ -153,6 +181,47 @@
             clientX: x, clientY: y, deltaY, deltaMode: 2 /* DOM_DELTA_PAGE */, bubbles: true,
           }));
           document.documentElement.dataset.wheelOffset = String(debug_scroll_offset_sum());
+        }
+
+        // `?testWheelConsumption=1` (webgpu-smoke.mjs only): #374 review
+        // round 5's wheel-event-ownership regression. The canvas now
+        // covers the whole page (it grows to its content's natural
+        // height, so there's no page-level scroll chrome *outside* it any
+        // more) — `CanvasApp::on_wheel`'s own `wheel` listener must not
+        // swallow every wheel event the way an unconditional
+        // `preventDefault()` would, or the browser's own native page
+        // scroll (this fixture's only way to reach below-the-fold
+        // content now) would never fire. One event dispatched over plain
+        // page content (the card, well above the ScrollArea) must fall
+        // through to native page scroll; one dispatched over the bounded
+        // ScrollArea (which still has somewhere to scroll to) must be
+        // claimed by it instead. `EventTarget.dispatchEvent` returns
+        // `false` only if `preventDefault()` was called on a `cancelable`
+        // event — the synchronous signal read here instead of needing an
+        // actual scrollable ancestor element to observe moving.
+        if (params.get('testWheelConsumption') === '1') {
+          const rect = canvas.getBoundingClientRect();
+          const overCardNotPrevented = canvas.dispatchEvent(new WheelEvent('wheel', {
+            clientX: rect.left + 40, clientY: rect.top + 20, deltaY: 100,
+            deltaMode: 0, bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.wheelOverCardNotPrevented = String(overCardNotPrevented);
+
+          // y=550 (not `rect.height - 50`, which this check's default
+          // --window-size makes taller than this fixture's own natural
+          // content height, #374 review round 5 — the ScrollArea's own
+          // origin sits at a fixed absolute offset regardless of viewport
+          // height, so an offset relative to `rect.height` can land past
+          // its bottom edge, in the empty space the canvas grew to fill):
+          // a fixed offset known to fall inside the ScrollArea's own box
+          // at any window tall enough to reach it with no growth needed
+          // (see `?testWheel=…`'s own y=553 at a 603px-tall canvas).
+          const overScrollAreaNotPrevented = canvas.dispatchEvent(new WheelEvent('wheel', {
+            clientX: rect.left + 100, clientY: rect.top + 550, deltaY: 100,
+            deltaMode: 0, bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.wheelOverScrollAreaPrevented =
+            String(!overScrollAreaNotPrevented);
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));

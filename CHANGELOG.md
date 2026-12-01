@@ -140,10 +140,61 @@ breaking changes can land on minor bumps).
   column's full natural height, that box's content rendered entirely below
   the fold with nothing able to reach it — a `<canvas>`, unlike the DOM/
   shadcn panes, has no page scroll of its own to fall back on once content
-  overflows. `examples/shadcn-parity`'s canvas-only `canvas_fixture()` now
-  wraps the shared fixture in one more outer, page-level `ScrollArea`,
+  overflows. `examples/shadcn-parity`'s canvas-only `canvas_fixture()`
+  wrapped the shared fixture in one more outer, page-level `ScrollArea`,
   using `mikui-wgpu`'s already-shipped nested-scroll support (#328, #341)
   rather than a new mechanism.
+
+  **Review round 5:** round 3's outer-`ScrollArea`-wrapper mechanism kept
+  surfacing new edge cases of its own — its content-height measurement
+  double-counted a nested `ScrollArea`'s full unclamped children instead
+  of stopping at its own clipped box, and its wheel-input targeting broke
+  once that outer wrapper shrank smaller than the inner box it wrapped.
+  Round 5 abandons emulated page scroll inside the canvas entirely:
+  `canvas_fixture()`/`canvas_start` go back to mounting the shared fixture
+  directly (no wrapper), and `mikui_web::canvas::CanvasApp::rebuild_and_
+  render` instead grows the `<canvas>` element itself to its mounted
+  content's natural, unclamped height — read from the same layout pass it
+  already runs for painting, with a `ScrollArea`'s own descendants
+  excluded from that measurement since that box still clips and scrolls
+  them independently — the same way the DOM/shadcn panes' own normal-flow
+  content already grows past a short viewport, needing no scroll chrome
+  of its own at all. The write lands on the element's inline `height`
+  (which overrides only the stylesheet `height` property, not
+  `min-height` — that keeps applying as a floor on top of it regardless)
+  and is picked up by the `ResizeObserver` already observing it.
+  `examples/shadcn-parity/webgpu.html`'s `#mikui-canvas` CSS pairs a
+  definite `height: 100vh` with a `min-height: 100vh` of the same value:
+  the `height` avoids a `<canvas>`'s own replaced-element auto-height
+  algorithm (no definite height at all derives a result from its own
+  `width`/`height` HTML attributes' ratio, the exact attributes
+  `resize()` keeps rewriting to match whatever height that very algorithm
+  just produced — a self-referential loop with no connection to the
+  mounted content's real height, confirmed empirically: it settles on the
+  browser's unrelated default 300×150 canvas ratio instead); the
+  `min-height` is what still lets the canvas grow back toward a taller
+  viewport on a later resize even after this grow-only write has pinned
+  its `height` below that (the write is grow-only, so with no
+  `min-height` of its own, the canvas would otherwise stay pinned at
+  whatever height it last grew to, no longer filling a taller viewport).
+  Separately, `CanvasApp`'s own `wheel` listener used to call
+  `WheelEvent::prevent_default()` unconditionally, every time, which this
+  round's design depends on it *not* doing any more: with the canvas now
+  covering the whole page, that would have silently swallowed every wheel
+  event, with nothing left for the browser's own native page scroll to
+  ever actually fire for. `CanvasApp::on_wheel` now reports whether a
+  `ScrollArea`'s clamped offset actually changed, and the listener calls
+  `prevent_default()` only then — letting a wheel event with no
+  `ScrollArea` under the cursor, or one already at its real scroll limit,
+  fall through to the page, the same way a real nested `overflow: auto`
+  box lets wheel input chain upward once it's scrolled all the way.
+  **Behavior note:** [`mikui_web::canvas::mount`] may now write a taller
+  inline CSS `height` onto the caller-owned `<canvas>` element on any
+  render where the mounted tree's content needs more room than its
+  current layout box gives it. The caller's own CSS should pair a
+  definite `height` (never `auto`, never `min-height` alone with nothing
+  else) with a `min-height` of the same value — see `mount`'s own doc
+  comment for why both matter here.
 
 - **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
   and buttons get built-in hover/press visual feedback (#366).**

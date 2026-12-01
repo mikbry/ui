@@ -175,57 +175,19 @@ fn scroll_area() -> ScrollArea {
     // huge natural-height shrink budget to absorb the deficit from
     // instead of hitting zero outright — not a safety net worth losing).
     // `shrink-0` keeps the area at its full explicit 192px regardless, so
-    // it never degenerates to zero; the accepted trade-off is that the
-    // *page* as a whole can now overflow a too-short canvas instead. #374
-    // review round 3's `canvas_fixture()` (the canvas pane's own wrapper,
-    // below) is what actually makes that overflow *reachable* again — one
-    // more outer `ScrollArea` around every top-level child, the canvas
-    // pane's closest equivalent to the ordinary page scroll the DOM/
-    // shadcn panes already get for free, since the `<canvas>` itself has
-    // no scroll chrome of its own to fall back on. Without `shrink-0`
-    // here, that outer area's own forced-short budget (it hands this
-    // area the same short viewport height it was itself shrunk to) would
-    // collapse this inner area to zero all over again — `shrink-0` is
-    // still load-bearing even once the page itself can scroll.
+    // it never degenerates to zero even in a transient layout pass at a
+    // too-short viewport (#374 review round 5: `canvas_demo`'s own
+    // `CanvasApp::rebuild_and_render` now grows the `<canvas>` element
+    // itself to this fixture's natural content height — see that method's
+    // doc comment — rather than making that overflow independently
+    // scrollable the way rounds 2-4 tried to, but the very first layout
+    // pass still runs against whatever height the canvas starts at before
+    // that growth takes effect, so this floor stays load-bearing).
     let mut area = ScrollArea::new().class("parity-scroll h-48 mt-6 flex flex-col gap-4 shrink-0");
     for n in 1..=10 {
         area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item"));
     }
     area
-}
-
-/// Canvas-only wrapper around the shared fixture (#374 review round 3):
-/// the DOM/shadcn panes' `fixture()` (via `web::start` below) relies on
-/// ordinary browser page scroll once the content overflows a short
-/// viewport — a `<canvas>` has none of its own. Review round 2 fixed the
-/// inner `scroll_area()`'s own collapsed *height* (`shrink-0`), but at a
-/// viewport shorter than everything above that box's full unshrinkable
-/// natural height (card + button row + input row), its content still
-/// rendered entirely below the visible canvas with no way to reach it —
-/// not an overflow bug, a missing-scroll-chrome one.
-///
-/// Wrapping every top-level child in one more `ScrollArea` gives the
-/// canvas pane the same "the page scrolls when it's too short" fallback,
-/// using `mikui-wgpu`'s own already-shipped nested-scroll support (#328,
-/// #341) rather than inventing a separate mechanism. No explicit height or
-/// `flex-1` is needed on this outer area: it's the sole child of the
-/// (always viewport-sized) root, so `layout_column_children`'s existing
-/// `ScrollArea.shrink_to_zero` floor — the same mechanism #328 introduced,
-/// deliberately *not* opted out via `shrink-0` here — shrinks it down to
-/// exactly whatever budget the root viewport hands it, same as it would
-/// shrink any other no-explicit-height `ScrollArea` in the same spot.
-/// Nothing below it needs to change to become scrollable as a result: a
-/// `ScrollArea`'s own box is the only thing that gets clamped to a budget —
-/// its children keep their full natural (overflowing) height internally,
-/// which is exactly the overflow this area's own scroll chrome now exists
-/// to absorb.
-#[cfg(any(test, target_arch = "wasm32"))]
-fn canvas_fixture() -> ScrollArea {
-    ScrollArea::new()
-        .child(card())
-        .child(buttons())
-        .child(inputs())
-        .child(scroll_area())
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -262,7 +224,7 @@ mod web {
 /// `mikui_web::canvas::mount` (ADR 0012's host-owned-GPU path).
 #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
 mod canvas_demo {
-    use super::canvas_fixture;
+    use super::{buttons, card, inputs, scroll_area};
     use mikui_text::CompositeTextSystem;
     use mikui_wgpu::{Color, WgpuRendererRegistry, WgpuTheme};
     use std::cell::RefCell;
@@ -407,11 +369,17 @@ mod canvas_demo {
             .ok_or_else(|| JsValue::from_str("missing #mikui-canvas"))?
             .dyn_into()?;
 
-        // #374 review round 3: `canvas_fixture()`, not the DOM-only
-        // `card()`/`buttons()`/`inputs()`/`scroll_area()` chain directly —
-        // see its own doc comment for why this pane needs one more outer
-        // `ScrollArea` the DOM/shadcn panes don't.
-        let core = mikui_core::components::Mikui::new().child(canvas_fixture());
+        // #374 review round 5: the same `card()`/`buttons()`/`inputs()`/
+        // `scroll_area()` chain `web::start` above builds for the DOM pane
+        // — no extra wrapper. `mikui_web::canvas::CanvasApp::rebuild_and_
+        // render` grows this element's own height to match this tree's
+        // natural content height instead, so this pane needs no page-level
+        // scroll chrome of its own any more than the DOM pane does.
+        let core = mikui_core::components::Mikui::new()
+            .child(card())
+            .child(buttons())
+            .child(inputs())
+            .child(scroll_area());
         let registry = WgpuRendererRegistry::with_defaults();
 
         // #374: real anti-aliased Abel glyphs via the Slug lane instead of
@@ -467,22 +435,18 @@ mod tests {
     use super::*;
     use mikui_runtime::{NodeId, NodeKind};
 
+    /// #374 review round 5: also the exact shape `canvas_demo::canvas_start`
+    /// mounts — the canvas pane needs no outer wrapper of its own any more
+    /// than this DOM/shadcn shape does, now that `mikui_web::canvas::
+    /// CanvasApp::rebuild_and_render` grows the `<canvas>` element itself
+    /// to match this tree's natural content height instead of emulating
+    /// page scroll inside it.
     fn fixture() -> Mikui {
         Mikui::new()
             .child(card())
             .child(buttons())
             .child(inputs())
             .child(scroll_area())
-    }
-
-    /// #374 review round 3: the exact shape `canvas_demo::canvas_start`
-    /// mounts — `fixture()` above is the DOM/shadcn panes' own shape
-    /// (which has no outer `ScrollArea`, since a real page already scrolls
-    /// without one) and must stay that way for `fixture_has_one_card_and_
-    /// six_buttons`/`fixture_has_one_scroll_area_with_ten_rows`/etc. to
-    /// keep asserting what those panes actually render.
-    fn canvas_fixture_tree() -> Mikui {
-        Mikui::new().child(canvas_fixture())
     }
 
     #[test]
@@ -602,11 +566,11 @@ mod tests {
     }
 
     /// #374 host-side (no browser/WebGPU needed) regression coverage for
-    /// the canvas-pane layout fix, the real-font fix, and (review round 3)
-    /// the outer page-scroll reachability fix: walks the exact same
-    /// `canvas_fixture()` shape `canvas_demo::canvas_start` mounts through
-    /// `mikui-wgpu`'s real walker, with a `CompositeTextSystem` + registered
-    /// Abel face standing in for what that module builds in the browser.
+    /// the canvas-pane layout fix, the real-font fix, and the `shrink-0`
+    /// fix (review round 2): walks the exact same `fixture()` shape
+    /// `canvas_demo::canvas_start` mounts through `mikui-wgpu`'s real
+    /// walker, with a `CompositeTextSystem` + registered Abel face
+    /// standing in for what that module builds in the browser.
     /// `webgpu-smoke.mjs` covers the actual WebGPU-canvas runtime end to
     /// end (and is what caught the stale pointer-test coordinates this same
     /// layout fix shifted — see its own `?testInput=1` case), but it can't
@@ -637,18 +601,15 @@ mod tests {
             .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
             .expect("Abel registers");
 
-        // Helper: a fresh `canvas_fixture_tree()`, walked at
-        // `viewport_height` with `scroll_offsets` (empty for an
-        // unscrolled walk). Returns the app alongside the output — every
-        // lookup below needs `app.tree()` to tell the two `ScrollArea`s
-        // apart by node kind/class, not just by rect.
+        // Helper: a fresh `fixture()`, walked at `viewport_height` with
+        // `scroll_offsets` (empty for an unscrolled walk).
         fn walk_at(
             text_system: &CompositeTextSystem,
             font_id: FontId,
             viewport_height: f32,
             scroll_offsets: &HashMap<NodeId, f32>,
         ) -> (Mikui, WalkOutput) {
-            let app = canvas_fixture_tree();
+            let app = fixture();
             let registry = WgpuRendererRegistry::with_defaults();
             let options = WalkOptions {
                 viewport: Size::new(1265.0, viewport_height),
@@ -664,40 +625,22 @@ mod tests {
             (app, output)
         }
 
-        // Helper: the *inner* `scroll_area()` box specifically (its own
-        // `parity-scroll` class, #374 review round 3's own way to tell it
-        // apart from `canvas_fixture()`'s outer, page-level `ScrollArea` —
-        // both are `NodeKind::ScrollArea`, so a plain kind match alone no
-        // longer picks a unique node the way it did before that wrapper
-        // existed).
-        fn inner_scroll_rect(app: &Mikui, output: &WalkOutput) -> (NodeId, Rect, f32) {
+        // Helper: this fixture's one and only `ScrollArea`.
+        fn scroll_rect(app: &Mikui, output: &WalkOutput) -> (NodeId, Rect, f32) {
             let (node, rect) = output
                 .layouts
                 .iter()
                 .find_map(|NodeLayout { node, rect }| {
                     let n = app.tree().get(*node)?;
-                    let is_inner = matches!(n.kind, NodeKind::ScrollArea(_))
-                        && n.class.raw().contains("parity-scroll");
-                    is_inner.then_some((*node, *rect))
+                    matches!(n.kind, NodeKind::ScrollArea(_)).then_some((*node, *rect))
                 })
-                .expect("inner scroll area has a layout rect");
+                .expect("scroll area has a layout rect");
             let content_len = output
                 .scroll_content_lens
                 .get(&node)
                 .copied()
-                .expect("inner scroll area has a content length entry");
+                .expect("scroll area has a content length entry");
             (node, rect, content_len)
-        }
-
-        // Helper: the *outer* `canvas_fixture()` wrapper's own node id —
-        // simply the tree root's one and only child, since `canvas_fixture()`
-        // itself is that `ScrollArea` (no class of its own to match against,
-        // unlike the inner one above).
-        fn outer_scroll_id(app: &Mikui) -> NodeId {
-            app.tree()
-                .get(app.tree().root())
-                .expect("root exists")
-                .children[0]
         }
 
         // #374 review round 2 regression: card + button row + input row
@@ -717,128 +660,70 @@ mod tests {
         // 1280,500`) is comfortably inside that squeeze: this asserts the
         // `ScrollArea` still reports its full, non-degenerate explicit
         // height there, never a collapsed one — `shrink-0`'s whole point.
+        //
+        // This 413px viewport is also exactly the transient, too-short
+        // state `CanvasApp::rebuild_and_render` (#374 review round 5) sees
+        // on the very first layout pass, before it grows the `<canvas>`
+        // element to this fixture's natural content height, via
+        // `mikui_wgpu::natural_content_height` (shared between that method
+        // and this test, so this coverage guards the real code path, not
+        // a copy of it) — the sanity assertion below confirms that growth
+        // is actually necessary here (the natural content height really
+        // does exceed this viewport), not a no-op.
         {
             let (app, output) = walk_at(&text_system, font_id, 413.0, &HashMap::new());
-            let (_, too_short_rect, _) = inner_scroll_rect(&app, &output);
+            let (_, too_short_rect, _) = scroll_rect(&app, &output);
             assert!(
                 (too_short_rect.size.height - 192.0).abs() < 0.5,
                 "`shrink-0` must keep the ScrollArea at its full explicit \
                  h-48 (192px) even when the column above it alone exceeds \
                  the viewport — got {too_short_rect:?} (a collapsed/\
                  degenerate height here is the #374 review round 2 \
-                 regression — see the review round 3 block below for why \
-                 this alone doesn't make it *reachable* too)"
+                 regression)"
+            );
+            let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
+            assert!(
+                natural_height > 413.0 + 0.5,
+                "sanity: this fixture's natural content height ({natural_height}) \
+                 must actually exceed a 413px viewport, or `CanvasApp::\
+                 rebuild_and_render`'s grow-the-canvas fix (#374 review \
+                 round 5) has nothing to prove itself against"
+            );
+            // The ScrollArea is this fixture's bottommost top-level
+            // sibling, and nothing clips *it* — so the correct natural
+            // content height is exactly its own box's bottom edge, not
+            // anything past it. A natural height noticeably taller than
+            // this (as opposed to merely "> 413") is exactly the symptom
+            // of accidentally counting the ScrollArea's own unclamped
+            // children instead of stopping at its clipped box.
+            let scroll_area_bottom = too_short_rect.origin.y + too_short_rect.size.height;
+            assert!(
+                (natural_height - scroll_area_bottom).abs() < 0.5,
+                "natural content height ({natural_height}) must equal the \
+                 ScrollArea's own box's bottom edge ({scroll_area_bottom}), \
+                 not reach past it into its clipped, independently- \
+                 scrollable children"
             );
         }
 
-        // #374 review round 3 regression: round 2 only fixed the inner
-        // ScrollArea's own collapsed *height* — at this same 413px canvas
-        // its rect still sits entirely below the fold (origin.y ≈ 424,
-        // this column's unshrinkable natural height above it), with
-        // nothing on a bare `<canvas>` able to reach it the way ordinary
-        // browser page scroll would on the DOM/shadcn panes.
-        // `canvas_fixture()`'s own outer `ScrollArea` fixes that: scrolled
-        // all the way down, it must bring the inner area fully back
-        // inside the visible viewport.
-        {
-            let (app, output) = walk_at(&text_system, font_id, 413.0, &HashMap::new());
-
-            let outer_id = outer_scroll_id(&app);
-            let outer_rect = output
-                .layouts
-                .iter()
-                .find_map(|NodeLayout { node, rect }| (*node == outer_id).then_some(*rect))
-                .expect("outer scroll area has a layout rect");
-            assert!(
-                outer_rect.origin.x.abs() < 0.5 && outer_rect.origin.y.abs() < 0.5,
-                "the outer, page-level ScrollArea's own box must sit at the \
-                 canvas origin: got {outer_rect:?}"
-            );
-            assert!(
-                outer_rect.size.height <= 413.0 + 0.5,
-                "the outer ScrollArea must itself be clamped to the 413px \
-                 viewport (`ScrollArea.shrink_to_zero`'s own floor, #328) \
-                 rather than overflowing the canvas directly — got {outer_rect:?}"
-            );
-
-            let (_, inner_rect_unscrolled, _) = inner_scroll_rect(&app, &output);
-            assert!(
-                inner_rect_unscrolled.origin.y + 0.5 >= 413.0,
-                "sanity: at scroll offset 0 the inner ScrollArea must still \
-                 sit below the fold (got {inner_rect_unscrolled:?}) — \
-                 otherwise this test isn't exercising the unreachability \
-                 regression review round 3 fixes"
-            );
-
-            let outer_content_len = output
-                .scroll_content_lens
-                .get(&outer_id)
-                .copied()
-                .expect("outer scroll area has a content length entry");
-            let max_offset = (outer_content_len - outer_rect.size.height).max(0.0);
-            assert!(
-                max_offset > 0.0,
-                "sanity: the page must actually have somewhere to scroll \
-                 to at this canvas size — got max_offset {max_offset}"
-            );
-
-            // `f32::MAX`: an intentionally over-scrolled raw offset —
-            // `apply_scroll_offsets` (#328) clamps it to the real max, so
-            // this scrolls all the way to the bottom regardless of this
-            // fixture's exact content length.
-            let mut scrolled = HashMap::new();
-            scrolled.insert(outer_id, f32::MAX);
-            let (app2, output2) = walk_at(&text_system, font_id, 413.0, &scrolled);
-
-            let clamped = output2
-                .scroll_offsets
-                .get(&outer_id)
-                .copied()
-                .expect("outer scroll area reports a clamped offset");
-            assert!(
-                (clamped - max_offset).abs() < 0.5,
-                "an over-scrolled raw offset (f32::MAX) must clamp to the \
-                 real max ({max_offset}), got {clamped}"
-            );
-
-            let (inner_node, inner_rect_scrolled, _) = inner_scroll_rect(&app2, &output2);
-            assert!(
-                (inner_rect_scrolled.origin.y - (inner_rect_unscrolled.origin.y - clamped)).abs()
-                    < 0.5,
-                "scrolling the outer page-level ScrollArea must translate \
-                 the inner one's rect by exactly its own clamped offset — \
-                 unscrolled {inner_rect_unscrolled:?}, offset {clamped}, \
-                 got {inner_rect_scrolled:?} (node {inner_node:?})"
-            );
-            assert!(
-                inner_rect_scrolled.origin.y >= -0.5
-                    && inner_rect_scrolled.origin.y + inner_rect_scrolled.size.height
-                        <= 413.0 + 0.5,
-                "after scrolling the page all the way down, the inner \
-                 ScrollArea must be fully reachable within the 413px \
-                 viewport — got {inner_rect_scrolled:?}"
-            );
-        }
-
-        // Separately: `webgpu-smoke.mjs`'s `?testWheel=…` check (the
-        // deltaY-to-pixels conversion itself) needs the *inner* ScrollArea
-        // directly reachable (its origin within the visible canvas, with
-        // no page scroll needed first) to dispatch a wheel event at it —
-        // a materially taller requirement than review round 3's "reachable
-        // via page scroll" above, since this column's ~424px of
-        // unshrinkable content above the ScrollArea places its own origin
-        // at y≈424 regardless of viewport (none of those siblings ever
-        // move or shrink). 1265x603 (`--window-size=1280,690`) is the
-        // shortest canvas at which that origin still falls inside the
-        // visible viewport without scrolling, confirmed empirically — this
-        // is the fixture's real geometric floor now that it's correctly
-        // styled (the DOM reference pane needs comparably as much space
-        // before reaching its own `.scroll-area` — verified via a manual
-        // screenshot at the same window size), not a workaround for either
-        // regression fixed above.
+        // 1265x603 (`--window-size=1280,690`) is the shortest *viewport*
+        // this pure-Rust walk (no DOM, no `CanvasApp::rebuild_and_render`
+        // grow-the-canvas step) can hand `compute_layout` and still have
+        // the `ScrollArea`'s own origin fall inside it, confirmed
+        // empirically — this fixture's real geometric floor now that it's
+        // correctly styled (the DOM reference pane needs comparably as
+        // much space before reaching its own `.scroll-area` — verified via
+        // a manual screenshot at the same window size), not a workaround
+        // for the round 2 regression above. In the real browser this same
+        // 690px window's canvas still grows a little further, from 603px
+        // to this fixture's ~616px natural height (#374 review round 5) —
+        // `webgpu-smoke.mjs`'s own `?testWheel=…` check computes its
+        // dispatch point from the canvas's own rect height at dispatch
+        // time (post-growth), so it still lands inside the box either
+        // way; that small extra growth doesn't change what it's asserting.
         {
             let (app, output) = walk_at(&text_system, font_id, 603.0, &HashMap::new());
-            let (node, rect, content_len) = inner_scroll_rect(&app, &output);
+            let (node, rect, content_len) = scroll_rect(&app, &output);
             assert!(
                 rect.size.height > 0.0,
                 "the ScrollArea must be reachable (nonzero height) at the \
@@ -932,10 +817,10 @@ mod tests {
         // Scroll area: bounded to `h-48` (192px), not auto-sized to its
         // ten-row content (#374 root cause #1's "no clipped/bounded scroll
         // area").
-        let (_, scroll_rect, content_len) = inner_scroll_rect(&app, &output);
+        let (_, scroll_area_rect, content_len) = scroll_rect(&app, &output);
         assert!(
-            (scroll_rect.size.height - 192.0).abs() < 0.5,
-            "scroll area must be bounded to h-48 (192px), got {scroll_rect:?}"
+            (scroll_area_rect.size.height - 192.0).abs() < 0.5,
+            "scroll area must be bounded to h-48 (192px), got {scroll_area_rect:?}"
         );
         // The box must actually have somewhere to scroll *to* — a box
         // whose content fits inside it isn't meaningfully "bounded", it's
@@ -944,10 +829,10 @@ mod tests {
         // `WalkOutput::scroll_content_lens` is the same value
         // `render_scroll_area`'s scrollbar chrome sizes itself from).
         assert!(
-            content_len >= scroll_rect.size.height * 1.5,
+            content_len >= scroll_area_rect.size.height * 1.5,
             "ten rows must overflow the bounded box by a comfortable \
              margin, not just barely — box height={}, content length={content_len}",
-            scroll_rect.size.height,
+            scroll_area_rect.size.height,
         );
 
         // Font (#374 root cause #2): every button label must survive as a

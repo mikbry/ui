@@ -231,35 +231,85 @@ canvas instead. `shrink-0` also needed a row-axis fix of its own (review
 round 3, below) — it kept its #338 min-content floor there until then,
 not the natural-width never-shrinks floor `shrink-0` is supposed to mean.
 
-**Page-level scroll reachability (#374 review round 3).** Round 2 fixed the
-inner `ScrollArea`'s own collapsed *height*, but not reachability: at a
-canvas shorter than the card/button-row/input-row column's full natural
-height, that box's content still rendered entirely below the fold, with
-nothing able to reach it — unlike the DOM/shadcn panes, which get ordinary
-browser page scroll for free once their own content overflows (verified
-via a manual screenshot: the DOM pane needs comparably as much space
-before reaching its own `.scroll-area` at an equivalently short window
-too), a `<canvas>` has no scroll chrome of its own to fall back on.
-`canvas_fixture()` (the canvas pane's own wrapper around the shared
-`card()`/`buttons()`/`inputs()`/`scroll_area()` fixture — the DOM/shadcn
-panes mount that shared fixture directly, with no such wrapper) adds one
-more outer, page-level `ScrollArea` around all of it, using `mikui-wgpu`'s
-already-shipped nested-scroll support (#328, #341) rather than a new
-mechanism: no explicit height or `flex-1` needed, since it's the viewport-
-sized root's sole child — `layout_column_children`'s existing
-`ScrollArea.shrink_to_zero` floor shrinks it down to exactly the viewport,
-same as it would any other no-explicit-height `ScrollArea` there. The
-*row*-axis half of the `shrink-0` fix above (`layout_row_children`'s
-`line_min` floor, `crates/layout/src/flex.rs`) was found and fixed in this
-same review round, by the same width-axis/height-axis asymmetry.
+**The *row*-axis half of the `shrink-0` fix (#374 review round 3).**
+`shrink-0`'s height-axis floor (above) fell out of the column-layout
+`ScrollArea.shrink_to_zero` mechanism almost for free, but the row-axis
+floor (`layout_row_children`'s `line_min`, `crates/layout/src/flex.rs`)
+still used the #338 min-content floor regardless of `shrink-0` — the
+asymmetry review round 3 found and fixed, so `shrink-0` now means "never
+shrinks" on whichever axis is actually the flex main axis, matching real
+CSS `flex-shrink: 0`.
+
+**The canvas element grows to its content's natural height (#374 review
+round 5).** Round 2 fixed the `ScrollArea`'s own collapsed *height*, but
+not reachability: at a canvas shorter than the card/button-row/input-row
+column's full natural height, that box's content still rendered entirely
+below the fold, with nothing able to reach it — unlike the DOM/shadcn
+panes, which get ordinary browser page scroll for free once their own
+content overflows (verified via a manual screenshot: the DOM pane needs
+comparably as much space before reaching its own `.scroll-area` at an
+equivalently short window too), a `<canvas>` has no scroll chrome of its
+own to fall back on. Rounds 2-4 tried emulating that page scroll *inside*
+the canvas (an extra outer `ScrollArea` wrapper, `mikui-wgpu`'s nested-
+scroll support, depth-aware wheel routing) but kept surfacing new edge
+cases — content-height double-counting past a nested `ScrollArea`'s own
+clip boundary, and wheel targeting breaking once the outer wrapper shrank
+smaller than the inner box. Round 5 abandons that mechanism entirely:
+`mikui_web::canvas::CanvasApp::rebuild_and_render` now measures the
+mounted tree's real, unclamped content height from the same layout pass
+it already runs for painting (`mikui-layout`'s column layout never clips a
+child to its own parent's box — only an explicit `ScrollArea` does, so
+every rect in `WalkOutput::layouts` already reports its true position
+even at a too-short viewport; a `ScrollArea`'s own descendants are
+excluded from this measurement, since that box clips and scrolls them
+independently) and, if that height exceeds the `<canvas>` element's
+current CSS height, writes a taller inline `height` directly onto it —
+which overrides only the stylesheet's `height` property, not
+`min-height` (that keeps applying as a floor on top of it regardless).
+That write is picked up by the same `ResizeObserver` the element already
+has (`wire_listeners`), which reconfigures the GPU surface the normal way
+— no second "measure at a huge height" layout pass, no new per-frame
+hook, and no page-scroll emulation needed at all, since nothing inside
+the canvas ever has to overflow it in the first place.
+`webgpu.html`'s own `#mikui-canvas` CSS rule pairs a definite
+`height: 100vh` with a `min-height: 100vh` of the same value: the
+`height` avoids the auto-height loop below on the very first render, and
+the `min-height` is what still lets the canvas grow back toward a taller
+viewport on a later resize even after this grow-only write has pinned
+its `height` below that (the write never shrinks, so with no
+`min-height` of its own the canvas would otherwise stay pinned at
+whatever height it last grew to, no longer filling a taller viewport).
+The loop itself: a `<canvas>` with no definite height at all is a
+replaced element whose auto-height derives from its own `width`/`height`
+HTML attributes' ratio — the exact attributes `resize()` keeps rewriting
+to match whatever height that very algorithm just produced, a
+self-referential loop with no connection to the mounted content's real
+height (confirmed empirically: it settles on the browser's unrelated
+default 300×150 canvas ratio instead, not this fixture's own content).
+
+Growing the canvas to cover the whole page surfaced one more real bug in
+the process: `CanvasApp`'s `wheel` listener used to call
+`WheelEvent::prevent_default()` on every wheel event unconditionally,
+which this design depends on it *not* doing any more — with the canvas
+now covering the whole page, that swallowed every wheel event with
+nothing left for the browser's own native page scroll to ever fire for,
+reintroducing unreachability by another route. `CanvasApp::on_wheel` now
+reports whether a `ScrollArea`'s real, clamped offset actually changed,
+and the listener calls `prevent_default()` only then — a wheel event
+with no `ScrollArea` under the cursor, or one already at its real scroll
+limit, falls through to the page, the same way a real nested
+`overflow: auto` box lets wheel input chain upward once it's scrolled
+all the way. `webgpu-smoke.mjs`'s check 7 (`?testWheelConsumption=1`)
+covers this directly.
 
 **Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
-`Image` primitive lane yet (#250); typing into the canvas pane's
-`TextField` is not wired up (it renders, and is hit-testable, but doesn't
-accept keyboard text edits yet). None of these affect the DOM or shadcn/ui
-panes. The real-device acceptance criteria in #180 are a separate,
-explicit prerequisite before recommending this path for production
-mobile — not evaluated here.
+`Image` primitive lane yet (#250). `#mikui-canvas`'s own `touch-action:
+none` (webgpu.html) blocks touch panning over the whole canvas now that
+it covers the whole page (#374 review round 5's wheel fix only covers
+mouse wheel input) — not evaluated here since #180 already defers
+real-device mobile acceptance criteria to a separate prerequisite; a
+narrower `touch-action: pan-y` is the likely fix if/when that's picked
+up. None of this affects the DOM or shadcn/ui panes.
 
 ### Browser smoke test
 
@@ -308,24 +358,24 @@ can occasionally outrun one budget window with nothing actually wrong:
    canvas's actual pixels aren't a reliable thing to read back from outside
    the page (`toDataURL`/`drawImage`-based copies of this exact pane came
    back blank in manual testing even on a frame that visibly rendered).
-5. **Page-level scroll reachability at this suite's *original* short
-   `--window-size=1280,500`** (#374 review round 3): dispatches
-   `?testWheel=full` at that short window — the dispatch point can only
-   land inside the outer, page-level `ScrollArea` `canvas_fixture()` adds
-   there (the inner `scroll_area()`'s own origin sits at y≈424, well past
-   the visible 413px canvas, regardless of viewport) — and asserts a
-   nonzero `debug_scroll_offset_sum()`. On `main` before this fix nothing
-   was scrollable at this window at all; review round 2 alone (the
-   `ScrollArea` non-degenerate-height fix, above) only stopped the inner
-   area's own box from collapsing to zero, it didn't make it reachable.
+5. **The canvas grows to its content's natural height, at this suite's
+   *original* short `--window-size=1280,500`** (#374 review round 5):
+   asserts the canvas's own backing-store height (read back from the
+   `<canvas>` element's `width`/`height` attributes) grows past that
+   500px viewport once the mounted fixture's content needs more room —
+   `data-smoke="pass"` alone wouldn't catch a canvas that mounted fine but
+   stayed pinned to a too-short box. On `main` before this fix the canvas
+   pane's own box stayed pinned to the viewport regardless of content;
+   rounds 2-4's emulated-page-scroll approach (see above) kept surfacing
+   new edge cases instead.
 6. **`DOM_DELTA_PAGE` wheel-scroll regression** (`?testWheel=zero` /
    `quarter` / `full`, at `--window-size=1280,690` — taller than check 5's
-   window, deliberately: this check is about the *inner* `scroll_area()`'s
-   own deltaY-to-pixels conversion specifically, which needs that
-   `ScrollArea`'s own *origin* inside the visible canvas with no page
-   scroll needed first, not just "something is reachable" the way check 5
-   above is — this column's ~424px of unshrinkable content above it places
-   that origin at y≈424 regardless of viewport): a zero `deltaY` scrolls
+   window, deliberately: this check is about the `scroll_area()`'s own
+   deltaY-to-pixels conversion specifically, which needs that
+   `ScrollArea`'s own *origin* comfortably reachable in the visible
+   canvas directly, not just "the canvas grew" the way check 5 above is —
+   this column's ~424px of unshrinkable content above it places that
+   origin at y≈424 regardless of viewport): a zero `deltaY` scrolls
    nothing, and a quarter-page `deltaY` scrolls a proportional quarter —
    not a full page — asserted via `debug_scroll_offset_sum()`, the same
    test-only-export pattern as `debug_is_armed()` above.
@@ -338,6 +388,17 @@ can occasionally outrun one budget window with nothing actually wrong:
    full page on both a zero delta (`signum(0.0) == 1.0`, never `0.0`) and
    a quarter-page delta (`.max(1.0)` rounds every nonzero fraction up to
    one whole page).
+7. **Wheel-event ownership** (`?testWheelConsumption=1`, #374 review
+   round 5): with the canvas now covering the whole page, its own `wheel`
+   listener must not call `preventDefault()` unconditionally — only when
+   a `ScrollArea` under the cursor actually consumed the scroll — or the
+   browser's own native page scroll (this fixture's only way to reach
+   below-the-fold content now) would never fire. Asserts, via
+   `EventTarget.dispatchEvent`'s own return value (`false` only if a
+   `cancelable` event's `preventDefault()` was called), that a wheel
+   event over the card falls through while one over the `ScrollArea` (at
+   a fixed offset known to fall inside its box regardless of how tall the
+   canvas has grown) is claimed.
 
 **Verified manually, not by this script**: the canvas's `ResizeObserver`
 (container-driven resizes with no `window` resize event, e.g. an

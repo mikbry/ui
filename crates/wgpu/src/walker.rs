@@ -800,6 +800,48 @@ fn apply_scroll_offsets(
     (clamped_offsets, content_lens)
 }
 
+/// The highest edge any node's rect reaches in `layouts`, excluding a
+/// `ScrollArea`'s own descendants (#374 review round 5). `mikui-layout`'s
+/// column layout never clips a child to its own parent's box — only an
+/// explicit `ScrollArea` does — so every other rect in `layouts` already
+/// reports its real, unclamped position even if the viewport handed to
+/// `compute_layout` was shorter than the tree's full natural content; the
+/// bottommost edge across those is exactly a host's natural content
+/// height, with no second "measure at a huge height" layout pass needed.
+/// A `ScrollArea`'s own descendants are excluded because that box clips
+/// and scrolls them independently — their full unclamped extent (e.g.
+/// every row of a long list, not just the ones that fit in its own
+/// bounded box) must never inflate this measurement, confirmed
+/// empirically against [`crate::components::scroll_area`]'s own kind of
+/// fixture (see `mikui_web::canvas::CanvasApp::rebuild_and_render`, this
+/// function's own first caller, for why: it reads this exact signal to
+/// decide whether to grow a host-owned `<canvas>` element to fit its
+/// content, and without this exclusion grew it to fit every row of a
+/// bounded, independently-scrollable list unclipped).
+pub fn natural_content_height(tree: &AppTree, layouts: &[NodeLayout]) -> f32 {
+    layouts
+        .iter()
+        .filter(|l| !has_scroll_area_ancestor(tree, l.node))
+        .map(|l| l.rect.height_end())
+        .fold(0.0_f32, f32::max)
+}
+
+/// True when any strict ancestor of `id` (not `id` itself) is a
+/// `ScrollArea`.
+fn has_scroll_area_ancestor(tree: &AppTree, id: NodeId) -> bool {
+    let mut current = tree.get(id).and_then(|n| n.parent);
+    while let Some(parent_id) = current {
+        if tree
+            .get(parent_id)
+            .is_some_and(|n| matches!(n.kind, NodeKind::ScrollArea(_)))
+        {
+            return true;
+        }
+        current = tree.get(parent_id).and_then(|n| n.parent);
+    }
+    false
+}
+
 /// Every id in `id`'s subtree, not including `id` itself — used to shift
 /// a whole scrolled region's rects in one pass (#328).
 fn subtree_node_ids(tree: &AppTree, id: NodeId) -> Vec<NodeId> {

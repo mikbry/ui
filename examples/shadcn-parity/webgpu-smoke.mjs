@@ -86,9 +86,11 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBu
       '--headless=new', '--no-first-run', '--no-default-browser-check',
       `--user-data-dir=${userDataDir}`,
       // Fixed across every call (not just the HiDPI pair) so the CSS
-      // viewport — and therefore the canvas's logical size, since it's
-      // `height: 100vh; width: 100%` — never varies for a reason other
-      // than the thing each check is actually isolating.
+      // viewport — and therefore the canvas's initial logical size, since
+      // it's `min-height: 100vh; width: 100%` (#374 review round 5: the
+      // canvas can grow taller than this floor on its own once mounted) —
+      // never varies for a reason other than the thing each check is
+      // actually isolating.
       `--window-size=${windowSize}`,
       `--force-device-scale-factor=${scaleFactor}`,
       '--dump-dom', `--virtual-time-budget=${virtualTimeBudget}`,
@@ -132,6 +134,20 @@ function smokeState(dom) {
 function canvasSize(dom) {
   const match = dom.match(/<canvas id="mikui-canvas"[^>]*\bwidth="(\d+)"[^>]*\bheight="(\d+)"/);
   return match ? { width: Number(match[1]), height: Number(match[2]) } : null;
+}
+
+// The pixel value of an inline `style="height: …px"` CanvasApp::
+// rebuild_and_render wrote onto `#mikui-canvas` (#374 review round 5) —
+// `null` if no such write ever happened, which is itself a meaningful
+// signal: a `canvasSize(dom).height` taller than the viewport proves
+// nothing on its own if it's an artifact of the canvas's own CSS
+// replaced-element auto-height algorithm (confirmed empirically: that
+// algorithm settles on the browser's unrelated default 300x150 canvas
+// ratio with no definite CSS height to anchor it) rather than this
+// write actually having fired.
+function canvasStyleHeightPx(dom) {
+  const match = dom.match(/<canvas id="mikui-canvas"[^>]*\bstyle="[^"]*height:\s*([\d.]+)px/);
+  return match ? Number(match[1]) : null;
 }
 
 // `name` is the exact HTML attribute name — JS `dataset.fooBar` reflects as
@@ -245,33 +261,40 @@ try {
     console.log('PASS: pointer-input edge cases (tap without prior move, primary-button-only activation)');
   }
 
-  // 5. Page-level scroll reachability regression (#374 review round 3), at
-  // this suite's *original* short --window-size (kept deliberately — see
-  // the comment on check 6 below for why that size can no longer also
-  // host a wheel-reachability check against the *inner* ScrollArea
-  // directly). Review round 2 only fixed the inner `scroll_area()`'s own
-  // collapsed *height* (`shrink-0`) — at this window, its content still
-  // rendered entirely below the visible 1265x413 canvas with nothing able
-  // to reach it, since a `<canvas>` has no scroll chrome of its own.
-  // `canvas_fixture()`'s own outer `ScrollArea` (review round 3) fixes
-  // that: this dispatches the exact same `?testWheel=full` mechanism
-  // check 6 below uses against the inner area, but at this shorter
-  // window, where the dispatch point can only land inside the *outer*
-  // page-level area (the inner one's origin sits well past y=413
-  // regardless of viewport — see check 6's own comment). A nonzero
-  // `debug_scroll_offset_sum()` here is only possible if *something* is
-  // now scrollable at this window — on `main` before this fix, nothing
-  // was (the page had no ScrollArea covering this point at all).
+  // 5. Canvas-grows-to-content regression (#374 review round 5), at this
+  // suite's *original* short --window-size (kept deliberately — see the
+  // comment on check 6 below for why that size can no longer also host a
+  // wheel-reachability check against the ScrollArea directly). Earlier
+  // rounds tried to make a too-short canvas's below-the-fold content
+  // independently *scrollable* (rounds 2-4) — round 5 abandons that in
+  // favor of growing the `<canvas>` element itself to its mounted
+  // content's natural height, the same way the DOM/shadcn panes' own
+  // normal-flow content already grows past a short viewport with no
+  // scroll emulation needed at all. Before this fix, the canvas pane's
+  // own backing-store box stayed pinned to the 500px viewport regardless
+  // of how much content it held.
   {
-    const dom = await dumpDom(chrome, `${base}?testWheel=full`, { windowSize: '1280,500' });
+    const dom = await dumpDom(chrome, base, { windowSize: '1280,500' });
     if (smokeState(dom) !== 'pass') {
       throw new Error(`short-window run did not mount cleanly\n${dom}`);
     }
-    const offset = Number(dataAttr(dom, 'wheel-offset'));
-    if (!(offset > 0)) {
-      throw new Error(`expected the canvas pane's own page-level scroll to be reachable even at a 1280x500 window (#374 review round 3), got data-wheel-offset="${dataAttr(dom, 'wheel-offset')}"\n${dom}`);
+    // Require the actual inline-style write, not just a backing-store
+    // size taller than 500 — that alone doesn't rule out the canvas's own
+    // CSS replaced-element auto-height algorithm (see `canvasStyleHeightPx`'s
+    // own doc comment) producing a taller-than-500 result on its own,
+    // with the real content-driven write never actually having fired.
+    const styleHeight = canvasStyleHeightPx(dom);
+    if (styleHeight === null) {
+      throw new Error(`expected CanvasApp::rebuild_and_render to have written an inline style="height: …px" onto #mikui-canvas once its mounted content needed more room than a 500px viewport (#374 review round 5), got none\n${dom}`);
     }
-    console.log(`PASS: page-level scroll reaches below-the-fold content (offset ${offset}px) even at a short 1280x500 window`);
+    const size = canvasSize(dom);
+    if (!size || Math.abs(size.height - styleHeight) > 1) {
+      throw new Error(`expected the canvas's own backing-store height to match the ${styleHeight}px it was just grown to, got ${JSON.stringify(size)}\n${dom}`);
+    }
+    if (styleHeight <= 500) {
+      throw new Error(`expected the written height to actually exceed the 500px viewport, got ${styleHeight}px\n${dom}`);
+    }
+    console.log(`PASS: canvas grows to its content's natural height (wrote style="height: ${styleHeight}px", backing store matches) even at a short 1280x500 window`);
   }
 
   // 6. `DOM_DELTA_PAGE` wheel regression (`?testWheel=…`, see webgpu.html's
@@ -284,26 +307,26 @@ try {
   // every nonzero delta up to a full page regardless of magnitude.
   //
   // `1280,690` (not the shorter 1280,500 check 5 above uses): this check
-  // is about the *inner* `scroll_area()` box specifically — the
-  // deltaY-to-pixels conversion itself, which needs to land on that exact
-  // ScrollArea to measure (its own `viewport_height` feeds
-  // `DOM_DELTA_PAGE`'s conversion) — not just "is something scrollable"
-  // the way check 5 above is. Reaching the inner area's own origin
-  // directly (rather than needing check 5's page-level scroll first)
-  // needs a materially taller window: this column's ~424px of
+  // is about the `scroll_area()` box specifically — the deltaY-to-pixels
+  // conversion itself, which needs to land on that exact ScrollArea to
+  // measure (its own `viewport_height` feeds `DOM_DELTA_PAGE`'s
+  // conversion), with its origin comfortably reachable at this window
+  // size rather than needing the canvas to grow much further (check 5
+  // above covers that growth separately). This column's ~424px of
   // unshrinkable content above it (card, button row, input row) places
   // that origin at y≈424 regardless of viewport, since none of those
-  // siblings ever move or shrink; `shrink-0` doesn't change that. 1280,690
-  // (1265x603 logical canvas) is the shortest window at which that origin
-  // still falls inside the viewport without needing to scroll the outer
-  // page first, confirmed empirically against the real DOM reference pane
-  // too (it needs comparably as much space before reaching its own
-  // `.scroll-area`, verified via a manual screenshot at this same window
-  // size). `examples/shadcn-parity`'s own host-side
+  // siblings ever move or shrink; `shrink-0` doesn't change that.
+  // `examples/shadcn-parity`'s own host-side
   // `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
-  // test pins this exact window's resulting canvas size (1265x603) and
-  // dispatch point — update both there and here together if the layout
-  // moves it again.
+  // test confirms, at a pure-Rust walk with no DOM involved, that a
+  // 1265x603 viewport already reaches that origin with no growth needed
+  // at all — in the real browser this same 690px window's canvas still
+  // grows a little further, from 603px to this fixture's ~616px natural
+  // height (#374 review round 5), but the dispatch point below is
+  // computed from the canvas's own rect height at dispatch time
+  // (post-growth), so it lands inside the box either way. Update the
+  // host-side test's own pinned numbers together with this file's if the
+  // layout moves either one again.
   {
     const narrow = { windowSize: '1280,690' };
     const zeroDom = await dumpDom(chrome, `${base}?testWheel=zero`, narrow);
@@ -329,6 +352,35 @@ try {
       );
     }
     console.log(`PASS: DOM_DELTA_PAGE wheel scroll (zero=${zeroOffset} quarter=${quarterOffset} full=${fullOffset})`);
+  }
+
+  // 7. Wheel-event ownership (`?testWheelConsumption=1`, #374 review round
+  // 5): since the canvas now covers the whole page (check 5 grows it to
+  // its content's natural height, so there's no page-level scroll chrome
+  // *outside* it any more), the `wheel` listener must not call
+  // `preventDefault()` unconditionally — only when a `ScrollArea` under
+  // the cursor actually consumed the scroll — or the browser's own native
+  // page scroll (this fixture's only way to reach below-the-fold content)
+  // would never fire for a wheel event dispatched anywhere over the
+  // canvas. At the default window size (tall enough that the ScrollArea's
+  // own origin is reachable with no growth needed, per check 6 above): a
+  // wheel event over the card must fall through (not prevented), and one
+  // over the ScrollArea (which still has somewhere to scroll to) must be
+  // claimed (prevented).
+  {
+    const dom = await dumpDom(chrome, `${base}?testWheelConsumption=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testWheelConsumption=1 run did not mount cleanly\n${dom}`);
+    }
+    const overCard = dataAttr(dom, 'wheel-over-card-not-prevented');
+    if (overCard !== 'true') {
+      throw new Error(`expected a wheel event over the card (not over any ScrollArea) to fall through to native page scroll, got data-wheel-over-card-not-prevented="${overCard}"\n${dom}`);
+    }
+    const overScrollArea = dataAttr(dom, 'wheel-over-scroll-area-prevented');
+    if (overScrollArea !== 'true') {
+      throw new Error(`expected a wheel event over the ScrollArea (which still has somewhere to scroll to) to be claimed, got data-wheel-over-scroll-area-prevented="${overScrollArea}"\n${dom}`);
+    }
+    console.log('PASS: wheel events over the card fall through to page scroll, wheel events over the ScrollArea are claimed');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');
