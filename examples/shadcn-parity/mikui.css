@@ -101,6 +101,19 @@
   color: var(--accent-foreground);
 }
 
+/* shadcn's outline Button variant (button.tsx) carries
+   dark:border-input dark:bg-input/30 dark:hover:bg-input/50 — in dark mode
+   it gets a faint --input-tinted fill distinguishing it from the page
+   background, not just a border. See #376. */
+.dark .btn-outline.parity-btn {
+  border-color: var(--input);
+  background-color: color-mix(in oklab, var(--input) 30%, transparent);
+}
+
+.dark .btn-outline.parity-btn:enabled:hover {
+  background-color: color-mix(in oklab, var(--input) 50%, transparent);
+}
+
 /* Input/ScrollArea (#353) usage classes — layout only. Border, radius,
    padding, focus ring, disabled opacity, and the aria-invalid border all
    come from `mikui_web::DEFAULT_COMPONENT_CSS`'s `.text-field`/`.scroll-area`

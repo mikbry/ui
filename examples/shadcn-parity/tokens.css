@@ -76,10 +76,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-p {
+p,
+pre {
   margin: 0;
 }
 
-button {
+button,
+input,
+textarea,
+select {
   font-family: inherit;
 }
