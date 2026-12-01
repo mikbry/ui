@@ -78,6 +78,26 @@ breaking changes can land on minor bumps).
   that name the old `crates/mkui*` paths as of when they were written are
   left as-is, per the same rule #357 followed.
 
+### Added
+- **`active:`/`focus:` state-variant classes get their first real backend
+  consumers in `mikui-wgpu` (#359), a follow-up to #294/#366.**
+  `ResolvedStyle` gains `active_colors()`/`focus_colors()` accessors,
+  mirroring the existing `hover_colors()`/`disabled_colors()` shape.
+  `render_button` now applies a class-declared `active:` override while
+  `WalkOptions::armed_node` (#366) names the button — ahead of the
+  `hover:` branch, so `active:` wins over `hover:` on a press the same way
+  Tailwind's cascade does — and `render_text_field` applies a
+  class-declared `focus:` override while `AppTree::focused_text_field`
+  (#312) names the field, in place of the theme's own built-in focus
+  look. #359 originally assumed `active:` needed a new press/release
+  model of its own; #366 had already built one (`PointerState::armed` /
+  `WalkOptions::armed_node`) for an unrelated reason, so this is a
+  mechanical copy of the `hover:` pattern, not a new design. `focus:` on a
+  plain `Button` (needs real keyboard/gamepad focus traversal, #203) and
+  `mikui-wgpu` hover on a non-`Button` leaf (no non-`Button`/`TextField`
+  node is hit-tested today) stay deferred — see #359's follow-up
+  discussion for why each is a genuine blocker, not a scope cut.
+
 ### Fixed
 - **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
   and buttons get built-in hover/press visual feedback (#366).**

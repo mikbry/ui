@@ -1530,15 +1530,17 @@ fn render_text(
 /// `ResolvedStyle`-carried color override — or, for armed/hover with no
 /// override, the style's own `active_*` tokens — for this node's
 /// fill/stroke/label. Precedence, highest first: disabled; a
-/// class-declared `hover:` override, while hovered, regardless of armed
-/// state (a button can only be armed while the cursor is over it, so
-/// pressing it never silently drops the author's explicit hover color —
-/// #366 review round 1); armed (pressed) or hovered with no override
-/// (falls back to `active_*`); plain idle. See [`mikui_runtime::style`]'s
-/// module docs ("Backend wiring of state variants") for how
-/// `ctx.hovered_node`/`ctx.armed_node` get here in the first place
-/// (`WgpuApp`'s real pointer hover/press tracking, threaded through
-/// [`WalkOptions::hovered_node`]/[`WalkOptions::armed_node`]).
+/// class-declared `active:` override, while armed/pressed (#359 — matches
+/// Tailwind, where `active:` wins over `hover:` when both match on a
+/// press); a class-declared `hover:` override, while hovered, regardless
+/// of armed state (a button can only be armed while the cursor is over
+/// it, so pressing it never silently drops the author's explicit hover
+/// color — #366 review round 1); armed (pressed) or hovered with no
+/// override (falls back to `active_*`); plain idle. See
+/// [`mikui_runtime::style`]'s module docs ("Backend wiring of state
+/// variants") for how `ctx.hovered_node`/`ctx.armed_node` get here in the
+/// first place (`WgpuApp`'s real pointer hover/press tracking, threaded
+/// through [`WalkOptions::hovered_node`]/[`WalkOptions::armed_node`]).
 fn render_button(
     node: &mikui_runtime::Node,
     button: &mikui_runtime::ButtonProps,
@@ -1573,6 +1575,24 @@ fn render_button(
             style.idle_stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
             label.multiply_alpha(DISABLED_ALPHA_FACTOR),
         )
+    } else if let Some((bg_override, fg_override)) = (ctx.armed_node == Some(node.id))
+        .then(|| node.resolved.active_colors())
+        .flatten()
+    {
+        // #359: the button is currently pressed (armed) and its class
+        // string carried an `active:` override — the override's role(s)
+        // win outright, even over a `hover:` override on the same button
+        // (a press always implies hover per #366, so without this branch
+        // ahead of the `hover:` one below, `active:` could never actually
+        // apply to a button that also declares `hover:`). Matches
+        // Tailwind, where `active:` beats `hover:` when both match.
+        (
+            bg_override.map_or(style.active_fill, |role| color_role_fill(role, theme)),
+            style.active_stroke,
+            fg_override.map_or(style.active_label, |role| {
+                color_role_foreground(role, theme)
+            }),
+        )
     } else if let Some((bg_override, fg_override)) = (ctx.hovered_node == Some(node.id))
         .then(|| node.resolved.hover_colors())
         .flatten()
@@ -1581,28 +1601,28 @@ fn render_button(
         // `Button` and its class string carried a `hover:` override — the
         // override's role(s) win outright (no dimming), mirroring
         // `mikui-console`'s `hover:` precedence (#269), regardless of
-        // whether the button is also currently armed (pressed). A button
-        // can only become armed while the cursor is over it, so without
-        // this check-before-armed ordering, pressing a `hover:`-styled
-        // button would silently drop the author's explicit color the
-        // instant it's pressed — the opposite of #366's own
-        // backward-compatibility requirement.
+        // whether the button is also currently armed (pressed), as long as
+        // there's no `active:` override to take precedence instead (#359,
+        // branch above). A button can only become armed while the cursor
+        // is over it, so without this check-before-armed ordering,
+        // pressing a `hover:`-styled button would silently drop the
+        // author's explicit color the instant it's pressed — the opposite
+        // of #366's own backward-compatibility requirement.
         (
             bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme)),
             style.idle_stroke,
             fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme)),
         )
     } else if ctx.armed_node == Some(node.id) || ctx.hovered_node == Some(node.id) {
-        // #366: no class-declared `hover:` override applies — paint the
-        // variant's own `active_*` tokens for either state: pressed
-        // (`PointerState::armed`, threaded through `WalkOptions::armed_node`)
-        // or merely hovered. `active:` state-variant classes have no
-        // backend consumer yet (see `mikui_runtime::style`'s module docs),
-        // so built-in press feedback and the #366 default-hover feedback
-        // share the same look; every button variant gets real hover/press
-        // feedback by default, matching shadcn's own
-        // `hover:bg-primary/90`-style behavior that applies regardless of
-        // author-declared classes.
+        // #366: no class-declared `active:` override applies while armed
+        // (branch above) and no `hover:` override applies while hovered
+        // (branch above) — paint the variant's own `active_*` tokens for
+        // either state: pressed (`PointerState::armed`, threaded through
+        // `WalkOptions::armed_node`) or merely hovered. So built-in press
+        // feedback and the #366 default-hover feedback share the same
+        // look; every button variant gets real hover/press feedback by
+        // default, matching shadcn's own `hover:bg-primary/90`-style
+        // behavior that applies regardless of author-declared classes.
         (style.active_fill, style.active_stroke, style.active_label)
     } else {
         (style.idle_fill, style.idle_stroke, style.idle_label)
@@ -1703,7 +1723,10 @@ fn render_button(
 /// ([`WgpuTheme::input_invalid`]) regardless of focus; `disabled` dims
 /// fill/stroke/text/caret by the same [`DISABLED_ALPHA_FACTOR`] `render_button`
 /// applies and leaves a non-activating hit blocker (never focusable), same
-/// shape as a disabled `Button`'s hit entry.
+/// shape as a disabled `Button`'s hit entry. #359: while focused, a
+/// class-declared `focus:` override (`ResolvedStyle::focus_colors`) wins
+/// over the theme's own built-in focus look, the same way #294's `hover:`
+/// override wins in `render_button`.
 fn render_text_field(
     tree: &AppTree,
     node: &mikui_runtime::Node,
@@ -1718,6 +1741,25 @@ fn render_text_field(
         theme.input_invalid(focused)
     } else {
         theme.input(focused)
+    };
+    // #359: while focused, a class-declared `focus:` override picks the
+    // fill/text-color *role* in place of the theme's own built-in focus
+    // look — mirroring how #294's `hover:` override wins over
+    // `render_button`'s built-in hover look. `node.resolved.focus_colors()`
+    // is `None` unless the class string carried a `focus:` token, so an
+    // unstyled field keeps exactly `theme.input(true)`'s look, unchanged.
+    let base_style = if let Some((bg_override, fg_override)) =
+        focused.then(|| node.resolved.focus_colors()).flatten()
+    {
+        InputStyle {
+            fill: bg_override.map_or(base_style.fill, |role| color_role_fill(role, theme)),
+            text_color: fg_override.map_or(base_style.text_color, |role| {
+                color_role_foreground(role, theme)
+            }),
+            ..base_style
+        }
+    } else {
+        base_style
     };
     let style = if field.disabled {
         InputStyle {
@@ -3477,6 +3519,68 @@ mod tests {
         );
     }
 
+    /// #359: a `focus:` override must not apply while the field is
+    /// unfocused — the same exact-condition guard `hover:`/`active:` use
+    /// for `hovered_node`/`armed_node`.
+    #[test]
+    fn focus_state_variant_does_not_apply_while_unfocused() {
+        let core = CoreMikui::new().child(
+            mikui_core::components::TextField::new("hi")
+                .class("focus:bg-card focus:text-foreground"),
+        );
+        let out = walk(&core);
+        let fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("field must paint a quad");
+        let theme = WgpuTheme::default();
+        assert_eq!(
+            fill,
+            theme.input(false).fill,
+            "an unfocused field must keep the plain idle look, ignoring the focus: override"
+        );
+    }
+
+    /// #359: a class-declared `focus:` override wins over the theme's own
+    /// built-in focus look while the field is actually focused, mirroring
+    /// `hover:`'s override precedence on `Button` (#294).
+    #[test]
+    fn focus_state_variant_overrides_fill_while_focused() {
+        let mut core = CoreMikui::new().child(
+            mikui_core::components::TextField::new("hi")
+                .class("focus:bg-card focus:text-foreground"),
+        );
+        let field = texts_first_node(&core);
+        core.tree_mut().focus_text_field(field);
+
+        let out = walk(&core);
+        let fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("focused field must paint a quad");
+        let theme = WgpuTheme::default();
+        assert_eq!(
+            fill,
+            color_role_fill(ColorRole::Card, &theme),
+            "the focus: override's bg-card must apply while the field is focused"
+        );
+        assert_ne!(
+            fill,
+            theme.input(true).fill,
+            "the built-in focus fill must not win once a focus: override is declared"
+        );
+    }
+
     /// The caret additionally requires `WalkOptions::caret_visible` (#351)
     /// — a focused field with the blink phase currently "off" paints no
     /// caret, the same box-only output as an unfocused field. Distinct
@@ -4008,6 +4112,158 @@ mod tests {
         assert_eq!(
             armed_fill, plain_fill,
             "a disabled button's fill must not change even if `ctx.armed_node` names it"
+        );
+    }
+
+    /// #359: a button with an `active:` override must not paint it merely
+    /// from being hovered — the override only applies while actually
+    /// armed (pressed), mirroring `hover:`'s own exact-condition guard.
+    #[test]
+    fn active_state_variant_does_not_apply_while_merely_hovered() {
+        let find_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("button must paint a quad")
+        };
+
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("active:bg-card active:text-foreground")
+                .on_press(|| {}),
+        );
+        let base = walk(&core);
+        let button_id = base.hit_tests[0].node;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(button_id),
+            armed_node: None,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ThemeButtonVariant::Default, ButtonSize::Default);
+        assert_eq!(
+            find_fill(&out),
+            style.active_fill,
+            "hovered-only must still paint the built-in active_fill, never the active: override"
+        );
+        assert_ne!(
+            find_fill(&out),
+            color_role_fill(ColorRole::Card, &theme),
+            "an active: override must not apply while the button is only hovered, not armed"
+        );
+    }
+
+    /// #359: a class-declared `active:` override wins outright (no
+    /// dimming) while the button is armed (pressed), mirroring `hover:`'s
+    /// own override precedence (#294).
+    #[test]
+    fn active_state_variant_overrides_fill_and_label_while_armed() {
+        let find_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("button must paint a quad")
+        };
+
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("active:bg-card active:text-foreground")
+                .on_press(|| {}),
+        );
+        let base = walk(&core);
+        let button_id = base.hit_tests[0].node;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(button_id),
+            armed_node: Some(button_id),
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
+        let theme = WgpuTheme::default();
+        assert_eq!(
+            find_fill(&out),
+            color_role_fill(ColorRole::Card, &theme),
+            "the active: override's `bg-card` must apply while the button is armed"
+        );
+    }
+
+    /// #359: `active:` must win over a class-declared `hover:` override on
+    /// the same button while armed — a press always implies hover (#366),
+    /// so without `active:` taking precedence ahead of the `hover:`
+    /// branch, a button declaring both could never actually show its
+    /// `active:` look. Matches Tailwind, where `active:` beats `hover:`
+    /// when both match.
+    #[test]
+    fn active_state_variant_wins_over_hover_override_while_armed() {
+        let find_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("button must paint a quad")
+        };
+
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .class("hover:bg-accent active:bg-card")
+                .on_press(|| {}),
+        );
+        let base = walk(&core);
+        let button_id = base.hit_tests[0].node;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: Some(button_id),
+            armed_node: Some(button_id),
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
+        let theme = WgpuTheme::default();
+        assert_eq!(
+            find_fill(&out),
+            color_role_fill(ColorRole::Card, &theme),
+            "active:'s bg-card must win over hover:'s bg-accent while armed"
+        );
+        assert_ne!(
+            find_fill(&out),
+            color_role_fill(ColorRole::Accent, &theme),
+            "hover:'s override must not win once active: also applies"
         );
     }
 
