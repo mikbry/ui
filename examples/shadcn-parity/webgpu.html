@@ -73,7 +73,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_scroll_area_height_sum } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
         // `canvas_start` (Rust) looks up #mikui-canvas itself, reads this
         // page's own `?theme=` for its initial palette, and installs its
@@ -96,6 +96,14 @@
         // in this frame, not just that `mount` was told to use one.
         document.documentElement.dataset.hasSlugFont = String(debug_has_slug_font());
         document.documentElement.dataset.lastFrameSlugBytes = String(debug_last_frame_slug_bytes());
+        // #374 review round 2: `mikui-layout`'s ScrollArea shrink-to-zero
+        // floor (#328) could squeeze an explicit-height ScrollArea to a
+        // literal zero-height box once its siblings above it alone
+        // exceed a short canvas — `shrink-0` (this fixture's own
+        // `scroll_area()` class) fixes that, and this is the only way a
+        // browser smoke test (no pixel readback) can check it actually
+        // held at this page's real canvas size.
+        document.documentElement.dataset.scrollAreaHeightSum = String(debug_scroll_area_height_sum());
 
         // `?testInput=1` (webgpu-smoke.mjs only): exercises two pointer-input
         // edge cases that need no prior page state and leave no visible

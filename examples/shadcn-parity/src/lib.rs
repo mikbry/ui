@@ -162,7 +162,25 @@ fn scroll_area() -> ScrollArea {
     // `.parity-scroll-item { padding: 0.5rem 0.75rem }` vertical inset as
     // an inter-row gap instead, so the box's row density is closer to the
     // DOM pane's rather than every row packed edge-to-edge.
-    let mut area = ScrollArea::new().class("parity-scroll h-48 mt-6 flex flex-col gap-4");
+    //
+    // `shrink-0` (#374 review round 2): `mikui-layout`'s `ScrollArea`
+    // shrink-to-zero floor (#328) means that once the card + button row +
+    // input row above it (now with real padding/margin/gaps matching
+    // mikui.css) demand more height than a short canvas has, this area —
+    // the only shrinkable sibling — absorbs the *whole* deficit, up to and
+    // including being squeezed to a literal zero-height, completely
+    // unreachable box (confirmed empirically at a 1265x413 canvas: without
+    // `shrink-0` this collapses to 0px; the pre-#374 fixture's own lack of
+    // any explicit height accidentally avoided this by giving the area a
+    // huge natural-height shrink budget to absorb the deficit from
+    // instead of hitting zero outright — not a safety net worth losing).
+    // `shrink-0` keeps the area at its full explicit 192px regardless, so
+    // it's always reachable/scrollable; the accepted trade-off is that the
+    // *page* as a whole can now overflow a too-short canvas instead (the
+    // DOM/shadcn panes already get this for free from ordinary page
+    // scroll — this is the canvas pane's closest equivalent, since the
+    // `<canvas>` itself has no scroll chrome of its own to fall back on).
+    let mut area = ScrollArea::new().class("parity-scroll h-48 mt-6 flex flex-col gap-4 shrink-0");
     for n in 1..=10 {
         area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item"));
     }
@@ -248,6 +266,18 @@ mod canvas_demo {
             cell.borrow()
                 .as_ref()
                 .map(|h| h.debug_scroll_offset_sum())
+                .unwrap_or(0.0)
+        })
+    }
+
+    /// Test/debug introspection only — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_scroll_area_height_sum`].
+    #[wasm_bindgen]
+    pub fn debug_scroll_area_height_sum() -> f32 {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|h| h.debug_scroll_area_height_sum())
                 .unwrap_or(0.0)
         })
     }
@@ -406,7 +436,7 @@ mod canvas_demo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_runtime::NodeKind;
+    use mikui_runtime::{NodeId, NodeKind};
 
     fn fixture() -> Mikui {
         Mikui::new()
@@ -567,28 +597,13 @@ mod tests {
             .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
             .expect("Abel registers");
 
-        // `webgpu-smoke.mjs`'s `?testWheel=…` check uses a short
-        // `--window-size` (1265x603 logical canvas, this fixture's own
-        // `narrow` constant there) specifically so the `ScrollArea`'s
-        // *content* overflows its box — but short enough that the box
-        // itself can get squeezed. Everything above it in this column
-        // (card + button row + input row, now with real `py-*`/`px-*`/
-        // `mt-*` spacing) has no shrink floor (`layout_container`'s doc:
-        // a plain `View`/`Card` child's floor is its own natural height —
-        // only a `ScrollArea` shrinks toward zero to absorb a shortfall,
-        // CSS's `min-height: auto` for a scroll container). A window short
-        // enough that those siblings alone exceed its height squeezes the
-        // `ScrollArea` to a *zero*-height rect — reachable by nothing,
-        // the smoke test's wheel dispatch silently no-ops instead of
-        // failing loudly. This block is the regression guard for exactly
-        // that: it must stay nonzero (and comfortably shorter than its own
-        // content) at the narrow smoke-test size, not just the default one
-        // the assertions above already cover.
-        {
-            let narrow_app = fixture();
-            let narrow_registry = WgpuRendererRegistry::with_defaults();
-            let narrow_options = WalkOptions {
-                viewport: Size::new(1265.0, 603.0),
+        // Helper: walk a fresh copy of the fixture at `h` and return the
+        // `ScrollArea`'s own (node id, rect, content length).
+        let scroll_rect_at = |h: f32| -> (NodeId, Rect, f32) {
+            let app = fixture();
+            let registry = WgpuRendererRegistry::with_defaults();
+            let options = WalkOptions {
+                viewport: Size::new(1265.0, h),
                 theme: WgpuTheme::default(),
                 text_system: &text_system,
                 slug_font_id: Some(font_id),
@@ -597,48 +612,100 @@ mod tests {
                 hovered_node: None,
                 armed_node: None,
             };
-            let narrow_output = walk_app_tree(narrow_app.tree(), &narrow_registry, &narrow_options)
-                .expect("walk (narrow viewport)");
-            let (narrow_node, narrow_rect) = narrow_output
+            let output =
+                walk_app_tree(app.tree(), &registry, &options).expect("walk (scroll_rect_at)");
+            let (node, rect) = output
                 .layouts
                 .iter()
                 .find_map(|NodeLayout { node, rect }| {
                     matches!(
-                        narrow_app.tree().get(*node).map(|n| &n.kind),
+                        app.tree().get(*node).map(|n| &n.kind),
                         Some(NodeKind::ScrollArea(_))
                     )
                     .then_some((*node, *rect))
                 })
-                .expect("scroll area has a layout rect at the narrow viewport");
-            assert!(
-                narrow_rect.size.height > 0.0,
-                "the narrow-viewport ScrollArea must not be squeezed to a \
-                 zero-height rect — webgpu-smoke.mjs's wheel dispatch would \
-                 silently hit nothing, got {narrow_rect:?}"
-            );
-            let narrow_content_len = narrow_output
+                .expect("scroll area has a layout rect");
+            let content_len = output
                 .scroll_content_lens
-                .get(&narrow_node)
+                .get(&node)
                 .copied()
-                .expect("narrow scroll area has a content length entry");
+                .expect("scroll area has a content length entry");
+            (node, rect, content_len)
+        };
+
+        // #374 review round 2 regression: card + button row + input row
+        // above the `ScrollArea` in this column (now with real `py-*`/
+        // `px-*`/`mt-*` spacing pixel-matched to `mikui.css`) have no
+        // shrink floor (`layout_container`'s doc: a plain `View`/`Card`
+        // child's floor is its own natural height) — only a `ScrollArea`
+        // shrinks toward zero to absorb a shortfall (#328, CSS's
+        // `min-height: auto` for a scroll container). Without `shrink-0`
+        // (`scroll_area()`'s own class), a canvas shorter than this
+        // column's full natural height (empirically ~424px for everything
+        // above the `ScrollArea`, before it even starts) squeezed the
+        // explicit-`h-48` `ScrollArea` to a literal *zero*-height rect —
+        // not just unreachable, a degenerate size other code (scrollbar
+        // geometry, hit-testing) doesn't expect either. 413px (this
+        // fixture's own `webgpu-smoke.mjs`'s *original* `--window-size=
+        // 1280,500`) is comfortably inside that squeeze: this asserts the
+        // `ScrollArea` still reports its full, non-degenerate explicit
+        // height there, never a collapsed one — `shrink-0`'s whole point.
+        {
+            let (_, too_short_rect, _) = scroll_rect_at(413.0);
             assert!(
-                narrow_content_len > narrow_rect.size.height,
-                "ten rows must still overflow the narrow-viewport box \
-                 (box height={}, content length={narrow_content_len})",
-                narrow_rect.size.height,
+                (too_short_rect.size.height - 192.0).abs() < 0.5,
+                "`shrink-0` must keep the ScrollArea at its full explicit \
+                 h-48 (192px) even when the column above it alone exceeds \
+                 the viewport — got {too_short_rect:?} (a collapsed/\
+                 degenerate height here is the #374 review round 2 \
+                 regression: everything above it is now correctly \
+                 CSS-pixel-matched spacing #374 doesn't revert, so this \
+                 extremely short viewport can't make the ScrollArea \
+                 reachable too — see this test's own doc — but it must \
+                 never again report a literal zero-height box)"
+            );
+        }
+
+        // Separately: `webgpu-smoke.mjs`'s `?testWheel=…` check needs the
+        // `ScrollArea` actually *reachable* (its origin within the visible
+        // canvas) to dispatch a wheel event at all — a materially taller
+        // requirement than "non-degenerate", since this column's ~424px
+        // of unshrinkable content above the `ScrollArea` places its own
+        // origin at y≈424 regardless of viewport (none of those siblings
+        // ever move or shrink). 1265x603 (`--window-size=1280,690`) is the
+        // shortest canvas at which that origin still falls inside the
+        // visible viewport, confirmed empirically — this is the fixture's
+        // real geometric floor now that it's correctly styled (the DOM
+        // reference pane needs comparably as much space before reaching
+        // its own `.scroll-area` — verified via a manual screenshot at the
+        // same window size — it just has ordinary page scroll to fall
+        // back on, which this `<canvas>` has no equivalent of), not a
+        // workaround for the zero-height bug fixed above.
+        {
+            let (node, rect, content_len) = scroll_rect_at(603.0);
+            assert!(
+                rect.size.height > 0.0,
+                "the ScrollArea must be reachable (nonzero height) at the \
+                 webgpu-smoke.mjs wheel-test canvas size, got {rect:?}"
+            );
+            assert!(
+                content_len > rect.size.height,
+                "ten rows must still overflow this box (box height={}, \
+                 content length={content_len})",
+                rect.size.height,
             );
             // Pins `webgpu-smoke.mjs`'s own `const x = rect.left + 100, y =
             // rect.top + rect.height - 50` wheel-dispatch point (at this
             // same 1265x603 canvas) to actually land inside the box.
-            let narrow_click = Point {
+            let click = Point {
                 x: 100.0,
                 y: 603.0 - 50.0,
             };
             assert!(
-                rect_contains(narrow_rect, narrow_click),
+                rect_contains(rect, click),
                 "webgpu-smoke.mjs's hardcoded wheel-dispatch point \
-                 {narrow_click:?} must land inside the narrow-viewport \
-                 ScrollArea's rect {narrow_rect:?}"
+                 {click:?} must land inside the ScrollArea's rect {rect:?} \
+                 (node {node:?})"
             );
         }
 

@@ -113,6 +113,21 @@ breaking changes can land on minor bumps).
   same Abel face `host-embed-wgpu`/`native-showcase` already use for the
   native Slug lane.
 
+  **Review round 2:** the real CSS-pixel-matched spacing added above also
+  introduced a second bug of its own — `mikui-layout`'s `ScrollArea`
+  shrink-to-zero floor (#328, mirroring CSS's `min-height: auto` for a
+  scroll container) could squeeze an explicit-height `ScrollArea` all the
+  way to a literal *zero*-height, unreachable box once its now-correctly-
+  spaced, unshrinkable siblings (card, button row, input row) alone
+  exceeded a short viewport — not just a smaller box, a degenerate one
+  other code (scrollbar geometry, hit-testing) doesn't expect either. A
+  new `shrink-0` utility token (`ResolvedStyle::shrink_0`, same semantic as
+  the real Tailwind `shrink-0`) opts a `ScrollArea` out of that floor,
+  keeping it at its own full natural/explicit size — same floor every
+  other container already has — with the accepted trade-off that the
+  column as a whole can now overflow its own box instead of the
+  `ScrollArea` collapsing.
+
 - **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
   and buttons get built-in hover/press visual feedback (#366).**
   `WgpuTheme::default()` previously shipped a warm, saturated "gold HUD"

@@ -808,6 +808,77 @@ mod tests {
     }
 
     #[test]
+    fn shrink_0_keeps_an_explicit_height_scroll_area_from_collapsing_to_zero() {
+        // #374 regression: an explicit-height `ScrollArea` (unlike the
+        // #328 test above, whose ScrollArea has no `h-*` at all and so
+        // starts with a large natural-height shrink budget to absorb a
+        // deficit from) can be squeezed all the way to a *zero*-height,
+        // unreachable box once the deficit an unshrinkable sibling leaves
+        // behind exceeds the ScrollArea's own explicit height — a 128px
+        // (`h-32`) sibling plus a 64px (`h-16`) ScrollArea in a 100px
+        // viewport leaves a 92px deficit, more than the ScrollArea's own
+        // 64px, so it shrinks all the way to zero and the remaining 28px
+        // deficit simply overflows (same as the sanity check below).
+        // `shrink-0` opts the ScrollArea out of the zero floor, same as a
+        // plain View/Card sibling already has, keeping it at its full
+        // explicit 64px — the accepted trade-off being that the *column*
+        // as a whole now overflows its own 100px box instead (same as any
+        // other unshrinkable View/Card sibling already does today).
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let sibling = tree.push_view(root, "h-32").unwrap();
+        let without_shrink_0 = tree.push_scroll_area(root, "h-16").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(200.0, 100.0), &measure);
+
+        let sibling_rect = result.get(sibling).unwrap();
+        let collapsed_rect = result.get(without_shrink_0).unwrap();
+        assert!(
+            (sibling_rect.size.height - 128.0).abs() < 0.01,
+            "sanity: the sibling's own explicit height is unaffected: got {}",
+            sibling_rect.size.height
+        );
+        assert!(
+            collapsed_rect.size.height < 0.01,
+            "sanity: without `shrink-0`, a 128px sibling + 64px ScrollArea \
+             in a 100px viewport must collapse the ScrollArea to zero (92px \
+             deficit, more than its own 64px) — got {}; if this no longer \
+             collapses, the scenario below isn't exercising the regression \
+             this test guards against",
+            collapsed_rect.size.height
+        );
+
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let sibling = tree.push_view(root, "h-32").unwrap();
+        let scroll = tree.push_scroll_area(root, "h-16 shrink-0").unwrap();
+
+        let result = compute_layout(&tree, Size::new(200.0, 100.0), &measure);
+        let sibling_rect = result.get(sibling).unwrap();
+        let scroll_rect = result.get(scroll).unwrap();
+
+        assert!(
+            (sibling_rect.size.height - 128.0).abs() < 0.01,
+            "the sibling's own explicit height is still unaffected: got {}",
+            sibling_rect.size.height
+        );
+        assert!(
+            (scroll_rect.size.height - 64.0).abs() < 0.01,
+            "`shrink-0` must keep the ScrollArea at its full explicit h-16 \
+             (64px), not shrink it toward zero: got {}",
+            scroll_rect.size.height
+        );
+        assert!(
+            scroll_rect.bottom() > 100.0 + 0.01,
+            "the accepted trade-off: the column as a whole now overflows \
+             its own 100px viewport instead of the ScrollArea collapsing — \
+             bottom at {}",
+            scroll_rect.bottom()
+        );
+    }
+
+    #[test]
     fn row_children_floor_at_min_content_width_instead_of_collapsing_further() {
         // #338: mirrors #328's column (height) floor fix for the row
         // (width) axis. Two `View` children, each wrapping `Text` with two

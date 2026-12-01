@@ -182,6 +182,20 @@ pub struct ResolvedStyle {
     pub mt_auto: bool,
     /// `hidden`. Element is removed from layout.
     pub hidden: bool,
+    /// `shrink-0` (#374). Opts a `ScrollArea` out of its own column/row
+    /// shrink-to-zero floor (`mikui-layout`'s `ChildPlan::shrink_to_zero`,
+    /// #328): with this set, the area never shrinks below its own
+    /// natural/explicit size when its flex siblings don't fit the
+    /// available budget — same contract as a plain `View`/`Card` sibling
+    /// already has, and the same semantic as the real Tailwind `shrink-0`
+    /// utility. A no-op on any other node kind (every other container
+    /// already never shrinks). Without it, a `ScrollArea` given an
+    /// explicit `h-*` can be squeezed all the way to a zero-height,
+    /// unreachable box by unshrinkable siblings in a short viewport — the
+    /// pre-#374 default (no explicit height at all) accidentally avoided
+    /// this by giving the area a large natural-height shrink budget to
+    /// absorb the deficit from instead of hitting zero outright.
+    pub shrink_0: bool,
     /// gap-* / space-x-* / space-y-* in tailwind half-rem units. Any
     /// non-negative integer scale value is accepted (#269), not just the
     /// literals the showcase happens to use.
@@ -363,6 +377,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "mx-auto" => out.mx_auto = true,
         "mt-auto" => out.mt_auto = true,
         "hidden" => out.hidden = true,
+        "shrink-0" => out.shrink_0 = true,
         "h-auto" => out.height_auto = true,
         "max-w-4xl" => out.max_w_4xl = true,
         "text-sm" => out.text_size = Some(TextSize::Sm),
@@ -812,6 +827,16 @@ mod tests {
         let r = s.parse().unwrap();
         assert!(r.flex);
         assert_eq!(r.unknown_count, 3);
+    }
+
+    #[test]
+    fn shrink_0_resolves_and_is_not_unknown() {
+        // #374: opts a `ScrollArea` out of `mikui-layout`'s shrink-to-zero
+        // floor — see `ResolvedStyle::shrink_0`'s own doc.
+        let r = StyleClass::from_str("h-48 shrink-0").parse().unwrap();
+        assert!(r.shrink_0);
+        assert_eq!(r.height, Some(48));
+        assert_eq!(r.unknown_count, 0);
     }
 
     #[test]

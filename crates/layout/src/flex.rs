@@ -61,6 +61,12 @@
 //!   min-content width (#338, `min_content_width`) — it can still shrink,
 //!   just never narrower than its widest unbreakable content run — with
 //!   the same `ScrollArea` (floor `0.0`) exception as the column axis.
+//!   `shrink-0` (#374) opts a `ScrollArea` out of the zero floor on both
+//!   axes, giving it the same never-shrinks-below-natural-height floor
+//!   every other container already has — see `ChildPlan::shrink_to_zero`'s
+//!   own doc for when a caller needs this (an explicit-height `ScrollArea`
+//!   competing against unshrinkable siblings in a too-short viewport can
+//!   otherwise be squeezed all the way to a zero-height, unreachable box).
 //! - **`align-items: stretch` is a no-op on `Text`/`Button`/`Custom`
 //!   leaves.** Only a `View`/`Root` child is re-measured at the line's/
 //!   column's cross size; a leaf's content box can't stretch without
@@ -751,11 +757,14 @@ fn layout_container(
 struct ChildPlan {
     id: NodeId,
     is_view: bool,
-    /// `true` only for a `ScrollArea` child (#328): its shrink floor is
-    /// zero rather than its own natural height on the column axis — see
-    /// `layout_column_children`'s `min_heights` computation — or its own
-    /// min-content width on the row axis (#338) — see
-    /// `layout_row_children`'s `min_basis` computation.
+    /// `true` only for a `ScrollArea` child with no `shrink-0` class (#328,
+    /// #374): its shrink floor is zero rather than its own natural height
+    /// on the column axis — see `layout_column_children`'s `min_heights`
+    /// computation — or its own min-content width on the row axis (#338)
+    /// — see `layout_row_children`'s `min_basis` computation.
+    /// `ResolvedStyle::shrink_0` opts a `ScrollArea` out of this, giving it
+    /// the same never-shrinks-below-natural-height floor every other
+    /// container already has.
     shrink_to_zero: bool,
     flex_grow: bool,
     mt_auto: bool,
@@ -770,7 +779,7 @@ fn plan_children(tree: &AppTree, measure: &dyn LeafMeasure, node: &Node) -> Vec<
             ChildPlan {
                 id,
                 is_view: is_container(tree, id),
-                shrink_to_zero: is_scroll_area(tree, id),
+                shrink_to_zero: is_scroll_area(tree, id) && !style.shrink_0,
                 flex_grow: style.flex_grow,
                 mt_auto: style.mt_auto,
                 mx_auto: style.mx_auto,

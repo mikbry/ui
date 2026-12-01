@@ -215,6 +215,24 @@ won't match shadcn/ui's own sans-serif typeface shape pixel-for-pixel —
 a known, accepted divergence (the comparison table above is DOM-vs-shadcn
 only and doesn't cover the canvas pane, so it isn't listed there).
 
+**`ScrollArea.shrink-0` (#374 review round 2).** Real CSS-pixel-matched
+spacing on the card/button-row/input-row above the `ScrollArea` means that
+column's unshrinkable content (`layout_container`'s doc: a plain `View`/
+`Card` child's floor is its own natural height) can exceed a short canvas
+on its own. `mikui-layout`'s `ScrollArea` shrink-to-zero floor (#328,
+`min-height: auto` for a scroll container) would otherwise squeeze the
+explicit-`h-48` `ScrollArea` — the column's only shrinkable child — all the
+way to a literal zero-height, unreachable box once that happens, not just
+a smaller one. `scroll_area()`'s own `shrink-0` class opts it out of that
+floor (same new `mikui-layout`/`mikui-runtime` utility token as Tailwind's
+real `shrink-0`), keeping it at its full explicit 192px regardless; the
+accepted trade-off is that the page as a whole can overflow a too-short
+canvas instead — the DOM/shadcn panes already get this for free from
+ordinary page scroll (verified via a manual screenshot: the DOM pane needs
+comparably as much space before reaching its own `.scroll-area` at an
+equivalently short window too), which this `<canvas>` has no equivalent
+of.
+
 **Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
 `Image` primitive lane yet (#250); typing into the canvas pane's
 `TextField` is not wired up (it renders, and is hit-testable, but doesn't
@@ -270,20 +288,35 @@ can occasionally outrun one budget window with nothing actually wrong:
    canvas's actual pixels aren't a reliable thing to read back from outside
    the page (`toDataURL`/`drawImage`-based copies of this exact pane came
    back blank in manual testing even on a frame that visibly rendered).
-5. **`DOM_DELTA_PAGE` wheel-scroll regression** (`?testWheel=zero` /
-   `quarter` / `full`, at a short `--window-size` so the fixture's
-   `ScrollArea` actually overflows): a zero `deltaY` scrolls nothing, and a
-   quarter-page `deltaY` scrolls a proportional quarter — not a full page —
-   asserted via `debug_scroll_offset_sum()`, the same test-only-export
-   pattern as `debug_is_armed()` above. `crates/web/src/canvas.rs` also has
-   `#[wasm_bindgen_test]` unit coverage of the pure conversion
-   (`CanvasApp::wheel_delta`) directly; this script's version is the one
-   that's actually *run* in this sandbox (no chromedriver available here
-   for `wasm-pack test --headless --chrome`) and is what caught the
-   original bug when deliberately reintroduced: a `f64::signum()`-based
-   "round up to whole pages" conversion scrolled a full page on both a zero
-   delta (`signum(0.0) == 1.0`, never `0.0`) and a quarter-page delta
-   (`.max(1.0)` rounds every nonzero fraction up to one whole page).
+5. **`ScrollArea` non-degenerate height at this suite's *original* short
+   `--window-size=1280,500`** (#374 review round 2): `mikui-layout`'s
+   `ScrollArea` shrink-to-zero floor (#328) could squeeze the
+   explicit-`h-48` `ScrollArea` to a literal zero-height, unreachable box
+   once the card/button-row/input-row above it alone exceeded the canvas
+   height — `scroll_area()`'s own `shrink-0` class (new #374 utility token,
+   see `ResolvedStyle::shrink_0`'s doc) keeps it at its full explicit
+   height regardless, asserted via `debug_scroll_area_height_sum()` (sum
+   of every live `ScrollArea`'s own box height — not its scroll *offset*,
+   see `debug_scroll_offset_sum` below for that), the same test-only-export
+   pattern as `debug_is_armed()` above.
+6. **`DOM_DELTA_PAGE` wheel-scroll regression** (`?testWheel=zero` /
+   `quarter` / `full`, at `--window-size=1280,690` — taller than check 5's
+   window, deliberately: dispatching a wheel event needs the `ScrollArea`'s
+   own *origin* inside the visible canvas, not just a non-degenerate
+   height, and this column's ~424px of unshrinkable content above it
+   places that origin at y≈424 regardless of viewport): a zero `deltaY`
+   scrolls nothing, and a quarter-page `deltaY` scrolls a proportional
+   quarter — not a full page — asserted via `debug_scroll_offset_sum()`,
+   the same test-only-export pattern as `debug_is_armed()` above.
+   `crates/web/src/canvas.rs` also has `#[wasm_bindgen_test]` unit coverage
+   of the pure conversion (`CanvasApp::wheel_delta`) directly; this
+   script's version is the one that's actually *run* in this sandbox (no
+   chromedriver available here for `wasm-pack test --headless --chrome`)
+   and is what caught the original bug when deliberately reintroduced: a
+   `f64::signum()`-based "round up to whole pages" conversion scrolled a
+   full page on both a zero delta (`signum(0.0) == 1.0`, never `0.0`) and
+   a quarter-page delta (`.max(1.0)` rounds every nonzero fraction up to
+   one whole page).
 
 **Verified manually, not by this script**: the canvas's `ResizeObserver`
 (container-driven resizes with no `window` resize event, e.g. an
