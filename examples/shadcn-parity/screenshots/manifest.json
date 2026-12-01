@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T18:03:02.271Z",
+  "generatedAt": "2026-12-01T15:25:24.775Z",
   "chrome": "Google Chrome 158.0.8127.88",
   "platform": "darwin arm64",
   "shadcnRefSha": "0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
@@ -22,6 +22,14 @@
       "focus": "input"
     },
     {
+      "name": "mikui-light-desktop-invalid-focus.png",
+      "page": "mikui",
+      "theme": "light",
+      "width": 1280,
+      "label": "desktop",
+      "focus": "invalid"
+    },
+    {
       "name": "mikui-light-narrow.png",
       "page": "mikui",
       "theme": "light",
@@ -36,6 +44,14 @@
       "width": 500,
       "label": "narrow",
       "focus": "input"
+    },
+    {
+      "name": "mikui-light-narrow-invalid-focus.png",
+      "page": "mikui",
+      "theme": "light",
+      "width": 500,
+      "label": "narrow",
+      "focus": "invalid"
     },
     {
       "name": "mikui-dark-desktop.png",
@@ -54,6 +70,14 @@
       "focus": "input"
     },
     {
+      "name": "mikui-dark-desktop-invalid-focus.png",
+      "page": "mikui",
+      "theme": "dark",
+      "width": 1280,
+      "label": "desktop",
+      "focus": "invalid"
+    },
+    {
       "name": "mikui-dark-narrow.png",
       "page": "mikui",
       "theme": "dark",
@@ -68,6 +92,14 @@
       "width": 500,
       "label": "narrow",
       "focus": "input"
+    },
+    {
+      "name": "mikui-dark-narrow-invalid-focus.png",
+      "page": "mikui",
+      "theme": "dark",
+      "width": 500,
+      "label": "narrow",
+      "focus": "invalid"
     },
     {
       "name": "shadcn-light-desktop.png",
@@ -86,6 +118,14 @@
       "focus": "input"
     },
     {
+      "name": "shadcn-light-desktop-invalid-focus.png",
+      "page": "shadcn",
+      "theme": "light",
+      "width": 1280,
+      "label": "desktop",
+      "focus": "invalid"
+    },
+    {
       "name": "shadcn-light-narrow.png",
       "page": "shadcn",
       "theme": "light",
@@ -100,6 +140,14 @@
       "width": 500,
       "label": "narrow",
       "focus": "input"
+    },
+    {
+      "name": "shadcn-light-narrow-invalid-focus.png",
+      "page": "shadcn",
+      "theme": "light",
+      "width": 500,
+      "label": "narrow",
+      "focus": "invalid"
     },
     {
       "name": "shadcn-dark-desktop.png",
@@ -118,6 +166,14 @@
       "focus": "input"
     },
     {
+      "name": "shadcn-dark-desktop-invalid-focus.png",
+      "page": "shadcn",
+      "theme": "dark",
+      "width": 1280,
+      "label": "desktop",
+      "focus": "invalid"
+    },
+    {
       "name": "shadcn-dark-narrow.png",
       "page": "shadcn",
       "theme": "dark",
@@ -132,6 +188,14 @@
       "width": 500,
       "label": "narrow",
       "focus": "input"
+    },
+    {
+      "name": "shadcn-dark-narrow-invalid-focus.png",
+      "page": "shadcn",
+      "theme": "dark",
+      "width": 500,
+      "label": "narrow",
+      "focus": "invalid"
     }
   ]
 }

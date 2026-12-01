@@ -92,7 +92,10 @@ try {
   // `?focus=` values on the same page, never both at once (see mikui.html/
   // shadcn.html). `input` gets its own, clearly-suffixed file name rather
   // than overwriting the `button` shot.
-  const focusModes = ['button', 'input'];
+  // #394: `invalid` is a third such value — the invalid field focused
+  // instead of the plain one, the combination #394's root-cause report
+  // said no screenshot ever covered.
+  const focusModes = ['button', 'input', 'invalid'];
   const manifest = {
     generatedAt: new Date().toISOString(),
     chrome: chromeVersion,
@@ -106,9 +109,9 @@ try {
     for (const theme of themes) {
       for (const [width, label] of viewports) {
         for (const focus of focusModes) {
-          const name = focus === 'input'
-            ? `${page}-${theme}-${label}-input-focus.png`
-            : `${page}-${theme}-${label}.png`;
+          const name = focus === 'button'
+            ? `${page}-${theme}-${label}.png`
+            : `${page}-${theme}-${label}-${focus}-focus.png`;
           const url = `http://127.0.0.1:${port}/${page}.html?theme=${theme}&focus=${focus}`;
           const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-parity-'));
           const result = await run(chrome, [
