@@ -160,6 +160,32 @@ try {
       throw new Error(`canvas has no positive backing-store size: ${JSON.stringify(size)}`);
     }
     console.log(`PASS: WebGPU available (canvas ${size.width}x${size.height})`);
+
+    // #374: component text must route through a registered Slug font, not
+    // stay on `BitmapTextSystem`'s 5x7 bitmap cells — this is the
+    // runtime-mount half of the font fix (does it actually negotiate a
+    // WebGPU device with the Slug coverage pipeline and render without
+    // crashing); the exact glyph-count/no-leftover-bitmap-text assertions
+    // live in `examples/shadcn-parity`'s host-side
+    // `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
+    // test instead, since a WebGPU canvas's pixels aren't a reliable way to
+    // tell "real glyph" from "blocky bitmap" from outside the page.
+    //
+    // `has-slug-font` alone only proves a `FontId` was *selected* — true
+    // the instant `canvas_start` passes one, before a single frame has
+    // drawn. `last-frame-slug-bytes` (> 0) is the stronger check: the most
+    // recent `EmbeddedRenderer::render_into` call actually allocated GPU
+    // buffer bytes for at least one real Slug glyph, so the font's effect
+    // reached the GPU, not just that `mount` was told to use one.
+    const hasSlugFont = dataAttr(dom, 'has-slug-font');
+    if (hasSlugFont !== 'true') {
+      throw new Error(`expected a Slug font to be registered and selected (#374), got data-has-slug-font="${hasSlugFont}"\n${dom}`);
+    }
+    const lastFrameSlugBytes = Number(dataAttr(dom, 'last-frame-slug-bytes'));
+    if (!Number.isFinite(lastFrameSlugBytes) || lastFrameSlugBytes <= 0) {
+      throw new Error(`expected the mounted frame to have drawn at least one real Slug glyph (#374), got data-last-frame-slug-bytes="${dataAttr(dom, 'last-frame-slug-bytes')}"\n${dom}`);
+    }
+    console.log(`PASS: canvas pane text routes through a registered Slug font, not BitmapTextSystem (${lastFrameSlugBytes} Slug-lane GPU bytes this frame)`);
   }
 
   // 2. WebGPU unavailable — the page's own `?simulateUnsupportedWebgpu=1`
@@ -227,8 +253,22 @@ try {
   // version of this conversion used `f64::signum()` to round up to whole
   // pages, which returns `1.0` (never `0.0`) for a `0.0` input and rounded
   // every nonzero delta up to a full page regardless of magnitude.
+  //
+  // `1280,690` (not a shorter window): #374 gave every sibling above the
+  // ScrollArea in this column (card, button row, input row) real `py-*`/
+  // `px-*`/`mt-*` spacing pixel-matched to `mikui.css` — none of which
+  // shrink below their own natural height (only a `ScrollArea` floors to
+  // zero to absorb a shortfall, mirroring CSS's `min-height: auto` for a
+  // scroll container). A window shorter than this squeezes the
+  // ScrollArea's own box to zero height before its content even gets a
+  // chance to overflow it, and this wheel dispatch would silently hit
+  // nothing instead of failing loudly. `examples/shadcn-parity`'s own
+  // host-side `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
+  // test pins this exact window's resulting canvas size (1265x603) and
+  // dispatch point — update both there and here together if the layout
+  // moves it again.
   {
-    const narrow = { windowSize: '1280,500' };
+    const narrow = { windowSize: '1280,690' };
     const zeroDom = await dumpDom(chrome, `${base}?testWheel=zero`, narrow);
     const quarterDom = await dumpDom(chrome, `${base}?testWheel=quarter`, narrow);
     const fullDom = await dumpDom(chrome, `${base}?testWheel=full`, narrow);

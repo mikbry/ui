@@ -15,10 +15,16 @@ mikui-web = { path = "../../crates/web" }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["HtmlCanvasElement", "MessageEvent", "Location"] }
 js-sys = { workspace = true }
-# Opt-in WebGPU canvas pane (#277) — pulled in only by `webgpu-canvas`.
-# `default-features = false`: no Slug/vector lane in the browser, same as
-# `mikui-web`'s own `webgpu` feature (see its Cargo.toml doc).
-mikui-wgpu = { path = "../../crates/wgpu", default-features = false, optional = true }
+# Opt-in WebGPU canvas pane (#277) — pulled in only by `webgpu-canvas`. Uses
+# `mikui-wgpu`'s own default (`slug`, #374): this pane registers the same
+# Abel SFNT face `examples/host-embed-wgpu`/`native-showcase` do, routed
+# through `mikui-web::canvas::mount`'s `CompositeTextSystem`/`FontId`
+# parameters instead of the bare bitmap default (see its Cargo.toml doc).
+mikui-wgpu = { path = "../../crates/wgpu", optional = true }
+# Needed directly (not just transitively through `mikui-wgpu`) to build the
+# `CompositeTextSystem` + register the Abel face passed into
+# `mikui_web::canvas::mount` below.
+mikui-text = { path = "../../crates/text", optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 
 [features]
@@ -27,7 +33,19 @@ default = []
 # see `src/lib.rs`) instead of the DOM one — `build.sh` produces it as a
 # separate `pkg-canvas/` artifact so the DOM pane's own `pkg/` stays
 # wgpu-free. `index.html`'s third pane (`webgpu.html`) loads this one.
-webgpu-canvas = ["mikui-web/webgpu", "dep:mikui-wgpu", "dep:wasm-bindgen-futures"]
+webgpu-canvas = [
+    "mikui-web/webgpu",
+    "dep:mikui-wgpu",
+    "dep:mikui-text",
+    "dep:wasm-bindgen-futures",
+]
 
 [dev-dependencies]
 mikui-runtime = { path = "../../crates/runtime" }
+# Host-side (non-wasm) regression coverage for the #374 canvas-pane layout +
+# font fix — walks the shared fixture through `mikui-wgpu`'s real walker
+# with a `CompositeTextSystem` + registered Abel face, the same pair
+# `canvas_demo::canvas_start` builds, without needing a browser/WebGPU.
+mikui-wgpu = { path = "../../crates/wgpu" }
+mikui-text = { path = "../../crates/text" }
+mikui-vector2d = { path = "../../crates/vector2d" }

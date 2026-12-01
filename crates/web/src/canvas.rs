@@ -34,12 +34,23 @@
 //! ## Known gaps (Phase 1, mirrors [`mikui_wgpu::EmbeddedRenderer`]'s own)
 //!
 //! No `Primitive::Backdrop` blur and no `Primitive::Image` lane yet (both
-//! are native-`Renderer`-only today, tracked by #250); no Slug/vector-path
-//! glyph lane (the native adapter is a native-only GPU crate, so this path
-//! depends on `mikui-wgpu` with `default-features = false` — bitmap text
-//! only, same as any other `--no-default-features` consumer). A
-//! wasm32-shaped `InputRouter` adapter (modal-stack/Tab-focus-trap) is
-//! not wired up — see the module docs above (#372).
+//! are native-`Renderer`-only today, tracked by #250). A wasm32-shaped
+//! `InputRouter` adapter (modal-stack/Tab-focus-trap) is not wired up —
+//! see the module docs above (#372).
+//!
+//! ## Fonts (#374)
+//!
+//! [`mount`] takes the [`TextSystem`] and (optionally) a registered
+//! [`FontId`] to route component text through the Slug vector-glyph lane,
+//! same contract as the native [`mikui_wgpu::WgpuApp::with_app_tree_and_text_system`]
+//! / [`mikui_wgpu::WgpuApp::set_slug_font_id`] pair — a caller that only
+//! wants the pre-#374 bitmap-only behavior passes
+//! [`mikui_text::BitmapTextSystem::new()`] and `None`. The Slug lane itself
+//! has no browser-specific restriction (`mikui-vector2d-wgpu` has no
+//! platform-specific dependencies), so a caller that registers a real SFNT
+//! face gets the same sharp, correctly-shaped glyphs the native backend
+//! does — see `examples/shadcn-parity`'s `canvas_demo` module for the Abel
+//! face this crate's own parity fixture registers.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -47,7 +58,7 @@ use std::rc::Rc;
 
 use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use mikui_text::BitmapTextSystem;
+use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
     rect_contains, text_edit::TextEditState, walk_app_tree, ClickHit, EmbeddedColorSpace,
     EmbeddedRenderer, HitTestEntry, PointerState, Rect, Scene, ScrollState, Size, WalkOptions,
@@ -94,7 +105,13 @@ struct CanvasApp {
     renderer: EmbeddedRenderer,
     core: mikui_core::components::Mikui,
     registry: WgpuRendererRegistry,
-    text_system: BitmapTextSystem,
+    text_system: Box<dyn TextSystem>,
+    /// The `FontId` component text routes through the Slug lane against, or
+    /// `None` for the bitmap default (#374, mirrors
+    /// [`mikui_wgpu::WgpuApp::slug_font_id`]). Must already be registered
+    /// on `text_system` — [`mount`]'s caller is responsible for that, same
+    /// contract as the native bridge.
+    slug_font_id: Option<FontId>,
     theme: WgpuTheme,
     pointer: PointerState,
     hit_tests: Vec<HitTestEntry>,
@@ -136,8 +153,13 @@ impl CanvasApp {
         let options = WalkOptions {
             viewport,
             theme: self.theme,
-            text_system: &self.text_system,
-            slug_font_id: None,
+            text_system: self.text_system.as_ref(),
+            // #374 review follow-up to #311: the walker must measure
+            // against the same font the render pass actually paints with
+            // (see `WgpuApp::rebuild_scene_from_tree`'s identical comment) —
+            // otherwise a wider/narrower Slug face can silently truncate or
+            // re-wrap text the walker measured against bitmap metrics.
+            slug_font_id: self.slug_font_id,
             caret_visible: true,
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
@@ -239,7 +261,7 @@ impl CanvasApp {
             &view,
             physical,
             scene,
-            &self.text_system,
+            self.text_system.as_ref(),
         );
 
         self.queue.submit(Some(encoder.finish()));
@@ -607,6 +629,30 @@ impl CanvasHandle {
     pub fn debug_scroll_offset_sum(&self) -> f32 {
         self.inner.borrow().scroll_offsets.values().sum()
     }
+
+    /// Test/debug introspection only — whether a Slug font is currently
+    /// selected (#374): `true` once [`mount`]'s caller passed a registered
+    /// `FontId`, meaning component text routes through real SFNT glyphs
+    /// instead of `BitmapTextSystem`'s 5×7 bitmap cells. Exists for the
+    /// same reason [`Self::debug_is_armed`] does — this is cheap,
+    /// synchronous, deterministic state, unlike a WebGPU canvas's actual
+    /// pixels.
+    pub fn debug_has_slug_font(&self) -> bool {
+        self.inner.borrow().slug_font_id.is_some()
+    }
+
+    /// Test/debug introspection only — the Slug-lane GPU buffer bytes the
+    /// most recent frame actually allocated (#374), via
+    /// [`mikui_wgpu::EmbeddedRenderer::last_frame_slug_bytes`]. Unlike
+    /// [`Self::debug_has_slug_font`] (which only reports whether a font
+    /// *id was selected*, true as soon as [`mount`]'s caller passes one,
+    /// before a single frame has drawn), this is `0` until a scene with at
+    /// least one real Slug glyph has actually gone through
+    /// `EmbeddedRenderer::render_into` — proof that `slug_font_id`'s
+    /// effect reached the GPU, not just that it was set.
+    pub fn debug_last_frame_slug_bytes(&self) -> usize {
+        self.inner.borrow().renderer.last_frame_slug_bytes()
+    }
 }
 
 /// Mount a WebGPU canvas app (#277): negotiate a WebGPU adapter/device
@@ -615,6 +661,16 @@ impl CanvasHandle {
 /// `EmbeddedRenderer` pipeline. `registry` is the same
 /// `WgpuRendererRegistry` a native `WgpuApp::with_app_tree` caller would
 /// pass — custom components dispatch identically on both paths.
+///
+/// `text_system`/`slug_font_id` (#374) are the same pair the native
+/// `WgpuApp::with_app_tree_and_text_system` + `set_slug_font_id` take: pass
+/// [`mikui_text::BitmapTextSystem::new()`] and `None` for the pre-#374
+/// bitmap-only default, or a [`mikui_text::CompositeTextSystem`] with a
+/// registered SFNT face + that face's `FontId` to route component text
+/// through the Slug lane instead (see `examples/shadcn-parity`'s
+/// `canvas_demo` module). `slug_font_id` must already be registered on
+/// `text_system` — this function does not validate that pairing itself,
+/// same contract as `WgpuApp::set_slug_font_id`'s own doc.
 ///
 /// Returns [`CanvasError`] when no WebGPU adapter/device is available —
 /// the Rust-side half of ADR 0013's unsupported-WebGPU contract. The
@@ -627,6 +683,8 @@ pub async fn mount(
     core: mikui_core::components::Mikui,
     registry: WgpuRendererRegistry,
     theme: WgpuTheme,
+    text_system: Box<dyn TextSystem>,
+    slug_font_id: Option<FontId>,
 ) -> Result<CanvasHandle, CanvasError> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
@@ -692,7 +750,13 @@ pub async fn mount(
     // a click actually focuses a `TextField`.
     canvas.set_tab_index(0);
 
-    let renderer = EmbeddedRenderer::new(&device, surface_format, color_space);
+    let mut renderer = EmbeddedRenderer::new(&device, surface_format, color_space);
+    // #374: sticky renderer state, same as the native
+    // `WgpuApp::rebuild_scene_from_tree`'s own `renderer.set_slug_font` call
+    // — selects which registered face (if any) component text draws
+    // through. `None` keeps `EmbeddedRenderer`'s pre-#374 bitmap-only
+    // default.
+    renderer.set_slug_font(slug_font_id);
 
     let app = CanvasApp {
         canvas: canvas.clone(),
@@ -703,7 +767,8 @@ pub async fn mount(
         renderer,
         core,
         registry,
-        text_system: BitmapTextSystem::new(),
+        text_system,
+        slug_font_id,
         theme,
         pointer: PointerState::new(),
         hit_tests: Vec::new(),

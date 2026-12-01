@@ -79,6 +79,40 @@ breaking changes can land on minor bumps).
   left as-is, per the same rule #357 followed.
 
 ### Fixed
+- **The WebGPU canvas pane's layout and text were badly broken vs. the
+  shadcn/mikui-web DOM parity panes (#374).** The shared `card()`/
+  `buttons()`/`inputs()`/`scroll_area()` parity fixture
+  (`examples/shadcn-parity`) only carried semantic `parity-*` class names
+  meant for the DOM pane's hand-written CSS; `mikui-wgpu`'s layout walker
+  reads Tailwind-shaped utility tokens (`flex`, `gap-*`, `h-*`, …) directly
+  off a node's class string and has no stylesheet concept, so every
+  container fell back to plain block stacking — no side-by-side button
+  rows, no padding/gaps, and no bounded scroll area (all ten rows rendered
+  unclipped). The fixture's classes now carry both: the existing semantic
+  names (inert on the canvas pane, still read by the DOM pane's CSS) plus
+  matching utility tokens pixel-matched to that same CSS file's rules.
+  Separately, `mikui_web::canvas::mount` hardcoded a bare `BitmapTextSystem`
+  with no registered font, so canvas-pane text rendered as blocky 5×7
+  bitmap glyphs instead of real anti-aliased ones — unlike the native
+  `Renderer`, nothing routed component text through the Slug vector-glyph
+  lane. `mikui-wgpu`'s `slug` feature (and its `mikui-vector2d-wgpu`
+  adapter) turn out to have no platform-specific dependencies despite
+  being gated `not(target_arch = "wasm32")` in a few spots on the
+  (unverified) assumption that they were native-only; those gates are
+  removed, and `mikui-web`'s `webgpu` feature now carries `mikui-wgpu`'s
+  real `slug`-on default, same as every other consumer.
+
+  **BREAKING:** `mikui_web::canvas::mount` gained two required parameters,
+  `text_system: Box<dyn TextSystem>` and `slug_font_id: Option<FontId>`,
+  mirroring the native `WgpuApp::with_app_tree_and_text_system` +
+  `set_slug_font_id` pair. An existing caller passes
+  `Box::new(mikui_text::BitmapTextSystem::new())` and `None` to keep the
+  pre-#374 bitmap-only behavior unchanged, or a `CompositeTextSystem` with
+  a registered SFNT face + that face's `FontId` to opt into real glyphs —
+  see `examples/shadcn-parity`'s `canvas_demo` module, which registers the
+  same Abel face `host-embed-wgpu`/`native-showcase` already use for the
+  native Slug lane.
+
 - **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
   and buttons get built-in hover/press visual feedback (#366).**
   `WgpuTheme::default()` previously shipped a warm, saturated "gold HUD"

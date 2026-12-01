@@ -73,15 +73,29 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
         // `canvas_start` (Rust) looks up #mikui-canvas itself, reads this
         // page's own `?theme=` for its initial palette, and installs its
         // own 'message' listener for index.html's theme-toggle postMessage
-        // — nothing else for this page's own script to wire up.
+        // — nothing else for this page's own script to wire up. `mount`
+        // (which this awaits into) already renders one frame synchronously
+        // before returning, so `debug_last_frame_slug_bytes()` below reads
+        // real post-frame state, not a stale pre-render zero.
         await canvas_start();
         result.textContent = 'PASS';
         document.documentElement.dataset.smoke = 'pass';
+        // #374: always set (not behind a `?` param) — cheap, synchronous,
+        // and the font fix's whole point is that this is no longer the
+        // bitmap-only default. Both are test-only (see
+        // `mikui_web::canvas::CanvasHandle`); a WebGPU canvas's actual
+        // pixels aren't a reliable way to assert "is this a real glyph or
+        // a blocky bitmap one" from outside the page. `hasSlugFont` only
+        // says a font id was selected; `lastFrameSlugBytes` (> 0) is the
+        // stronger proof that a real Slug glyph actually reached the GPU
+        // in this frame, not just that `mount` was told to use one.
+        document.documentElement.dataset.hasSlugFont = String(debug_has_slug_font());
+        document.documentElement.dataset.lastFrameSlugBytes = String(debug_last_frame_slug_bytes());
 
         // `?testInput=1` (webgpu-smoke.mjs only): exercises two pointer-input
         // edge cases that need no prior page state and leave no visible
@@ -91,9 +105,17 @@
         // before `dispatchEvent` returns, so checking right after is safe.
         if (params.get('testInput') === '1') {
           const rect = canvas.getBoundingClientRect();
-          // Inside the card footer's "Cancel" button at this fixture's fixed
-          // layout and this test's fixed --window-size.
-          const x = rect.left + 30, y = rect.top + 80;
+          // Inside the card footer's "Cancel" button at this fixture's
+          // fixed layout and this test's fixed --window-size (#374: the
+          // parity fixture's real `mikui-wgpu` flex layout puts Cancel's
+          // rect at roughly x=24..92, y=140..176 at this canvas's logical
+          // size, not y=80 as it was before the fixture carried real
+          // layout utility classes). `examples/shadcn-parity`'s own
+          // host-side `canvas_walker_lays_out_the_footer_buttons_side_
+          // by_side_with_a_bounded_scroll_area` test asserts this exact
+          // point lands inside Cancel's rect on every `cargo test` run —
+          // update both there and here together if the layout moves it.
+          const x = rect.left + 40, y = rect.top + 155;
           const fire = (type, button) => canvas.dispatchEvent(
             new PointerEvent(type, { clientX: x, clientY: y, button, bubbles: true }),
           );

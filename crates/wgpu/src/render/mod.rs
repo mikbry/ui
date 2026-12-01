@@ -84,15 +84,31 @@ use mikui_core::error::MikuiError;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_text::TextSystem;
 
-#[cfg(feature = "slug")]
+// Native-only: both only ever appear inside this module's `not(wasm32)`
+// `Renderer` (`FontId` on `Renderer::slug_font_id`/`set_slug_font`,
+// `SlugBlobCache`/`SlugConfig` on its owned `slug_text_cache`). The
+// wasm32/browser host (`render::embedded::EmbeddedRenderer`) threads its own
+// equivalents through `mikui_web::canvas` (#374) instead of through this
+// native-only `Renderer` type.
+#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 use mikui_text::FontId;
-#[cfg(feature = "slug")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 use mikui_vector2d::{SlugBlobCache, SlugConfig};
+// Cross-platform: `PathPaint`/`PlacedSlugGlyph`/`AdapterPlacedStroke`/
+// `AdapterPlacedVectorPath` back `scene_slug_glyphs`/`vector_path_paints`
+// below, which `render::embedded::EmbeddedRenderer` (wasm32-compatible)
+// calls too — see that module's own `use super::{...}` — so these stay
+// available on every target the `slug` feature builds for (#374).
+// `PreparedSlug`/`SlugAdapter` back only this module's native-only
+// `Renderer` (`LaneDraw::Slug`, `draw_pass_segment`'s `slug_adapter`
+// parameter), so they stay `not(wasm32)`-gated alongside it.
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{
     PathPaint, PlacedSlugGlyph, PlacedStroke as AdapterPlacedStroke,
-    PlacedVectorPath as AdapterPlacedVectorPath, PreparedSlug, SlugAdapter,
+    PlacedVectorPath as AdapterPlacedVectorPath,
 };
+#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 
 /// One frame's per-command GPU draw resource, built before the render pass so
 /// it outlives the borrow. The renderer walks these in `Scene::primitives`

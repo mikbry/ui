@@ -198,15 +198,30 @@ state machines (`PointerState`, `ScrollState`) the native `InputRouter`
 (#176) is itself built from — see `crates/web/src/canvas.rs`'s module docs
 for exactly what is and isn't reused, and why.
 
+**Layout + fonts (#374).** The shared `card()`/`buttons()`/`inputs()`/
+`scroll_area()` fixture's `parity-*` classes carry `mikui-layout`-native
+utility tokens (`flex`, `gap-*`, `items-center`, `h-48`) alongside the
+semantic names `mikui.css` styles the DOM pane with — pixel-matched to that
+file's own rules — so the canvas pane's card header/content/footer,
+button rows, and `ScrollArea` actually lay out (side-by-side rows, real
+gaps, a bounded/clipped scroll box) instead of block-stacking every node
+full-width top to bottom in raw tree order. `canvas_start` also registers
+the same Abel SFNT face (Google Fonts, SIL Open Font License 1.1)
+`examples/host-embed-wgpu`/`native-showcase` register for the native Slug
+lane, routed through `mikui_web::canvas::mount`'s `CompositeTextSystem` +
+`FontId` parameters — real anti-aliased glyphs instead of the pre-#374
+bare `BitmapTextSystem` default. Abel is a condensed display face, so it
+won't match shadcn/ui's own sans-serif typeface shape pixel-for-pixel —
+a known, accepted divergence (the comparison table above is DOM-vs-shadcn
+only and doesn't cover the canvas pane, so it isn't listed there).
+
 **Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
-`Image` primitive lane yet (#250); no Slug/vector-glyph text lane — this
-pane depends on `mikui-wgpu` with `default-features = false`, so text is
-bitmap-rendered, same as any other `--no-default-features` consumer;
-typing into the canvas pane's `TextField` is not wired up (it renders,
-and is hit-testable, but doesn't accept keyboard text edits yet). None of
-these affect the DOM or shadcn/ui panes. The real-device acceptance
-criteria in #180 are a separate, explicit prerequisite before recommending
-this path for production mobile — not evaluated here.
+`Image` primitive lane yet (#250); typing into the canvas pane's
+`TextField` is not wired up (it renders, and is hit-testable, but doesn't
+accept keyboard text edits yet). None of these affect the DOM or shadcn/ui
+panes. The real-device acceptance criteria in #180 are a separate,
+explicit prerequisite before recommending this path for production
+mobile — not evaluated here.
 
 ### Browser smoke test
 
@@ -225,7 +240,19 @@ can occasionally outrun one budget window with nothing actually wrong:
 
 1. **WebGPU available** (the default on a recent headless Chrome): the
    canvas pane reports `data-smoke="pass"` with a positive canvas
-   backing-store size.
+   backing-store size, `data-has-slug-font="true"` (a `FontId` was
+   selected), and `data-last-frame-slug-bytes` > 0 (#374 — the stronger of
+   the two: the mounted frame's `EmbeddedRenderer::render_into` actually
+   allocated GPU buffer bytes for at least one real Slug glyph, not just
+   that `mount` was told to use one; asserted via `debug_has_slug_font()`/
+   `debug_last_frame_slug_bytes()`, the same test-only-export pattern
+   checks 4/5 below use). This doesn't check the resulting *pixels* — a
+   WebGPU canvas's pixels aren't reliably readable from outside the page
+   (see check 4's own note) — only that a real font got negotiated,
+   selected, and actually drew; the exact per-button layout rects and
+   glyph-expansion assertions (no leftover bitmap text for real fixture
+   content) live in this crate's host-side `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
+   test instead (`cargo test -p shadcn-parity`, no browser needed).
 2. **`?simulateUnsupportedWebgpu=1`** (`webgpu.html`'s own deterministic
    override — see its comment on why this is a query param rather than a
    Chrome flag or a CDP init script): the fallback message renders and the

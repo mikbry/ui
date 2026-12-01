@@ -2100,6 +2100,8 @@ dependencies = [
  "js-sys",
  "mikui-core",
  "mikui-runtime",
+ "mikui-text",
+ "mikui-vector2d",
  "mikui-web",
  "mikui-wgpu",
  "wasm-bindgen",

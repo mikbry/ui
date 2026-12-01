@@ -17,21 +17,50 @@ use mikui_core::prelude::*;
 /// the shadcn `Card`/`CardHeader`/`CardTitle`/`CardDescription`/
 /// `CardContent`/`CardFooter` slots, mirrored in `shadcn.html`.
 #[cfg(any(test, target_arch = "wasm32"))]
+// #374: every semantic `parity-*` class below also carries `mikui-layout`'s
+// own Tailwind-shaped utility tokens (`flex`, `gap-*`, `items-center`, …) —
+// pixel-matched to this same class's rule in `mikui.css` (e.g. `gap-6` here
+// is that file's `.parity-card { gap: 1.5rem }`, since `mikui-layout` reads
+// `gap-N` as `N * 4px`). `mikui-web`'s DOM pane only ever forwards
+// `node.class.raw()` straight into `set_class_name` (`crates/web/src/
+// render.rs`) and `mikui.css`/`mikui_web::DEFAULT_COMPONENT_CSS` have no
+// `.flex`/`.gap-*`/`.h-*` selectors of their own, so the extra tokens are
+// inert there — only `mikui-wgpu`'s canvas-pane walker (`crates/wgpu/src/
+// walker.rs`, driven by `mikui_runtime::style::StyleClass::parse`) actually
+// lays out against them. Without these, the canvas pane block-stacks every
+// node top to bottom in raw tree order regardless of what the semantic
+// class *means* on the DOM/CSS side — mikui-wgpu has no stylesheet concept.
 fn card() -> Card {
     Card::new()
-        .class("parity-card")
+        // `py-6` = `mikui.css`'s `padding-block: 1.5rem` (top/bottom only —
+        // the card's own left/right inset comes from each child row's own
+        // `px-6` below, matching `padding-inline` on those same rows, not
+        // the card itself).
+        .class("parity-card flex flex-col gap-6 py-6")
         .child(
+            // `px-6` = that same file's `.parity-card-header`'s
+            // `padding-inline: 1.5rem`.
             View::new()
-                .class("parity-card-header")
+                .class("parity-card-header flex flex-col gap-2 px-6")
                 .child(Text::new("Team members").class("parity-card-title"))
                 .child(
                     Text::new("Invite teammates to collaborate.").class("parity-card-description"),
                 ),
         )
+        // #374 known gap: `.parity-card-content`'s own `padding-inline:
+        // 1.5rem` has no canvas-pane equivalent here — `mikui-layout` only
+        // resolves padding on a container (`View`/`Card`/`ScrollArea`), not
+        // a bare `Text` leaf (`crates/layout/src/flex.rs`'s `layout_
+        // container` is the only `padding_x_px`/`padding_y_px` caller) — so
+        // this line's text sits flush against the card's own edge instead
+        // of inset like the header/footer rows either side of it. Filed as
+        // a follow-up rather than restructuring this leaf into a wrapping
+        // `View` just to carry padding, which the issue doesn't ask for.
         .child(Text::new("3 members · 2 pending invites").class("parity-card-content"))
         .child(
+            // `px-6` = `.parity-card-footer`'s `padding-inline: 1.5rem`.
             View::new()
-                .class("parity-card-footer")
+                .class("parity-card-footer flex items-center gap-2 px-6")
                 .child(
                     Button::new("Cancel")
                         .variant(ButtonVariant::Outline)
@@ -51,8 +80,12 @@ fn card() -> Card {
 /// the `:focus-visible` ring (see README.md's screenshot workflow).
 #[cfg(any(test, target_arch = "wasm32"))]
 fn buttons() -> View {
+    // `mt-6` = `mikui.css`'s `.parity-button-row { margin-top: 1.5rem }` —
+    // read off this node's own style regardless of container kind (see
+    // `crates/layout/src/flex.rs`'s column-children margin handling), so
+    // it applies to this top-level sibling the same as any nested one.
     View::new()
-        .class("parity-button-row")
+        .class("parity-button-row flex flex-wrap gap-3 mt-6")
         .child(
             Button::new("Default")
                 .variant(ButtonVariant::Primary)
@@ -84,8 +117,9 @@ fn buttons() -> View {
 /// see `buttons()` above and README.md's screenshot workflow).
 #[cfg(any(test, target_arch = "wasm32"))]
 fn inputs() -> View {
+    // `mt-6` = `mikui.css`'s `.parity-input-row { margin-top: 1.5rem }`.
     View::new()
-        .class("parity-input-row")
+        .class("parity-input-row flex flex-col gap-3 mt-6")
         .child(
             TextField::new("")
                 .placeholder("Email")
@@ -119,7 +153,16 @@ fn inputs() -> View {
 /// scrollbar-chrome gap this leaves undocumented-by-screenshot).
 #[cfg(any(test, target_arch = "wasm32"))]
 fn scroll_area() -> ScrollArea {
-    let mut area = ScrollArea::new().class("parity-scroll");
+    // `h-48` = 192px = `mikui.css`'s `.scroll-area.parity-scroll { height:
+    // 12rem }` — without a bounded height the canvas pane's `ScrollArea`
+    // has nothing to clip against, so all 10 rows render unclipped (#374).
+    // `mt-6` = that file's `margin-top: 1.5rem`. `flex flex-col gap-4`
+    // approximates (no exact equivalent — see `card()`'s "known gap" note
+    // above: a `Text` leaf can't carry its own padding here) each row's
+    // `.parity-scroll-item { padding: 0.5rem 0.75rem }` vertical inset as
+    // an inter-row gap instead, so the box's row density is closer to the
+    // DOM pane's rather than every row packed edge-to-edge.
+    let mut area = ScrollArea::new().class("parity-scroll h-48 mt-6 flex flex-col gap-4");
     for n in 1..=10 {
         area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item"));
     }
@@ -161,10 +204,25 @@ mod web {
 #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
 mod canvas_demo {
     use super::{buttons, card, inputs, scroll_area};
+    use mikui_text::CompositeTextSystem;
     use mikui_wgpu::{Color, WgpuRendererRegistry, WgpuTheme};
     use std::cell::RefCell;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
+
+    /// Abel (Google Fonts, SIL Open Font License 1.1) — the same real SFNT
+    /// face `examples/host-embed-wgpu`/`native-showcase`/`component-gallery`
+    /// already register for the native Slug lane; #374 wires this pane's own
+    /// `mikui_web::canvas::mount` through the same `CompositeTextSystem` +
+    /// registered-face pattern instead of the bare bitmap default, so the
+    /// canvas pane's text is real anti-aliased glyphs, not blocky 5×7 bitmap
+    /// cells. Abel is a condensed display face and so won't match shadcn/
+    /// ui's own sans-serif typeface shape pixel-for-pixel — a known,
+    /// accepted divergence (see README.md's "Layout + fonts (#374)"
+    /// section) — but it clears the "blocky bitmap glyph, garbled
+    /// characters" bug this issue reports.
+    const ABEL_TTF: &[u8] =
+        include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
 
     thread_local! {
         /// Test/debug introspection only (#277, `webgpu-smoke.mjs`) — holds
@@ -191,6 +249,32 @@ mod canvas_demo {
                 .as_ref()
                 .map(|h| h.debug_scroll_offset_sum())
                 .unwrap_or(0.0)
+        })
+    }
+
+    /// Test/debug introspection only — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_has_slug_font`]. `false`
+    /// (rather than a panic) before `canvas_start` has mounted — same
+    /// convention as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn debug_has_slug_font() -> bool {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|h| h.debug_has_slug_font())
+        })
+    }
+
+    /// Test/debug introspection only — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_last_frame_slug_bytes`].
+    /// `0` (rather than a panic) before `canvas_start` has mounted.
+    #[wasm_bindgen]
+    pub fn debug_last_frame_slug_bytes() -> usize {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|h| h.debug_last_frame_slug_bytes())
+                .unwrap_or(0)
         })
     }
 
@@ -271,10 +355,30 @@ mod canvas_demo {
             .child(scroll_area());
         let registry = WgpuRendererRegistry::with_defaults();
 
+        // #374: real anti-aliased Abel glyphs via the Slug lane instead of
+        // `mikui-web`'s pre-#374 bare `BitmapTextSystem` default — same
+        // `CompositeTextSystem` + `register_sfnt_face` pattern
+        // `examples/host-embed-wgpu`'s own `resumed` uses for the native
+        // Slug lane.
+        let mut text_system = CompositeTextSystem::new();
+        let abel_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers");
+
         let initial_theme = theme_for(query_param("theme").as_deref());
-        let handle = mikui_web::canvas::mount(canvas, core, registry, initial_theme)
-            .await
-            .map_err(JsValue::from)?;
+        let handle = mikui_web::canvas::mount(
+            canvas,
+            core,
+            registry,
+            initial_theme,
+            Box::new(text_system),
+            Some(abel_font_id),
+        )
+        .await
+        .map_err(JsValue::from)?;
 
         CANVAS_HANDLE.with(|cell| *cell.borrow_mut() = Some(handle.clone()));
 
@@ -426,5 +530,269 @@ mod tests {
             .filter(|node| node.class.raw().contains("parity-scroll-item"))
             .count();
         assert_eq!(rows, 10, "ten rows, taller than the bounded box");
+    }
+
+    /// #374 host-side (no browser/WebGPU needed) regression coverage for
+    /// both the canvas-pane layout fix and the real-font fix: walks the
+    /// exact same fixture `canvas_demo::canvas_start` mounts through
+    /// `mikui-wgpu`'s real walker, with a `CompositeTextSystem` + registered
+    /// Abel face standing in for what that module builds in the browser.
+    /// `webgpu-smoke.mjs` covers the actual WebGPU-canvas runtime end to
+    /// end (and is what caught the stale pointer-test coordinates this same
+    /// layout fix shifted — see its own `?testInput=1` case), but it can't
+    /// assert on any of the specifics below: a WebGPU canvas's pixels
+    /// aren't reliably readable from outside the page (see that file's own
+    /// notes), so there's no way to check "are the footer buttons actually
+    /// side by side" or "did this come out as a real glyph, not a bitmap
+    /// one" from there.
+    #[test]
+    fn canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area() {
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_wgpu::{
+            rect_contains, walk_app_tree, NodeLayout, Point, Primitive, Rect, Size, WalkOptions,
+            WgpuRendererRegistry, WgpuTheme,
+        };
+        use std::collections::HashMap;
+
+        // Abel (Google Fonts, SIL Open Font License 1.1) — the same
+        // real SFNT face `canvas_demo::canvas_start` registers; test-only
+        // here, never bundled into this crate's shipped (non-test) code
+        // outside the `canvas_demo` module's own copy.
+        const ABEL: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+
+        // `webgpu-smoke.mjs`'s `?testWheel=…` check uses a short
+        // `--window-size` (1265x603 logical canvas, this fixture's own
+        // `narrow` constant there) specifically so the `ScrollArea`'s
+        // *content* overflows its box — but short enough that the box
+        // itself can get squeezed. Everything above it in this column
+        // (card + button row + input row, now with real `py-*`/`px-*`/
+        // `mt-*` spacing) has no shrink floor (`layout_container`'s doc:
+        // a plain `View`/`Card` child's floor is its own natural height —
+        // only a `ScrollArea` shrinks toward zero to absorb a shortfall,
+        // CSS's `min-height: auto` for a scroll container). A window short
+        // enough that those siblings alone exceed its height squeezes the
+        // `ScrollArea` to a *zero*-height rect — reachable by nothing,
+        // the smoke test's wheel dispatch silently no-ops instead of
+        // failing loudly. This block is the regression guard for exactly
+        // that: it must stay nonzero (and comfortably shorter than its own
+        // content) at the narrow smoke-test size, not just the default one
+        // the assertions above already cover.
+        {
+            let narrow_app = fixture();
+            let narrow_registry = WgpuRendererRegistry::with_defaults();
+            let narrow_options = WalkOptions {
+                viewport: Size::new(1265.0, 603.0),
+                theme: WgpuTheme::default(),
+                text_system: &text_system,
+                slug_font_id: Some(font_id),
+                caret_visible: true,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+            };
+            let narrow_output = walk_app_tree(narrow_app.tree(), &narrow_registry, &narrow_options)
+                .expect("walk (narrow viewport)");
+            let (narrow_node, narrow_rect) = narrow_output
+                .layouts
+                .iter()
+                .find_map(|NodeLayout { node, rect }| {
+                    matches!(
+                        narrow_app.tree().get(*node).map(|n| &n.kind),
+                        Some(NodeKind::ScrollArea(_))
+                    )
+                    .then_some((*node, *rect))
+                })
+                .expect("scroll area has a layout rect at the narrow viewport");
+            assert!(
+                narrow_rect.size.height > 0.0,
+                "the narrow-viewport ScrollArea must not be squeezed to a \
+                 zero-height rect — webgpu-smoke.mjs's wheel dispatch would \
+                 silently hit nothing, got {narrow_rect:?}"
+            );
+            let narrow_content_len = narrow_output
+                .scroll_content_lens
+                .get(&narrow_node)
+                .copied()
+                .expect("narrow scroll area has a content length entry");
+            assert!(
+                narrow_content_len > narrow_rect.size.height,
+                "ten rows must still overflow the narrow-viewport box \
+                 (box height={}, content length={narrow_content_len})",
+                narrow_rect.size.height,
+            );
+            // Pins `webgpu-smoke.mjs`'s own `const x = rect.left + 100, y =
+            // rect.top + rect.height - 50` wheel-dispatch point (at this
+            // same 1265x603 canvas) to actually land inside the box.
+            let narrow_click = Point {
+                x: 100.0,
+                y: 603.0 - 50.0,
+            };
+            assert!(
+                rect_contains(narrow_rect, narrow_click),
+                "webgpu-smoke.mjs's hardcoded wheel-dispatch point \
+                 {narrow_click:?} must land inside the narrow-viewport \
+                 ScrollArea's rect {narrow_rect:?}"
+            );
+        }
+
+        let app = fixture();
+        let registry = WgpuRendererRegistry::with_defaults();
+        // 1265x713: the exact logical canvas size `webgpu-smoke.mjs`'s
+        // default `--window-size=1280,800` headless Chrome run reports for
+        // this fixture — keeps this test's numbers checkable against a real
+        // browser run rather than an arbitrary viewport.
+        let options = WalkOptions {
+            viewport: Size::new(1265.0, 713.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+        };
+        let output = walk_app_tree(app.tree(), &registry, &options).expect("walk");
+
+        let rect_for_button = |label: &str| -> Rect {
+            output
+                .layouts
+                .iter()
+                .find_map(|NodeLayout { node, rect }| {
+                    match app.tree().get(*node).map(|n| &n.kind) {
+                        Some(NodeKind::Button(b)) if b.label == label => Some(*rect),
+                        _ => None,
+                    }
+                })
+                .unwrap_or_else(|| panic!("no layout rect for button {label:?}"))
+        };
+
+        // Card footer: Cancel/Invite must sit on one row, Invite to the
+        // right — not stacked full-width top to bottom (#374 root cause #1).
+        let cancel = rect_for_button("Cancel");
+        let invite = rect_for_button("Invite");
+        assert!(
+            (cancel.origin.y - invite.origin.y).abs() < 0.5,
+            "card footer's Cancel/Invite buttons must share a row \
+             (cancel={cancel:?}, invite={invite:?})"
+        );
+        assert!(
+            invite.origin.x > cancel.origin.x,
+            "Invite must sit to the right of Cancel, matching source order \
+             (cancel={cancel:?}, invite={invite:?})"
+        );
+        // Pins `webgpu-smoke.mjs`/`webgpu.html`'s own hardcoded
+        // `?testInput=1` click point (clientX/Y 30,134 relative to the
+        // canvas, at this same 1265x713 logical size) to actually land
+        // inside Cancel — that smoke test isn't wired into CI yet (see
+        // README.md's follow-ups), so nothing else catches this fixture's
+        // layout drifting out from under its hand-picked coordinates. If
+        // this assertion ever fails, update both: the point here (to
+        // whatever Cancel's new rect calls for) and the matching constant
+        // in `webgpu.html`.
+        const SMOKE_TEST_CLICK: Point = Point { x: 40.0, y: 155.0 };
+        assert!(
+            rect_contains(cancel, SMOKE_TEST_CLICK),
+            "webgpu-smoke.mjs's hardcoded ?testInput=1 click point {SMOKE_TEST_CLICK:?} \
+             must land inside the Cancel button's rect {cancel:?} — update both \
+             this constant and webgpu.html's matching `x`/`y` if the layout moved it"
+        );
+
+        // Standalone button row: all four buttons on one row.
+        let default_btn = rect_for_button("Default");
+        for (name, rect) in [
+            ("Outline", rect_for_button("Outline")),
+            ("Disabled", rect_for_button("Disabled")),
+            ("Keyboard focus", rect_for_button("Keyboard focus")),
+        ] {
+            assert!(
+                (rect.origin.y - default_btn.origin.y).abs() < 0.5,
+                "every button-row button must share 'Default''s row — \
+                 {name} did not (default={default_btn:?}, {name}={rect:?})"
+            );
+        }
+
+        // Scroll area: bounded to `h-48` (192px), not auto-sized to its
+        // ten-row content (#374 root cause #1's "no clipped/bounded scroll
+        // area").
+        let (scroll_node, scroll_rect) = output
+            .layouts
+            .iter()
+            .find_map(|NodeLayout { node, rect }| {
+                matches!(
+                    app.tree().get(*node).map(|n| &n.kind),
+                    Some(NodeKind::ScrollArea(_))
+                )
+                .then_some((*node, *rect))
+            })
+            .expect("scroll area has a layout rect");
+        assert!(
+            (scroll_rect.size.height - 192.0).abs() < 0.5,
+            "scroll area must be bounded to h-48 (192px), got {scroll_rect:?}"
+        );
+        // The box must actually have somewhere to scroll *to* — a box
+        // whose content fits inside it isn't meaningfully "bounded", it's
+        // just the auto-sized case with an incidentally-matching height.
+        // 1.5x the box height keeps this from passing on a near-miss (#335
+        // `WalkOutput::scroll_content_lens` is the same value
+        // `render_scroll_area`'s scrollbar chrome sizes itself from).
+        let content_len = output
+            .scroll_content_lens
+            .get(&scroll_node)
+            .copied()
+            .expect("scroll area has a content length entry");
+        assert!(
+            content_len >= scroll_rect.size.height * 1.5,
+            "ten rows must overflow the bounded box by a comfortable \
+             margin, not just barely — box height={}, content length={content_len}",
+            scroll_rect.size.height,
+        );
+
+        // Font (#374 root cause #2): every button label must survive as a
+        // real Slug glyph once a font is registered, mirroring
+        // `crates/wgpu/src/walker.rs`'s own #311 guard — a fallback to
+        // bitmap here would mean `slug_font_id` is being ignored somewhere
+        // in the canvas path, exactly the bug this issue reports.
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let expanded = mikui_wgpu::slug_text::expand_slug_text(
+            &output.scene.primitives,
+            font_id,
+            &text_system,
+            &mut cache,
+        );
+        let slug_glyphs = expanded
+            .iter()
+            .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
+            .count();
+        assert!(
+            slug_glyphs > 0,
+            "expand_slug_text must produce at least one real Slug glyph \
+             once a font is registered"
+        );
+        // Blank/whitespace-only `Text` primitives (an empty `TextField`
+        // value, a caret placeholder, …) legitimately have no Slug run to
+        // expand into and pass through unchanged — only a leftover
+        // non-blank one would mean `slug_font_id` silently got ignored for
+        // real fixture content.
+        let leftover_non_blank_text: Vec<&str> = expanded
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Text(t) if !t.content.trim().is_empty() => Some(t.content.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            leftover_non_blank_text.is_empty(),
+            "every non-blank Text primitive should have expanded into Slug/ \
+             bitmap-fallback glyphs, not stayed raw Text — a leftover one \
+             here means `slug_font_id` was silently ignored for: \
+             {leftover_non_blank_text:?}"
+        );
     }
 }
