@@ -20,6 +20,16 @@
     overflow-y: auto;
   }
 
+  /* #387: Chrome makes an `overflow-y: auto` container natively keyboard-
+     focusable (so arrow keys can scroll it) with no explicit `tabindex`,
+     but without a `:focus-visible` rule of its own it paints the browser's
+     native blue outline instead of the themed ring every other focusable
+     component gets. Same recipe as `.text-field:focus-visible` below. */
+  :where(.scroll-area:focus-visible) {
+    outline: 2px solid var(--ring, #3b82f6);
+    outline-offset: 1px;
+  }
+
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
      directly — no extra wrapper/overflow:hidden needed. `object-fit`
      governs contain/cover once the box's CSS size (set via application
