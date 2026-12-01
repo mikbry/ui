@@ -302,6 +302,33 @@ limit, falls through to the page, the same way a real nested
 all the way. `webgpu-smoke.mjs`'s check 7 (`?testWheelConsumption=1`)
 covers this directly.
 
+**The growth has a ceiling (#374 review follow-up).** `rebuild_and_render`'s
+content-driven growth had no ceiling of its own, but a GPU surface does —
+`wgpu::Limits::max_texture_dimension_2d` (commonly `8192` physical px; a
+realistic 300-text-row page comfortably exceeds that at
+`devicePixelRatio: 2`). `wgpu::Surface::configure` rejects an oversized
+request outright rather than clamping it itself, so content alone could
+drive `CanvasApp::resize` into an invalid surface configuration — something
+a fixed-viewport-size canvas could never hit before this round. Two new
+`mikui-wgpu` helpers, `clamped_physical_size` and `growth_target`, fix
+this (pure functions with real `cargo test -p mikui-wgpu` coverage,
+deliberately *not* `crates/web/src/canvas.rs`'s own `#[wasm_bindgen_test]`
+pattern — those compile in CI but never actually run there, no
+chromedriver): the growth write never asks for more height than the
+device can actually render, and `resize` independently clamps physical
+dimensions to the same limit no matter what triggered it (including
+`mount`'s own initial configure, which had the same latent gap).
+**Defined fallback:** content past that ceiling is clipped — never drawn,
+but never a `configure` panic either — not independently reachable on
+the growth path specifically; real pagination/viewport culling (see the
+"Deliberately *not* built here" note already in `rebuild_and_render`'s
+own doc comment) is the eventual fix once content regularly gets this
+long. (A host CSS box or `min-height` taller than the ceiling, or a
+`devicePixelRatio` increase after an earlier grow-only write already
+pinned a smaller height, instead hits `resize`'s own clamp on a *valid*
+surface — that content is resampled to fit the CSS box's display size,
+not clipped.)
+
 **Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
 `Image` primitive lane yet (#250). `#mikui-canvas`'s own `touch-action:
 none` (webgpu.html) blocks touch panning over the whole canvas now that

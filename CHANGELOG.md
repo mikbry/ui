@@ -196,6 +196,32 @@ breaking changes can land on minor bumps).
   else) with a `min-height` of the same value — see `mount`'s own doc
   comment for why both matter here.
 
+  **Review follow-up:** round 5's own growth had no ceiling of its own,
+  but a GPU surface does — `wgpu::Limits::max_texture_dimension_2d`
+  (commonly `8192` physical px; a realistic 300-text-row page comfortably
+  exceeds that at `devicePixelRatio: 2`). `wgpu::Surface::configure`
+  rejects an oversized request outright rather than clamping it itself,
+  so `CanvasApp::resize` could be driven into an invalid surface
+  configuration by content alone — something a fixed-viewport-size canvas
+  could never hit before this round. Fixed with two new `mikui-wgpu`
+  helpers, `clamped_physical_size` and `growth_target` (pure functions
+  with real `cargo test -p mikui-wgpu` coverage, unlike this crate's own
+  `#[wasm_bindgen_test]`s — compiled in CI but never executed there, no
+  chromedriver): the growth write in `rebuild_and_render` now never asks
+  for more height than the device can actually render, and `resize`
+  (and `mount`'s own initial configure, which had the same latent gap)
+  independently clamps physical dimensions to the same limit regardless
+  of what drove the resize. **Defined fallback:** content past that
+  ceiling is clipped on the growth path specifically — never drawn, but
+  never a `configure` panic either — not independently reachable; real
+  pagination/viewport culling (already flagged as deliberately out of
+  scope in `rebuild_and_render`'s own doc comment) is the eventual fix
+  once content regularly gets this long. (A host CSS box or `min-height`
+  taller than the ceiling, or a `devicePixelRatio` increase after an
+  earlier grow-only write already pinned a smaller height, instead hits
+  `resize`'s own clamp on a *valid* surface — that content is resampled
+  to fit the CSS box's display size, not clipped.)
+
 - **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
   and buttons get built-in hover/press visual feedback (#366).**
   `WgpuTheme::default()` previously shipped a warm, saturated "gold HUD"

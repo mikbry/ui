@@ -72,9 +72,9 @@ use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
-    rect_contains, text_edit::TextEditState, walk_app_tree, ClickHit, EmbeddedColorSpace,
-    EmbeddedRenderer, HitTestEntry, PointerState, Rect, Scene, ScrollState, Size, WalkOptions,
-    WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState, walk_app_tree,
+    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, PointerState, Rect, Scene,
+    ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -255,28 +255,39 @@ impl CanvasApp {
         // whether the content's natural height actually changed — real
         // future work once pages get tall enough for either to matter,
         // but not needed for this crate's own parity fixture's content
-        // size today. The actual hard limit that would eventually force
-        // the culling/pagination question: `wgpu::Limits::
-        // max_texture_dimension_2d` (commonly 8192 physical px, ~4096 CSS
-        // px at `devicePixelRatio: 2`) caps how tall a GPU surface
-        // `resize_from_current_layout`'s reconfigure can actually request.
+        // size today.
         let natural_height = mikui_wgpu::natural_content_height(self.core.tree(), &output.layouts);
-        // Grow-only: the caller's own CSS (e.g.
-        // `examples/shadcn-parity/webgpu.html`'s `#mikui-canvas` rule)
-        // keeps a definite `height` floor for when content fits inside
-        // the viewport already — an inline style this writes always wins
-        // over that stylesheet rule regardless, so writing a *smaller*
-        // height here would serve no purpose, only needlessly re-trigger
-        // the `ResizeObserver` below on every call once settled.
+        // #374 review follow-up: `natural_height` has no ceiling of its
+        // own, but a GPU surface does — `wgpu::Limits::
+        // max_texture_dimension_2d` (commonly 8192 physical px, ~4096 CSS
+        // px at `devicePixelRatio: 2`; a realistic 300-text-row page
+        // comfortably exceeds that). `growth_target` (shared with
+        // `mikui-wgpu`'s own, actually-CI-executed test suite — see its
+        // own doc comment) is what keeps the DOM's own CSS box height and
+        // the GPU surface's physical height in lockstep at the same
+        // density, grow-only (never writes a smaller height — the
+        // caller's own CSS, e.g. `examples/shadcn-parity/webgpu.html`'s
+        // `#mikui-canvas` rule, keeps a definite `height` floor for when
+        // content fits inside the viewport already, and an inline style
+        // this writes always wins over that stylesheet rule regardless):
+        // content past the device's own limit is clipped (never drawn,
+        // but never a `configure` panic either) rather than reachable —
+        // the real fix once content regularly gets this long is the
+        // culling/pagination work flagged above, not a taller clamp.
         // `resize_from_current_layout`'s `ResizeObserver` (already
-        // observing this same canvas element) picks this write back up and
+        // observing this same canvas element) picks a write back up and
         // reconfigures the GPU surface to match on its own, so there's
         // nothing further this method needs to do once the style is set.
-        if natural_height > self.logical_size.1 + 0.5 {
+        if let Some(target_height) = growth_target(
+            natural_height,
+            self.logical_size.1,
+            self.device_pixel_ratio,
+            self.device.limits().max_texture_dimension_2d,
+        ) {
             let _ = self
                 .canvas
                 .style()
-                .set_property("height", &format!("{natural_height}px"));
+                .set_property("height", &format!("{target_height}px"));
         }
 
         self.draw(&output.scene);
@@ -356,11 +367,21 @@ impl CanvasApp {
         self.queue.present(frame);
     }
 
+    /// `css_width`/`css_height` arrive from whatever the `<canvas>`
+    /// element's own layout box currently is — `resize_from_current_layout`
+    /// (ordinary window/host resizes) or, as of #374 review round 5,
+    /// `rebuild_and_render`'s own content-driven growth write landing back
+    /// through the `ResizeObserver` it's already wired to. Neither source
+    /// is bounded on its own, so [`clamped_physical_size`] (#374 review
+    /// follow-up) is what actually keeps `self.surface.configure` below
+    /// here from ever requesting a physical surface dimension past what
+    /// this device supports — see that function's own doc comment.
     fn resize(&mut self, css_width: f64, css_height: f64, device_pixel_ratio: f64) {
         self.device_pixel_ratio = device_pixel_ratio.max(0.0001);
         self.logical_size = (css_width.max(0.0) as f32, css_height.max(0.0) as f32);
-        let physical_width = (css_width * self.device_pixel_ratio).round().max(1.0) as u32;
-        let physical_height = (css_height * self.device_pixel_ratio).round().max(1.0) as u32;
+        let max_dim = self.device.limits().max_texture_dimension_2d;
+        let (physical_width, physical_height) =
+            clamped_physical_size(css_width, css_height, self.device_pixel_ratio, max_dim);
         self.canvas.set_width(physical_width);
         self.canvas.set_height(physical_height);
         self.config.width = physical_width;
@@ -838,8 +859,16 @@ pub async fn mount(
         .max(0.0001);
     let css_width = rect.width().max(1.0);
     let css_height = rect.height().max(1.0);
-    let physical_width = (css_width * device_pixel_ratio).round().max(1.0) as u32;
-    let physical_height = (css_height * device_pixel_ratio).round().max(1.0) as u32;
+    // #374 review follow-up: same clamp `CanvasApp::resize` applies on
+    // every later resize — a host could just as easily hand this initial
+    // mount an already-oversized layout box as `rebuild_and_render`'s own
+    // content-driven growth can produce one later.
+    let (physical_width, physical_height) = clamped_physical_size(
+        css_width,
+        css_height,
+        device_pixel_ratio,
+        device.limits().max_texture_dimension_2d,
+    );
 
     let surface_format = *surface
         .get_capabilities(&adapter)
@@ -1104,6 +1133,15 @@ mod tests {
     // running them for real is `wasm-pack test --headless --chrome
     // crates/web --features webgpu` locally, same documented gap as every
     // other `#[wasm_bindgen_test]` in this crate.
+
+    // `clamped_physical_size`/`growth_target`'s own regression coverage
+    // (#374 review follow-up to round 5's content-driven canvas growth)
+    // lives in `mikui-wgpu` as plain `#[test]`s — both are pure functions
+    // with no `wgpu::Device`/`HtmlCanvasElement` to construct, so they
+    // need neither this crate's wasm32 target nor a browser to test, and
+    // `mikui-wgpu`'s own CI legs actually execute them (unlike this
+    // module's own `#[wasm_bindgen_test]`s, compiled but never run here —
+    // see the comment above).
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn page_mode_zero_delta_scrolls_nothing() {
