@@ -1678,10 +1678,10 @@ fn render_button(
     // `focus_ring_color` outset from the button exactly the way
     // `components::button::button_with`'s caller-supplied `focused` flag
     // already does (`emit_focus_ring`), just driven by this real signal
-    // instead. A disabled button is never in the Tab order (`WgpuApp::focus_order`
-    // filters disabled hit entries out), but the check is kept here too so
-    // this paint path can never show a ring a disabled button structurally
-    // cannot have focused in the first place.
+    // instead. A disabled button is never in the Tab order
+    // (`WgpuApp::focus_order` checks `ButtonProps::disabled` directly), but
+    // the check is kept here too so this paint path can never show a ring a
+    // disabled button structurally cannot have focused in the first place.
     if !button.disabled && ctx.focused_node == Some(node.id) {
         emit_focus_ring(ctx.scene, rect, style.corner_radius, style.focus_ring_color);
     }

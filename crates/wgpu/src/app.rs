@@ -35,7 +35,7 @@ use crate::pointer::{left_button_state, PointerState};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::walker::{walk_app_tree_cached, HitTestEntry, WalkCache, WalkOptions};
+use crate::walker::{walk_app_tree_cached, HitTestEntry, NodeLayout, WalkCache, WalkOptions};
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_runtime::{NodeId, NodeKind, RuntimeSignal};
 #[cfg(not(target_arch = "wasm32"))]
@@ -84,6 +84,17 @@ pub struct WgpuApp {
     /// renderer or action closure).
     #[cfg(not(target_arch = "wasm32"))]
     hit_tests: Vec<HitTestEntry>,
+    /// Most recent per-frame layout list (#388 review follow-up). Unlike
+    /// `hit_tests`, `WalkOutput::layouts` is never scissor-filtered against
+    /// an ancestor `ScrollArea`'s clip rect (see `render_scroll_area` in
+    /// `walker.rs`) — it carries one real, always-translated-by-the-current-
+    /// offset rect per built-in node regardless of whether that node is
+    /// currently scrolled out of its `ScrollArea`'s viewport. Kept around so
+    /// [`WgpuApp::scroll_into_view`] can compute how far a Tab-focused node
+    /// sits outside its ancestor `ScrollArea`'s box without re-walking the
+    /// tree. Replaced wholesale on each rebuild, same lifetime as `hit_tests`.
+    #[cfg(not(target_arch = "wasm32"))]
+    layouts: Vec<NodeLayout>,
     /// Per-subtree render cache (#229) backing [`WgpuApp::try_rebuild_scene_from_tree`].
     /// Lives for the whole app, not just one rebuild — see [`WalkCache`]'s
     /// own docs for what invalidates it (an `AppTree::epoch` bump, or a
@@ -418,6 +429,8 @@ impl WgpuApp {
             headless: false,
             #[cfg(not(target_arch = "wasm32"))]
             hit_tests: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            layouts: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             walk_cache: WalkCache::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -826,11 +839,12 @@ impl WgpuApp {
                         return false;
                     }
                 };
-                // #328: retained for `WindowEvent::MouseWheel` hit-testing
-                // — `out.layouts` itself is not kept past this rebuild, so
-                // the `ScrollArea` subset is copied out now while the tree
-                // (needed to check each layout entry's `NodeKind`) is
-                // still borrowed.
+                // #328: retained for `WindowEvent::MouseWheel` hit-testing.
+                // `out.layouts` is also kept whole, below, as `self.layouts`
+                // (#388 review follow-up) — but the tree borrow needed to
+                // check each layout entry's `NodeKind` only lives this long,
+                // so the `ScrollArea` subset is copied out now rather than
+                // re-filtered later against a tree no longer borrowed here.
                 let scroll_areas: Vec<(NodeId, crate::types::Rect)> = out
                     .layouts
                     .iter()
@@ -849,6 +863,7 @@ impl WgpuApp {
             core.borrow_mut().tree_mut().clear_dirty();
             self.scene = output.scene;
             self.hit_tests = output.hit_tests;
+            self.layouts = output.layouts;
             self.scroll_areas = scroll_areas;
             // #328: write back the *clamped* offsets this walk actually
             // used, not the raw ones `options.scroll_offsets` fed in —
@@ -1522,19 +1537,38 @@ impl WgpuApp {
     /// actionable `Button` (one with a live `on_press`, matching the same
     /// "something Enter/Space could fire" bar a real `<button>` with no
     /// handler wouldn't meaningfully stop at) plus every enabled
-    /// `TextField`, in document order. Deduplicated by `NodeId` — a
-    /// `Button`'s touch-target padding-strip entries (#186) repeat the
-    /// same node several times in `self.hit_tests`, and a Tab order must
-    /// list each control once.
+    /// `TextField`, in document order.
     ///
-    /// Checks `NodeKind` directly rather than trusting `hit.action` alone
-    /// — same filter `update_hovered_node`/`update_armed_node` already
-    /// apply — so a future `Custom`-renderer hit entry that happens to
-    /// carry an `action` can never become an invisible Tab stop
-    /// (`render_button` is the only thing that paints a ring; landing Tab
-    /// on anything else would show nothing). `ScrollArea` has no focus
-    /// model of its own yet (`scroll_area_for_key`'s own scope note);
-    /// gamepad/D-pad traversal is #203 — both out of this issue's scope.
+    /// Sourced from `self.layouts` (#388 review follow-up), not
+    /// `self.hit_tests`: `hit_tests` is the walker's *pointer*-hit-test
+    /// list, and `render_scroll_area` (#349) scissors out whichever of its
+    /// descendants' hit entries fall outside its own clipped viewport. A
+    /// control scrolled out of view inside a `ScrollArea` is still a
+    /// perfectly real, focusable node — a hit_tests-derived order could
+    /// never Tab to it at all. `layouts` carries one entry per node the
+    /// walker actually visited this frame, in walk (document) order, with
+    /// no such clip filtering (see `WgpuApp::layouts`'s own doc) — so a
+    /// scrolled-out-of-view control still lists, and
+    /// [`WgpuApp::scroll_into_view`] can look up its real rect to bring it
+    /// on screen once Tab actually lands on it.
+    ///
+    /// Deliberately *not* a raw walk of [`mikui_runtime::AppTree`]'s own
+    /// `Node::children` from the root: a `Custom` renderer that returns
+    /// [`crate::bridge::WgpuRenderOutcome::ChildrenHandled`] tells the
+    /// walker to skip walking its subtree outright (see `bridge.rs`'s own
+    /// doc) — a `Button`/`TextField` nested under one would never get a
+    /// `NodeLayout`/hit entry/paint of any kind this frame, so a tree walk
+    /// would wrongly make it a Tab stop with literally nothing on screen
+    /// to show a ring on. Filtering `self.layouts` instead means "walked
+    /// and actually rendered this frame" is baked into the source list
+    /// already, not something this method has to separately rule out.
+    ///
+    /// Checks `NodeKind` directly (via `ButtonProps::on_press`/
+    /// `TextFieldProps::disabled`, not a hit-test entry's `action`) — same
+    /// filter `update_hovered_node`/`update_armed_node` already apply.
+    /// `ScrollArea` has no focus model of its own yet (`scroll_area_for_key`'s
+    /// own scope note); gamepad/D-pad traversal is #203 — both out of this
+    /// issue's scope.
     #[cfg(not(target_arch = "wasm32"))]
     fn focus_order(&self) -> Vec<NodeId> {
         let Some(core) = self.core.as_ref() else {
@@ -1542,21 +1576,17 @@ impl WgpuApp {
         };
         let core_ref = core.borrow();
         let tree = core_ref.tree();
-        let mut order: Vec<NodeId> = Vec::new();
-        for hit in &self.hit_tests {
-            if hit.disabled || order.contains(&hit.node) {
-                continue;
-            }
-            let focusable = tree.get(hit.node).is_some_and(|node| match &node.kind {
-                NodeKind::Button(b) => !b.disabled && hit.action.is_some(),
-                NodeKind::TextField(f) => !f.disabled,
-                _ => false,
-            });
-            if focusable {
-                order.push(hit.node);
-            }
-        }
-        order
+        self.layouts
+            .iter()
+            .filter_map(|layout| {
+                let focusable = tree.get(layout.node).is_some_and(|node| match &node.kind {
+                    NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
+                    NodeKind::TextField(f) => !f.disabled,
+                    _ => false,
+                });
+                focusable.then_some(layout.node)
+            })
+            .collect()
     }
 
     /// Move [`WgpuApp::focused_node`] to the next (`shift == false`) or
@@ -1601,6 +1631,12 @@ impl WgpuApp {
             return false;
         }
         self.focused_node = Some(new_focus);
+        // #388 review follow-up: `new_focus` may be a real, focusable node
+        // that `focus_order` found by walking the tree directly, but which
+        // currently sits scrolled out of its ancestor `ScrollArea`'s own
+        // viewport — bring it on screen the same way a browser scrolls a
+        // newly-`Tab`bed-to control into a scrolled container's view.
+        self.scroll_into_view(new_focus);
 
         let Some(core) = self.core.as_ref() else {
             return true;
@@ -1636,6 +1672,102 @@ impl WgpuApp {
         // same way it reads those.
         core.borrow_mut().tree_mut().mark_dirty();
         true
+    }
+
+    /// Every enclosing `ScrollArea` ancestor of `id` — innermost first, via
+    /// repeated `Node::parent` walks — each paired with its last-rebuild
+    /// viewport rect from `self.scroll_areas` (#388 review follow-up).
+    /// Unlike [`WgpuApp::scroll_area_for_key`]'s own single-ancestor walk
+    /// (arrow/Page-key routing only ever targets the one `ScrollArea` a
+    /// focused field or hovered cursor sits in), [`WgpuApp::scroll_into_view`]
+    /// needs every one of them: a node nested two `ScrollArea`s deep needs
+    /// both adjusted to actually become visible.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ancestor_scroll_areas(&self, id: NodeId) -> Vec<(NodeId, crate::types::Rect)> {
+        let Some(core) = self.core.as_ref() else {
+            return Vec::new();
+        };
+        let core_ref = core.borrow();
+        let tree = core_ref.tree();
+        let mut areas = Vec::new();
+        let mut id = id;
+        while let Some(node) = tree.get(id) {
+            if matches!(node.kind, NodeKind::ScrollArea(_)) {
+                if let Some(&entry) = self.scroll_areas.iter().find(|&&(sid, _)| sid == id) {
+                    areas.push(entry);
+                }
+            }
+            let Some(parent) = node.parent else {
+                break;
+            };
+            id = parent;
+        }
+        areas
+    }
+
+    /// Scroll every ancestor `ScrollArea` of `target`, innermost first,
+    /// just far enough that `target`'s own rect — as of the last rebuild,
+    /// in `self.layouts` — lands fully inside each one's viewport (#388
+    /// review follow-up): ordinary browser `Tab`-into-a-scrolled-container
+    /// behavior, so a Tab-focused control never sits off screen painting a
+    /// ring nobody can see. A no-op (returns `false`) when `target` has no
+    /// `ScrollArea` ancestor, is already fully visible in all of them, or
+    /// its rect isn't known yet (no rebuild has run).
+    ///
+    /// `self.layouts`' rect for `target` reflects every ancestor
+    /// `ScrollArea`'s *current* offset (it's the real, walked, on-screen
+    /// rect). After adjusting the innermost one, `target_rect` is shifted
+    /// by that same change (`NodeLayout::rect` tracks a *translated*
+    /// position — see `apply_scroll_offsets`'s `layout.translate` call in
+    /// `walker.rs`, which moves a descendant's `y` by `-offset_delta` — so
+    /// this mirrors it exactly) before the next, outer `ScrollArea` is
+    /// checked against the now-current rect, rather than the stale one the
+    /// inner adjustment already invalidated.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scroll_into_view(&mut self, target: NodeId) -> bool {
+        let areas = self.ancestor_scroll_areas(target);
+        if areas.is_empty() {
+            return false;
+        }
+        let Some(mut target_rect) = self
+            .layouts
+            .iter()
+            .find(|l| l.node == target)
+            .map(|l| l.rect)
+        else {
+            return false;
+        };
+        let mut changed = false;
+        for (scroll_id, viewport) in areas {
+            let viewport_top = viewport.origin.y;
+            let viewport_bottom = viewport_top + viewport.size.height;
+            let target_top = target_rect.origin.y;
+            let target_bottom = target_top + target_rect.size.height;
+            let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+            let desired = if target_top < viewport_top {
+                current - (viewport_top - target_top)
+            } else if target_bottom > viewport_bottom {
+                current + (target_bottom - viewport_bottom)
+            } else {
+                continue;
+            };
+            let content_len = self
+                .scroll_content_lens
+                .get(&scroll_id)
+                .copied()
+                .unwrap_or(viewport.size.height);
+            let mut state = crate::scroll::ScrollState::new(content_len, viewport.size.height);
+            state.scroll_to(desired);
+            let new_offset = state.offset();
+            let applied = new_offset - current;
+            if applied.abs() < f32::EPSILON {
+                continue;
+            }
+            self.scroll_offsets.insert(scroll_id, new_offset);
+            target_rect.origin.y -= applied;
+            changed = true;
+        }
+        changed
     }
 
     /// Decide and apply a mouse click's consequence for
@@ -1802,12 +1934,31 @@ impl WgpuApp {
 
     /// Blur whichever `TextField` is focused, if any (#312). Returns
     /// whether anything actually changed.
+    ///
+    /// Also clears [`WgpuApp::focused_node`] when it does (#388 review
+    /// follow-up): within `WgpuApp`'s own production call sites, this was
+    /// the only one that could clear the tree's text-field focus without
+    /// already keeping `focused_node` in sync with it itself
+    /// (`apply_tab_press`/`sync_focused_node_on_click`/
+    /// `handle_text_field_focus_click` each update both together; a
+    /// `mikui-web` `canvas.rs` call is a structurally separate app with no
+    /// `focused_node` of its own to desync). Without this, `Escape` on a
+    /// lone Tab-focused `TextField` cleared the tree's own text-editing
+    /// focus but left `focused_node` still pointing at it; the next Tab
+    /// press's `apply_tab_press` would then compute the very same node as
+    /// `new_focus` (nothing else is focusable), see it equal
+    /// `self.focused_node`, and early-return as a same-node no-op —
+    /// permanently refusing to re-focus a field `Escape` had just blurred.
     #[cfg(not(target_arch = "wasm32"))]
     fn blur_focused_text_field(&mut self) -> bool {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        core.borrow_mut().tree_mut().blur_text_field()
+        let changed = core.borrow_mut().tree_mut().blur_text_field();
+        if changed {
+            self.focused_node = None;
+        }
+        changed
     }
 
     /// Apply one key press to the focused `TextField`, if any (#312).
@@ -3443,6 +3594,229 @@ mod tests {
         assert_eq!(
             app.focused_node, None,
             "clicking empty space clears a stale ring"
+        );
+    }
+
+    /// #388 review follow-up: `focus_order` must find a real, focusable
+    /// button even while it has no hit-test entry at all (`render_scroll_area`
+    /// #349 scissors its hit entry out of `self.hit_tests` once it's
+    /// scrolled entirely past its `ScrollArea`'s own box — the exact
+    /// fixture `wheel_scrolls_the_scroll_area_and_a_later_click_lands_on_the_scrolled_button`
+    /// builds) — and Tab landing on it must scroll that `ScrollArea`
+    /// toward it, the same way a browser scrolls a newly Tab-focused
+    /// control into a scrolled container's view, so the painted ring
+    /// `render_button` now emits is never left somewhere nobody can see.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tab_reaches_and_scrolls_into_view_a_button_scrolled_out_of_its_scroll_area() {
+        use mikui_core::components::{
+            Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
+        };
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(CoreText::new("line one"))
+                    .child(CoreText::new("line two"))
+                    .child(CoreText::new("line three"))
+                    .child(CoreText::new("line four"))
+                    .child(Button::new("Scrolled").on_press(|| {})),
+            ),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        assert!(
+            app.hit_tests.is_empty(),
+            "fixture precondition: the button must start entirely scrolled out of view"
+        );
+
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            1,
+            "the scrolled-out-of-view button is still a real Tab stop: {order:?}"
+        );
+        let button_id = order[0];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(button_id));
+        assert!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0,
+            "Tab landing on an off-screen control must scroll its ScrollArea toward it"
+        );
+
+        // Mirrors the wheel-scroll test's own rebuild step immediately
+        // after a successful scroll.
+        app.rebuild_scene_from_tree();
+        let hit = *app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == button_id)
+            .expect("the button must be hit-testable once Tab has scrolled it into view");
+        assert!(
+            hit.rect.origin.y >= scroll_rect.origin.y - 0.01
+                && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
+            "the Tab-focused button must land fully inside the ScrollArea's own box: \
+             {:?} vs box {:?}",
+            hit.rect,
+            scroll_rect
+        );
+    }
+
+    /// #388 review follow-up: a control nested two `ScrollArea`s deep must
+    /// have *both* ancestors scrolled toward it, not just the innermost
+    /// one — otherwise the inner `ScrollArea`'s own box (itself still
+    /// scrolled out of the outer one's viewport) would never come on
+    /// screen for the newly revealed button inside it to be visible.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tab_scrolls_every_ancestor_scroll_area_for_a_doubly_nested_button() {
+        use mikui_core::components::{
+            Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
+        };
+
+        let inner = ScrollArea::new().class("h-16").child(
+            View::new()
+                .child(CoreText::new("inner line one"))
+                .child(CoreText::new("inner line two"))
+                .child(CoreText::new("inner line three"))
+                .child(CoreText::new("inner line four"))
+                .child(Button::new("Nested").on_press(|| {})),
+        );
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(CoreText::new("outer line one"))
+                    .child(CoreText::new("outer line two"))
+                    .child(CoreText::new("outer line three"))
+                    .child(CoreText::new("outer line four"))
+                    .child(inner),
+            ),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.scroll_areas.len(),
+            2,
+            "fixture must produce two nested ScrollAreas"
+        );
+        assert!(
+            app.hit_tests.is_empty(),
+            "fixture precondition: the button must start entirely scrolled \
+             out of view"
+        );
+
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            1,
+            "the doubly-nested button is still a real Tab stop: {order:?}"
+        );
+        let button_id = order[0];
+
+        let areas = app.ancestor_scroll_areas(button_id);
+        assert_eq!(areas.len(), 2, "button must have two ScrollArea ancestors");
+        let (inner_id, _) = areas[0];
+        let (outer_id, outer_rect) = areas[1];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(button_id));
+        assert!(
+            app.scroll_offsets.get(&inner_id).copied().unwrap_or(0.0) > 0.0,
+            "the inner ScrollArea must scroll toward the button"
+        );
+        assert!(
+            app.scroll_offsets.get(&outer_id).copied().unwrap_or(0.0) > 0.0,
+            "the outer ScrollArea must also scroll, to bring the inner \
+             ScrollArea's own box on screen in the first place"
+        );
+
+        app.rebuild_scene_from_tree();
+        let hit = *app.hit_tests.iter().find(|h| h.node == button_id).expect(
+            "the doubly-nested button must be hit-testable once Tab \
+                 has scrolled both ancestors into view",
+        );
+        assert!(
+            hit.rect.origin.y >= outer_rect.origin.y - 0.01
+                && hit.rect.height_end() <= outer_rect.height_end() + 0.01,
+            "the Tab-focused button must land fully inside the outer \
+             ScrollArea's own box: {:?} vs box {:?}",
+            hit.rect,
+            outer_rect
+        );
+    }
+
+    /// #388 review follow-up: `Escape` blurring a lone focused `TextField`
+    /// must also clear [`WgpuApp::focused_node`] — otherwise a later Tab
+    /// press computes the same single Tab stop as `new_focus`, sees it
+    /// equal the stale `focused_node`, and early-returns as a same-node
+    /// no-op without ever re-calling `AppTree::focus_text_field`, leaving
+    /// the field permanently blurred and unreachable by Tab again.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tab_then_escape_then_tab_refocuses_a_lone_text_field() {
+        use mikui_core::components::{Mikui as CoreMikui, TextField};
+
+        let core = CoreMikui::new().child(TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 1, "fixture must have exactly one Tab stop");
+        let text_field_id = order[0];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(text_field_id));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(text_field_id)
+        );
+
+        assert!(
+            app.blur_focused_text_field(),
+            "Escape must blur the focused field"
+        );
+        assert_eq!(
+            app.focused_node, None,
+            "Escape must also clear the stale Tab position so a later Tab can refocus"
+        );
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            None
+        );
+
+        assert!(
+            app.apply_tab_press(false),
+            "Tab must be able to refocus the lone field after Escape blurred it"
+        );
+        assert_eq!(app.focused_node, Some(text_field_id));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(text_field_id),
+            "the field must actually regain tree-level text-editing focus, not just focused_node"
         );
     }
 
