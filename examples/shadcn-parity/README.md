@@ -227,11 +227,31 @@ a smaller one. `scroll_area()`'s own `shrink-0` class opts it out of that
 floor (same new `mikui-layout`/`mikui-runtime` utility token as Tailwind's
 real `shrink-0`), keeping it at its full explicit 192px regardless; the
 accepted trade-off is that the page as a whole can overflow a too-short
-canvas instead — the DOM/shadcn panes already get this for free from
-ordinary page scroll (verified via a manual screenshot: the DOM pane needs
-comparably as much space before reaching its own `.scroll-area` at an
-equivalently short window too), which this `<canvas>` has no equivalent
-of.
+canvas instead. `shrink-0` also needed a row-axis fix of its own (review
+round 3, below) — it kept its #338 min-content floor there until then,
+not the natural-width never-shrinks floor `shrink-0` is supposed to mean.
+
+**Page-level scroll reachability (#374 review round 3).** Round 2 fixed the
+inner `ScrollArea`'s own collapsed *height*, but not reachability: at a
+canvas shorter than the card/button-row/input-row column's full natural
+height, that box's content still rendered entirely below the fold, with
+nothing able to reach it — unlike the DOM/shadcn panes, which get ordinary
+browser page scroll for free once their own content overflows (verified
+via a manual screenshot: the DOM pane needs comparably as much space
+before reaching its own `.scroll-area` at an equivalently short window
+too), a `<canvas>` has no scroll chrome of its own to fall back on.
+`canvas_fixture()` (the canvas pane's own wrapper around the shared
+`card()`/`buttons()`/`inputs()`/`scroll_area()` fixture — the DOM/shadcn
+panes mount that shared fixture directly, with no such wrapper) adds one
+more outer, page-level `ScrollArea` around all of it, using `mikui-wgpu`'s
+already-shipped nested-scroll support (#328, #341) rather than a new
+mechanism: no explicit height or `flex-1` needed, since it's the viewport-
+sized root's sole child — `layout_column_children`'s existing
+`ScrollArea.shrink_to_zero` floor shrinks it down to exactly the viewport,
+same as it would any other no-explicit-height `ScrollArea` there. The
+*row*-axis half of the `shrink-0` fix above (`layout_row_children`'s
+`line_min` floor, `crates/layout/src/flex.rs`) was found and fixed in this
+same review round, by the same width-axis/height-axis asymmetry.
 
 **Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
 `Image` primitive lane yet (#250); typing into the canvas pane's
@@ -288,26 +308,27 @@ can occasionally outrun one budget window with nothing actually wrong:
    canvas's actual pixels aren't a reliable thing to read back from outside
    the page (`toDataURL`/`drawImage`-based copies of this exact pane came
    back blank in manual testing even on a frame that visibly rendered).
-5. **`ScrollArea` non-degenerate height at this suite's *original* short
-   `--window-size=1280,500`** (#374 review round 2): `mikui-layout`'s
-   `ScrollArea` shrink-to-zero floor (#328) could squeeze the
-   explicit-`h-48` `ScrollArea` to a literal zero-height, unreachable box
-   once the card/button-row/input-row above it alone exceeded the canvas
-   height — `scroll_area()`'s own `shrink-0` class (new #374 utility token,
-   see `ResolvedStyle::shrink_0`'s doc) keeps it at its full explicit
-   height regardless, asserted via `debug_scroll_area_height_sum()` (sum
-   of every live `ScrollArea`'s own box height — not its scroll *offset*,
-   see `debug_scroll_offset_sum` below for that), the same test-only-export
-   pattern as `debug_is_armed()` above.
+5. **Page-level scroll reachability at this suite's *original* short
+   `--window-size=1280,500`** (#374 review round 3): dispatches
+   `?testWheel=full` at that short window — the dispatch point can only
+   land inside the outer, page-level `ScrollArea` `canvas_fixture()` adds
+   there (the inner `scroll_area()`'s own origin sits at y≈424, well past
+   the visible 413px canvas, regardless of viewport) — and asserts a
+   nonzero `debug_scroll_offset_sum()`. On `main` before this fix nothing
+   was scrollable at this window at all; review round 2 alone (the
+   `ScrollArea` non-degenerate-height fix, above) only stopped the inner
+   area's own box from collapsing to zero, it didn't make it reachable.
 6. **`DOM_DELTA_PAGE` wheel-scroll regression** (`?testWheel=zero` /
    `quarter` / `full`, at `--window-size=1280,690` — taller than check 5's
-   window, deliberately: dispatching a wheel event needs the `ScrollArea`'s
-   own *origin* inside the visible canvas, not just a non-degenerate
-   height, and this column's ~424px of unshrinkable content above it
-   places that origin at y≈424 regardless of viewport): a zero `deltaY`
-   scrolls nothing, and a quarter-page `deltaY` scrolls a proportional
-   quarter — not a full page — asserted via `debug_scroll_offset_sum()`,
-   the same test-only-export pattern as `debug_is_armed()` above.
+   window, deliberately: this check is about the *inner* `scroll_area()`'s
+   own deltaY-to-pixels conversion specifically, which needs that
+   `ScrollArea`'s own *origin* inside the visible canvas with no page
+   scroll needed first, not just "something is reachable" the way check 5
+   above is — this column's ~424px of unshrinkable content above it places
+   that origin at y≈424 regardless of viewport): a zero `deltaY` scrolls
+   nothing, and a quarter-page `deltaY` scrolls a proportional quarter —
+   not a full page — asserted via `debug_scroll_offset_sum()`, the same
+   test-only-export pattern as `debug_is_armed()` above.
    `crates/web/src/canvas.rs` also has `#[wasm_bindgen_test]` unit coverage
    of the pure conversion (`CanvasApp::wheel_delta`) directly; this
    script's version is the one that's actually *run* in this sandbox (no

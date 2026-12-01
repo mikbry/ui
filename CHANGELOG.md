@@ -128,6 +128,23 @@ breaking changes can land on minor bumps).
   column as a whole can now overflow its own box instead of the
   `ScrollArea` collapsing.
 
+  **Review round 3:** round 2's `shrink-0` fix only held on the column
+  (height) axis — `layout_row_children`'s own floor for a non-shrink-to-
+  zero child was `min_content_width` unconditionally (correct for an
+  *ordinary* `View`/`Card`, per #338), not the child's own natural basis
+  width, so a `shrink-0` `ScrollArea` on the row axis could still shrink
+  narrower than real CSS `flex-shrink: 0` (never shrinks at all) allows;
+  fixed by giving `shrink-0` its own distinct row-axis floor. Separately,
+  round 2 fixed the inner `ScrollArea`'s own collapsed *height* but not
+  *reachability*: at a canvas shorter than the card/button-row/input-row
+  column's full natural height, that box's content rendered entirely below
+  the fold with nothing able to reach it — a `<canvas>`, unlike the DOM/
+  shadcn panes, has no page scroll of its own to fall back on once content
+  overflows. `examples/shadcn-parity`'s canvas-only `canvas_fixture()` now
+  wraps the shared fixture in one more outer, page-level `ScrollArea`,
+  using `mikui-wgpu`'s already-shipped nested-scroll support (#328, #341)
+  rather than a new mechanism.
+
 - **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
   and buttons get built-in hover/press visual feedback (#366).**
   `WgpuTheme::default()` previously shipped a warm, saturated "gold HUD"

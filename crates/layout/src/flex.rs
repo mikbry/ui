@@ -762,10 +762,22 @@ struct ChildPlan {
     /// on the column axis — see `layout_column_children`'s `min_heights`
     /// computation — or its own min-content width on the row axis (#338)
     /// — see `layout_row_children`'s `min_basis` computation.
-    /// `ResolvedStyle::shrink_0` opts a `ScrollArea` out of this, giving it
-    /// the same never-shrinks-below-natural-height floor every other
-    /// container already has.
+    /// `ResolvedStyle::shrink_0` opts a `ScrollArea` out of this — see
+    /// `shrink_0` below for what floor it gets instead.
     shrink_to_zero: bool,
+    /// `ResolvedStyle::shrink_0` (#374 review round 3), carried separately
+    /// from `shrink_to_zero` (which is simply `!shrink_0` for a
+    /// `ScrollArea`, always `false` for anything else): the column axis's
+    /// "never shrinks below natural size" floor falls out for free once
+    /// `shrink_to_zero` is `false` (a plain `View`/`Card` already behaves
+    /// that way), but the row axis's otherwise-`false` floor is
+    /// `min_content_width` (#338) — correct for an ordinary flex item's
+    /// real-CSS `min-width: auto`, but not what `flex-shrink: 0` means. A
+    /// `shrink-0` `ScrollArea` needs its own distinct floor there (its
+    /// natural basis width, matching the column axis), so
+    /// `layout_row_children`'s `line_min` computation checks this flag
+    /// ahead of `shrink_to_zero` rather than folding it into that one bool.
+    shrink_0: bool,
     flex_grow: bool,
     mt_auto: bool,
     mx_auto: bool,
@@ -780,6 +792,7 @@ fn plan_children(tree: &AppTree, measure: &dyn LeafMeasure, node: &Node) -> Vec<
                 id,
                 is_view: is_container(tree, id),
                 shrink_to_zero: is_scroll_area(tree, id) && !style.shrink_0,
+                shrink_0: style.shrink_0,
                 flex_grow: style.flex_grow,
                 mt_auto: style.mt_auto,
                 mx_auto: style.mx_auto,
@@ -1087,17 +1100,28 @@ fn layout_row_children(
         // still needs — same exception for a `ScrollArea` child (floor
         // `0.0`, it exists to absorb overflow rather than protect a
         // minimum size) as the column (height) axis already has in
-        // `layout_column_children`. `min_content_width` is a full
-        // recursive subtree walk (one `measure_text` call per word), so
-        // it's computed only when this line is actually shrinking
-        // (`distribute_main_axis`'s grow/no-op branches never read `min`
-        // at all) rather than unconditionally like `basis` above, which
-        // every line needs just to know whether `free` is negative.
+        // `layout_column_children`. A `shrink-0` `ScrollArea` (#374
+        // review round 3) is the one case neither of those floors fits:
+        // real CSS `flex-shrink: 0` never shrinks at all, so its floor
+        // must be its own natural basis width (`line_basis[idx]`, still
+        // unmodified here — this runs before `distribute_main_axis`
+        // mutates it), the same never-shrinks floor the column axis
+        // already gives it — not `min_content_width`, which would still
+        // let it compress down to its narrowest unbreakable word.
+        // `min_content_width` is a full recursive subtree walk (one
+        // `measure_text` call per word), so it's computed only when this
+        // line is actually shrinking (`distribute_main_axis`'s grow/no-op
+        // branches never read `min` at all) rather than unconditionally
+        // like `basis` above, which every line needs just to know whether
+        // `free` is negative.
         let line_min: Vec<f32> = if free < 0.0 {
             line.iter()
-                .map(|&i| {
+                .enumerate()
+                .map(|(idx, &i)| {
                     let p = &plans[i];
-                    if p.shrink_to_zero {
+                    if p.shrink_0 {
+                        line_basis[idx]
+                    } else if p.shrink_to_zero {
                         0.0
                     } else {
                         min_content_width(tree, measure, p.id)

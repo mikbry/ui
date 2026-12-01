@@ -245,33 +245,33 @@ try {
     console.log('PASS: pointer-input edge cases (tap without prior move, primary-button-only activation)');
   }
 
-  // 5. ScrollArea non-degenerate-height regression (#374 review round 2),
-  // at this suite's *original* short --window-size (kept deliberately —
-  // see the comment on check 6 below for why that size can no longer
-  // also host a wheel-reachability check). `mikui-layout`'s ScrollArea
-  // shrink-to-zero floor (#328) meant an explicit-height ScrollArea
-  // competing against unshrinkable siblings (card, button row, input
-  // row — now with real `py-*`/`px-*`/`mt-*` spacing pixel-matched to
-  // `mikui.css`, none of which shrink below their own natural height)
-  // could be squeezed all the way to a literal *zero*-height box once
-  // those siblings alone exceeded the canvas height — not just
-  // unreachable, a degenerate size other code (scrollbar geometry,
-  // hit-testing) doesn't expect either. `shrink-0` (this fixture's own
-  // `scroll_area()` class) fixes that by keeping the area at its full
-  // explicit height regardless; `debug_scroll_area_height_sum()` (see
-  // `mikui_web::canvas::CanvasHandle`) is the only way a browser smoke
-  // test — no WebGPU pixel readback — can check it actually held, same
-  // as every other `debug_*` check in this file.
+  // 5. Page-level scroll reachability regression (#374 review round 3), at
+  // this suite's *original* short --window-size (kept deliberately — see
+  // the comment on check 6 below for why that size can no longer also
+  // host a wheel-reachability check against the *inner* ScrollArea
+  // directly). Review round 2 only fixed the inner `scroll_area()`'s own
+  // collapsed *height* (`shrink-0`) — at this window, its content still
+  // rendered entirely below the visible 1265x413 canvas with nothing able
+  // to reach it, since a `<canvas>` has no scroll chrome of its own.
+  // `canvas_fixture()`'s own outer `ScrollArea` (review round 3) fixes
+  // that: this dispatches the exact same `?testWheel=full` mechanism
+  // check 6 below uses against the inner area, but at this shorter
+  // window, where the dispatch point can only land inside the *outer*
+  // page-level area (the inner one's origin sits well past y=413
+  // regardless of viewport — see check 6's own comment). A nonzero
+  // `debug_scroll_offset_sum()` here is only possible if *something* is
+  // now scrollable at this window — on `main` before this fix, nothing
+  // was (the page had no ScrollArea covering this point at all).
   {
-    const dom = await dumpDom(chrome, base, { windowSize: '1280,500' });
+    const dom = await dumpDom(chrome, `${base}?testWheel=full`, { windowSize: '1280,500' });
     if (smokeState(dom) !== 'pass') {
       throw new Error(`short-window run did not mount cleanly\n${dom}`);
     }
-    const heightSum = Number(dataAttr(dom, 'scroll-area-height-sum'));
-    if (!(heightSum > 0)) {
-      throw new Error(`expected the ScrollArea to keep a non-trivial height even at a 1280x500 window (#374 review round 2), got data-scroll-area-height-sum="${dataAttr(dom, 'scroll-area-height-sum')}"\n${dom}`);
+    const offset = Number(dataAttr(dom, 'wheel-offset'));
+    if (!(offset > 0)) {
+      throw new Error(`expected the canvas pane's own page-level scroll to be reachable even at a 1280x500 window (#374 review round 3), got data-wheel-offset="${dataAttr(dom, 'wheel-offset')}"\n${dom}`);
     }
-    console.log(`PASS: ScrollArea keeps a non-degenerate height (${heightSum}px) even at a short 1280x500 window`);
+    console.log(`PASS: page-level scroll reaches below-the-fold content (offset ${offset}px) even at a short 1280x500 window`);
   }
 
   // 6. `DOM_DELTA_PAGE` wheel regression (`?testWheel=…`, see webgpu.html's
@@ -283,20 +283,24 @@ try {
   // pages, which returns `1.0` (never `0.0`) for a `0.0` input and rounded
   // every nonzero delta up to a full page regardless of magnitude.
   //
-  // `1280,690` (not the shorter 1280,500 check 5 above uses): dispatching
-  // a wheel event needs the ScrollArea's own *origin* inside the visible
-  // canvas, a materially taller requirement than "non-degenerate height"
-  // (check 5) — this column's ~424px of unshrinkable content above the
-  // ScrollArea (card, button row, input row) places its own origin at
-  // y≈424 regardless of viewport, since none of those siblings ever move
-  // or shrink; `shrink-0` doesn't change that. 1280,690 (1265x603 logical
-  // canvas) is the shortest window at which that origin still falls
-  // inside the viewport, confirmed empirically against the real DOM
-  // reference pane too (it needs comparably as much space before reaching
-  // its own `.scroll-area`, verified via a manual screenshot at this same
-  // window size — it just has ordinary page scroll to fall back on, which
-  // this `<canvas>` has no equivalent of). `examples/shadcn-parity`'s own
-  // host-side `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
+  // `1280,690` (not the shorter 1280,500 check 5 above uses): this check
+  // is about the *inner* `scroll_area()` box specifically — the
+  // deltaY-to-pixels conversion itself, which needs to land on that exact
+  // ScrollArea to measure (its own `viewport_height` feeds
+  // `DOM_DELTA_PAGE`'s conversion) — not just "is something scrollable"
+  // the way check 5 above is. Reaching the inner area's own origin
+  // directly (rather than needing check 5's page-level scroll first)
+  // needs a materially taller window: this column's ~424px of
+  // unshrinkable content above it (card, button row, input row) places
+  // that origin at y≈424 regardless of viewport, since none of those
+  // siblings ever move or shrink; `shrink-0` doesn't change that. 1280,690
+  // (1265x603 logical canvas) is the shortest window at which that origin
+  // still falls inside the viewport without needing to scroll the outer
+  // page first, confirmed empirically against the real DOM reference pane
+  // too (it needs comparably as much space before reaching its own
+  // `.scroll-area`, verified via a manual screenshot at this same window
+  // size). `examples/shadcn-parity`'s own host-side
+  // `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
   // test pins this exact window's resulting canvas size (1265x603) and
   // dispatch point — update both there and here together if the layout
   // moves it again.

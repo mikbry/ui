@@ -879,6 +879,81 @@ mod tests {
     }
 
     #[test]
+    fn row_shrink_0_scroll_area_floors_at_its_natural_width_not_min_content() {
+        // #374 review round 3: `shrink-0`'s whole point (real CSS
+        // `flex-shrink: 0`) is "never shrinks at all" — the test above
+        // already confirms that on the **column** (height) axis, but
+        // `layout_row_children`'s own floor for a non-`shrink_to_zero`
+        // child was `min_content_width` unconditionally (#338's floor for
+        // an *ordinary* `View`/`Card`, correct there), not the child's own
+        // natural basis width — so a `shrink-0` `ScrollArea` on the row
+        // (width) axis could still be compressed down to its min-content
+        // width, same as if `shrink-0` had never been set.
+        //
+        // A fixed-width `Text` sibling (80px, never shrinks — a leaf, not
+        // a container, so it never enters the shrink pool at all) plus a
+        // `ScrollArea` wrapping "AAAAAAAAAA BB" (natural width 104px =
+        // 13 chars * 8px; min-content width 80px = its longer word,
+        // "AAAAAAAAAA", 10 chars * 8px) in a 150px Row: 80 + 104 = 184px,
+        // a 34px deficit. Before this fix, the only shrinkable child
+        // (the ScrollArea) would absorb all 34px off its *min-content*
+        // floor too — see the same two children with no `shrink-0` below,
+        // which shrinks all the way to 70px, narrower than even its own
+        // 80px min-content width, the `ScrollArea`-absorbs-the-whole-
+        // deficit contract #338/#328 always intended there. `shrink-0`
+        // must instead keep it at its full natural 104px, leaving the
+        // 34px deficit as genuine Row overflow — exactly the column
+        // axis's own already-correct behaviour.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex").unwrap();
+        tree.push_text(row, "FIXEDFIXED", TextVariant::Body, "")
+            .unwrap();
+        let without_shrink_0 = tree.push_scroll_area(row, "").unwrap();
+        tree.push_text(without_shrink_0, "AAAAAAAAAA BB", TextVariant::Body, "")
+            .unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(150.0, 100.0), &measure);
+        let collapsed_rect = result.get(without_shrink_0).unwrap();
+        assert!(
+            (collapsed_rect.size.width - 70.0).abs() < 0.01,
+            "sanity: without `shrink-0`, the ScrollArea must absorb the \
+             full 34px deficit off its zero floor (104 - 34 = 70px, below \
+             even its own 80px min-content width) — got {}; if this no \
+             longer matches, the scenario below isn't exercising the \
+             regression this test guards against",
+            collapsed_rect.size.width
+        );
+
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex").unwrap();
+        tree.push_text(row, "FIXEDFIXED", TextVariant::Body, "")
+            .unwrap();
+        let scroll = tree.push_scroll_area(row, "shrink-0").unwrap();
+        tree.push_text(scroll, "AAAAAAAAAA BB", TextVariant::Body, "")
+            .unwrap();
+
+        let result = compute_layout(&tree, Size::new(150.0, 100.0), &measure);
+        let scroll_rect = result.get(scroll).unwrap();
+        assert!(
+            (scroll_rect.size.width - 104.0).abs() < 0.01,
+            "`shrink-0` must keep the ScrollArea at its full natural width \
+             (104px) on the row axis too, not shrink it toward its \
+             min-content width (80px) or further: got {}",
+            scroll_rect.size.width
+        );
+        assert!(
+            scroll_rect.right() > 150.0 + 0.01,
+            "the accepted trade-off: the Row as a whole now overflows its \
+             own 150px viewport instead of the ScrollArea shrinking below \
+             its natural width — right edge at {}",
+            scroll_rect.right()
+        );
+    }
+
+    #[test]
     fn row_children_floor_at_min_content_width_instead_of_collapsing_further() {
         // #338: mirrors #328's column (height) floor fix for the row
         // (width) axis. Two `View` children, each wrapping `Text` with two

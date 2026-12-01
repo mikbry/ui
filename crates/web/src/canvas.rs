@@ -621,33 +621,17 @@ impl CanvasHandle {
     }
 
     /// Test/debug introspection only — sum of every tracked `ScrollArea`'s
-    /// current offset. With exactly one `ScrollArea` in the tree (every
-    /// fixture `webgpu-smoke.mjs` drives today), this is just that area's
-    /// offset. Exists for the same reason [`Self::debug_is_armed`] does: a
-    /// WebGPU canvas's pixels aren't a reliable thing to read back from
-    /// outside the page to assert a wheel-scroll regression against.
+    /// current offset. `examples/shadcn-parity`'s own fixture carries two
+    /// nested `ScrollArea`s as of #374 review round 3 (an outer
+    /// page-level one plus the original bounded one) — this sums both, so
+    /// it only tells a caller *something* scrolled, not which one; a test
+    /// that needs to tell them apart reads `WalkOutput::scroll_offsets`
+    /// (host-side) by node id instead. Exists for the same reason
+    /// [`Self::debug_is_armed`] does: a WebGPU canvas's pixels aren't a
+    /// reliable thing to read back from outside the page to assert a
+    /// wheel-scroll regression against.
     pub fn debug_scroll_offset_sum(&self) -> f32 {
         self.inner.borrow().scroll_offsets.values().sum()
-    }
-
-    /// Test/debug introspection only (#374 review round 2) — sum of every
-    /// tracked `ScrollArea`'s current *box height* (not offset — see
-    /// [`Self::debug_scroll_offset_sum`] for that). With exactly one
-    /// `ScrollArea` in the tree (every fixture `webgpu-smoke.mjs` drives
-    /// today), this is just that area's own height. `mikui-layout`'s
-    /// shrink-to-zero floor for a `ScrollArea` (#328) means an
-    /// explicit-height area competing against unshrinkable siblings in a
-    /// too-short viewport can otherwise collapse to a literal
-    /// zero-height, unreachable box — `shrink-0` fixes that, and this is
-    /// the regression guard a browser smoke test (which can't read a
-    /// WebGPU canvas's pixels) actually has for it.
-    pub fn debug_scroll_area_height_sum(&self) -> f32 {
-        self.inner
-            .borrow()
-            .scroll_areas
-            .iter()
-            .map(|(_, rect)| rect.size.height)
-            .sum()
     }
 
     /// Test/debug introspection only — whether a Slug font is currently
