@@ -33,3 +33,9 @@
   --color-ring: var(--ring);
   --font-sans: var(--font-sans);
 }
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+}
