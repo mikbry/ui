@@ -109,6 +109,43 @@ mod tests {
         );
     }
 
+    // #395: the native scrollbar `.scroll-area` relies on (see #328) rendered
+    // with no theming of its own — whatever the host OS/browser defaults to
+    // — while real shadcn/Radix always paints a theme-matched thumb. Pins
+    // the standard `scrollbar-color`/`scrollbar-width` rule plus the
+    // `::-webkit-scrollbar*` fallback pair so the minimal CSS-only fix
+    // (crates/web/styles.css) can't silently regress back to unstyled.
+    #[test]
+    fn scroll_area_has_themed_scrollbar_rules() {
+        assert!(
+            DEFAULT_COMPONENT_CSS
+                .contains("scrollbar-color: var(--border, #e4e4e7) var(--muted, #f4f4f5);"),
+            "DEFAULT_COMPONENT_CSS is missing a themed `scrollbar-color` rule on `.scroll-area`"
+        );
+        // `scrollbar-width: thin` must stay gated behind an `@supports
+        // (scrollbar-color: ...)` feature query — Safari shipped
+        // `scrollbar-width` (18.2) well before `scrollbar-color` (26.2),
+        // and WebKit disables the `::-webkit-scrollbar*` legacy fallback
+        // below as soon as `scrollbar-width` is recognized at all
+        // (webkit.org/b/258773), regardless of `scrollbar-color` support.
+        // An ungated `scrollbar-width: thin` would leave Safari
+        // 18.2–26.1 with a thin, completely unthemed scrollbar — worse
+        // than before this fix.
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains("@supports (scrollbar-color:")
+                && DEFAULT_COMPONENT_CSS.contains("scrollbar-width: thin;"),
+            "DEFAULT_COMPONENT_CSS is missing a `scrollbar-width: thin` rule gated behind an `@supports (scrollbar-color: ...)` feature query"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-track"),
+            "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-track` fallback for `.scroll-area`"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-thumb"),
+            "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-thumb` fallback for `.scroll-area`"
+        );
+    }
+
     #[test]
     fn scroll_area_focus_ring_matches_text_field_focus_ring() {
         let ring_rule =
