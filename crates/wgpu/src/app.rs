@@ -1598,8 +1598,10 @@ impl WgpuApp {
     /// rule, including its blink-phase restart); leaving one blurs it.
     /// Returns `true` if anything changed — the caller's signal to
     /// rebuild + redraw; `false` only when nothing in the current frame
-    /// is focusable at all, or Tab would land back on the same node
-    /// (the single-focusable-entry case).
+    /// is focusable at all. Tab landing back on the same node (the
+    /// single-focusable-entry wrap-around case) still returns `true` when
+    /// that re-scrolls the node into view (#388 review follow-up), and
+    /// `false` only when even that is a no-op.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_tab_press(&mut self, shift: bool) -> bool {
         let order = self.focus_order();
@@ -1628,14 +1630,24 @@ impl WgpuApp {
         };
         let new_focus = order[next];
         if Some(new_focus) == self.focused_node {
-            return false;
+            // #388 review follow-up: this is the single-focusable-entry
+            // wrap-around case (Tab lands back on the node that's already
+            // focused). The tree-level focus state genuinely doesn't need
+            // to change, but the node may have scrolled out of view since
+            // the last Tab press (e.g. the user scrolled its ancestor
+            // `ScrollArea` by wheel/keyboard without moving focus) — still
+            // bring it back on screen, and report whether that actually
+            // changed anything rather than unconditionally returning
+            // `false`, so a caller that only redraws on `true` doesn't miss
+            // the scroll.
+            return self.scroll_into_view(new_focus);
         }
         self.focused_node = Some(new_focus);
         // #388 review follow-up: `new_focus` may be a real, focusable node
-        // that `focus_order` found by walking the tree directly, but which
-        // currently sits scrolled out of its ancestor `ScrollArea`'s own
-        // viewport — bring it on screen the same way a browser scrolls a
-        // newly-`Tab`bed-to control into a scrolled container's view.
+        // that `focus_order` found in `self.layouts`, but which currently
+        // sits scrolled out of its ancestor `ScrollArea`'s own viewport —
+        // bring it on screen the same way a browser scrolls a newly-
+        // `Tab`bed-to control into a scrolled container's view.
         self.scroll_into_view(new_focus);
 
         let Some(core) = self.core.as_ref() else {
@@ -3663,6 +3675,92 @@ mod tests {
             hit.rect.origin.y >= scroll_rect.origin.y - 0.01
                 && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
             "the Tab-focused button must land fully inside the ScrollArea's own box: \
+             {:?} vs box {:?}",
+            hit.rect,
+            scroll_rect
+        );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tab_rescrolls_the_sole_focusable_control_back_into_view_on_wrap_around() {
+        use mikui_core::components::{
+            Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
+        };
+
+        // #388 review follow-up: with exactly one focusable control, every
+        // Tab press computes the very same `new_focus` as the one already
+        // in `self.focused_node` — the "wrap around to the same node" case.
+        // `apply_tab_press` must not let its `new_focus == self.focused_node`
+        // early return skip `scroll_into_view` if the viewport scrolled the
+        // control back out of view since the last Tab press (e.g. a wheel
+        // scroll with no focus change in between).
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(CoreText::new("line one"))
+                    .child(CoreText::new("line two"))
+                    .child(CoreText::new("line three"))
+                    .child(CoreText::new("line four"))
+                    .child(Button::new("Scrolled").on_press(|| {})),
+            ),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        assert!(
+            app.hit_tests.is_empty(),
+            "fixture precondition: the button must start entirely scrolled out of view"
+        );
+
+        let button_id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(button_id));
+        assert!(app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0);
+
+        // Scroll the (still-focused) button back out of view without
+        // touching focus at all, mirroring an intervening wheel/key scroll.
+        app.scroll_offsets.insert(scroll_id, 0.0);
+        app.rebuild_scene_from_tree();
+        assert!(
+            app.hit_tests.is_empty(),
+            "fixture precondition: the focused button must be scrolled back out of view"
+        );
+        assert_eq!(
+            app.focused_node,
+            Some(button_id),
+            "scrolling must not itself change focus"
+        );
+
+        // Only one focusable control exists, so this Tab press wraps around
+        // to the same node. It must still report a change (it re-scrolled)
+        // and must still bring the control back into view.
+        assert!(
+            app.apply_tab_press(false),
+            "a same-node wrap-around Tab press must still report a change when it re-scrolls \
+             the control back into view"
+        );
+        assert_eq!(app.focused_node, Some(button_id));
+        assert!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0,
+            "the same-node wrap-around Tab press must re-scroll the ScrollArea"
+        );
+
+        app.rebuild_scene_from_tree();
+        let hit = *app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == button_id)
+            .expect("the button must be hit-testable again once re-scrolled into view");
+        assert!(
+            hit.rect.origin.y >= scroll_rect.origin.y - 0.01
+                && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
+            "the re-focused button must land fully inside the ScrollArea's own box: \
              {:?} vs box {:?}",
             hit.rect,
             scroll_rect
