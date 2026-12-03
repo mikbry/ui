@@ -620,6 +620,7 @@ mod tests {
                 scroll_offsets,
                 hovered_node: None,
                 armed_node: None,
+                focused_node: None,
             };
             let output = walk_app_tree(app.tree(), &registry, &options).expect("walk (walk_at)");
             (app, output)
