@@ -99,7 +99,12 @@
   </div>
 
   <pre id="result">RUNNING</pre>
+  <script type="application/json" id="computed-report"></script>
   <script type="module">
+    // #406: compare-computed-styles.mjs's own query param — see mikui.html's
+    // matching comment for why this is gated (and dynamically imported)
+    // rather than always-on.
+
     const params = new URLSearchParams(location.search);
     document.documentElement.classList.toggle('dark', params.get('theme') === 'dark');
     window.addEventListener('message', (event) => {
@@ -214,6 +219,19 @@
       assertThumbWithinTrack('at max scroll');
       scrollViewport.scrollTop = originalScrollTop;
       updateScrollThumb();
+
+      if (params.get('computed') === '1') {
+        // See mikui.html's matching comment: a fixed wait, not
+        // `document.getAnimations()[...].finished` (verified hangs forever
+        // under headless Chrome's virtual-time clock), for any in-flight
+        // transition (button.tsx/input.tsx's own `transition-all`/
+        // `transition-[color,box-shadow]`) to finish before reading
+        // computed values back.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const { captureReport } = await import('./parity-targets.mjs');
+        const report = captureReport('shadcn', focusMode);
+        document.getElementById('computed-report').textContent = JSON.stringify(report);
+      }
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';

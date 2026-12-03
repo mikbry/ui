@@ -11,7 +11,18 @@
 <body>
   <div id="app"></div>
   <pre id="result">RUNNING</pre>
+  <script type="application/json" id="computed-report"></script>
   <script type="module">
+    // #406: compare-computed-styles.mjs's own query param, never set by
+    // capture.mjs/index.html — computing + serializing the report below is
+    // extra per-page work with no effect on anything either of those reads,
+    // but gating it keeps a normal screenshot/self-check run exactly as
+    // cheap as before this was added. A dynamic import (not a static one)
+    // so an import failure surfaces as a caught self-check failure
+    // below instead of silently aborting the whole module before the try
+    // block even starts — same reason `./pkg/shadcn_parity.js` below is
+    // dynamically imported too.
+
     // `mikui_web::WebApp` (crates/web/src/app.rs) applies its own `dark`
     // class to `<body>` on mount, from `ThemeMode::System` /
     // `prefers-color-scheme` — it ignores `?theme=` and runs *during*
@@ -72,6 +83,27 @@
       assert(invalidInput.getAttribute('aria-invalid') === 'true', 'invalid input sets aria-invalid');
       assert(document.activeElement === focusTarget, `focus mode "${focusMode}" target is the active element`);
       assert(scrollArea.scrollHeight > scrollArea.clientHeight, 'scroll area content overflows its bounded height');
+
+      if (params.get('computed') === '1') {
+        // Let any `transition-all`/`transition-[color,box-shadow]` finish
+        // (mikui.css's own `:focus-visible` recipe included) before reading
+        // computed values back — a mid-transition read would capture a
+        // value neither side's "settled" recipe ever actually renders.
+        // Not `Promise.all(document.getAnimations().map(a => a.finished))`:
+        // verified empirically that a CSS transition's `.finished` promise
+        // never resolves under headless Chrome's `--virtual-time-budget`
+        // clock (the same category of headless-only readback quirk
+        // README.md's "Scroll Area focus ring" row already documents for
+        // `:focus-visible` on this exact page) — it hung this fixture's
+        // self-check indefinitely. A fixed wait comfortably longer than
+        // Tailwind's transition durations (~150ms) is the reliable
+        // stand-in, same spirit as this page's own `.focus()`-not-`Tab`
+        // trusted-input stand-in documented in README.md.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const { captureReport } = await import('./parity-targets.mjs');
+        const report = captureReport('mikui', focusMode);
+        document.getElementById('computed-report').textContent = JSON.stringify(report);
+      }
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';

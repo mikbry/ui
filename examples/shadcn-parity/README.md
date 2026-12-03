@@ -26,6 +26,11 @@ that path does and doesn't cover yet.
 - `capture.mjs` — the screenshot workflow (below). Covers the DOM/shadcn
   panes only — the canvas pane's own browser smoke test is
   `webgpu-smoke.mjs`.
+- `compare-computed-styles.mjs` (#406) — the automated computed-style diff
+  workflow (below), covering the same DOM/shadcn panes as `capture.mjs`.
+  `parity-targets.mjs` (the per-page selector/property definitions) and
+  `compare-lib.mjs` (the pure normalize/diff logic, `node --test`-covered
+  in `compare-lib.test.mjs`) are its two supporting modules.
 
 ## Pinned reference
 
@@ -153,6 +158,104 @@ somewhere. A real, trusted `Tab` keypress is a manual check — open
 click into the page, then `Tab`; `.focus()` is this fixture's reproducible
 stand-in for CI/headless use, consistent with how `.click()` stands in for
 a trusted click in `web-recipe-smoke`.
+
+## Computed-style diff workflow (#406)
+
+```sh
+node examples/shadcn-parity/compare-computed-styles.mjs
+```
+
+Every gap in the comparison table below was found by hand: eyeballing
+`screenshots/`, pixel-measuring PNGs, and grepping the minified compiled
+`dist/shadcn.css` — the last part fragile enough to have produced wrong
+guesses mid-session (Tailwind v3→v4's shadow-scale shift, rem-vs-computed-px
+confusion) before #406. This workflow automates that comparison instead:
+it reuses `capture.mjs`'s own serve-the-directory-over-HTTP-and-drive-
+headless-Chrome-with-`--dump-dom` pattern, but rather than reading the
+page's `data-smoke` self-check it reads back a JSON report of
+`getComputedStyle()` values — computed in-browser by `parity-targets.mjs`'s
+`captureReport`, gated behind each page's own `?computed=1` param so a
+normal `capture.mjs`/`index.html` load never pays for it — at every
+{light, dark} x {1280, 500} x {button, input} combination (the same matrix
+`capture.mjs` screenshots), and diffs mikui's values against shadcn's per
+pinned element per property.
+
+**What's pinned** (`parity-targets.mjs`'s `TARGETS`): the card and its
+header/title/description/content/footer slots, all six buttons (the card
+footer's two plus the button row's four), all four input variants, the
+scroll area's root, and one representative scroll row — eighteen targets,
+each an *explicit* `{ mikui: "...", shadcn: "..." }` selector pair, never a
+shared `.parity-*` class matched by document order: three of these targets
+have no `.parity-*` counterpart on one side at all (the card's title/
+description/content slots are `data-slot`-only on the shadcn side), and an
+order-based match would silently pair the wrong two elements if a target
+were ever added or removed on just one side. `captureReport` hard-fails if
+a selector matches zero or more than one element, for the same reason.
+
+**What's captured** (`parity-targets.mjs`'s `PROPERTIES`): `font-size`,
+`line-height`, padding/border-width/border-radius per side or corner (never
+the shorthand — Chrome's shorthand serialization isn't reliable when the
+four sides/corners differ), `height`, `box-shadow`, `background-color`, and
+`color` — the same fully-resolved-px values #406's own proposal asked for,
+sidestepping the `rem`/`calc()`/unit-confusion class of bug that produced
+wrong manual conclusions pre-#406. The button/input focus-target's
+`:focus-visible` recipe is captured for free: `capture.mjs`'s own
+`?focus=button`/`?focus=input` convention already gives exactly one element
+real keyboard focus per page load, so that element's computed style already
+reflects its focus-visible state, no pseudo-class simulation needed.
+`captureReport` hard-fails instead if that element doesn't actually match
+`:focus-visible` when it's supposed to — asserting its *unfocused* values
+under a mismatched focus mode would otherwise silently report a false
+"match" instead of no data at all.
+
+**Normalization** (`compare-lib.mjs`, `node --test`-covered in
+`compare-lib.test.mjs`): two corrections keep "any difference is a finding"
+from drowning in noise that isn't actually a visual gap —
+- `box-shadow`: Tailwind 4's `shadow-*`/`ring-*` utilities always emit the
+  *full* multi-layer composite (inset-shadow, inset-ring, ring, shadow-color,
+  shadow) with every unused slot zeroed out (`rgba(0, 0, 0, 0) 0px 0px 0px
+  0px`), while mikui's hand-matched recipes only ever write the layer(s)
+  actually in use. `normalizeBoxShadow` strips every zero-geometry layer
+  (all four lengths `0px`, any color) before comparing, since such a layer
+  paints nothing on either side regardless of its stated color.
+- `border-*-color`: invisible whenever the matching `border-*-width` is
+  `0px` on *both* sides — comparing it anyway would flag nearly every
+  borderless element, since an element with no border still resolves to
+  *some* `border-color`, just never a painted one.
+- Everything else is compared as Chrome resolved it: both pages share the
+  exact same `tokens.css` custom properties, so a color or length pulled
+  from `var(--x)` already serializes byte-identically between the two pages
+  when both sides use the same token — a reported mismatch means one side
+  used a different token, a hardcoded fallback, or (as several of this
+  run's own findings below show) a different color space (`oklch`/`oklab`
+  vs `rgb`/`rgba`) for what's meant to be the same color, not a
+  serialization artifact.
+
+**Not comparable** (`parity-targets.mjs`'s `NOT_COMPARABLE`, printed, not
+silently skipped): the scroll area's scrollbar/thumb. mikui-web's
+`ScrollArea` is a single native-scrollbar `<div>` (see the comparison table
+below) — there is no mikui DOM node to pair with shadcn's custom
+`scroll-area-scrollbar`/`scroll-area-thumb` divs, a structural difference
+rather than a CSS gap `getComputedStyle` could meaningfully diff either way.
+
+**Verified against a real regression**: deliberately reintroducing #399's
+input-height bug (`height: 2.25rem` → `1.75rem` in `mikui.css`) makes every
+input variant's `height` finding read `"28px" vs "36px"` across all eight
+combinations; restoring the fix makes that finding disappear again.
+
+Reports, not a pass/fail gate: per #406's own proposal, this prints every
+mismatch found (component, property, mikui value, shadcn value) rather than
+a boolean, the same level of detail a manual investigation would produce.
+It exits non-zero when it finds any — useful for a future CI job (see
+"Deferred" below) — but today's run against this fixture's own `main`
+already finds real, previously-undocumented gaps worth filing as follow-ups
+rather than this run being "clean": every button's `line-height`/vertical
+`padding` versus button.tsx's own recipe; every input's `line-height`,
+vertical `padding`, `box-shadow`, and (in light mode) `background-color`
+versus input.tsx's own recipe; the input focus-target's `border-color`
+mismatching its own ring color; and the already-documented Card corner-
+radius gap (see the comparison table below) confirmed computationally
+rather than by eye.
 
 ## Host-side contract test
 
@@ -578,3 +681,18 @@ Out of scope for #277, unrelated to this pane specifically:
 - `Primitive::Backdrop`/`Primitive::Image` support in
   `EmbeddedRenderer::render_into` — already tracked by #250.
 - Wiring `webgpu-smoke.mjs` into CI, same status as `capture.mjs` above.
+
+Out of scope for #406, same "ship the load-bearing minimum" reason as
+`capture.mjs`'s own CI-wiring deferral above, filed as #411:
+
+- Wiring `compare-computed-styles.mjs` into CI so a future PR reintroducing
+  any of these gaps fails loudly instead of waiting for another manual
+  review. Today: a local, documented, reproducible command, same status
+  `capture.mjs` and `webgpu-smoke.mjs` have had since #278/#277 — no `.mjs`
+  workflow in this directory runs in CI yet, headless Chrome isn't
+  installed in any job, and `build.sh` isn't either; #411 wires all three
+  together rather than bolting one more special case onto `ci.yml`.
+- A baseline/allowlist file so a wired-in CI job can gate on *new*
+  mismatches rather than the real, pre-existing gaps this run already
+  found (see "Computed-style diff workflow" above) — needed before #411
+  can gate CI, not before this tool is useful stand-alone as a report.
