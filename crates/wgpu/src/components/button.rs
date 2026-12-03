@@ -187,7 +187,14 @@ pub fn button(
 /// Always a plain [`Quad`], independent of the `slug` feature: a focus ring
 /// is a decorative affordance, not part of the chrome-fidelity contract
 /// `emit_chrome`'s fork guards (#213).
-fn emit_focus_ring(scene: &mut Scene, rect: Rect, corner_radius: f32, color: Color) {
+///
+/// `pub(crate)` (#388): [`crate::walker::render_button`] — the real,
+/// tree-walked `Button` paint path, as opposed to this module's standalone
+/// `button`/`button_with` entry points — calls this directly once it has
+/// a real keyboard-focus signal (`WgpuRenderCtx::focused_node`) to drive
+/// it with, rather than reimplementing the same ring geometry a second
+/// time.
+pub(crate) fn emit_focus_ring(scene: &mut Scene, rect: Rect, corner_radius: f32, color: Color) {
     let outset = FOCUS_RING_GAP_PX + FOCUS_RING_WIDTH_PX;
     scene.quad(Quad {
         rect: rect.expand(outset),
