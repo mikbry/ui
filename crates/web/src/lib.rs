@@ -94,6 +94,21 @@ mod tests {
         );
     }
 
+    // #400: `.card`'s default box-shadow carried `shadow-xs`'s single-layer
+    // value (`0 1px 2px 0 rgb(0 0 0 / 0.05)`) where real shadcn's `Card`
+    // uses the two-layer `shadow-sm` value — confirmed against the pinned
+    // Tailwind v4 fixture's own compiled `dist/shadcn.css`. Pins the
+    // corrected value so it can't silently regress back to the lighter tier.
+    #[test]
+    fn card_has_shadcn_shadow_sm_value() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(
+                "box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);"
+            ),
+            "`.card`'s box-shadow isn't shadcn's `shadow-sm` value"
+        );
+    }
+
     // #395: the native scrollbar `.scroll-area` relies on (see #328) rendered
     // with no theming of its own — whatever the host OS/browser defaults to
     // — while real shadcn/Radix always paints a theme-matched thumb. Pins
