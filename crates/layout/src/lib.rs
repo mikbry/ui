@@ -935,7 +935,7 @@ mod tests {
         let row = tree.push_view(root, "flex").unwrap();
         let field_wrapper = tree.push_view(row, "flex-1").unwrap();
         let long_value: String = "a".repeat(100);
-        tree.push_text_field(field_wrapper, long_value, "", "", false, false)
+        tree.push_text_field(field_wrapper, long_value, "", "", false, false, None, None)
             .unwrap();
         let button = tree
             .push_button(row, "Btn4", ButtonVariant::Primary, "", None)
