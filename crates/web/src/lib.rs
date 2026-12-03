@@ -74,3 +74,91 @@ pub use high_level::Mikui;
 // to building their own theme-picker via `View` + `Button` + an action.
 pub use render::{CustomWebRenderable, WebRendererRegistry};
 pub use renderer::WebRenderer;
+
+#[cfg(test)]
+mod tests {
+    use super::DEFAULT_COMPONENT_CSS;
+
+    // #387: `.scroll-area` is natively keyboard-focusable (Chrome grants
+    // focus to any `overflow-y: auto` container) but had no
+    // `:focus-visible` rule of its own, so the browser's native blue
+    // outline painted instead of the themed ring every other focusable
+    // component gets. Pins the rule's presence and keeps it in lockstep
+    // with `.text-field`'s established outline/offset/fallback recipe
+    // (crates/web/styles.css) so the two can't silently drift apart.
+    #[test]
+    fn scroll_area_has_a_focus_visible_rule() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area:focus-visible)"),
+            "DEFAULT_COMPONENT_CSS is missing a `.scroll-area:focus-visible` rule"
+        );
+    }
+
+    // #400: `.card`'s default box-shadow carried `shadow-xs`'s single-layer
+    // value (`0 1px 2px 0 rgb(0 0 0 / 0.05)`) where real shadcn's `Card`
+    // uses the two-layer `shadow-sm` value — confirmed against the pinned
+    // Tailwind v4 fixture's own compiled `dist/shadcn.css`. Pins the
+    // corrected value so it can't silently regress back to the lighter tier.
+    #[test]
+    fn card_has_shadcn_shadow_sm_value() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(
+                "box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);"
+            ),
+            "`.card`'s box-shadow isn't shadcn's `shadow-sm` value"
+        );
+    }
+
+    // #395: the native scrollbar `.scroll-area` relies on (see #328) rendered
+    // with no theming of its own — whatever the host OS/browser defaults to
+    // — while real shadcn/Radix always paints a theme-matched thumb. Pins
+    // the standard `scrollbar-color`/`scrollbar-width` rule plus the
+    // `::-webkit-scrollbar*` fallback pair so the minimal CSS-only fix
+    // (crates/web/styles.css) can't silently regress back to unstyled.
+    #[test]
+    fn scroll_area_has_themed_scrollbar_rules() {
+        assert!(
+            DEFAULT_COMPONENT_CSS
+                .contains("scrollbar-color: var(--border, #e4e4e7) var(--muted, #f4f4f5);"),
+            "DEFAULT_COMPONENT_CSS is missing a themed `scrollbar-color` rule on `.scroll-area`"
+        );
+        // `scrollbar-width: thin` must stay gated behind an `@supports
+        // (scrollbar-color: ...)` feature query — Safari shipped
+        // `scrollbar-width` (18.2) well before `scrollbar-color` (26.2),
+        // and WebKit disables the `::-webkit-scrollbar*` legacy fallback
+        // below as soon as `scrollbar-width` is recognized at all
+        // (webkit.org/b/258773), regardless of `scrollbar-color` support.
+        // An ungated `scrollbar-width: thin` would leave Safari
+        // 18.2–26.1 with a thin, completely unthemed scrollbar — worse
+        // than before this fix.
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains("@supports (scrollbar-color:")
+                && DEFAULT_COMPONENT_CSS.contains("scrollbar-width: thin;"),
+            "DEFAULT_COMPONENT_CSS is missing a `scrollbar-width: thin` rule gated behind an `@supports (scrollbar-color: ...)` feature query"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-track"),
+            "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-track` fallback for `.scroll-area`"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-thumb"),
+            "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-thumb` fallback for `.scroll-area`"
+        );
+    }
+
+    #[test]
+    fn scroll_area_focus_ring_matches_text_field_focus_ring() {
+        let ring_rule =
+            "{\n    outline: 2px solid var(--ring, #3b82f6);\n    outline-offset: 1px;\n  }";
+        let scroll_area_rule = format!(":where(.scroll-area:focus-visible) {ring_rule}");
+        let text_field_rule = format!(":where(.text-field:focus-visible) {ring_rule}");
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(&scroll_area_rule),
+            "`.scroll-area:focus-visible` doesn't match `.text-field:focus-visible`'s outline/offset/fallback convention"
+        );
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(&text_field_rule),
+            "`.text-field:focus-visible` rule shape changed — update this test's expected CSS to match"
+        );
+    }
+}

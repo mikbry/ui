@@ -64,8 +64,40 @@
 //!   safelists `hover:bg-accent` etc. but not every `ResolvedStyle`-parsed
 //!   state-variant/role pairing).
 //!
-//! `active:`/`focus:` have no real backend consumer yet on any backend —
-//! tracked as a follow-up, same as `mikui-wgpu` hover on a non-`Button` leaf.
+//! ## `active:`/`focus:` backend wiring (#359)
+//!
+//! #294 shipped `hover:`/`disabled:` as the load-bearing minimum and left
+//! `active:`/`focus:` undriven everywhere. #366 landed in between and gave
+//! `mikui-wgpu` a real "currently pressed" signal
+//! (`crate::walker::WalkOptions::armed_node`) for an unrelated reason (the
+//! built-in pressed look), which incidentally unblocked `active:` as a
+//! mechanical copy of the `hover:` pattern rather than the "new design
+//! model" #359 originally assumed it would need:
+//!
+//! - **`mikui-wgpu`** applies `active_colors()` in `render_button` while
+//!   `armed_node` names the button — taking precedence over the `hover:`
+//!   override per #366's existing rule that a button can only be armed
+//!   while the cursor is already over it.
+//! - **`mikui-wgpu`** applies `focus_colors()` in `render_text_field` while
+//!   `AppTree::focused_text_field` (#312) names the field — the same
+//!   "existing real state, just not yet read through `ResolvedStyle`" gap
+//!   `hover:`/`disabled:` closed for `Button` in #294.
+//!
+//! Two scopes stay deferred, each for a concrete reason named in #359's
+//! follow-up:
+//!
+//! - **`focus:` on a `Button`** needs an actual keyboard/gamepad
+//!   focus-traversal model (Tab lands on a `Button`, not just a
+//!   `TextField`) — tracked separately per #203; no such model exists in
+//!   `mikui-wgpu`'s live event loop today (confirmed: zero `KeyCode::Tab`
+//!   handling in `crates/wgpu/src/app.rs`, and `crate::input_router::InputRouter`'s
+//!   own Tab-trap has zero live call sites outside its own tests).
+//! - **`mikui-wgpu` hover on a non-`Button` leaf** stays deferred because
+//!   no non-`Button` node is hit-tested at all today — only `Button` and
+//!   `TextField` push a `HitTestEntry` in `crate::walker`, so there is no
+//!   `NodeId` a non-`Button` hover could ever observe. Widening hit-testing
+//!   to a non-interactive node like `Card` is its own design question, not
+//!   a mechanical copy of this pattern.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -274,6 +306,29 @@ impl ResolvedStyle {
     /// `mikui-console`'s `button_styled_content` are its first consumers).
     pub fn disabled_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
         self.disabled.as_ref().map(|d| (d.background, d.foreground))
+    }
+
+    /// Background/foreground override declared by an `active:` state
+    /// variant, if the class string carried one. `None` when no `active:`
+    /// token was present — see [`Self::hover_colors`], which this mirrors.
+    /// A backend only consults this while its own "currently pressed"
+    /// signal already holds; this method itself does not know whether the
+    /// node is pressed (#359 — `mikui-wgpu`'s `render_button`, reading
+    /// `crate::walker::WalkOptions::armed_node` from #366, is its first
+    /// consumer).
+    pub fn active_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
+        self.active.as_ref().map(|a| (a.background, a.foreground))
+    }
+
+    /// Background/foreground override declared by a `focus:` state
+    /// variant, if the class string carried one. `None` when no `focus:`
+    /// token was present — see [`Self::hover_colors`], which this mirrors.
+    /// A backend only consults this while its own "currently focused"
+    /// signal already holds; this method itself does not know whether the
+    /// node is focused (#359 — `mikui-wgpu`'s `render_text_field`, reading
+    /// `AppTree::focused_text_field` from #312, is its first consumer).
+    pub fn focus_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
+        self.focus.as_ref().map(|f| (f.background, f.foreground))
     }
 }
 

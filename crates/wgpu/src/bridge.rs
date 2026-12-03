@@ -173,6 +173,13 @@ pub struct WgpuRenderCtx<'a> {
     /// the full contract. `render_button` reads this to paint the button's
     /// `active_*` style while it is being pressed.
     pub armed_node: Option<NodeId>,
+    /// The `NodeId` the keyboard Tab-focus cycle currently sits on, if any
+    /// (#388) — threaded straight through from
+    /// [`crate::walker::WalkOptions::focused_node`], see that field's doc
+    /// for the full contract. `render_button` reads this to paint
+    /// `ButtonStyle::focus_ring_color` around the button, the same way
+    /// `hovered_node`/`armed_node` drive their own paint decisions.
+    pub focused_node: Option<NodeId>,
     /// Mirrors [`crate::walker::WalkOptions::slug_font_id`] (#351): the
     /// `FontId` real glyph measurement (caret/selection placement in
     /// `render_text_field`) must lay out against to match what the render
@@ -677,6 +684,7 @@ mod tests {
             scroll_content_lens: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
             slug_font_id: None,
             caret_visible: true,
         };
@@ -748,6 +756,7 @@ mod tests {
             scroll_content_lens: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
             slug_font_id: None,
             caret_visible: true,
         };
@@ -797,6 +806,7 @@ mod tests {
             scroll_content_lens: empty_scroll_offsets(),
             hovered_node: None,
             armed_node: None,
+            focused_node: None,
             slug_font_id: None,
             caret_visible: true,
         }

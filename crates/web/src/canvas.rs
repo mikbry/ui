@@ -207,6 +207,12 @@ impl CanvasApp {
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
             armed_node,
+            // #388's Tab-focus traversal is native-only (`WgpuApp`) for
+            // now — the wasm32-shaped `InputRouter` adapter this module's
+            // own doc comment already flags as a tracked, separate gap
+            // (modal-stack/Tab-focus-trap for the embedding-host canvas
+            // path) still has no live call site here.
+            focused_node: None,
         };
         let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
             Ok(output) => output,
