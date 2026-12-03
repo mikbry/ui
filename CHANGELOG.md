@@ -210,17 +210,43 @@ breaking changes can land on minor bumps).
   chromedriver): the growth write in `rebuild_and_render` now never asks
   for more height than the device can actually render, and `resize`
   (and `mount`'s own initial configure, which had the same latent gap)
-  independently clamps physical dimensions to the same limit regardless
-  of what drove the resize. **Defined fallback:** content past that
-  ceiling is clipped on the growth path specifically — never drawn, but
-  never a `configure` panic either — not independently reachable; real
-  pagination/viewport culling (already flagged as deliberately out of
-  scope in `rebuild_and_render`'s own doc comment) is the eventual fix
-  once content regularly gets this long. (A host CSS box or `min-height`
+  clamps physical dimensions to the same limit regardless of what drove
+  the resize. **Defined fallback:** content past that ceiling is clipped
+  on the growth path specifically — never drawn, but never a `configure`
+  panic either — not independently reachable; real pagination/viewport
+  culling (already flagged as deliberately out of scope in
+  `rebuild_and_render`'s own doc comment) is the eventual fix once
+  content regularly gets this long. (A host CSS box or `min-height`
   taller than the ceiling, or a `devicePixelRatio` increase after an
   earlier grow-only write already pinned a smaller height, instead hits
-  `resize`'s own clamp on a *valid* surface — that content is resampled
-  to fit the CSS box's display size, not clipped.)
+  `resize`'s own clamp on a *valid* surface — that content is uniformly
+  downscaled to fit the CSS box's display size, not clipped; see the
+  next paragraph for why "uniformly" matters.)
+
+  **Review follow-up, round 2:** `clamped_physical_size`'s first cut
+  clamped width and height *independently* — correct in isolation, but
+  every downstream CSS-to-physical conversion (`scissor_rect_px`,
+  tessellation's device-pixel snap, the Slug/backdrop adapters) recovers
+  one `device_pixel_ratio` scalar from the physical surface vs. the
+  logical scene viewport (`render::embedded::render_into` and
+  `render::Renderer::render` both derive it from the *width* axis alone)
+  and reuses that same number for the y-axis too. Clamping height alone
+  — e.g. a 1280×6000 CSS page at `devicePixelRatio: 2`, where only the
+  height axis would overflow an `8192` limit — desynced that recovered
+  ratio between axes: content and the scissor rect clipping it would
+  land at different physical y-coordinates, so a `ScrollArea`'s content
+  past the point where the axes diverged was silently misclipped or
+  invisible. (Pointer/hit-testing round-trips through the *nominal*,
+  unclamped `device_pixel_ratio` on both the multiply and divide side,
+  so it was never affected by this — only the physical-surface geometry
+  path was.) Fixed by making the clamp uniform: whenever either axis
+  would overflow, both scale down together by the same factor, so
+  `physical_width / css_width == physical_height / css_height` always
+  and that one recovered scalar stays valid for every axis. The visible
+  cost of an oversized page is therefore a uniformly lower-resolution
+  backing store, never skew — which is also what the previous paragraph's
+  "uniformly downscaled" now means precisely, replacing the former,
+  less precise "resampled" framing.
 
 - **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
   and buttons get built-in hover/press visual feedback (#366).**

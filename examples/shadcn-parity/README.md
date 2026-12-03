@@ -326,8 +326,30 @@ own doc comment) is the eventual fix once content regularly gets this
 long. (A host CSS box or `min-height` taller than the ceiling, or a
 `devicePixelRatio` increase after an earlier grow-only write already
 pinned a smaller height, instead hits `resize`'s own clamp on a *valid*
-surface — that content is resampled to fit the CSS box's display size,
-not clipped.)
+surface — that content is uniformly downscaled to fit the CSS box's
+display size, not clipped.)
+
+**The clamp must be uniform across axes, not per-axis (#374 review
+follow-up, round 2).** `clamped_physical_size`'s first cut clamped width
+and height independently — correct in isolation, but wrong once you
+follow where the numbers go next. Every CSS-to-physical conversion past
+that point (`scissor_rect_px`, tessellation's device-pixel snap, the
+Slug/backdrop adapters) recovers a single `device_pixel_ratio` scalar
+from the physical surface size vs. the logical scene viewport, derived
+from the *width* axis alone, and reuses that same number for height too.
+Clamping only the height axis (the common case here, since growth only
+ever changes height) desynced that scalar between axes: a `ScrollArea`'s
+content and the scissor rect clipping it would land at different
+physical y-coordinates past the point the axes diverged — silently
+misclipped or invisible content, not a crash, so nothing short of
+checking the actual pixel math would have caught it. Pointer/hit-testing
+was never affected (it round-trips through the nominal, unclamped ratio
+on both the multiply and divide side) — only the physical-surface
+geometry path was. Fixed by scaling both axes down together by the same
+factor whenever either would overflow, so the physical/logical ratio
+stays identical on both axes and that one recovered scalar is valid
+everywhere it's used. The cost of an oversized page is a uniformly
+lower-resolution backing store, never skew.
 
 **Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
 `Image` primitive lane yet (#250). `#mikui-canvas`'s own `touch-action:

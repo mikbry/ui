@@ -2115,6 +2115,57 @@ mod tests {
     }
 
     #[test]
+    fn scissor_rect_stays_aligned_with_drawn_content_after_a_height_only_overflow() {
+        // #374 review follow-up round 2's repro: a long page (1280x6000
+        // CSS, devicePixelRatio 2) whose height alone would blow past a
+        // representative 8192 `max_texture_dimension_2d`.
+        //
+        // This module's own `device_pixel_ratio` (above, in `render`/
+        // `render::embedded::render_into`) is recovered from the WIDTH
+        // axis alone (`target_width / scene.viewport.width`) and reused
+        // for the y-axis too, here in `scissor_rect_px`. Meanwhile actual
+        // draws (`gui_vertices`) place vertices via the GPU's own NDC ->
+        // viewport transform, which divides by the logical viewport
+        // height and multiplies by the *physical* target height directly
+        // — correct per-axis by construction, independent of any single
+        // dpr scalar. If `clamped_physical_size` clamped height alone
+        // (leaving the width-derived ratio at its unclamped value), those
+        // two y-placements would diverge; this asserts they stay in sync,
+        // which only holds when the physical size is clamped uniformly.
+        let css_width = 1280.0_f64;
+        let css_height = 6000.0_f64;
+        let dpr = 2.0_f64;
+        let max_dim = 8192;
+        let (physical_width, physical_height) =
+            crate::types::clamped_physical_size(css_width, css_height, dpr, max_dim);
+        assert_eq!(
+            physical_height, max_dim,
+            "height must actually hit the device limit for this repro to be meaningful"
+        );
+
+        let device_pixel_ratio = physical_width as f32 / css_width as f32;
+        let clip = crate::Rect::new(
+            crate::Point::new(0.0, 4500.0),
+            crate::Size::new(css_width as f32, 500.0),
+        );
+        let (_, scissor_y, _, _) = scissor_rect_px(
+            Some(clip),
+            device_pixel_ratio,
+            physical_width,
+            physical_height,
+        )
+        .expect("clip sits well within the (clamped) target bounds");
+
+        let drawn_y = (4500.0 / css_height as f32) * physical_height as f32;
+        assert!(
+            (scissor_y as f32 - drawn_y).abs() <= 2.0,
+            "scissor rect (y={scissor_y}) drifted from where content is \
+             actually drawn (y={drawn_y}) — the physical-size clamp desynced \
+             the x- and y-axis scale"
+        );
+    }
+
+    #[test]
     fn scissor_rect_px_returns_none_for_a_zero_area_clip() {
         let empty = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(0.0, 0.0));
         assert_eq!(scissor_rect_px(Some(empty), 1.0, 800, 600), None);
