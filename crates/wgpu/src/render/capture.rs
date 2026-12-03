@@ -142,6 +142,11 @@ fn draw_images(
     let mut image_textures = ImageTextures::new(device);
     let pipeline = build_image_pipeline(device, format, 1, image_textures.bind_group_layout());
     let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
+    // `scissor_rect_px`'s own y-axis ratio (#374 review follow-up round 3)
+    // — see that function's doc comment for why reusing `device_pixel_ratio`
+    // (width-derived) for the y-axis drifts from where content actually
+    // lands once `target_width`/`target_height` carry independent rounding.
+    let device_pixel_ratio_y = target_height as f32 / scene.viewport.height.max(1.0);
 
     // Recompute the clip stack from the same `Clip` commands the triangle
     // lane's own pass already consumed — the two passes derive it
@@ -199,6 +204,7 @@ fn draw_images(
                     let Some((x, y, w, h)) = scissor_rect_px(
                         clip_stack.last().copied(),
                         device_pixel_ratio,
+                        device_pixel_ratio_y,
                         target_width,
                         target_height,
                     ) else {

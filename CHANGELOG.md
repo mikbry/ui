@@ -248,6 +248,40 @@ breaking changes can land on minor bumps).
   "uniformly downscaled" now means precisely, replacing the former,
   less precise "resampled" framing.
 
+  **Review follow-up, round 3:** round 2's "one recovered scalar stays
+  valid for every axis" claim was still slightly wrong — not from
+  per-axis clamping anymore (round 2 fixed that), but from a step round 2
+  didn't account for: `physical_width`/`physical_height` are each rounded
+  to their own nearest integer independently, since a GPU surface can
+  only have integer pixel dimensions. `clamped_physical_size`'s
+  *pre-rounding* scale is identical on both axes, but `physical_width /
+  css_width` and `physical_height / css_height` — the two ways
+  `render::embedded::render_into`/`render::Renderer::render` could
+  recover that scale from the rounded integers — agree only to within
+  rounding, not exactly. For a 390×6000 CSS page at `devicePixelRatio: 2`
+  against an `8192` limit, `physical_width` rounds to `532`:
+  `532 / 390 ≈ 1.3641` vs. `8192 / 6000 ≈ 1.3653` — close, but reusing the
+  *width*-derived value for the y-axis in `scissor_rect_px` (as both
+  renderers' single `device_pixel_ratio` did) still misplaced a clip at
+  logical y=4500 by ~6 physical px (landing at ~6138 instead of the
+  content's actual 6144) — the same misclipping-content failure mode as
+  round 2, just from rounding drift instead of per-axis clamping. Fixed
+  by giving `scissor_rect_px` **two** ratios, `device_pixel_ratio_x` and
+  `device_pixel_ratio_y`, each computed the same way
+  `device_pixel_ratio` always was — `target_dimension / viewport_dimension`
+  — just per axis instead of reusing one axis's value for the other. This
+  is exactly how content is actually drawn (the GPU's own NDC → viewport
+  transform maps each axis through its own `target_dimension /
+  viewport_dimension`), so the scissor rect and the content it clips now
+  use the identical per-axis math, not a reconstruction of it. Scoped to
+  `scissor_rect_px` only — the hard, content-visibility-affecting clip
+  boundary — not to tessellation's device-pixel snap or the Slug
+  adapter's baseline snap/dilation, which stay on the shared
+  width-derived scalar: those are sub-pixel cosmetic nudges bounded by at
+  most ~0.5 physical px of snap-grid drift, not a visibility bug, and
+  fixing them would mean changing `mikui-vector2d-wgpu`'s public API for
+  no correctness gain.
+
 - **`mikui-wgpu`'s default theme now matches shadcn's real neutral palette,
   and buttons get built-in hover/press visual feedback (#366).**
   `WgpuTheme::default()` previously shipped a warm, saturated "gold HUD"

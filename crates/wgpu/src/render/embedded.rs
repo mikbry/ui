@@ -370,6 +370,12 @@ impl EmbeddedRenderer {
 
         let (target_width, target_height) = target_size;
         let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
+        // `scissor_rect_px`'s own y-axis ratio (#374 review follow-up round
+        // 3) — see that function's doc comment for why reusing
+        // `device_pixel_ratio` (width-derived) for the y-axis drifts from
+        // where content actually lands once `target_width`/`target_height`
+        // carry independent rounding.
+        let device_pixel_ratio_y = target_height as f32 / scene.viewport.height.max(1.0);
 
         // #259: when a Slug font is selected, expand every component's
         // `Primitive::Text` into Slug + (per-run/per-glyph fallback) bitmap
@@ -580,9 +586,13 @@ impl EmbeddedRenderer {
             // sets its own scissor rect explicitly, even back to the full
             // target for an unclipped one, since the state persists across
             // draws within this one pass.
-            let Some((x, y, width, height)) =
-                scissor_rect_px(draw.clip(), device_pixel_ratio, target_width, target_height)
-            else {
+            let Some((x, y, width, height)) = scissor_rect_px(
+                draw.clip(),
+                device_pixel_ratio,
+                device_pixel_ratio_y,
+                target_width,
+                target_height,
+            ) else {
                 continue;
             };
             pass.set_scissor_rect(x, y, width, height);

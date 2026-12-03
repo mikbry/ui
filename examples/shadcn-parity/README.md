@@ -351,6 +351,37 @@ stays identical on both axes and that one recovered scalar is valid
 everywhere it's used. The cost of an oversized page is a uniformly
 lower-resolution backing store, never skew.
 
+**That recovered scalar still wasn't exact — integer rounding, not
+clamping, this time (#374 review follow-up, round 3).** Round 2's fix
+made the *pre-rounding* scale identical on both axes, but
+`physical_width`/`physical_height` are each rounded to their own
+nearest integer independently (a GPU surface needs integer pixel
+dimensions), and reconstructing a ratio by dividing one of those rounded
+integers back by its own logical dimension doesn't exactly match doing
+the same for the other axis. For a 390×6000 CSS page at
+`devicePixelRatio: 2` against an `8192` limit: `physical_width` rounds
+to `532`, so `532 / 390 ≈ 1.3641` — close to, but not exactly,
+`8192 / 6000 ≈ 1.3653`. Reusing the width-derived value for the y-axis
+in `scissor_rect_px` (as the single `device_pixel_ratio` always did)
+still misplaced a clip at logical y=4500 by about 6 physical px —
+the same misclipping-content failure mode as round 2, just from
+rounding drift instead of per-axis clamping, not a crash either time.
+Fixed by giving `scissor_rect_px` **two** ratios instead of one —
+`device_pixel_ratio_x` and `device_pixel_ratio_y`, each computed the
+same way the shared scalar always was (`target_dimension /
+viewport_dimension`), just per axis rather than reused across axes. This
+matches exactly how content is actually drawn: the GPU's own NDC →
+viewport transform maps each axis through its own `target_dimension /
+viewport_dimension`, so the scissor rect and the content it clips now
+share the identical per-axis math instead of one axis reconstructing
+the other's. Scoped to `scissor_rect_px` alone — the hard,
+content-visibility-affecting clip boundary — not to tessellation's
+device-pixel snap or the Slug adapter's baseline snap/dilation, which
+stay on the shared scalar: those are sub-pixel cosmetic nudges (at most
+~0.5 physical px of snap-grid drift), not a visibility bug, and fixing
+them would mean changing `mikui-vector2d-wgpu`'s public API for no
+correctness gain.
+
 **Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
 `Image` primitive lane yet (#250). `#mikui-canvas`'s own `touch-action:
 none` (webgpu.html) blocks touch panning over the whole canvas now that
