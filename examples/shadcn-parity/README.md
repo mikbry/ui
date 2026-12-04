@@ -208,22 +208,38 @@ state machines (`PointerState`, `ScrollState`) the native `InputRouter`
 (#176) is itself built from — see `crates/web/src/canvas.rs`'s module docs
 for exactly what is and isn't reused, and why.
 
-**Layout + fonts (#374).** The shared `card()`/`buttons()`/`inputs()`/
-`scroll_area()` fixture's `parity-*` classes carry `mikui-layout`-native
-utility tokens (`flex`, `gap-*`, `items-center`, `h-48`) alongside the
-semantic names `mikui.css` styles the DOM pane with — pixel-matched to that
-file's own rules — so the canvas pane's card header/content/footer,
-button rows, and `ScrollArea` actually lay out (side-by-side rows, real
-gaps, a bounded/clipped scroll box) instead of block-stacking every node
-full-width top to bottom in raw tree order. `canvas_start` also registers
-the same Abel SFNT face (Google Fonts, SIL Open Font License 1.1)
+**Layout + fonts (#374, #381).** The shared `card()`/`buttons()`/
+`inputs()`/`scroll_area()` fixture's `parity-*` classes carry
+`mikui-layout`-native utility tokens (`flex`, `gap-*`, `items-center`,
+`h-48`) alongside the semantic names `mikui.css` styles the DOM pane with
+— pixel-matched to that file's own rules — so the canvas pane's card
+header/content/footer, button rows, and `ScrollArea` actually lay out
+(side-by-side rows, real gaps, a bounded/clipped scroll box) instead of
+block-stacking every node full-width top to bottom in raw tree order.
+`canvas_start` also registers a real SFNT face, routed through
+`mikui_web::canvas::mount`'s `CompositeTextSystem` + `FontId` parameters —
+real anti-aliased glyphs instead of the pre-#374 bare `BitmapTextSystem`
+default. #374 first wired in the same condensed-display Abel face
 `examples/host-embed-wgpu`/`native-showcase` register for the native Slug
-lane, routed through `mikui_web::canvas::mount`'s `CompositeTextSystem` +
-`FontId` parameters — real anti-aliased glyphs instead of the pre-#374
-bare `BitmapTextSystem` default. Abel is a condensed display face, so it
-won't match shadcn/ui's own sans-serif typeface shape pixel-for-pixel —
-a known, accepted divergence (the comparison table above is DOM-vs-shadcn
-only and doesn't cover the canvas pane, so it isn't listed there).
+lane; that cleared the "blocky bitmap glyph, garbled characters" bug, but
+Abel didn't match shadcn/ui's own sans-serif typeface shape (the
+comparison table above is DOM-vs-shadcn only and doesn't cover the canvas
+pane, so this wasn't listed there). #381 resolved that by swapping the
+canvas-pane fixture (only — the native examples above stay on Abel) to
+Lato (Google Fonts, SIL Open Font License 1.1): a non-condensed,
+general-purpose sans and a much closer shape match. The issue's suggested
+Inter/Geist were ruled out — `mikui-text`'s narrow SFNT decoder (ADR 0002's
+"own the stack") rejects composite `glyf` glyphs, and both faces' default
+instances render their `i`, `j`, and `·` (U+00B7, used in this fixture's
+"3 members · 2 pending invites") as composite glyphs, confirmed by
+decoding each one with this exact decoder. Lato's static build decodes
+entirely through that decoder for every glyph this fixture renders (see
+`crates/text/tests/fixtures/lato/PROVENANCE.md` and
+`sfnt_lato.rs`). It's still not pixel-identical to shadcn/ui's own
+system-font stack (`tokens.css`'s `--font-sans`) — no open-license static
+TrueType face can be, since that stack resolves to whatever sans-serif
+font the visiting OS/browser supplies — but it's a representative,
+narrow-decoder-compatible general sans rather than a display face.
 
 **`ScrollArea.shrink-0` (#374 review round 2).** Real CSS-pixel-matched
 spacing on the card/button-row/input-row above the `ScrollArea` means that
