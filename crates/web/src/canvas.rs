@@ -55,7 +55,27 @@
 //! scrolled out of view inside a `ScrollArea` back into view — the native
 //! `WgpuApp::scroll_into_view` counterpart (#388 review follow-up) is a
 //! tracked follow-up here, out of this issue's stated scope (Shift+Tab +
-//! wraparound parity, not scroll positioning).
+//! wraparound parity, not scroll positioning); tracked as #416.
+//!
+//! Two more, web-specific (no native counterpart) (#391 review):
+//!
+//! - With two or more focusable nodes, [`CanvasApp::apply_tab_press`]
+//!   always claims Tab/Shift+Tab (`event.prevent_default()`), so a
+//!   keyboard user can never Tab *out* of the canvas into the rest of the
+//!   page while it's focused — the wraparound #391's own scope explicitly
+//!   asked for ("matching #388's native behavior exactly") means Tab
+//!   cycles forever within the canvas instead. Native has no equivalent:
+//!   a winit window's Tab scope ends at the OS window, with no "rest of
+//!   the page" to escape into.
+//! - DOM focus can land on the canvas (via the browser's own default Tab
+//!   action, `canvas.set_tab_index(0)`) *before* a single `keydown` of
+//!   ours ever fires on it — that default action happens as a
+//!   consequence of a `keydown` that actually fired on whatever element
+//!   *previously* had focus, not on the canvas. `focused_node` stays
+//!   `None` through that transition, so the very first Tab **press
+//!   *inside* the canvas** correctly focuses (and rings) the first entry,
+//!   but Tab-ing *into* the canvas from elsewhere on the page shows no
+//!   ring at all until that next press.
 //!
 //! ## Fonts (#374)
 //!
@@ -447,6 +467,12 @@ impl CanvasApp {
         // Decided regardless of whether `click` also fires an action, same
         // as the native `WgpuApp`'s own `MouseInput` handling.
         self.handle_text_field_focus_click(click.map(|c| c.node));
+        // #391: a click's keyboard-focus consequence, independent of the
+        // text-editing one above — see `clicked_keyboard_focus`'s own doc
+        // for why a `Button` click still clears a stale Tab-focus ring even
+        // though it changes nothing `handle_text_field_focus_click` cares
+        // about, same as the native `WgpuApp::sync_focused_node_on_click`.
+        self.focused_node = clicked_keyboard_focus(self.core.tree(), click.map(|c| c.node));
         if let Some(click) = click {
             self.fire_action(click);
         }
@@ -552,8 +578,19 @@ impl CanvasApp {
     /// focus by some other means — and the next `keydown` the canvas
     /// receives (once it regains focus) would silently resume editing a
     /// field the user never re-clicked.
+    ///
+    /// Also clears [`CanvasApp::focused_node`] (#391), same reasoning: a
+    /// Tab-focused `Button`'s ring is purely a keyboard-focus indicator, so
+    /// it must not keep painting once the canvas itself no longer holds
+    /// real DOM keyboard focus at all — e.g. Tab away from a lone
+    /// focusable `Button` (where [`CanvasApp::apply_tab_press`] correctly
+    /// declines to claim the keypress, letting the browser's own default
+    /// Tab action move DOM focus off the canvas) must not leave that
+    /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
-        if self.core.tree_mut().blur_text_field() {
+        let blurred_text_field = self.core.tree_mut().blur_text_field();
+        let cleared_focus_ring = self.focused_node.take().is_some();
+        if blurred_text_field || cleared_focus_ring {
             self.rebuild_and_render();
         }
     }
@@ -717,6 +754,27 @@ fn next_tab_focus(order: &[NodeId], current: Option<NodeId>, shift: bool) -> Opt
         }
     };
     Some(order[next])
+}
+
+/// Pure decision for what a mouse click does to [`CanvasApp::focused_node`]
+/// (#391), mirroring `mikui_wgpu::app::WgpuApp::sync_focused_node_on_click`
+/// exactly: a click on an enabled `TextField` sets it; any other outcome —
+/// a miss, a `Button`, anything else — clears it, so a Tab-focused
+/// `Button`'s ring never lingers once the mouse clicks elsewhere (real
+/// `:focus-visible` convention: a mouse-driven focus change shows no ring
+/// of its own). Keeping `focused_node` in sync with every click, not just
+/// Tab presses, means the next Tab press's "current position" reflects
+/// whatever the mouse just focused, same as native — without this, Tab to
+/// a `Button` (ring shows), then clicking a `TextField` elsewhere would
+/// leave the `Button`'s ring painted (nothing clears `focused_node`) while
+/// the `TextField` separately shows a caret, and the *next* Tab press
+/// would resume from the stale `Button` position instead of the field the
+/// user just clicked.
+fn clicked_keyboard_focus(tree: &AppTree, clicked: Option<NodeId>) -> Option<NodeId> {
+    clicked.filter(|&id| {
+        tree.get(id)
+            .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+    })
 }
 
 /// Sync `tree`'s own `TextField` focus to a newly Tab-focused `new_focus`
@@ -1275,12 +1333,22 @@ mod tests {
 
     // `wasm_bindgen_test` is required (not plain `#[test]`) because this
     // whole crate target is `wasm32-unknown-unknown` when `webgpu` is
-    // enabled — the Rust native test harness doesn't run there at all. CI
-    // only compiles these (`cargo test -p mikui-web --target
-    // wasm32-unknown-unknown --no-run`, no browser/chromedriver available);
-    // running them for real is `wasm-pack test --headless --chrome
-    // crates/web --features webgpu` locally, same documented gap as every
-    // other `#[wasm_bindgen_test]` in this crate.
+    // enabled — the Rust native test harness doesn't run there at all.
+    // No CI job test-compiles `mikui-web --features webgpu` for wasm32
+    // today (#391 review: checked the actual `ci.yml` — its wasm32+webgpu
+    // leg only `cargo build`s, never `cargo test`s; the separate
+    // `--no-run` "Compile mikui-web tests" step doesn't pass `--features
+    // webgpu` at all, so it never touches this module either), so this
+    // suite isn't even compile-checked by CI, let alone executed.
+    // `cargo test -p mikui-web --target wasm32-unknown-unknown --features
+    // webgpu --no-run --locked` is the local compile check. This module
+    // has no `wasm_bindgen_test_configure!(run_in_browser)` (unlike
+    // `crates/web/tests/dispatch_scope.rs`/`text_field_attrs.rs`, which
+    // do), so `wasm-pack test --headless --chrome` skips it outright
+    // ("only configured to run in node.js") — every test below is a pure
+    // function with no real `web_sys`/DOM/GPU call, so `wasm-pack test
+    // --node crates/web --features webgpu` is what actually runs them
+    // (confirmed empirically, #391 review).
 
     // `clamped_physical_size`/`growth_target`'s own regression coverage
     // (#374 review follow-up to round 5's content-driven canvas growth)
@@ -1692,6 +1760,46 @@ mod tests {
             app.tree().focused_text_field(),
             None,
             "Tab landing on a plain Button must blur the previously-focused field"
+        );
+    }
+
+    /// #391: [`clicked_keyboard_focus`] must set `focused_node` for a
+    /// click on an enabled `TextField`, and clear it for every other
+    /// outcome (a miss, a `Button`, a disabled `TextField`) — mirroring
+    /// `WgpuApp::sync_focused_node_on_click`'s exact rule, so a stale
+    /// Tab-focused `Button`'s ring can never outlive a later click.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clicked_keyboard_focus_tracks_only_text_field_clicks() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let app = CoreMikui::new()
+            .child(Button::new("Save").on_press(|| {}))
+            .child(TextField::new("hi"))
+            .child(TextField::new("bye").disabled(true));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let button = root.children[0];
+        let field = root.children[1];
+        let disabled_field = root.children[2];
+
+        assert_eq!(
+            clicked_keyboard_focus(app.tree(), Some(field)),
+            Some(field),
+            "clicking an enabled TextField must set focused_node to it"
+        );
+        assert_eq!(
+            clicked_keyboard_focus(app.tree(), Some(button)),
+            None,
+            "clicking a Button must clear focused_node, not set it to the Button"
+        );
+        assert_eq!(
+            clicked_keyboard_focus(app.tree(), Some(disabled_field)),
+            None,
+            "clicking a disabled TextField must not set focused_node"
+        );
+        assert_eq!(
+            clicked_keyboard_focus(app.tree(), None),
+            None,
+            "a miss must clear focused_node"
         );
     }
 }
