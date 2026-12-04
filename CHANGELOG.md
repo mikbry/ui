@@ -99,6 +99,21 @@ breaking changes can land on minor bumps).
   discussion for why each is a genuine blocker, not a scope cut.
 
 ### Fixed
+- **`shadcn-parity`'s WebGPU canvas scrollbar thumb/track was sized to the
+  whole canvas instead of the `ScrollArea`'s own box (#414).** `mikui-layout`
+  had no `w-*` width scale — only `h-*` — so a flex-column child with no
+  explicit width stretched to the column's full cross-axis size by default;
+  `scroll_area()`'s canvas fixture had no width class at all, so its
+  192px-tall, 320px-wide (`h-48 w-80`, matching the DOM pane's `width:
+  20rem`) box stretched to the canvas's full width — so the scrollbar track
+  `render_scroll_area` paints at the box's own right edge landed at the far
+  right of the canvas instead of right after the item rows. Added
+  `ResolvedStyle::width`/`w-*` (a numeric scale token, same pattern as
+  `h-*`) and an `explicit_width_px` override in `layout_container` (plus
+  `natural_width`/`min_content_width`) that wins over the default stretch
+  alignment, the same way `h-*` already overrides the main axis; the
+  fixture now carries `w-80`. Confirmed via a before/after screenshot —
+  `examples/shadcn-parity/screenshots/webgpu-scroll-area-414-{before,after}.png`.
 - **The WebGPU canvas pane's layout and text were badly broken vs. the
   shadcn/mikui-web DOM parity panes (#374).** The shared `card()`/
   `buttons()`/`inputs()`/`scroll_area()` parity fixture

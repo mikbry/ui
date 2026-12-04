@@ -14,7 +14,7 @@
 //! and any typo, with a hard panic at `Mikui::child`. #269 replaces that with:
 //!
 //! - **Scale-based matching** — a numeric utility (`gap-*`, `p-*`, `px-*`,
-//!   `py-*`, `mb-*`, `mt-*`, `h-*`, `space-x-*`, `space-y-*`) is valid for
+//!   `py-*`, `mb-*`, `mt-*`, `h-*`, `w-*`, `space-x-*`, `space-y-*`) is valid for
 //!   *any* non-negative integer suffix, not just the handful of literals the
 //!   showcase happened to use. `justify-*` is valid for any value in a
 //!   defined set (`start`/`center`/`between`/`end`/`around`/`evenly`), not
@@ -245,6 +245,11 @@ pub struct ResolvedStyle {
     /// `height_auto = true` distinguishes `h-auto` from "not set".
     pub height: Option<u32>,
     pub height_auto: bool,
+    /// w-* — width: `Some(n)` for w-N, `None` for content/stretch-driven
+    /// (default). Unlike `height` there is no `w-auto` token yet — nothing
+    /// has needed to request it explicitly, since content/stretch-driven
+    /// is already what an unset width means.
+    pub width: Option<u32>,
     /// max-w-4xl etc — only `max_w_4xl` is in T1 today.
     pub max_w_4xl: bool,
     /// Text size + weight + alignment.
@@ -577,6 +582,10 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
         out.height = Some(n);
         return true;
     }
+    if let Some(n) = scale_suffix(token, "w-") {
+        out.width = Some(n);
+        return true;
+    }
 
     false
 }
@@ -890,6 +899,16 @@ mod tests {
         // floor — see `ResolvedStyle::shrink_0`'s own doc.
         let r = StyleClass::from_str("h-48 shrink-0").parse().unwrap();
         assert!(r.shrink_0);
+        assert_eq!(r.height, Some(48));
+        assert_eq!(r.unknown_count, 0);
+    }
+
+    #[test]
+    fn w_scale_resolves_like_h_scale_and_is_not_unknown() {
+        // #414: `w-*` is the same scale-suffix pattern as `h-*` (#269), just
+        // for the cross axis — see `ResolvedStyle::width`'s own doc.
+        let r = StyleClass::from_str("w-80 h-48").parse().unwrap();
+        assert_eq!(r.width, Some(80));
         assert_eq!(r.height, Some(48));
         assert_eq!(r.unknown_count, 0);
     }
