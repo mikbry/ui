@@ -62,10 +62,21 @@
      focusable (so arrow keys can scroll it) with no explicit `tabindex`,
      but without a `:focus-visible` rule of its own it paints the browser's
      native blue outline instead of the themed ring every other focusable
-     component gets. Same recipe as `.text-field:focus-visible` below. */
+     component gets. Same recipe as `.text-field:focus-visible` below.
+     `outline: 2px solid transparent` (not `none`) is a required
+     `forced-colors` fallback, not dead code — Windows High Contrast /
+     `forced-colors: active` strips `box-shadow` entirely, so a keyboard
+     user there would see no focus indicator at all without a real
+     `outline` for it to recolor. Normal rendering is unaffected: a
+     transparent outline paints nothing. Same pattern Tailwind's
+     `outline-none` utility and Radix's own `scroll-area-viewport`
+     (`focus-visible:outline-1`, see examples/shadcn-parity/shadcn.html)
+     rely on. */
   :where(.scroll-area:focus-visible) {
-    outline: 2px solid var(--ring, #3b82f6);
-    outline-offset: 1px;
+    border-color: var(--ring, #3b82f6);
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);
   }
 
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
@@ -105,9 +116,11 @@
   }
 
   /* #312: a real <input>, styled through the same opt-in recipe as .card
-     above. aria-invalid is the shadcn convention (not a built-in shadcn
-     Input visual, but mikui's own visible treatment for it, matching
-     mikui-wgpu's destructive-stroke chrome and mikui-console's marker). */
+     above. aria-invalid is the shadcn convention — shadcn's own
+     `input.tsx` keys an `aria-invalid:*` style override off this same
+     attribute (see #394's `:focus-visible[aria-invalid]` rule below) —
+     and mikui-web's visible treatment for it also matches
+     mikui-wgpu's destructive-stroke chrome and mikui-console's marker. */
   :where(.text-field) {
     background-color: var(--background, #fff);
     color: var(--foreground, #18181b);
@@ -117,9 +130,13 @@
     font-size: inherit;
   }
 
+  /* See the `.scroll-area:focus-visible` comment above: the transparent
+     `outline` (not `none`) is the required `forced-colors` fallback. */
   :where(.text-field:focus-visible) {
-    outline: 2px solid var(--ring, #3b82f6);
-    outline-offset: 1px;
+    border-color: var(--ring, #3b82f6);
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);
   }
 
   :where(.text-field:disabled) {
@@ -129,5 +146,23 @@
 
   :where(.text-field[aria-invalid="true"]) {
     border-color: var(--destructive, #dc2626);
+  }
+
+  /* #394: shadcn's invalid input also switches the *ring* to a
+     destructive tint while focused (`aria-invalid:ring-destructive/20`),
+     not just the border above — without this, focusing an invalid field
+     painted the ordinary `--ring` box-shadow on top of the red border. */
+  :where(.text-field:focus-visible[aria-invalid="true"]) {
+    border-color: var(--destructive, #dc2626);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #dc2626) 20%, transparent);
+  }
+
+  /* shadcn's own aria-invalid ring goes to 40% opacity under `.dark`
+     (`dark:aria-invalid:ring-destructive/40`) — brighter than light mode's
+     20% so the tint stays visible against a dark background. `WebApp`
+     applies `.dark` to `<body>` (see examples/shadcn-parity/README.md's
+     "Theming mechanism" row), so it's a reachable ancestor here. */
+  :where(.dark .text-field:focus-visible[aria-invalid="true"]) {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #dc2626) 40%, transparent);
   }
 }
