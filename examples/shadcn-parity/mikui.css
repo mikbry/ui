@@ -131,10 +131,14 @@
   max-width: 20rem;
 }
 
-/* input.tsx carries `text-base md:text-sm` — 16px below Tailwind's default
-   `md:` breakpoint (768px), 14px at/above it. tokens.css's flat
-   `font-size: 14px` on `body` only matches the latter; this rule restores
-   the narrow-viewport divergence (#393).
+/* input.tsx carries `text-base md:text-sm` — 1rem below Tailwind's default
+   `md:` breakpoint (768px), 0.875rem at/above it, each with its own
+   unitless line-height (`--text-base--line-height`/`--text-sm--line-height`
+   in dist/shadcn.css). tokens.css's flat `font-size: 14px` on `body` only
+   matches the latter; this rule restores the narrow-viewport divergence
+   (#393). font-size/line-height (#404): previously hardcoded in `px` with
+   no line-height at all, diverging from shadcn's rem-relative, UA-default-
+   overriding values the moment a user's root font-size differs from 16px.
    height/border-radius (#399): the library's `.text-field` recipe
    (crates/web/styles.css) sets no explicit height (padding+line-height-
    derived, landing short of shadcn's fixed 36px) and reads the flat
@@ -146,12 +150,14 @@
   width: 100%;
   height: 2.25rem; /* shadcn input.tsx's h-9 */
   border-radius: var(--radius-md); /* shadcn input.tsx's rounded-md */
-  font-size: 16px;
+  font-size: 1rem; /* shadcn's text-base: var(--text-base) */
+  line-height: 1.5; /* shadcn's --text-base--line-height: calc(1.5/1) */
 }
 
 @media (min-width: 768px) {
   .text-field.parity-input {
-    font-size: 14px;
+    font-size: 0.875rem; /* shadcn's md:text-sm: var(--text-sm) */
+    line-height: calc(1.25 / 0.875); /* shadcn's --text-sm--line-height */
   }
 }
 
