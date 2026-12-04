@@ -354,6 +354,45 @@
           document.documentElement.dataset.tabInBackwardConsumed = String(!notPrevented);
         }
 
+        // `?testTabOutAndBackIn=1` (webgpu-smoke.mjs only, #423 review
+        // round 3): locks in a known gap rather than letting it regress
+        // silently either direction. A `FocusEvent` with no
+        // `related_target` at all isn't unique to an OS-level window/app
+        // focus change (a round-3 fix attempt assumed it was, stashing and
+        // restoring the last-focused node for exactly that case) — Tabbing
+        // *out* past the last stop and then back *in* produces the exact
+        // same null `related_target` whenever the canvas is its
+        // document's only/first Tab stop (true of this fixture, and of
+        // any iframed embedding of it), since there's nothing before it
+        // to carry a `relatedTarget` on the way back. A stash keyed only
+        // on "was there a related_target" can't tell that apart from a
+        // real window-switch-and-back, and restoring the last-focused
+        // (last-in-cycle) node there makes `at_tab_cycle_boundary` fire on
+        // every subsequent forward Tab, permanently trapping forward
+        // progress at the last stop — the opposite of what #423's
+        // original keyboard-trap fix was for. So: Tab to the third stop,
+        // Tab again (escapes, not consumed), simulate "focus returned
+        // with nothing before it" via a direct `blur()`/`focus()` pair
+        // (indistinguishable, from here, from a real window-switch
+        // return), then Tab once more — current, deliberate behavior is
+        // that this lands back on the *first* stop, so this last Tab is
+        // consumed (moves to the second), not left alone.
+        if (params.get('testTabOutAndBackIn') === '1') {
+          const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', bubbles: true, cancelable: true,
+          }));
+          canvas.focus();
+          tab();
+          tab();
+          const escapedNotPrevented = tab();
+          canvas.blur();
+          canvas.focus();
+          const reentryTabNotPrevented = tab();
+          document.documentElement.dataset.tabOutAndBackInEscaped = String(escapedNotPrevented);
+          document.documentElement.dataset.tabOutAndBackInReentryConsumed =
+            String(!reentryTabNotPrevented);
+        }
+
         // `?testClickThenFocusIn=1` (webgpu-smoke.mjs only, #423 review
         // round 2): `CanvasApp::handle_text_field_focus_click`'s own
         // `canvas.focus()` call (for a click landing on an enabled

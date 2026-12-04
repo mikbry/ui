@@ -65,6 +65,27 @@
 //! the arriving `FocusEvent`'s own `related_target` rather than needing
 //! Shift-key state a `FocusEvent` doesn't carry.
 //!
+//! A `FocusEvent` with no `related_target` at all lands on the *first*
+//! Tab-order entry unconditionally, even when the canvas just escaped its
+//! own cycle via [`at_tab_cycle_boundary`] and the user immediately Tabs
+//! back in (#423 review round 3) — a null `related_target` isn't unique
+//! to an OS-level window/app focus change, it's also exactly what
+//! Tab-escaping and then Tab-returning produces whenever the canvas is
+//! its document's only/first Tab stop, true of every one of this
+//! fixture's own canvas panes (each `webgpu.html` is loaded inside an
+//! `<iframe>` by `examples/shadcn-parity/index.html`, so there's nothing
+//! before the canvas in *its* document to carry a `relatedTarget` on the
+//! way back either way). A fix attempt that stashed and restored the
+//! last-focused node on exactly that signal (unable to tell the two cases
+//! apart from a bare `FocusEvent`) was reverted after a regression test
+//! (`?testTabOutAndBackIn=1` in `webgpu-smoke.mjs`) demonstrated it
+//! permanently traps forward Tab progress at the last stop once reached
+//! once — the same class of bug #423 itself was filed over. Landing on
+//! the first entry every time is simpler and never traps; it just means
+//! a real OS-level window-switch-and-back mid-edit on e.g. the third of
+//! three fields currently re-focuses the first field instead of where you
+//! left off, same as a fresh Tab-in would.
+//!
 //! ## Fonts (#374)
 //!
 //! [`mount`] takes the [`TextSystem`] and (optionally) a registered
@@ -169,16 +190,6 @@ struct CanvasApp {
     /// moment later by `on_pointer_up`'s own correct decision, but still
     /// wrong, wasted work in between.
     pointer_press_active: bool,
-    /// Snapshot of [`CanvasApp::focused_node`] taken by
-    /// [`CanvasApp::on_canvas_blur`] just before it clears it (#423 review
-    /// round 3). [`CanvasApp::on_canvas_focus`] restores this instead of
-    /// falling back to the first Tab-order entry when DOM focus returns
-    /// with no `related_target` at all — the shape an OS-level window/app
-    /// focus change leaves (unlike a Tab or click to/from another page
-    /// element, which always has one), so without this, switching away
-    /// and back while editing e.g. the third of three fields would
-    /// silently land back on the first instead.
-    focus_before_blur: Option<NodeId>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -630,16 +641,7 @@ impl CanvasApp {
     /// declines to claim the keypress, letting the browser's own default
     /// Tab action move DOM focus off the canvas) must not leave that
     /// `Button`'s ring stuck on screen.
-    ///
-    /// Stashes whatever was focused into [`CanvasApp::focus_before_blur`]
-    /// first (#423 review round 3), *every* time this runs — so
-    /// [`CanvasApp::on_canvas_focus`] can restore it if DOM focus returns
-    /// with no `related_target` at all (switching OS-level window/app
-    /// focus away and back, not a Tab/click to or from another page
-    /// element), rather than resetting to the first Tab-order entry as if
-    /// nothing had been focused before.
     fn on_canvas_blur(&mut self) {
-        self.focus_before_blur = self.focused_node;
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             self.rebuild_and_render();
         }
@@ -659,16 +661,9 @@ impl CanvasApp {
     /// at all until their *next* keypress.
     ///
     /// `related_target` is the DOM `FocusEvent`'s own field of that name —
-    /// the element that just lost focus, if any. When `Some`, it tells a
-    /// forward Tab-in from a backward Shift+Tab-in (a `FocusEvent` carries
-    /// no Shift-key state of its own) via [`tab_in_entry`]'s own doc. When
-    /// `None` — an OS-level window/app focus change, not a Tab/click
-    /// to/from another page element, which always has a `related_target`
-    /// — [`CanvasApp::focus_before_blur`]'s own stash is restored instead,
-    /// if it's still a valid entry in the current `focus_order` (#423
-    /// review round 3); only falls back to [`tab_in_entry`]'s first-entry
-    /// default when there's no usable stash (a fresh page load, or the
-    /// stashed node no longer exists/is no longer focusable).
+    /// the element that just lost focus, if any — used to tell a forward
+    /// Tab-in from a backward Shift+Tab-in (a `FocusEvent` carries no
+    /// Shift-key state of its own) via [`tab_in_entry`]'s own doc.
     ///
     /// Does nothing when [`CanvasApp::pointer_press_active`] is set (that
     /// field's own doc covers why: the browser's native mousedown-driven
@@ -689,9 +684,9 @@ impl CanvasApp {
             return;
         }
         let order = focus_order(self.core.tree(), &self.layouts);
-        let arrived_from_after =
-            related_target.map(|related| node_follows(self.canvas.unchecked_ref(), &related));
-        let Some(entry) = focus_in_entry(&order, self.focus_before_blur, arrived_from_after) else {
+        let arrived_from_after = related_target
+            .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
+        let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
             return;
         };
         self.focused_node = Some(entry);
@@ -907,30 +902,6 @@ fn tab_in_entry(order: &[NodeId], arrived_from_after: bool) -> Option<NodeId> {
         order.last().copied()
     } else {
         order.first().copied()
-    }
-}
-
-/// [`CanvasApp::on_canvas_focus`]'s full entry decision (#423 review round
-/// 3), pulled out as a free function purely so it's testable without a
-/// real DOM `Node`. `arrived_from_after` is `None` when the arriving
-/// `FocusEvent` had no `related_target` at all — the shape an OS-level
-/// window/app focus change leaves, as opposed to a Tab or click to/from
-/// another page element, which always has one — in which case `stash`
-/// (`CanvasApp::focus_before_blur`'s snapshot from just before the
-/// matching blur) is restored instead, as long as it's still present in
-/// `order`; otherwise (a fresh page load, or the stashed node no longer
-/// focusable) falls back to the first entry, same as a plain forward
-/// Tab-in. `Some(bool)` delegates to [`tab_in_entry`] as before.
-fn focus_in_entry(
-    order: &[NodeId],
-    stash: Option<NodeId>,
-    arrived_from_after: Option<bool>,
-) -> Option<NodeId> {
-    match arrived_from_after {
-        None => stash
-            .filter(|id| order.contains(id))
-            .or_else(|| tab_in_entry(order, false)),
-        Some(from_after) => tab_in_entry(order, from_after),
     }
 }
 
@@ -1359,7 +1330,6 @@ pub async fn mount(
         layouts: Vec::new(),
         focused_node: None,
         pointer_press_active: false,
-        focus_before_blur: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
@@ -2071,48 +2041,6 @@ mod tests {
     fn tab_in_entry_is_none_with_nothing_focusable() {
         assert_eq!(tab_in_entry(&[], false), None);
         assert_eq!(tab_in_entry(&[], true), None);
-    }
-
-    /// #423 review round 3: a stashed node still present in `order` wins
-    /// over the plain-forward-Tab-in default, but only when
-    /// `arrived_from_after` is `None` (an OS-level focus change, not a Tab
-    /// or click to/from a page element) — a `Some` always delegates
-    /// straight to `tab_in_entry`, stash or no stash.
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn focus_in_entry_restores_the_stash_only_when_nothing_arrived_from_a_dom_element() {
-        let a = NodeId::from_raw(1, 0);
-        let b = NodeId::from_raw(2, 0);
-        let c = NodeId::from_raw(3, 0);
-        let order = [a, b, c];
-
-        assert_eq!(focus_in_entry(&order, Some(b), None), Some(b));
-        assert_eq!(focus_in_entry(&order, Some(b), Some(false)), Some(a));
-        assert_eq!(focus_in_entry(&order, Some(b), Some(true)), Some(c));
-    }
-
-    /// #423 review round 3: a stash that's gone stale — no longer present
-    /// in `order`, e.g. its node was removed from the tree between the
-    /// blur and the refocus — or simply absent (a fresh page load) falls
-    /// back to the plain forward Tab-in default instead of panicking or
-    /// silently doing nothing.
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn focus_in_entry_falls_back_to_the_first_entry_when_the_stash_is_stale_or_absent() {
-        let a = NodeId::from_raw(1, 0);
-        let b = NodeId::from_raw(2, 0);
-        let stale = NodeId::from_raw(99, 0);
-        let order = [a, b];
-
-        assert_eq!(focus_in_entry(&order, Some(stale), None), Some(a));
-        assert_eq!(focus_in_entry(&order, None, None), Some(a));
-    }
-
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn focus_in_entry_is_none_with_nothing_focusable() {
-        assert_eq!(
-            focus_in_entry(&[], Some(NodeId::from_raw(1, 0)), None),
-            None
-        );
-        assert_eq!(focus_in_entry(&[], None, Some(false)), None);
     }
 
     /// #391: landing Tab on an enabled `TextField` must focus it for
