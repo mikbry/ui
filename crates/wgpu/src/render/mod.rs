@@ -84,15 +84,31 @@ use mikui_core::error::MikuiError;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_text::TextSystem;
 
-#[cfg(feature = "slug")]
+// Native-only: both only ever appear inside this module's `not(wasm32)`
+// `Renderer` (`FontId` on `Renderer::slug_font_id`/`set_slug_font`,
+// `SlugBlobCache`/`SlugConfig` on its owned `slug_text_cache`). The
+// wasm32/browser host (`render::embedded::EmbeddedRenderer`) threads its own
+// equivalents through `mikui_web::canvas` (#374) instead of through this
+// native-only `Renderer` type.
+#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 use mikui_text::FontId;
-#[cfg(feature = "slug")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 use mikui_vector2d::{SlugBlobCache, SlugConfig};
+// Cross-platform: `PathPaint`/`PlacedSlugGlyph`/`AdapterPlacedStroke`/
+// `AdapterPlacedVectorPath` back `scene_slug_glyphs`/`vector_path_paints`
+// below, which `render::embedded::EmbeddedRenderer` (wasm32-compatible)
+// calls too — see that module's own `use super::{...}` — so these stay
+// available on every target the `slug` feature builds for (#374).
+// `PreparedSlug`/`SlugAdapter` back only this module's native-only
+// `Renderer` (`LaneDraw::Slug`, `draw_pass_segment`'s `slug_adapter`
+// parameter), so they stay `not(wasm32)`-gated alongside it.
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{
     PathPaint, PlacedSlugGlyph, PlacedStroke as AdapterPlacedStroke,
-    PlacedVectorPath as AdapterPlacedVectorPath, PreparedSlug, SlugAdapter,
+    PlacedVectorPath as AdapterPlacedVectorPath,
 };
+#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 
 /// One frame's per-command GPU draw resource, built before the render pass so
 /// it outlives the borrow. The renderer walks these in `Scene::primitives`
@@ -721,8 +737,20 @@ impl Renderer {
         // from scene-construction time), so both the Slug dilation/baseline
         // snap (#157 Phase 2/3) and the bitmap device-pixel snap (#157
         // Phase 4 variant B) self-correct on a DPI change with no separate
-        // invalidation path.
+        // invalidation path. Sub-pixel snap/dilation only, not clip
+        // placement, so staying on one shared (width-derived) scalar here
+        // is fine — see `device_pixel_ratio_y`, just below, for the one
+        // call site (`scissor_rect_px`) where reusing this across axes is
+        // not fine.
         let device_pixel_ratio = self.config.width as f32 / scene.viewport.width.max(1.0);
+        // `scissor_rect_px`'s own y-axis ratio (#374 review follow-up round
+        // 3) — computed the same way as `device_pixel_ratio` above, just
+        // against the height axis, rather than reusing that one. See
+        // `scissor_rect_px`'s doc comment for why reuse drifts from where
+        // content is actually drawn once `self.config.width`/`height` carry
+        // independent rounding (any non-square-pixel surface, worse once
+        // `clamped_physical_size` is involved).
+        let device_pixel_ratio_y = self.config.height as f32 / scene.viewport.height.max(1.0);
 
         // Tessellate a contiguous triangle-lane primitive range into one vertex
         // buffer, tagged with the clip rect (#336) active when that range was
@@ -937,6 +965,7 @@ impl Renderer {
                     &self.slug_adapter,
                     &lane_draws[segment_start..i],
                     device_pixel_ratio,
+                    device_pixel_ratio_y,
                     self.config.width,
                     self.config.height,
                 );
@@ -956,6 +985,7 @@ impl Renderer {
                 if let Some(scissor) = scissor_rect_px(
                     *clip,
                     device_pixel_ratio,
+                    device_pixel_ratio_y,
                     self.config.width,
                     self.config.height,
                 ) {
@@ -988,6 +1018,7 @@ impl Renderer {
                 &self.slug_adapter,
                 &lane_draws[segment_start..],
                 device_pixel_ratio,
+                device_pixel_ratio_y,
                 self.config.width,
                 self.config.height,
             );
@@ -1064,6 +1095,7 @@ fn draw_pass_segment(
     #[cfg(feature = "slug")] slug_adapter: &SlugAdapter,
     draws: &[LaneDraw],
     device_pixel_ratio: f32,
+    device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
 ) {
@@ -1105,9 +1137,13 @@ fn draw_pass_segment(
         // to the full target for an unclipped one — `set_scissor_rect`
         // state persists across draws *within* this one pass, so a clipped
         // draw's scissor would otherwise leak onto the next, unrelated one.
-        let Some((x, y, width, height)) =
-            scissor_rect_px(draw.clip(), device_pixel_ratio, target_width, target_height)
-        else {
+        let Some((x, y, width, height)) = scissor_rect_px(
+            draw.clip(),
+            device_pixel_ratio,
+            device_pixel_ratio_y,
+            target_width,
+            target_height,
+        ) else {
             // The clip narrowed to nothing (#336) — skip this draw rather
             // than asking `wgpu` for a zero-size scissor rect.
             continue;
@@ -1151,6 +1187,28 @@ fn draw_pass_segment(
 /// clip never shaves a whole device pixel off content that is genuinely
 /// unclipped.
 ///
+/// Takes **separate** x/y ratios rather than one shared scalar (#374
+/// review follow-up round 3) — each should be computed the same way this
+/// function's own callers already derive one (`target_dimension as f32 /
+/// scene.viewport.dimension`), per axis, not by reusing one axis's ratio
+/// for the other. Content is actually drawn via the GPU's own NDC →
+/// viewport transform, which maps each axis through *its own*
+/// `target_dimension / viewport_dimension` with no extra step — so a
+/// single scalar reused across axes (recovered from, say, the width axis
+/// alone and applied to y too) drifts from where content actually lands
+/// as soon as `target_width as f32 / target_height as f32` isn't exactly
+/// `viewport.width / viewport.height`. That happens whenever either
+/// physical dimension is clamped (`clamped_physical_size`, even the
+/// uniform-scale-factor version of it from round 2 of this follow-up):
+/// the *pre-rounding* scale is identical on both axes, but rounding each
+/// axis's physical size to its own nearest integer independently still
+/// leaves two different integers whose ratios to their own logical
+/// dimensions no longer agree past the fourth significant digit — enough
+/// to misplace a clip by several physical pixels on a sufficiently tall
+/// page. Using each axis's own ratio here sidesteps that: it is exactly
+/// the ratio the content on that axis was already drawn at, not a
+/// reconstruction of it from the other axis's rounded integer.
+///
 /// Returns `None` when the box is empty after clamping — a clip rect
 /// entirely outside the target, or one narrowed to nothing by an
 /// ancestor's own clip (e.g. an inner `ScrollArea` scrolled so far its own
@@ -1159,7 +1217,8 @@ fn draw_pass_segment(
 /// entirely rather than ask for one.
 pub(crate) fn scissor_rect_px(
     clip: Option<Rect>,
-    device_pixel_ratio: f32,
+    device_pixel_ratio_x: f32,
+    device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
 ) -> Option<(u32, u32, u32, u32)> {
@@ -1175,16 +1234,16 @@ pub(crate) fn scissor_rect_px(
     if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
         return None;
     }
-    let x0 = (rect.origin.x * device_pixel_ratio)
+    let x0 = (rect.origin.x * device_pixel_ratio_x)
         .floor()
         .clamp(0.0, target_width as f32) as u32;
-    let y0 = (rect.origin.y * device_pixel_ratio)
+    let y0 = (rect.origin.y * device_pixel_ratio_y)
         .floor()
         .clamp(0.0, target_height as f32) as u32;
-    let x1 = (rect.width_end() * device_pixel_ratio)
+    let x1 = (rect.width_end() * device_pixel_ratio_x)
         .ceil()
         .clamp(0.0, target_width as f32) as u32;
-    let y1 = (rect.height_end() * device_pixel_ratio)
+    let y1 = (rect.height_end() * device_pixel_ratio_y)
         .ceil()
         .clamp(0.0, target_height as f32) as u32;
     if x1 <= x0 || y1 <= y0 {
@@ -2051,15 +2110,30 @@ mod tests {
 
     #[test]
     fn scissor_rect_px_with_no_clip_covers_the_full_target() {
-        assert_eq!(scissor_rect_px(None, 1.0, 800, 600), Some((0, 0, 800, 600)));
+        assert_eq!(
+            scissor_rect_px(None, 1.0, 1.0, 800, 600),
+            Some((0, 0, 800, 600))
+        );
     }
 
     #[test]
     fn scissor_rect_px_converts_logical_to_physical_pixels() {
         let clip = crate::Rect::new(crate::Point::new(10.0, 20.0), crate::Size::new(100.0, 50.0));
         assert_eq!(
-            scissor_rect_px(Some(clip), 2.0, 800, 600),
+            scissor_rect_px(Some(clip), 2.0, 2.0, 800, 600),
             Some((20, 40, 200, 100))
+        );
+    }
+
+    #[test]
+    fn scissor_rect_px_converts_each_axis_at_its_own_ratio() {
+        // x and y must never be conflated — a clip's x-edges only ever
+        // move with `device_pixel_ratio_x`, its y-edges only with
+        // `device_pixel_ratio_y`, even when the two differ substantially.
+        let clip = crate::Rect::new(crate::Point::new(10.0, 20.0), crate::Size::new(100.0, 50.0));
+        assert_eq!(
+            scissor_rect_px(Some(clip), 2.0, 3.0, 800, 600),
+            Some((20, 60, 200, 150))
         );
     }
 
@@ -2075,7 +2149,7 @@ mod tests {
             crate::Size::new(500.0, 500.0),
         );
         assert_eq!(
-            scissor_rect_px(Some(past_edge), 1.0, 800, 600),
+            scissor_rect_px(Some(past_edge), 1.0, 1.0, 800, 600),
             Some((700, 500, 100, 100))
         );
 
@@ -2084,7 +2158,7 @@ mod tests {
             crate::Size::new(100.0, 100.0),
         );
         assert_eq!(
-            scissor_rect_px(Some(negative_origin), 1.0, 800, 600),
+            scissor_rect_px(Some(negative_origin), 1.0, 1.0, 800, 600),
             Some((0, 0, 50, 50))
         );
     }
@@ -2095,13 +2169,110 @@ mod tests {
             crate::Point::new(900.0, 900.0),
             crate::Size::new(50.0, 50.0),
         );
-        assert_eq!(scissor_rect_px(Some(outside), 1.0, 800, 600), None);
+        assert_eq!(scissor_rect_px(Some(outside), 1.0, 1.0, 800, 600), None);
+    }
+
+    #[test]
+    fn scissor_rect_stays_aligned_with_drawn_content_after_a_height_only_overflow() {
+        // #374 review follow-up round 2's repro: a long page (1280x6000
+        // CSS, devicePixelRatio 2) whose height alone would blow past a
+        // representative 8192 `max_texture_dimension_2d`. Each axis's own
+        // ratio (round 3 of this follow-up — see `scissor_rect_px`'s doc
+        // comment) is computed exactly the way `render`/`render_into`
+        // compute it: `target_dimension as f32 / viewport_dimension`, per
+        // axis, never reused across axes.
+        let css_width = 1280.0_f64;
+        let css_height = 6000.0_f64;
+        let dpr = 2.0_f64;
+        let max_dim = 8192;
+        let (physical_width, physical_height) =
+            crate::types::clamped_physical_size(css_width, css_height, dpr, max_dim);
+        assert_eq!(
+            physical_height, max_dim,
+            "height must actually hit the device limit for this repro to be meaningful"
+        );
+
+        let device_pixel_ratio_x = physical_width as f32 / css_width as f32;
+        let device_pixel_ratio_y = physical_height as f32 / css_height as f32;
+        let clip = crate::Rect::new(
+            crate::Point::new(0.0, 4500.0),
+            crate::Size::new(css_width as f32, 500.0),
+        );
+        let (_, scissor_y, _, _) = scissor_rect_px(
+            Some(clip),
+            device_pixel_ratio_x,
+            device_pixel_ratio_y,
+            physical_width,
+            physical_height,
+        )
+        .expect("clip sits well within the (clamped) target bounds");
+
+        let drawn_y = (4500.0 / css_height as f32) * physical_height as f32;
+        assert!(
+            (scissor_y as f32 - drawn_y).abs() <= 1.0,
+            "scissor rect (y={scissor_y}) drifted from where content is \
+             actually drawn (y={drawn_y})"
+        );
+    }
+
+    #[test]
+    fn scissor_rect_stays_aligned_after_a_height_overflow_despite_integer_rounding_drift() {
+        // #374 review follow-up round 3's own repro: a narrower page
+        // (390x6000 CSS, devicePixelRatio 2) against the same
+        // representative 8192 limit. Unlike the round-2 repro above,
+        // `clamped_physical_size`'s uniform *pre-rounding* scale factor
+        // is identical on both axes here, but rounding each axis's
+        // physical size to its own nearest integer independently still
+        // leaves `physical_width / css_width` (≈1.3641) and
+        // `physical_height / css_height` (≈1.3653) differing in their
+        // fourth significant digit — if `scissor_rect_px` recovered one
+        // scalar from the (rounded) width axis and reused it for y, a
+        // clip at logical y=4500 would land at physical y≈6138, not the
+        // 6144 the content is actually drawn at
+        // (4500 / 6000 * 8192 = 6144.0 exactly). Passing each axis its
+        // own ratio sidesteps the rounding entirely: y's own ratio is
+        // physical_height / css_height, not a reconstruction from x.
+        let css_width = 390.0_f64;
+        let css_height = 6000.0_f64;
+        let dpr = 2.0_f64;
+        let max_dim = 8192;
+        let (physical_width, physical_height) =
+            crate::types::clamped_physical_size(css_width, css_height, dpr, max_dim);
+        assert_eq!(physical_width, 532);
+        assert_eq!(physical_height, max_dim);
+
+        let device_pixel_ratio_x = physical_width as f32 / css_width as f32;
+        let device_pixel_ratio_y = physical_height as f32 / css_height as f32;
+        assert_ne!(
+            device_pixel_ratio_x, device_pixel_ratio_y,
+            "the repro depends on the two axes' rounded ratios actually diverging"
+        );
+
+        let clip = crate::Rect::new(
+            crate::Point::new(0.0, 4500.0),
+            crate::Size::new(css_width as f32, 500.0),
+        );
+        let (_, scissor_y, _, _) = scissor_rect_px(
+            Some(clip),
+            device_pixel_ratio_x,
+            device_pixel_ratio_y,
+            physical_width,
+            physical_height,
+        )
+        .expect("clip sits well within the (clamped) target bounds");
+
+        assert_eq!(
+            scissor_y, 6144,
+            "scissor rect must land exactly where content is drawn \
+             (4500 / 6000 * 8192 = 6144), not drift to ~6138 from reusing \
+             the width axis's rounded ratio for y"
+        );
     }
 
     #[test]
     fn scissor_rect_px_returns_none_for_a_zero_area_clip() {
         let empty = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(0.0, 0.0));
-        assert_eq!(scissor_rect_px(Some(empty), 1.0, 800, 600), None);
+        assert_eq!(scissor_rect_px(Some(empty), 1.0, 1.0, 800, 600), None);
     }
 
     #[test]
@@ -2115,7 +2286,10 @@ mod tests {
         // theoretical one.
         let empty_fractional =
             crate::Rect::new(crate::Point::new(7.0, 7.0), crate::Size::new(0.0, 0.0));
-        assert_eq!(scissor_rect_px(Some(empty_fractional), 1.5, 800, 600), None);
+        assert_eq!(
+            scissor_rect_px(Some(empty_fractional), 1.5, 1.5, 800, 600),
+            None
+        );
     }
 
     #[test]

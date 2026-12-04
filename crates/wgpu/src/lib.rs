@@ -100,8 +100,14 @@ pub mod types;
 pub mod walker;
 
 // #67 renderer-side glue: turn an outline (Slug-class) `LayoutRun` into placed
-// GPU glyphs. Native + `slug` only — it names `mikui-vector2d-wgpu` types.
-#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+// GPU glyphs. `slug`-only — it names `mikui-vector2d-wgpu` types. #374:
+// previously also excluded on wasm32 on the (unverified) assumption that the
+// adapter was native-only; `mikui-vector2d-wgpu` has no platform-specific
+// dependencies, and `EmbeddedRenderer` (the wasm32/browser WebGPU host, see
+// its own module docs) already names this module unconditionally under
+// `feature = "slug"` — the exclusion only made that an uncompilable
+// combination, it never reflected an actual platform limitation.
+#[cfg(feature = "slug")]
 pub mod slug_text;
 
 mod tessellation;
@@ -124,19 +130,20 @@ pub use text_edit::TextEditState;
 pub use toast_stack::{Toast, ToastId, ToastStack, ToastTarget};
 pub use tooltip::TooltipState;
 pub use walker::{
-    walk_app_tree, walk_app_tree_cached, HitTestEntry, NodeLayout, WalkCache, WalkOptions,
-    WalkOutput, WalkStats,
+    natural_content_height, walk_app_tree, walk_app_tree_cached, HitTestEntry, NodeLayout,
+    WalkCache, WalkOptions, WalkOutput, WalkStats,
 };
 
-// Native Slug adapter re-exports (#66), available only when the `slug` feature
-// is enabled. The adapter crate owns the GPU packing + WGSL coverage pipeline;
-// mikui-wgpu re-exports its surface so consumers don't also name the adapter
-// crate directly.
-#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+// Slug adapter re-exports (#66), available only when the `slug` feature is
+// enabled — on every target, including wasm32/browser WebGPU (#374; see
+// `slug_text`'s own module doc above). The adapter crate owns the GPU packing
+// + WGSL coverage pipeline; mikui-wgpu re-exports its surface so consumers
+// don't also name the adapter crate directly.
+#[cfg(feature = "slug")]
 pub use mikui_vector2d_wgpu::{PlacedSlugGlyph, PreparedSlug, SlugAdapter};
 
 // #67 renderer-side outline-text glue.
-#[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+#[cfg(feature = "slug")]
 pub use slug_text::place_slug_run;
 
 // #311: declarative-bridge consumers select a Slug font for component text
@@ -149,10 +156,11 @@ pub use mikui_text::{CompositeTextSystem, FontId};
 
 // Low-level types
 pub use types::{
-    rect_contains, AtlasRect, Axis, Backdrop, Color, Constraints, CornerRadii, DotAnimation,
-    DotAnimationInstance, Element, FontFaceId, GlyphKey, GlyphPlacement, GuiTriangle, HitRegion,
-    Icon, IconId, IconMask, Insets, PanelLayout, Point, Primitive, Quad, RasterizedGlyph, Rect,
-    Scene, Shadow, Size, StackCursor, StackStyle, Stroke, Text, TextAlign, TextBuffer, TextStyle,
+    clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Backdrop, Color,
+    Constraints, CornerRadii, DotAnimation, DotAnimationInstance, Element, FontFaceId, GlyphKey,
+    GlyphPlacement, GuiTriangle, HitRegion, Icon, IconId, IconMask, Insets, PanelLayout, Point,
+    Primitive, Quad, RasterizedGlyph, Rect, Scene, Shadow, Size, StackCursor, StackStyle, Stroke,
+    Text, TextAlign, TextBuffer, TextStyle,
 };
 
 // #139: the scene-level VectorPath primitive's placement struct. Gated the

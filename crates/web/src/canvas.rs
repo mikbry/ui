@@ -16,30 +16,53 @@
 //! - **This module**: WebGPU instance/surface/device/queue negotiation
 //!   (including the unsupported-adapter error contract), per-frame scene
 //!   rebuild + draw, resize/device-pixel-ratio tracking, pointer/wheel
-//!   input, and click-to-focus + keyboard text editing for a canvas
+//!   input, click-to-focus + keyboard text editing for a canvas
 //!   `TextField` (#372) — routed through the same backend-neutral state
 //!   machines ([`mikui_wgpu::PointerState`], [`mikui_wgpu::ScrollState`],
 //!   [`mikui_wgpu::text_edit::TextEditState`]) the native `InputRouter`
-//!   (#176) is itself built from. It does **not** reuse `InputRouter`
+//!   (#176) is itself built from — and, as of #374 review round 5, the
+//!   `<canvas>` element's own inline CSS `height`: [`CanvasApp::
+//!   rebuild_and_render`] writes a taller one whenever the mounted tree's
+//!   natural content height exceeds it, so the element grows to fit its
+//!   content the same way ordinary page-flow content does, needing no
+//!   scroll chrome of its own. It does **not** reuse `InputRouter`
 //!   directly: that type's modal-stack/Tab-focus-trap contract is
 //!   winit-`WindowEvent`-shaped and this path has no dialog/modal surface
 //!   to trap focus inside — a wasm32-shaped adapter for it remains a
 //!   follow-up (#372's own issue body tracks the options).
 //! - **The caller** (e.g. `examples/shadcn-parity`'s canvas pane): the
-//!   component tree's content, the `<canvas>` element, and whatever
-//!   light/dark [`mikui_wgpu::WgpuTheme`] values its own UI toggles select
-//!   — `mikui-wgpu` ships no built-in light theme, so a caller that wants
-//!   one builds its own [`mikui_wgpu::theme::ThemeTokens`].
+//!   component tree's content, the `<canvas>` element's existence and its
+//!   own CSS otherwise, and whatever light/dark [`mikui_wgpu::WgpuTheme`]
+//!   values its own UI toggles select — `mikui-wgpu` ships no built-in
+//!   light theme, so a caller that wants one builds its own
+//!   [`mikui_wgpu::theme::ThemeTokens`]. The caller's CSS must still give
+//!   `canvas` some *definite* height (`height: 100vh`, a fixed pixel
+//!   value, anything that resolves to a number, never `auto` or
+//!   `min-height` alone) — see [`CanvasApp::rebuild_and_render`]'s own
+//!   doc comment for why. A caller that truly needs a fixed-height canvas
+//!   (never growing to content) is not supported today — not something
+//!   this module builds unasked, but worth raising if it comes up.
 //!
 //! ## Known gaps (Phase 1, mirrors [`mikui_wgpu::EmbeddedRenderer`]'s own)
 //!
 //! No `Primitive::Backdrop` blur and no `Primitive::Image` lane yet (both
-//! are native-`Renderer`-only today, tracked by #250); no Slug/vector-path
-//! glyph lane (the native adapter is a native-only GPU crate, so this path
-//! depends on `mikui-wgpu` with `default-features = false` — bitmap text
-//! only, same as any other `--no-default-features` consumer). A
-//! wasm32-shaped `InputRouter` adapter (modal-stack/Tab-focus-trap) is
-//! not wired up — see the module docs above (#372).
+//! are native-`Renderer`-only today, tracked by #250). A wasm32-shaped
+//! `InputRouter` adapter (modal-stack/Tab-focus-trap) is not wired up —
+//! see the module docs above (#372).
+//!
+//! ## Fonts (#374)
+//!
+//! [`mount`] takes the [`TextSystem`] and (optionally) a registered
+//! [`FontId`] to route component text through the Slug vector-glyph lane,
+//! same contract as the native [`mikui_wgpu::WgpuApp::with_app_tree_and_text_system`]
+//! / [`mikui_wgpu::WgpuApp::set_slug_font_id`] pair — a caller that only
+//! wants the pre-#374 bitmap-only behavior passes
+//! [`mikui_text::BitmapTextSystem::new()`] and `None`. The Slug lane itself
+//! has no browser-specific restriction (`mikui-vector2d-wgpu` has no
+//! platform-specific dependencies), so a caller that registers a real SFNT
+//! face gets the same sharp, correctly-shaped glyphs the native backend
+//! does — see `examples/shadcn-parity`'s `canvas_demo` module for the Abel
+//! face this crate's own parity fixture registers.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -47,11 +70,11 @@ use std::rc::Rc;
 
 use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
-use mikui_text::BitmapTextSystem;
+use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
-    rect_contains, text_edit::TextEditState, walk_app_tree, ClickHit, EmbeddedColorSpace,
-    EmbeddedRenderer, HitTestEntry, PointerState, Rect, Scene, ScrollState, Size, WalkOptions,
-    WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState, walk_app_tree,
+    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, PointerState, Rect, Scene,
+    ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -94,7 +117,13 @@ struct CanvasApp {
     renderer: EmbeddedRenderer,
     core: mikui_core::components::Mikui,
     registry: WgpuRendererRegistry,
-    text_system: BitmapTextSystem,
+    text_system: Box<dyn TextSystem>,
+    /// The `FontId` component text routes through the Slug lane against, or
+    /// `None` for the bitmap default (#374, mirrors
+    /// [`mikui_wgpu::WgpuApp::slug_font_id`]). Must already be registered
+    /// on `text_system` — [`mount`]'s caller is responsible for that, same
+    /// contract as the native bridge.
+    slug_font_id: Option<FontId>,
     theme: WgpuTheme,
     pointer: PointerState,
     hit_tests: Vec<HitTestEntry>,
@@ -112,6 +141,37 @@ impl CanvasApp {
     /// native-only (`#[cfg(not(target_arch = "wasm32"))]`).
     const WHEEL_LINE_HEIGHT_PX: f32 = 20.0;
 
+    /// Walks `core` through `mikui-wgpu`'s pipeline and draws it, and (as
+    /// of #374 review round 5) grows the `<canvas>` element's own inline
+    /// CSS `height` to fit the mounted tree's real content whenever it's
+    /// taller than the element's current layout box — see the module
+    /// doc's "What this module owns vs. what the caller owns" section for
+    /// the contract this implies for the caller's own CSS.
+    ///
+    /// **Why the caller's CSS must give `canvas` a *definite* height**
+    /// (not `auto`, not `min-height` alone with nothing else): a
+    /// `<canvas>` with no definite height is a CSS replaced element, and
+    /// its auto-height for a given width is derived from its own
+    /// `width`/`height` HTML attributes' ratio — the exact same
+    /// attributes `resize()` keeps rewriting to match whatever box height
+    /// this very algorithm just produced. That's a self-referential loop
+    /// with no connection to the mounted tree's real content height at
+    /// all (confirmed empirically: without a definite CSS height, this
+    /// settles on the browser's unrelated default 300×150 canvas ratio,
+    /// not anything derived from `core`).
+    ///
+    /// An inline style this method writes overrides the caller's
+    /// stylesheet `height` specifically (that property, and *only* that
+    /// property — not `min-height`, which keeps applying as a floor on
+    /// top of whatever `height` resolves to, inline or not). A caller
+    /// that pairs its own definite `height` with a `min-height` of the
+    /// same value (see `examples/shadcn-parity/webgpu.html`'s own
+    /// `#mikui-canvas` rule) gets both: no auto-height loop on the very
+    /// first render, *and* the canvas still grows back toward a taller
+    /// viewport on a later resize even after this grow-only write has
+    /// pinned its `height` below that — `min-height` alone (with no
+    /// definite `height` to pair it with) still hits the loop above on
+    /// that very first render, so it isn't a substitute for the pairing.
     fn rebuild_and_render(&mut self) {
         if self.logical_size.0 <= 0.0 || self.logical_size.1 <= 0.0 {
             return;
@@ -136,8 +196,13 @@ impl CanvasApp {
         let options = WalkOptions {
             viewport,
             theme: self.theme,
-            text_system: &self.text_system,
-            slug_font_id: None,
+            text_system: self.text_system.as_ref(),
+            // #374 review follow-up to #311: the walker must measure
+            // against the same font the render pass actually paints with
+            // (see `WgpuApp::rebuild_scene_from_tree`'s identical comment) —
+            // otherwise a wider/narrower Slug face can silently truncate or
+            // re-wrap text the walker measured against bitmap metrics.
+            slug_font_id: self.slug_font_id,
             caret_visible: true,
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
@@ -175,6 +240,62 @@ impl CanvasApp {
         // (see that method's own comment): otherwise an over-scroll only
         // ever grows.
         self.scroll_offsets = output.scroll_offsets;
+
+        // #374 review round 5: grow the canvas element itself to its
+        // content's natural (unclamped) height instead of emulating page
+        // scroll inside the canvas (rounds 2-4's approach, which kept
+        // surfacing new edge cases around content-height measurement and
+        // wheel-input routing) — the DOM/shadcn panes already get ordinary
+        // browser page scroll for free once their content overflows a
+        // short viewport; sizing the canvas to its content means nothing
+        // inside it ever needs to overflow in the first place. The actual
+        // measurement (and why a `ScrollArea`'s own descendants must be
+        // excluded from it) lives in `mikui_wgpu::natural_content_height`'s
+        // own doc comment, shared with this crate's test suite so the
+        // same logic that decides whether to grow the real `<canvas>` is
+        // what any regression coverage for this exercises.
+        //
+        // Deliberately *not* built here: viewport culling/pagination
+        // (rendering only the currently-visible slice of a very tall
+        // canvas) and resizing on every single frame regardless of
+        // whether the content's natural height actually changed — real
+        // future work once pages get tall enough for either to matter,
+        // but not needed for this crate's own parity fixture's content
+        // size today.
+        let natural_height = mikui_wgpu::natural_content_height(self.core.tree(), &output.layouts);
+        // #374 review follow-up: `natural_height` has no ceiling of its
+        // own, but a GPU surface does — `wgpu::Limits::
+        // max_texture_dimension_2d` (commonly 8192 physical px, ~4096 CSS
+        // px at `devicePixelRatio: 2`; a realistic 300-text-row page
+        // comfortably exceeds that). `growth_target` (shared with
+        // `mikui-wgpu`'s own, actually-CI-executed test suite — see its
+        // own doc comment) is what keeps the DOM's own CSS box height and
+        // the GPU surface's physical height in lockstep at the same
+        // density, grow-only (never writes a smaller height — the
+        // caller's own CSS, e.g. `examples/shadcn-parity/webgpu.html`'s
+        // `#mikui-canvas` rule, keeps a definite `height` floor for when
+        // content fits inside the viewport already, and an inline style
+        // this writes always wins over that stylesheet rule regardless):
+        // content past the device's own limit is clipped (never drawn,
+        // but never a `configure` panic either) rather than reachable —
+        // the real fix once content regularly gets this long is the
+        // culling/pagination work flagged above, not a taller clamp.
+        // `resize_from_current_layout`'s `ResizeObserver` (already
+        // observing this same canvas element) picks a write back up and
+        // reconfigures the GPU surface to match on its own, so there's
+        // nothing further this method needs to do once the style is set.
+        if let Some(target_height) = growth_target(
+            natural_height,
+            self.logical_size.1,
+            self.device_pixel_ratio,
+            self.device.limits().max_texture_dimension_2d,
+        ) {
+            let _ = self
+                .canvas
+                .style()
+                .set_property("height", &format!("{target_height}px"));
+        }
+
         self.draw(&output.scene);
     }
 
@@ -245,18 +366,28 @@ impl CanvasApp {
             &view,
             physical,
             scene,
-            &self.text_system,
+            self.text_system.as_ref(),
         );
 
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
     }
 
+    /// `css_width`/`css_height` arrive from whatever the `<canvas>`
+    /// element's own layout box currently is — `resize_from_current_layout`
+    /// (ordinary window/host resizes) or, as of #374 review round 5,
+    /// `rebuild_and_render`'s own content-driven growth write landing back
+    /// through the `ResizeObserver` it's already wired to. Neither source
+    /// is bounded on its own, so [`clamped_physical_size`] (#374 review
+    /// follow-up) is what actually keeps `self.surface.configure` below
+    /// here from ever requesting a physical surface dimension past what
+    /// this device supports — see that function's own doc comment.
     fn resize(&mut self, css_width: f64, css_height: f64, device_pixel_ratio: f64) {
         self.device_pixel_ratio = device_pixel_ratio.max(0.0001);
         self.logical_size = (css_width.max(0.0) as f32, css_height.max(0.0) as f32);
-        let physical_width = (css_width * self.device_pixel_ratio).round().max(1.0) as u32;
-        let physical_height = (css_height * self.device_pixel_ratio).round().max(1.0) as u32;
+        let max_dim = self.device.limits().max_texture_dimension_2d;
+        let (physical_width, physical_height) =
+            clamped_physical_size(css_width, css_height, self.device_pixel_ratio, max_dim);
         self.canvas.set_width(physical_width);
         self.canvas.set_height(physical_height);
         self.config.width = physical_width;
@@ -380,10 +511,25 @@ impl CanvasApp {
     /// `WgpuApp`'s `WindowEvent::MouseWheel` handling tells winit's
     /// `MouseScrollDelta::LineDelta` from `PixelDelta` before building a
     /// `WheelDelta`, generalized to DOM's third (page) mode.
-    fn on_wheel(&mut self, cursor_x: f64, cursor_y: f64, delta_y: f64, delta_mode: u32) {
+    ///
+    /// Returns whether a `ScrollArea`'s offset actually changed, so the
+    /// caller (`wire_listeners`'s `wheel` closure) knows whether to call
+    /// `WheelEvent::prevent_default` (#374 review round 5: with no
+    /// `ScrollArea` under the cursor, or one already pinned at its real
+    /// clamped limit, this wheel event must fall through to the browser's
+    /// own native page scroll — now this element's *only* scroll chrome,
+    /// since `rebuild_and_render` grows it to its content's natural
+    /// height instead of emulating page scroll internally — exactly the
+    /// way a real nested `overflow: auto` box lets wheel input chain to
+    /// the page once it's scrolled all the way). Compares the *clamped*
+    /// offset `rebuild_and_render`'s own walk just wrote back
+    /// (`self.scroll_offsets`), not the unbounded `ScrollState` below —
+    /// that's what can legitimately stay pinned at an already-reached
+    /// limit even though the raw wheel delta was nonzero.
+    fn on_wheel(&mut self, cursor_x: f64, cursor_y: f64, delta_y: f64, delta_mode: u32) -> bool {
         self.pointer.update_cursor_raw(cursor_x, cursor_y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
-            return;
+            return false;
         };
         let Some((scroll_id, scroll_rect)) = self
             .scroll_areas
@@ -394,9 +540,9 @@ impl CanvasApp {
                 (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height))
             })
         else {
-            return;
+            return false;
         };
-        let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let before = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
         // `apply_wheel`'s Lines/Pixels arms don't consult `ScrollState`'s own
         // `viewport_len`, hence the same unbounded-content trick
         // (`f32::MAX / 4.0`) the native `apply_wheel_to_scroll_area` uses —
@@ -404,13 +550,15 @@ impl CanvasApp {
         // never a whole-page `scroll_pages` call (which *does* need a real
         // `viewport_len`), so this placeholder is correct here regardless.
         let mut state = ScrollState::new(f32::MAX / 4.0, 0.0);
-        state.scroll_to(current);
+        state.scroll_to(before);
         state.apply_wheel(
             Self::wheel_delta(delta_y, delta_mode, scroll_rect.size.height),
             Self::WHEEL_LINE_HEIGHT_PX,
         );
         self.scroll_offsets.insert(scroll_id, state.offset());
         self.rebuild_and_render();
+        let after = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        after != before
     }
 
     /// Converts a raw `WheelEvent` delta + its `deltaMode` into a
@@ -605,13 +753,38 @@ impl CanvasHandle {
     }
 
     /// Test/debug introspection only — sum of every tracked `ScrollArea`'s
-    /// current offset. With exactly one `ScrollArea` in the tree (every
-    /// fixture `webgpu-smoke.mjs` drives today), this is just that area's
-    /// offset. Exists for the same reason [`Self::debug_is_armed`] does: a
-    /// WebGPU canvas's pixels aren't a reliable thing to read back from
-    /// outside the page to assert a wheel-scroll regression against.
+    /// current offset. A caller with more than one live `ScrollArea` that
+    /// needs to tell them apart reads `WalkOutput::scroll_offsets`
+    /// (host-side) by node id instead. Exists for the same reason
+    /// [`Self::debug_is_armed`] does: a WebGPU canvas's pixels aren't a
+    /// reliable thing to read back from outside the page to assert a
+    /// wheel-scroll regression against.
     pub fn debug_scroll_offset_sum(&self) -> f32 {
         self.inner.borrow().scroll_offsets.values().sum()
+    }
+
+    /// Test/debug introspection only — whether a Slug font is currently
+    /// selected (#374): `true` once [`mount`]'s caller passed a registered
+    /// `FontId`, meaning component text routes through real SFNT glyphs
+    /// instead of `BitmapTextSystem`'s 5×7 bitmap cells. Exists for the
+    /// same reason [`Self::debug_is_armed`] does — this is cheap,
+    /// synchronous, deterministic state, unlike a WebGPU canvas's actual
+    /// pixels.
+    pub fn debug_has_slug_font(&self) -> bool {
+        self.inner.borrow().slug_font_id.is_some()
+    }
+
+    /// Test/debug introspection only — the Slug-lane GPU buffer bytes the
+    /// most recent frame actually allocated (#374), via
+    /// [`mikui_wgpu::EmbeddedRenderer::last_frame_slug_bytes`]. Unlike
+    /// [`Self::debug_has_slug_font`] (which only reports whether a font
+    /// *id was selected*, true as soon as [`mount`]'s caller passes one,
+    /// before a single frame has drawn), this is `0` until a scene with at
+    /// least one real Slug glyph has actually gone through
+    /// `EmbeddedRenderer::render_into` — proof that `slug_font_id`'s
+    /// effect reached the GPU, not just that it was set.
+    pub fn debug_last_frame_slug_bytes(&self) -> usize {
+        self.inner.borrow().renderer.last_frame_slug_bytes()
     }
 }
 
@@ -621,6 +794,33 @@ impl CanvasHandle {
 /// `EmbeddedRenderer` pipeline. `registry` is the same
 /// `WgpuRendererRegistry` a native `WgpuApp::with_app_tree` caller would
 /// pass — custom components dispatch identically on both paths.
+///
+/// **Behavior note (#374 review round 5):** every render may write a
+/// taller inline CSS `height` onto `canvas` — see
+/// [`CanvasApp::rebuild_and_render`]'s doc comment — whenever `core`'s
+/// mounted content needs more room than `canvas`'s current layout box
+/// gives it, so the element grows to fit instead of clipping or needing
+/// its own scroll chrome. This write only overrides the caller's own
+/// stylesheet `height`, not `min-height` (which keeps applying as a
+/// floor on top of it) — the caller's CSS should pair a definite
+/// `height` (never `auto`, never `min-height` alone with nothing else —
+/// see `rebuild_and_render`'s doc comment for why) with a `min-height`
+/// of the same value, matching
+/// `examples/shadcn-parity/webgpu.html`'s own `#mikui-canvas` rule, so
+/// the canvas both avoids that method's auto-height loop on the very
+/// first render *and* still grows back toward a taller viewport on a
+/// later resize even after this grow-only write has pinned its `height`
+/// below that.
+///
+/// `text_system`/`slug_font_id` (#374) are the same pair the native
+/// `WgpuApp::with_app_tree_and_text_system` + `set_slug_font_id` take: pass
+/// [`mikui_text::BitmapTextSystem::new()`] and `None` for the pre-#374
+/// bitmap-only default, or a [`mikui_text::CompositeTextSystem`] with a
+/// registered SFNT face + that face's `FontId` to route component text
+/// through the Slug lane instead (see `examples/shadcn-parity`'s
+/// `canvas_demo` module). `slug_font_id` must already be registered on
+/// `text_system` — this function does not validate that pairing itself,
+/// same contract as `WgpuApp::set_slug_font_id`'s own doc.
 ///
 /// Returns [`CanvasError`] when no WebGPU adapter/device is available —
 /// the Rust-side half of ADR 0013's unsupported-WebGPU contract. The
@@ -633,6 +833,8 @@ pub async fn mount(
     core: mikui_core::components::Mikui,
     registry: WgpuRendererRegistry,
     theme: WgpuTheme,
+    text_system: Box<dyn TextSystem>,
+    slug_font_id: Option<FontId>,
 ) -> Result<CanvasHandle, CanvasError> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
@@ -663,8 +865,16 @@ pub async fn mount(
         .max(0.0001);
     let css_width = rect.width().max(1.0);
     let css_height = rect.height().max(1.0);
-    let physical_width = (css_width * device_pixel_ratio).round().max(1.0) as u32;
-    let physical_height = (css_height * device_pixel_ratio).round().max(1.0) as u32;
+    // #374 review follow-up: same clamp `CanvasApp::resize` applies on
+    // every later resize — a host could just as easily hand this initial
+    // mount an already-oversized layout box as `rebuild_and_render`'s own
+    // content-driven growth can produce one later.
+    let (physical_width, physical_height) = clamped_physical_size(
+        css_width,
+        css_height,
+        device_pixel_ratio,
+        device.limits().max_texture_dimension_2d,
+    );
 
     let surface_format = *surface
         .get_capabilities(&adapter)
@@ -698,7 +908,13 @@ pub async fn mount(
     // a click actually focuses a `TextField`.
     canvas.set_tab_index(0);
 
-    let renderer = EmbeddedRenderer::new(&device, surface_format, color_space);
+    let mut renderer = EmbeddedRenderer::new(&device, surface_format, color_space);
+    // #374: sticky renderer state, same as the native
+    // `WgpuApp::rebuild_scene_from_tree`'s own `renderer.set_slug_font` call
+    // — selects which registered face (if any) component text draws
+    // through. `None` keeps `EmbeddedRenderer`'s pre-#374 bitmap-only
+    // default.
+    renderer.set_slug_font(slug_font_id);
 
     let app = CanvasApp {
         canvas: canvas.clone(),
@@ -709,7 +925,8 @@ pub async fn mount(
         renderer,
         core,
         registry,
-        text_system: BitmapTextSystem::new(),
+        text_system,
+        slug_font_id,
         theme,
         pointer: PointerState::new(),
         hit_tests: Vec::new(),
@@ -830,12 +1047,22 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::WheelEvent| {
-            event.prevent_default();
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut()
+            let consumed = app
+                .borrow_mut()
                 .on_wheel(x, y, event.delta_y(), event.delta_mode());
+            // #374 review round 5: only claim this wheel event when a
+            // `ScrollArea`'s own offset actually moved — this element now
+            // covers the whole page (`rebuild_and_render` grows it to its
+            // content's natural height), so a wheel event with no
+            // `ScrollArea` under the cursor, or one already at its real
+            // scroll limit, must fall through to the browser's own native
+            // page scroll instead of being silently swallowed here.
+            if consumed {
+                event.prevent_default();
+            }
         }) as Box<dyn FnMut(web_sys::WheelEvent)>);
         let _ = canvas.add_event_listener_with_callback("wheel", closure.as_ref().unchecked_ref());
         closure.forget();
@@ -912,6 +1139,15 @@ mod tests {
     // running them for real is `wasm-pack test --headless --chrome
     // crates/web --features webgpu` locally, same documented gap as every
     // other `#[wasm_bindgen_test]` in this crate.
+
+    // `clamped_physical_size`/`growth_target`'s own regression coverage
+    // (#374 review follow-up to round 5's content-driven canvas growth)
+    // lives in `mikui-wgpu` as plain `#[test]`s — both are pure functions
+    // with no `wgpu::Device`/`HtmlCanvasElement` to construct, so they
+    // need neither this crate's wasm32 target nor a browser to test, and
+    // `mikui-wgpu`'s own CI legs actually execute them (unlike this
+    // module's own `#[wasm_bindgen_test]`s, compiled but never run here —
+    // see the comment above).
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn page_mode_zero_delta_scrolls_nothing() {

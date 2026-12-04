@@ -120,9 +120,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-          # wasm32 (#277): `mikui-wgpu --no-default-features` and
-          # `mikui-web --features webgpu` both build for this target below —
-          # the opt-in WebGPU `<canvas>` path's actual compile target.
+          # wasm32 (#277): `mikui-wgpu` (both with and without its own
+          # `slug` default) and `mikui-web --features webgpu` (which, as of
+          # #374, always carries `slug` — see that crate's Cargo.toml doc)
+          # both build for this target below — the opt-in WebGPU `<canvas>`
+          # path's actual compile target.
           targets: wasm32-unknown-unknown
       - uses: actions/setup-python@v5
         with:
@@ -156,9 +158,15 @@ jobs:
       # acceptance harnesses, `wasm-bindgen-test`'s own native/wasm32 split)
       # and were never meant to compile for wasm32 as *test* targets; the
       # library target is what `wasm-pack`/`trunk` actually build for a
-      # browser. `mikui-wgpu --no-default-features`: `slug`'s native adapter
-      # (`mikui-vector2d-wgpu`) is a native-only GPU crate (see that
-      # feature's own Cargo.toml doc) and is never enabled here.
+      # browser. The `mikui-wgpu --no-default-features` leg pins the
+      # bitmap-only consumer path on this target (`slug`'s own
+      # `mikui-vector2d-wgpu` adapter has no platform-specific dependencies
+      # and builds for wasm32 too as of #374 — see `crates/wgpu/Cargo.toml`'s
+      # `slug` feature doc — so this is no longer the *only* wasm32 leg,
+      # just the still-useful no-GPU-vector-pipeline one). `mikui-web
+      # --features webgpu` carries `mikui-wgpu`'s real default (`slug` ON)
+      # below, same as any other consumer — `crates/web/src/canvas.rs`
+      # registers a real SFNT face through it (#374).
       - run: cargo clippy -p mikui-wgpu --target wasm32-unknown-unknown --no-default-features --lib --locked -- -D warnings
       - run: cargo clippy -p mikui-web --target wasm32-unknown-unknown --features webgpu --lib --locked -- -D warnings
 
@@ -790,10 +798,15 @@ jobs:
       - name: Build web-showcase (wasm32-unknown-unknown)
         run: cargo build -p web-showcase --target wasm32-unknown-unknown --locked
       # #277: the opt-in WebGPU `<canvas>` path. `mikui-wgpu --no-default-
-      # features` — the Slug lane's native adapter crate is never pulled
-      # into a wasm32 build (see that feature's own Cargo.toml doc); the
-      # `clippy` job lints this same leg, this job proves it builds (and,
-      # for `mikui-web`, that its `#[wasm_bindgen]` canvas glue links clean).
+      # features` pins the bitmap-only consumer path on this target (the
+      # `clippy` job lints this same leg, this job proves it builds); the
+      # step below it builds `mikui-web --features webgpu`, which as of
+      # #374 carries `mikui-wgpu`'s own real default (`slug` ON — see that
+      # feature's Cargo.toml doc, `mikui-vector2d-wgpu` has no
+      # platform-specific dependencies) so this also proves the Slug GPU
+      # pipeline + `#[wasm_bindgen]` canvas glue (`crates/web/src/canvas.rs`,
+      # which registers a real SFNT face through it) links clean for a
+      # browser target.
       - name: Build mikui-wgpu (--no-default-features, wasm32-unknown-unknown)
         run: cargo build -p mikui-wgpu --no-default-features --target wasm32-unknown-unknown --locked
       - name: Build mikui-web (webgpu feature, wasm32-unknown-unknown)
