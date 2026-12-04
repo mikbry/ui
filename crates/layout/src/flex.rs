@@ -486,14 +486,77 @@ fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
     }
 }
 
+/// A Column-direction child's contribution to its *parent's* min-content
+/// width (#380 review follow-up) — distinct from [`min_content_width`]'s
+/// own return value, which is a node's floor as a shrinking row flex item
+/// of *its own* parent. A Column's cross axis never shrinks a *container*
+/// child below an explicit `w-*` (see `layout_container`'s stretch-override
+/// precedence), so that explicit width (clamped by `max-w-*`) is exactly
+/// how much space the parent must reserve for it — not the smaller,
+/// automatic-minimum-size value `min_content_width` would return for a
+/// node with little or no content of its own. Gated on [`is_container`]:
+/// `natural_width`/`layout_container` only ever honor `w-*` for a
+/// View/Card/ScrollArea/Root — a `Text`/`Button`/`Custom`/`Image` leaf
+/// always renders at its own measured size regardless of any `w-*` class it
+/// happens to carry, so reading it here for a leaf would floor the parent
+/// at a width wider than the leaf ever actually occupies.
+fn column_child_min_width_contribution(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    id: NodeId,
+) -> f32 {
+    if is_container(tree, id) {
+        if let Some(style) = tree.get(id).map(|n| &n.resolved) {
+            if let Some(w) = explicit_width_px(style) {
+                return match max_width_px(style) {
+                    Some(max) => w.min(max),
+                    None => w,
+                };
+            }
+        }
+    }
+    min_content_width(tree, measure, id)
+}
+
+/// A Row-direction child's contribution to its *parent's* min-content width
+/// when that parent is itself being asked to shrink (#380 review
+/// follow-up) — the Row-direction counterpart to
+/// [`column_child_min_width_contribution`]. A plain child shrinks like any
+/// other row flex item, so its contribution is its own automatic-minimum-
+/// size floor ([`min_content_width`], recursed). A `shrink-0` child never
+/// shrinks at all (real CSS `flex-shrink: 0`), so it always contributes its
+/// own natural (un-shrunk) basis width instead — mirroring
+/// `layout_row_children`'s own `line_min` computation, which this function
+/// exists to keep nested recursion consistent with. A `ScrollArea` with no
+/// `shrink-0` (#328/#374) exists purely to absorb overflow, so it
+/// contributes `0.0`, the same floor `line_min` gives it directly.
+fn row_child_min_width_contribution(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
+    let Some(style) = tree.get(id).map(|n| &n.resolved) else {
+        return 0.0;
+    };
+    if style.shrink_0 {
+        natural_width(tree, measure, id)
+    } else if is_scroll_area(tree, id) {
+        0.0
+    } else {
+        min_content_width(tree, measure, id)
+    }
+}
+
 /// Min-content width of `id`'s subtree: the width at which the widest
 /// *unbreakable* run of content still fits — for `Text`, a single
 /// whitespace-separated word, since wrapping can break a line between
-/// words but never inside one. Used only as the row (width) axis's
-/// per-child shrink floor in `layout_row_children`'s `distribute_main_axis`
-/// call (#338) — the width analogue of a plain `View`/`Card`'s
-/// natural-height floor on the column axis (#328); never used to size a
-/// basis.
+/// words but never inside one. Used as the row (width) axis's per-child
+/// shrink floor in `layout_row_children`'s `distribute_main_axis` call
+/// (#338) — the width analogue of a plain `View`/`Card`'s natural-height
+/// floor on the column axis (#328); never used to size a basis. This is
+/// `id`'s own floor as a node being shrunk by *its own* parent — when
+/// recursing into a child purely to compute *this* node's contribution to
+/// its own parent's floor, use [`row_child_min_width_contribution`] (Row
+/// children) or [`column_child_min_width_contribution`] (Column children)
+/// instead, not this function directly; see those two functions' docs for
+/// why the floor and the contribution aren't always the same value (#380
+/// review follow-up).
 ///
 /// Mirrors [`natural_width`]'s recursion shape exactly, with three
 /// differences: the `Text` leaf case measures each word in isolation and
@@ -526,21 +589,41 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
                 // onto its own line) — same as the Column case below, not
                 // a sum. Without it, nothing may drop to a new line, so
                 // every child's own floor adds up, same as `natural_width`.
+                // Either way each child's contribution goes through
+                // `row_child_min_width_contribution` rather than plain
+                // `min_content_width`, so a `shrink-0` grandchild's
+                // never-shrinks floor and a `ScrollArea`'s zero floor stay
+                // consistent with `layout_row_children`'s own `line_min`
+                // computation at every nesting depth, not just the top one.
                 Direction::Row if style.flex_wrap => kids
                     .iter()
-                    .map(|id| min_content_width(tree, measure, *id))
+                    .map(|id| row_child_min_width_contribution(tree, measure, *id))
                     .fold(0.0_f32, f32::max),
                 Direction::Row => {
                     let gap = gap_px(style, Direction::Row);
                     let sum: f32 = kids
                         .iter()
-                        .map(|id| min_content_width(tree, measure, *id))
+                        .map(|id| row_child_min_width_contribution(tree, measure, *id))
                         .sum();
                     sum + gap * kids.len().saturating_sub(1) as f32
                 }
+                // A Column's cross axis never shrinks a child below its own
+                // explicit `w-*` (`layout_container`'s stretch-override
+                // precedence: the non-forced path always lets an explicit
+                // width win over whatever the column offers) — so each
+                // child's *contribution* to the wrapper's own min-content
+                // floor is its real rendered width, not the automatic-
+                // minimum-size formula below (that formula only applies to
+                // a node's own main-axis shrink, which a Column's cross
+                // axis never performs on its children). Using the shrink
+                // floor here instead let a `w-80` grandchild's contribution
+                // collapse to its empty content floor (0) while it still
+                // rendered at 320px, letting the column's own wrapper agree
+                // to shrink narrower than content it couldn't actually
+                // compress — the #380 review's sibling-overlap regression.
                 Direction::Column => kids
                     .iter()
-                    .map(|id| min_content_width(tree, measure, *id))
+                    .map(|id| column_child_min_width_contribution(tree, measure, *id))
                     .fold(0.0_f32, f32::max),
             };
             let mut width = inner + pad_x * 2.0;
@@ -550,7 +633,11 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
             // specified size outright. An explicit `w-*` narrower than this
             // content floor (e.g. a `TextField` row forced to wrap) commits
             // to not shrinking past it; a `w-*` wider than the content floor
-            // leaves the content floor as the real shrink limit.
+            // leaves the content floor as the real shrink limit. This is
+            // `id`'s own floor as a row flex item being asked to shrink by
+            // its *own* parent — unrelated to the Column-child contribution
+            // rule above, which is about what `id`'s children force onto
+            // `id` itself, not what `id` forces onto its own row parent.
             if let Some(w) = explicit_width_px(style) {
                 width = width.min(w);
             }
@@ -886,35 +973,52 @@ fn plan_children(tree: &AppTree, measure: &dyn LeafMeasure, node: &Node) -> Vec<
 
 /// Distribute `free` pixels of main-axis space across `basis`, growing
 /// (positive `free`) or shrinking (negative `free`) in place. Growth splits
-/// evenly across every `flex-grow` child. Shrink splits proportionally to
-/// basis size across `View` children only (see the module docs' shrink
-/// tolerance), never reducing `basis[i]` below the matching `min[i]` —
-/// CSS's "automatic minimum size" floor. A plain `View`/`Card` column child
-/// is called with its own natural (pre-shrink) height as its `min`, so it
-/// never shrinks at all on the column (height) axis — matching real CSS,
-/// where block height has no narrower "min-content" than the content's own
-/// height. A plain `View`/`Card` row child is likewise called with its own
-/// min-content width (#338, `min_content_width`) as its `min` — the
-/// narrowest it can get without compressing its widest unbreakable content
-/// run (e.g. a long word) further. A container designed to absorb overflow
-/// itself (e.g. a `ScrollArea`, #328) instead passes `0.0` on either axis.
-/// Once every shrinkable child has bottomed out at its own `min`, any
-/// further overflow is left unresolved — the caller sees it in the gap
-/// between the returned consumed amount and `free`, and that gap becomes
-/// genuine visible overflow rather than overlap.
+/// evenly across every `flex-grow` child, never raising `basis[i]` above the
+/// matching `max[i]` — the row (width) axis's `max-w-*` clamp (#380 review
+/// follow-up; the column/height axis has no max-height scale, so its caller
+/// passes `f32::INFINITY` for every child, making this a no-op there).
+/// Shrink splits proportionally to basis size across `View` children only
+/// (see the module docs' shrink tolerance), never reducing `basis[i]` below
+/// the matching `min[i]` — CSS's "automatic minimum size" floor. A plain
+/// `View`/`Card` column child is called with its own natural (pre-shrink)
+/// height as its `min`, so it never shrinks at all on the column (height)
+/// axis — matching real CSS, where block height has no narrower
+/// "min-content" than the content's own height. A plain `View`/`Card` row
+/// child is likewise called with its own min-content width (#338,
+/// `min_content_width`) as its `min` — the narrowest it can get without
+/// compressing its widest unbreakable content run (e.g. a long word)
+/// further. A container designed to absorb overflow itself (e.g. a
+/// `ScrollArea`, #328) instead passes `0.0` on either axis. Once every
+/// shrinkable child has bottomed out at its own `min`, any further overflow
+/// is left unresolved — the caller sees it in the gap between the returned
+/// consumed amount and `free`, and that gap becomes genuine visible overflow
+/// rather than overlap.
 ///
-/// Shrinking iterates: each round splits the *remaining* overflow
-/// proportionally across children that still have room (`basis[i] >
-/// min[i]`), clamps any child that would cross its floor, and feeds
-/// whatever that clamping couldn't place into the next round across the
-/// children still with room. This is the standard CSS flex-shrink
-/// algorithm's clamping loop, simplified for this engine's single-pass-per-
-/// line usage (no `flex-shrink` weights beyond basis size).
+/// Both directions iterate the same way: each round splits the *remaining*
+/// free space proportionally (shrink) or evenly (grow) across children that
+/// still have room, clamps any child that would cross its floor/ceiling, and
+/// feeds whatever that clamping couldn't place into the next round across
+/// the children still with room. This is the standard CSS flex algorithm's
+/// clamping loop, simplified for this engine's single-pass-per-line usage
+/// (no `flex-shrink`/`flex-grow` weights beyond basis size for shrink, equal
+/// weight for grow). Growth clamped by `max` and redistributed to the
+/// remaining growers this way is what keeps a `flex-1 max-w-*` sibling's
+/// unused space from becoming a dead gap next to it (#380 review
+/// follow-up) — the caller's own positioning pass trusts `basis` as each
+/// child's true final size, so a child frozen at its `max` here must never
+/// be revisited.
 ///
 /// Returns how much of `free` was actually consumed by grow/shrink — for
 /// shrink, this can be smaller in magnitude than `free` once every child
-/// bottoms out at its `min` before absorbing all of it.
-fn distribute_main_axis(children: &[ChildPlan], basis: &mut [f32], min: &[f32], free: f32) -> f32 {
+/// bottoms out at its `min` before absorbing all of it; for grow, smaller
+/// than `free` once every grower bottoms out at its `max` first.
+fn distribute_main_axis(
+    children: &[ChildPlan],
+    basis: &mut [f32],
+    min: &[f32],
+    max: &[f32],
+    free: f32,
+) -> f32 {
     if free > 0.0 {
         let growers: Vec<usize> = children
             .iter()
@@ -925,11 +1029,36 @@ fn distribute_main_axis(children: &[ChildPlan], basis: &mut [f32], min: &[f32], 
         if growers.is_empty() {
             return 0.0;
         }
-        let share = free / growers.len() as f32;
-        for i in growers {
-            basis[i] += share;
+        let mut remaining = free;
+        let mut consumed = 0.0_f32;
+        loop {
+            let active: Vec<usize> = growers
+                .iter()
+                .copied()
+                .filter(|&i| basis[i] < max[i] - f32::EPSILON)
+                .collect();
+            if active.is_empty() || remaining <= 0.0 {
+                break;
+            }
+            let share = remaining / active.len() as f32;
+            let mut used_this_round = 0.0_f32;
+            let mut any_clamped = false;
+            for &i in &active {
+                let available = max[i] - basis[i];
+                let growth = share.min(available);
+                basis[i] += growth;
+                used_this_round += growth;
+                if growth + f32::EPSILON < share {
+                    any_clamped = true;
+                }
+            }
+            consumed += used_this_round;
+            remaining -= used_this_round;
+            if !any_clamped || used_this_round <= f32::EPSILON {
+                break;
+            }
         }
-        free
+        consumed
     } else if free < 0.0 {
         let shrinkable: Vec<usize> = children
             .iter()
@@ -1043,7 +1172,10 @@ fn layout_column_children(
             .zip(&heights)
             .map(|(p, &h)| if p.shrink_to_zero { 0.0 } else { h })
             .collect();
-        let consumed = distribute_main_axis(&plans, &mut heights, &min_heights, free);
+        // No max-height scale exists (#380 is width/max-width only), so
+        // every child's growth ceiling on this axis is unbounded.
+        let max_heights = vec![f32::INFINITY; plans.len()];
+        let consumed = distribute_main_axis(&plans, &mut heights, &min_heights, &max_heights, free);
         leftover = free - consumed;
 
         // Re-resolve any child whose height actually changed, so nested
@@ -1214,7 +1346,29 @@ fn layout_row_children(
         } else {
             vec![0.0_f32; line.len()]
         };
-        distribute_main_axis(&line_plans, &mut line_basis, &line_min, free);
+        // `max-w-*` (#380 review follow-up): a growing child's own
+        // ceiling, so `distribute_main_axis` can redistribute whatever
+        // growth it can't use to the remaining growers instead of leaving
+        // a dead gap next to it once `layout_container`'s own clamp (below)
+        // shrinks its rendered box back down after the fact. Unset for a
+        // child with no `max-w-*` class, or irrelevant when this line is
+        // shrinking rather than growing. Gated on `is_container` the same
+        // way `column_child_min_width_contribution` is — `max-w-*` only
+        // ever clamps a View/Card/ScrollArea/Root box in `layout_container`,
+        // never a leaf's own measured size, so a `flex-1 max-w-*` leaf must
+        // still grow to its full share.
+        let line_max: Vec<f32> = line
+            .iter()
+            .map(|&i| {
+                let id = plans[i].id;
+                if !is_container(tree, id) {
+                    return f32::INFINITY;
+                }
+                let style = &tree.get(id).expect("visible child must exist").resolved;
+                max_width_px(style).unwrap_or(f32::INFINITY)
+            })
+            .collect();
+        distribute_main_axis(&line_plans, &mut line_basis, &line_min, &line_max, free);
 
         let mut line_computed: Vec<ComputedNode> = line_plans
             .iter()
