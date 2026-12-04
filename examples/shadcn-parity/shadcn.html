@@ -226,8 +226,9 @@
         // under headless Chrome's virtual-time clock), for any in-flight
         // transition (button.tsx/input.tsx's own `transition-all`/
         // `transition-[color,box-shadow]`) to finish before reading
-        // computed values back.
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        // computed values back. Widened from 200ms to 350ms after review
+        // flagged the original margin as thin for a value that gates CI.
+        await new Promise((resolve) => setTimeout(resolve, 350));
         const { captureReport } = await import('./parity-targets.mjs');
         const report = captureReport('shadcn', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
