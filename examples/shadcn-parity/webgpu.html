@@ -34,6 +34,17 @@
     height: 100vh;
     min-height: 100vh;
     touch-action: none;
+    /* #391: `mikui_web::canvas::CanvasApp` paints its own keyboard-focus
+       ring *inside* the canvas (`focus_ring_color`, #388/#391's Tab-focus
+       traversal) — without this, the browser's own native outline paints
+       around the whole element too the moment it gains real DOM focus
+       (`set_tab_index(0)` makes a plain `<canvas>` a valid focus target
+       at all), on top of the internal ring, reading as a second, wrong-
+       looking "focus is broken" symptom. Same unconditional `outline:
+       none` this fixture's own DOM `.parity-btn` rule already uses
+       (`mikui.css`), just with no `:focus-visible` box-shadow counterpart
+       here — the GPU-painted ring is that counterpart. */
+    outline: none;
   }
   #fallback {
     display: none; padding: 24px; font: 13px/1.6 system-ui, sans-serif;

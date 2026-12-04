@@ -17,8 +17,9 @@
 //!   (including the unsupported-adapter error contract), per-frame scene
 //!   rebuild + draw, resize/device-pixel-ratio tracking, pointer/wheel
 //!   input, click-to-focus + keyboard text editing for a canvas
-//!   `TextField` (#372) — routed through the same backend-neutral state
-//!   machines ([`mikui_wgpu::PointerState`], [`mikui_wgpu::ScrollState`],
+//!   `TextField` (#372), keyboard Tab-focus traversal (#391) — routed
+//!   through the same backend-neutral state machines
+//!   ([`mikui_wgpu::PointerState`], [`mikui_wgpu::ScrollState`],
 //!   [`mikui_wgpu::text_edit::TextEditState`]) the native `InputRouter`
 //!   (#176) is itself built from — and, as of #374 review round 5, the
 //!   `<canvas>` element's own inline CSS `height`: [`CanvasApp::
@@ -28,8 +29,11 @@
 //!   scroll chrome of its own. It does **not** reuse `InputRouter`
 //!   directly: that type's modal-stack/Tab-focus-trap contract is
 //!   winit-`WindowEvent`-shaped and this path has no dialog/modal surface
-//!   to trap focus inside — a wasm32-shaped adapter for it remains a
-//!   follow-up (#372's own issue body tracks the options).
+//!   to trap focus inside. Tab-focus traversal (#391) instead ports
+//!   `mikui_wgpu::app::WgpuApp`'s own hand-rolled `focus_order`/
+//!   `apply_tab_press` approach (#388) directly onto [`CanvasApp`]'s
+//!   `layouts`/`focused_node` state — see [`focus_order`]/
+//!   [`next_tab_focus`]/[`CanvasApp::apply_tab_press`]'s own doc comments.
 //! - **The caller** (e.g. `examples/shadcn-parity`'s canvas pane): the
 //!   component tree's content, the `<canvas>` element's existence and its
 //!   own CSS otherwise, and whatever light/dark [`mikui_wgpu::WgpuTheme`]
@@ -46,9 +50,12 @@
 //! ## Known gaps (Phase 1, mirrors [`mikui_wgpu::EmbeddedRenderer`]'s own)
 //!
 //! No `Primitive::Backdrop` blur and no `Primitive::Image` lane yet (both
-//! are native-`Renderer`-only today, tracked by #250). A wasm32-shaped
-//! `InputRouter` adapter (modal-stack/Tab-focus-trap) is not wired up —
-//! see the module docs above (#372).
+//! are native-`Renderer`-only today, tracked by #250). Tab-focus
+//! traversal (#391) does not scroll a newly-focused node that sits
+//! scrolled out of view inside a `ScrollArea` back into view — the native
+//! `WgpuApp::scroll_into_view` counterpart (#388 review follow-up) is a
+//! tracked follow-up here, out of this issue's stated scope (Shift+Tab +
+//! wraparound parity, not scroll positioning).
 //!
 //! ## Fonts (#374)
 //!
@@ -73,8 +80,8 @@ use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
     clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState, walk_app_tree,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, PointerState, Rect, Scene,
-    ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, PointerState, Rect,
+    Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -129,6 +136,16 @@ struct CanvasApp {
     hit_tests: Vec<HitTestEntry>,
     scroll_offsets: HashMap<NodeId, f32>,
     scroll_areas: Vec<(NodeId, Rect)>,
+    /// The last rebuild's per-node layout snapshot (#391), same shape and
+    /// source `WgpuApp::focus_order` reads from natively — see
+    /// [`focus_order`]'s own doc comment for why this is sourced from here
+    /// rather than `hit_tests`.
+    layouts: Vec<NodeLayout>,
+    /// The keyboard Tab-focus cycle's current `NodeId`, if any (#391) —
+    /// mirrors `WgpuApp::focused_node`'s own role natively: `None` until
+    /// the first Tab press, threaded into [`WalkOptions::focused_node`]
+    /// every rebuild so `render_button` can paint the focus ring.
+    focused_node: Option<NodeId>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -207,12 +224,10 @@ impl CanvasApp {
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
             armed_node,
-            // #388's Tab-focus traversal is native-only (`WgpuApp`) for
-            // now — the wasm32-shaped `InputRouter` adapter this module's
-            // own doc comment already flags as a tracked, separate gap
-            // (modal-stack/Tab-focus-trap for the embedding-host canvas
-            // path) still has no live call site here.
-            focused_node: None,
+            // #391: the canvas-pane half of #388's native Tab-focus
+            // traversal — see [`CanvasApp::apply_tab_press`]'s own doc
+            // comment for how `self.focused_node` gets set.
+            focused_node: self.focused_node,
         };
         let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
             Ok(output) => output,
@@ -235,6 +250,10 @@ impl CanvasApp {
             })
             .map(|l| (l.node, l.rect))
             .collect();
+        // #391: snapshot this frame's layouts for `focus_order` — same
+        // source (not `hit_tests`) and same reasoning as the native
+        // `WgpuApp::focus_order`'s own doc comment.
+        self.layouts = output.layouts.clone();
         // #328: write back the *clamped* offsets this walk actually used —
         // same reasoning as the native `WgpuApp::try_rebuild_scene_from_tree`
         // (see that method's own comment): otherwise an over-scroll only
@@ -434,6 +453,36 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
+    /// Move [`CanvasApp::focused_node`] to the next (`shift == false`) or
+    /// previous (`shift == true`, i.e. Shift+Tab) entry in this frame's
+    /// [`focus_order`], wrapping at both ends — the canvas-pane half of
+    /// #388's native `WgpuApp::apply_tab_press` (#391), same wrap-around
+    /// math (split into the pure [`next_tab_focus`] below) and same
+    /// click-equivalent `TextField` focus sync (split into the pure
+    /// [`sync_text_field_focus_for_tab`] below) as a click applies via
+    /// [`CanvasApp::handle_text_field_focus_click`]. Unlike the native
+    /// method, does **not** scroll a newly-focused node that sits
+    /// outside a `ScrollArea`'s current viewport back into view — see
+    /// this module's "Known gaps" doc.
+    ///
+    /// Returns `false` (and leaves `focused_node` untouched) when nothing
+    /// in the current frame is focusable, or Tab would land back on the
+    /// already-focused node (the single-focusable-entry wrap-around case
+    /// — with no scroll-into-view to still act on, that really is a
+    /// complete no-op here, unlike natively).
+    fn apply_tab_press(&mut self, shift: bool) -> bool {
+        let order = focus_order(self.core.tree(), &self.layouts);
+        let Some(new_focus) = next_tab_focus(&order, self.focused_node, shift) else {
+            return false;
+        };
+        if Some(new_focus) == self.focused_node {
+            return false;
+        }
+        self.focused_node = Some(new_focus);
+        sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
+        true
+    }
+
     /// Click-to-focus/blur a canvas `TextField` (#372): applies
     /// [`focus_or_blur_text_field`]'s decision to this app's tree and, when
     /// a field ends up focused, moves real DOM focus onto the canvas so the
@@ -449,20 +498,31 @@ impl CanvasApp {
         changed
     }
 
-    /// DOM `keydown` entry point for canvas keyboard text editing (#372).
-    /// Escape is handled before [`apply_focused_text_field_key`] — same
-    /// precedence as the native `WgpuApp`'s own top-level `Escape`
-    /// handling — so it always blurs whichever field is focused, rather
-    /// than being just another key that function might decline. Every
-    /// other key only has an effect while a `TextField` is focused;
+    /// DOM `keydown` entry point for canvas keyboard text editing (#372)
+    /// and Tab-focus traversal (#391). Escape, then Tab, are both handled
+    /// before [`apply_focused_text_field_key`] — same precedence as the
+    /// native `WgpuApp`'s own top-level `Escape`/`Tab` handling in its
+    /// `WindowEvent::KeyboardInput` match, so Tab always moves focus
+    /// (never types a tab character into a field) and Escape always blurs
+    /// whichever field is focused, rather than either being just another
+    /// key [`apply_focused_text_field_key`] might decline. Every other key
+    /// only has an effect while a `TextField` is focused;
     /// `event.prevent_default()` fires only when something was actually
     /// applied, so e.g. Tab still moves real DOM focus off the canvas when
-    /// nothing here claims it.
+    /// [`CanvasApp::apply_tab_press`] finds nothing focusable.
     fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) {
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
             if self.core.tree_mut().blur_text_field() {
+                event.prevent_default();
+                self.rebuild_and_render();
+            }
+            return;
+        }
+
+        if key == Key::Tab {
+            if self.apply_tab_press(event.shift_key()) {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
@@ -598,6 +658,86 @@ impl CanvasApp {
     fn set_theme(&mut self, theme: WgpuTheme) {
         self.theme = theme;
         self.rebuild_and_render();
+    }
+}
+
+/// Keyboard Tab order for the canvas's current frame (#391), mirroring
+/// `mikui_wgpu::app::WgpuApp::focus_order`'s exact filter: every enabled,
+/// actionable `Button` (one with a live `on_press`) plus every enabled
+/// `TextField`, in document order. Sourced from `layouts` (the walker's
+/// per-node layout snapshot), not a hit-test list, for the same reason
+/// the native method is: a `ScrollArea`'s clipped-out-of-view descendants
+/// still get a `NodeLayout` entry (so a scrolled-out-of-view control
+/// stays a real Tab stop) but no hit-test entry. Split out from
+/// [`CanvasApp::apply_tab_press`] as a free function — same testability
+/// rationale as [`focus_or_blur_text_field`] below — taking `tree`/
+/// `layouts` directly instead of reading `&self`.
+fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
+    layouts
+        .iter()
+        .filter_map(|layout| {
+            let focusable = tree.get(layout.node).is_some_and(|node| match &node.kind {
+                NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
+                NodeKind::TextField(f) => !f.disabled,
+                _ => false,
+            });
+            focusable.then_some(layout.node)
+        })
+        .collect()
+}
+
+/// Pure next-in-cycle computation for Tab (`shift == false`) / Shift+Tab
+/// (`shift == true`) over `order`, wrapping at both ends — the same
+/// cycling arithmetic `mikui_wgpu::app::WgpuApp::apply_tab_press` uses
+/// natively, extracted here with no `AppTree`/`CanvasApp` involved at all
+/// so the wrap-around math itself is directly testable. `current` is the
+/// presently-focused entry, if any (`None` before the first Tab press,
+/// same convention as [`CanvasApp::focused_node`]). Returns `None` only
+/// when `order` is empty — there's nothing to focus at all.
+fn next_tab_focus(order: &[NodeId], current: Option<NodeId>, shift: bool) -> Option<NodeId> {
+    let len = order.len();
+    if len == 0 {
+        return None;
+    }
+    let position = current.and_then(|id| order.iter().position(|&candidate| candidate == id));
+    let next = match position {
+        None => {
+            if shift {
+                len - 1
+            } else {
+                0
+            }
+        }
+        Some(index) => {
+            if shift {
+                (index + len - 1) % len
+            } else {
+                (index + 1) % len
+            }
+        }
+    };
+    Some(order[next])
+}
+
+/// Sync `tree`'s own `TextField` focus to a newly Tab-focused `new_focus`
+/// (#391): focuses it for typing if it's a live, enabled `TextField`
+/// (the same click-focus rule [`focus_or_blur_text_field`] applies),
+/// otherwise blurs whichever field (if any) was previously focused —
+/// landing Tab on a plain `Button` must not leave a stale field looking
+/// focused. Split out from [`CanvasApp::apply_tab_press`] so this half of
+/// the Tab-focus sync is also testable against a plain [`AppTree`], with
+/// no `CanvasApp`/GPU device to construct — same rationale as
+/// [`focus_or_blur_text_field`]. Returns whether the tree's focus state
+/// actually changed.
+fn sync_text_field_focus_for_tab(tree: &mut AppTree, new_focus: NodeId) -> bool {
+    let new_is_text_field = matches!(
+        tree.get(new_focus).map(|n| &n.kind),
+        Some(NodeKind::TextField(f)) if !f.disabled
+    );
+    if new_is_text_field {
+        tree.focus_text_field(new_focus)
+    } else {
+        tree.blur_text_field()
     }
 }
 
@@ -932,6 +1072,8 @@ pub async fn mount(
         hit_tests: Vec::new(),
         scroll_offsets: HashMap::new(),
         scroll_areas: Vec::new(),
+        layouts: Vec::new(),
+        focused_node: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
@@ -1412,5 +1554,144 @@ mod tests {
             false,
             false
         ));
+    }
+
+    // ---- #391: canvas Tab-focus traversal ----
+
+    /// Real [`walk_app_tree`] output for `core`'s current tree — the same
+    /// `layouts` source [`focus_order`] reads natively via `CanvasApp`,
+    /// built here with no `CanvasApp`/GPU device at all (`walk_app_tree`
+    /// itself is pure tree-walking, independent of the wgpu device/surface
+    /// `CanvasApp` otherwise needs to actually draw).
+    fn layouts_for(core: &mikui_core::components::Mikui) -> Vec<NodeLayout> {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(640.0, 480.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+        };
+        walk_app_tree(core.tree(), &registry, &options)
+            .expect("a plain View/Button/TextField tree must always walk")
+            .layouts
+    }
+
+    /// #391: [`focus_order`] must include only enabled, actionable
+    /// `Button`s and enabled `TextField`s, in document order — same bar
+    /// as `WgpuApp::focus_order`'s own regression coverage — skipping a
+    /// disabled button, a button with no `on_press` handler at all, and a
+    /// disabled `TextField`.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_order_lists_enabled_actionable_buttons_and_enabled_text_fields() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let core = CoreMikui::new()
+            .child(Button::new("Save").on_press(|| {}))
+            .child(Button::new("Disabled").on_press(|| {}).disabled(true))
+            .child(Button::new("Decorative"))
+            .child(TextField::new("hi"))
+            .child(TextField::new("bye").disabled(true));
+
+        let node_for_label = |label: &str| -> NodeId {
+            core.tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == label))
+                .expect("fixture must contain this button")
+                .id
+        };
+        let save_id = node_for_label("Save");
+        let disabled_id = node_for_label("Disabled");
+        let decorative_id = node_for_label("Decorative");
+
+        let layouts = layouts_for(&core);
+        let order = focus_order(core.tree(), &layouts);
+        assert_eq!(
+            order.len(),
+            2,
+            "only the enabled, actionable button and the enabled text field \
+             belong in the Tab order: {order:?}"
+        );
+        assert_eq!(order[0], save_id, "document order: the button comes first");
+        assert!(
+            !order.contains(&disabled_id),
+            "a disabled button must never be a Tab stop"
+        );
+        assert!(
+            !order.contains(&decorative_id),
+            "a button with no action has nothing for Tab/Enter to fire, so it's not a Tab stop"
+        );
+    }
+
+    /// #391: Tab moves forward through [`next_tab_focus`]'s order one
+    /// entry at a time, wrapping from the last entry back to the first;
+    /// Shift+Tab reverses, wrapping from `None` to the last entry and
+    /// from the first back to the last — ordinary browser Tab behavior,
+    /// same contract as `WgpuApp::apply_tab_press`'s own wrap-around math.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn next_tab_focus_cycles_forward_shift_reverses_and_wraps_at_both_ends() {
+        let a = NodeId::from_raw(1, 0);
+        let b = NodeId::from_raw(2, 0);
+        let c = NodeId::from_raw(3, 0);
+        let order = [a, b, c];
+
+        assert_eq!(next_tab_focus(&order, None, false), Some(a));
+        assert_eq!(next_tab_focus(&order, Some(a), false), Some(b));
+        assert_eq!(next_tab_focus(&order, Some(b), false), Some(c));
+        assert_eq!(
+            next_tab_focus(&order, Some(c), false),
+            Some(a),
+            "Tab from the last entry wraps back to the first"
+        );
+
+        assert_eq!(
+            next_tab_focus(&order, None, true),
+            Some(c),
+            "Shift+Tab with nothing focused starts from the last entry"
+        );
+        assert_eq!(next_tab_focus(&order, Some(c), true), Some(b));
+        assert_eq!(
+            next_tab_focus(&order, Some(a), true),
+            Some(c),
+            "Shift+Tab from the first entry wraps back to the last"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn next_tab_focus_is_none_with_nothing_focusable() {
+        assert_eq!(next_tab_focus(&[], None, false), None);
+        assert_eq!(next_tab_focus(&[], None, true), None);
+    }
+
+    /// #391: landing Tab on an enabled `TextField` must focus it for
+    /// typing, the same way clicking it would
+    /// ([`focus_or_blur_text_field`]'s own rule); landing on a `Button`
+    /// instead must blur whichever field was previously focused, so a
+    /// stale field doesn't keep looking focused once Tab has moved on.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn sync_text_field_focus_for_tab_focuses_and_blurs_text_fields_like_a_click_would() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let mut app = CoreMikui::new()
+            .child(Button::new("Save").on_press(|| {}))
+            .child(TextField::new("hi"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let button = root.children[0];
+        let field = root.children[1];
+
+        assert!(sync_text_field_focus_for_tab(app.tree_mut(), field));
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+
+        assert!(sync_text_field_focus_for_tab(app.tree_mut(), button));
+        assert_eq!(
+            app.tree().focused_text_field(),
+            None,
+            "Tab landing on a plain Button must blur the previously-focused field"
+        );
     }
 }
