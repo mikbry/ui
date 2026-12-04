@@ -129,6 +129,13 @@
       const focusParam = params.get('focus');
       const focusMode = focusParam === 'input' || focusParam === 'invalid' ? focusParam : 'button';
       const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget }[focusMode];
+      // See mikui.html's matching comment: cheap and synchronous, safe to
+      // read on every load, captured before `.focus()` as the genuine
+      // unfocused baseline for the regression assertions further down.
+      const focusRingBaseline = (() => {
+        const style = getComputedStyle(focusTarget);
+        return `${style.boxShadow}|${style.borderTopColor}`;
+      })();
       focusTarget.focus();
       const disabled = document.querySelector('[data-variant="default"][disabled]');
       const card = document.querySelector('[data-slot="card"]');
@@ -221,15 +228,25 @@
       updateScrollThumb();
 
       if (params.get('computed') === '1') {
-        // See mikui.html's matching comment: a fixed wait, not
-        // `document.getAnimations()[...].finished` (verified hangs forever
-        // under headless Chrome's virtual-time clock), for any in-flight
-        // transition (button.tsx/input.tsx's own `transition-all`/
-        // `transition-[color,box-shadow]`) to finish before reading
-        // computed values back. Widened from 200ms to 350ms after review
-        // flagged the original margin as thin for a value that gates CI.
-        await new Promise((resolve) => setTimeout(resolve, 350));
-        const { captureReport } = await import('./parity-targets.mjs');
+        // See mikui.html's matching comment: a settle-poll, not a fixed
+        // wait or `document.getAnimations()[...].finished` (verified hangs
+        // forever under headless Chrome's virtual-time clock), to verify
+        // the focus-ring transition (button.tsx's/input.tsx's own
+        // `transition-all`/`transition-[color,box-shadow]`) has actually
+        // finished before reading computed values back.
+        const { captureReport, waitForStyleSettle, focusRingSignature } = await import('./parity-targets.mjs');
+        const settledSignature = await waitForStyleSettle(focusTarget);
+
+        assert(
+          settledSignature !== focusRingBaseline,
+          'focus target box-shadow/border-color changed from its unfocused baseline once settled (focus-ring recipe actually fired)',
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert(
+          focusRingSignature(focusTarget) === settledSignature,
+          'focus target box-shadow/border-color is still the settled value 100ms later (genuinely stable, not a lucky mid-transition read)',
+        );
+
         const report = captureReport('shadcn', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
       }
