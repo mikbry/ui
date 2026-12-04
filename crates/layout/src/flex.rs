@@ -341,6 +341,17 @@ fn explicit_height_px(style: &ResolvedStyle) -> Option<f32> {
     style.height.map(|n| n as f32 * TAILWIND_UNIT_PX)
 }
 
+/// `w-*` as an explicit pixel width (#414), or `None` for unset (content/
+/// stretch-driven — see [`ResolvedStyle::width`]'s own doc). Unlike
+/// [`explicit_height_px`] there is no inherited-budget override to
+/// distinguish: a container's cross-axis width always comes from its own
+/// parent's `avail_width` (the stretch default) unless this names an exact
+/// value, which then wins outright — see [`layout_container`]'s
+/// `box_width`.
+fn explicit_width_px(style: &ResolvedStyle) -> Option<f32> {
+    style.width.map(|n| n as f32 * TAILWIND_UNIT_PX)
+}
+
 fn is_container(tree: &AppTree, id: NodeId) -> bool {
     matches!(
         tree.get(id).map(|n| &n.kind),
@@ -415,7 +426,10 @@ fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
                     .map(|id| natural_width(tree, measure, *id))
                     .fold(0.0_f32, f32::max),
             };
-            let mut width = inner + pad_x * 2.0;
+            let mut width = match explicit_width_px(style) {
+                Some(w) => w,
+                None => inner + pad_x * 2.0,
+            };
             if style.max_w_4xl {
                 width = width.min(MAX_W_4XL_PX);
             }
@@ -510,7 +524,10 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
                     .map(|id| min_content_width(tree, measure, *id))
                     .fold(0.0_f32, f32::max),
             };
-            let mut width = inner + pad_x * 2.0;
+            let mut width = match explicit_width_px(style) {
+                Some(w) => w,
+                None => inner + pad_x * 2.0,
+            };
             if style.max_w_4xl {
                 width = width.min(MAX_W_4XL_PX);
             }
@@ -670,7 +687,15 @@ fn layout_container(
     let pad_x = padding_x_px(style);
     let pad_y = padding_y_px(style);
 
-    let mut box_width = avail_width.max(0.0);
+    // #414: an explicit `w-*` wins outright over whatever cross-axis budget
+    // the parent's stretch default handed down — same precedence an
+    // explicit `h-*` already has on the main axis below, just with no
+    // `avail_height`-style inherited-definite-size case to fall back to:
+    // a container's width is never itself an inherited flex-grow target.
+    let mut box_width = match explicit_width_px(style) {
+        Some(w) => w,
+        None => avail_width.max(0.0),
+    };
     if style.max_w_4xl {
         box_width = box_width.min(MAX_W_4XL_PX);
     }

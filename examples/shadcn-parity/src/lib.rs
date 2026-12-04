@@ -183,7 +183,25 @@ fn scroll_area() -> ScrollArea {
     // scrollable the way rounds 2-4 tried to, but the very first layout
     // pass still runs against whatever height the canvas starts at before
     // that growth takes effect, so this floor stays load-bearing).
-    let mut area = ScrollArea::new().class("parity-scroll h-48 mt-6 flex flex-col gap-4 shrink-0");
+    //
+    // `w-80` (#414) = 320px = `mikui.css`'s `.scroll-area.parity-scroll {
+    // width: 20rem }` — without it, this flex-column child has no
+    // cross-axis width of its own, so `layout_container`'s existing default
+    // stretch alignment (unchanged by #414) grows it to the *column's* full
+    // width (the whole canvas, in this fixture) instead of the DOM pane's
+    // 320px box; #414 adds `ResolvedStyle::width`/`w-*` as the explicit
+    // override that wins over that stretch default, the same way `h-*`
+    // already overrides the main axis. Confirmed by walking this fixture at
+    // the issue's own reported canvas size (1265x1113 — see this module's
+    // own `scroll_area_box_and_scrollbar_track_are_320px_wide_*` test) and
+    // by a real before/after screenshot (headless Chrome's `--screenshot`,
+    // not `canvas.toDataURL()`, which this fixture's own history already
+    // found unreliable here): the scrollbar track `render_scroll_area`
+    // paints moves from the canvas's far-right edge to right after the
+    // rows' own 320px-wide content — see
+    // `screenshots/webgpu-scroll-area-414-{before,after}.png`.
+    let mut area =
+        ScrollArea::new().class("parity-scroll h-48 w-80 mt-6 flex flex-col gap-4 shrink-0");
     for n in 1..=10 {
         area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item"));
     }
@@ -823,6 +841,15 @@ mod tests {
             (scroll_area_rect.size.height - 192.0).abs() < 0.5,
             "scroll area must be bounded to h-48 (192px), got {scroll_area_rect:?}"
         );
+        // Bounded to `w-80` (320px) too, matching the DOM pane's `width:
+        // 20rem` — not stretched to the column's full width (#414: without
+        // its own width, the default stretch cross-alignment grew this box
+        // — and the scrollbar track `render_scroll_area` paints at its
+        // right edge — to the whole canvas instead).
+        assert!(
+            (scroll_area_rect.size.width - 320.0).abs() < 0.5,
+            "scroll area must be bounded to w-80 (320px), got {scroll_area_rect:?}"
+        );
         // The box must actually have somewhere to scroll *to* — a box
         // whose content fits inside it isn't meaningfully "bounded", it's
         // just the auto-sized case with an incidentally-matching height.
@@ -875,6 +902,94 @@ mod tests {
              bitmap-fallback glyphs, not stayed raw Text — a leftover one \
              here means `slug_font_id` was silently ignored for: \
              {leftover_non_blank_text:?}"
+        );
+    }
+
+    /// #414 regression: the canvas pane's `ScrollArea` previously had no
+    /// cross-axis width of its own, so the pre-existing default stretch
+    /// alignment grew it (and the scrollbar track painted at its right
+    /// edge) to the *column's* full width — the whole canvas — instead of
+    /// the DOM pane's 320px (`w-80`/`20rem`) box. Walks the real fixture at
+    /// the issue's own reported canvas size (1265x1113) and checks the
+    /// scrollbar track `render_scroll_area` actually painted, not just the
+    /// geometry function in isolation — a real before/after screenshot
+    /// (headless Chrome's `--screenshot`, not `canvas.toDataURL()`, which
+    /// this fixture's own history already found unreliable here) separately
+    /// confirms the same move visually, in
+    /// `screenshots/webgpu-scroll-area-414-{before,after}.png`.
+    #[test]
+    fn scroll_area_box_and_scrollbar_track_are_320px_wide_not_full_canvas_width() {
+        use mikui_text::CompositeTextSystem;
+        use mikui_wgpu::{
+            walk_app_tree, NodeLayout, Primitive, Size, WalkOptions, WgpuRendererRegistry,
+            WgpuTheme,
+        };
+        use std::collections::HashMap;
+
+        const ABEL: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+
+        let app = fixture();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let scroll_offsets: HashMap<NodeId, f32> = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(1265.0, 1113.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            caret_visible: true,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+        };
+        let output = walk_app_tree(app.tree(), &registry, &options).expect("walk");
+
+        let scroll_rect = output
+            .layouts
+            .iter()
+            .find_map(|NodeLayout { node, rect }| {
+                let n = app.tree().get(*node)?;
+                matches!(n.kind, NodeKind::ScrollArea(_)).then_some(*rect)
+            })
+            .expect("scroll area rect");
+        assert!(
+            (scroll_rect.size.width - 320.0).abs() < 0.5,
+            "ScrollArea box must be bounded to w-80 (320px), matching the \
+             DOM pane's `width: 20rem`, not stretched to the column's full \
+             width — got {scroll_rect:?}"
+        );
+
+        // `render_scroll_area` paints the track as an 8px-wide
+        // (`SCROLLBAR_TRACK_WIDTH_PX`, crate-private) Quad at the box's own
+        // right edge — found by its width rather than imported, since that
+        // constant isn't part of this crate's public API.
+        const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
+        let track = output
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q)
+                    if (q.rect.size.width - SCROLLBAR_TRACK_WIDTH_PX).abs() < 0.01 =>
+                {
+                    Some(q.rect)
+                }
+                _ => None,
+            })
+            .next()
+            .expect("scrollbar track quad painted");
+        let track_right_edge = track.origin.x + track.size.width;
+        let box_right_edge = scroll_rect.origin.x + scroll_rect.size.width;
+        assert!(
+            (track_right_edge - box_right_edge).abs() < 0.5,
+            "scrollbar track must sit at the ScrollArea box's own right \
+             edge ({box_right_edge}), not the full canvas's — got track \
+             {track:?}"
         );
     }
 }

@@ -210,12 +210,13 @@ for exactly what is and isn't reused, and why.
 
 **Layout + fonts (#374).** The shared `card()`/`buttons()`/`inputs()`/
 `scroll_area()` fixture's `parity-*` classes carry `mikui-layout`-native
-utility tokens (`flex`, `gap-*`, `items-center`, `h-48`) alongside the
-semantic names `mikui.css` styles the DOM pane with — pixel-matched to that
-file's own rules — so the canvas pane's card header/content/footer,
-button rows, and `ScrollArea` actually lay out (side-by-side rows, real
-gaps, a bounded/clipped scroll box) instead of block-stacking every node
-full-width top to bottom in raw tree order. `canvas_start` also registers
+utility tokens (`flex`, `gap-*`, `items-center`, `h-48`, `w-80` — #414)
+alongside the semantic names `mikui.css` styles the DOM pane with —
+pixel-matched to that file's own rules — so the canvas pane's card
+header/content/footer, button rows, and `ScrollArea` actually lay out
+(side-by-side rows, real gaps, a bounded/clipped scroll box) instead of
+block-stacking every node full-width top to bottom in raw tree order.
+`canvas_start` also registers
 the same Abel SFNT face (Google Fonts, SIL Open Font License 1.1)
 `examples/host-embed-wgpu`/`native-showcase` register for the native Slug
 lane, routed through `mikui_web::canvas::mount`'s `CompositeTextSystem` +
@@ -224,6 +225,20 @@ bare `BitmapTextSystem` default. Abel is a condensed display face, so it
 won't match shadcn/ui's own sans-serif typeface shape pixel-for-pixel —
 a known, accepted divergence (the comparison table above is DOM-vs-shadcn
 only and doesn't cover the canvas pane, so it isn't listed there).
+
+**`ScrollArea.w-80` (#414).** `mikui-layout` had no width scale at all —
+only `h-*` on the main axis — so a flex-column child with no explicit
+width stretches to the column's full cross-axis size by default (the same
+default `h-48`'s own height axis would hit without an explicit height).
+`scroll_area()`'s canvas fixture had no width class, so its box stretched
+to the whole canvas instead of the DOM pane's 320px (`width: 20rem`) box,
+and the scrollbar track `render_scroll_area` paints landed at the canvas's
+far-right edge instead of right after the item rows — confirmed via
+`screenshots/webgpu-scroll-area-414-{before,after}.png`. `w-80` (a new
+`ResolvedStyle::width`/`w-*` numeric scale, mirroring `h-*`) fixes the
+fixture; no DOM/shadcn-pane behavior changes (`mikui-web` already renders
+those panes from `mikui.css`'s own `width: 20rem` rule, independent of
+this class).
 
 **`ScrollArea.shrink-0` (#374 review round 2).** Real CSS-pixel-matched
 spacing on the card/button-row/input-row above the `ScrollArea` means that
