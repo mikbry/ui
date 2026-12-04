@@ -1301,7 +1301,11 @@ fn render_view(
 /// `mikui-console` finally gain a real card too, which neither ever had.
 /// Unlike `bg-card` on a `View` (opt-in, class-driven), a `Card` node
 /// always paints its chrome — that's the whole point of a dedicated node
-/// kind.
+/// kind. #415: it resolves [`crate::theme::WgpuTheme::card_elevated`], not
+/// plain [`crate::theme::WgpuTheme::card`], so it also always paints the
+/// `shadow-sm`-equivalent elevation shadow real shadcn `Card` has — `bg-card`
+/// and `components::card`'s other (list-row / inspector-row) callers stay
+/// flat.
 #[allow(clippy::too_many_arguments)] // mirrors `render_view`'s own escape hatch.
 fn render_card(
     tree: &AppTree,
@@ -1313,7 +1317,11 @@ fn render_card(
     cache: Option<&mut WalkCache>,
     stats: &mut WalkStats,
 ) -> Result<(), MikuiError> {
-    card(ctx.scene, rect, ctx.theme.card());
+    // #415: the semantic `Card` node is shadcn's real `Card` component,
+    // which always paints a `shadow-sm`-equivalent shadow — unlike
+    // `components::card`'s other callers (list rows, inspector rows via
+    // `theme.card()`), which stay flat.
+    card(ctx.scene, rect, ctx.theme.card_elevated());
 
     // Children inherit the card's foreground the same way a `bg-card` View
     // cascades `text-card-foreground` to descendants that set no color of
@@ -2579,6 +2587,43 @@ mod tests {
 
         // Card itself + the text child = 2 layout entries.
         assert_eq!(out.layouts.len(), 2);
+    }
+
+    /// #415: unlike `bg-card` (a `View`'s opt-in chrome, which stays flat)
+    /// and `components::card`'s list-row/inspector-row callers, a `Card`
+    /// node always resolves `theme.card_elevated()` — so it must always
+    /// paint the `shadow-sm`-equivalent elevation shadow too.
+    #[cfg(not(feature = "slug"))]
+    #[test]
+    fn card_node_paints_the_elevation_shadow() {
+        let core = CoreMikui::new().child(Card::new().child(CoreText::new("inside")));
+        let out = walk(&core);
+        assert!(
+            out.scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::Shadow(_))),
+            "a Card node must paint a Shadow primitive (#415)"
+        );
+    }
+
+    /// Slug-lane counterpart: the shadow's own rounded-rect `VectorPath`
+    /// (#279) plus the card's own fill + border `VectorPath`s = 3.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn card_node_paints_the_elevation_shadow() {
+        let core = CoreMikui::new().child(Card::new().child(CoreText::new("inside")));
+        let out = walk(&core);
+        let path_count = out
+            .scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::VectorPath(_)))
+            .count();
+        assert_eq!(
+            path_count, 3,
+            "a Card node must paint the shadow path plus its own fill + border paths (#415)"
+        );
     }
 
     /// #328: `NodeKind::ScrollArea` paints the promoted scrollbar chrome

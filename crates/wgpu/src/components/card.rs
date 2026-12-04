@@ -1,8 +1,14 @@
 //! `card` — rounded-rect surface chrome.
 //!
 //! The shadcn "Card" primitive (minus the typography slot): a rounded rect
-//! with fill + stroke and no shadow. Use it for inline list rows and inspector
-//! row backgrounds; the style resolves through [`CardStyle`].
+//! with fill + stroke, and — as of #415 — an optional elevation shadow.
+//! [`CardStyle::shadow`] is `None` by default (unchanged "no shadow" chrome
+//! for inline list rows and inspector row backgrounds); [`WgpuTheme::
+//! card_elevated`](crate::theme::WgpuTheme::card_elevated) sets it for the
+//! semantic shadcn `Card` node, which always paints a `shadow-sm`-equivalent
+//! shadow via [`super::shadow::emit_shadow`] — the same helper
+//! `panel`/`glass_panel` already use. The style resolves through
+//! [`CardStyle`].
 //!
 //! Sprint 8 Wave 2 (#141): under the `slug` feature, the rounded rect + border
 //! draws as a single [`crate::types::PlacedVectorPath`] (fill + stroke) on the
@@ -14,10 +20,12 @@
 //! (non-anti-aliased) faceted edges instead of the vector lane's true curve.
 
 use crate::theme::CardStyle;
-use crate::types::{Rect, Scene};
+use crate::types::{CornerRadii, Rect, Scene, Shadow};
 
 #[cfg(any(test, not(feature = "slug")))]
-use crate::types::{CornerRadii, Quad, Stroke};
+use crate::types::{Quad, Stroke};
+
+use super::shadow::emit_shadow;
 
 #[cfg(feature = "slug")]
 use std::collections::HashMap;
@@ -29,10 +37,28 @@ use crate::types::PlacedVectorPath;
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 
-/// Card chrome — rounded rect with fill, stroke, no shadow. The shadcn
-/// "Card" primitive (minus the typography slot). Use this for inline list
-/// rows and inspector row backgrounds.
+/// Card chrome — rounded rect with fill, stroke, and an optional elevation
+/// shadow (#415, `style.shadow`). The shadcn "Card" primitive (minus the
+/// typography slot). Use this for inline list rows and inspector row
+/// backgrounds (pass a `shadow: None` style) or for a floating card-shaped
+/// surface that needs real elevation (pass `Some`).
 pub fn card(scene: &mut Scene, rect: Rect, style: CardStyle) {
+    // #415: `CardStyle::shadow` is `None` for every pre-existing caller
+    // (list rows, inspector rows) — only `WgpuTheme::card_elevated`'s
+    // shadcn-equivalent "real card" sets it, so this is additive and never
+    // changes those callers' output.
+    if let Some(shadow) = style.shadow {
+        emit_shadow(
+            scene,
+            Shadow {
+                rect,
+                blur_radius: shadow.blur_radius,
+                spread: shadow.spread,
+                color: shadow.color,
+                corner_radii: CornerRadii::all(style.corner_radius),
+            },
+        );
+    }
     #[cfg(feature = "slug")]
     {
         card_vector(scene, rect, &style);
@@ -484,6 +510,113 @@ mod tests {
                 .iter()
                 .any(|p| matches!(p, Primitive::Quad(_))),
             "slug-enabled card must not fall back to a triangulated Quad"
+        );
+    }
+
+    /// #415: `theme.card()` — the list-row / inspector-row resolver — must
+    /// keep its pre-#415 "no shadow" behavior, since every existing caller
+    /// resolves through it: exactly the one `Quad` primitive, no `Shadow`.
+    #[cfg(not(feature = "slug"))]
+    #[test]
+    fn card_with_no_shadow_style_emits_no_shadow_chrome() {
+        let mut scene = Scene::new(Size::new(200.0, 80.0));
+        let theme = WgpuTheme::default();
+        card(
+            &mut scene,
+            Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0)),
+            theme.card(),
+        );
+        assert!(
+            !scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::Shadow(_))),
+            "a CardStyle with shadow: None must not push a Shadow primitive"
+        );
+    }
+
+    /// Slug-lane counterpart: no shadow means exactly the fill + border
+    /// `VectorPath` pair — not a third, shadow-only path.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn card_with_no_shadow_style_emits_no_shadow_chrome() {
+        let mut scene = Scene::new(Size::new(200.0, 80.0));
+        let theme = WgpuTheme::default();
+        card(
+            &mut scene,
+            Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0)),
+            theme.card(),
+        );
+        let path_count = scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::VectorPath(_)))
+            .count();
+        assert_eq!(
+            path_count, 2,
+            "a CardStyle with shadow: None must push only the fill + border paths, no shadow path"
+        );
+    }
+
+    /// #415: `theme.card_elevated()` — the semantic shadcn `Card` resolver
+    /// — must push the shadow chrome ahead of its own `Quad`, the same
+    /// paint order `panel` already uses.
+    #[cfg(not(feature = "slug"))]
+    #[test]
+    fn card_with_shadow_style_emits_shadow_chrome_before_the_quad() {
+        let mut scene = Scene::new(Size::new(200.0, 80.0));
+        let theme = WgpuTheme::default();
+        card(
+            &mut scene,
+            Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0)),
+            theme.card_elevated(),
+        );
+        assert!(
+            matches!(scene.primitives.first(), Some(Primitive::Shadow(_))),
+            "the Shadow primitive must paint first, ahead of the card's own Quad"
+        );
+        assert!(
+            matches!(scene.primitives.get(1), Some(Primitive::Quad(_))),
+            "the card's own Quad must still follow the shadow"
+        );
+    }
+
+    /// Slug-lane counterpart: the shadow's own rounded-rect `VectorPath`
+    /// (#279) must land before the card's fill/border `VectorPath`s, not
+    /// just be present among them.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn card_with_shadow_style_emits_an_extra_vector_path_before_the_fill() {
+        let mut scene = Scene::new(Size::new(200.0, 80.0));
+        let theme = WgpuTheme::default();
+        let style = theme.card_elevated();
+        card(
+            &mut scene,
+            Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0)),
+            style,
+        );
+        let paths: Vec<_> = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::VectorPath(placed) => Some(placed),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            paths.len(),
+            3,
+            "an elevated card must push the shadow's path plus its own fill and border paths"
+        );
+        assert_ne!(
+            paths[0].fill_color,
+            Some(style.fill),
+            "the first path must be the shadow's, not the card's own fill"
+        );
+        assert_eq!(
+            paths[1].fill_color,
+            Some(style.fill),
+            "the card's own fill path must still come right after the shadow, unchanged"
         );
     }
 

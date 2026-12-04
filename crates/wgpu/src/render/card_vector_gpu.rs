@@ -94,6 +94,7 @@ fn test_style() -> CardStyle {
         stroke: GREEN_COLOR,
         stroke_width: 4.0,
         corner_radius: 8.0,
+        shadow: None,
     }
 }
 
@@ -328,6 +329,7 @@ fn card_border_covers_the_whole_interior_when_stroke_width_consumes_a_dimension(
         stroke: GREEN_COLOR,
         stroke_width: 8.0,
         corner_radius: 0.0,
+        shadow: None,
     };
 
     let vector = render_vector(rect, &style);
@@ -371,6 +373,7 @@ fn card_border_preserves_the_outer_radius_when_stroke_width_is_large() {
         stroke: GREEN_COLOR,
         stroke_width: 8.0,
         corner_radius: 4.0,
+        shadow: None,
     };
 
     let vector = render_vector(rect, &style);
