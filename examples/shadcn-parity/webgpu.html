@@ -112,7 +112,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
         // `canvas_start` (Rust) looks up #mikui-canvas itself, reads this
         // page's own `?theme=` for its initial palette, and installs its
@@ -233,6 +233,28 @@
           }));
           document.documentElement.dataset.wheelOverScrollAreaPrevented =
             String(!overScrollAreaNotPrevented);
+        }
+        // `?testTab=1` (webgpu-smoke.mjs only, #391): end-to-end keyboard
+        // Tab-focus traversal. `debug_focused_node_is_some()` (test-only,
+        // see `mikui_web::canvas::CanvasHandle`) is the synchronous signal
+        // instead of unreliable WebGPU pixel readback — it reaches all
+        // the way from the DOM `keydown` listener through `on_key_down` ->
+        // `apply_tab_press` -> `WalkOptions::focused_node`, so a `true`
+        // here is proof the keyboard-focus signal that feeds the internal
+        // `focus_ring_color` rendering (#388) is actually live, not just
+        // that the Rust code compiles. `canvas.focus()` first — a real
+        // user reaches this `keydown` only once the canvas already holds
+        // real DOM focus (a prior click, or Tab from elsewhere on the
+        // page); this also exercises this page's own `#mikui-canvas {
+        // outline: none; }` fixture fix above actually suppressing the
+        // browser's own native focus outline once real DOM focus lands
+        // here.
+        if (params.get('testTab') === '1') {
+          canvas.focus();
+          canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.tabFocusedNodeIsSome = String(debug_focused_node_is_some());
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));

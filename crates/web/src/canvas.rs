@@ -57,7 +57,9 @@
 //! tracked follow-up here, out of this issue's stated scope (Shift+Tab +
 //! wraparound parity, not scroll positioning); tracked as #416.
 //!
-//! Two more, web-specific (no native counterpart) (#391 review):
+//! Two more, web-specific (no native counterpart), tracked as #423 — a
+//! WCAG 2.1.2 keyboard trap, not just a cosmetic nuance, so filed as its
+//! own tracker rather than left purely as this doc comment:
 //!
 //! - With two or more focusable nodes, [`CanvasApp::apply_tab_press`]
 //!   always claims Tab/Shift+Tab (`event.prevent_default()`), so a
@@ -540,7 +542,7 @@ impl CanvasApp {
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
-            if self.core.tree_mut().blur_text_field() {
+            if blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node) {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
@@ -754,6 +756,27 @@ fn next_tab_focus(order: &[NodeId], current: Option<NodeId>, shift: bool) -> Opt
         }
     };
     Some(order[next])
+}
+
+/// Blur whichever `TextField` is focused in `tree`, if any (#372), also
+/// clearing `*focused_node` when it does (#391 review) — mirrors the
+/// native `WgpuApp::blur_focused_text_field`'s own #388-review fix
+/// exactly: without this, Escape blurs the tree's text-editing focus but
+/// leaves `*focused_node` still pointing at that same node, so the next
+/// Tab press's [`next_tab_focus`] computes that very same node as the
+/// only candidate, sees it equal `*focused_node`, and
+/// [`CanvasApp::apply_tab_press`] treats it as a same-node no-op —
+/// permanently refusing to re-focus a field Escape just blurred. A
+/// Tab-focused `Button` (where `blur_text_field` is always a no-op, since
+/// it was never the tree's text-editing focus) keeps its ring across
+/// Escape, same as native. Returns whether the tree's own text-editing
+/// focus changed — the caller's redraw signal.
+fn blur_focused_text_field(tree: &mut AppTree, focused_node: &mut Option<NodeId>) -> bool {
+    let changed = tree.blur_text_field();
+    if changed {
+        *focused_node = None;
+    }
+    changed
 }
 
 /// Pure decision for what a mouse click does to [`CanvasApp::focused_node`]
@@ -983,6 +1006,19 @@ impl CanvasHandle {
     /// effect reached the GPU, not just that it was set.
     pub fn debug_last_frame_slug_bytes(&self) -> usize {
         self.inner.borrow().renderer.last_frame_slug_bytes()
+    }
+
+    /// Test/debug introspection only — whether the keyboard Tab-focus
+    /// cycle (#391) currently sits on a node, i.e.
+    /// [`CanvasApp::focused_node`] is `Some`. Exists for the same reason
+    /// [`Self::debug_is_armed`] does: a real end-to-end smoke test can
+    /// drive a `keydown` Tab event and assert this flipped `true` with no
+    /// unreliable WebGPU pixel readback involved — confirming the
+    /// internal `focus_ring_color` rendering (#388) actually has a live
+    /// `focused_node` reaching it, independent of whether the ring is
+    /// visually correct on screen.
+    pub fn debug_focused_node_is_some(&self) -> bool {
+        self.inner.borrow().focused_node.is_some()
     }
 }
 
@@ -1800,6 +1836,52 @@ mod tests {
             clicked_keyboard_focus(app.tree(), None),
             None,
             "a miss must clear focused_node"
+        );
+    }
+
+    /// #391 review: mirrors the native `WgpuApp`'s own
+    /// `tab_then_escape_then_tab_refocuses_a_lone_text_field` regression
+    /// exactly, driving the same free functions
+    /// [`CanvasApp::apply_tab_press`]/[`CanvasApp::on_key_down`]'s Escape
+    /// branch call. Without [`blur_focused_text_field`] also clearing
+    /// `focused_node`, the second Tab below would see the lone `TextField`
+    /// already equal to the stale `focused_node` and refuse to re-focus
+    /// it — the exact #388-review bug this ports.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_then_escape_then_tab_refocuses_a_lone_text_field() {
+        let (mut app, field) = text_field_app();
+        let layouts = layouts_for(&app);
+        let mut focused_node: Option<NodeId> = None;
+
+        let order = focus_order(app.tree(), &layouts);
+        assert_eq!(order, vec![field], "fixture must have exactly one Tab stop");
+
+        focused_node = next_tab_focus(&order, focused_node, false);
+        assert_eq!(focused_node, Some(field));
+        sync_text_field_focus_for_tab(app.tree_mut(), field);
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+
+        assert!(
+            blur_focused_text_field(app.tree_mut(), &mut focused_node),
+            "Escape must blur the focused field"
+        );
+        assert_eq!(
+            focused_node, None,
+            "Escape must also clear the stale Tab position so a later Tab can refocus"
+        );
+        assert_eq!(app.tree().focused_text_field(), None);
+
+        focused_node = next_tab_focus(&order, focused_node, false);
+        assert_eq!(
+            focused_node,
+            Some(field),
+            "the next Tab must be able to refocus the same lone field"
+        );
+        sync_text_field_focus_for_tab(app.tree_mut(), field);
+        assert_eq!(
+            app.tree().focused_text_field(),
+            Some(field),
+            "Tab must actually refocus it for typing, not just move focused_node"
         );
     }
 }
