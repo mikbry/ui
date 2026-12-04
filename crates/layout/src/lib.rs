@@ -384,6 +384,133 @@ mod tests {
         );
     }
 
+    #[test]
+    fn explicit_width_overrides_column_stretch_without_a_max_width_clamp() {
+        // #380: a plain `w-*` column child must not be stretched to the
+        // column's full width the way the default `Align::Stretch` would
+        // otherwise hand it — same precedence an explicit `h-*` already has
+        // over the column's height stretch budget.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let child = tree.push_view(root, "w-80").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(1000.0, 600.0), &measure);
+        let child_rect = result.get(child).unwrap();
+        assert!((child_rect.size.width - 320.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn numeric_max_width_clamps_in_a_wide_parent_and_fills_a_narrow_one() {
+        // #380's generalization of `max-w-4xl`: any `max-w-N` clamps the
+        // same way, and only when the available width actually exceeds it.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let child = tree.push_view(root, "max-w-96").unwrap();
+        let measure = FakeMeasure::new();
+
+        let wide = compute_layout(&tree, Size::new(1000.0, 600.0), &measure);
+        let wide_child = wide.get(child).unwrap();
+        assert!((wide_child.size.width - 384.0).abs() < 0.01);
+
+        let narrow = compute_layout(&tree, Size::new(200.0, 600.0), &measure);
+        let narrow_child = narrow.get(child).unwrap();
+        assert!((narrow_child.size.width - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn explicit_width_and_max_width_combine_to_the_smaller_of_the_two() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let narrower_width = tree.push_view(root, "w-40 max-w-96").unwrap();
+        let narrower_max = tree.push_view(root, "w-96 max-w-40").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(1000.0, 600.0), &measure);
+
+        // w-40 (160px) is narrower than max-w-96 (384px) — the explicit
+        // width is already under the clamp.
+        assert!((result.get(narrower_width).unwrap().size.width - 160.0).abs() < 0.01);
+        // max-w-40 (160px) is narrower than w-96 (384px) — the clamp wins.
+        assert!((result.get(narrower_max).unwrap().size.width - 160.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn mx_auto_centers_an_explicit_width_column_child() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let child = tree.push_view(root, "w-80 mx-auto").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(1000.0, 600.0), &measure);
+        let child_rect = result.get(child).unwrap();
+        assert!((child_rect.size.width - 320.0).abs() < 0.01);
+        assert!(
+            (child_rect.origin.x - 340.0).abs() < 0.01,
+            "(1000 - 320) / 2 = 340"
+        );
+    }
+
+    #[test]
+    fn padding_sits_inside_an_explicit_width_not_added_on_top() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let parent = tree.push_view(root, "w-80 p-4").unwrap();
+        let text = tree.push_text(parent, "hi", TextVariant::Body, "").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(1000.0, 600.0), &measure);
+        let parent_rect = result.get(parent).unwrap();
+        assert!((parent_rect.size.width - 320.0).abs() < 0.01);
+        let text_rect = result.get(text).unwrap();
+        // p-4 = 4 * 4px = 16px inset on every side.
+        assert!((text_rect.origin.x - 16.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn row_child_with_explicit_width_and_a_flex_1_sibling_do_not_overlap() {
+        // Regression guard for the row (main-axis) half of #380: without
+        // `layout_subtree_forced_width`, the `w-40` child's own class would
+        // win back over the row's distributed final width inside
+        // `layout_container`, desyncing its rendered size from the
+        // position `layout_row_children` already committed to for its
+        // `flex-1` sibling.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex").unwrap();
+        let fixed = tree.push_view(row, "w-40").unwrap();
+        let grower = tree.push_view(row, "flex-1").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(500.0, 600.0), &measure);
+        let fixed_rect = result.get(fixed).unwrap();
+        let grower_rect = result.get(grower).unwrap();
+        assert!((fixed_rect.size.width - 160.0).abs() < 0.01);
+        assert!(
+            (grower_rect.origin.x - (fixed_rect.origin.x + fixed_rect.size.width)).abs() < 0.01,
+            "flex-1 sibling must start exactly where the w-40 sibling ends, no gap or overlap"
+        );
+    }
+
+    #[test]
+    fn row_shrink_renders_a_w_child_at_its_shrunk_width_not_its_own_class() {
+        // A tighter regression than the no-overlap test above: a row too
+        // narrow for a `w-40` (160px) child plus its empty `flex-1` sibling
+        // forces `distribute_main_axis` to shrink the `w-40` child's own
+        // basis down from 160px. `layout_row_children`'s render pass must
+        // use that shrunk value, not let the child's own `w-*` class
+        // reassert itself — the exact bug `layout_subtree_forced_width`
+        // exists to prevent (#380).
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex").unwrap();
+        let fixed = tree.push_view(row, "w-40").unwrap();
+        tree.push_view(row, "flex-1").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(50.0, 600.0), &measure);
+        let fixed_rect = result.get(fixed).unwrap();
+        assert!(
+            fixed_rect.size.width < 160.0,
+            "expected the w-40 child to shrink below its own 160px class in a 50px row, got {}",
+            fixed_rect.size.width
+        );
+    }
+
     /// A real `mikui-text` leaf measurer — satisfies the AC that text leaves
     /// are measured through an explicit callback into `mikui-text`, wired to
     /// the permanent bitmap debug-fallback system (ADR 0002).

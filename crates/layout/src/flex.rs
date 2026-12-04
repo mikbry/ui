@@ -1,6 +1,8 @@
 //! The flex algorithm itself: direction (row/column), wrap, grow/shrink,
-//! justify/align, gap, and min/max (today only `max-w-4xl`'s clamp — no T1
-//! token sets an explicit min, but the clamp mechanism itself is generic).
+//! justify/align, gap, and min/max — an explicit `w-*`/`h-*` size, and a
+//! `max-w-4xl`/`max-w-*` clamp (#380 generalized the latter beyond the
+//! single `max-w-4xl` literal; no T1 token sets an explicit min, but the
+//! clamp mechanism itself is generic).
 //!
 //! ## Model
 //!
@@ -114,15 +116,15 @@ use crate::measure::LeafMeasure;
 
 /// Tailwind's spacing scale: 1 unit = 0.25rem = 4px at the standard 16px
 /// root font size. Every numeric `ResolvedStyle` field (padding, margin,
-/// gap, height) is a raw Tailwind tick and multiplies by this to land in
-/// logical pixels — same scale the `mikui-wgpu` walker uses today
-/// (`TAILWIND_UNIT_PX` in `walker.rs`), kept here as its own constant so
-/// this crate has zero dependency on that one.
+/// gap, height, width, max-width — #380) is a raw Tailwind tick and
+/// multiplies by this to land in logical pixels — same scale the
+/// `mikui-wgpu` walker uses today (`TAILWIND_UNIT_PX` in `walker.rs`), kept
+/// here as its own constant so this crate has zero dependency on that one.
 const TAILWIND_UNIT_PX: f32 = 4.0;
 
-/// `max-w-4xl` = `56rem` at the standard 16px root = 896px. The only T1
-/// token with a numeric max-width today; `min`/`max` clamping in this
-/// engine is otherwise generic (see the module docs).
+/// `max-w-4xl` = `56rem` at the standard 16px root = 896px. The one named
+/// (non-numeric) max-width literal — see [`max_width_px`] for how it
+/// combines with the generic numeric `max-w-*` scale (#380).
 const MAX_W_4XL_PX: f32 = 896.0;
 
 /// A `TextField`'s row-axis min-content floor (#342 review follow-up to
@@ -341,6 +343,28 @@ fn explicit_height_px(style: &ResolvedStyle) -> Option<f32> {
     style.height.map(|n| n as f32 * TAILWIND_UNIT_PX)
 }
 
+/// `w-*` as an explicit pixel width, or `None` for unset — #380's width
+/// analogue of [`explicit_height_px`]. Unlike height there is no `w-auto`
+/// token to distinguish from "not set"; a container with no `w-*` class is
+/// always content/parent-driven.
+fn explicit_width_px(style: &ResolvedStyle) -> Option<f32> {
+    style.width.map(|n| n as f32 * TAILWIND_UNIT_PX)
+}
+
+/// The effective max-width clamp (#380): the smaller of the named
+/// `max-w-4xl` literal and the generic numeric `max-w-*` scale, when either
+/// (or both) are set on `style`. `None` when neither is present.
+fn max_width_px(style: &ResolvedStyle) -> Option<f32> {
+    let named = style.max_w_4xl.then_some(MAX_W_4XL_PX);
+    let scale = style.max_width.map(|n| n as f32 * TAILWIND_UNIT_PX);
+    match (named, scale) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 fn is_container(tree: &AppTree, id: NodeId) -> bool {
     matches!(
         tree.get(id).map(|n| &n.kind),
@@ -399,6 +423,15 @@ fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
     match &node.kind {
         NodeKind::Root | NodeKind::View(_) | NodeKind::Card(_) | NodeKind::ScrollArea(_) => {
             let style = &node.resolved;
+            // An explicit `w-*` (#380) is this box's basis outright — same
+            // as an explicit `h-*` on the column/height axis, it replaces
+            // the content-derived sum below rather than feeding into it.
+            if let Some(w) = explicit_width_px(style) {
+                return match max_width_px(style) {
+                    Some(max) => w.min(max),
+                    None => w,
+                };
+            }
             let pad_x = padding_x_px(style);
             let kids = visible_children(tree, measure, node);
             let inner = match direction(style) {
@@ -416,8 +449,8 @@ fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
                     .fold(0.0_f32, f32::max),
             };
             let mut width = inner + pad_x * 2.0;
-            if style.max_w_4xl {
-                width = width.min(MAX_W_4XL_PX);
+            if let Some(max) = max_width_px(style) {
+                width = width.min(max);
             }
             width
         }
@@ -511,8 +544,18 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
                     .fold(0.0_f32, f32::max),
             };
             let mut width = inner + pad_x * 2.0;
-            if style.max_w_4xl {
-                width = width.min(MAX_W_4XL_PX);
+            // #380: CSS's automatic-minimum-size rule for a flex item with a
+            // definite main size — the floor is the *smaller* of its own
+            // specified size and its content-based minimum, not the
+            // specified size outright. An explicit `w-*` narrower than this
+            // content floor (e.g. a `TextField` row forced to wrap) commits
+            // to not shrinking past it; a `w-*` wider than the content floor
+            // leaves the content floor as the real shrink limit.
+            if let Some(w) = explicit_width_px(style) {
+                width = width.min(w);
+            }
+            if let Some(max) = max_width_px(style) {
+                width = width.min(max);
             }
             width
         }
@@ -547,10 +590,11 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
     }
 }
 
-/// Lay out `id` as a box given `avail_width` (its definite slot — it always
-/// fills this, modulo `max-w-4xl`) and `avail_height` (`Some` only when an
-/// ancestor has a definite main-size budget to hand down for `flex-grow`/
-/// `mt-auto` resolution; `None` means ordinary content-driven auto height).
+/// Lay out `id` as a box given `avail_width` (its definite slot unless its
+/// own `w-*` overrides it — see [`layout_container`] — modulo `max-w-*`)
+/// and `avail_height` (`Some` only when an ancestor has a definite
+/// main-size budget to hand down for `flex-grow`/`mt-auto` resolution;
+/// `None` means ordinary content-driven auto height).
 fn layout_subtree(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
@@ -558,7 +602,7 @@ fn layout_subtree(
     avail_width: f32,
     avail_height: Option<f32>,
 ) -> ComputedNode {
-    layout_subtree_inner(tree, measure, id, avail_width, avail_height, false)
+    layout_subtree_inner(tree, measure, id, avail_width, avail_height, false, false)
 }
 
 /// Like `layout_subtree`, but when `force_height` is true and
@@ -574,7 +618,23 @@ fn layout_subtree_forced_height(
     avail_width: f32,
     height: f32,
 ) -> ComputedNode {
-    layout_subtree_inner(tree, measure, id, avail_width, Some(height), true)
+    layout_subtree_inner(tree, measure, id, avail_width, Some(height), false, true)
+}
+
+/// Like `layout_subtree`, but `avail_width` wins outright over this node's
+/// own explicit `w-*` class (#380) — the row (width/main-axis) analogue of
+/// [`layout_subtree_forced_height`]: used only by `layout_row_children`,
+/// where `avail_width` is not an ambient offer the child may refuse but the
+/// row's own flex algorithm's already-final decision (`distribute_main_axis`)
+/// for this child's main size.
+fn layout_subtree_forced_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    id: NodeId,
+    width: f32,
+    avail_height: Option<f32>,
+) -> ComputedNode {
+    layout_subtree_inner(tree, measure, id, width, avail_height, true, false)
 }
 
 fn layout_subtree_inner(
@@ -583,6 +643,7 @@ fn layout_subtree_inner(
     id: NodeId,
     avail_width: f32,
     avail_height: Option<f32>,
+    force_width: bool,
     force_height: bool,
 ) -> ComputedNode {
     let Some(node) = tree.get(id) else {
@@ -590,7 +651,15 @@ fn layout_subtree_inner(
     };
     match &node.kind {
         NodeKind::Root | NodeKind::View(_) | NodeKind::Card(_) | NodeKind::ScrollArea(_) => {
-            layout_container(tree, measure, node, avail_width, avail_height, force_height)
+            layout_container(
+                tree,
+                measure,
+                node,
+                avail_width,
+                avail_height,
+                force_width,
+                force_height,
+            )
         }
         NodeKind::Text(t) => {
             let m = measure.measure_text(
@@ -664,15 +733,29 @@ fn layout_container(
     node: &Node,
     avail_width: f32,
     avail_height: Option<f32>,
+    force_width: bool,
     force_height: bool,
 ) -> ComputedNode {
     let style = &node.resolved;
     let pad_x = padding_x_px(style);
     let pad_y = padding_y_px(style);
 
-    let mut box_width = avail_width.max(0.0);
-    if style.max_w_4xl {
-        box_width = box_width.min(MAX_W_4XL_PX);
+    // Width's own definite-size precedence (#380) mirrors height's below:
+    // an explicit `w-*` wins outright over whatever `avail_width` merely
+    // offers (e.g. a Column's stretch alignment handing every child its
+    // own full `inner_width`); `force_width` is the one exception — only
+    // `layout_row_children` sets it, for the same reason `force_height`
+    // exists on the column axis: by that point `avail_width` is not an
+    // ambient offer but the row's own flex algorithm's already-final
+    // decision for this child's main size, which must win over the
+    // child's own class instead of the other way around.
+    let mut box_width = if force_width {
+        avail_width.max(0.0)
+    } else {
+        explicit_width_px(style).unwrap_or_else(|| avail_width.max(0.0))
+    };
+    if let Some(max) = max_width_px(style) {
+        box_width = box_width.min(max);
     }
     let inner_width = (box_width - pad_x * 2.0).max(0.0);
 
@@ -1136,7 +1219,7 @@ fn layout_row_children(
         let mut line_computed: Vec<ComputedNode> = line_plans
             .iter()
             .zip(&line_basis)
-            .map(|(p, &w)| layout_subtree(tree, measure, p.id, w, None))
+            .map(|(p, &w)| layout_subtree_forced_width(tree, measure, p.id, w, None))
             .collect();
 
         let natural_line_height = line_computed
@@ -1155,8 +1238,13 @@ fn layout_row_children(
             for (idx, p) in line_plans.iter().enumerate() {
                 if p.is_view && (line_height - line_computed[idx].size.height).abs() > f32::EPSILON
                 {
-                    line_computed[idx] =
-                        layout_subtree(tree, measure, p.id, line_basis[idx], Some(line_height));
+                    line_computed[idx] = layout_subtree_forced_width(
+                        tree,
+                        measure,
+                        p.id,
+                        line_basis[idx],
+                        Some(line_height),
+                    );
                 }
             }
         }
