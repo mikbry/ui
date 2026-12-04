@@ -149,6 +149,13 @@ pub struct ThemeTokens {
     /// it warrants a dedicated, independently-tunable darkness.
     pub backdrop: Color,
     pub shadow: ShadowStyle,
+    /// The `shadow-sm`-equivalent elevation shadow a real shadcn `Card`
+    /// always paints (#415) — deliberately its own, much subtler token
+    /// rather than reusing `shadow` (tuned for a floating `panel`/
+    /// `glass_panel`/`toast_stack`, not a lightweight card): a card's
+    /// chrome should read as a shallow lift off the page, not a hovering
+    /// overlay. See [`WgpuTheme::card_elevated`].
+    pub card_shadow: ShadowStyle,
     /// Translucent tint mixed over the real backdrop blur behind a glass
     /// panel (#187) — darker and lower-alpha than `surface`, since the blur
     /// itself already carries most of the backdrop's own color.
@@ -417,6 +424,14 @@ pub struct CardStyle {
     pub stroke: Color,
     pub stroke_width: f32,
     pub corner_radius: f32,
+    /// Elevation shadow (#415), `None` by default: `components::card` never
+    /// pushed a `Shadow` primitive, by design, for its original list-row /
+    /// inspector-row use. `None` here keeps every caller that resolves
+    /// through [`WgpuTheme::card`]/[`WgpuTheme::card_selected`] visually
+    /// unchanged. [`WgpuTheme::card_elevated`] is the one resolver that sets
+    /// this, for the semantic shadcn `Card` node, which does always paint a
+    /// `shadow-sm`-equivalent shadow.
+    pub shadow: Option<ShadowStyle>,
 }
 
 /// Chrome for an `Image` node (#196): just the rounded-corner clip radius —
@@ -625,6 +640,18 @@ impl Default for WgpuTheme {
                 blur_radius: 24.0,
                 spread: 0.0,
             },
+            // #415: shadcn's real `shadow-sm` (`0 1px 3px 0 rgb(0 0 0 /
+            // 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)`, pinned by
+            // `crates/web/styles.css`'s `.card` rule) is a two-layer,
+            // small-blur shadow — this backend's `Shadow` primitive has no
+            // offset or layering, only a single blur/spread/color, so this
+            // is an approximation sized to read as "shallow lift", not a
+            // literal conversion of the two CSS layers.
+            card_shadow: ShadowStyle {
+                color: Color::rgba(0.0, 0.0, 0.0, 0.3),
+                blur_radius: 6.0,
+                spread: 0.0,
+            },
             spacing,
         };
         Self { tokens }
@@ -715,6 +742,21 @@ impl WgpuTheme {
             stroke: self.tokens.card_border,
             stroke_width: self.tokens.spacing.stroke_width_hairline,
             corner_radius: self.tokens.spacing.radius_card,
+            shadow: None,
+        }
+    }
+
+    /// Shadcn-equivalent "real card" chrome (#415): same geometry as
+    /// [`Self::card`], plus the `shadow-sm`-equivalent elevation shadow a
+    /// real shadcn `Card` always paints. Used by the [`crate::walker`]'s
+    /// `NodeKind::Card` renderer — the semantic Card node
+    /// `examples/shadcn-parity`'s canvas pane builds its fixture from — not
+    /// by [`Self::card`]'s own list-row / inspector-row callers, which stay
+    /// flat.
+    pub fn card_elevated(&self) -> CardStyle {
+        CardStyle {
+            shadow: Some(self.tokens.card_shadow),
+            ..self.card()
         }
     }
 
@@ -734,6 +776,7 @@ impl WgpuTheme {
             stroke: self.tokens.border.multiply_alpha(3.4),
             stroke_width: self.tokens.spacing.stroke_width_hairline,
             corner_radius: self.tokens.spacing.radius_card,
+            shadow: None,
         }
     }
 
@@ -1323,6 +1366,25 @@ mod tests {
         assert_ne!(theme.card().fill, theme.card_selected().fill);
     }
 
+    /// #415: `card()`'s own list-row / inspector-row resolver must keep its
+    /// pre-#415 "no shadow" contract; `card_elevated()` — the semantic
+    /// shadcn `Card` resolver — must set the dedicated `card_shadow` token,
+    /// and otherwise match `card()`'s geometry exactly.
+    #[test]
+    fn card_elevated_adds_the_card_shadow_token_and_nothing_else() {
+        let theme = WgpuTheme::default();
+        assert_eq!(theme.card().shadow, None);
+        assert_eq!(theme.card_elevated().shadow, Some(theme.tokens.card_shadow));
+        assert_eq!(
+            CardStyle {
+                shadow: None,
+                ..theme.card_elevated()
+            },
+            theme.card(),
+            "card_elevated must match card()'s own fill/stroke/corner_radius exactly"
+        );
+    }
+
     /// Rough perceptual luma — enough to catch dark-label-on-dark-fill bugs
     /// without pulling in a real sRGB → linear pipeline for tests.
     fn luma(color: Color) -> f32 {
@@ -1412,6 +1474,11 @@ mod tests {
                 color: Color::rgba(0.20, 0.20, 0.30, 0.50),
                 blur_radius: 6.0,
                 spread: 2.0,
+            },
+            card_shadow: ShadowStyle {
+                color: Color::rgba(0.20, 0.20, 0.30, 0.25),
+                blur_radius: 3.0,
+                spread: 1.0,
             },
             spacing,
         };
