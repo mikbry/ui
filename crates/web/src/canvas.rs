@@ -60,16 +60,10 @@
 //! Two more, web-specific (no native counterpart), were filed as #423 (a
 //! WCAG 2.1.2 keyboard trap, plus a missing-ring nuance) and fixed for
 //! real rather than left deferred — see [`at_tab_cycle_boundary`] and
-//! [`CanvasApp::on_canvas_focus`]'s own docs for how. One narrower,
-//! genuinely-deferred nuance remains from that same review: a
-//! `FocusEvent` carries no Shift-key state, so [`CanvasApp::
-//! on_canvas_focus`] always initializes a Tab-*in* to the *first*
-//! Tab-order entry, even when the arrival was actually a Shift+Tab
-//! backward from the next element after the canvas (which real
-//! sequential Tab order would instead land on the *last* entry). Picking
-//! correctly would need the canvas to inspect the key event that caused
-//! the *previous* element to relinquish focus, which isn't observable
-//! from here at all.
+//! [`CanvasApp::on_canvas_focus`]'s own docs for how, including the
+//! forward-vs-backward Tab-in direction ([`tab_in_entry`]), resolved via
+//! the arriving `FocusEvent`'s own `related_target` rather than needing
+//! Shift-key state a `FocusEvent` doesn't carry.
 //!
 //! ## Fonts (#374)
 //!
@@ -160,21 +154,21 @@ struct CanvasApp {
     /// the first Tab press, threaded into [`WalkOptions::focused_node`]
     /// every rebuild so `render_button` can paint the focus ring.
     focused_node: Option<NodeId>,
-    /// Set just before [`CanvasApp::handle_text_field_focus_click`] calls
-    /// `canvas.focus()` for a click that lands on an enabled `TextField`
-    /// (#423 review): a programmatic `.focus()` call fires the canvas's
-    /// own DOM `focus` event synchronously, before
-    /// [`CanvasApp::on_pointer_up`] goes on to set `focused_node` to the
-    /// *clicked* node via [`clicked_keyboard_focus`] — without this flag,
-    /// [`CanvasApp::on_canvas_focus`] (which exists to handle a real
-    /// keyboard Tab-in from elsewhere on the page, not a click) would run
-    /// first and briefly set `focused_node` to the *first* Tab-order
-    /// entry instead, which is immediately overwritten by the correct
-    /// click target a line later — harmless today since nothing renders
-    /// in between, but a footgun for any future reordering. Checked and
-    /// cleared the moment [`CanvasApp::on_canvas_focus`] runs, so it never
-    /// lingers past the one `focus` event it was set for.
-    suppress_focus_listener_default: bool,
+    /// `true` from [`CanvasApp::on_pointer_down`] until the matching
+    /// [`CanvasApp::on_pointer_up`]/[`CanvasApp::on_pointer_leave`] (#423
+    /// review round 2): a mousedown on a focusable element — this canvas,
+    /// once [`mount`] calls `set_tab_index(0)` on it — runs the browser's
+    /// own default focus-shift *before* the matching `pointerup`/`click`,
+    /// which fires this element's DOM `focus` event (and so
+    /// [`CanvasApp::on_canvas_focus`]) mid-click, before
+    /// [`CanvasApp::on_pointer_up`] has even run the hit-test that decides
+    /// what was actually clicked. Without checking this,
+    /// `on_canvas_focus` would auto-focus the *first* Tab-order entry on
+    /// every single click anywhere on the canvas — not just the one that
+    /// actually lands on a focusable control — immediately clobbered a
+    /// moment later by `on_pointer_up`'s own correct decision, but still
+    /// wrong, wasted work in between.
+    pointer_press_active: bool,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -455,6 +449,7 @@ impl CanvasApp {
     /// that fires with no preceding move, would otherwise hit-test against
     /// a stale or absent cursor).
     fn on_pointer_down(&mut self, x: f64, y: f64) {
+        self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
@@ -465,6 +460,7 @@ impl CanvasApp {
 
     /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`.
     fn on_pointer_up(&mut self, x: f64, y: f64) {
+        self.pointer_press_active = false;
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
@@ -545,14 +541,17 @@ impl CanvasApp {
     /// events — a browser never grants a plain `<canvas>` keyboard focus on
     /// its own, even in response to the real pointer click that got us
     /// here.
+    ///
+    /// This `.focus()` call fires the canvas's own DOM `focus` event (and
+    /// so [`CanvasApp::on_canvas_focus`]) *synchronously*, reentering this
+    /// same `Rc<RefCell<CanvasApp>>` while this very method call (itself
+    /// called from [`CanvasApp::on_pointer_up`]) still holds it borrowed
+    /// mutably (#423 review round 2) — see [`CanvasApp::on_canvas_focus`]'s
+    /// own doc for how it detects and declines that reentrant call rather
+    /// than panicking.
     fn handle_text_field_focus_click(&mut self, clicked: Option<NodeId>) -> bool {
         let changed = focus_or_blur_text_field(self.core.tree_mut(), clicked);
         if self.core.tree().focused_text_field().is_some() {
-            // See `suppress_focus_listener_default`'s own doc: this
-            // `.focus()` call fires `on_canvas_focus` synchronously before
-            // returning, and that handler's own first-entry default must
-            // not run for a click.
-            self.suppress_focus_listener_default = true;
             let _ = self.canvas.focus();
         }
         changed
@@ -638,38 +637,44 @@ impl CanvasApp {
     /// already suppresses the browser's native focus outline
     /// unconditionally (#391), so with no internal ring painted either, a
     /// keyboard user Tabbing onto the canvas would see no focus indicator
-    /// at all until their *next* keypress. Resolves it the same way a
-    /// freshly-mounted `focus_order`'s first entry is chosen for a Tab
-    /// press with nothing focused yet ([`next_tab_focus`]'s own `None`
-    /// case) — this is that same "nothing focused yet" state, just
-    /// reached by a DOM event instead of a keypress.
+    /// at all until their *next* keypress.
     ///
-    /// Does nothing when [`CanvasApp::suppress_focus_listener_default`] is
-    /// set (a click just called `canvas.focus()` itself, which fires this
-    /// same event — see that field's own doc) or when `focused_node` is
-    /// already `Some` (nothing to initialize). Known limitation: a
-    /// `FocusEvent` carries no Shift-key state, so a Shift+Tab arriving
-    /// backward from the next element after the canvas still lands on the
-    /// *first* entry here, not the last, the way real sequential Tab
-    /// order would place it — see this module's "Known gaps" doc.
-    fn on_canvas_focus(&mut self) {
-        if self.suppress_focus_listener_default {
-            self.suppress_focus_listener_default = false;
+    /// `related_target` is the DOM `FocusEvent`'s own field of that name —
+    /// the element that just lost focus, if any — used to tell a forward
+    /// Tab-in from a backward Shift+Tab-in (a `FocusEvent` carries no
+    /// Shift-key state of its own) via [`tab_in_entry`]'s own doc.
+    ///
+    /// Does nothing when [`CanvasApp::pointer_press_active`] is set (that
+    /// field's own doc covers why: the browser's native mousedown-driven
+    /// focus-shift fires this same event mid-click, before
+    /// [`CanvasApp::on_pointer_up`] has even hit-tested what was actually
+    /// clicked) or when `focused_node` is already `Some` (nothing to
+    /// initialize). The other reentrant trigger —
+    /// [`CanvasApp::handle_text_field_focus_click`]'s own explicit
+    /// `canvas.focus()` call, from inside an already-mutably-borrowed
+    /// `CanvasApp` — never reaches this method body at all: see
+    /// [`wire_listeners`]'s `focus` listener, which declines the call
+    /// itself via `try_borrow_mut`.
+    fn on_canvas_focus(&mut self, related_target: Option<web_sys::Node>) {
+        if self.pointer_press_active {
             return;
         }
         if self.focused_node.is_some() {
             return;
         }
         let order = focus_order(self.core.tree(), &self.layouts);
-        let Some(&first) = order.first() else {
+        let arrived_from_after = related_target
+            .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
+        let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
             return;
         };
-        self.focused_node = Some(first);
-        sync_text_field_focus_for_tab(self.core.tree_mut(), first);
+        self.focused_node = Some(entry);
+        sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
         self.rebuild_and_render();
     }
 
     fn on_pointer_leave(&mut self) {
+        self.pointer_press_active = false;
         self.pointer.on_cursor_left();
         self.rebuild_and_render();
     }
@@ -857,6 +862,25 @@ fn at_tab_cycle_boundary(order: &[NodeId], current: Option<NodeId>, shift: bool)
         index == 0
     } else {
         index + 1 == order.len()
+    }
+}
+
+/// Which end of `order` a DOM Tab-in should land on (#423 review round 2:
+/// [`CanvasApp::on_canvas_focus`]), given whether the element that just
+/// lost focus (a `FocusEvent`'s own `related_target`) sits *after* the
+/// canvas in document order. A forward Tab-in always arrives from an
+/// element before the canvas (or from nothing — e.g. a fresh page load
+/// with the canvas already focused by other means) and should land on the
+/// *first* entry, matching ordinary sequential Tab order; a backward
+/// Shift+Tab-in arrives from an element after the canvas and should land
+/// on the *last* entry instead, or the single Shift+Tab that follows
+/// would immediately hit [`at_tab_cycle_boundary`] and exit again having
+/// only ever reached one stop. Returns `None` only when `order` is empty.
+fn tab_in_entry(order: &[NodeId], arrived_from_after: bool) -> Option<NodeId> {
+    if arrived_from_after {
+        order.last().copied()
+    } else {
+        order.first().copied()
     }
 }
 
@@ -1284,7 +1308,7 @@ pub async fn mount(
         scroll_areas: Vec::new(),
         layouts: Vec::new(),
         focused_node: None,
-        suppress_focus_listener_default: false,
+        pointer_press_active: false,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
@@ -1305,6 +1329,16 @@ fn canvas_origin(app: &Rc<RefCell<CanvasApp>>) -> (f64, f64, f64) {
     let app = app.borrow();
     let rect = app.canvas.get_bounding_client_rect();
     (rect.left(), rect.top(), app.device_pixel_ratio)
+}
+
+/// Whether `other` sits after `reference` in document order (#423 review
+/// round 2: [`CanvasApp::on_canvas_focus`]'s own direction check), via
+/// `Node::compare_document_position`'s `DOCUMENT_POSITION_FOLLOWING` bit —
+/// the standard DOM way to answer "is A before or after B", with no
+/// traversal of our own needed.
+fn node_follows(reference: &web_sys::Node, other: &web_sys::Node) -> bool {
+    let relation = reference.compare_document_position(other);
+    relation & web_sys::Node::DOCUMENT_POSITION_FOLLOWING != 0
 }
 
 /// Register the DOM listeners `mount` needs: pointer move/down/up/leave,
@@ -1399,9 +1433,28 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
 
     {
         let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-            app.borrow_mut().on_canvas_focus();
-        }) as Box<dyn FnMut(web_sys::Event)>);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::FocusEvent| {
+            // `try_borrow_mut` (#423 review round 2), not `borrow_mut`: a
+            // click that lands on an enabled `TextField`
+            // (`CanvasApp::handle_text_field_focus_click`) calls
+            // `canvas.focus()` itself from *inside* an already-borrowed
+            // `CanvasApp` (via `CanvasApp::on_pointer_up`), which fires
+            // this same `focus` event synchronously, reentrantly, before
+            // that outer borrow is ever released — `borrow_mut` here would
+            // panic. A failed borrow unambiguously means this is that
+            // reentrant click-driven call, since every other path this
+            // listener can fire from happens outside any existing
+            // `CanvasApp` borrow; declining it is exactly correct, since
+            // `on_pointer_up` already owns setting `focused_node` to the
+            // actually-clicked node right after this call returns.
+            let Ok(mut app) = app.try_borrow_mut() else {
+                return;
+            };
+            let related_target = event
+                .related_target()
+                .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+            app.on_canvas_focus(related_target);
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
         let _ = canvas.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
         closure.forget();
     }
@@ -1944,6 +1997,29 @@ mod tests {
         let order = [only];
         assert!(at_tab_cycle_boundary(&order, Some(only), false));
         assert!(at_tab_cycle_boundary(&order, Some(only), true));
+    }
+
+    /// #423 review round 2: a forward Tab-in (nothing arrived from after
+    /// the canvas) lands on the first entry, matching ordinary sequential
+    /// Tab order; a backward Shift+Tab-in (the element that lost focus
+    /// sits after the canvas) lands on the last entry instead, so the
+    /// very next Shift+Tab doesn't immediately hit `at_tab_cycle_boundary`
+    /// and exit again having only reached one stop.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_in_entry_picks_the_first_entry_forward_and_the_last_entry_backward() {
+        let a = NodeId::from_raw(1, 0);
+        let b = NodeId::from_raw(2, 0);
+        let c = NodeId::from_raw(3, 0);
+        let order = [a, b, c];
+
+        assert_eq!(tab_in_entry(&order, false), Some(a));
+        assert_eq!(tab_in_entry(&order, true), Some(c));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_in_entry_is_none_with_nothing_focusable() {
+        assert_eq!(tab_in_entry(&[], false), None);
+        assert_eq!(tab_in_entry(&[], true), None);
     }
 
     /// #391: landing Tab on an enabled `TextField` must focus it for

@@ -426,14 +426,15 @@ try {
 
   // 10. No keyboard trap at the Tab cycle's boundary (`?testTabEscape=1`,
   // #423 review, see webgpu.html's own comment): this fixture's canvas
-  // pane has exactly three real Tab stops. Four forward Tabs from a fresh
-  // `canvas.focus()` reach the cycle's end on the third and must not
-  // wrap back to the first on the fourth — `apply_tab_press` must decline
-  // to consume that fourth Tab (no `event.prevent_default()`), so a real
-  // browser's own default Tab action can move focus off the canvas
-  // instead of cycling forever. `dispatchEvent`'s own return value (`true`
-  // unless `preventDefault()` was called) is the synchronous signal for
-  // this, same technique check 7 already uses for wheel-event consumption.
+  // pane has exactly three real Tab stops. A fresh `canvas.focus()` lands
+  // on the first (per check 9); three more forward Tabs then move to the
+  // second, to the third (the cycle's end), and the third Tab must not
+  // wrap back to the first — `apply_tab_press` must decline to consume
+  // that third Tab (no `event.prevent_default()`), so a real browser's own
+  // default Tab action can move focus off the canvas instead of cycling
+  // forever. `dispatchEvent`'s own return value (`true` unless
+  // `preventDefault()` was called) is the synchronous signal for this,
+  // same technique check 7 already uses for wheel-event consumption.
   {
     const dom = await dumpDom(chrome, `${base}?testTabEscape=1`);
     if (smokeState(dom) !== 'pass') {
@@ -445,9 +446,51 @@ try {
     }
     const notConsumedPastLastStop = dataAttr(dom, 'tab-escape-not-consumed-past-last-stop');
     if (notConsumedPastLastStop !== 'true') {
-      throw new Error(`expected the fourth Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
+      throw new Error(`expected the third Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
     }
     console.log('PASS: Tab past the last focusable stop is left alone instead of wrapping -- no keyboard trap');
+  }
+
+  // 11. Backward Tab-in lands on the last stop, not the first
+  // (`?testTabInBackward=1`, #423 review round 2, see webgpu.html's own
+  // comment): `CanvasApp::on_canvas_focus` must read the arriving
+  // `FocusEvent`'s `related_target` to tell a forward Tab-in from a
+  // backward Shift+Tab-in — a `FocusEvent` carries no Shift-key state of
+  // its own. A single Shift+Tab after that arrival being *consumed*
+  // (`dispatchEvent` returning `false`) is only possible if it actually
+  // landed on the last of this fixture's three Tab stops, not the first.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabInBackward=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabInBackward=1 run did not mount cleanly\n${dom}`);
+    }
+    const consumed = dataAttr(dom, 'tab-in-backward-consumed');
+    if (consumed !== 'true') {
+      throw new Error(`expected a backward Tab-in to land on the last Tab stop (so the following Shift+Tab is still mid-cycle and gets consumed), got data-tab-in-backward-consumed="${consumed}" -- on_canvas_focus likely landed on the first stop instead\n${dom}`);
+    }
+    console.log('PASS: a backward Tab-in (relatedTarget after the canvas) lands on the last Tab stop, not the first');
+  }
+
+  // 12. A TextField click doesn't panic via the focus-listener's reentrant
+  // path (`?testClickThenFocusIn=1`, #423 review round 2, see webgpu.html's
+  // own comment): `CanvasApp::handle_text_field_focus_click`'s own
+  // `canvas.focus()` call fires the canvas's `focus` DOM event
+  // synchronously while `CanvasApp::on_pointer_up` (which called it) still
+  // holds the app mutably borrowed. `wire_listeners`'s `focus` listener
+  // uses `try_borrow_mut` to decline that reentrant call instead of
+  // panicking -- a regression here would surface as `smokeState(dom)`
+  // reading something other than `'pass'` (an uncaught panic poisons the
+  // wasm instance), which the check below already catches.
+  {
+    const dom = await dumpDom(chrome, `${base}?testClickThenFocusIn=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testClickThenFocusIn=1 run did not mount cleanly (a reentrant focus-listener panic would surface here)\n${dom}`);
+    }
+    const focusedNodeIsSome = dataAttr(dom, 'click-then-focus-in-node-is-some');
+    if (focusedNodeIsSome !== 'true') {
+      throw new Error(`expected a click on the Email field to still set a real focused_node despite the reentrant focus event, got data-click-then-focus-in-node-is-some="${focusedNodeIsSome}"\n${dom}`);
+    }
+    console.log('PASS: clicking a TextField does not panic via the focus listener\'s reentrant canvas.focus() call');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

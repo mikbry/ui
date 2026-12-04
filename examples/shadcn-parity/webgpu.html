@@ -279,11 +279,11 @@
         // three real Tab stops (the three enabled `TextField`s — every
         // `Button` here is decorative, see `fn buttons()`'s own doc).
         // `canvas.focus()` (which, per `on_canvas_focus`, already lands on
-        // the first of the three) plus three more forward Tabs must land
-        // on the second, third, and then — the cycle's end — must NOT
-        // wrap back to the first: `CanvasApp::apply_tab_press` must
-        // decline to claim that fourth Tab, so `event.prevent_default()`
-        // is never called and `dispatchEvent` reports the event as *not*
+        // the first of the three) plus three more forward Tabs then move
+        // to the second, to the third (the cycle's end), and that third
+        // Tab must NOT wrap back to the first: `CanvasApp::apply_tab_press`
+        // must decline to claim it, so `event.prevent_default()` is never
+        // called and `dispatchEvent` reports the event as *not*
         // prevented (`true`), the same way the pre-existing wheel-
         // consumption check above already asserts non-consumption via
         // `dispatchEvent`'s own return value. A browser receiving that
@@ -305,6 +305,63 @@
             String(!secondStopNotPrevented && !thirdStopNotPrevented);
           document.documentElement.dataset.tabEscapeNotConsumedPastLastStop =
             String(pastLastStopNotPrevented);
+        }
+
+        // `?testTabInBackward=1` (webgpu-smoke.mjs only, #423 review round
+        // 2): the Tab-in *direction* gap `CanvasApp::on_canvas_focus`'s
+        // `related_target` check exists for. Focuses a `<button>` placed
+        // *after* the canvas in the document, then moves focus back onto
+        // the canvas — the same relative arrangement a real backward
+        // Shift+Tab into the canvas would leave behind (the element that
+        // lost focus sits after the canvas), without needing the browser's
+        // own Shift+Tab focus-order traversal itself (unreliable to drive
+        // synthetically). `on_canvas_focus` must read this as a backward
+        // arrival and land on the *last* of this fixture's three Tab
+        // stops, not the first: a single Shift+Tab from there is still
+        // mid-cycle (not yet `at_tab_cycle_boundary`), so it must be
+        // consumed — `dispatchEvent` returning `false` is the proof. Were
+        // `on_canvas_focus` still landing on the *first* stop (this
+        // check's whole reason to exist), that same Shift+Tab would
+        // immediately hit the boundary and go *un*consumed instead.
+        if (params.get('testTabInBackward') === '1') {
+          const after = document.createElement('button');
+          after.textContent = 'After the canvas';
+          document.body.appendChild(after);
+          after.focus();
+          canvas.focus();
+          const notPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.tabInBackwardConsumed = String(!notPrevented);
+        }
+
+        // `?testClickThenFocusIn=1` (webgpu-smoke.mjs only, #423 review
+        // round 2): `CanvasApp::handle_text_field_focus_click`'s own
+        // `canvas.focus()` call (for a click landing on an enabled
+        // `TextField`) fires this same `focus` DOM event *synchronously*
+        // while `CanvasApp::on_pointer_up` (which called it) still holds
+        // the app mutably borrowed — the exact reentrant case
+        // `wire_listeners`'s `focus` listener's `try_borrow_mut` exists to
+        // decline instead of panicking. A real `pointerdown`+`pointerup`
+        // on the "Email" field (this fixture's fixed layout at this test's
+        // default --window-size: the row's logical rect is roughly
+        // y=285..302 at this canvas's logical size — `examples/
+        // shadcn-parity`'s own host-side layout tests don't pin this exact
+        // field, unlike `?testInput=1`'s Cancel button, so re-measure via
+        // a screenshot if this fixture's layout moves) exercises the real
+        // click path end-to-end. No assertion beyond "the page is still
+        // running and reports a focused node" is needed — a panic here
+        // would already have made `smokeState(dom)` below read anything
+        // but `'pass'`, which `dumpDom`'s own caller already checks.
+        if (params.get('testClickThenFocusIn') === '1') {
+          const rect = canvas.getBoundingClientRect();
+          const x = rect.left + 100, y = rect.top + 293;
+          const fire = (type) => canvas.dispatchEvent(
+            new PointerEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true }),
+          );
+          fire('pointerdown');
+          fire('pointerup');
+          document.documentElement.dataset.clickThenFocusInNodeIsSome = String(debug_focused_node_is_some());
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));
