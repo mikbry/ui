@@ -206,4 +206,20 @@ mod tests {
             "DEFAULT_COMPONENT_CSS is missing (or has a differently-shaped) `.dark .text-field:focus-visible[aria-invalid=\"true\"]` rule"
         );
     }
+
+    #[test]
+    fn text_field_padding_and_radius_match_shadcn_input() {
+        // shadcn/ui's input.tsx: `px-3 py-1` (0.75rem/0.25rem) and
+        // `rounded-md` (the `--radius-md` tier, not the flat `--radius`
+        // token) — see #403. Asserted as one contiguous property run
+        // (border-radius → padding), not standalone `contains` checks, so
+        // this pins the declarations to `:where(.text-field)` itself
+        // rather than their presence somewhere in the file.
+        let text_field_rule =
+            "border-radius: var(--radius-md, 8px);\n    padding: 0.25rem 0.75rem;";
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(text_field_rule),
+            "`.text-field`'s padding/border-radius no longer match shadcn/ui input.tsx's `px-3 py-1`/`rounded-md` — update this test's expected CSS to match"
+        );
+    }
 }

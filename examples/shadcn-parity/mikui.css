@@ -119,10 +119,9 @@
    come from `mikui_web::DEFAULT_COMPONENT_CSS`'s `.text-field`/`.scroll-area`
    recipe (crates/web/styles.css), same as `.card` above supplies Card's own
    chrome; see README.md's comparison table for where that recipe and the
-   pinned shadcn/ui classes below diverge. Height and corner radius are the
+   pinned shadcn/ui classes below diverge. Height is the remaining
    exception — overridden below (#399) since the library recipe's
-   padding-derived height and flat `--radius` read don't match shadcn's
-   fixed `h-9`/`rounded-md`. */
+   padding-derived height lands short of shadcn's fixed `h-9`. */
 .parity-input-row {
   display: flex;
   flex-direction: column;
@@ -139,13 +138,14 @@
    (#393). font-size/line-height (#404): previously hardcoded in `px` with
    no line-height at all, diverging from shadcn's rem-relative, UA-default-
    overriding values the moment a user's root font-size differs from 16px.
-   height/border-radius (#399): the library's `.text-field` recipe
-   (crates/web/styles.css) sets no explicit height (padding+line-height-
-   derived, landing short of shadcn's fixed 36px) and reads the flat
-   `--radius` custom property directly instead of the `--radius-sm/md/lg/xl`
-   scale input.tsx's `rounded-md` resolves to — same "no opinion beyond
-   what's necessary" library philosophy #393 already worked around at this
-   fixture level, not the library level. */
+   height (#399): the library's `.text-field` recipe (crates/web/styles.css)
+   sets no explicit height (padding+line-height-derived, landing short of
+   shadcn's fixed 36px) — same "no opinion beyond what's necessary" library
+   philosophy #393 already worked around at this fixture level, not the
+   library level. border-radius now reads `--radius-md` in the library
+   recipe too (#403); the explicit override below is redundant with that
+   default but kept for clarity alongside the height override it sits next
+   to. */
 .text-field.parity-input {
   width: 100%;
   height: 2.25rem; /* shadcn input.tsx's h-9 */
