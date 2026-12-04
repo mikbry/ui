@@ -291,7 +291,9 @@ pub struct WalkOptions<'a> {
     /// mechanism `crate::components::button::emit_focus_ring` already
     /// renders for its own caller-supplied `focused` flag — this just
     /// wires a real keyboard-focus signal into it instead of an explicit
-    /// per-call bool.
+    /// per-call bool. `render_scroll_area` (#390) reads the same field to
+    /// paint the same ring outset from a Tab-focused `ScrollArea`'s own
+    /// box.
     pub focused_node: Option<NodeId>,
 }
 
@@ -1383,6 +1385,16 @@ pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
 /// to the whole window, the window's own render-target bounds are the
 /// only clip, satisfying issue #328's "at minimum visibly overflow, never
 /// overlap" bar.
+///
+/// (#390) Also paints a `ButtonStyle::focus_ring_color`-style outer ring
+/// around the box, via the same [`emit_focus_ring`] helper `render_button`
+/// (#388) calls, whenever `ctx.focused_node` names this node — the real
+/// keyboard Tab-focus cycle now includes a non-empty `ScrollArea`
+/// (`WgpuApp::focus_order`), so it needs its own focus-visible affordance
+/// the same way a focused `Button` gets one. Painted after `pop_clip`,
+/// unclipped, same as the scrollbar chrome below — the ring sits entirely
+/// outside the box, so clipping it to the box's own interior would hide it
+/// outright.
 #[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
 fn render_scroll_area(
     tree: &AppTree,
@@ -1516,14 +1528,33 @@ fn render_scroll_area(
     // scrolls, matching a native scrollbar's paint order; skipped
     // entirely once there's nothing to scroll, so an ordinary
     // shorter-than-its-box `ScrollArea` paints no chrome at all.
+    let scrollbar_style = ctx.theme.scrollbar();
     if state.is_scrollable() {
         scroll_area(
             ctx.scene,
             rect,
             SCROLLBAR_TRACK_WIDTH_PX,
             &state,
-            &ctx.theme.scrollbar(),
+            &scrollbar_style,
         );
+    }
+
+    // #390: the real keyboard Tab-focus cycle (`WgpuApp::apply_tab_press`)
+    // threads its current node through `ctx.focused_node`, same signal
+    // `render_button` (#388) already reads — paint this box's own focus
+    // ring whenever it names this `ScrollArea`. Unconditional on
+    // `state.is_scrollable()`: only a non-empty `ScrollArea` is ever a Tab
+    // stop in the first place (`WgpuApp::focus_order`), but "non-empty"
+    // and "scrollable" aren't the same test (content can fit without
+    // overflowing), so this never assumes the latter. The `!node.children
+    // .is_empty()` check is kept here too, mirroring `render_button`'s own
+    // belt-and-suspenders `!button.disabled` guard right beside its
+    // `ctx.focused_node` check: an empty `ScrollArea` is never a Tab stop
+    // in the first place, but a stale `focused_node` surviving a tree edit
+    // that removed its last child must still never paint a ring around
+    // nothing.
+    if !node.children.is_empty() && ctx.focused_node == Some(node.id) {
+        emit_focus_ring(ctx.scene, rect, 0.0, scrollbar_style.focus_ring_color);
     }
 
     layouts.push(NodeLayout {
@@ -4374,6 +4405,118 @@ mod tests {
         assert_eq!(
             focused_quads, plain_quads,
             "a disabled button's chrome must not gain a ring even if `ctx.focused_node` names it"
+        );
+    }
+
+    /// #390: a Tab-focused, non-empty `ScrollArea` must paint exactly one
+    /// extra `Quad` for its own focus ring — same `emit_focus_ring`
+    /// mechanism [`focused_node_paints_the_buttons_focus_ring`] exercises
+    /// for `Button`, just driven by `ctx.focused_node` naming the
+    /// `ScrollArea`'s own `NodeId` instead.
+    #[test]
+    fn focused_node_paints_the_scroll_areas_focus_ring() {
+        fn quad_count(out: &WalkOutput) -> usize {
+            out.scene
+                .primitives
+                .iter()
+                .filter(|p| matches!(p, Primitive::Quad(_)))
+                .count()
+        }
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(CoreText::new("line one"))
+                    .child(CoreText::new("line two"))
+                    .child(CoreText::new("line three"))
+                    .child(CoreText::new("line four"))
+                    .child(CoreText::new("line five")),
+            ),
+        );
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let plain = walk(&core);
+        let scroll_rect = plain
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea must have its own layout entry")
+            .rect;
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: Some(scroll_id),
+        };
+        let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        assert_eq!(
+            quad_count(&focused),
+            quad_count(&plain) + 1,
+            "a focused ScrollArea must emit exactly one extra Quad for the ring, \
+             on top of whatever scrollbar chrome it already paints"
+        );
+        let ring = focused
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect != scroll_rect && q.fill == Color::TRANSPARENT => {
+                    Some(q)
+                }
+                _ => None,
+            })
+            .expect("focused ScrollArea must emit a transparent-fill ring Quad");
+        assert!(
+            ring.rect.origin.x < scroll_rect.origin.x && ring.rect.origin.y < scroll_rect.origin.y,
+            "the ring must be outset from the ScrollArea's own box, not drawn on top of it"
+        );
+        assert!(ring.stroke.is_some(), "the ring must stroke");
+    }
+
+    /// #390: an empty `ScrollArea` (no children at all) is never a Tab
+    /// stop (`WgpuApp::focus_order` skips it), but `render_scroll_area`
+    /// guards its own paint independently too, same convention
+    /// `disabled_button_ignores_focused_node` establishes for `Button` —
+    /// a stray `ctx.focused_node` naming it (e.g. a stale focus target
+    /// surviving a tree edit that removed its last child) must never
+    /// paint a ring around nothing.
+    #[test]
+    fn empty_scroll_area_ignores_focused_node() {
+        let core = CoreMikui::new().child(ScrollArea::new().class("h-16"));
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: Some(scroll_id),
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+        let quads = out
+            .scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Quad(_)))
+            .count();
+        assert_eq!(
+            quads, 0,
+            "an empty ScrollArea paints no scrollbar chrome and, even with \
+             `ctx.focused_node` naming it, no focus ring either"
         );
     }
 
