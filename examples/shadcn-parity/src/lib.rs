@@ -231,19 +231,23 @@ mod canvas_demo {
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
 
-    /// Abel (Google Fonts, SIL Open Font License 1.1) — the same real SFNT
-    /// face `examples/host-embed-wgpu`/`native-showcase`/`component-gallery`
-    /// already register for the native Slug lane; #374 wires this pane's own
-    /// `mikui_web::canvas::mount` through the same `CompositeTextSystem` +
-    /// registered-face pattern instead of the bare bitmap default, so the
-    /// canvas pane's text is real anti-aliased glyphs, not blocky 5×7 bitmap
-    /// cells. Abel is a condensed display face and so won't match shadcn/
-    /// ui's own sans-serif typeface shape pixel-for-pixel — a known,
-    /// accepted divergence (see README.md's "Layout + fonts (#374)"
-    /// section) — but it clears the "blocky bitmap glyph, garbled
-    /// characters" bug this issue reports.
-    const ABEL_TTF: &[u8] =
-        include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+    /// Lato (Google Fonts, SIL Open Font License 1.1) — #374 first wired
+    /// this pane's own `mikui_web::canvas::mount` through a
+    /// `CompositeTextSystem` + registered-face pattern instead of the bare
+    /// bitmap default, using the same condensed-display Abel face
+    /// `examples/host-embed-wgpu`/`native-showcase`/`component-gallery`
+    /// register for the native Slug lane; that cleared the "blocky bitmap
+    /// glyph, garbled characters" bug, but Abel didn't match shadcn/ui's
+    /// own sans-serif typeface shape — a tracked divergence (#381). Lato is
+    /// a non-condensed, general-purpose sans that's a much closer shape
+    /// match, and — unlike the issue's suggested Inter/Geist, whose `i`,
+    /// `j`, and `·` are composite `glyf` glyphs — decodes entirely through
+    /// `mikui-text`'s narrow, composite-glyph-rejecting SFNT decoder (see
+    /// `fixtures/lato/PROVENANCE.md`'s "Why Lato, not Inter/Geist" and
+    /// `sfnt_lato.rs`). See README.md's "Layout + fonts (#374, #381)"
+    /// section.
+    const LATO_TTF: &[u8] =
+        include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
 
     thread_local! {
         /// Test/debug introspection only (#277, `webgpu-smoke.mjs`) — holds
@@ -382,18 +386,19 @@ mod canvas_demo {
             .child(scroll_area());
         let registry = WgpuRendererRegistry::with_defaults();
 
-        // #374: real anti-aliased Abel glyphs via the Slug lane instead of
+        // #374: real anti-aliased glyphs via the Slug lane instead of
         // `mikui-web`'s pre-#374 bare `BitmapTextSystem` default — same
         // `CompositeTextSystem` + `register_sfnt_face` pattern
         // `examples/host-embed-wgpu`'s own `resumed` uses for the native
-        // Slug lane.
+        // Slug lane. #381 swapped the registered face from Abel to Lato —
+        // see `LATO_TTF`'s doc comment above.
         let mut text_system = CompositeTextSystem::new();
-        let abel_font_id = text_system
+        let lato_font_id = text_system
             .register_sfnt_face(
-                std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
+                std::sync::Arc::from(LATO_TTF.to_vec().into_boxed_slice()),
                 0,
             )
-            .expect("Abel registers");
+            .expect("Lato registers");
 
         let initial_theme = theme_for(query_param("theme").as_deref());
         let handle = mikui_web::canvas::mount(
@@ -402,7 +407,7 @@ mod canvas_demo {
             registry,
             initial_theme,
             Box::new(text_system),
-            Some(abel_font_id),
+            Some(lato_font_id),
         )
         .await
         .map_err(JsValue::from)?;
@@ -569,8 +574,10 @@ mod tests {
     /// the canvas-pane layout fix, the real-font fix, and the `shrink-0`
     /// fix (review round 2): walks the exact same `fixture()` shape
     /// `canvas_demo::canvas_start` mounts through `mikui-wgpu`'s real
-    /// walker, with a `CompositeTextSystem` + registered Abel face
-    /// standing in for what that module builds in the browser.
+    /// walker, with a `CompositeTextSystem` + registered face standing in
+    /// for what that module builds in the browser — Lato as of #381, so
+    /// this harness measures against the same font metrics the real pane
+    /// now paints with.
     /// `webgpu-smoke.mjs` covers the actual WebGPU-canvas runtime end to
     /// end (and is what caught the stale pointer-test coordinates this same
     /// layout fix shifted — see its own `?testInput=1` case), but it can't
@@ -589,17 +596,17 @@ mod tests {
         };
         use std::collections::HashMap;
 
-        // Abel (Google Fonts, SIL Open Font License 1.1) — the same
-        // real SFNT face `canvas_demo::canvas_start` registers; test-only
-        // here, never bundled into this crate's shipped (non-test) code
-        // outside the `canvas_demo` module's own copy.
-        const ABEL: &[u8] =
-            include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+        // Lato (Google Fonts, SIL Open Font License 1.1) — the same
+        // real SFNT face `canvas_demo::canvas_start` registers (#381);
+        // test-only here, never bundled into this crate's shipped
+        // (non-test) code outside the `canvas_demo` module's own copy.
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
 
         let mut text_system = CompositeTextSystem::new();
         let font_id = text_system
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .expect("Abel registers");
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
 
         // Helper: a fresh `fixture()`, walked at `viewport_height` with
         // `scroll_offsets` (empty for an unscrolled walk).

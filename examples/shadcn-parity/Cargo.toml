@@ -16,13 +16,14 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["HtmlCanvasElement", "MessageEvent", "Location"] }
 js-sys = { workspace = true }
 # Opt-in WebGPU canvas pane (#277) — pulled in only by `webgpu-canvas`. Uses
-# `mikui-wgpu`'s own default (`slug`, #374): this pane registers the same
-# Abel SFNT face `examples/host-embed-wgpu`/`native-showcase` do, routed
-# through `mikui-web::canvas::mount`'s `CompositeTextSystem`/`FontId`
-# parameters instead of the bare bitmap default (see its Cargo.toml doc).
+# `mikui-wgpu`'s own default (`slug`, #374): this pane registers a real SFNT
+# face (Lato as of #381, replacing the condensed-display Abel face
+# `examples/host-embed-wgpu`/`native-showcase` register), routed through
+# `mikui-web::canvas::mount`'s `CompositeTextSystem`/`FontId` parameters
+# instead of the bare bitmap default (see its Cargo.toml doc).
 mikui-wgpu = { path = "../../crates/wgpu", optional = true }
 # Needed directly (not just transitively through `mikui-wgpu`) to build the
-# `CompositeTextSystem` + register the Abel face passed into
+# `CompositeTextSystem` + register the face passed into
 # `mikui_web::canvas::mount` below.
 mikui-text = { path = "../../crates/text", optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
@@ -44,8 +45,8 @@ webgpu-canvas = [
 mikui-runtime = { path = "../../crates/runtime" }
 # Host-side (non-wasm) regression coverage for the #374 canvas-pane layout +
 # font fix — walks the shared fixture through `mikui-wgpu`'s real walker
-# with a `CompositeTextSystem` + registered Abel face, the same pair
-# `canvas_demo::canvas_start` builds, without needing a browser/WebGPU.
+# with a `CompositeTextSystem` + registered face (Lato as of #381), the same
+# pair `canvas_demo::canvas_start` builds, without needing a browser/WebGPU.
 mikui-wgpu = { path = "../../crates/wgpu" }
 mikui-text = { path = "../../crates/text" }
 mikui-vector2d = { path = "../../crates/vector2d" }
