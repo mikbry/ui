@@ -180,6 +180,21 @@ pub struct TextFieldProps {
     pub disabled: bool,
     #[serde(default)]
     pub invalid: bool,
+    /// HTML `id` attribute for the rendered `<input>` (#405) — how a
+    /// `<label for="...">` associates with this field, and how
+    /// autofill/test automation targets it reliably. Distinct from
+    /// mikui-core's `Component::id()` backend-diffing/focus-tracking concept;
+    /// `None` renders no `id` attribute at all (`mikui-web`'s
+    /// `render_text_field` never calls `set_id`). `mikui-wgpu`/
+    /// `mikui-console` have no DOM to attach it to, so they carry the
+    /// field but never read it — a documented no-op, not a missing
+    /// capability, per the cross-platform parity gate (#51 §2).
+    #[serde(default)]
+    pub id: Option<String>,
+    /// HTML `name` attribute (#405) — form-submission/autofill key. Same
+    /// `None`-means-absent and wgpu/console-no-op rules as `id` above.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 impl TextFieldProps {
@@ -196,6 +211,8 @@ impl TextFieldProps {
             anchor: None,
             disabled: false,
             invalid: false,
+            id: None,
+            name: None,
         }
     }
 }
@@ -653,7 +670,9 @@ impl AppTree {
     }
 
     /// Append a `TextField` under `parent` (#312): a single-line editable
-    /// text input, with its caret placed at `value`'s end.
+    /// text input, with its caret placed at `value`'s end. `id`/`name`
+    /// (#405) are the HTML `id`/`name` attributes `mikui-web` sets on the
+    /// rendered `<input>` when present — see [`TextFieldProps::id`].
     #[allow(clippy::too_many_arguments)] // mirrors `push_button_with_disabled`'s own escape hatch.
     pub fn push_text_field(
         &mut self,
@@ -663,10 +682,21 @@ impl AppTree {
         class: impl Into<String>,
         disabled: bool,
         invalid: bool,
+        id: Option<String>,
+        name: Option<String>,
     ) -> Result<NodeId, ClassParseError> {
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(self.push_text_field_unchecked(parent, value, placeholder, style, disabled, invalid))
+        Ok(self.push_text_field_unchecked(
+            parent,
+            value,
+            placeholder,
+            style,
+            disabled,
+            invalid,
+            id,
+            name,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -678,11 +708,15 @@ impl AppTree {
         class: StyleClass,
         disabled: bool,
         invalid: bool,
+        id: Option<String>,
+        name: Option<String>,
     ) -> NodeId {
         let mut props = TextFieldProps::new(value);
         props.placeholder = placeholder.into();
         props.disabled = disabled;
         props.invalid = invalid;
+        props.id = id;
+        props.name = name;
         self.alloc_and_attach(parent, NodeKind::TextField(props), class)
     }
 
@@ -1720,7 +1754,7 @@ mod tests {
     fn push_text_field_places_the_caret_at_the_values_end() {
         let mut tree = AppTree::new();
         let field = tree
-            .push_text_field(tree.root(), "hello", "", "", false, false)
+            .push_text_field(tree.root(), "hello", "", "", false, false, None, None)
             .unwrap();
         let NodeKind::TextField(props) = &tree.get(field).unwrap().kind else {
             panic!("expected TextField")
@@ -1730,13 +1764,15 @@ mod tests {
         assert_eq!(props.anchor, None);
         assert!(!props.disabled);
         assert!(!props.invalid);
+        assert_eq!(props.id, None);
+        assert_eq!(props.name, None);
     }
 
     #[test]
     fn push_text_field_carries_placeholder_disabled_and_invalid() {
         let mut tree = AppTree::new();
         let field = tree
-            .push_text_field(tree.root(), "", "Email", "", true, true)
+            .push_text_field(tree.root(), "", "Email", "", true, true, None, None)
             .unwrap();
         let NodeKind::TextField(props) = &tree.get(field).unwrap().kind else {
             panic!("expected TextField")
@@ -1747,10 +1783,34 @@ mod tests {
     }
 
     #[test]
+    fn push_text_field_carries_id_and_name() {
+        // #405: `id`/`name` plumb through to the tree so `mikui-web` can
+        // set the matching HTML attributes on the rendered `<input>`.
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(
+                tree.root(),
+                "",
+                "",
+                "",
+                false,
+                false,
+                Some("email-field".to_string()),
+                Some("email".to_string()),
+            )
+            .unwrap();
+        let NodeKind::TextField(props) = &tree.get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(props.id.as_deref(), Some("email-field"));
+        assert_eq!(props.name.as_deref(), Some("email"));
+    }
+
+    #[test]
     fn set_text_field_value_replaces_value_caret_and_anchor() {
         let mut tree = AppTree::new();
         let field = tree
-            .push_text_field(tree.root(), "ab", "", "", false, false)
+            .push_text_field(tree.root(), "ab", "", "", false, false, None, None)
             .unwrap();
         tree.clear_dirty();
 
@@ -1769,7 +1829,7 @@ mod tests {
     fn set_text_field_value_with_unchanged_values_is_a_no_op() {
         let mut tree = AppTree::new();
         let field = tree
-            .push_text_field(tree.root(), "ab", "", "", false, false)
+            .push_text_field(tree.root(), "ab", "", "", false, false, None, None)
             .unwrap();
         tree.clear_dirty();
 
@@ -1781,7 +1841,7 @@ mod tests {
     fn set_text_field_value_clamps_an_out_of_range_caret_and_anchor() {
         let mut tree = AppTree::new();
         let field = tree
-            .push_text_field(tree.root(), "ab", "", "", false, false)
+            .push_text_field(tree.root(), "ab", "", "", false, false, None, None)
             .unwrap();
         // Move the caret away from the end first, so clamping 999 back down
         // to it is an observable change rather than a coincidental no-op.
@@ -1802,7 +1862,7 @@ mod tests {
         let mut tree = AppTree::new();
         // "é" is a 2-byte UTF-8 char; byte offset 1 lands inside it.
         let field = tree
-            .push_text_field(tree.root(), "é", "", "", false, false)
+            .push_text_field(tree.root(), "é", "", "", false, false, None, None)
             .unwrap();
 
         assert!(tree.set_text_field_value(field, "é", 1, None));
@@ -1817,7 +1877,7 @@ mod tests {
     fn set_text_field_value_strips_line_breaks() {
         let mut tree = AppTree::new();
         let field = tree
-            .push_text_field(tree.root(), "", "", "", false, false)
+            .push_text_field(tree.root(), "", "", "", false, false, None, None)
             .unwrap();
 
         tree.set_text_field_value(field, "a\nb\rc", 5, None);
@@ -1842,10 +1902,10 @@ mod tests {
     fn focus_text_field_sets_and_replaces_the_singleton_focus() {
         let mut tree = AppTree::new();
         let a = tree
-            .push_text_field(tree.root(), "a", "", "", false, false)
+            .push_text_field(tree.root(), "a", "", "", false, false, None, None)
             .unwrap();
         let b = tree
-            .push_text_field(tree.root(), "b", "", "", false, false)
+            .push_text_field(tree.root(), "b", "", "", false, false, None, None)
             .unwrap();
 
         assert_eq!(tree.focused_text_field(), None);
@@ -1863,7 +1923,7 @@ mod tests {
     fn blur_text_field_clears_focus() {
         let mut tree = AppTree::new();
         let field = tree
-            .push_text_field(tree.root(), "a", "", "", false, false)
+            .push_text_field(tree.root(), "a", "", "", false, false, None, None)
             .unwrap();
         tree.focus_text_field(field);
 
@@ -1877,7 +1937,7 @@ mod tests {
     fn removing_the_focused_text_field_clears_focus() {
         let mut tree = AppTree::new();
         let field = tree
-            .push_text_field(tree.root(), "a", "", "", false, false)
+            .push_text_field(tree.root(), "a", "", "", false, false, None, None)
             .unwrap();
         tree.focus_text_field(field);
 
