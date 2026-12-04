@@ -471,7 +471,34 @@ try {
     console.log('PASS: a backward Tab-in (relatedTarget after the canvas) lands on the last Tab stop, not the first');
   }
 
-  // 12. A TextField click doesn't panic via the focus-listener's reentrant
+  // 12. Tabbing out past the last stop and back in lands on the *first*
+  // stop again, not the last (`?testTabOutAndBackIn=1`, #423 review round
+  // 3 -- see webgpu.html's own comment for why this is a known,
+  // deliberate gap rather than a bug: a null `related_target` isn't
+  // unique to an OS-level window-switch-and-back, it's also exactly what
+  // escaping past the last stop and tabbing back in produces whenever the
+  // canvas is its document's only/first Tab stop -- a round-3 fix attempt
+  // that stashed and restored the last-focused node on exactly this
+  // signal was reverted after this check (added first, to prove the
+  // mutation) demonstrated it permanently traps forward Tab progress at
+  // the last stop once reached once).
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabOutAndBackIn=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabOutAndBackIn=1 run did not mount cleanly\n${dom}`);
+    }
+    const escaped = dataAttr(dom, 'tab-out-and-back-in-escaped');
+    if (escaped !== 'true') {
+      throw new Error(`expected the third forward Tab to escape the cycle (not be consumed), got data-tab-out-and-back-in-escaped="${escaped}"\n${dom}`);
+    }
+    const reentryConsumed = dataAttr(dom, 'tab-out-and-back-in-reentry-consumed');
+    if (reentryConsumed !== 'true') {
+      throw new Error(`expected re-entry (blur then focus, a null-related_target arrival) to land on the first stop, so the next forward Tab is consumed, got data-tab-out-and-back-in-reentry-consumed="${reentryConsumed}"\n${dom}`);
+    }
+    console.log('PASS: tabbing out past the last stop and back in lands on the first stop again, not stuck at the last');
+  }
+
+  // 13. A TextField click doesn't panic via the focus-listener's reentrant
   // path (`?testClickThenFocusIn=1`, #423 review round 2, see webgpu.html's
   // own comment): `CanvasApp::handle_text_field_focus_click`'s own
   // `canvas.focus()` call fires the canvas's `focus` DOM event
