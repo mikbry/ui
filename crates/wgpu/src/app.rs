@@ -1533,60 +1533,85 @@ impl WgpuApp {
         true
     }
 
-    /// Keyboard Tab order for the current frame (#388): every enabled,
-    /// actionable `Button` (one with a live `on_press`, matching the same
-    /// "something Enter/Space could fire" bar a real `<button>` with no
-    /// handler wouldn't meaningfully stop at) plus every enabled
-    /// `TextField`, in document order.
+    /// Keyboard Tab order for the current frame (#388, extended by #390):
+    /// every enabled, actionable `Button` (one with a live `on_press`,
+    /// matching the same "something Enter/Space could fire" bar a real
+    /// `<button>` with no handler wouldn't meaningfully stop at), every
+    /// enabled `TextField`, and every non-empty `ScrollArea` (#390 — the
+    /// `<div tabindex="0">`-style scroll-container stop; gamepad/D-pad
+    /// traversal stays #203, out of scope), in document order.
     ///
-    /// Sourced from `self.layouts` (#388 review follow-up), not
-    /// `self.hit_tests`: `hit_tests` is the walker's *pointer*-hit-test
-    /// list, and `render_scroll_area` (#349) scissors out whichever of its
-    /// descendants' hit entries fall outside its own clipped viewport. A
-    /// control scrolled out of view inside a `ScrollArea` is still a
-    /// perfectly real, focusable node — a hit_tests-derived order could
-    /// never Tab to it at all. `layouts` carries one entry per node the
-    /// walker actually visited this frame, in walk (document) order, with
-    /// no such clip filtering (see `WgpuApp::layouts`'s own doc) — so a
-    /// scrolled-out-of-view control still lists, and
-    /// [`WgpuApp::scroll_into_view`] can look up its real rect to bring it
-    /// on screen once Tab actually lands on it.
-    ///
-    /// Deliberately *not* a raw walk of [`mikui_runtime::AppTree`]'s own
-    /// `Node::children` from the root: a `Custom` renderer that returns
-    /// [`crate::bridge::WgpuRenderOutcome::ChildrenHandled`] tells the
-    /// walker to skip walking its subtree outright (see `bridge.rs`'s own
-    /// doc) — a `Button`/`TextField` nested under one would never get a
-    /// `NodeLayout`/hit entry/paint of any kind this frame, so a tree walk
-    /// would wrongly make it a Tab stop with literally nothing on screen
-    /// to show a ring on. Filtering `self.layouts` instead means "walked
-    /// and actually rendered this frame" is baked into the source list
-    /// already, not something this method has to separately rule out.
+    /// A pre-order walk of [`mikui_runtime::AppTree`]'s own `Node::children`
+    /// from the root, not a plain filter over `self.layouts` in its own
+    /// iteration order (#390 — the pre-#390 implementation, when it only
+    /// ever listed leaf `Button`/`TextField` nodes): `render_scroll_area`/
+    /// `render_view` push a container's own `NodeLayout` entry *after*
+    /// walking its children (see `render_scroll_area`'s doc), so once
+    /// `ScrollArea` itself can be a Tab stop, reusing `self.layouts`'
+    /// iteration order would land it *after* every control nested inside
+    /// it — the opposite of a real `<div tabindex="0">`, whose own Tab
+    /// stop comes at its position in the document, before its children.
+    /// `self.layouts` is still consulted, but only as a `HashSet` filter
+    /// (`walked` below) for "did the walker actually visit this node this
+    /// frame" — the same role `#388 review follow-up`'s doc explains
+    /// `self.layouts` plays over `self.hit_tests`: `hit_tests` is the
+    /// walker's *pointer*-hit-test list, and `render_scroll_area` (#349)
+    /// scissors out whichever of its descendants' hit entries fall outside
+    /// its own clipped viewport, so a control scrolled out of view inside a
+    /// `ScrollArea` would never show up there at all, even though it's
+    /// still a perfectly real, focusable node (`WgpuApp::scroll_into_view`
+    /// can look up its real rect to bring it on screen once Tab lands on
+    /// it). The `walked` filter also still rules out a `Custom` renderer's
+    /// subtree the walker skipped outright via
+    /// [`crate::bridge::WgpuRenderOutcome::ChildrenHandled`] (see
+    /// `bridge.rs`'s own doc): nothing under it ever gets a `NodeLayout`
+    /// this frame, so nothing under it is ever in `walked` either, however
+    /// deep this recursion walks into it.
     ///
     /// Checks `NodeKind` directly (via `ButtonProps::on_press`/
-    /// `TextFieldProps::disabled`, not a hit-test entry's `action`) — same
-    /// filter `update_hovered_node`/`update_armed_node` already apply.
-    /// `ScrollArea` has no focus model of its own yet (`scroll_area_for_key`'s
-    /// own scope note); gamepad/D-pad traversal is #203 — both out of this
-    /// issue's scope.
+    /// `TextFieldProps::disabled`/`Node::children`, not a hit-test entry's
+    /// `action`) — same filter `update_hovered_node`/`update_armed_node`
+    /// already apply.
     #[cfg(not(target_arch = "wasm32"))]
     fn focus_order(&self) -> Vec<NodeId> {
+        use std::collections::HashSet;
+
         let Some(core) = self.core.as_ref() else {
             return Vec::new();
         };
         let core_ref = core.borrow();
         let tree = core_ref.tree();
-        self.layouts
-            .iter()
-            .filter_map(|layout| {
-                let focusable = tree.get(layout.node).is_some_and(|node| match &node.kind {
-                    NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
-                    NodeKind::TextField(f) => !f.disabled,
-                    _ => false,
-                });
-                focusable.then_some(layout.node)
-            })
-            .collect()
+        let walked: HashSet<NodeId> = self.layouts.iter().map(|layout| layout.node).collect();
+
+        fn is_focusable(node: &mikui_runtime::Node) -> bool {
+            match &node.kind {
+                NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
+                NodeKind::TextField(f) => !f.disabled,
+                NodeKind::ScrollArea(_) => !node.children.is_empty(),
+                _ => false,
+            }
+        }
+
+        fn visit(
+            tree: &mikui_runtime::AppTree,
+            id: NodeId,
+            walked: &HashSet<NodeId>,
+            out: &mut Vec<NodeId>,
+        ) {
+            let Some(node) = tree.get(id) else {
+                return;
+            };
+            if walked.contains(&id) && is_focusable(node) {
+                out.push(id);
+            }
+            for &child in &node.children {
+                visit(tree, child, walked, out);
+            }
+        }
+
+        let mut order = Vec::new();
+        visit(tree, tree.root(), &walked, &mut order);
+        order
     }
 
     /// Move [`WgpuApp::focused_node`] to the next (`shift == false`) or
@@ -1829,20 +1854,38 @@ impl WgpuApp {
     }
 
     /// Resolves which `ScrollArea` an arrow/Page Up/Down/Home/End key
-    /// event targets (#335): the nearest `ScrollArea` ancestor of the
-    /// currently-focused `TextField`, if any — so paging a long form
-    /// scrolls it the same way a native page would — walked via
-    /// [`mikui_runtime::Node::parent`]; or, when nothing is focused or the
-    /// focused field has no `ScrollArea` ancestor, whichever `ScrollArea`
-    /// the cursor currently hovers, mirroring [`Self::scroll_area_at`]'s
-    /// wheel-input routing rule (#328). `mikui-wgpu` has no dedicated
-    /// scroll-area focus model yet (#335's own scope note); this is the
-    /// minimal stand-in rather than inventing one.
+    /// event targets, highest-priority match first:
+    ///
+    /// 1. (#390) [`WgpuApp::focused_node`] itself, when Tab last focused a
+    ///    `ScrollArea` directly — the real scroll-area focus model #335's
+    ///    own scope note deferred (and #388 left out, see #390's origin
+    ///    issue): a `ScrollArea` that is itself the Tab stop should page
+    ///    under arrow/Page keys the same way a focused `<div tabindex="0">`
+    ///    scroll container does, regardless of where the cursor happens to
+    ///    be hovering.
+    /// 2. (#335) The nearest `ScrollArea` ancestor of the currently-focused
+    ///    `TextField`, if any — so paging a long form scrolls it the same
+    ///    way a native page would — walked via [`mikui_runtime::Node::parent`].
+    /// 3. (#328) Whichever `ScrollArea` the cursor currently hovers,
+    ///    mirroring [`Self::scroll_area_at`]'s wheel-input routing rule —
+    ///    the fallback once neither of the above applies.
     #[cfg(not(target_arch = "wasm32"))]
     fn scroll_area_for_key(&self) -> Option<(NodeId, crate::types::Rect)> {
         if let Some(core) = self.core.as_ref() {
             let core_ref = core.borrow();
             let tree = core_ref.tree();
+
+            if let Some(focused) = self.focused_node {
+                if matches!(
+                    tree.get(focused).map(|node| &node.kind),
+                    Some(NodeKind::ScrollArea(_))
+                ) {
+                    if let Some(hit) = self.scroll_areas.iter().find(|&&(sid, _)| sid == focused) {
+                        return Some(*hit);
+                    }
+                }
+            }
+
             if let Some(mut id) = tree.focused_text_field() {
                 while let Some(node) = tree.get(id) {
                     if matches!(node.kind, NodeKind::ScrollArea(_)) {
@@ -3446,6 +3489,55 @@ mod tests {
         );
     }
 
+    /// #390: a non-empty `ScrollArea` is itself a Tab stop now, positioned
+    /// *before* its own children in document order — the `<div
+    /// tabindex="0">` convention, not the order `self.layouts` itself
+    /// would give (containers push their own `NodeLayout` entry only
+    /// after walking their children, see `render_scroll_area`'s doc) — an
+    /// empty `ScrollArea` (no children at all) is skipped, same as a
+    /// disabled `Button`/`TextField`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn focus_order_lists_a_non_empty_scroll_area_before_its_children_and_skips_an_empty_one() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, TextField};
+
+        let core = CoreMikui::new()
+            .child(
+                ScrollArea::new()
+                    .class("h-16")
+                    .child(Button::new("Inside").on_press(|| {}))
+                    .child(TextField::new("hi")),
+            )
+            .child(ScrollArea::new().class("h-16"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.scroll_areas.len(),
+            2,
+            "fixture must produce two ScrollAreas"
+        );
+        let (non_empty_id, _) = app.scroll_areas[0];
+        let (empty_id, _) = app.scroll_areas[1];
+
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            3,
+            "the non-empty ScrollArea plus its button and text field; the \
+             empty ScrollArea contributes nothing: {order:?}"
+        );
+        assert_eq!(
+            order[0], non_empty_id,
+            "the non-empty ScrollArea must come before its own children"
+        );
+        assert!(
+            !order.contains(&empty_id),
+            "a ScrollArea with no children is not a Tab stop"
+        );
+    }
+
     /// #388: Tab moves [`WgpuApp::focused_node`] forward through
     /// [`WgpuApp::focus_order`] one entry at a time, wrapping from the
     /// last entry back to the first; Shift+Tab reverses, wrapping from
@@ -3651,10 +3743,20 @@ mod tests {
         let order = app.focus_order();
         assert_eq!(
             order.len(),
-            1,
-            "the scrolled-out-of-view button is still a real Tab stop: {order:?}"
+            2,
+            "the ScrollArea itself (#390) is now a Tab stop too, ahead of its \
+             scrolled-out-of-view button in document order: {order:?}"
         );
-        let button_id = order[0];
+        assert_eq!(
+            order[0], scroll_id,
+            "document order: ScrollArea before its child"
+        );
+        let button_id = order[1];
+
+        // First Tab lands on the ScrollArea itself — already fully on
+        // screen, nothing to scroll toward.
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(scroll_id));
 
         assert!(app.apply_tab_press(false));
         assert_eq!(app.focused_node, Some(button_id));
@@ -3683,18 +3785,25 @@ mod tests {
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
-    fn tab_rescrolls_the_sole_focusable_control_back_into_view_on_wrap_around() {
+    fn tab_rescrolls_the_nested_control_back_into_view_across_wrap_around_cycles() {
         use mikui_core::components::{
             Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
         };
 
-        // #388 review follow-up: with exactly one focusable control, every
-        // Tab press computes the very same `new_focus` as the one already
-        // in `self.focused_node` — the "wrap around to the same node" case.
-        // `apply_tab_press` must not let its `new_focus == self.focused_node`
-        // early return skip `scroll_into_view` if the viewport scrolled the
-        // control back out of view since the last Tab press (e.g. a wheel
-        // scroll with no focus change in between).
+        // #388 review follow-up, recast for #390: this originally used a
+        // fixture with exactly one focusable control, so every Tab press
+        // computed the very same `new_focus` as the one already in
+        // `self.focused_node` — the "wrap around to the same node" early
+        // return `apply_tab_press` must not let skip `scroll_into_view`.
+        // Now that a non-empty `ScrollArea` is itself a Tab stop (#390), a
+        // button nested inside one is never the *sole* stop any more — the
+        // ScrollArea always joins it as a second, document-order-first
+        // stop, so that exact single-entry branch is no longer reachable
+        // from this fixture shape. This recasts the same regression in the
+        // two-stop shape instead: Tab must still re-scroll the nested
+        // button into view every time focus lands back on it, including
+        // after a full wrap-around cycle back around through the
+        // ScrollArea's own stop — not just the first time.
         let core = CoreMikui::new().child(
             ScrollArea::new().class("h-16").child(
                 View::new()
@@ -3718,7 +3827,16 @@ mod tests {
             "fixture precondition: the button must start entirely scrolled out of view"
         );
 
-        let button_id = app.focus_order()[0];
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            2,
+            "the ScrollArea itself is now a Tab stop too: {order:?}"
+        );
+        let button_id = order[1];
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(scroll_id));
         assert!(app.apply_tab_press(false));
         assert_eq!(app.focused_node, Some(button_id));
         assert!(app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0);
@@ -3737,18 +3855,21 @@ mod tests {
             "scrolling must not itself change focus"
         );
 
-        // Only one focusable control exists, so this Tab press wraps around
-        // to the same node. It must still report a change (it re-scrolled)
-        // and must still bring the control back into view.
+        // Wrap all the way back around (forward from the last entry lands
+        // on the first, the ScrollArea itself) and back onto the button —
+        // landing on it a second time must re-scroll it into view just
+        // like the first time.
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(scroll_id));
         assert!(
             app.apply_tab_press(false),
-            "a same-node wrap-around Tab press must still report a change when it re-scrolls \
-             the control back into view"
+            "landing on the nested button again, after a full wrap-around cycle, \
+             must still report a change when it re-scrolls the control back into view"
         );
         assert_eq!(app.focused_node, Some(button_id));
         assert!(
             app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0,
-            "the same-node wrap-around Tab press must re-scroll the ScrollArea"
+            "the second visit must re-scroll the ScrollArea just like the first"
         );
 
         app.rebuild_scene_from_tree();
@@ -3815,16 +3936,37 @@ mod tests {
         let order = app.focus_order();
         assert_eq!(
             order.len(),
-            1,
-            "the doubly-nested button is still a real Tab stop: {order:?}"
+            3,
+            "both ScrollAreas (#390) are now Tab stops too, each ahead of its own \
+             subtree in document order, ahead of the doubly-nested button: {order:?}"
         );
-        let button_id = order[0];
+        let button_id = order[2];
 
         let areas = app.ancestor_scroll_areas(button_id);
         assert_eq!(areas.len(), 2, "button must have two ScrollArea ancestors");
         let (inner_id, _) = areas[0];
         let (outer_id, outer_rect) = areas[1];
+        assert_eq!(
+            order[..2],
+            [outer_id, inner_id],
+            "document order: outer ScrollArea, then inner, then the button"
+        );
 
+        // The first two Tab presses land on the ScrollAreas themselves —
+        // each may already need to scroll its own ancestor into view (the
+        // inner ScrollArea's own box starts scrolled out of the outer
+        // one's viewport), but the button stays untouched until the third.
+        // Rebuilds in between each press mirror the real event loop
+        // (`on_window_event` rebuilds after every Tab press that reports a
+        // change, see `WindowEvent::KeyboardInput`'s `Tab` arm) — without
+        // one, `scroll_into_view`'s next call would read `self.layouts`'
+        // now-stale pre-scroll rects and mis-adjust.
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(outer_id));
+        app.rebuild_scene_from_tree();
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(inner_id));
+        app.rebuild_scene_from_tree();
         assert!(app.apply_tab_press(false));
         assert_eq!(app.focused_node, Some(button_id));
         assert!(
@@ -4903,6 +5045,70 @@ mod tests {
             app.scroll_offsets.get(&area_b_id).copied().unwrap_or(0.0) > 0.0,
             "the ScrollArea containing the focused TextField must scroll, \
              even though the cursor hovers a different one"
+        );
+    }
+
+    /// #390: a directly Tab-focused `ScrollArea` is
+    /// [`WgpuApp::scroll_area_for_key`]'s highest-priority match — it must
+    /// win over a *different*, merely-hovered `ScrollArea`, and paging
+    /// keys must reach it with no cursor latched at all (unlike the
+    /// hover-fallback path, which needs one).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn key_scroll_routes_to_the_tab_focused_scroll_area_over_a_hovered_one() {
+        use crate::types::Point;
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Text as CoreText, View};
+
+        let mut tall_content_a = View::new();
+        let mut tall_content_b = View::new();
+        for i in 0..12 {
+            tall_content_a = tall_content_a.child(CoreText::new(format!("a line {i}")));
+            tall_content_b = tall_content_b.child(CoreText::new(format!("b line {i}")));
+        }
+        let core = CoreMikui::new()
+            .child(ScrollArea::new().class("h-16").child(tall_content_a))
+            .child(ScrollArea::new().class("h-16").child(tall_content_b));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.scroll_areas.len(),
+            2,
+            "fixture must produce two ScrollAreas"
+        );
+        let (area_a_id, _) = app.scroll_areas[0];
+        let (area_b_id, area_b_rect) = app.scroll_areas[1];
+
+        // Tab onto area A directly — both ScrollAreas are non-empty, so
+        // each is its own Tab stop (#390), document order first.
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(area_a_id));
+
+        // No cursor latched at all: the hover fallback has nothing to go
+        // on, but the Tab-focused ScrollArea still resolves.
+        assert!(app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::PageDown)));
+        assert!(app.scroll_offsets.get(&area_a_id).copied().unwrap_or(0.0) > 0.0);
+
+        // Now hover area B without moving Tab focus away from A — the
+        // Tab-focused ScrollArea must still win.
+        let hover_b_point = Point::new(
+            area_b_rect.origin.x + area_b_rect.size.width / 2.0,
+            area_b_rect.origin.y + area_b_rect.size.height / 2.0,
+        );
+        app.pointer
+            .update_cursor_raw(hover_b_point.x as f64, hover_b_point.y as f64);
+
+        let offset_a_before = app.scroll_offsets.get(&area_a_id).copied().unwrap_or(0.0);
+        assert!(app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::PageDown)));
+        assert!(
+            app.scroll_offsets.get(&area_a_id).copied().unwrap_or(0.0) > offset_a_before,
+            "the Tab-focused ScrollArea must keep paging even while a different one is hovered"
+        );
+        assert_eq!(
+            app.scroll_offsets.get(&area_b_id).copied().unwrap_or(0.0),
+            0.0,
+            "the merely-hovered ScrollArea must not move while another is Tab-focused"
         );
     }
 
