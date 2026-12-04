@@ -202,15 +202,198 @@ state machines (`PointerState`, `ScrollState`) the native `InputRouter`
 (#176) is itself built from — see `crates/web/src/canvas.rs`'s module docs
 for exactly what is and isn't reused, and why.
 
+**Layout + fonts (#374).** The shared `card()`/`buttons()`/`inputs()`/
+`scroll_area()` fixture's `parity-*` classes carry `mikui-layout`-native
+utility tokens (`flex`, `gap-*`, `items-center`, `h-48`) alongside the
+semantic names `mikui.css` styles the DOM pane with — pixel-matched to that
+file's own rules — so the canvas pane's card header/content/footer,
+button rows, and `ScrollArea` actually lay out (side-by-side rows, real
+gaps, a bounded/clipped scroll box) instead of block-stacking every node
+full-width top to bottom in raw tree order. `canvas_start` also registers
+the same Abel SFNT face (Google Fonts, SIL Open Font License 1.1)
+`examples/host-embed-wgpu`/`native-showcase` register for the native Slug
+lane, routed through `mikui_web::canvas::mount`'s `CompositeTextSystem` +
+`FontId` parameters — real anti-aliased glyphs instead of the pre-#374
+bare `BitmapTextSystem` default. Abel is a condensed display face, so it
+won't match shadcn/ui's own sans-serif typeface shape pixel-for-pixel —
+a known, accepted divergence (the comparison table above is DOM-vs-shadcn
+only and doesn't cover the canvas pane, so it isn't listed there).
+
+**`ScrollArea.shrink-0` (#374 review round 2).** Real CSS-pixel-matched
+spacing on the card/button-row/input-row above the `ScrollArea` means that
+column's unshrinkable content (`layout_container`'s doc: a plain `View`/
+`Card` child's floor is its own natural height) can exceed a short canvas
+on its own. `mikui-layout`'s `ScrollArea` shrink-to-zero floor (#328,
+`min-height: auto` for a scroll container) would otherwise squeeze the
+explicit-`h-48` `ScrollArea` — the column's only shrinkable child — all the
+way to a literal zero-height, unreachable box once that happens, not just
+a smaller one. `scroll_area()`'s own `shrink-0` class opts it out of that
+floor (same new `mikui-layout`/`mikui-runtime` utility token as Tailwind's
+real `shrink-0`), keeping it at its full explicit 192px regardless; the
+accepted trade-off is that the page as a whole can overflow a too-short
+canvas instead. `shrink-0` also needed a row-axis fix of its own (review
+round 3, below) — it kept its #338 min-content floor there until then,
+not the natural-width never-shrinks floor `shrink-0` is supposed to mean.
+
+**The *row*-axis half of the `shrink-0` fix (#374 review round 3).**
+`shrink-0`'s height-axis floor (above) fell out of the column-layout
+`ScrollArea.shrink_to_zero` mechanism almost for free, but the row-axis
+floor (`layout_row_children`'s `line_min`, `crates/layout/src/flex.rs`)
+still used the #338 min-content floor regardless of `shrink-0` — the
+asymmetry review round 3 found and fixed, so `shrink-0` now means "never
+shrinks" on whichever axis is actually the flex main axis, matching real
+CSS `flex-shrink: 0`.
+
+**The canvas element grows to its content's natural height (#374 review
+round 5).** Round 2 fixed the `ScrollArea`'s own collapsed *height*, but
+not reachability: at a canvas shorter than the card/button-row/input-row
+column's full natural height, that box's content still rendered entirely
+below the fold, with nothing able to reach it — unlike the DOM/shadcn
+panes, which get ordinary browser page scroll for free once their own
+content overflows (verified via a manual screenshot: the DOM pane needs
+comparably as much space before reaching its own `.scroll-area` at an
+equivalently short window too), a `<canvas>` has no scroll chrome of its
+own to fall back on. Rounds 2-4 tried emulating that page scroll *inside*
+the canvas (an extra outer `ScrollArea` wrapper, `mikui-wgpu`'s nested-
+scroll support, depth-aware wheel routing) but kept surfacing new edge
+cases — content-height double-counting past a nested `ScrollArea`'s own
+clip boundary, and wheel targeting breaking once the outer wrapper shrank
+smaller than the inner box. Round 5 abandons that mechanism entirely:
+`mikui_web::canvas::CanvasApp::rebuild_and_render` now measures the
+mounted tree's real, unclamped content height from the same layout pass
+it already runs for painting (`mikui-layout`'s column layout never clips a
+child to its own parent's box — only an explicit `ScrollArea` does, so
+every rect in `WalkOutput::layouts` already reports its true position
+even at a too-short viewport; a `ScrollArea`'s own descendants are
+excluded from this measurement, since that box clips and scrolls them
+independently) and, if that height exceeds the `<canvas>` element's
+current CSS height, writes a taller inline `height` directly onto it —
+which overrides only the stylesheet's `height` property, not
+`min-height` (that keeps applying as a floor on top of it regardless).
+That write is picked up by the same `ResizeObserver` the element already
+has (`wire_listeners`), which reconfigures the GPU surface the normal way
+— no second "measure at a huge height" layout pass, no new per-frame
+hook, and no page-scroll emulation needed at all, since nothing inside
+the canvas ever has to overflow it in the first place.
+`webgpu.html`'s own `#mikui-canvas` CSS rule pairs a definite
+`height: 100vh` with a `min-height: 100vh` of the same value: the
+`height` avoids the auto-height loop below on the very first render, and
+the `min-height` is what still lets the canvas grow back toward a taller
+viewport on a later resize even after this grow-only write has pinned
+its `height` below that (the write never shrinks, so with no
+`min-height` of its own the canvas would otherwise stay pinned at
+whatever height it last grew to, no longer filling a taller viewport).
+The loop itself: a `<canvas>` with no definite height at all is a
+replaced element whose auto-height derives from its own `width`/`height`
+HTML attributes' ratio — the exact attributes `resize()` keeps rewriting
+to match whatever height that very algorithm just produced, a
+self-referential loop with no connection to the mounted content's real
+height (confirmed empirically: it settles on the browser's unrelated
+default 300×150 canvas ratio instead, not this fixture's own content).
+
+Growing the canvas to cover the whole page surfaced one more real bug in
+the process: `CanvasApp`'s `wheel` listener used to call
+`WheelEvent::prevent_default()` on every wheel event unconditionally,
+which this design depends on it *not* doing any more — with the canvas
+now covering the whole page, that swallowed every wheel event with
+nothing left for the browser's own native page scroll to ever fire for,
+reintroducing unreachability by another route. `CanvasApp::on_wheel` now
+reports whether a `ScrollArea`'s real, clamped offset actually changed,
+and the listener calls `prevent_default()` only then — a wheel event
+with no `ScrollArea` under the cursor, or one already at its real scroll
+limit, falls through to the page, the same way a real nested
+`overflow: auto` box lets wheel input chain upward once it's scrolled
+all the way. `webgpu-smoke.mjs`'s check 7 (`?testWheelConsumption=1`)
+covers this directly.
+
+**The growth has a ceiling (#374 review follow-up).** `rebuild_and_render`'s
+content-driven growth had no ceiling of its own, but a GPU surface does —
+`wgpu::Limits::max_texture_dimension_2d` (commonly `8192` physical px; a
+realistic 300-text-row page comfortably exceeds that at
+`devicePixelRatio: 2`). `wgpu::Surface::configure` rejects an oversized
+request outright rather than clamping it itself, so content alone could
+drive `CanvasApp::resize` into an invalid surface configuration — something
+a fixed-viewport-size canvas could never hit before this round. Two new
+`mikui-wgpu` helpers, `clamped_physical_size` and `growth_target`, fix
+this (pure functions with real `cargo test -p mikui-wgpu` coverage,
+deliberately *not* `crates/web/src/canvas.rs`'s own `#[wasm_bindgen_test]`
+pattern — those compile in CI but never actually run there, no
+chromedriver): the growth write never asks for more height than the
+device can actually render, and `resize` independently clamps physical
+dimensions to the same limit no matter what triggered it (including
+`mount`'s own initial configure, which had the same latent gap).
+**Defined fallback:** content past that ceiling is clipped — never drawn,
+but never a `configure` panic either — not independently reachable on
+the growth path specifically; real pagination/viewport culling (see the
+"Deliberately *not* built here" note already in `rebuild_and_render`'s
+own doc comment) is the eventual fix once content regularly gets this
+long. (A host CSS box or `min-height` taller than the ceiling, or a
+`devicePixelRatio` increase after an earlier grow-only write already
+pinned a smaller height, instead hits `resize`'s own clamp on a *valid*
+surface — that content is uniformly downscaled to fit the CSS box's
+display size, not clipped.)
+
+**The clamp must be uniform across axes, not per-axis (#374 review
+follow-up, round 2).** `clamped_physical_size`'s first cut clamped width
+and height independently — correct in isolation, but wrong once you
+follow where the numbers go next. Every CSS-to-physical conversion past
+that point (`scissor_rect_px`, tessellation's device-pixel snap, the
+Slug/backdrop adapters) recovers a single `device_pixel_ratio` scalar
+from the physical surface size vs. the logical scene viewport, derived
+from the *width* axis alone, and reuses that same number for height too.
+Clamping only the height axis (the common case here, since growth only
+ever changes height) desynced that scalar between axes: a `ScrollArea`'s
+content and the scissor rect clipping it would land at different
+physical y-coordinates past the point the axes diverged — silently
+misclipped or invisible content, not a crash, so nothing short of
+checking the actual pixel math would have caught it. Pointer/hit-testing
+was never affected (it round-trips through the nominal, unclamped ratio
+on both the multiply and divide side) — only the physical-surface
+geometry path was. Fixed by scaling both axes down together by the same
+factor whenever either would overflow, so the physical/logical ratio
+stays identical on both axes and that one recovered scalar is valid
+everywhere it's used. The cost of an oversized page is a uniformly
+lower-resolution backing store, never skew.
+
+**That recovered scalar still wasn't exact — integer rounding, not
+clamping, this time (#374 review follow-up, round 3).** Round 2's fix
+made the *pre-rounding* scale identical on both axes, but
+`physical_width`/`physical_height` are each rounded to their own
+nearest integer independently (a GPU surface needs integer pixel
+dimensions), and reconstructing a ratio by dividing one of those rounded
+integers back by its own logical dimension doesn't exactly match doing
+the same for the other axis. For a 390×6000 CSS page at
+`devicePixelRatio: 2` against an `8192` limit: `physical_width` rounds
+to `532`, so `532 / 390 ≈ 1.3641` — close to, but not exactly,
+`8192 / 6000 ≈ 1.3653`. Reusing the width-derived value for the y-axis
+in `scissor_rect_px` (as the single `device_pixel_ratio` always did)
+still misplaced a clip at logical y=4500 by about 6 physical px —
+the same misclipping-content failure mode as round 2, just from
+rounding drift instead of per-axis clamping, not a crash either time.
+Fixed by giving `scissor_rect_px` **two** ratios instead of one —
+`device_pixel_ratio_x` and `device_pixel_ratio_y`, each computed the
+same way the shared scalar always was (`target_dimension /
+viewport_dimension`), just per axis rather than reused across axes. This
+matches exactly how content is actually drawn: the GPU's own NDC →
+viewport transform maps each axis through its own `target_dimension /
+viewport_dimension`, so the scissor rect and the content it clips now
+share the identical per-axis math instead of one axis reconstructing
+the other's. Scoped to `scissor_rect_px` alone — the hard,
+content-visibility-affecting clip boundary — not to tessellation's
+device-pixel snap or the Slug adapter's baseline snap/dilation, which
+stay on the shared scalar: those are sub-pixel cosmetic nudges (at most
+~0.5 physical px of snap-grid drift), not a visibility bug, and fixing
+them would mean changing `mikui-vector2d-wgpu`'s public API for no
+correctness gain.
+
 **Known gaps** (named explicitly, not hidden): no `Backdrop` blur or
-`Image` primitive lane yet (#250); no Slug/vector-glyph text lane — this
-pane depends on `mikui-wgpu` with `default-features = false`, so text is
-bitmap-rendered, same as any other `--no-default-features` consumer;
-typing into the canvas pane's `TextField` is not wired up (it renders,
-and is hit-testable, but doesn't accept keyboard text edits yet). None of
-these affect the DOM or shadcn/ui panes. The real-device acceptance
-criteria in #180 are a separate, explicit prerequisite before recommending
-this path for production mobile — not evaluated here.
+`Image` primitive lane yet (#250). `#mikui-canvas`'s own `touch-action:
+none` (webgpu.html) blocks touch panning over the whole canvas now that
+it covers the whole page (#374 review round 5's wheel fix only covers
+mouse wheel input) — not evaluated here since #180 already defers
+real-device mobile acceptance criteria to a separate prerequisite; a
+narrower `touch-action: pan-y` is the likely fix if/when that's picked
+up. None of this affects the DOM or shadcn/ui panes.
 
 ### Browser smoke test
 
@@ -229,7 +412,19 @@ can occasionally outrun one budget window with nothing actually wrong:
 
 1. **WebGPU available** (the default on a recent headless Chrome): the
    canvas pane reports `data-smoke="pass"` with a positive canvas
-   backing-store size.
+   backing-store size, `data-has-slug-font="true"` (a `FontId` was
+   selected), and `data-last-frame-slug-bytes` > 0 (#374 — the stronger of
+   the two: the mounted frame's `EmbeddedRenderer::render_into` actually
+   allocated GPU buffer bytes for at least one real Slug glyph, not just
+   that `mount` was told to use one; asserted via `debug_has_slug_font()`/
+   `debug_last_frame_slug_bytes()`, the same test-only-export pattern
+   checks 4/5 below use). This doesn't check the resulting *pixels* — a
+   WebGPU canvas's pixels aren't reliably readable from outside the page
+   (see check 4's own note) — only that a real font got negotiated,
+   selected, and actually drew; the exact per-button layout rects and
+   glyph-expansion assertions (no leftover bitmap text for real fixture
+   content) live in this crate's host-side `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
+   test instead (`cargo test -p shadcn-parity`, no browser needed).
 2. **`?simulateUnsupportedWebgpu=1`** (`webgpu.html`'s own deterministic
    override — see its comment on why this is a query param rather than a
    Chrome flag or a CDP init script): the fallback message renders and the
@@ -247,20 +442,47 @@ can occasionally outrun one budget window with nothing actually wrong:
    canvas's actual pixels aren't a reliable thing to read back from outside
    the page (`toDataURL`/`drawImage`-based copies of this exact pane came
    back blank in manual testing even on a frame that visibly rendered).
-5. **`DOM_DELTA_PAGE` wheel-scroll regression** (`?testWheel=zero` /
-   `quarter` / `full`, at a short `--window-size` so the fixture's
-   `ScrollArea` actually overflows): a zero `deltaY` scrolls nothing, and a
-   quarter-page `deltaY` scrolls a proportional quarter — not a full page —
-   asserted via `debug_scroll_offset_sum()`, the same test-only-export
-   pattern as `debug_is_armed()` above. `crates/web/src/canvas.rs` also has
-   `#[wasm_bindgen_test]` unit coverage of the pure conversion
-   (`CanvasApp::wheel_delta`) directly; this script's version is the one
-   that's actually *run* in this sandbox (no chromedriver available here
-   for `wasm-pack test --headless --chrome`) and is what caught the
-   original bug when deliberately reintroduced: a `f64::signum()`-based
-   "round up to whole pages" conversion scrolled a full page on both a zero
-   delta (`signum(0.0) == 1.0`, never `0.0`) and a quarter-page delta
-   (`.max(1.0)` rounds every nonzero fraction up to one whole page).
+5. **The canvas grows to its content's natural height, at this suite's
+   *original* short `--window-size=1280,500`** (#374 review round 5):
+   asserts the canvas's own backing-store height (read back from the
+   `<canvas>` element's `width`/`height` attributes) grows past that
+   500px viewport once the mounted fixture's content needs more room —
+   `data-smoke="pass"` alone wouldn't catch a canvas that mounted fine but
+   stayed pinned to a too-short box. On `main` before this fix the canvas
+   pane's own box stayed pinned to the viewport regardless of content;
+   rounds 2-4's emulated-page-scroll approach (see above) kept surfacing
+   new edge cases instead.
+6. **`DOM_DELTA_PAGE` wheel-scroll regression** (`?testWheel=zero` /
+   `quarter` / `full`, at `--window-size=1280,690` — taller than check 5's
+   window, deliberately: this check is about the `scroll_area()`'s own
+   deltaY-to-pixels conversion specifically, which needs that
+   `ScrollArea`'s own *origin* comfortably reachable in the visible
+   canvas directly, not just "the canvas grew" the way check 5 above is —
+   this column's ~424px of unshrinkable content above it places that
+   origin at y≈424 regardless of viewport): a zero `deltaY` scrolls
+   nothing, and a quarter-page `deltaY` scrolls a proportional quarter —
+   not a full page — asserted via `debug_scroll_offset_sum()`, the same
+   test-only-export pattern as `debug_is_armed()` above.
+   `crates/web/src/canvas.rs` also has `#[wasm_bindgen_test]` unit coverage
+   of the pure conversion (`CanvasApp::wheel_delta`) directly; this
+   script's version is the one that's actually *run* in this sandbox (no
+   chromedriver available here for `wasm-pack test --headless --chrome`)
+   and is what caught the original bug when deliberately reintroduced: a
+   `f64::signum()`-based "round up to whole pages" conversion scrolled a
+   full page on both a zero delta (`signum(0.0) == 1.0`, never `0.0`) and
+   a quarter-page delta (`.max(1.0)` rounds every nonzero fraction up to
+   one whole page).
+7. **Wheel-event ownership** (`?testWheelConsumption=1`, #374 review
+   round 5): with the canvas now covering the whole page, its own `wheel`
+   listener must not call `preventDefault()` unconditionally — only when
+   a `ScrollArea` under the cursor actually consumed the scroll — or the
+   browser's own native page scroll (this fixture's only way to reach
+   below-the-fold content now) would never fire. Asserts, via
+   `EventTarget.dispatchEvent`'s own return value (`false` only if a
+   `cancelable` event's `preventDefault()` was called), that a wheel
+   event over the card falls through while one over the `ScrollArea` (at
+   a fixed offset known to fall inside its box regardless of how tall the
+   canvas has grown) is claimed.
 
 **Verified manually, not by this script**: the canvas's `ResizeObserver`
 (container-driven resizes with no `window` resize event, e.g. an

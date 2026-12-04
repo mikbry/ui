@@ -526,6 +526,87 @@ fn within_corner_circle(point: Point, center: Point, radius: f32) -> bool {
     dx * dx + dy * dy <= radius * radius
 }
 
+/// `(css_width, css_height)` converted to physical pixels at
+/// `device_pixel_ratio`, scaled down **uniformly** (never one axis alone)
+/// when either would otherwise exceed `max_dim` — a device's
+/// `wgpu::Limits::max_texture_dimension_2d`. A host-owned-GPU canvas
+/// (`mikui_web::canvas::CanvasApp`, embedding other than hosts) can
+/// otherwise request a `Surface::configure` past what the device
+/// actually supports — e.g. a realistic 300-text-row page comfortably
+/// exceeding the common `8192` physical-px limit at
+/// `devicePixelRatio: 2` — which `configure` rejects outright rather than
+/// clamping itself.
+///
+/// Clamping must be uniform, not per-axis, because every downstream
+/// CSS/logical-to-physical conversion (`scissor_rect_px`, tessellation's
+/// device-pixel snap, the Slug/backdrop adapters) recovers a *single*
+/// `device_pixel_ratio` scalar at render time from
+/// `physical_dimension / scene.viewport.dimension` — see
+/// `render::embedded::render_into` and `render::Renderer::render`, both of
+/// which derive it from the *width* axis alone and reuse that one number
+/// for height too. If only the height axis were clamped here (the
+/// original, buggy shape of this function; #374 review follow-up round 2),
+/// that recovered ratio would be correct for x and wrong for y, so a
+/// `ScrollArea`'s content and its own scissor rect would land at different
+/// physical y-coordinates — content silently misclipped or invisible past
+/// the point where the axes diverged. Scaling both axes by the same factor
+/// keeps `physical_width / css_width == physical_height / css_height`
+/// always, so that single recovered scalar stays valid for every axis.
+/// The visible cost is a uniformly lower-resolution backing store once
+/// content is tall enough to need this at all — never skew.
+///
+/// Pure (no `wgpu::Device`/DOM type to construct) so it can be
+/// unit-tested directly and shared across every call site that converts a
+/// layout box into a physical surface size.
+pub fn clamped_physical_size(
+    css_width: f64,
+    css_height: f64,
+    device_pixel_ratio: f64,
+    max_dim: u32,
+) -> (u32, u32) {
+    let raw_width = (css_width * device_pixel_ratio).max(1.0);
+    let raw_height = (css_height * device_pixel_ratio).max(1.0);
+    // >= 1.0: never upscales, only ever shrinks both axes together to
+    // bring whichever is larger down to `max_dim`.
+    let overflow = (raw_width.max(raw_height) / max_dim as f64).max(1.0);
+    let physical_width = (raw_width / overflow).round().max(1.0) as u32;
+    let physical_height = (raw_height / overflow).round().max(1.0) as u32;
+    // Belt-and-suspenders against rounding pushing a dimension 1px past
+    // `max_dim` (e.g. `max_dim` itself rounding up from `8191.6`).
+    (physical_width.min(max_dim), physical_height.min(max_dim))
+}
+
+/// The tallest CSS height a content-driven height-growth write (e.g.
+/// `mikui_web::canvas::CanvasApp::rebuild_and_render`, grown to a
+/// [`crate::natural_content_height`] measurement) may ever target, given
+/// `max_dim` and the current `device_pixel_ratio` — the same
+/// `css * device_pixel_ratio = physical` relationship
+/// [`clamped_physical_size`] converts forward, inverted.
+fn max_growable_css_height(device_pixel_ratio: f64, max_dim: u32) -> f32 {
+    max_dim as f32 / device_pixel_ratio.max(0.0001) as f32
+}
+
+/// Whether a content-driven height-growth write should happen, and to
+/// what: `None` if `natural_height` (a [`crate::natural_content_height`]
+/// measurement) already fits within `current_height` (no write needed —
+/// this growth is grow-only, never shrinks an already-adequate box), or
+/// a capped `Some(target)` otherwise. The cap is `max_dim` converted back
+/// to CSS px at `device_pixel_ratio` ([`clamped_physical_size`]'s own
+/// `max_dim` parameter, typically a device's `wgpu::Limits::
+/// max_texture_dimension_2d`): past it, content is clipped — never
+/// drawn, but never an invalid `Surface::configure` either — rather than
+/// reachable by growing the canvas further; real pagination/viewport
+/// culling is the eventual fix once content regularly gets this long.
+pub fn growth_target(
+    natural_height: f32,
+    current_height: f32,
+    device_pixel_ratio: f64,
+    max_dim: u32,
+) -> Option<f32> {
+    let target = natural_height.min(max_growable_css_height(device_pixel_ratio, max_dim));
+    (target > current_height + 0.5).then_some(target)
+}
+
 /// sRGB → linear transfer (the sRGB EOTF). Maps a gamma-encoded perceptual
 /// channel in `[0, 1]` to its linear-light value so alpha blending composites
 /// in the physically-correct space. `0.0`/`1.0` are fixed points; `0.5` → ~0.214.
@@ -867,6 +948,123 @@ mod tests {
         let b = Rect::new(Point::new(100.0, 100.0), Size::new(10.0, 10.0));
         let overlap = a.intersect(b);
         assert_eq!(overlap.size, Size::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn clamped_physical_size_leaves_an_in_bounds_request_untouched() {
+        assert_eq!(
+            clamped_physical_size(1280.0, 720.0, 2.0, 8192),
+            (2560, 1440)
+        );
+    }
+
+    #[test]
+    fn clamped_physical_size_caps_an_oversized_height_uniformly_not_just_that_axis() {
+        // A realistic long page (300 text rows, ~6,000 CSS px tall) at
+        // `devicePixelRatio: 2` requests a 12,000 physical-px surface —
+        // past a representative `8192` `max_texture_dimension_2d` limit,
+        // which `wgpu::Surface::configure` would otherwise reject
+        // outright. #374 review follow-up round 2: clamping height alone
+        // (leaving width at its full, unscaled 2560) would desync the
+        // physical/logical ratio between axes — every downstream
+        // conversion recovers one scalar from the width axis and reuses
+        // it for height, so an independent height-only clamp would make
+        // that scalar wrong for y. Both axes must scale down together.
+        let (width, height) = clamped_physical_size(1280.0, 6000.0, 2.0, 8192);
+        assert_eq!(
+            height, 8192,
+            "height must clamp to the device limit, not 12000"
+        );
+        assert_ne!(
+            width, 2560,
+            "width must also scale down so the physical/logical ratio \
+             stays uniform across axes, not stay at its unclamped value"
+        );
+        // Same effective ratio on both axes (small tolerance for integer
+        // rounding), not two different ones.
+        let ratio_x = width as f64 / 1280.0;
+        let ratio_y = height as f64 / 6000.0;
+        assert!(
+            (ratio_x - ratio_y).abs() < 0.01,
+            "x/y physical-per-logical ratios diverged: {ratio_x} vs {ratio_y}"
+        );
+    }
+
+    #[test]
+    fn clamped_physical_size_clamps_both_axes_together_when_both_overflow() {
+        // A width- and height-oversized request must clamp both axes, not
+        // just whichever happens to be checked first.
+        assert_eq!(
+            clamped_physical_size(20000.0, 20000.0, 1.0, 8192),
+            (8192, 8192)
+        );
+    }
+
+    #[test]
+    fn clamped_physical_size_keeps_a_uniform_ratio_when_only_width_overflows() {
+        // Mirror of the height-overflow case above, mirrored across axes:
+        // a wide-but-short request must scale height down too, not leave
+        // it at its unclamped value.
+        let (width, height) = clamped_physical_size(12000.0, 800.0, 2.0, 8192);
+        assert_eq!(width, 8192, "width must clamp to the device limit");
+        assert_ne!(
+            height, 1600,
+            "height must also scale down to keep the ratio uniform"
+        );
+        let ratio_x = width as f64 / 12000.0;
+        let ratio_y = height as f64 / 800.0;
+        assert!(
+            (ratio_x - ratio_y).abs() < 0.01,
+            "x/y physical-per-logical ratios diverged: {ratio_x} vs {ratio_y}"
+        );
+    }
+
+    #[test]
+    fn growth_target_declines_to_write_when_content_already_fits() {
+        assert_eq!(growth_target(400.0, 500.0, 2.0, 8192), None);
+    }
+
+    #[test]
+    fn growth_target_declines_a_second_write_once_already_at_target() {
+        // No write-loop: once the canvas has already grown to match
+        // `natural_height`, a second call with `current_height` equal to
+        // that target must not ask for another (identical) write.
+        assert_eq!(growth_target(900.0, 900.0, 2.0, 8192), None);
+    }
+
+    #[test]
+    fn growth_target_grows_to_natural_height_when_it_fits_under_the_cap() {
+        assert_eq!(growth_target(900.0, 500.0, 2.0, 8192), Some(900.0));
+    }
+
+    #[test]
+    fn growth_target_caps_an_oversized_page_at_every_representative_dpr() {
+        // #374 review follow-up's own repro: a realistic long page (300
+        // text rows, ~6,000 CSS px tall) comfortably exceeds a
+        // representative device's texture limit at every DPR a real
+        // browser reports — the write this returns must round-trip
+        // through `clamped_physical_size` into a valid (in-bounds)
+        // physical surface height at each one, not just a convenient
+        // single case.
+        let natural_height = 6000.0_f32;
+        let max_dim = 8192; // stand-in `wgpu::Limits::max_texture_dimension_2d`
+        for device_pixel_ratio in [1.0, 1.25, 1.5, 2.0] {
+            let target = growth_target(natural_height, 500.0, device_pixel_ratio, max_dim)
+                .expect("this repro must exceed the 500px current height");
+            assert!(
+                target <= natural_height,
+                "the growth target ({target}) must never exceed the \
+                 measured natural height ({natural_height}) at dpr \
+                 {device_pixel_ratio}"
+            );
+            let (_, physical_height) =
+                clamped_physical_size(1280.0, target as f64, device_pixel_ratio, max_dim);
+            assert!(
+                physical_height <= max_dim,
+                "the written height must round-trip into a valid physical \
+                 surface height at dpr {device_pixel_ratio}, got {physical_height}"
+            );
+        }
     }
 
     #[test]

@@ -44,11 +44,13 @@ thiserror = { workspace = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 
 # Opt-in WebGPU canvas path (#277) — only pulled in by the `webgpu` feature.
-# `mikui-wgpu` is `default-features = false` (no `slug`): the Slug lane's
-# native adapter (`mikui-vector2d-wgpu`) is a native-only GPU crate, and
-# pulling it into a wasm32 build is exactly the case that feature's default
-# exists to avoid — see `crates/wgpu/Cargo.toml`'s own `slug` feature doc.
-mikui-wgpu = { path = "../wgpu", default-features = false, optional = true }
+# `mikui-wgpu`'s own default (`slug`, the real-font/vector-glyph lane) stays
+# on here too (#374): `mikui-vector2d-wgpu` has no platform-specific
+# dependencies, and `crate::canvas` wires a `CompositeTextSystem` + a
+# registered SFNT face through `EmbeddedRenderer::set_slug_font` the same
+# way the native `WgpuApp`/`host-embed-wgpu` do — see
+# `crates/wgpu/Cargo.toml`'s own `slug` feature doc.
+mikui-wgpu = { path = "../wgpu", optional = true }
 mikui-text = { path = "../text", optional = true }
 wgpu = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }

@@ -36,11 +36,13 @@ gpu-tests = ["offscreen"]
 # mode (#140/#141/#142). Builds that pass `--no-default-features` retain the
 # original bitmap-only / triangulated-`Quad` behavior unchanged — that path is
 # the permanent debug-fallback and visual-regression oracle per ADR 0002, not
-# removed by this promotion. Enabling `slug` pulls in the native
-# `mikui-vector2d-wgpu` adapter and turns on the ordered Slug render lane.
-# Native only — the adapter is a `cfg(not(wasm32))` dep, so browser/WASM
-# builds ignore the feature (browser WebGPU is out of scope, #66). #67 also
-# pulls in `mikui-vector2d` (the neutral encoder) so the renderer-side
+# removed by this promotion. Enabling `slug` pulls in the `mikui-vector2d-wgpu`
+# adapter and turns on the ordered Slug render lane, on every target —
+# `mikui-vector2d-wgpu` has no platform-specific dependencies (it's `wgpu` +
+# `bytemuck`, the same pair `render::embedded::EmbeddedRenderer` already
+# requires for its own wasm32/browser WebGPU host), and `mikui-web`'s
+# `webgpu` feature (#277, #374) is the browser consumer of this feature. #67
+# also pulls in `mikui-vector2d` (the neutral encoder) so the renderer-side
 # `slug_text::place_slug_run` glue can turn an SFNT outline run into placed GPU
 # glyphs.
 slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d"]
