@@ -590,9 +590,7 @@ impl CanvasApp {
     /// Tab action move DOM focus off the canvas) must not leave that
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
-        let blurred_text_field = self.core.tree_mut().blur_text_field();
-        let cleared_focus_ring = self.focused_node.take().is_some();
-        if blurred_text_field || cleared_focus_ring {
+        if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             self.rebuild_and_render();
         }
     }
@@ -777,6 +775,20 @@ fn blur_focused_text_field(tree: &mut AppTree, focused_node: &mut Option<NodeId>
         *focused_node = None;
     }
     changed
+}
+
+/// What losing real DOM keyboard focus on the canvas element itself (#391
+/// review) does to both focus mechanisms: unlike [`blur_focused_text_field`]
+/// (Escape, #391 review), `*focused_node` clears unconditionally here, not
+/// only when `tree.blur_text_field()` reports a change — a Tab-focused
+/// `Button` has no tree-level text-editing focus to blur at all, so without
+/// this its ring would otherwise outlive the canvas losing real DOM focus
+/// entirely (e.g. the user Tabs or clicks away to another element on the
+/// page). Returns whether either changed — the caller's redraw signal.
+fn clear_focus_on_canvas_blur(tree: &mut AppTree, focused_node: &mut Option<NodeId>) -> bool {
+    let blurred_text_field = tree.blur_text_field();
+    let cleared_focus_ring = focused_node.take().is_some();
+    blurred_text_field || cleared_focus_ring
 }
 
 /// Pure decision for what a mouse click does to [`CanvasApp::focused_node`]
@@ -1883,5 +1895,41 @@ mod tests {
             Some(field),
             "Tab must actually refocus it for typing, not just move focused_node"
         );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clear_focus_on_canvas_blur_clears_a_tab_focused_button_with_no_text_field_focus_to_blur() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+
+        // A Tab-focused `Button` has no tree-level text-editing focus for
+        // `tree.blur_text_field()` to report a change on — unlike Escape
+        // (`blur_focused_text_field`), this must still clear `focused_node`
+        // unconditionally, or a Button's ring would outlive the canvas
+        // losing real DOM keyboard focus entirely (#391 review).
+        let mut core = CoreMikui::new().child(Button::new("Save").on_press(|| {}));
+        let save_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == "Save"))
+            .expect("fixture must contain this button")
+            .id;
+
+        let mut focused_node = Some(save_id);
+        assert!(
+            clear_focus_on_canvas_blur(core.tree_mut(), &mut focused_node),
+            "must report a change even though no text field was ever focused"
+        );
+        assert_eq!(focused_node, None);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clear_focus_on_canvas_blur_is_a_no_op_with_nothing_focused() {
+        let mut core = mikui_core::components::Mikui::new();
+        let mut focused_node: Option<NodeId> = None;
+        assert!(!clear_focus_on_canvas_blur(
+            core.tree_mut(),
+            &mut focused_node
+        ));
+        assert_eq!(focused_node, None);
     }
 }
