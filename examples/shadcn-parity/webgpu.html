@@ -248,13 +248,63 @@
         // page); this also exercises this page's own `#mikui-canvas {
         // outline: none; }` fixture fix above actually suppressing the
         // browser's own native focus outline once real DOM focus lands
-        // here.
+        // here. Since `canvas.focus()` alone now also sets a real
+        // `focused_node` (#423 review, `on_canvas_focus` — see
+        // `?testFocusIn=1` below for that in isolation), this dispatches a
+        // *second* Tab on top of it, covering the ordinary "already
+        // mid-cycle" `apply_tab_press` path `?testFocusIn=1` doesn't reach.
         if (params.get('testTab') === '1') {
           canvas.focus();
           canvas.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'Tab', bubbles: true, cancelable: true,
           }));
           document.documentElement.dataset.tabFocusedNodeIsSome = String(debug_focused_node_is_some());
+        }
+
+        // `?testFocusIn=1` (webgpu-smoke.mjs only, #423 review): the
+        // missing-ring-on-first-Tab-in gap. `canvas.focus()` alone, with
+        // *no* keydown dispatched at all, simulates DOM focus arriving via
+        // the browser's own default Tab action (which fires no `keydown`
+        // on the canvas — see `CanvasApp::on_canvas_focus`'s own doc for
+        // why). A `true` here is proof `on_canvas_focus` initializes a
+        // real `focused_node` on arrival by itself, not just once the
+        // first in-canvas keypress follows it.
+        if (params.get('testFocusIn') === '1') {
+          canvas.focus();
+          document.documentElement.dataset.focusInNodeIsSome = String(debug_focused_node_is_some());
+        }
+
+        // `?testTabEscape=1` (webgpu-smoke.mjs only, #423 review): the
+        // keyboard-trap regression. This fixture's canvas pane has exactly
+        // three real Tab stops (the three enabled `TextField`s — every
+        // `Button` here is decorative, see `fn buttons()`'s own doc).
+        // `canvas.focus()` (which, per `on_canvas_focus`, already lands on
+        // the first of the three) plus three more forward Tabs must land
+        // on the second, third, and then — the cycle's end — must NOT
+        // wrap back to the first: `CanvasApp::apply_tab_press` must
+        // decline to claim that fourth Tab, so `event.prevent_default()`
+        // is never called and `dispatchEvent` reports the event as *not*
+        // prevented (`true`), the same way the pre-existing wheel-
+        // consumption check above already asserts non-consumption via
+        // `dispatchEvent`'s own return value. A browser receiving that
+        // real, non-synthetic Tab would then run its own default action
+        // and move DOM focus off the canvas entirely — not reproducible
+        // here since nothing after the canvas exists in this bare test
+        // page for focus to land on, but "the event was left alone" is
+        // the exact, directly-observable half of that behavior this
+        // canvas itself is responsible for.
+        if (params.get('testTabEscape') === '1') {
+          canvas.focus();
+          const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', bubbles: true, cancelable: true,
+          }));
+          const secondStopNotPrevented = tab();
+          const thirdStopNotPrevented = tab();
+          const pastLastStopNotPrevented = tab();
+          document.documentElement.dataset.tabEscapeConsumedWithinCycle =
+            String(!secondStopNotPrevented && !thirdStopNotPrevented);
+          document.documentElement.dataset.tabEscapeNotConsumedPastLastStop =
+            String(pastLastStopNotPrevented);
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));

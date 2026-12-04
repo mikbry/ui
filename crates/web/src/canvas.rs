@@ -57,27 +57,19 @@
 //! tracked follow-up here, out of this issue's stated scope (Shift+Tab +
 //! wraparound parity, not scroll positioning); tracked as #416.
 //!
-//! Two more, web-specific (no native counterpart), tracked as #423 — a
-//! WCAG 2.1.2 keyboard trap, not just a cosmetic nuance, so filed as its
-//! own tracker rather than left purely as this doc comment:
-//!
-//! - With two or more focusable nodes, [`CanvasApp::apply_tab_press`]
-//!   always claims Tab/Shift+Tab (`event.prevent_default()`), so a
-//!   keyboard user can never Tab *out* of the canvas into the rest of the
-//!   page while it's focused — the wraparound #391's own scope explicitly
-//!   asked for ("matching #388's native behavior exactly") means Tab
-//!   cycles forever within the canvas instead. Native has no equivalent:
-//!   a winit window's Tab scope ends at the OS window, with no "rest of
-//!   the page" to escape into.
-//! - DOM focus can land on the canvas (via the browser's own default Tab
-//!   action, `canvas.set_tab_index(0)`) *before* a single `keydown` of
-//!   ours ever fires on it — that default action happens as a
-//!   consequence of a `keydown` that actually fired on whatever element
-//!   *previously* had focus, not on the canvas. `focused_node` stays
-//!   `None` through that transition, so the very first Tab **press
-//!   *inside* the canvas** correctly focuses (and rings) the first entry,
-//!   but Tab-ing *into* the canvas from elsewhere on the page shows no
-//!   ring at all until that next press.
+//! Two more, web-specific (no native counterpart), were filed as #423 (a
+//! WCAG 2.1.2 keyboard trap, plus a missing-ring nuance) and fixed for
+//! real rather than left deferred — see [`at_tab_cycle_boundary`] and
+//! [`CanvasApp::on_canvas_focus`]'s own docs for how. One narrower,
+//! genuinely-deferred nuance remains from that same review: a
+//! `FocusEvent` carries no Shift-key state, so [`CanvasApp::
+//! on_canvas_focus`] always initializes a Tab-*in* to the *first*
+//! Tab-order entry, even when the arrival was actually a Shift+Tab
+//! backward from the next element after the canvas (which real
+//! sequential Tab order would instead land on the *last* entry). Picking
+//! correctly would need the canvas to inspect the key event that caused
+//! the *previous* element to relinquish focus, which isn't observable
+//! from here at all.
 //!
 //! ## Fonts (#374)
 //!
@@ -168,6 +160,21 @@ struct CanvasApp {
     /// the first Tab press, threaded into [`WalkOptions::focused_node`]
     /// every rebuild so `render_button` can paint the focus ring.
     focused_node: Option<NodeId>,
+    /// Set just before [`CanvasApp::handle_text_field_focus_click`] calls
+    /// `canvas.focus()` for a click that lands on an enabled `TextField`
+    /// (#423 review): a programmatic `.focus()` call fires the canvas's
+    /// own DOM `focus` event synchronously, before
+    /// [`CanvasApp::on_pointer_up`] goes on to set `focused_node` to the
+    /// *clicked* node via [`clicked_keyboard_focus`] — without this flag,
+    /// [`CanvasApp::on_canvas_focus`] (which exists to handle a real
+    /// keyboard Tab-in from elsewhere on the page, not a click) would run
+    /// first and briefly set `focused_node` to the *first* Tab-order
+    /// entry instead, which is immediately overwritten by the correct
+    /// click target a line later — harmless today since nothing renders
+    /// in between, but a footgun for any future reordering. Checked and
+    /// cleared the moment [`CanvasApp::on_canvas_focus`] runs, so it never
+    /// lingers past the one `focus` event it was set for.
+    suppress_focus_listener_default: bool,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -483,23 +490,43 @@ impl CanvasApp {
 
     /// Move [`CanvasApp::focused_node`] to the next (`shift == false`) or
     /// previous (`shift == true`, i.e. Shift+Tab) entry in this frame's
-    /// [`focus_order`], wrapping at both ends — the canvas-pane half of
-    /// #388's native `WgpuApp::apply_tab_press` (#391), same wrap-around
-    /// math (split into the pure [`next_tab_focus`] below) and same
-    /// click-equivalent `TextField` focus sync (split into the pure
+    /// [`focus_order`] — the canvas-pane half of #388's native
+    /// `WgpuApp::apply_tab_press` (#391), same wrap-around math (split
+    /// into the pure [`next_tab_focus`] below) and same click-equivalent
+    /// `TextField` focus sync (split into the pure
     /// [`sync_text_field_focus_for_tab`] below) as a click applies via
     /// [`CanvasApp::handle_text_field_focus_click`]. Unlike the native
     /// method, does **not** scroll a newly-focused node that sits
     /// outside a `ScrollArea`'s current viewport back into view — see
     /// this module's "Known gaps" doc.
     ///
+    /// **Deliberately does not wrap at the cycle's boundary (#423
+    /// review), unlike the native method.** Native `WgpuApp` always wraps
+    /// because a winit window's Tab scope ends at the OS window — there's
+    /// no "rest of the page" to escape into, so wrapping forever is the
+    /// only sensible behavior. The canvas embeds in a real DOM page: with
+    /// 2+ focusable nodes, always wrapping (and always consuming the
+    /// event via `event.prevent_default()`, as the first shipped version
+    /// of this method did) made it impossible for a keyboard user to Tab
+    /// *out* of the canvas at all — a WCAG 2.1.2 keyboard trap. See
+    /// [`at_tab_cycle_boundary`] for the boundary check this uses instead.
+    ///
     /// Returns `false` (and leaves `focused_node` untouched) when nothing
-    /// in the current frame is focusable, or Tab would land back on the
-    /// already-focused node (the single-focusable-entry wrap-around case
-    /// — with no scroll-into-view to still act on, that really is a
-    /// complete no-op here, unlike natively).
+    /// in the current frame is focusable, Tab would land back on the
+    /// already-focused node (the single-focusable-entry case — with no
+    /// scroll-into-view to still act on, that really is a complete no-op
+    /// here, unlike natively), or the current focus is already at the
+    /// end of the cycle in the pressed direction. In every `false` case,
+    /// the caller ([`CanvasApp::on_key_down`]) must not call
+    /// `event.prevent_default()`, so the browser's own default Tab action
+    /// runs instead — moving real DOM focus off the canvas entirely, at
+    /// which point [`CanvasApp::on_canvas_blur`] clears `focused_node`
+    /// once that focus change actually lands.
     fn apply_tab_press(&mut self, shift: bool) -> bool {
         let order = focus_order(self.core.tree(), &self.layouts);
+        if at_tab_cycle_boundary(&order, self.focused_node, shift) {
+            return false;
+        }
         let Some(new_focus) = next_tab_focus(&order, self.focused_node, shift) else {
             return false;
         };
@@ -521,6 +548,11 @@ impl CanvasApp {
     fn handle_text_field_focus_click(&mut self, clicked: Option<NodeId>) -> bool {
         let changed = focus_or_blur_text_field(self.core.tree_mut(), clicked);
         if self.core.tree().focused_text_field().is_some() {
+            // See `suppress_focus_listener_default`'s own doc: this
+            // `.focus()` call fires `on_canvas_focus` synchronously before
+            // returning, and that handler's own first-entry default must
+            // not run for a click.
+            self.suppress_focus_listener_default = true;
             let _ = self.canvas.focus();
         }
         changed
@@ -593,6 +625,48 @@ impl CanvasApp {
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             self.rebuild_and_render();
         }
+    }
+
+    /// DOM `focus` entry point (#423 review): the canvas gaining real DOM
+    /// keyboard focus. The one case this exists for is a Tab *into* the
+    /// canvas from elsewhere on the page — the browser's own default Tab
+    /// action moves DOM focus onto the canvas as a consequence of a
+    /// `keydown` that fired on whatever element *previously* had focus,
+    /// not on the canvas, so [`CanvasApp::on_key_down`]'s own Tab handling
+    /// never runs for it. Without this, `focused_node` would stay `None`
+    /// through that transition — `examples/shadcn-parity/webgpu.html`
+    /// already suppresses the browser's native focus outline
+    /// unconditionally (#391), so with no internal ring painted either, a
+    /// keyboard user Tabbing onto the canvas would see no focus indicator
+    /// at all until their *next* keypress. Resolves it the same way a
+    /// freshly-mounted `focus_order`'s first entry is chosen for a Tab
+    /// press with nothing focused yet ([`next_tab_focus`]'s own `None`
+    /// case) — this is that same "nothing focused yet" state, just
+    /// reached by a DOM event instead of a keypress.
+    ///
+    /// Does nothing when [`CanvasApp::suppress_focus_listener_default`] is
+    /// set (a click just called `canvas.focus()` itself, which fires this
+    /// same event — see that field's own doc) or when `focused_node` is
+    /// already `Some` (nothing to initialize). Known limitation: a
+    /// `FocusEvent` carries no Shift-key state, so a Shift+Tab arriving
+    /// backward from the next element after the canvas still lands on the
+    /// *first* entry here, not the last, the way real sequential Tab
+    /// order would place it — see this module's "Known gaps" doc.
+    fn on_canvas_focus(&mut self) {
+        if self.suppress_focus_listener_default {
+            self.suppress_focus_listener_default = false;
+            return;
+        }
+        if self.focused_node.is_some() {
+            return;
+        }
+        let order = focus_order(self.core.tree(), &self.layouts);
+        let Some(&first) = order.first() else {
+            return;
+        };
+        self.focused_node = Some(first);
+        sync_text_field_focus_for_tab(self.core.tree_mut(), first);
+        self.rebuild_and_render();
     }
 
     fn on_pointer_leave(&mut self) {
@@ -754,6 +828,36 @@ fn next_tab_focus(order: &[NodeId], current: Option<NodeId>, shift: bool) -> Opt
         }
     };
     Some(order[next])
+}
+
+/// Whether `current`'s position in `order` already sits at the end of the
+/// cycle in the pressed direction — the last entry for a forward Tab, or
+/// the first entry for a backward Shift+Tab (#423 review). This is the
+/// boundary at which [`CanvasApp::apply_tab_press`] must stop and let the
+/// browser's own default Tab action move real DOM focus off the canvas,
+/// rather than calling [`next_tab_focus`] and wrapping back around —
+/// unconditional wrapping is exactly what made Tab unable to ever leave
+/// the canvas (a WCAG 2.1.2 keyboard trap) once 2+ nodes were focusable.
+///
+/// `current == None` is never a boundary: it means no cycle is in
+/// progress yet (the very first Tab press, or DOM focus just arrived from
+/// elsewhere with nothing focused internally yet), so landing on the
+/// first/last entry via `next_tab_focus` is the correct destination, not
+/// something to escape from. A `current` not present in `order` at all
+/// (stale after the tree changed) is likewise never a boundary, for the
+/// same reason.
+fn at_tab_cycle_boundary(order: &[NodeId], current: Option<NodeId>, shift: bool) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    let Some(index) = order.iter().position(|&id| id == current) else {
+        return false;
+    };
+    if shift {
+        index == 0
+    } else {
+        index + 1 == order.len()
+    }
 }
 
 /// Blur whichever `TextField` is focused in `tree`, if any (#372), also
@@ -1180,6 +1284,7 @@ pub async fn mount(
         scroll_areas: Vec::new(),
         layouts: Vec::new(),
         focused_node: None,
+        suppress_focus_listener_default: false,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
@@ -1289,6 +1394,15 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
             app.borrow_mut().on_canvas_blur();
         }) as Box<dyn FnMut(web_sys::Event)>);
         let _ = canvas.add_event_listener_with_callback("blur", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            app.borrow_mut().on_canvas_focus();
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = canvas.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -1782,6 +1896,54 @@ mod tests {
     fn next_tab_focus_is_none_with_nothing_focusable() {
         assert_eq!(next_tab_focus(&[], None, false), None);
         assert_eq!(next_tab_focus(&[], None, true), None);
+    }
+
+    /// #423 review: a keyboard trap regression — with 2+ focusable nodes,
+    /// Tab from the last entry (or Shift+Tab from the first) must be
+    /// recognized as the cycle's boundary, not wrapped past, so
+    /// `CanvasApp::apply_tab_press` can decline to consume the event and
+    /// let the browser move real DOM focus off the canvas instead.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn at_tab_cycle_boundary_is_true_only_at_the_end_of_the_pressed_direction() {
+        let a = NodeId::from_raw(1, 0);
+        let b = NodeId::from_raw(2, 0);
+        let c = NodeId::from_raw(3, 0);
+        let order = [a, b, c];
+
+        // Forward Tab: only the last entry is a boundary.
+        assert!(!at_tab_cycle_boundary(&order, Some(a), false));
+        assert!(!at_tab_cycle_boundary(&order, Some(b), false));
+        assert!(at_tab_cycle_boundary(&order, Some(c), false));
+
+        // Shift+Tab: only the first entry is a boundary.
+        assert!(at_tab_cycle_boundary(&order, Some(a), true));
+        assert!(!at_tab_cycle_boundary(&order, Some(b), true));
+        assert!(!at_tab_cycle_boundary(&order, Some(c), true));
+
+        // Nothing focused yet is never a boundary -- there's no cycle in
+        // progress to escape, so `next_tab_focus` must still run and pick
+        // the first (or last, for Shift+Tab) entry.
+        assert!(!at_tab_cycle_boundary(&order, None, false));
+        assert!(!at_tab_cycle_boundary(&order, None, true));
+
+        // A stale/unknown current node (not present in `order` at all) is
+        // likewise never a boundary, for the same reason.
+        let stale = NodeId::from_raw(99, 0);
+        assert!(!at_tab_cycle_boundary(&order, Some(stale), false));
+        assert!(!at_tab_cycle_boundary(&order, Some(stale), true));
+    }
+
+    /// #423 review: with exactly one focusable entry, it's simultaneously
+    /// the first and the last, so both Tab and Shift+Tab are boundaries —
+    /// matching the pre-#423 behavior (the single-focusable-entry
+    /// same-node check in `CanvasApp::apply_tab_press`) that already let
+    /// Tab escape a lone focusable node rather than trap on it.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn at_tab_cycle_boundary_with_one_entry_is_a_boundary_both_directions() {
+        let only = NodeId::from_raw(1, 0);
+        let order = [only];
+        assert!(at_tab_cycle_boundary(&order, Some(only), false));
+        assert!(at_tab_cycle_boundary(&order, Some(only), true));
     }
 
     /// #391: landing Tab on an enabled `TextField` must focus it for

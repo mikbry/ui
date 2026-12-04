@@ -405,6 +405,51 @@ try {
     console.log('PASS: a Tab keydown sets a real keyboard-focus node end-to-end');
   }
 
+  // 9. Focus indicator on first Tab-in (`?testFocusIn=1`, #423 review, see
+  // webgpu.html's own comment): `canvas.focus()` alone, with no keydown
+  // dispatched at all, simulates DOM focus arriving via the browser's own
+  // default Tab action from elsewhere on the page — the exact case that
+  // previously left `focused_node` (and so the internal ring) unset until
+  // the *next* keypress. A `true` here proves `CanvasApp::on_canvas_focus`
+  // initializes it on arrival by itself.
+  {
+    const dom = await dumpDom(chrome, `${base}?testFocusIn=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testFocusIn=1 run did not mount cleanly\n${dom}`);
+    }
+    const focusInNodeIsSome = dataAttr(dom, 'focus-in-node-is-some');
+    if (focusInNodeIsSome !== 'true') {
+      throw new Error(`expected canvas.focus() alone (no keydown) to set a real focused_node, got data-focus-in-node-is-some="${focusInNodeIsSome}"\n${dom}`);
+    }
+    console.log('PASS: DOM focus landing on the canvas alone sets a real keyboard-focus node, before any keydown');
+  }
+
+  // 10. No keyboard trap at the Tab cycle's boundary (`?testTabEscape=1`,
+  // #423 review, see webgpu.html's own comment): this fixture's canvas
+  // pane has exactly three real Tab stops. Four forward Tabs from a fresh
+  // `canvas.focus()` reach the cycle's end on the third and must not
+  // wrap back to the first on the fourth — `apply_tab_press` must decline
+  // to consume that fourth Tab (no `event.prevent_default()`), so a real
+  // browser's own default Tab action can move focus off the canvas
+  // instead of cycling forever. `dispatchEvent`'s own return value (`true`
+  // unless `preventDefault()` was called) is the synchronous signal for
+  // this, same technique check 7 already uses for wheel-event consumption.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabEscape=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabEscape=1 run did not mount cleanly\n${dom}`);
+    }
+    const consumedWithinCycle = dataAttr(dom, 'tab-escape-consumed-within-cycle');
+    if (consumedWithinCycle !== 'true') {
+      throw new Error(`expected the second and third Tab (still within the 3-stop cycle) to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
+    }
+    const notConsumedPastLastStop = dataAttr(dom, 'tab-escape-not-consumed-past-last-stop');
+    if (notConsumedPastLastStop !== 'true') {
+      throw new Error(`expected the fourth Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
+    }
+    console.log('PASS: Tab past the last focusable stop is left alone instead of wrapping -- no keyboard trap');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();
