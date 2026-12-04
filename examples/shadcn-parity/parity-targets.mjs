@@ -129,11 +129,88 @@ export const NOT_COMPARABLE = [
 ];
 
 /**
+ * Settle-poll tuning for #406's focus-ring capture (review round 3 on
+ * PR #412): a longer fixed wait before reading `getComputedStyle` back is
+ * still a guess, not a verification, no matter how generous the margin.
+ * This instead polls the focused element's own `boxShadow`/
+ * `borderTopColor` — the two properties mikui.css's `.btn:focus-visible`
+ * rule and shadcn's `focus-visible:border-ring`/`focus-visible:ring-*`
+ * utilities both actually drive through a real CSS `transition` (see
+ * mikui.css's `.btn.parity-btn` rule and button.tsx's/input.tsx's own
+ * `transition-all`/`transition-[color,box-shadow]`) — until
+ * `SETTLE_STABLE_READS` consecutive reads, `SETTLE_POLL_INTERVAL_MS` apart,
+ * come back byte-identical. Not `document.getAnimations()[...].finished`:
+ * verified (see mikui.html's/shadcn.html's own module doc) that it hangs
+ * forever under headless Chrome's `--virtual-time-budget` clock — this
+ * reads computed style values directly in a loop instead, which depends
+ * on no browser API that clock breaks. `SETTLE_MAX_WAIT_MS` is only a
+ * last-resort cap so a genuinely stuck page can't hang the capture
+ * forever; it is not what does the verifying, so a run that hits it still
+ * returns whatever the last read was rather than throwing — a stuck page
+ * is already a correctness problem this poll can't solve by waiting
+ * longer, and the regression assertions in mikui.html/shadcn.html (not
+ * this function) are what actually catch a value that never settled.
+ */
+export const SETTLE_POLL_INTERVAL_MS = 20;
+const SETTLE_STABLE_READS = 5;
+const SETTLE_MAX_WAIT_MS = 1500;
+
+/** Covers both of this fixture's actual focus-ring recipes: mikui.css's
+ * `.btn:focus-visible` rule (button-focus-target) changes `box-shadow`/
+ * `border-color` under a real `transition`, but `crates/web/styles.css`'s
+ * `.text-field:focus-visible`/`.scroll-area:focus-visible` rules
+ * (input-focus-target) change `outline` instead — with no `transition`
+ * property on `.text-field` at all. Reading only box-shadow/border-color
+ * would never show a difference for an input-focus-target run, making the
+ * "actually changed" regression assertion in mikui.html/shadcn.html
+ * falsely fail even though the (outline) ring genuinely did paint —
+ * reading both covers whichever property this run's target actually uses.
+ * Exported so mikui.html/shadcn.html can capture an unfocused baseline
+ * with the exact same signature `waitForStyleSettle` polls for. */
+export function focusRingSignature(el) {
+  const style = getComputedStyle(el);
+  return [
+    style.boxShadow,
+    style.borderTopColor,
+    style.outlineColor,
+    style.outlineWidth,
+    style.outlineStyle,
+  ].join('|');
+}
+
+/**
+ * Resolves once `el`'s `focusRingSignature` has read identically
+ * `SETTLE_STABLE_READS` times in a row (or `SETTLE_MAX_WAIT_MS` has
+ * elapsed), returning that signature. Call on the page's current focus
+ * target before `captureReport`, so its box-shadow/border-color are read
+ * back only once the focus-ring transition has actually finished, not
+ * guessed-finished.
+ */
+export async function waitForStyleSettle(el) {
+  let last = null;
+  let stableCount = 0;
+  const start = performance.now();
+  for (;;) {
+    const current = focusRingSignature(el);
+    if (current === last) {
+      stableCount += 1;
+      if (stableCount >= SETTLE_STABLE_READS) return current;
+    } else {
+      stableCount = 0;
+    }
+    last = current;
+    if (performance.now() - start >= SETTLE_MAX_WAIT_MS) return current;
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_INTERVAL_MS));
+  }
+}
+
+/**
  * Captures `PROPERTIES` for every `TARGETS` entry on whichever side this
  * page is (`side`: `'mikui'` or `'shadcn'`), under the page's current
  * `?focus=` mode. Call only after the page's own self-check has already
- * passed and `document.getAnimations()` has settled, so no Tailwind
- * `transition-all`/`transition-[color,box-shadow]` is still mid-flight.
+ * passed and `waitForStyleSettle` above has resolved on the current focus
+ * target, so no Tailwind `transition-all`/`transition-[color,box-shadow]`
+ * is still mid-flight.
  *
  * Hard-fails (throws) on a selector matching zero or more than one element,
  * or on a `focusMode` target that doesn't actually match `:focus-visible`

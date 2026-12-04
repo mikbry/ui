@@ -58,6 +58,15 @@
       const focusParam = params.get('focus');
       const focusMode = focusParam === 'input' || focusParam === 'invalid' ? focusParam : 'button';
       const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget }[focusMode];
+      // Cheap and synchronous (no import, no await) — safe to read on
+      // every load, including capture.mjs's plain screenshot runs, unlike
+      // the settle-poll below which is reserved for the `?computed=1`
+      // path. Captured before `.focus()` so it's the genuine unfocused
+      // baseline, for the regression assertions further down.
+      const focusRingBaseline = (() => {
+        const style = getComputedStyle(focusTarget);
+        return `${style.boxShadow}|${style.borderTopColor}`;
+      })();
       focusTarget.focus();
       const disabled = [...document.querySelectorAll('.btn-primary')].find((b) => b.disabled);
       const card = document.querySelector('.card');
@@ -85,25 +94,29 @@
       assert(scrollArea.scrollHeight > scrollArea.clientHeight, 'scroll area content overflows its bounded height');
 
       if (params.get('computed') === '1') {
-        // Let any `transition-all`/`transition-[color,box-shadow]` finish
-        // (mikui.css's own `:focus-visible` recipe included) before reading
-        // computed values back — a mid-transition read would capture a
-        // value neither side's "settled" recipe ever actually renders.
-        // Not `Promise.all(document.getAnimations().map(a => a.finished))`:
-        // verified empirically that a CSS transition's `.finished` promise
-        // never resolves under headless Chrome's `--virtual-time-budget`
-        // clock (the same category of headless-only readback quirk
-        // README.md's "Scroll Area focus ring" row already documents for
-        // `:focus-visible` on this exact page) — it hung this fixture's
-        // self-check indefinitely. A fixed wait comfortably longer than
-        // Tailwind's transition durations (~150ms) is the reliable
-        // stand-in, same spirit as this page's own `.focus()`-not-`Tab`
-        // trusted-input stand-in documented in README.md. Widened from
-        // 200ms to 350ms after review flagged the original margin as thin
-        // for a value that gates CI — same fixed-wait approach, just more
-        // headroom over the ~150ms transition.
-        await new Promise((resolve) => setTimeout(resolve, 350));
-        const { captureReport } = await import('./parity-targets.mjs');
+        // #406 review round 3: verify the focus-ring transition has
+        // actually finished, not guess a wait is long enough — see
+        // parity-targets.mjs's `waitForStyleSettle`/`SETTLE_POLL_INTERVAL_MS`
+        // doc for why this polls computed style values directly instead of
+        // a fixed delay or `document.getAnimations()[...].finished` (the
+        // latter verified to hang forever under headless Chrome's
+        // `--virtual-time-budget` clock).
+        const { captureReport, waitForStyleSettle, focusRingSignature } = await import('./parity-targets.mjs');
+        const settledSignature = await waitForStyleSettle(focusTarget);
+
+        // Regression test for the settle-poll itself: assert the *actual
+        // settled* focus-ring values, not just that captureReport grabbed
+        // some value.
+        assert(
+          settledSignature !== focusRingBaseline,
+          'focus target box-shadow/border-color changed from its unfocused baseline once settled (focus-ring recipe actually fired)',
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert(
+          focusRingSignature(focusTarget) === settledSignature,
+          'focus target box-shadow/border-color is still the settled value 100ms later (genuinely stable, not a lucky mid-transition read)',
+        );
+
         const report = captureReport('mikui', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
       }

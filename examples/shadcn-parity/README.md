@@ -208,6 +208,25 @@ reflects its focus-visible state, no pseudo-class simulation needed.
 under a mismatched focus mode would otherwise silently report a false
 "match" instead of no data at all.
 
+**Settling, not guessing** (`parity-targets.mjs`'s `waitForStyleSettle`):
+the focus target's `box-shadow`/`border-color` (or `outline`, for the
+input/scroll-area recipe) are mid-`transition` for a little while after
+`.focus()` fires, and reading them back too early would capture a value
+neither side's settled recipe ever actually renders. Rather than guessing
+a fixed delay is long enough — still a guess no matter how generous the
+margin — `waitForStyleSettle` polls the focus target's own computed style
+every 20ms until five consecutive reads come back byte-identical (a
+1500ms hard cap guards against a genuinely stuck page). Not
+`document.getAnimations()[...].finished`: verified empirically to hang
+forever under headless Chrome's `--virtual-time-budget` clock, the same
+category of headless-only quirk the "Scroll Area focus ring" row below
+already documents for `:focus-visible` on this exact page. mikui.html/
+shadcn.html's own self-check then asserts the *settled* value both
+differs from the pre-focus baseline (the ring recipe actually fired) and
+is still identical a further 100ms later (genuinely stable, not a lucky
+mid-transition read) — a real browser regression test of the settle-poll
+itself, not just that `captureReport` grabbed some value.
+
 **Normalization** (`compare-lib.mjs`, `node --test`-covered in
 `compare-lib.test.mjs`): two corrections keep "any difference is a finding"
 from drowning in noise that isn't actually a visual gap —
