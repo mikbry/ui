@@ -223,10 +223,10 @@ pub(crate) fn emit_focus_ring(scene: &mut Scene, rect: Rect, corner_radius: f32,
 /// scope has already been popped — an ancestor `ScrollArea`'s still-active
 /// clip when nested, or the canvas/window bounds at the top level — making
 /// the "focused" affordance invisible even though keyboard focus/paging
-/// both work correctly. Shadcn's own design system has the same split:
-/// `ring-offset`'s outset ring for most controls, `ring-inset` for
-/// edge-filling ones (textarea, scroll containers). `pub(crate)` for the
-/// same reason as [`emit_focus_ring`]:
+/// both work correctly — the same idea as Tailwind's `ring-inset` utility
+/// or a negative CSS `outline-offset`, used for exactly this case: an
+/// element with no surrounding margin to outset a ring into. `pub(crate)`
+/// for the same reason as [`emit_focus_ring`]:
 /// [`crate::walker::render_scroll_area`] is its only caller.
 pub(crate) fn emit_inset_focus_ring(
     scene: &mut Scene,

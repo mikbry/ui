@@ -4493,6 +4493,7 @@ mod tests {
         assert!(
             ring.rect.origin.x > scroll_rect.origin.x
                 && ring.rect.origin.y > scroll_rect.origin.y
+                && ring.rect.width_end() < scroll_rect.width_end()
                 && ring.rect.height_end() < scroll_rect.height_end(),
             "the ring must be inset from the ScrollArea's own box (#390 review \
              round 2), never outset past it: ring {:?} vs box {:?}",
@@ -4500,6 +4501,29 @@ mod tests {
             scroll_rect
         );
         assert!(ring.stroke.is_some(), "the ring must stroke");
+
+        // #390 review round 2's other named scenario (besides nesting,
+        // covered separately below): a ScrollArea flush against the
+        // *window* edge, with no ancestor clip at all to blame — the box
+        // here reaches the viewport's own right edge (no horizontal class
+        // constrains its width), so an outset ring would have landed
+        // partly outside the 800x600 viewport entirely.
+        let viewport = Rect::new(Point::new(0.0, 0.0), options.viewport);
+        assert_eq!(
+            scroll_rect.width_end(),
+            viewport.width_end(),
+            "precondition: the ScrollArea must reach the viewport's own \
+             right edge, with no margin to outset a ring into"
+        );
+        let overlap = viewport.intersect(ring.rect);
+        assert!(
+            (overlap.size.width - ring.rect.size.width).abs() < 0.5
+                && (overlap.size.height - ring.rect.size.height).abs() < 0.5,
+            "the ring must stay entirely within the viewport even when the \
+             ScrollArea itself fills it edge to edge: ring {:?}, viewport {:?}",
+            ring.rect,
+            viewport
+        );
     }
 
     /// #390 review round 2: the reviewer's own repro for why the ring must
