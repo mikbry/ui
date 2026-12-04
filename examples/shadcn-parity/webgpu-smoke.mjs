@@ -478,13 +478,24 @@ try {
   // synchronously while `CanvasApp::on_pointer_up` (which called it) still
   // holds the app mutably borrowed. `wire_listeners`'s `focus` listener
   // uses `try_borrow_mut` to decline that reentrant call instead of
-  // panicking -- a regression here would surface as `smokeState(dom)`
-  // reading something other than `'pass'` (an uncaught panic poisons the
-  // wasm instance), which the check below already catches.
+  // panicking. `smokeState(dom) !== 'pass'` alone does *not* catch a
+  // regression here: `dataset.smoke` is set once, early, before any
+  // `?test…` block runs, and a panic inside a later DOM listener never
+  // propagates back out to clear it (listener exceptions report to
+  // `window`'s own `error` event and are otherwise swallowed) -- confirmed
+  // empirically by temporarily reverting `try_borrow_mut` to `borrow_mut`
+  // during review: `smokeState` kept reading `'pass'` even with the panic
+  // reintroduced. `windowErrors` (webgpu.html's own collector) is what
+  // actually proves it.
   {
     const dom = await dumpDom(chrome, `${base}?testClickThenFocusIn=1`);
     if (smokeState(dom) !== 'pass') {
-      throw new Error(`?testClickThenFocusIn=1 run did not mount cleanly (a reentrant focus-listener panic would surface here)\n${dom}`);
+      throw new Error(`?testClickThenFocusIn=1 run did not mount cleanly\n${dom}`);
+    }
+    const errorCount = dataAttr(dom, 'click-then-focus-in-error-count');
+    if (errorCount !== '0') {
+      const firstError = dataAttr(dom, 'click-then-focus-in-first-error');
+      throw new Error(`expected no uncaught window errors from clicking the Email field, got ${errorCount} (first: ${firstError}) -- the focus listener's reentrant canvas.focus() call likely panicked\n${dom}`);
     }
     const focusedNodeIsSome = dataAttr(dom, 'click-then-focus-in-node-is-some');
     if (focusedNodeIsSome !== 'true') {

@@ -73,6 +73,25 @@
     const fallback = document.querySelector('#fallback');
     const result = document.querySelector('#result');
 
+    // Test-observability only (#423 review round 2): an uncaught panic
+    // inside a Rust-side DOM event *listener* (as opposed to one inside
+    // `canvas_start()`'s own top-level `await`, already caught below)
+    // never propagates out of the browser API call that triggered it
+    // (`canvas.focus()`, `dispatchEvent`, …) — a listener callback's
+    // exception is reported to `window`'s own `error` event and otherwise
+    // swallowed, so the calling code (e.g. `CanvasApp::on_pointer_up`)
+    // keeps running right past it. `document.documentElement.dataset.smoke`
+    // staying `'pass'` is therefore *not* proof nothing panicked anywhere
+    // on the page — this collector is the thing that actually is. Set up
+    // unconditionally (every `?test…` check below benefits, not just the
+    // ones that know to check it), reading `window.onerror`'s ability to
+    // report `message` through `event.message` (regular JS `Error`s) or,
+    // for some wasm-bindgen panics, only a non-empty `event.error`.
+    const windowErrors = [];
+    window.addEventListener('error', (event) => {
+      windowErrors.push(event.message || String(event.error ?? 'unknown error'));
+    });
+
     // Test-observability only: `canvas_start` (Rust) is what actually reacts
     // to this message and redraws the canvas — this listener just mirrors
     // which theme was last requested onto the DOM, since pixel readback from
@@ -342,17 +361,27 @@
         // while `CanvasApp::on_pointer_up` (which called it) still holds
         // the app mutably borrowed — the exact reentrant case
         // `wire_listeners`'s `focus` listener's `try_borrow_mut` exists to
-        // decline instead of panicking. A real `pointerdown`+`pointerup`
-        // on the "Email" field (this fixture's fixed layout at this test's
-        // default --window-size: the row's logical rect is roughly
+        // decline instead of panicking. A `PointerEvent` dispatched this
+        // way is *synthetic* (`isTrusted: false`), so it exercises this
+        // explicit, Rust-side `canvas.focus()` call, but **not** the
+        // browser's own native mousedown-driven default focus-shift
+        // `CanvasApp::pointer_press_active` separately guards against —
+        // browsers never run default actions for untrusted events, and
+        // this page has no way to synthesize a trusted one. That native
+        // path has no automated coverage here. Checks "the page is still
+        // running" via `smokeState(dom)` below, but that reads a
+        // `dataset.smoke` value set once, early, before any `?test…` block
+        // runs — a panic *inside* a later DOM listener never clears it
+        // back (listener exceptions report to `window`'s `error` event and
+        // are otherwise swallowed, not propagated to the caller), so the
+        // `windowErrors` collector above, read after yielding a tick for
+        // the `error` event to actually fire, is what actually proves it.
+        // Targets the "Email" field (this fixture's fixed layout at this
+        // test's default --window-size: the row's logical rect is roughly
         // y=285..302 at this canvas's logical size — `examples/
         // shadcn-parity`'s own host-side layout tests don't pin this exact
         // field, unlike `?testInput=1`'s Cancel button, so re-measure via
-        // a screenshot if this fixture's layout moves) exercises the real
-        // click path end-to-end. No assertion beyond "the page is still
-        // running and reports a focused node" is needed — a panic here
-        // would already have made `smokeState(dom)` below read anything
-        // but `'pass'`, which `dumpDom`'s own caller already checks.
+        // a screenshot if this fixture's layout moves).
         if (params.get('testClickThenFocusIn') === '1') {
           const rect = canvas.getBoundingClientRect();
           const x = rect.left + 100, y = rect.top + 293;
@@ -362,6 +391,15 @@
           fire('pointerdown');
           fire('pointerup');
           document.documentElement.dataset.clickThenFocusInNodeIsSome = String(debug_focused_node_is_some());
+          // Yield a tick so a `window.onerror` queued by the reentrant
+          // listener's panic (if the fix regresses) has actually fired
+          // before this reads `windowErrors` — synchronous code right
+          // after `dispatchEvent` returns is too early to assume it has.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          document.documentElement.dataset.clickThenFocusInErrorCount = String(windowErrors.length);
+          if (windowErrors.length > 0) {
+            document.documentElement.dataset.clickThenFocusInFirstError = windowErrors[0];
+          }
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));
