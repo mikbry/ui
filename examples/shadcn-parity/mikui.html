@@ -98,8 +98,11 @@
         // self-check indefinitely. A fixed wait comfortably longer than
         // Tailwind's transition durations (~150ms) is the reliable
         // stand-in, same spirit as this page's own `.focus()`-not-`Tab`
-        // trusted-input stand-in documented in README.md.
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        // trusted-input stand-in documented in README.md. Widened from
+        // 200ms to 350ms after review flagged the original margin as thin
+        // for a value that gates CI — same fixed-wait approach, just more
+        // headroom over the ~150ms transition.
+        await new Promise((resolve) => setTimeout(resolve, 350));
         const { captureReport } = await import('./parity-targets.mjs');
         const report = captureReport('mikui', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
