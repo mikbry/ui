@@ -8,6 +8,21 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **`examples/shadcn-parity`'s WebGPU canvas pane now registers Lato instead
+  of Abel for its Slug-lane SFNT face (#381).** #374 first wired a real SFNT
+  face into the canvas pane to clear a blocky-bitmap-glyph bug, reusing the
+  condensed-display Abel face `examples/host-embed-wgpu`/`native-showcase`/
+  `component-gallery` register for the native Slug lane — real glyphs, but
+  a shape that didn't match shadcn/ui's own sans-serif reference. Lato
+  (Google Fonts, SIL Open Font License 1.1) is a non-condensed,
+  general-purpose sans and a much closer match; the issue's suggested
+  Inter/Geist were ruled out because both fonts' default instances render
+  their `i`, `j`, and `·` as composite `glyf` glyphs, which `mikui-text`'s
+  narrow, from-scratch SFNT decoder rejects (confirmed by decoding both
+  with that exact decoder; see `crates/text/tests/fixtures/lato/
+  PROVENANCE.md`'s "Why Lato, not Inter/Geist" and the new `sfnt_lato.rs`
+  coverage). Scoped to the canvas-pane example only — the native examples
+  above are unaffected and stay on Abel.
 - **BREAKING: adopted `Mik/ui by Miklabs` as the public project identity and
   `mikui` as the canonical package/import namespace, replacing `mkui` across
   every surface (#357).** This is a mechanical, repo-wide rename with no
