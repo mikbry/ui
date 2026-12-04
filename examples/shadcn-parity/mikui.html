@@ -36,12 +36,17 @@
       // #353: `?focus=input` moves the programmatic keyboard focus onto the
       // input row's fourth field instead of the button row's fourth button
       // — exactly one element is ever focused per page load (never both),
-      // same constraint `capture.mjs` already worked under for #278. See
-      // README.md's screenshot workflow.
+      // same constraint `capture.mjs` already worked under for #278.
+      // #394: `?focus=invalid` focuses the *third* field instead — the one
+      // that is both `aria-invalid="true"` and focused, the combination no
+      // screenshot covered before #394's fix. See README.md's screenshot
+      // workflow.
       const buttonFocusTarget = document.querySelector('.parity-btn-focus-target');
       const inputFocusTarget = document.querySelector('.parity-input-focus-target');
-      const focusMode = params.get('focus') === 'input' ? 'input' : 'button';
-      const focusTarget = focusMode === 'input' ? inputFocusTarget : buttonFocusTarget;
+      const invalidFocusTarget = document.querySelector('.parity-input-invalid');
+      const focusParam = params.get('focus');
+      const focusMode = focusParam === 'input' || focusParam === 'invalid' ? focusParam : 'button';
+      const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget }[focusMode];
       focusTarget.focus();
       const disabled = [...document.querySelectorAll('.btn-primary')].find((b) => b.disabled);
       const card = document.querySelector('.card');
@@ -57,7 +62,7 @@
       assert(getComputedStyle(card).borderTopWidth === '1px', 'card border is present');
 
       const disabledInput = document.querySelector('.parity-input-disabled');
-      const invalidInput = document.querySelector('.parity-input-invalid');
+      const invalidInput = invalidFocusTarget;
       const scrollArea = document.querySelector('.scroll-area');
 
       assert(inputFocusTarget.matches('input[type="text"]'), 'input focus target is a plain text input');

@@ -84,8 +84,10 @@ mod tests {
     // `:focus-visible` rule of its own, so the browser's native blue
     // outline painted instead of the themed ring every other focusable
     // component gets. Pins the rule's presence and keeps it in lockstep
-    // with `.text-field`'s established outline/offset/fallback recipe
-    // (crates/web/styles.css) so the two can't silently drift apart.
+    // with `.text-field`'s established ring/outline/fallback recipe
+    // (crates/web/styles.css, switched from a solid `outline` to a
+    // translucent box-shadow ring by #394) so the two can't silently
+    // drift apart.
     #[test]
     fn scroll_area_has_a_focus_visible_rule() {
         assert!(
@@ -148,17 +150,60 @@ mod tests {
 
     #[test]
     fn scroll_area_focus_ring_matches_text_field_focus_ring() {
-        let ring_rule =
-            "{\n    outline: 2px solid var(--ring, #3b82f6);\n    outline-offset: 1px;\n  }";
+        let ring_rule = "{\n    border-color: var(--ring, #3b82f6);\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);\n  }";
         let scroll_area_rule = format!(":where(.scroll-area:focus-visible) {ring_rule}");
         let text_field_rule = format!(":where(.text-field:focus-visible) {ring_rule}");
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&scroll_area_rule),
-            "`.scroll-area:focus-visible` doesn't match `.text-field:focus-visible`'s outline/offset/fallback convention"
+            "`.scroll-area:focus-visible` doesn't match `.text-field:focus-visible`'s ring/outline/fallback convention"
         );
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&text_field_rule),
             "`.text-field:focus-visible` rule shape changed — update this test's expected CSS to match"
+        );
+    }
+
+    // A real (if transparent) `outline` must survive on both rules above —
+    // `outline: none` would make the focus ring invisible under Windows
+    // High Contrast / `forced-colors: active`, which strips `box-shadow`
+    // entirely. Separate from the lockstep test above so a regression here
+    // fails with an accessibility-specific message, not a generic "shape
+    // changed" one.
+    #[test]
+    fn focus_visible_rules_keep_a_real_outline_for_forced_colors_mode() {
+        assert!(
+            !DEFAULT_COMPONENT_CSS.contains("outline: none"),
+            "a `:focus-visible` rule sets `outline: none` — this hides the focus ring entirely \
+             under forced-colors mode (box-shadow is stripped there); use \
+             `outline: 2px solid transparent` instead so forced-colors has a real outline to recolor"
+        );
+    }
+
+    // #394: a field that is both invalid and focused must paint a
+    // destructive-tinted ring (shadcn's `aria-invalid:ring-destructive/20`),
+    // not the generic `--ring` tone the plain `:focus-visible` rule above
+    // uses.
+    #[test]
+    fn text_field_focus_visible_invalid_uses_a_destructive_ring() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(":where(.text-field:focus-visible[aria-invalid=\"true\"])"),
+            "DEFAULT_COMPONENT_CSS is missing a `.text-field:focus-visible[aria-invalid=\"true\"]` rule"
+        );
+        let invalid_focus_rule = ":where(.text-field:focus-visible[aria-invalid=\"true\"]) {\n    border-color: var(--destructive, #dc2626);\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #dc2626) 20%, transparent);\n  }";
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(invalid_focus_rule),
+            "`.text-field:focus-visible[aria-invalid=\"true\"]` rule shape changed — update this test's expected CSS to match"
+        );
+    }
+
+    // #394: shadcn brightens the invalid-focus ring to 40% opacity under
+    // `dark:aria-invalid:ring-destructive/40` (vs. 20% in light mode).
+    #[test]
+    fn text_field_focus_visible_invalid_ring_is_brighter_in_dark_mode() {
+        let dark_invalid_focus_rule = ":where(.dark .text-field:focus-visible[aria-invalid=\"true\"]) {\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #dc2626) 40%, transparent);\n  }";
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(dark_invalid_focus_rule),
+            "DEFAULT_COMPONENT_CSS is missing (or has a differently-shaped) `.dark .text-field:focus-visible[aria-invalid=\"true\"]` rule"
         );
     }
 }
