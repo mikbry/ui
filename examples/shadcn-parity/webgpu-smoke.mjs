@@ -383,6 +383,28 @@ try {
     console.log('PASS: wheel events over the card fall through to page scroll, wheel events over the ScrollArea are claimed');
   }
 
+  // 8. Keyboard Tab-focus traversal (`?testTab=1`, #391, see webgpu.html's
+  // own comment): a single `keydown` Tab dispatched straight at the canvas
+  // must reach `CanvasApp::on_key_down` -> `apply_tab_press` and set a real
+  // `focused_node` — `debug_focused_node_is_some()` is the synchronous,
+  // reliable signal for this, same rationale as check 4's `debug_is_armed()`
+  // (a WebGPU canvas's own pixels aren't reliably readable from outside the
+  // page). This proves the keyboard-focus signal that feeds the internal
+  // `focus_ring_color` rendering (#388) is actually live end-to-end in a
+  // real browser, not just that the Rust code compiles and its pure-logic
+  // unit tests pass.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTab=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTab=1 run did not mount cleanly\n${dom}`);
+    }
+    const focusedNodeIsSome = dataAttr(dom, 'tab-focused-node-is-some');
+    if (focusedNodeIsSome !== 'true') {
+      throw new Error(`expected a single Tab keydown to set a real focused_node, got data-tab-focused-node-is-some="${focusedNodeIsSome}"\n${dom}`);
+    }
+    console.log('PASS: a Tab keydown sets a real keyboard-focus node end-to-end');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();
