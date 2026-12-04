@@ -183,7 +183,7 @@ pub struct TextFieldProps {
     /// HTML `id` attribute for the rendered `<input>` (#405) — how a
     /// `<label for="...">` associates with this field, and how
     /// autofill/test automation targets it reliably. Distinct from
-    /// [`crate::Component::id`]'s backend-diffing/focus-tracking concept;
+    /// mikui-core's `Component::id()` backend-diffing/focus-tracking concept;
     /// `None` renders no `id` attribute at all (`mikui-web`'s
     /// `render_text_field` never calls `set_id`). `mikui-wgpu`/
     /// `mikui-console` have no DOM to attach it to, so they carry the
