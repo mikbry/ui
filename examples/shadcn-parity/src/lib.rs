@@ -36,7 +36,10 @@ fn card() -> Card {
         // the card's own left/right inset comes from each child row's own
         // `px-6` below, matching `padding-inline` on those same rows, not
         // the card itself).
-        .class("parity-card flex flex-col gap-6 py-6")
+        // `max-w-96` = 384px = `mikui.css`'s `.card.parity-card { max-width:
+        // 24rem }` (#380 — mikui-runtime/mikui-layout had no `max-w-*` scale
+        // beyond the single `max-w-4xl` literal until now).
+        .class("parity-card flex flex-col gap-6 py-6 max-w-96")
         .child(
             // `px-6` = that same file's `.parity-card-header`'s
             // `padding-inline: 1.5rem`.
@@ -118,8 +121,9 @@ fn buttons() -> View {
 #[cfg(any(test, target_arch = "wasm32"))]
 fn inputs() -> View {
     // `mt-6` = `mikui.css`'s `.parity-input-row { margin-top: 1.5rem }`.
+    // `max-w-80` = 320px = that same rule's `max-width: 20rem` (#380).
     View::new()
-        .class("parity-input-row flex flex-col gap-3 mt-6")
+        .class("parity-input-row flex flex-col gap-3 mt-6 max-w-80")
         .child(
             TextField::new("")
                 .placeholder("Email")
@@ -183,7 +187,10 @@ fn scroll_area() -> ScrollArea {
     // scrollable the way rounds 2-4 tried to, but the very first layout
     // pass still runs against whatever height the canvas starts at before
     // that growth takes effect, so this floor stays load-bearing).
-    let mut area = ScrollArea::new().class("parity-scroll h-48 mt-6 flex flex-col gap-4 shrink-0");
+    // `w-80` = 320px = `mikui.css`'s `.scroll-area.parity-scroll { width:
+    // 20rem }` (#380).
+    let mut area =
+        ScrollArea::new().class("parity-scroll h-48 w-80 mt-6 flex flex-col gap-4 shrink-0");
     for n in 1..=10 {
         area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item"));
     }
