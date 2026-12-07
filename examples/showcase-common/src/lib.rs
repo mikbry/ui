@@ -622,7 +622,7 @@ mod tests {
     /// state, side by side, inside a `Card`. Lowers into a backend-free
     /// `mikui_core::components::Mikui` tree (no `wgpu`/`web`/`console`
     /// feature required) so this runs under the default `--workspace` test
-    /// leg, the same way `mikui-core`'s own `components.rs` tests do.
+    /// leg, the same way `mikui-core`'s own `components/` module tests do.
     #[test]
     fn button_section_renders_all_six_variants_plus_a_disabled_state() {
         let app = CoreMikui::new().child(button_section());
