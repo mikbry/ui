@@ -138,7 +138,13 @@ const MAX_W_4XL_PX: f32 = 896.0;
 /// the row has ample room. 0.05px is far above realistic f32 rounding
 /// error at UI magnitudes and far below anything a layout would ever need
 /// to render differently.
-const WIDTH_RECOVERY_EPSILON_PX: f32 = 0.05;
+///
+/// `pub` (#439 review round 3): `mikui-wgpu`'s `render_text` needs this
+/// exact value to *replay* the `Text` arm's own formula against the leaf's
+/// stored `avail_width` (see that arm's doc comment), rather than
+/// independently reconstructing something close to it and hoping the two
+/// roundings agree.
+pub const WIDTH_RECOVERY_EPSILON_PX: f32 = 0.05;
 
 /// A `TextField`'s row-axis min-content floor (#342 review follow-up to
 /// #338). Unlike `Text`/`Button`, a `TextField` is a viewport onto its
@@ -791,16 +797,29 @@ fn layout_subtree_inner(
         // then both axes grow the leaf's own box back out by the padding —
         // a render-side render_text (`mikui-wgpu`) insets by the same
         // `leaf_padding_px` amount to recover the content's own rect.
+        //
+        // #439 review round 3: the leaf's own box *width* is `avail_width`
+        // itself (floored at its own padding so it never shrinks narrower
+        // than that), not `m.size.width + pad_x * 2.0`. That used to be
+        // the only way back to something close to `avail_width`, but
+        // f32 addition then subtraction of the same `pad_x * 2.0` isn't
+        // always its own exact inverse — for *some* real font metric,
+        // the two independently-rounded reconstructions (here vs
+        // `render_text`'s own recovery) land a few ulps apart, close
+        // enough to a wrap boundary to flip it (losing a line of text
+        // the reserved box can't show, the opposite failure from round
+        // 1's blank line). Handing `render_text` this exact, un-rounded
+        // value — stored verbatim, no arithmetic on the way in — lets it
+        // *replay* this arm's identical `WIDTH_RECOVERY_EPSILON_PX`
+        // formula against the identical input instead of inverting a sum,
+        // which is provably bit-identical rather than merely close.
         NodeKind::Text(t) => {
             let style = &node.resolved;
             let (pad_x, pad_y) = leaf_padding_px(style);
-            let inner_avail_width =
-                (avail_width - pad_x * 2.0 + WIDTH_RECOVERY_EPSILON_PX).max(0.0);
+            let box_width = avail_width.max(pad_x * 2.0);
+            let inner_avail_width = (box_width - pad_x * 2.0 + WIDTH_RECOVERY_EPSILON_PX).max(0.0);
             let m = measure.measure_text(&t.content, t.variant, style, Some(inner_avail_width));
-            ComputedNode::leaf(Size::new(
-                m.size.width + pad_x * 2.0,
-                m.size.height + pad_y * 2.0,
-            ))
+            ComputedNode::leaf(Size::new(box_width, m.size.height + pad_y * 2.0))
         }
         NodeKind::Button(b) => {
             let m = measure.measure_button(

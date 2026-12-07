@@ -141,8 +141,8 @@ use crate::theme::{
     WgpuTheme,
 };
 use crate::types::{
-    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Insets, Point, Primitive, Quad,
-    Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
+    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
+    Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
 /// One interactive region or inert blocker collected during the walk. The
@@ -1704,30 +1704,33 @@ fn render_text(
     // truth, read twice" contract #179's comment below relies on for
     // height/line-count agreement.
     //
-    // #439 review round 2: this used to add its own
-    // `TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX` slack on top of this
-    // subtraction, independently of `mikui_layout::flex`'s own
-    // `WIDTH_RECOVERY_EPSILON_PX` already baked into `rect`'s width. The
-    // two slack values compounded: `tessellate_text`'s re-layout of
-    // `content_rect.size` (`#179` below) could then measure against a
-    // *wider* width than `WgpuLeafMeasure` used to decide the wrap/line
-    // count during layout, letting content that didn't fit at layout time
-    // fit at render time — an unexplained blank line before whatever
-    // follows. `rect`'s width was built by *adding* `pad_x`/`pad_y` to the
-    // exact value layout measured against (see `mikui_layout::flex`'s
-    // `Text` arm); subtracting that same padding back out here, with no
-    // further slack, is the one recovery that is guaranteed to agree with
-    // it — the leftover float noise from a single add-then-subtract pair
-    // is orders of magnitude below anything that could flip a real font's
-    // wrap decision (unlike the multi-hop `avail_width` round trip
-    // `WIDTH_RECOVERY_EPSILON_PX` guards against upstream).
+    // #439 review round 2 gave this its own independent epsilon on top of
+    // a plain subtraction, which compounded with `mikui_layout::flex`'s
+    // own slack and could let content fit at render time that didn't fit
+    // at layout time (an unexplained blank line). Removing that epsilon
+    // (round 2's fix) assumed a plain add-then-subtract round trip through
+    // `pad_x * 2.0` was close enough to exact for any real font metric —
+    // false in general: f32 addition then subtraction of the same operand
+    // is not *always* its own exact inverse, and round 3's review found a
+    // width where the two independently-rounded reconstructions (this one
+    // vs. `mikui_layout::flex`'s own `Text` arm) landed a few ulps apart —
+    // enough, at that exact wrap boundary, to lose a line of text the
+    // layout pass had already reserved room for (the opposite failure
+    // from round 1's blank line).
+    //
+    // The fix: `rect`'s width *is* `avail_width` verbatim (floored at its
+    // own padding — see that arm's doc comment), stored with no
+    // arithmetic on the way in, so this can *replay* that arm's identical
+    // `WIDTH_RECOVERY_EPSILON_PX` formula against the identical input
+    // instead of inverting a sum — provably bit-identical, not merely
+    // close.
     let (pad_x, pad_y) = mikui_layout::leaf_padding_px(style);
-    let content_rect = rect.inset(Insets {
-        left: pad_x,
-        top: pad_y,
-        right: pad_x,
-        bottom: pad_y,
-    });
+    let inner_width =
+        (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0);
+    let content_rect = Rect::new(
+        Point::new(rect.origin.x + pad_x, rect.origin.y + pad_y),
+        Size::new(inner_width, (rect.size.height - pad_y * 2.0).max(0.0)),
+    );
 
     // #179: `rect`'s height already reserves exactly as many lines as the
     // real text system produces at this width — not a character-count
@@ -2594,8 +2597,17 @@ mod tests {
             "the glyph rect must be inset by the leaf's own padding from \
              its laid-out box: layout={layout_rect:?}, glyph={glyph_rect:?}"
         );
+        // Width tolerance widened past the position assertion's 0.01 above
+        // (#439 review round 3): `render_text` deliberately *replays*
+        // `mikui_layout::flex`'s own `WIDTH_RECOVERY_EPSILON_PX` slack
+        // against `layout_rect.size.width` rather than just subtracting
+        // padding back out of it — the exact same formula, not a second,
+        // independent reconstruction (see both arms' doc comments) — so
+        // the glyph rect's width is deliberately `WIDTH_RECOVERY_EPSILON_PX`
+        // wider than a bare `layout_rect.size.width - PAD_X * 2.0`. Height
+        // carries no such epsilon, so it stays exact.
         assert!(
-            (glyph_rect.size.width - (layout_rect.size.width - PAD_X * 2.0)).abs() < 0.01
+            (glyph_rect.size.width - (layout_rect.size.width - PAD_X * 2.0)).abs() < 0.1
                 && (glyph_rect.size.height - (layout_rect.size.height - PAD_Y * 2.0)).abs() < 0.01,
             "the glyph rect must shrink by the padding on both axes too: \
              layout={layout_rect:?}, glyph={glyph_rect:?}"
@@ -2689,6 +2701,119 @@ mod tests {
              though the row has ample width)",
             texts[0].rect
         );
+    }
+
+    /// #439 review round 3: round 2 removed `render_text`'s own
+    /// independent epsilon, leaving `content_rect`'s width recovered by a
+    /// *plain* add-then-subtract round trip through `pad_x * 2.0` against
+    /// `mikui_layout::flex`'s own `Text` arm — assumed "close enough" for
+    /// any real font metric. False in general: f32 addition then
+    /// subtraction of the same operand is not *always* its own exact
+    /// inverse, and this real font's own metrics for "3 members · 2
+    /// pending invites" + `px-6` at a viewport width of 258.44598px land
+    /// close enough to a wrap boundary that the two independently-rounded
+    /// reconstructions (layout's vs. `render_text`'s) actually disagreed —
+    /// layout reserved a single 20px line, but render's recovered content
+    /// width needed two, silently losing the second line of text (the
+    /// opposite failure from round 1's blank line). The fix stores the
+    /// leaf's box width as `avail_width` verbatim (no arithmetic on the
+    /// way in — see that arm's own doc comment) so `render_text` can
+    /// *replay* the identical `WIDTH_RECOVERY_EPSILON_PX` formula against
+    /// the identical input instead of inverting a sum, which is provably
+    /// bit-identical rather than merely close.
+    ///
+    /// This drives the real `WgpuLeafMeasure`/`CompositeTextSystem` path
+    /// (not a mock measurer) at the exact reported repro width, then scans
+    /// a wide band of further fractional widths with the same content —
+    /// each one independently re-laying-out the rendered `Text`
+    /// primitive's own content/width, mirroring exactly what
+    /// `tessellate_text` does — to confirm layout's and render's line
+    /// counts agree everywhere in the band, not just at one lucky point.
+    #[test]
+    fn a_text_leafs_layout_and_render_time_line_counts_must_agree_across_a_width_scan_with_a_real_font(
+    ) {
+        use mikui_text::CompositeTextSystem;
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+
+        let check_width = |w: f32, text_system: &CompositeTextSystem| -> (usize, usize) {
+            let core = CoreMikui::new()
+                .child(CoreText::new("3 members · 2 pending invites").class("px-6"));
+            let registry = WgpuRendererRegistry::with_defaults();
+            let options = WalkOptions {
+                viewport: Size::new(w, 600.0),
+                theme: WgpuTheme::default(),
+                text_system,
+                slug_font_id: Some(font_id),
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+            };
+            let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+            let texts = text_primitives(&out.scene);
+            let t = texts[0];
+            let line_height = t.style.line_height_px;
+            let layout_lines = (t.rect.size.height / line_height).round() as usize;
+
+            // Mirrors `tessellate_text`'s own re-layout call exactly: same
+            // spec, same content, same primitive width it was actually given.
+            let spec = LayoutSpec {
+                font_id,
+                font_generation: 0,
+                font_size_px: t.style.font_size_px,
+                line_height_px: line_height,
+                align: map_align(t.style.align),
+                max_lines: None,
+                hinting: HintingMode::None,
+                variations: VariationSettings::empty(),
+                synthesis_flags: 0,
+            };
+            let runs = text_system.layout(&t.content, &spec, Some(t.rect.size.width));
+            let mut baselines: Vec<f32> = Vec::new();
+            for run in &runs {
+                if !baselines
+                    .iter()
+                    .any(|b: &f32| (*b - run.line_y_baseline_px).abs() < f32::EPSILON)
+                {
+                    baselines.push(run.line_y_baseline_px);
+                }
+            }
+            (layout_lines, baselines.len().max(1))
+        };
+
+        // The exact repro from the review.
+        let (layout_lines, render_lines) = check_width(258.44598, &text_system);
+        assert_eq!(
+            render_lines, layout_lines,
+            "at the reported repro width, render's re-layout ({render_lines} \
+             lines) must agree with what layout already reserved \
+             ({layout_lines} lines)"
+        );
+
+        // A wide band of further fractional widths, to confirm this isn't
+        // a one-off coincidence this exact literal happens to dodge.
+        let mut w = 150.0_f32;
+        while w <= 350.0 {
+            let (layout_lines, render_lines) = check_width(w, &text_system);
+            assert_eq!(
+                render_lines, layout_lines,
+                "at viewport width {w}, render-time re-layout decided a \
+                 different line count ({render_lines}) than the layout \
+                 pass already reserved ({layout_lines}) — the #439 review \
+                 round 3 regression (an independently-reconstructed \
+                 render-time width disagreeing with layout's own wrap \
+                 decision, silently losing a line of text)"
+            );
+            w += 0.0137; // irrational-ish step to hit many fractional widths
+        }
     }
 
     /// #439 review round 2: the round 1 fix above gave `flex.rs`'s layout
