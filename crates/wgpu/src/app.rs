@@ -43,7 +43,7 @@ use mikui_runtime::{NodeId, NodeKind, RuntimeSignal};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::ElementState;
 #[cfg(not(target_arch = "wasm32"))]
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 /// Application shell. Owns the active scene + text system (for the
 /// scene-only escape hatch path) and, when constructed via
@@ -2472,7 +2472,20 @@ impl WgpuApp {
     /// another unassigned Ctrl/Cmd-held key and no-op them, so nothing
     /// would ever reach `self.platform_host` at all.
     ///
-    /// Returns `None` when `physical_key` isn't one of the three (the
+    /// Matches on `logical_key` (`winit::keyboard::Key`), not
+    /// `PhysicalKey` — review follow-up on #447: `PhysicalKey::Code`
+    /// names a QWERTY-labeled physical key position, independent of the
+    /// active keyboard layout. On a non-QWERTY layout (Dvorak, AZERTY,
+    /// …) the physical position matched here doesn't necessarily type a
+    /// 'c'/'x'/'v' at all, so matching on it would make Ctrl+C/X/V fail
+    /// to copy/cut/paste on those layouts (and could fire a clipboard
+    /// shortcut from whichever letter actually occupies that physical
+    /// position instead). `logical_key`'s `Key::Character` already
+    /// carries the actual composed character, layout applied — matching
+    /// it case-insensitively is both layout-correct and immune to a
+    /// layout's Shift-shifted punctuation reusing the same physical key.
+    ///
+    /// Returns `None` when `logical_key` isn't one of the three (the
     /// caller falls through to [`Self::apply_focused_text_field_key`]) or
     /// when no `TextField` is focused. Returns `Some(mutated)` once a
     /// field is focused and the key matches — `mutated` tells the caller
@@ -2514,50 +2527,50 @@ impl WgpuApp {
     /// issue, exactly preserving pre-#447 behavior until a host is
     /// actually supplied.
     #[cfg(not(target_arch = "wasm32"))]
-    fn try_clipboard_shortcut(&mut self, physical_key: PhysicalKey) -> Option<bool> {
+    fn try_clipboard_shortcut(&mut self, logical_key: &Key) -> Option<bool> {
         if !(self.ctrl_held || self.cmd_held) {
             return None;
         }
+        let Key::Character(ch) = logical_key else {
+            return None;
+        };
         let core = self.core.as_ref()?;
         core.borrow().tree().focused_text_field()?;
         let platform_host = self.platform_host.clone()?;
-        match physical_key {
-            PhysicalKey::Code(KeyCode::KeyC) => {
-                if let Some(text) = self.copy_focused_text_field_selection() {
-                    let _ = platform_host.copy_to_clipboard(&text);
+        if ch.eq_ignore_ascii_case("c") {
+            if let Some(text) = self.copy_focused_text_field_selection() {
+                let _ = platform_host.copy_to_clipboard(&text);
+            }
+            Some(false)
+        } else if ch.eq_ignore_ascii_case("x") {
+            let mutated = match self.copy_focused_text_field_selection() {
+                Some(text) if platform_host.copy_to_clipboard(&text).is_ok() => {
+                    self.delete_focused_text_field_selection()
                 }
-                Some(false)
-            }
-            PhysicalKey::Code(KeyCode::KeyX) => {
-                let mutated = match self.copy_focused_text_field_selection() {
-                    Some(text) if platform_host.copy_to_clipboard(&text).is_ok() => {
-                        self.delete_focused_text_field_selection()
+                _ => false,
+            };
+            Some(mutated)
+        } else if ch.eq_ignore_ascii_case("v") {
+            // #447 review regression: captured here, before the
+            // callback below may fire later — see
+            // `apply_clipboard_paste_to_core`'s own doc for why it
+            // must still match once that callback actually runs.
+            let Some(snapshot) = focused_text_field_snapshot(core) else {
+                return Some(false);
+            };
+            let core = Rc::clone(core);
+            let dirty = Rc::new(Cell::new(false));
+            let dirty_flag = Rc::clone(&dirty);
+            platform_host.paste_from_clipboard(Box::new(move |result| {
+                if let Ok(text) = result {
+                    if apply_clipboard_paste_to_core(&core, &snapshot, &text) {
+                        dirty_flag.set(true);
                     }
-                    _ => false,
-                };
-                Some(mutated)
-            }
-            PhysicalKey::Code(KeyCode::KeyV) => {
-                // #447 review regression: captured here, before the
-                // callback below may fire later — see
-                // `apply_clipboard_paste_to_core`'s own doc for why it
-                // must still match once that callback actually runs.
-                let Some(snapshot) = focused_text_field_snapshot(core) else {
-                    return Some(false);
-                };
-                let core = Rc::clone(core);
-                let dirty = Rc::new(Cell::new(false));
-                let dirty_flag = Rc::clone(&dirty);
-                platform_host.paste_from_clipboard(Box::new(move |result| {
-                    if let Ok(text) = result {
-                        if apply_clipboard_paste_to_core(&core, &snapshot, &text) {
-                            dirty_flag.set(true);
-                        }
-                    }
-                }));
-                Some(dirty.get())
-            }
-            _ => None,
+                }
+            }));
+            Some(dirty.get())
+        } else {
+            None
         }
     }
 }
@@ -2955,7 +2968,7 @@ impl ApplicationHandler for WgpuApp {
                     // `TextField` path below for the same reason Escape/Tab
                     // are checked above it — see `try_clipboard_shortcut`'s
                     // own doc.
-                    if let Some(mutated) = self.try_clipboard_shortcut(event.physical_key) {
+                    if let Some(mutated) = self.try_clipboard_shortcut(&event.logical_key) {
                         if mutated {
                             self.rebuild_scene_from_tree();
                             if let Some(state) = self.state.as_ref() {
@@ -6714,7 +6727,7 @@ mod tests {
         app.ctrl_held = true;
 
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyC)),
+            app.try_clipboard_shortcut(&Key::Character("c".into())),
             Some(false)
         );
         assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
@@ -6741,7 +6754,7 @@ mod tests {
         app.ctrl_held = true;
 
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyX)),
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
             Some(true)
         );
         assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
@@ -6775,7 +6788,7 @@ mod tests {
         app.ctrl_held = true;
 
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyX)),
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
             Some(false)
         );
         assert!(host.copied.borrow().is_empty());
@@ -6803,7 +6816,7 @@ mod tests {
         app.ctrl_held = true;
 
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyV)),
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
             Some(true)
         );
 
@@ -6834,7 +6847,7 @@ mod tests {
         app.ctrl_held = true;
 
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyV)),
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
             Some(false)
         );
 
@@ -6843,6 +6856,65 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "hi");
+    }
+
+    /// #447 review regression: `try_clipboard_shortcut` used to match on
+    /// `PhysicalKey`, the QWERTY-labeled physical key position — which is
+    /// wrong on a non-QWERTY layout (Dvorak, AZERTY, …), where the
+    /// physical key occupying that position doesn't necessarily type
+    /// 'c'/'x'/'v' at all. It now matches on `logical_key`
+    /// (`winit::keyboard::Key`) instead, which already carries the
+    /// actual composed character with the layout applied. This
+    /// constructs a `Key::Character` holding a letter that would *not*
+    /// be 'c'/'x'/'v' if (hypothetically) produced by whichever physical
+    /// key sits in the QWERTY C/X/V position on some other layout, and
+    /// confirms it's never treated as a clipboard shortcut — i.e. the
+    /// match is purely by logical character, with nothing physical-key
+    /// shaped involved at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_logical_character_other_than_c_x_or_v_is_never_a_clipboard_shortcut() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("q".into())),
+            None
+        );
+        assert!(host.copied.borrow().is_empty());
+    }
+
+    /// #447 review regression: some layouts only produce a given letter
+    /// via Shift (AZERTY's digit row is the canonical example, but the
+    /// same applies to a Shift-held Ctrl+C on any layout) — the logical
+    /// character's case must not matter, only matching 'c'/'x'/'v'
+    /// case-insensitively does.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_uppercase_logical_character_still_triggers_its_clipboard_shortcut() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("C".into())),
+            Some(false)
+        );
+        assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -6900,7 +6972,7 @@ mod tests {
         app.handle_text_field_focus_click(Some(field));
 
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyC)),
+            app.try_clipboard_shortcut(&Key::Character("c".into())),
             None
         );
     }
@@ -6915,7 +6987,7 @@ mod tests {
         app.ctrl_held = true;
 
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyC)),
+            app.try_clipboard_shortcut(&Key::Character("c".into())),
             None
         );
     }
@@ -6942,11 +7014,11 @@ mod tests {
         app.ctrl_held = true;
 
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyX)),
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
             None
         );
         assert_eq!(
-            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyV)),
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
             None
         );
 
