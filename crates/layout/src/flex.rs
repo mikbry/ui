@@ -127,6 +127,25 @@ const TAILWIND_UNIT_PX: f32 = 4.0;
 /// combines with the generic numeric `max-w-*` scale (#380).
 const MAX_W_4XL_PX: f32 = 896.0;
 
+/// Slack added when a `Text` leaf's own padding (#432) is subtracted back
+/// out of an `avail_width` to recover the width its content gets measured
+/// against. `avail_width` here is frequently itself `content_width +
+/// pad_x * 2.0` one or more additions removed (a Row hands back exactly
+/// the padded basis `natural_width` computed for this same leaf) — f32
+/// addition then subtraction of the same operand is not always its own
+/// exact inverse, so without slack the recovered width can land a hair
+/// below the real content width and force an unwanted wrap even though
+/// the row has ample room. 0.05px is far above realistic f32 rounding
+/// error at UI magnitudes and far below anything a layout would ever need
+/// to render differently.
+///
+/// `pub` (#439 review round 3): `mikui-wgpu`'s `render_text` needs this
+/// exact value to *replay* the `Text` arm's own formula against the leaf's
+/// stored `avail_width` (see that arm's doc comment), rather than
+/// independently reconstructing something close to it and hoping the two
+/// roundings agree.
+pub const WIDTH_RECOVERY_EPSILON_PX: f32 = 0.05;
+
 /// A `TextField`'s row-axis min-content floor (#342 review follow-up to
 /// #338). Unlike `Text`/`Button`, a `TextField` is a viewport onto its
 /// value, not an atomic token — `measure_text_field`'s own doc comment
@@ -156,6 +175,7 @@ const TEXT_FIELD_MIN_WIDTH_PX: f32 = 64.0;
 pub struct LayoutResult {
     order: Vec<NodeId>,
     rects: HashMap<NodeId, Rect>,
+    text_content_widths: HashMap<NodeId, f32>,
 }
 
 impl LayoutResult {
@@ -163,6 +183,22 @@ impl LayoutResult {
     /// inside a dropped overlay subtree, or never visited.
     pub fn get(&self, id: NodeId) -> Option<Rect> {
         self.rects.get(&id).copied()
+    }
+
+    /// For a `Text` leaf (`id`), the exact width its content was measured
+    /// against during layout — `WIDTH_RECOVERY_EPSILON_PX` already folded
+    /// in, *before* padding grew the leaf's own reported [`Self::get`] box
+    /// back out (#439 review round 4). A render backend needs this exact
+    /// value, not a reconstruction: the leaf's own box width is whatever
+    /// the measurer reported for that input (see the `Text` arm's own doc
+    /// comment — a measurer that echoes its width argument, like
+    /// `mikui-wgpu`'s production one, still reports `avail_width` back
+    /// out), so it is no longer always recoverable by subtracting padding
+    /// back out of `get(id)`'s width the way it was before that fix.
+    /// `None` for anything that isn't a `Text` leaf, or one hidden/dropped
+    /// from this layout.
+    pub fn text_content_width_px(&self, id: NodeId) -> Option<f32> {
+        self.text_content_widths.get(&id).copied()
     }
 
     /// Every laid-out node, pre-order (a node always precedes its
@@ -220,6 +256,9 @@ pub fn compute_layout(tree: &AppTree, viewport: Size, measure: &dyn LeafMeasure)
 fn flatten(id: NodeId, computed: &ComputedNode, origin: Point, out: &mut LayoutResult) {
     out.order.push(id);
     out.rects.insert(id, Rect::new(origin, computed.size));
+    if let Some(w) = computed.text_content_width {
+        out.text_content_widths.insert(id, w);
+    }
     for (child_id, rel_origin, child) in &computed.children {
         flatten(*child_id, child, origin + *rel_origin, out);
     }
@@ -234,6 +273,12 @@ fn flatten(id: NodeId, computed: &ComputedNode, origin: Point, out: &mut LayoutR
 struct ComputedNode {
     size: Size,
     children: Vec<(NodeId, Point, ComputedNode)>,
+    /// Set only by the `Text` arm (#439 review round 4): the exact width
+    /// its content was measured against, threaded through [`flatten`] into
+    /// [`LayoutResult::text_content_width_px`] alongside (not instead of)
+    /// `size` — `size` stays whatever the measurer reported for that
+    /// input, not `avail_width` substituted directly.
+    text_content_width: Option<f32>,
 }
 
 impl ComputedNode {
@@ -241,6 +286,15 @@ impl ComputedNode {
         Self {
             size,
             children: Vec::new(),
+            text_content_width: None,
+        }
+    }
+
+    fn text_leaf(size: Size, content_width: f32) -> Self {
+        Self {
+            size,
+            children: Vec::new(),
+            text_content_width: Some(content_width),
         }
     }
 }
@@ -319,6 +373,16 @@ fn padding_y_px(style: &ResolvedStyle) -> f32 {
         .or(style.padding)
         .map(|n| n as f32 * TAILWIND_UNIT_PX)
         .unwrap_or(0.0)
+}
+
+/// `(padding_x_px, padding_y_px)` for a leaf that resolves its own padding
+/// directly rather than through `layout_container` (#432) — `Text` today.
+/// `pub` so a backend's own leaf renderer (e.g. `mikui-wgpu`'s `render_text`)
+/// can inset the same amount this crate already baked into the leaf's
+/// computed box size, rather than re-deriving the Tailwind-unit conversion
+/// from scratch and risking the two drifting apart.
+pub fn leaf_padding_px(style: &ResolvedStyle) -> (f32, f32) {
+    (padding_x_px(style), padding_y_px(style))
 }
 
 fn margin_top_px(style: &ResolvedStyle) -> f32 {
@@ -454,11 +518,18 @@ fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
             }
             width
         }
+        // #432: a `Text` leaf's own `px-*`/`p-*` padding (see `leaf_padding_px`)
+        // widens its box the same way a container's does — this is a basis
+        // query (no `avail_width` to measure against), so the padding adds
+        // on top of the intrinsic (never-wrapped) content width, same shape
+        // as the container arm above's `inner + pad_x * 2.0`.
         NodeKind::Text(t) => {
+            let pad_x = padding_x_px(&node.resolved);
             measure
                 .measure_text(&t.content, t.variant, &node.resolved, None)
                 .size
                 .width
+                + pad_x * 2.0
         }
         NodeKind::Button(b) => {
             measure
@@ -646,16 +717,22 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
             }
             width
         }
-        NodeKind::Text(t) => t
-            .content
-            .split_whitespace()
-            .map(|word| {
-                measure
-                    .measure_text(word, t.variant, &node.resolved, None)
-                    .size
-                    .width
-            })
-            .fold(0.0_f32, f32::max),
+        // #432: same `pad_x * 2.0` addition as `natural_width`'s `Text` arm
+        // — the widest unbreakable word still carries the leaf's own
+        // padding on top, same as a container's min-content floor does.
+        NodeKind::Text(t) => {
+            let pad_x = padding_x_px(&node.resolved);
+            t.content
+                .split_whitespace()
+                .map(|word| {
+                    measure
+                        .measure_text(word, t.variant, &node.resolved, None)
+                        .size
+                        .width
+                })
+                .fold(0.0_f32, f32::max)
+                + pad_x * 2.0
+        }
         NodeKind::Button(b) => {
             measure
                 .measure_button(&b.label, b.variant, &node.resolved, None)
@@ -748,14 +825,55 @@ fn layout_subtree_inner(
                 force_height,
             )
         }
+        // #432: `px-*`/`py-*`/`p-*` on a bare `Text` leaf — previously only
+        // `layout_container` (View/Card/Root/ScrollArea) resolved either
+        // axis of padding. The content is measured against the padding-
+        // shrunk width (mirroring `layout_container`'s own `inner_width`),
+        // then both axes grow the leaf's own box back out by the padding —
+        // a render-side render_text (`mikui-wgpu`) insets by the same
+        // `leaf_padding_px` amount to recover the content's own rect.
+        //
+        // #439 review round 4: this leaf's own reported box *width* must
+        // stay `m.size.width + pad_x * 2.0` — whatever the measurer reports
+        // for the given `inner_avail_width`, not `avail_width` substituted
+        // directly. With `mikui_layout`'s own test measurer (`FakeMeasure`,
+        // which does a real shrink-to-fit when content fits its offered
+        // width), that keeps a non-growing `Text` leaf at its own content
+        // width instead of stretching under an `Align::Stretch` column —
+        // round 3's `box_width = avail_width.max(pad_x * 2.0)` discarded
+        // `m.size.width` entirely, breaking that for every `Text` leaf
+        // regardless of the measurer: a plain two-letter `Text::new("hi")`
+        // under an ordinary stretch column reported a box as wide as the
+        // whole column instead of its own ~16px content width (confirmed
+        // against `FakeMeasure`; see `text_without_flex_grow_keeps_its_
+        // content_width_under_a_stretch_aligned_column` in `lib.rs`'s
+        // tests). `mikui-wgpu`'s own production measurer (`WgpuLeafMeasure`)
+        // instead *echoes* `max_width_px` back whenever given one — by
+        // design, documented on `measure_text_inner`, since `text-center`
+        // depends on a Text leaf's box spanning the width it's offered —
+        // so this arm reporting `m.size.width + pad_x * 2.0` still ends up
+        // spanning `avail_width` there too, same as it always has; that
+        // divergence between the two measurers' "fits" semantics is
+        // pre-existing and out of scope here.
+        //
+        // What round 3 was actually trying to fix — giving `render_text` an
+        // exact value to recover the measured width from without a lossy
+        // round trip — still needs solving, just not by hijacking what this
+        // arm reports as its own box size, since that's also read by every
+        // ancestor's own sizing/alignment decisions (`Align::Center`'s
+        // `min()`, a Row's free-space distribution, …). Hand `render_text`
+        // the exact `inner_avail_width` through a side channel instead
+        // (`ComputedNode::text_leaf` / `LayoutResult::text_content_width_px`).
         NodeKind::Text(t) => {
-            let m = measure.measure_text(
-                &t.content,
-                t.variant,
-                &node.resolved,
-                Some(avail_width.max(0.0)),
-            );
-            ComputedNode::leaf(m.size)
+            let style = &node.resolved;
+            let (pad_x, pad_y) = leaf_padding_px(style);
+            let inner_avail_width =
+                (avail_width - pad_x * 2.0 + WIDTH_RECOVERY_EPSILON_PX).max(0.0);
+            let m = measure.measure_text(&t.content, t.variant, style, Some(inner_avail_width));
+            ComputedNode::text_leaf(
+                Size::new(m.size.width + pad_x * 2.0, m.size.height + pad_y * 2.0),
+                inner_avail_width,
+            )
         }
         NodeKind::Button(b) => {
             let m = measure.measure_button(
@@ -918,6 +1036,7 @@ fn layout_container(
     ComputedNode {
         size: Size::new(box_width, own_height),
         children,
+        text_content_width: None,
     }
 }
 

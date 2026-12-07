@@ -52,7 +52,7 @@ pub mod flex;
 pub mod geometry;
 pub mod measure;
 
-pub use flex::{compute_layout, LayoutResult};
+pub use flex::{compute_layout, leaf_padding_px, LayoutResult, WIDTH_RECOVERY_EPSILON_PX};
 pub use geometry::{Point, Rect, Size};
 pub use measure::{LeafMeasure, Measured};
 
@@ -1570,5 +1570,242 @@ mod tests {
             "an Image with no flex-1 must keep its intrinsic width even under a stretch column"
         );
         assert_eq!(rect.size.height, 20.0);
+    }
+
+    /// #439 review round 4: a severe regression round 3 introduced — its
+    /// `box_width = avail_width.max(pad_x * 2.0)` discarded whatever
+    /// shrink-to-fit width the measurer actually returned, unconditionally
+    /// reporting a `Text` leaf's own box as the *offered* width, exactly
+    /// the bug the `Image` arm's `flex_grow` gate (immediately above this
+    /// one) exists to prevent for images — a plain two-letter `Text::new
+    /// ("hi")` under an ordinary `Align::Stretch` column (no `flex-1`) must
+    /// size to its own ~16px content width (`FakeMeasure`'s 8px/char), not
+    /// stretch to fill the column, the same as `image_without_flex_grow_
+    /// keeps_its_intrinsic_width_under_a_stretch_aligned_column` establishes
+    /// for `Image`.
+    #[test]
+    fn text_without_flex_grow_keeps_its_content_width_under_a_stretch_aligned_column() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let column = tree.push_view(root, "").unwrap(); // default direction is Column
+        let text = tree.push_text(column, "hi", TextVariant::Body, "").unwrap();
+        let measure = FakeMeasure::new();
+        // A viewport far wider than the 16px content width, so a bug that
+        // stretches to `inner_width` is unmistakable.
+        let result = compute_layout(&tree, Size::new(1000.0, 300.0), &measure);
+        let rect = result.get(text).unwrap();
+        assert_eq!(
+            rect.size.width, 16.0,
+            "a Text leaf with no flex-1 must keep its own content width \
+             even under a stretch column, not stretch to fill it: {rect:?}"
+        );
+    }
+
+    /// Same regression as the Column case above, for a `Row` slot: a
+    /// non-growing `Text` sibling next to a `flex-1` child must stay at its
+    /// own content width — the row's free-space distribution hands it that
+    /// as its own forced basis already, but round 3's bug would have
+    /// discarded whatever width `distribute_main_axis` decided and
+    /// substituted the *input* `avail_width` verbatim regardless.
+    #[test]
+    fn text_without_flex_grow_keeps_its_content_width_as_a_non_growing_row_slot() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex").unwrap();
+        let text = tree.push_text(row, "hi", TextVariant::Body, "").unwrap();
+        tree.push_view(row, "flex-1").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(1000.0, 300.0), &measure);
+        let rect = result.get(text).unwrap();
+        assert_eq!(
+            rect.size.width, 16.0,
+            "a non-growing Text row slot must stay at its own content \
+             width, not the row's free space it was never offered to grow \
+             into: {rect:?}"
+        );
+    }
+
+    /// Guards the review's own cited example of where a `Text` leaf's own
+    /// reported box width matters downstream: `Align::Center`'s `min()`.
+    /// Note this does *not* actually discriminate round 3's bug the way
+    /// `text_without_flex_grow_keeps_its_content_width_under_a_stretch_
+    /// aligned_column` above does — `layout_column_children`'s `Align::
+    /// Center` branch already narrows the `avail_width` it hands this
+    /// child to `natural_width(...).min(inner_width)` *before* the `Text`
+    /// arm ever runs, so round 3's `avail_width.max(pad_x * 2.0)` lands on
+    /// the same 16px here regardless. Checked empirically, not just by
+    /// inspection: this test still passes against round 3's own formula.
+    #[test]
+    fn items_center_centers_a_non_growing_text_leaf_by_its_own_content_width() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let column = tree.push_view(root, "items-center").unwrap();
+        let text = tree.push_text(column, "hi", TextVariant::Body, "").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(1000.0, 300.0), &measure);
+        let rect = result.get(text).unwrap();
+        assert_eq!(rect.size.width, 16.0);
+        assert!(
+            (rect.origin.x - 492.0).abs() < 0.01,
+            "(1000 - 16) / 2 = 492, centered by the leaf's own 16px \
+             content width: {rect:?}"
+        );
+    }
+
+    #[test]
+    fn text_leaf_padding_grows_its_box_and_shrinks_the_width_available_to_wrap_against() {
+        // #432: `px-*`/`py-*` on a bare `Text` leaf now resolves the same
+        // way `layout_container`'s padding does for a View/Card/
+        // ScrollArea — the leaf's own box grows by the padding on both
+        // axes, and the content is measured against the padding-shrunk
+        // width, not the leaf's own full `avail_width`. 13 chars at
+        // `FakeMeasure`'s 8px/char fits exactly one line in a 104px box
+        // (`8*13 == 104`); shrinking the width `px-2` (2*4=8px each side)
+        // offers the text forces a second wrapped line.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let plain = tree
+            .push_text(root, "abcdefghijklm", TextVariant::Body, "")
+            .unwrap();
+        let padded = tree
+            .push_text(root, "abcdefghijklm", TextVariant::Body, "px-2 py-1")
+            .unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(104.0, 200.0), &measure);
+
+        let plain_rect = result.get(plain).unwrap();
+        assert!(
+            (plain_rect.size.width - 104.0).abs() < 0.01
+                && (plain_rect.size.height - 20.0).abs() < 0.01,
+            "unpadded sibling is the baseline: one line, no added box: {plain_rect:?}"
+        );
+
+        let padded_rect = result.get(padded).unwrap();
+        // Tolerance widened past the other assertions' 0.01 (#439 review
+        // round 4): this leaf's own box width stays content-based
+        // (shrink-to-fit — see the `Text` arm's own doc comment), and this
+        // leaf wraps (`FakeMeasure::measure_str`'s "doesn't fit" branch
+        // echoes its `max_width_px` argument back exactly), whose argument
+        // is `avail_width - pad_x * 2.0` plus `WIDTH_RECOVERY_EPSILON_PX`'s
+        // small, deliberate slack — so the measured width lands a few
+        // hundredths of a pixel above `avail_width - pad_x * 2.0`, not
+        // bit-exactly on it.
+        assert!(
+            (padded_rect.size.width - 104.0).abs() < 0.1,
+            "the padded leaf's own box must still land at (approximately) \
+             the full avail_width (padding widens the box back out after \
+             shrinking what the content measures against): got {padded_rect:?}"
+        );
+        assert!(
+            (padded_rect.size.height - 48.0).abs() < 0.01,
+            "px-2 (8px/side) must shrink the 104px box enough to force a \
+             second wrapped line (2*20=40px text + 2*4px py-1=8px padding = \
+             48px), proving the content measured against avail_width minus \
+             padding, not the leaf's full avail_width: got {padded_rect:?}"
+        );
+    }
+
+    #[test]
+    fn text_leaf_padding_counts_toward_a_row_siblings_free_space_budget() {
+        // #432: `natural_width`'s `Text` arm must add the leaf's own
+        // `px-*` padding on top of its measured content width — this is
+        // the basis `layout_row_children` reserves for a non-growing row
+        // child *before* handing whatever free space is left to a
+        // `flex-1` sibling. Missing the padding here would silently let
+        // the grower eat space the padded Text actually needs, visibly
+        // overlapping it.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex").unwrap();
+        let grower = tree.push_view(row, "flex-1").unwrap();
+        let padded_text = tree
+            .push_text(row, "ab", TextVariant::Body, "px-4")
+            .unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(200.0, 100.0), &measure);
+
+        let grower_rect = result.get(grower).unwrap();
+        let text_rect = result.get(padded_text).unwrap();
+
+        // Text's own box: 2 chars * 8px = 16px content + 2 * 16px (px-4,
+        // 4*4px per side) padding = 48px.
+        assert!(
+            (text_rect.size.width - 48.0).abs() < 0.01,
+            "padded Text box: got {text_rect:?}"
+        );
+        // Row basis reserved for the Text sibling must be its full padded
+        // width (48px), so the flex-1 grower only gets the rest: 200 - 48
+        // = 152px. A `natural_width` that forgot the padding would
+        // reserve only 16px (content only), handing the grower 184px
+        // instead — wide enough to visibly overlap the Text sibling it
+        // placed right after.
+        assert!(
+            (grower_rect.size.width - 152.0).abs() < 0.01,
+            "flex-1 grower must get exactly the row's free space after the \
+             padded Text's full (padding-inclusive) basis is reserved: got {grower_rect:?}"
+        );
+        assert!(
+            (text_rect.origin.x - grower_rect.size.width).abs() < 0.01,
+            "Text must sit immediately after the grower, with no overlap: \
+             grower width={}, text origin.x={}",
+            grower_rect.size.width,
+            text_rect.origin.x
+        );
+    }
+
+    #[test]
+    fn text_leaf_padding_sets_a_containers_min_content_shrink_floor_via_min_content_width() {
+        // #432: `min_content_width`'s `Text` arm must add the leaf's own
+        // `px-*` padding on top of its widest-word floor — the floor
+        // `layout_row_children` consults (through
+        // `column_child_min_width_contribution`) when a `View` wrapping a
+        // padded `Text` child is itself a shrinking Row child. Missing
+        // the padding here would let a starved Row shrink that wrapper
+        // far past what its padded content can actually fit into.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex").unwrap();
+        // 6 chars * 8px = 48px, no padding — never shrinks at all in a
+        // Row (`is_view` is false for a bare `Text` leaf), so it simply
+        // holds its own basis regardless of what happens to `wrapper`.
+        let big_text = tree
+            .push_text(row, "abcdef", TextVariant::Body, "")
+            .unwrap();
+        // A plain `View` wrapper (shrinkable: `is_view` is true for any
+        // container) around one padded `Text` child, two words — its
+        // natural width (72px: the whole unwrapped "aaaa bbbb" at
+        // 8px/char) and its min-content width (32px: the wider single
+        // word, "aaaa" or "bbbb") genuinely differ, which is what lets
+        // this test tell a padding-aware floor (112px) apart from a
+        // padding-blind one (32px).
+        let wrapper = tree.push_view(row, "").unwrap();
+        tree.push_text(wrapper, "aaaa bbbb", TextVariant::Body, "px-10")
+            .unwrap();
+
+        let measure = FakeMeasure::new();
+        // wrapper's basis (natural width): 72px content + 2*40px (px-10)
+        // padding = 152px. Total basis with big_text: 48 + 152 = 200px. A
+        // 140px row leaves free = 140 - 200 = -60px to shrink away — more
+        // than the 40px of room between wrapper's basis (152) and its
+        // padding-aware floor (112 = 32 widest-word + 2*40px padding), so
+        // the wrapper must bottom out exactly at 112px, not shrink past it.
+        let result = compute_layout(&tree, Size::new(140.0, 100.0), &measure);
+
+        let big_text_rect = result.get(big_text).unwrap();
+        assert!(
+            (big_text_rect.size.width - 48.0).abs() < 0.01,
+            "a bare Text leaf never shrinks in a Row (is_view is false for it): got {big_text_rect:?}"
+        );
+
+        let wrapper_rect = result.get(wrapper).unwrap();
+        assert!(
+            (wrapper_rect.size.width - 112.0).abs() < 0.01,
+            "wrapper must shrink to exactly its padded child's min-content \
+             floor (32px widest word + 2*40px px-10 padding = 112px), not \
+             past it — a padding-blind floor (32px) would let it shrink all \
+             the way down to there instead: got {wrapper_rect:?}"
+        );
     }
 }
