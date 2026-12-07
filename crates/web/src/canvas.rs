@@ -314,6 +314,25 @@ struct CanvasApp {
     /// reports "redraw" on a genuine on/off transition, not on every poll
     /// that happens to land while a field is focused.
     caret_blink_last_visible: Option<bool>,
+    /// Anchor timestamp for the text-field focus-ring color fade's phase
+    /// (#457, the second real `mikui_runtime::animation` consumer #425's
+    /// own Scope section deferred), as a `Performance::now()` millisecond
+    /// timestamp — mirrors `caret_blink_anchor_ms`'s own anchor shape, but
+    /// drives a *oneshot*, non-boolean animation instead of blink's
+    /// repeating boolean one (see `rebuild_and_render`'s
+    /// `focus_ring_fade_delta` computation). Unlike that field, this one
+    /// stays `Option`: `None` means "no fade in flight", which is exactly
+    /// the right answer both before any field has ever been focused and
+    /// for a tree `mount`ed with a `TextField` already focused (no
+    /// `focus_changed` event of its own ever sets this) — that field's
+    /// chrome just renders at its resting focused state (mix factor
+    /// `1.0`), the same "nothing to interpolate" case `caret_blink_anchor_ms`
+    /// itself had to work around by never being absent. Fade-in only:
+    /// losing focus clears this back to `None` rather than animating the
+    /// reverse direction, so a blurred field's chrome snaps to idle
+    /// instantly, exactly as it did before this field existed — see the
+    /// #457 PR description's scope-decision note.
+    focus_ring_fade_anchor_ms: Option<f64>,
 }
 
 /// A focused `TextField`'s `(value, caret, anchor)` at some prior point in
@@ -392,6 +411,25 @@ impl CanvasApp {
         }
     }
 
+    /// Starts or clears the text-field focus-ring color fade's anchor
+    /// (#457) at the same three call sites that restart the caret blink
+    /// above — `focus_changed` is that same decision. `Some(now_ms())`
+    /// when the tree's own text-editing focus landed on a field (fade in
+    /// from idle chrome, same as a fresh click/Tab focus natively); `None`
+    /// when `focus_changed` moved it to anything else — a miss, a
+    /// `Button`, or genuinely nothing — since there's no fade-out
+    /// direction to animate (see [`Self::focus_ring_fade_anchor_ms`]'s own
+    /// scope-decision doc). A no-op when `focus_changed` is `false`, same
+    /// short-circuit [`Self::restart_caret_blink_if_newly_focused`] relies
+    /// on.
+    fn sync_focus_ring_fade_anchor(&mut self, focus_changed: bool) {
+        if !focus_changed {
+            return;
+        }
+        self.focus_ring_fade_anchor_ms =
+            self.core.tree().focused_text_field().is_some().then(now_ms);
+    }
+
     /// The caret blink timer's poll tick (#425/#444) — mirrors native
     /// `WgpuApp::on_about_to_wait_tick`'s own redraw-only-on-change
     /// contract: returns whether the phase actually flipped since the last
@@ -411,6 +449,25 @@ impl CanvasApp {
         }
         self.caret_blink_last_visible = Some(now_visible);
         true
+    }
+
+    /// The focus-ring fade timer's poll tick (#457) — unlike
+    /// [`Self::tick_caret_blink`]'s redraw-only-on-change contract, this
+    /// reports "redraw" on *every* tick a fade is anchored, not only on a
+    /// discrete on/off transition: the fade is a continuous interpolation,
+    /// so every tick's mix factor is new. Reports presence
+    /// (`focus_ring_fade_anchor_ms.is_some()`), not "not yet done": the one
+    /// read of [`mikui_runtime::animation::advance`]'s `done` that actually
+    /// matters happens inside `rebuild_and_render` itself, which is also
+    /// what clears the anchor back to `None` — this method and that clear
+    /// must never race off two separate elapsed-time reads, or the fade's
+    /// own final `1.0` frame could be dropped (polled here as "already
+    /// done, skip the redraw" microseconds before a rebuild would have
+    /// painted it). A settled or unfocused field needs no extra redraws,
+    /// same "idle means no polling cost" invariant `tick_caret_blink` keeps
+    /// once nothing is focused.
+    fn tick_focus_ring_fade(&self) -> bool {
+        self.focus_ring_fade_anchor_ms.is_some()
     }
 
     /// Walks `core` through `mikui-wgpu`'s pipeline and draws it, and (as
@@ -465,6 +522,27 @@ impl CanvasApp {
                 Some(NodeKind::Button(b)) if !b.disabled
             )
         });
+        // #457: computed once, here, rather than inline in the `WalkOptions`
+        // literal below — this is the single place that both reads the
+        // fresh elapsed time *and* clears `focus_ring_fade_anchor_ms` back
+        // to `None` the instant `advance` reports the fade `done`, so the
+        // frame that paints mix factor `1.0` and the write that stops
+        // `tick_focus_ring_fade` from waking this timer again come from the
+        // exact same `now_ms()` read. Splitting those across two separate
+        // calls (one to decide whether to redraw, a later one to decide
+        // whether to keep polling) let the two drift: a fade could finish
+        // between them and never actually paint its `1.0` end state until
+        // some unrelated redraw happened to land later.
+        let focus_ring_fade_delta = match self.focus_ring_fade_anchor_ms {
+            None => 1.0,
+            Some(anchor) => {
+                let (delta, done) = focus_ring_fade_progress_at(anchor, now_ms());
+                if done {
+                    self.focus_ring_fade_anchor_ms = None;
+                }
+                delta
+            }
+        };
         let options = WalkOptions {
             viewport,
             theme: self.theme,
@@ -483,6 +561,7 @@ impl CanvasApp {
             // `CanvasApp::caret_blink_phase`'s own doc for why this isn't
             // cached.
             caret_visible: self.caret_blink_phase(),
+            focus_ring_fade_delta,
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
             armed_node,
@@ -891,6 +970,7 @@ impl CanvasApp {
         self.focused_node = Some(new_focus);
         let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
         self.restart_caret_blink_if_newly_focused(focus_changed);
+        self.sync_focus_ring_fade_anchor(focus_changed);
         true
     }
 
@@ -912,6 +992,7 @@ impl CanvasApp {
     fn handle_text_field_focus_click(&mut self, clicked: Option<NodeId>) -> bool {
         let changed = focus_or_blur_text_field(self.core.tree_mut(), clicked);
         self.restart_caret_blink_if_newly_focused(changed);
+        self.sync_focus_ring_fade_anchor(changed);
         if self.core.tree().focused_text_field().is_some() {
             let _ = self.canvas.focus();
         }
@@ -1030,6 +1111,10 @@ impl CanvasApp {
                 let _ = self.canvas.release_pointer_capture(pointer_id);
             }
             let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
+            if blurred {
+                // #457: no fade to animate into idle chrome on an Escape blur.
+                self.focus_ring_fade_anchor_ms = None;
+            }
             if blurred || drag_cancelled || was_armed {
                 event.prevent_default();
                 self.rebuild_and_render();
@@ -1135,6 +1220,8 @@ impl CanvasApp {
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
+            // #457: no fade to animate into idle chrome on a canvas blur.
+            self.focus_ring_fade_anchor_ms = None;
             self.rebuild_and_render();
         }
     }
@@ -1196,6 +1283,7 @@ impl CanvasApp {
         self.focused_node = Some(entry);
         let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
         self.restart_caret_blink_if_newly_focused(focus_changed);
+        self.sync_focus_ring_fade_anchor(focus_changed);
         self.rebuild_and_render();
     }
 
@@ -2431,6 +2519,12 @@ pub async fn mount(
         // anchor and so never blinked at all).
         caret_blink_anchor_ms: now_ms(),
         caret_blink_last_visible: None,
+        // #457: `None`, not `Some(now_ms())` — a tree handed to `mount`
+        // with a `TextField` already focused should render that field's
+        // already-focused chrome immediately (`focus_ring_fade_delta`
+        // defaults to `1.0` when this is `None`), not play a fade it has
+        // no "gained focus just now" event to anchor.
+        focus_ring_fade_anchor_ms: None,
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().rebuild_and_render();
@@ -2759,6 +2853,7 @@ fn wire_listeners(
     }
 
     start_caret_blink_timer(app);
+    start_focus_ring_fade_timer(app);
 }
 
 /// Wires the #423 review round 6 focus-trap sentinel mechanism (see
@@ -2861,6 +2956,19 @@ fn caret_blink_phase_at(anchor_ms: f64, now_ms: f64) -> bool {
     mikui_runtime::animation::caret_visible(std::time::Duration::from_secs_f64(elapsed_ms / 1000.0))
 }
 
+/// The pure half of [`CanvasApp::tick_focus_ring_fade`]/`rebuild_and_render`'s
+/// `focus_ring_fade_delta` computation (#457) — same "unit-testable without
+/// a real `Performance` clock" split [`caret_blink_phase_at`] already
+/// establishes. `anchor_ms` and `now_ms` are both plain
+/// `Performance.now()`-shaped milliseconds; `now_ms < anchor_ms` clamps to
+/// elapsed `0.0`, same as `caret_blink_phase_at`.
+fn focus_ring_fade_progress_at(anchor_ms: f64, now_ms: f64) -> (f32, bool) {
+    let elapsed_ms = (now_ms - anchor_ms).max(0.0);
+    mikui_runtime::animation::focus_ring_fade_progress(std::time::Duration::from_secs_f64(
+        elapsed_ms / 1000.0,
+    ))
+}
+
 /// Poll interval, in milliseconds, for the caret blink's wasm-side timer
 /// (#425/#444) — the browser counterpart to native's exact `WaitUntil`
 /// wake-on-next-transition arming (`WgpuApp::on_about_to_wait_tick`),
@@ -2874,6 +2982,18 @@ fn caret_blink_phase_at(anchor_ms: f64, now_ms: f64) -> bool {
 /// imperceptible — while costing nothing but a cheap "is anything focused"
 /// check on every tick while no field is focused.
 const CARET_BLINK_POLL_MS: i32 = 100;
+
+/// Poll interval, in milliseconds, for the focus-ring fade's wasm-side
+/// timer (#457) — mirrors [`CARET_BLINK_POLL_MS`]'s own "no `WaitUntil`
+/// equivalent on this target" rationale, but far finer: that 100ms poll
+/// only needs to catch a boolean on/off transition within an imperceptible
+/// margin of the blink's 500ms half-period, while this timer must paint
+/// multiple visibly distinct interpolated colors across the fade's own
+/// much shorter [`mikui_runtime::animation::FOCUS_RING_FADE_DURATION_MS`]
+/// (150ms) — a poll this coarse would show only one or two intermediate
+/// frames, reading as a stutter rather than a smooth fade. ~60Hz, a
+/// conventional display's own refresh rate.
+const FOCUS_RING_FADE_POLL_MS: i32 = 16;
 
 /// Starts the `setInterval` that drives the canvas caret's blink (#425,
 /// closing #444 — `mikui-web` had no blink timer at all before this).
@@ -2904,6 +3024,41 @@ fn start_caret_blink_timer(app: &Rc<RefCell<CanvasApp>>) {
         web_sys::console::warn_1(
             &"mikui-web canvas: failed to arm the caret blink timer — focused TextFields will \
               show a steady (non-blinking) caret"
+                .into(),
+        );
+    }
+    closure.forget();
+}
+
+/// Starts the `setInterval` that drives the canvas text field's
+/// focus-ring color fade (#457, the second real
+/// `mikui_runtime::animation` consumer #425's own Scope section
+/// deferred). Left running for the canvas's whole lifetime, same
+/// `Closure::forget` leak convention [`start_caret_blink_timer`] uses.
+/// Unlike that timer, this one redraws on *every* tick the fade reports
+/// still in flight ([`CanvasApp::tick_focus_ring_fade`]'s own contract),
+/// not only on a transition — see [`FOCUS_RING_FADE_POLL_MS`]'s own doc
+/// for why a continuous fade needs that.
+fn start_focus_ring_fade_timer(app: &Rc<RefCell<CanvasApp>>) {
+    let app = Rc::clone(app);
+    let closure = Closure::wrap(Box::new(move || {
+        let should_redraw = app.borrow().tick_focus_ring_fade();
+        if should_redraw {
+            app.borrow_mut().rebuild_and_render();
+        }
+    }) as Box<dyn FnMut()>);
+    let armed = web_sys::window().and_then(|window| {
+        window
+            .set_interval_with_callback_and_timeout_and_arguments_0(
+                closure.as_ref().unchecked_ref(),
+                FOCUS_RING_FADE_POLL_MS,
+            )
+            .ok()
+    });
+    if armed.is_none() {
+        web_sys::console::warn_1(
+            &"mikui-web canvas: failed to arm the focus-ring fade timer — a focused TextField's \
+              chrome will snap straight to its focused color instead of fading in"
                 .into(),
         );
     }
@@ -2988,6 +3143,52 @@ mod tests {
         assert!(
             caret_blink_phase_at(anchor, anchor + 1000.0),
             "and back on a full period later"
+        );
+    }
+
+    // ---- #457: focus-ring fade progress (second real `Animation` consumer) ----
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_ring_fade_progress_at_ramps_linearly_then_settles_done() {
+        let anchor = 12_345.0;
+        let (delta, done) = focus_ring_fade_progress_at(anchor, anchor);
+        assert_eq!(delta, 0.0, "right at the anchor, the fade hasn't started");
+        assert!(!done);
+
+        let half = mikui_runtime::animation::FOCUS_RING_FADE_DURATION_MS as f64 / 2.0;
+        let (delta, done) = focus_ring_fade_progress_at(anchor, anchor + half);
+        assert_eq!(delta, 0.5, "halfway through the fade is an even mix");
+        assert!(!done);
+
+        let full = mikui_runtime::animation::FOCUS_RING_FADE_DURATION_MS as f64;
+        let (delta, done) = focus_ring_fade_progress_at(anchor, anchor + full);
+        assert_eq!(delta, 1.0, "fully elapsed lands exactly on focused chrome");
+        assert!(done);
+
+        let (delta, done) = focus_ring_fade_progress_at(anchor, anchor - 5.0);
+        assert_eq!(
+            delta, 0.0,
+            "now_ms before anchor_ms (clock skew) clamps to elapsed 0.0, same as caret_blink_phase_at"
+        );
+        assert!(!done);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_ring_fade_progress_at_is_not_done_until_the_duration_fully_elapses() {
+        let full = mikui_runtime::animation::FOCUS_RING_FADE_DURATION_MS as f64;
+        assert!(
+            !focus_ring_fade_progress_at(0.0, 0.0).1,
+            "a fresh anchor is not yet done"
+        );
+        assert!(
+            !focus_ring_fade_progress_at(0.0, full - 1.0).1,
+            "still not done one millisecond short of the fade's own duration"
+        );
+        assert!(
+            focus_ring_fade_progress_at(0.0, full).1,
+            "once elapsed reaches the fade's own duration, it reports done — \
+             `CanvasApp::tick_focus_ring_fade` stops requesting redraws from \
+             exactly this transition"
         );
     }
 
@@ -3866,6 +4067,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
