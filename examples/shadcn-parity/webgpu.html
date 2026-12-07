@@ -127,29 +127,6 @@
     const params = new URLSearchParams(location.search);
     const simulateUnsupported = params.get('simulateUnsupportedWebgpu') === '1';
 
-    // `?testTabInFromSiblingFrame=1` (webgpu-smoke.mjs only, #423 review
-    // round 5): must be created *before* `canvas_start()` below —
-    // `wire_listeners` (Rust) walks `Window::top`'s own document for
-    // `<iframe>` elements exactly once, at mount time, to attach its
-    // capture-phase Tab-direction listener to each one (see
-    // `crates/web/src/canvas.rs`'s own doc) — inserting this afterward
-    // wouldn't be discovered, same as the real
-    // `examples/shadcn-parity/index.html` topology this stands in for:
-    // its own three sibling `<iframe>`s are static markup, already
-    // present before any one of them starts running its own script.
-    // `about:blank` (same-origin, no network wait), `display: none` so it
-    // never disturbs layout/screenshots for every other check this same
-    // page also serves, inserted as the canvas's own previous sibling —
-    // the same relative position `#shadcn-frame` holds before
-    // `#webgpu-frame` in the real fixture.
-    let siblingTestFrame = null;
-    if (params.get('testTabInFromSiblingFrame') === '1') {
-      siblingTestFrame = document.createElement('iframe');
-      siblingTestFrame.src = 'about:blank';
-      siblingTestFrame.style.display = 'none';
-      document.body.insertBefore(siblingTestFrame, canvas);
-    }
-
     if (simulateUnsupported || !('gpu' in navigator)) {
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
@@ -417,108 +394,92 @@
         }
 
         // `?testTabInAcrossFrameBoundary=1` (webgpu-smoke.mjs only, #423
-        // review round 4): a backward Shift+Tab-in whose `FocusEvent` has
-        // no `related_target` at all because focus just crossed a
-        // different browsing context's boundary — the real
-        // `examples/shadcn-parity/index.html` case, where this canvas
-        // lives inside an `<iframe>` and a Shift+Tab from the parent page
-        // is exactly this. The UI Events spec (and every browser's actual
-        // implementation) reports `null` there regardless of real
-        // document order, which is indistinguishable from "nothing
-        // before/after the canvas" by `related_target` alone — before
-        // this fix, that made a genuine backward entry land on the
-        // *first* stop instead of the last, so the very next Shift+Tab
-        // immediately re-escaped, skipping every other stop. This harness
-        // loads `webgpu.html` directly rather than through `index.html`'s
-        // `<iframe>` (headless Chrome's `--dump-dom` needs a single real
-        // top-level navigation), so a real nested-frame boundary isn't
-        // reproducible here — a synthetic null-`related_target`
-        // `FocusEvent` is the direct, spec-accurate stand-in for one, same
-        // as `?testTabInBackward=1` above already stands in for a real
-        // Shift+Tab focus-order traversal rather than driving the
-        // browser's own. `tab(shift)` dispatches on `window` (not the
-        // canvas) because the fix this locks in — `wire_listeners`'s
-        // capture-phase `keydown` listener on `Window::top` — exists
-        // specifically to observe a Tab keydown that fires on an
-        // *ancestor* document's window, never on the canvas's own; this
-        // page isn't embedded, so its own `window` already *is*
-        // `Window::top`, making it the right target to simulate that
-        // listener actually receiving the event.
-        //
-        // Case 1 (forward, no preceding Tab recorded): a bare
-        // null-`related_target` focus with nothing recorded beforehand
-        // must still default to the *first* stop (round 3's own known
-        // gap, deliberately unchanged) — the immediately-following
-        // Shift+Tab must re-escape (not be consumed).
-        //
-        // Case 2 (backward, a Shift+Tab recorded first): recording a real
-        // Shift+Tab keydown on `window` just before the same
-        // null-`related_target` focus must land on the *last* stop
-        // instead — the immediately-following Shift+Tab must now be
-        // consumed (still mid-cycle), proving the fallback actually
-        // resolved backward rather than defaulting to forward.
+        // review round 4, trimmed round 6): a `FocusEvent` with no
+        // `related_target` at all and no preceding real Tab navigation —
+        // the one remaining case this can happen in now that the sentinel
+        // mechanism below handles every real Tab/Shift+Tab-in, same-origin
+        // frame boundary or not (see `crates/web/src/canvas.rs`'s module
+        // doc) — must still default to the *first* stop (round 3's own
+        // known gap, deliberately unchanged): the immediately-following
+        // Shift+Tab must re-escape (not be consumed). Rounds 4/5's own
+        // `pending_tab_shift`/`Window::top`/sibling-iframe fallback
+        // mechanism, and this check's own former "Case 2" that locked it
+        // in, were deleted entirely in round 6 — see this module's "Known
+        // gaps" doc for why a bounded fallback for the frame-boundary case
+        // specifically is no longer needed.
         if (params.get('testTabInAcrossFrameBoundary') === '1') {
-          // Entirely synthetic throughout, deliberately never calling the
-          // real `canvas.focus()`/`canvas.blur()`: this test's whole point
-          // is a `relatedTarget` the real browser would never hand a
-          // same-document focus/blur pair, so mixing in real focus-state
-          // tracking would be inconsistent (a real `.blur()` is a no-op
-          // unless `document.activeElement` genuinely is the canvas,
-          // which it never becomes here) rather than load-bearing.
-          const tab = (shift) => window.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,
-          }));
-          const focusWithNoRelatedTarget = () => canvas.dispatchEvent(
-            new FocusEvent('focus', { relatedTarget: null }),
-          );
-          const blurCanvas = () => canvas.dispatchEvent(new FocusEvent('blur'));
-
-          focusWithNoRelatedTarget();
+          canvas.dispatchEvent(new FocusEvent('focus', { relatedTarget: null }));
           const forwardEscapedNotPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
           }));
           document.documentElement.dataset.tabInAcrossFrameForwardEscaped =
             String(forwardEscapedNotPrevented);
-
-          blurCanvas();
-          tab(true);
-          focusWithNoRelatedTarget();
-          const backwardShiftTabNotPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
-          }));
-          document.documentElement.dataset.tabInAcrossFrameBackwardConsumed =
-            String(!backwardShiftTabNotPrevented);
         }
 
-        // `?testTabInFromSiblingFrame=1` (webgpu-smoke.mjs only, #423
-        // review round 5): the gap a review round found in round 4's own
-        // fix — `?testTabInAcrossFrameBoundary=1` above already proves a
-        // Shift+Tab recorded on `window` (standing in for `Window::top`)
-        // resolves a null-`related_target` arrival backward, but a real
-        // `examples/shadcn-parity/index.html` doesn't just put this
-        // canvas inside *an* `<iframe>`, it lays out three same-origin
-        // sibling `<iframe>`s side by side with no Tab-order coordination
-        // of their own — a backward Shift+Tab-in that arrives from the
-        // *previous sibling* frame (not from `window`/`window.top`
-        // itself) fires its keydown on that sibling's own separate
-        // window, which a listener registered only on `window`/
-        // `window.top` never sees. `siblingTestFrame` (created *before*
-        // `canvas_start()` above, so `wire_listeners`'s one-time DOM walk
-        // actually discovers it) stands in for that sibling — dispatching
-        // the Shift+Tab keydown on *its* `contentWindow`, not on
-        // `window`, is what actually exercises the new per-sibling-iframe
-        // listener rather than re-proving round 4's own `window`-level
-        // fix again.
-        if (params.get('testTabInFromSiblingFrame') === '1') {
-          siblingTestFrame.contentWindow.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
+        // `?testTabInViaBeforeSentinel=1` / `?testTabInViaAfterSentinel=1`
+        // (webgpu-smoke.mjs only, #423 review round 6): the sentinel
+        // mechanism (`crates/web/src/canvas.rs`'s `mount`/
+        // `wire_sentinel_listeners`) that replaced rounds 4-5's
+        // `window.top`/sibling-iframe keydown-listener approach entirely.
+        // `document.querySelector` finds each sentinel by the
+        // `data-mikui-focus-sentinel` attribute `make_focus_sentinel`
+        // (Rust) tags it with — focusing one directly is the synthetic
+        // stand-in for the browser's own native sequential focus
+        // navigation landing on it first (see `?testTabInBackward=1`
+        // above for the same "can't drive real Tab/Shift+Tab-order
+        // traversal synthetically" rationale), proving the redirect
+        // itself (sentinel -> `canvas.focus()` -> `on_canvas_focus` reads
+        // the sentinel as a real, resolvable `related_target`) actually
+        // lands on the correct end of the Tab-order cycle: forward (via
+        // the before-sentinel) must land on the *first* stop, so a
+        // following Shift+Tab re-escapes (boundary) while a following
+        // Tab is still consumed (mid-cycle); backward (via the
+        // after-sentinel) must land on the *last* stop, the mirror image.
+        // Both assertions run off the *same* arrival deliberately: a
+        // dispatched `keydown` that isn't consumed never actually moves
+        // real DOM focus for a synthetic (`isTrusted: false`) event, so
+        // asserting "not consumed" first doesn't disturb the state the
+        // second assertion also needs.
+        if (params.get('testTabInViaBeforeSentinel') === '1') {
+          document.querySelector('[data-mikui-focus-sentinel="before"]').focus();
+          const tab = (shift) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,
           }));
-          canvas.dispatchEvent(new FocusEvent('focus', { relatedTarget: null }));
-          const backwardShiftTabNotPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
+          document.documentElement.dataset.tabInViaBeforeSentinelShiftTabEscaped =
+            String(tab(true));
+          document.documentElement.dataset.tabInViaBeforeSentinelTabConsumed =
+            String(!tab(false));
+        }
+        if (params.get('testTabInViaAfterSentinel') === '1') {
+          document.querySelector('[data-mikui-focus-sentinel="after"]').focus();
+          const tab = (shift) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,
           }));
-          document.documentElement.dataset.tabInFromSiblingFrameBackwardConsumed =
-            String(!backwardShiftTabNotPrevented);
+          document.documentElement.dataset.tabInViaAfterSentinelTabEscaped =
+            String(tab(false));
+          document.documentElement.dataset.tabInViaAfterSentinelShiftTabConsumed =
+            String(!tab(true));
+        }
+
+        // `?testSentinelTabindexTogglesOnFocusBlur=1` (webgpu-smoke.mjs
+        // only, #423 review round 6): `wire_sentinel_listeners`'s own
+        // tabindex toggle — both sentinels must read `tabindex="-1"`
+        // (skipped by real Tab navigation) while the canvas itself holds
+        // real DOM focus, or escaping the internal Tab cycle at a
+        // boundary would immediately re-enter via the very sentinel it
+        // just passed, the same WCAG 2.1.2 keyboard trap #423 was
+        // originally filed over; they must read back `tabindex="0"`
+        // (focusable again, ready for the next entry) once the canvas
+        // loses focus.
+        if (params.get('testSentinelTabindexTogglesOnFocusBlur') === '1') {
+          const before = document.querySelector('[data-mikui-focus-sentinel="before"]');
+          const after = document.querySelector('[data-mikui-focus-sentinel="after"]');
+          canvas.focus();
+          document.documentElement.dataset.sentinelTabindexOnFocus =
+            `${before.tabIndex},${after.tabIndex}`;
+          canvas.dispatchEvent(new FocusEvent('blur'));
+          document.documentElement.dataset.sentinelTabindexOnBlur =
+            `${before.tabIndex},${after.tabIndex}`;
         }
 
         // `?testClickThenFocusIn=1` (webgpu-smoke.mjs only, #423 review
@@ -558,6 +519,19 @@
           fire('pointerdown');
           fire('pointerup');
           document.documentElement.dataset.clickThenFocusInNodeIsSome = String(debug_focused_node_is_some());
+          // #423 review round 6: the reentrant `canvas.focus()` call this
+          // click triggers is still a real, trusted focus transition (a
+          // genuine `.focus()` API call, not a synthetic `dispatchEvent`)
+          // — `wire_sentinel_listeners`'s own canvas `focus` listener
+          // (deliberately independent of `on_canvas_focus`'s reentrant-
+          // borrow decline, see that function's own doc) must still flip
+          // both sentinels to `tabindex="-1"` here, or a subsequent
+          // forward Tab escaping the cycle would immediately re-enter via
+          // the still-`0` after-sentinel instead of truly leaving.
+          const before = document.querySelector('[data-mikui-focus-sentinel="before"]');
+          const after = document.querySelector('[data-mikui-focus-sentinel="after"]');
+          document.documentElement.dataset.clickThenFocusInSentinelTabindex =
+            `${before.tabIndex},${after.tabIndex}`;
           // Yield a tick so a `window.onerror` queued by the reentrant
           // listener's panic (if the fix regresses) has actually fired
           // before this reads `windowErrors` — synchronous code right

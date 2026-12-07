@@ -62,33 +62,38 @@
 //! real rather than left deferred — see [`at_tab_cycle_boundary`] and
 //! [`CanvasApp::on_canvas_focus`]'s own docs for how, including the
 //! forward-vs-backward Tab-in direction ([`tab_in_entry`]), resolved via
-//! the arriving `FocusEvent`'s own `related_target` where that's enough,
-//! and otherwise via [`resolve_tab_in_direction`]'s own fallback (#423
-//! review round 4, extended round 5) — a `FocusEvent` carries no
-//! Shift-key state of its own, and `related_target` itself goes `null`
-//! not just when there's genuinely nothing before/after the canvas, but
-//! also whenever focus crosses a different browsing context's boundary
-//! (e.g. `examples/shadcn-parity/index.html`'s own `<iframe>`s — three of
-//! them, side by side, with no Tab-order coordination of their own),
-//! regardless of real document order. [`wire_listeners`]'s capture-phase
-//! `keydown` listener covers both a Tab press on `Window::top` itself
-//! *and* on every same-origin sibling `<iframe>` reachable from its
-//! document — round 4 only covered the former, missing a backward
-//! Shift+Tab-in that arrives from a *sibling* frame rather than from
-//! `window.top`'s own document directly.
+//! the arriving `FocusEvent`'s own `related_target`. Rounds 4 and 5
+//! attempted to patch around `related_target` going `null` whenever focus
+//! crosses a different browsing context's boundary (regardless of real
+//! document order) with a capture-phase `keydown` listener on
+//! `Window::top` and, later, every same-origin sibling `<iframe>` — both
+//! rounds found a new failure mode in turn (round 5's own sibling-frame
+//! gap; a round-6 review additionally found the round-5 fix itself could
+//! crash on a genuinely cross-origin ancestor, since `Window::document()`
+//! throws rather than returning an error there, contradicting this
+//! module's own prior claim that it degraded gracefully). Round 6 deleted
+//! that entire direction and replaced it with the standard focus-trap
+//! sentinel pattern (MUI's `FocusTrap`, react-focus-lock): [`mount`]
+//! inserts two invisible, keyboard-focusable sentinel elements immediately
+//! before/after the canvas, so the browser's own native sequential focus
+//! navigation — which already crosses frame boundaries correctly on its
+//! own, same-origin or not, with no introspection needed — always lands
+//! on one of them first, which immediately redirects onto the canvas.
+//! That redirect's own `focus` event is same-document and so always
+//! carries a real, resolvable `related_target` (the sentinel itself); see
+//! [`mount`]'s own doc for the full mechanism.
 //!
-//! A `FocusEvent` with no `related_target` at all, *and* no recent Tab
-//! keydown for [`CanvasApp::pending_tab_shift`] to have recorded a
-//! direction from either, still lands on the *first* Tab-order entry
-//! unconditionally — e.g. the canvas just escaped its own cycle via
-//! [`at_tab_cycle_boundary`] and the user immediately Tabs back in from
-//! *outside* whatever window/frame `wire_listeners`'s capture-phase
-//! listener is registered on (#423 review round 3), or a real OS-level
-//! window/app focus change with no Tab press involved at all. A fix
-//! attempt that instead stashed and restored the last-focused node on
-//! exactly that signal (unable to tell the two cases apart from a bare
-//! `FocusEvent` alone) was reverted after a regression test
-//! (`?testTabOutAndBackIn=1` in `webgpu-smoke.mjs`) demonstrated it
+//! A `FocusEvent` with no `related_target` at all still lands on the
+//! *first* Tab-order entry unconditionally — now only reachable via a
+//! direct, non-Tab-driven `.focus()` call (e.g. a real OS-level
+//! window/app focus change, or this crate's own test harness simulating
+//! one) rather than any real Tab navigation, since a real Tab/Shift+Tab
+//! always passes through one sentinel or the other first. A fix attempt
+//! in round 3 that instead stashed and restored the last-focused node on
+//! exactly that signal (unable to tell a genuine window-switch apart from
+//! Tabbing out past the last stop and immediately back in, which produces
+//! the identical null `related_target`) was reverted after a regression
+//! test (`?testTabOutAndBackIn=1` in `webgpu-smoke.mjs`) demonstrated it
 //! permanently traps forward Tab progress at the last stop once reached
 //! once — the same class of bug #423 itself was filed over. Landing on
 //! the first entry in this remaining no-signal-at-all case is simpler and
@@ -201,25 +206,6 @@ struct CanvasApp {
     /// moment later by `on_pointer_up`'s own correct decision, but still
     /// wrong, wasted work in between.
     pointer_press_active: bool,
-    /// The most recent Tab keydown's own `shiftKey`, observed by a
-    /// capture-phase `keydown` listener [`wire_listeners`] attaches to the
-    /// *topmost* accessible `Window` and every same-origin sibling
-    /// `<iframe>` reachable from its document (#423 review round 4,
-    /// extended round 5) — a fallback
-    /// Tab-in direction for [`CanvasApp::on_canvas_focus`] to consult when
-    /// the arriving `FocusEvent`'s own `related_target` is `None` not
-    /// because there's nothing before/after the canvas, but because focus
-    /// just crossed a different browsing context's boundary (e.g.
-    /// `examples/shadcn-parity/index.html`'s `<iframe>`): the UI Events
-    /// spec, and every browser's actual implementation, always reports
-    /// `null` there regardless of document order, which `related_target`
-    /// alone can never tell apart from the "nothing before/after" case
-    /// [`tab_in_entry`]'s own doc already covers. See
-    /// [`resolve_tab_in_direction`] for how the two are reconciled.
-    /// Consumed (`Option::take`n) exactly once per `on_canvas_focus` call,
-    /// whether or not it ends up used, so a later, unrelated focus arrival
-    /// never reuses a stale direction.
-    pending_tab_shift: Option<bool>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -693,12 +679,19 @@ impl CanvasApp {
     /// `related_target` is the DOM `FocusEvent`'s own field of that name —
     /// the element that just lost focus, if any — used to tell a forward
     /// Tab-in from a backward Shift+Tab-in (a `FocusEvent` carries no
-    /// Shift-key state of its own) via [`tab_in_entry`]'s own doc. When
-    /// `related_target` is `None`, [`resolve_tab_in_direction`] falls back
-    /// to [`CanvasApp::pending_tab_shift`] (#423 review round 4) rather
-    /// than assuming forward unconditionally — see that field's own doc
-    /// for why a bare `None` is ambiguous between "nothing before/after"
-    /// and "focus just crossed a frame boundary".
+    /// Shift-key state of its own) via [`tab_in_entry`]'s own doc. As of
+    /// #423 review round 6, the two sentinel elements [`mount`] inserts
+    /// immediately before/after the canvas (see that function's own doc)
+    /// are exactly what makes this reliable even across a same-origin
+    /// frame boundary: whichever sentinel the browser's own native
+    /// sequential focus navigation lands on first redirects immediately
+    /// onto the canvas via its own `.focus()` call, so `related_target`
+    /// here is that sentinel — a real, same-document node `node_follows`
+    /// can always place relative to the canvas, never `None` for that
+    /// reason. `related_target` can still be `None` for a cause unrelated
+    /// to Tab navigation entirely (this module's own "Known gaps" doc
+    /// covers the remaining case); [`tab_in_entry`] defaults forward there,
+    /// same as before.
     ///
     /// Does nothing when [`CanvasApp::pointer_press_active`] is set (that
     /// field's own doc covers why: the browser's native mousedown-driven
@@ -712,10 +705,6 @@ impl CanvasApp {
     /// [`wire_listeners`]'s `focus` listener, which declines the call
     /// itself via `try_borrow_mut`.
     fn on_canvas_focus(&mut self, related_target: Option<web_sys::Node>) {
-        // Taken unconditionally, even on an early return below — see
-        // `pending_tab_shift`'s own doc on why a one-shot consume here
-        // (rather than only when actually used) matters.
-        let pending_tab_shift = self.pending_tab_shift.take();
         if self.pointer_press_active {
             return;
         }
@@ -723,10 +712,8 @@ impl CanvasApp {
             return;
         }
         let order = focus_order(self.core.tree(), &self.layouts);
-        let related_follows_canvas =
-            related_target.map(|related| node_follows(self.canvas.unchecked_ref(), &related));
-        let arrived_from_after =
-            resolve_tab_in_direction(related_follows_canvas, pending_tab_shift);
+        let arrived_from_after = related_target
+            .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
         let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
             return;
         };
@@ -944,32 +931,6 @@ fn tab_in_entry(order: &[NodeId], arrived_from_after: bool) -> Option<NodeId> {
     } else {
         order.first().copied()
     }
-}
-
-/// Resolves [`CanvasApp::on_canvas_focus`]'s own `arrived_from_after`
-/// (#423 review round 4), reconciling the arriving `FocusEvent`'s own
-/// `related_target` with the most recent Tab keydown's recorded `shiftKey`
-/// ([`CanvasApp::pending_tab_shift`]) for when `related_target` alone
-/// doesn't resolve a direction. `related_follows_canvas` is
-/// [`node_follows`]'s own result against `related_target`, already `None`
-/// when `related_target` itself was `None` — a bare `FocusEvent` carries
-/// no way to tell "nothing before/after the canvas" apart from "focus
-/// just crossed a different browsing context's boundary" ([`node_follows`]
-/// can't see across that boundary either way, and the spec mandates a
-/// `null` `related_target` there regardless of real document order).
-///
-/// `related_follows_canvas` wins whenever it's available — it reflects
-/// this exact focus arrival, where `pending_tab_shift` is only ever a
-/// *recent* keydown that may or may not be the one that caused it. Falls
-/// back to `pending_tab_shift` next, and only then to `false` (forward) —
-/// the same default [`tab_in_entry`]'s own doc already covers for a
-/// genuine OS-level focus change with no preceding Tab press to recover a
-/// direction from at all.
-fn resolve_tab_in_direction(
-    related_follows_canvas: Option<bool>,
-    pending_tab_shift: Option<bool>,
-) -> bool {
-    related_follows_canvas.unwrap_or_else(|| pending_tab_shift.unwrap_or(false))
 }
 
 /// Blur whichever `TextField` is focused in `tree`, if any (#372), also
@@ -1397,14 +1358,44 @@ pub async fn mount(
         layouts: Vec::new(),
         focused_node: None,
         pointer_press_active: false,
-        pending_tab_shift: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().rebuild_and_render();
 
-    wire_listeners(&canvas, &app);
+    // #423 review round 6: two invisible, keyboard-focusable sentinel
+    // elements flanking the canvas in the DOM — see the module doc's
+    // "Known gaps" section for the full "why" (replaces rounds 4-5's
+    // `window.top`/sibling-iframe keydown-listener approach entirely).
+    // Each is inserted as a direct sibling so `node_follows` sees it on
+    // the correct side of the canvas once its own `focus` listener
+    // (`wire_sentinel_listeners`) redirects real DOM focus onto the
+    // canvas.
+    let document = canvas
+        .owner_document()
+        .ok_or_else(|| CanvasError("canvas has no owner document".into()))?;
+    let parent = canvas.parent_node().ok_or_else(|| {
+        CanvasError("canvas has no parent element to insert focus sentinels into".into())
+    })?;
+    let sentinel_before = make_focus_sentinel(&document, "before")?;
+    let sentinel_after = make_focus_sentinel(&document, "after")?;
+    parent
+        .insert_before(&sentinel_before, Some(&canvas))
+        .map_err(|err| {
+            CanvasError(format!(
+                "inserting the before-focus sentinel failed: {err:?}"
+            ))
+        })?;
+    parent
+        .insert_before(&sentinel_after, canvas.next_sibling().as_ref())
+        .map_err(|err| {
+            CanvasError(format!(
+                "inserting the after-focus sentinel failed: {err:?}"
+            ))
+        })?;
+
+    wire_listeners(&canvas, &sentinel_before, &sentinel_after, &app);
 
     Ok(CanvasHandle { inner: app })
 }
@@ -1430,6 +1421,31 @@ fn node_follows(reference: &web_sys::Node, other: &web_sys::Node) -> bool {
     relation & web_sys::Node::DOCUMENT_POSITION_FOLLOWING != 0
 }
 
+/// Builds one of [`mount`]'s two focus-trap sentinel elements (#423 review
+/// round 6) — an invisible but keyboard-focusable `<div>` (`tabindex="0"`),
+/// tagged `data-mikui-focus-sentinel="before"`/`"after"` so
+/// `webgpu-smoke.mjs` can find it by attribute. Hidden via `position:
+/// fixed` plus zero size/opacity and `pointer-events: none` — never
+/// `display: none`/`visibility: hidden`, either of which also makes an
+/// element unfocusable, defeating the entire mechanism this exists for.
+fn make_focus_sentinel(
+    document: &web_sys::Document,
+    which: &str,
+) -> Result<web_sys::HtmlElement, CanvasError> {
+    let element = document
+        .create_element("div")
+        .map_err(|err| CanvasError(format!("creating a focus sentinel failed: {err:?}")))?
+        .dyn_into::<web_sys::HtmlElement>()
+        .map_err(|_| CanvasError("focus sentinel element was not an HtmlElement".into()))?;
+    element.set_tab_index(0);
+    let _ = element.set_attribute("data-mikui-focus-sentinel", which);
+    let _ = element.set_attribute(
+        "style",
+        "position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none;",
+    );
+    Ok(element)
+}
+
 /// Register the DOM listeners `mount` needs: pointer move/down/up/leave,
 /// keydown and blur (#372, canvas text editing — keydown only reaches this
 /// listener while the canvas itself holds DOM focus, see `mount`'s
@@ -1437,11 +1453,17 @@ fn node_follows(reference: &web_sys::Node, other: &web_sys::Node) -> bool {
 /// DOM focus is lost by any means, not just the click-elsewhere/Escape
 /// paths `CanvasApp` itself also handles), wheel, and window resize (for
 /// device-pixel-ratio and layout-driven size changes, e.g. the host page
-/// shrinking this canvas's `<iframe>`). Each
-/// closure clones `app` and is intentionally leaked (`Closure::forget`) —
-/// same convention as `crate::render`'s DOM component listeners — since
+/// shrinking this canvas's `<iframe>`), plus (#423 review round 6) the
+/// focus-trap sentinel wiring split out as [`wire_sentinel_listeners`].
+/// Each closure clones `app` and is intentionally leaked (`Closure::forget`)
+/// — same convention as `crate::render`'s DOM component listeners — since
 /// the app is meant to live for the page's lifetime.
-fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
+fn wire_listeners(
+    canvas: &HtmlCanvasElement,
+    sentinel_before: &web_sys::HtmlElement,
+    sentinel_after: &web_sys::HtmlElement,
+    app: &Rc<RefCell<CanvasApp>>,
+) {
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
@@ -1548,80 +1570,7 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
         closure.forget();
     }
 
-    // #423 review round 4 (extended round 5): records the most recent Tab
-    // keydown's own `shiftKey` into `CanvasApp::pending_tab_shift`, for
-    // `on_canvas_focus` to fall back on when a later `focus` event's own
-    // `related_target` can't resolve a direction (see that field's own
-    // doc). Registered on `Window::top` rather than this canvas's own
-    // `window()` — when this canvas is embedded in a same-origin
-    // `<iframe>` (the exact `examples/shadcn-parity/index.html` case this
-    // exists for), a backward Shift+Tab that lands here from the parent
-    // page fires its `keydown` on *that* ancestor document, never on this
-    // one, so only a listener actually registered there can observe it;
-    // `Window::top` resolves to this same window when there's no embedding
-    // at all, so one registration covers both cases. Capture phase, not
-    // bubble: it must run before any element along the real dispatch path
-    // could call `stopPropagation` and keep this listener from ever
-    // seeing the event (a bubble listener on `window` is the very last
-    // stop on that path).
-    //
-    // `Window::top` alone still misses one real topology (#423 review
-    // round 5): `examples/shadcn-parity/index.html` doesn't just put this
-    // canvas inside *an* `<iframe>`, it lays out three same-origin sibling
-    // `<iframe>`s side by side (`#mikui-frame`/`#shadcn-frame`/
-    // `#webgpu-frame`) with no Tab-order coordination of their own. A
-    // backward Shift+Tab-in that arrives here from the *previous sibling*
-    // frame (not from `window.top`'s own document directly) fires its
-    // `keydown` on that sibling's own separate window — a capture
-    // listener on `window.top` never sees it; keyboard events don't
-    // propagate across a frame boundary on their own, only bubble/capture
-    // within the one document they were dispatched in. Since every
-    // sibling here is same-origin, this additionally walks every
-    // `<iframe>` reachable from `Window::top`'s own document and attaches
-    // this exact same listener to each one's `content_window` too — not
-    // hardcoded to this fixture's specific frame names, so it covers any
-    // same-origin sibling topology, not just this one. One level only (no
-    // recursion into a sibling's own nested iframes, if it had any) — this
-    // repo's own fixture never nests more than one level deep, and this
-    // canvas has no way to learn a deeper topology exists at all.
-    // `content_window` is a stable `WindowProxy` that survives that
-    // iframe's own navigation, so attaching now (rather than waiting for
-    // each sibling's own `load` event) is correct even for a sibling whose
-    // own document hasn't finished loading yet — by the time its real
-    // content is interactive enough for a user to focus something inside
-    // it, this listener is already attached and ready.
-    //
-    // `Window::top`/`content_window` can both fail or come back empty for
-    // a genuinely cross-origin ancestor/sibling — the embedding this
-    // fixture tests is same-origin so that doesn't happen here, but a
-    // production host that embeds this canvas cross-origin simply doesn't
-    // get this fallback for that frame, same as today, rather than
-    // panicking.
-    if let Ok(Some(top)) = web_sys::window().map_or(Ok(None), |w| w.top()) {
-        let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-            if key_from_dom_key_string(&event.key()) == Key::Tab {
-                app.borrow_mut().pending_tab_shift = Some(event.shift_key());
-            }
-        }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
-        let callback = closure.as_ref().unchecked_ref();
-        let _ = top.add_event_listener_with_callback_and_bool("keydown", callback, true);
-        if let Some(top_document) = top.document() {
-            let iframes = top_document.get_elements_by_tag_name("iframe");
-            for i in 0..iframes.length() {
-                let Some(sibling_window) = iframes
-                    .item(i)
-                    .and_then(|el| el.dyn_into::<web_sys::HtmlIFrameElement>().ok())
-                    .and_then(|iframe| iframe.content_window())
-                else {
-                    continue;
-                };
-                let _ = sibling_window
-                    .add_event_listener_with_callback_and_bool("keydown", callback, true);
-            }
-        }
-        closure.forget();
-    }
+    wire_sentinel_listeners(canvas, sentinel_before, sentinel_after);
 
     {
         let app = Rc::clone(app);
@@ -1690,6 +1639,66 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
                 );
             }
         }
+    }
+}
+
+/// Wires the #423 review round 6 focus-trap sentinel mechanism (see
+/// [`mount`]'s own doc for why): each sentinel's own `focus` listener
+/// redirects straight onto the canvas, and the canvas's own `focus`/`blur`
+/// listeners toggle both sentinels' `tabIndex` between `0` (focusable,
+/// ready to catch the next Tab/Shift+Tab-in) and `-1` (skipped by Tab
+/// navigation, so escaping the canvas's own internal cycle at a boundary
+/// doesn't immediately re-enter via the very sentinel it just passed).
+///
+/// Deliberately **two separate, app-independent listeners** on the canvas
+/// itself for the tabindex toggle — not folded into
+/// [`CanvasApp::on_canvas_focus`]/[`CanvasApp::on_canvas_blur`], which both
+/// decline to run in cases this toggle must not skip: `on_canvas_focus`
+/// returns early while [`CanvasApp::pointer_press_active`] is set, and its
+/// own listener's `try_borrow_mut` silently declines the reentrant call
+/// [`CanvasApp::handle_text_field_focus_click`] makes (`CanvasApp` already
+/// borrowed mutably) — a click that focuses a `TextField` must still flip
+/// both sentinels to `-1`, or a subsequent forward Tab escaping the cycle
+/// would immediately re-enter through the still-`0` after-sentinel instead
+/// of truly leaving, reintroducing the exact WCAG 2.1.2 keyboard trap
+/// #423 was originally filed over. These two listeners run unconditionally
+/// on every real canvas `focus`/`blur`, independent of `CanvasApp`'s own
+/// borrow state or any of its fields.
+fn wire_sentinel_listeners(
+    canvas: &HtmlCanvasElement,
+    sentinel_before: &web_sys::HtmlElement,
+    sentinel_after: &web_sys::HtmlElement,
+) {
+    for sentinel in [sentinel_before, sentinel_after] {
+        let canvas = canvas.clone();
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
+            let _ = canvas.focus();
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
+        let _ =
+            sentinel.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    {
+        let before = sentinel_before.clone();
+        let after = sentinel_after.clone();
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
+            before.set_tab_index(-1);
+            after.set_tab_index(-1);
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
+        let _ = canvas.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    {
+        let before = sentinel_before.clone();
+        let after = sentinel_after.clone();
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
+            before.set_tab_index(0);
+            after.set_tab_index(0);
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
+        let _ = canvas.add_event_listener_with_callback("blur", closure.as_ref().unchecked_ref());
+        closure.forget();
     }
 }
 
@@ -2184,38 +2193,6 @@ mod tests {
     fn tab_in_entry_is_none_with_nothing_focusable() {
         assert_eq!(tab_in_entry(&[], false), None);
         assert_eq!(tab_in_entry(&[], true), None);
-    }
-
-    /// #423 review round 4: `related_follows_canvas` (from a real
-    /// `related_target`) always wins when it's available, regardless of
-    /// `pending_tab_shift` — it reflects this exact focus arrival, not
-    /// just a recent keydown that may be stale or unrelated.
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn resolve_tab_in_direction_prefers_a_real_related_target_over_pending_tab_shift() {
-        assert!(!resolve_tab_in_direction(Some(false), Some(true)));
-        assert!(resolve_tab_in_direction(Some(true), Some(false)));
-    }
-
-    /// #423 review round 4: the exact iframe-boundary case #423's own
-    /// round-4 review found — a backward Shift+Tab-in whose `FocusEvent`
-    /// has no `related_target` at all (crossing a different browsing
-    /// context's boundary always reports `null` there, never mind real
-    /// document order) must still resolve backward when a Shift+Tab was
-    /// just recorded, not silently default to forward.
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn resolve_tab_in_direction_falls_back_to_pending_tab_shift_when_related_target_is_none() {
-        assert!(resolve_tab_in_direction(None, Some(true)));
-        assert!(!resolve_tab_in_direction(None, Some(false)));
-    }
-
-    /// #423 review round 3's own known gap: with no `related_target` and
-    /// no recent Tab keydown recorded either (a genuine OS-level focus
-    /// change with nothing to recover a direction from at all), this must
-    /// still default to forward (the first entry) — never silently assume
-    /// backward with nothing to base that on.
-    #[wasm_bindgen_test::wasm_bindgen_test]
-    fn resolve_tab_in_direction_defaults_to_forward_with_no_signal_at_all() {
-        assert!(!resolve_tab_in_direction(None, None));
     }
 
     /// #391: landing Tab on an enabled `TextField` must focus it for
