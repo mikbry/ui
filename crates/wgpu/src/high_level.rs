@@ -15,6 +15,7 @@
 //! coexist as documented public API. See ADR 0006 §"`with_scene` as
 //! the retained low-level escape hatch".
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use mikui_core::components::Component;
@@ -67,6 +68,11 @@ pub struct Mikui {
     /// system it was registered on.
     #[cfg(feature = "slug")]
     slug_font_id: Option<FontId>,
+    /// Optional real-OS-clipboard seam (#447), set via
+    /// [`Mikui::with_platform_host`]. Threaded into the `WgpuApp` on
+    /// `.run()` via [`WgpuApp::set_platform_host`] — `None` keeps
+    /// `WgpuApp`'s own default ([`mikui_core::platform::NoopPlatformHost`]).
+    platform_host: Option<Rc<dyn mikui_core::platform::PlatformHost>>,
 }
 
 impl Mikui {
@@ -78,6 +84,7 @@ impl Mikui {
             text_system: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            platform_host: None,
         })
     }
 
@@ -94,6 +101,7 @@ impl Mikui {
             text_system: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            platform_host: None,
         })
     }
 
@@ -119,6 +127,7 @@ impl Mikui {
             text_system: Some(text_system),
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            platform_host: None,
         })
     }
 
@@ -156,6 +165,18 @@ impl Mikui {
         Ok(self)
     }
 
+    /// Supply the embedding host's own
+    /// [`mikui_core::platform::PlatformHost`] implementation (#447) — e.g.
+    /// an `arboard`-backed one — so a focused `TextField`'s Ctrl/Cmd+C/X/V
+    /// reaches a real OS clipboard. `run` threads it into the live
+    /// [`WgpuApp`] via [`WgpuApp::set_platform_host`]; leaving it unset
+    /// keeps `WgpuApp`'s own default
+    /// ([`mikui_core::platform::NoopPlatformHost`]).
+    pub fn with_platform_host(mut self, host: Rc<dyn mikui_core::platform::PlatformHost>) -> Self {
+        self.platform_host = Some(host);
+        self
+    }
+
     /// Build a `Mikui` from a pre-built [`Scene`] of raw render primitives.
     ///
     /// This is the **low-level escape hatch** for renderer tests, custom
@@ -177,6 +198,7 @@ impl Mikui {
             text_system: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            platform_host: None,
         }
     }
 
@@ -283,6 +305,10 @@ impl Mikui {
                 app.set_slug_font_id(self.slug_font_id.take());
                 app
             };
+            let mut app = app;
+            if let Some(host) = self.platform_host.take() {
+                app.set_platform_host(host);
+            }
             app
         } else {
             let mut app = self.app;
@@ -291,6 +317,9 @@ impl Mikui {
             }
             #[cfg(feature = "slug")]
             app.set_slug_font_id(self.slug_font_id.take());
+            if let Some(host) = self.platform_host.take() {
+                app.set_platform_host(host);
+            }
             app
         }
     }
@@ -472,6 +501,60 @@ mod tests {
             "with_scene().with_slug_font(...) must install the exact text \
              system the font was registered on, not leave the bitmap \
              default text system in place"
+        );
+    }
+
+    /// #447: `with_platform_host` must thread through `into_app` on both
+    /// the declarative (`Mikui::new`) and `with_scene` construction paths
+    /// — mirroring `with_scene_applies_with_slug_font_through_into_app`'s
+    /// own "the escape hatch must not silently drop it" concern.
+    #[test]
+    fn with_platform_host_threads_through_into_app_on_both_construction_paths() {
+        use mikui_core::platform::PlatformHost;
+        use std::cell::RefCell;
+
+        #[derive(Default)]
+        struct RecordingHost {
+            calls: RefCell<Vec<String>>,
+        }
+        impl PlatformHost for RecordingHost {
+            fn copy_to_clipboard(&self, text: &str) -> Result<(), MikuiError> {
+                self.calls.borrow_mut().push(text.to_string());
+                Ok(())
+            }
+            fn share(
+                &self,
+                _request: mikui_core::platform::ShareRequest,
+            ) -> Result<(), MikuiError> {
+                Ok(())
+            }
+        }
+
+        let declarative_host = Rc::new(RecordingHost::default());
+        let declarative_app = Mikui::new()
+            .expect("Mikui::new")
+            .with_platform_host(Rc::clone(&declarative_host) as Rc<dyn PlatformHost>)
+            .into_app();
+        let _ = declarative_app
+            .platform_host()
+            .expect("with_platform_host must thread through into_app")
+            .copy_to_clipboard("via declarative");
+        assert_eq!(
+            *declarative_host.calls.borrow(),
+            vec!["via declarative".to_string()]
+        );
+
+        let scene_host = Rc::new(RecordingHost::default());
+        let scene_app = Mikui::with_scene(Scene::new(Size::new(640.0, 480.0)))
+            .with_platform_host(Rc::clone(&scene_host) as Rc<dyn PlatformHost>)
+            .into_app();
+        let _ = scene_app
+            .platform_host()
+            .expect("with_platform_host must thread through into_app")
+            .copy_to_clipboard("via with_scene");
+        assert_eq!(
+            *scene_host.calls.borrow(),
+            vec!["via with_scene".to_string()]
         );
     }
 }

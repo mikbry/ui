@@ -333,6 +333,28 @@ impl Mikui {
             inner: self.inner.with_slug_font(text_system, font_id)?,
         })
     }
+
+    /// Supply the embedding host's own
+    /// [`mikui_core::platform::PlatformHost`] implementation (#447) — e.g.
+    /// an `arboard`-backed one — so a focused `TextField`'s Ctrl/Cmd+C/X/V
+    /// reaches a real OS clipboard instead of staying a pure in-memory
+    /// operation. Forwards to the wgpu backend's own
+    /// `Mikui::with_platform_host`.
+    ///
+    /// wgpu-only, like [`Mikui::with_slug_font`]: the native winit
+    /// keyboard-shortcut interception this seam feeds lives in
+    /// `mikui-wgpu`'s `WgpuApp` — `mikui-web`'s canvas path wires its own
+    /// `PlatformHost` directly (`WebClipboardHost`), not through this
+    /// facade.
+    #[cfg(feature = "wgpu")]
+    pub fn with_platform_host(
+        self,
+        host: std::rc::Rc<dyn mikui_core::platform::PlatformHost>,
+    ) -> Self {
+        Self {
+            inner: self.inner.with_platform_host(host),
+        }
+    }
 }
 
 /// Convert a `JsValue` from the web backend into a typed `MikuiError`.
