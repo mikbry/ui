@@ -25,3 +25,19 @@ slug = ["showcase-common/slug", "mikui/slug"]
 # of it leaking back in through either dependency's own default.
 showcase-common = { path = "../showcase-common", default-features = false }
 mikui = { path = "../../crates/mikui", default-features = false }
+# For `mikui_core::platform::PlatformHost` (#447) — `mikui`'s own facade
+# re-exports everything in `mikui_core::prelude` *except* `platform`
+# (deliberately: implementing it is a host/app decision, not something a
+# showcase needs by default), so this example depends on `mikui-core`
+# directly, same as `mikui-wgpu`/`mikui-web` already do.
+mikui-core = { path = "../../crates/core" }
+# Real OS clipboard for the `TextField`s in this showcase's Ctrl/Cmd+C/X/V
+# (#447) — evaluated against the same maintenance/transitive-footprint bar
+# #201's SVG work applied before banning svgtypes/usvg in deny.toml:
+# 1Password-maintained, MIT/Apache-2.0, ~78M downloads, actively released.
+# `default-features = false` drops arboard's optional image-clipboard
+# support (and the `image` crate it would pull in) — this showcase only
+# ever copies/pastes `TextField` text, never image data. Scoped to this
+# example, not `mikui-wgpu` itself — a real clipboard is a host/app
+# decision (see `mikui_core::platform::PlatformHost`'s own module doc).
+arboard = { version = "3.7", default-features = false }

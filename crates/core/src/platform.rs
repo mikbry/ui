@@ -81,6 +81,62 @@ pub trait PlatformHost {
 
     /// Open the OS-native share sheet for `request`.
     fn share(&self, request: ShareRequest) -> Result<(), MikuiError>;
+
+    /// Read the system clipboard, invoking `callback` exactly once with
+    /// the result (#447).
+    ///
+    /// Callback-based rather than a direct `Result<String, MikuiError>`
+    /// return (as [`copy_to_clipboard`](Self::copy_to_clipboard) uses)
+    /// because not every real implementation can answer synchronously —
+    /// a web host's `navigator.clipboard.readText()` is `Promise`-based,
+    /// with no way to block the calling thread on it (wasm32 is single-
+    /// threaded). A synchronous host (e.g. a native `arboard`-backed
+    /// implementation) is free to call `callback` immediately, before
+    /// this method returns; an inherently async host calls it later,
+    /// once its own future/Promise resolves. Either way, the caller
+    /// (`mkui-wgpu`'s `WgpuApp` or `mkui-web`'s canvas — never
+    /// `mikui-core` itself) must not assume synchronous completion.
+    ///
+    /// Has a default implementation — rather than being required
+    /// alongside [`copy_to_clipboard`](Self::copy_to_clipboard) and
+    /// [`share`](Self::share) — so existing [`PlatformHost`]
+    /// implementations that predate this method (added after #206's
+    /// original two-method contract shipped) keep compiling unchanged;
+    /// the default reports "unsupported" via `callback`, same as a host
+    /// that genuinely cannot read the clipboard would.
+    fn paste_from_clipboard(&self, callback: Box<dyn FnOnce(Result<String, MikuiError>)>) {
+        callback(Err(MikuiError::generic(
+            "paste_from_clipboard: not supported by this PlatformHost",
+        )));
+    }
+
+    /// Copy `text` to the system clipboard, invoking `callback` exactly
+    /// once with the result (#447 review follow-up) — the write-side
+    /// counterpart to [`paste_from_clipboard`](Self::paste_from_clipboard)'s
+    /// callback shape, for callers whose own mutation must wait on
+    /// whether the write actually succeeded. [`copy_to_clipboard`]
+    /// (Self::copy_to_clipboard) alone can't answer that on a host whose
+    /// real write is `Promise`-based: a web host can only report "the
+    /// write was requested", not "the write succeeded" or "was denied" —
+    /// see `mikui-web`'s `canvas` module (its `WebClipboardHost`, not
+    /// reachable from this crate) for the concrete case this exists to
+    /// fix: Ctrl+X there must only delete the selection once the
+    /// clipboard write it depends on has actually gone through, not
+    /// merely been dispatched.
+    ///
+    /// Has a default implementation that calls
+    /// [`copy_to_clipboard`](Self::copy_to_clipboard) synchronously and
+    /// invokes `callback` immediately with its result — correct for
+    /// every synchronous host this crate's own callers ship
+    /// (native/`arboard`), and for any existing implementation that
+    /// predates this method.
+    fn copy_to_clipboard_then(
+        &self,
+        text: &str,
+        callback: Box<dyn FnOnce(Result<(), MikuiError>)>,
+    ) {
+        callback(self.copy_to_clipboard(text));
+    }
 }
 
 /// A [`PlatformHost`] that performs no OS work and always succeeds.
@@ -100,6 +156,14 @@ impl PlatformHost for NoopPlatformHost {
     fn share(&self, _request: ShareRequest) -> Result<(), MikuiError> {
         Ok(())
     }
+
+    /// Always succeeds with an empty string — consistent with this
+    /// host's documented role (a safe, always-succeeding default for
+    /// headless targets and tests), rather than the trait's own default
+    /// "unsupported" error.
+    fn paste_from_clipboard(&self, callback: Box<dyn FnOnce(Result<String, MikuiError>)>) {
+        callback(Ok(String::new()));
+    }
 }
 
 #[cfg(test)]
@@ -112,6 +176,54 @@ mod tests {
     fn noop_platform_host_copy_to_clipboard_succeeds() {
         let host = NoopPlatformHost;
         assert!(host.copy_to_clipboard("hello").is_ok());
+    }
+
+    #[test]
+    fn noop_platform_host_paste_from_clipboard_succeeds_with_an_empty_string() {
+        let host = NoopPlatformHost;
+        let result = Rc::new(RefCell::new(None));
+        let result_in = Rc::clone(&result);
+        host.paste_from_clipboard(Box::new(move |r| *result_in.borrow_mut() = Some(r)));
+        assert_eq!(result.borrow_mut().take().unwrap().unwrap(), "");
+    }
+
+    /// The trait's own default `paste_from_clipboard` — exercised via a
+    /// minimal host that implements only the two pre-#447 methods, same
+    /// as any real-world implementation that predates this one would —
+    /// must report "unsupported" rather than silently doing nothing.
+    #[test]
+    fn a_host_with_no_paste_override_reports_unsupported() {
+        struct CopyOnlyHost;
+        impl PlatformHost for CopyOnlyHost {
+            fn copy_to_clipboard(&self, _text: &str) -> Result<(), MikuiError> {
+                Ok(())
+            }
+            fn share(&self, _request: ShareRequest) -> Result<(), MikuiError> {
+                Ok(())
+            }
+        }
+
+        let host = CopyOnlyHost;
+        let result = Rc::new(RefCell::new(None));
+        let result_in = Rc::clone(&result);
+        host.paste_from_clipboard(Box::new(move |r| *result_in.borrow_mut() = Some(r)));
+        assert!(result.borrow_mut().take().unwrap().is_err());
+    }
+
+    /// The trait's own default `copy_to_clipboard_then` must call
+    /// through to `copy_to_clipboard` synchronously and report its exact
+    /// result — the correct behavior for a host (every one this crate's
+    /// own callers ship) whose real write isn't `Promise`-based.
+    #[test]
+    fn a_host_with_no_copy_to_clipboard_then_override_calls_through_synchronously() {
+        let host = NoopPlatformHost;
+        let result = Rc::new(RefCell::new(None));
+        let result_in = Rc::clone(&result);
+        host.copy_to_clipboard_then(
+            "hello",
+            Box::new(move |r| *result_in.borrow_mut() = Some(r)),
+        );
+        assert!(result.borrow_mut().take().unwrap().is_ok());
     }
 
     #[test]

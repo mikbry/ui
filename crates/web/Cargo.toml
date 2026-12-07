@@ -39,6 +39,12 @@ web-sys = { workspace = true, features = [
     "DomRect",
     "ResizeObserver",
     "FocusEvent",
+    # Real OS clipboard for the `webgpu` canvas path's Ctrl/Cmd+C/X/V
+    # (#447) — `Navigator::clipboard()` returns `Clipboard`, so both
+    # features are needed even though only `Clipboard`'s own methods
+    # (`writeText`/`readText`) are called directly.
+    "Navigator",
+    "Clipboard",
 ] }
 js-sys = { workspace = true }
 thiserror = { workspace = true }

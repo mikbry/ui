@@ -8,6 +8,8 @@
 //! low-level escape hatch — see [`crate::Mikui::with_scene`] and ADR
 //! 0006 §"`with_scene` as the retained low-level escape hatch".
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::Cell;
 use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
@@ -148,6 +150,33 @@ pub struct WgpuApp {
     /// host (#180) can read/write it even before that target gets its own
     /// resize plumbing.
     ui_scale: f32,
+    /// The real-OS-clipboard seam (#447) a focused `TextField`'s
+    /// Ctrl/Cmd+C/X/V routes through, rather than this module calling an
+    /// OS clipboard API inline — see
+    /// [`mikui_core::platform::PlatformHost`]'s own module doc for why.
+    ///
+    /// `None` until [`WgpuApp::set_platform_host`] is called (a real
+    /// clipboard is an embedding-host decision, same as
+    /// [`WgpuApp::set_theme`]'s theme or [`WgpuApp::set_slug_font_id`]'s
+    /// font — `mikui-wgpu` ships no OS-touching implementation of its
+    /// own) — deliberately **not**
+    /// [`mikui_core::platform::NoopPlatformHost`]: that default always
+    /// answers `copy_to_clipboard`/`paste_from_clipboard` with `Ok`,
+    /// which (review follow-up on #447) would make
+    /// [`WgpuApp::try_clipboard_shortcut`] treat every unconfigured
+    /// `WgpuApp` as if it had a real, always-succeeding clipboard —
+    /// Ctrl+X would delete the selection into a void, and Ctrl+V would
+    /// paste an empty string over it, both silent data loss worse than
+    /// this crate's pre-#447 Ctrl+C/X/V no-op. With no host configured,
+    /// `try_clipboard_shortcut` returns `None` instead, so the key falls
+    /// through to [`WgpuApp::apply_focused_text_field_key`]'s own #329
+    /// unassigned-Ctrl-held-key guard and stays a true no-op.
+    ///
+    /// Not `cfg`-gated, matching `ui_scale` above: `PlatformHost` carries
+    /// no winit dependency, even though today only the native
+    /// (`cfg(not(wasm32))`) keyboard-handling methods below actually read
+    /// it.
+    platform_host: Option<Rc<dyn mikui_core::platform::PlatformHost>>,
     /// Most recent `(physical_width, physical_height, os_scale_factor)` an
     /// embedding host pushed via [`WgpuApp::set_surface_size`] (#179).
     /// `None` until the first call. Lets [`WgpuApp::set_ui_scale`] recompute
@@ -474,6 +503,7 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             last_resize_frame: None,
             ui_scale: 1.0,
+            platform_host: None,
             #[cfg(not(target_arch = "wasm32"))]
             last_surface_size: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -638,6 +668,31 @@ impl WgpuApp {
     /// default/no-op scale. See [`WgpuApp::set_ui_scale`].
     pub fn ui_scale(&self) -> f32 {
         self.ui_scale
+    }
+
+    /// The real-OS-clipboard seam (#447) a focused `TextField`'s
+    /// Ctrl/Cmd+C/X/V currently routes through, if any. See
+    /// [`WgpuApp::set_platform_host`] — and that method's own doc for
+    /// why `None` (not [`mikui_core::platform::NoopPlatformHost`]) is
+    /// the default.
+    pub fn platform_host(&self) -> Option<&Rc<dyn mikui_core::platform::PlatformHost>> {
+        self.platform_host.as_ref()
+    }
+
+    /// Supply the embedding host's own [`mikui_core::platform::PlatformHost`]
+    /// implementation (#447) — e.g. an `arboard`-backed one for a native
+    /// example app — so a focused `TextField`'s Ctrl/Cmd+C/X/V reaches a
+    /// real OS clipboard instead of staying a pure in-memory
+    /// [`crate::text_edit::TextEditState`] operation. Unset (`None`) by
+    /// default on every `mikui-wgpu` consumer until it opts in —
+    /// matching [`WgpuApp::set_theme`]/[`WgpuApp::set_slug_font_id`]'s
+    /// own "the host decides, the library ships no OS-touching default"
+    /// shape, and deliberately not defaulting to
+    /// [`mikui_core::platform::NoopPlatformHost`] — see the
+    /// `platform_host` field's own doc for why that default would be
+    /// silent data loss, not a safe no-op.
+    pub fn set_platform_host(&mut self, host: Rc<dyn mikui_core::platform::PlatformHost>) {
+        self.platform_host = Some(host);
     }
 
     /// Set the user-facing UI-scale multiplier, folded into the same
@@ -2265,14 +2320,19 @@ impl WgpuApp {
     /// — simply falls through to the host/gameplay layer, same as before
     /// this promotion).
     ///
-    /// Deliberately out of scope here (documented follow-up, not a silent
-    /// gap): real OS clipboard for Ctrl+C/X/V, and `winit::event::Ime`
-    /// composition events — both are the "platform concerns each backend
-    /// implements against its own primitives" the issue scopes out of the
-    /// shared contract; `TextEditState::copy`/`cut`/`paste`/
-    /// `set_composing` remain exactly as #185 shipped them, exercised by
-    /// their own existing unit tests, just not yet wired to a live OS
-    /// clipboard or `Ime` event from *this* declarative-tree entry point.
+    /// This function itself has no Ctrl+C/X/V shortcut — called directly
+    /// with one of those three, it falls into the same #329 unassigned-
+    /// Ctrl-held-key no-op guard below as e.g. Ctrl+Z. In real usage
+    /// (#447), [`WgpuApp::try_clipboard_shortcut`] intercepts all three
+    /// *before* this function is ever called for them, routing through
+    /// `self.platform_host` instead of wiring an OS clipboard crate in
+    /// here directly — see that method's own doc, and
+    /// [`mikui_core::platform::PlatformHost`]'s module doc, for why.
+    /// `winit::event::Ime` composition events remain genuinely out of
+    /// scope, same as before — `TextEditState::set_composing` remains
+    /// exactly as #185 shipped it, exercised by its own existing unit
+    /// tests, just not yet wired to an `Ime` event from *this*
+    /// declarative-tree entry point.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_focused_text_field_key(
         &mut self,
@@ -2337,6 +2397,198 @@ impl WgpuApp {
         self.caret_blink_last_visible = None;
         true
     }
+
+    /// Ctrl/Cmd+C's and +X's shared read-only half (#447): read the
+    /// focused `TextField`'s selection via `TextEditState::copy`, same
+    /// `from_parts`-on-the-node's-current-value shape as
+    /// [`Self::apply_focused_text_field_key`]. Never mutates `self.core`
+    /// — Ctrl+C never needs to, and Ctrl+X's destructive half is the
+    /// separate [`Self::delete_focused_text_field_selection`], kept apart
+    /// so [`Self::try_clipboard_shortcut`] can order the real clipboard
+    /// write between the two. Returns `None` in the same cases
+    /// [`Self::apply_focused_text_field_key`] returns `false` in (nothing
+    /// focused, the focused node disabled/stale) — plus when there's no
+    /// selection, same as a real OS text field's Ctrl+C/X with nothing
+    /// selected.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn copy_focused_text_field_selection(&self) -> Option<String> {
+        let core = self.core.as_ref()?;
+        let core_ref = core.borrow();
+        let id = core_ref.tree().focused_text_field()?;
+        let (value, caret, anchor) = match core_ref.tree().get(id).map(|n| &n.kind) {
+            Some(NodeKind::TextField(f)) if !f.disabled => (f.value.clone(), f.caret, f.anchor),
+            _ => return None,
+        };
+        crate::text_edit::TextEditState::from_parts(value, caret, anchor).copy()
+    }
+
+    /// Ctrl/Cmd+X's destructive half (#447): delete the focused
+    /// `TextField`'s current selection via `TextEditState::cut`, same
+    /// `from_parts`/`set_text_field_value` shape as
+    /// [`Self::apply_focused_text_field_key`]. Callers must only reach
+    /// this after `self.platform_host.copy_to_clipboard` has already
+    /// *succeeded* for the same selection — see
+    /// [`Self::try_clipboard_shortcut`]'s own doc for why that ordering
+    /// matters (deleting first would lose the text outright if the host
+    /// rejects or can't receive the copy). Returns `false` in the same
+    /// cases [`Self::copy_focused_text_field_selection`] returns `None`
+    /// in.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn delete_focused_text_field_selection(&mut self) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some((id, value, caret, anchor)) = ({
+            let core_ref = core.borrow();
+            core_ref.tree().focused_text_field().and_then(|id| {
+                match core_ref.tree().get(id).map(|n| &n.kind) {
+                    Some(NodeKind::TextField(f)) if !f.disabled => {
+                        Some((id, f.value.clone(), f.caret, f.anchor))
+                    }
+                    _ => None,
+                }
+            })
+        }) else {
+            return false;
+        };
+        let mut state = crate::text_edit::TextEditState::from_parts(value, caret, anchor);
+        if state.cut().is_none() {
+            return false;
+        }
+        core.borrow_mut().tree_mut().set_text_field_value(
+            id,
+            state.text(),
+            state.caret(),
+            state.anchor(),
+        );
+        true
+    }
+
+    /// Ctrl/Cmd+C's/+X's/+V's full interception (#447): checked *before*
+    /// [`Self::apply_focused_text_field_key`] in
+    /// [`Self::window_event`]'s `WindowEvent::KeyboardInput` handling,
+    /// same reason Escape/Tab are checked before it there — that
+    /// function's own #329 guard would otherwise treat all three as just
+    /// another unassigned Ctrl/Cmd-held key and no-op them, so nothing
+    /// would ever reach `self.platform_host` at all.
+    ///
+    /// Returns `None` when `physical_key` isn't one of the three (the
+    /// caller falls through to [`Self::apply_focused_text_field_key`]) or
+    /// when no `TextField` is focused. Returns `Some(mutated)` once a
+    /// field is focused and the key matches — `mutated` tells the caller
+    /// whether to redraw.
+    ///
+    /// Ctrl/Cmd+X's `platform_host.copy_to_clipboard` call happens
+    /// **before** [`Self::delete_focused_text_field_selection`], and that
+    /// delete only runs if the copy returned `Ok` — unlike the pre-#447
+    /// no-op, deleting a selection the host never actually received would
+    /// be silent data loss. `copy_to_clipboard` is synchronous on every
+    /// `PlatformHost` this crate ships (no async native implementation
+    /// exists), so this ordering needs no callback indirection, unlike
+    /// Ctrl/Cmd+V below.
+    ///
+    /// Ctrl/Cmd+V's `platform_host.paste_from_clipboard` is callback-based
+    /// (`PlatformHost`'s own doc explains why: a web host's real
+    /// clipboard read is `Promise`-based) — the callback here closes only
+    /// over a cloned `Rc<RefCell<mikui_core::components::Mikui>>` and a
+    /// shared dirty flag, never `self`, so it stays valid whether the
+    /// host invokes it immediately (true of every `PlatformHost` this PR
+    /// ships) or later. A later-firing callback would still correctly
+    /// mutate the tree, just without this call triggering *this* frame's
+    /// redraw — a documented limitation, not a silent gap, since no async
+    /// native host exists yet to hit it.
+    ///
+    /// Returns `None` — same as "not intercepted, fall through" — when no
+    /// `platform_host` is configured at all (review follow-up on #447):
+    /// without this check, every unconfigured `WgpuApp` would otherwise
+    /// silently reach [`mikui_core::platform::NoopPlatformHost`]-shaped
+    /// behavior nowhere (there is no such default to reach — see the
+    /// `platform_host` field's own doc), but *would* reach a real,
+    /// always-`Ok` host the moment one is configured for literally any
+    /// reason, including one that only wants `share`. Falling through
+    /// lets [`Self::apply_focused_text_field_key`]'s own #329 guard treat
+    /// Ctrl+C/X/V as the unassigned-shortcut no-op they were before this
+    /// issue, exactly preserving pre-#447 behavior until a host is
+    /// actually supplied.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_clipboard_shortcut(&mut self, physical_key: PhysicalKey) -> Option<bool> {
+        if !(self.ctrl_held || self.cmd_held) {
+            return None;
+        }
+        let core = self.core.as_ref()?;
+        core.borrow().tree().focused_text_field()?;
+        let platform_host = self.platform_host.clone()?;
+        match physical_key {
+            PhysicalKey::Code(KeyCode::KeyC) => {
+                if let Some(text) = self.copy_focused_text_field_selection() {
+                    let _ = platform_host.copy_to_clipboard(&text);
+                }
+                Some(false)
+            }
+            PhysicalKey::Code(KeyCode::KeyX) => {
+                let mutated = match self.copy_focused_text_field_selection() {
+                    Some(text) if platform_host.copy_to_clipboard(&text).is_ok() => {
+                        self.delete_focused_text_field_selection()
+                    }
+                    _ => false,
+                };
+                Some(mutated)
+            }
+            PhysicalKey::Code(KeyCode::KeyV) => {
+                let core = Rc::clone(core);
+                let dirty = Rc::new(Cell::new(false));
+                let dirty_flag = Rc::clone(&dirty);
+                platform_host.paste_from_clipboard(Box::new(move |result| {
+                    if let Ok(text) = result {
+                        if apply_clipboard_paste_to_core(&core, &text) {
+                            dirty_flag.set(true);
+                        }
+                    }
+                }));
+                Some(dirty.get())
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Ctrl/Cmd+V's post-callback half (#447): apply clipboard `text` at the
+/// focused `TextField`'s caret via `TextEditState::paste`, same
+/// `from_parts`/`set_text_field_value` shape as
+/// [`WgpuApp::apply_focused_text_field_key`]. A free function (not a
+/// `WgpuApp` method) because [`WgpuApp::try_clipboard_shortcut`]'s
+/// `platform_host.paste_from_clipboard` callback can only close over a
+/// cloned `Rc<RefCell<mikui_core::components::Mikui>>`, never `&mut
+/// WgpuApp` itself — see that method's own doc for why. Returns whether
+/// anything was applied, same cases as
+/// [`WgpuApp::delete_focused_text_field_selection`].
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_clipboard_paste_to_core(
+    core: &Rc<RefCell<mikui_core::components::Mikui>>,
+    text: &str,
+) -> bool {
+    let Some((id, value, caret, anchor)) = ({
+        let core_ref = core.borrow();
+        core_ref.tree().focused_text_field().and_then(|id| {
+            match core_ref.tree().get(id).map(|n| &n.kind) {
+                Some(NodeKind::TextField(f)) if !f.disabled => {
+                    Some((id, f.value.clone(), f.caret, f.anchor))
+                }
+                _ => None,
+            }
+        })
+    }) else {
+        return false;
+    };
+    let mut state = crate::text_edit::TextEditState::from_parts(value, caret, anchor);
+    state.paste(text);
+    core.borrow_mut().tree_mut().set_text_field_value(
+        id,
+        state.text(),
+        state.caret(),
+        state.anchor(),
+    );
+    true
 }
 
 impl std::fmt::Debug for WgpuApp {
@@ -2635,6 +2887,19 @@ impl ApplicationHandler for WgpuApp {
                     return;
                 }
                 if event.state == ElementState::Pressed {
+                    // #447: Ctrl/Cmd+C/X/V, checked before the focused-
+                    // `TextField` path below for the same reason Escape/Tab
+                    // are checked above it — see `try_clipboard_shortcut`'s
+                    // own doc.
+                    if let Some(mutated) = self.try_clipboard_shortcut(event.physical_key) {
+                        if mutated {
+                            self.rebuild_scene_from_tree();
+                            if let Some(state) = self.state.as_ref() {
+                                state.window.request_redraw();
+                            }
+                        }
+                        return;
+                    }
                     // #335: only try scroll-area keys once the focused
                     // `TextField` path (if any) has already declined this
                     // key — Home/End stay the field's own caret-move keys
@@ -6311,5 +6576,245 @@ mod tests {
             .focus_text_field(field);
 
         assert!(!app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyC), Some("c")));
+    }
+
+    // ---- #447: real OS clipboard via `PlatformHost` ----
+
+    /// Test-only [`mikui_core::platform::PlatformHost`] that records every
+    /// `copy_to_clipboard` call instead of touching a real clipboard,
+    /// optionally fails it (`copy_should_fail`), and answers
+    /// `paste_from_clipboard` with whatever `paste_result` was set to —
+    /// same role `mikui_core::platform`'s own `RecordingPlatformHost` test
+    /// double plays there, duplicated here rather than shared since it's
+    /// test-only code in two different crates.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[derive(Default)]
+    struct RecordingPlatformHost {
+        copied: RefCell<Vec<String>>,
+        copy_should_fail: Cell<bool>,
+        paste_result: RefCell<Option<Result<String, String>>>,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl mikui_core::platform::PlatformHost for RecordingPlatformHost {
+        fn copy_to_clipboard(&self, text: &str) -> Result<(), mikui_core::error::MikuiError> {
+            if self.copy_should_fail.get() {
+                return Err(mikui_core::error::MikuiError::generic(
+                    "RecordingPlatformHost: copy_to_clipboard configured to fail",
+                ));
+            }
+            self.copied.borrow_mut().push(text.to_string());
+            Ok(())
+        }
+
+        fn share(
+            &self,
+            _request: mikui_core::platform::ShareRequest,
+        ) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+
+        fn paste_from_clipboard(
+            &self,
+            callback: Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>,
+        ) {
+            callback(match self.paste_result.borrow_mut().take() {
+                Some(Ok(text)) => Ok(text),
+                Some(Err(msg)) => Err(mikui_core::error::MikuiError::generic(msg)),
+                None => Err(mikui_core::error::MikuiError::generic(
+                    "RecordingPlatformHost: no paste_result configured",
+                )),
+            });
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn select_all_via_ctrl_a(app: &mut WgpuApp) {
+        app.ctrl_held = true;
+        assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")));
+        app.ctrl_held = false;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_c_copies_the_selection_through_the_platform_host_without_mutating() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyC)),
+            Some(false)
+        );
+        assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "hi");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_deletes_only_once_the_host_accepts_the_copy() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyX)),
+            Some(true)
+        );
+        assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_with_a_rejected_copy_leaves_the_field_untouched() {
+        // #447 review regression: deleting the selection unconditionally
+        // and only *then* attempting the clipboard write would lose "hi"
+        // outright the moment the host can't actually receive the copy
+        // (no real clipboard, denied permission, …) — Ctrl+X must leave
+        // the field untouched instead, same as this crate's pre-#447
+        // Ctrl+X no-op.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        host.copy_should_fail.set(true);
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyX)),
+            Some(false)
+        );
+        assert!(host.copied.borrow().is_empty());
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "hi");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_pastes_the_hosts_clipboard_text_at_the_caret() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        *host.paste_result.borrow_mut() = Some(Ok("bye".to_string()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyV)),
+            Some(true)
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "bye");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clipboard_shortcuts_without_ctrl_or_cmd_are_not_intercepted() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyC)),
+            None
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clipboard_shortcut_with_nothing_focused_is_not_intercepted() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyC)),
+            None
+        );
+    }
+
+    /// #447 review regression: before `platform_host` defaulted to
+    /// `None` instead of `NoopPlatformHost`, every `WgpuApp` that never
+    /// called `set_platform_host` still reached a real, always-`Ok`
+    /// clipboard host — so Ctrl+X deleted the selection into a void and
+    /// Ctrl+V pasted an empty string over it, both worse than this
+    /// crate's pre-#447 Ctrl/Cmd+C/X/V no-op. With no host configured,
+    /// both must stay a true no-op (`try_clipboard_shortcut` returns
+    /// `None`, falling through to `apply_focused_text_field_key`'s own
+    /// #329 guard), same as every other unassigned Ctrl-held key.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clipboard_shortcuts_with_no_platform_host_configured_stay_a_no_op() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyX)),
+            None
+        );
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyV)),
+            None
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "hi");
     }
 }
