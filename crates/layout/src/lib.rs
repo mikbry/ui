@@ -1625,13 +1625,16 @@ mod tests {
         );
     }
 
-    /// The review's own example of the downstream damage round 3's bug
-    /// caused: "`Align::Center`'s `min()`" reading a `Text` leaf's own
-    /// reported box width. `items-center` centers a Column's children
-    /// along the cross axis using each child's own box width — if that
-    /// width is wrongly reported as the full `avail_width` (round 3's
-    /// bug), centering becomes a no-op (the box already spans the whole
-    /// column, so there's no free space on either side to center within).
+    /// Guards the review's own cited example of where a `Text` leaf's own
+    /// reported box width matters downstream: `Align::Center`'s `min()`.
+    /// Note this does *not* actually discriminate round 3's bug the way
+    /// `text_without_flex_grow_keeps_its_content_width_under_a_stretch_
+    /// aligned_column` above does — `layout_column_children`'s `Align::
+    /// Center` branch already narrows the `avail_width` it hands this
+    /// child to `natural_width(...).min(inner_width)` *before* the `Text`
+    /// arm ever runs, so round 3's `avail_width.max(pad_x * 2.0)` lands on
+    /// the same 16px here regardless. Checked empirically, not just by
+    /// inspection: this test still passes against round 3's own formula.
     #[test]
     fn items_center_centers_a_non_growing_text_leaf_by_its_own_content_width() {
         let mut tree = AppTree::new();
