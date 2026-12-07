@@ -208,40 +208,63 @@ reflects its focus-visible state, no pseudo-class simulation needed.
 under a mismatched focus mode would otherwise silently report a false
 "match" instead of no data at all.
 
-**Settling, not guessing** (`parity-targets.mjs`'s `waitForStyleSettle`):
-the focus target's `box-shadow`/`border-color` (or `outline`, for the
-input/scroll-area recipe) are mid-`transition` for a little while after
-`.focus()` fires, and reading them back too early would capture a value
-neither side's settled recipe ever actually renders. Rather than guessing
-a fixed delay is long enough — still a guess no matter how generous the
-margin — `waitForStyleSettle` polls the focus target's own computed style
-every 20ms until five consecutive reads come back byte-identical (a
-1500ms hard cap guards against a genuinely stuck page). Not
-`document.getAnimations()[...].finished`: verified empirically to hang
-forever under headless Chrome's `--virtual-time-budget` clock, the same
-category of headless-only quirk the "Scroll Area focus ring" row below
-already documents for `:focus-visible` on this exact page. mikui.html/
-shadcn.html's own self-check then asserts the *settled* value both
-differs from the pre-focus baseline (the ring recipe actually fired,
-compared via `focusRingSignature` on both sides of the check — review
-round 4, PR #412 — so it can't trivially pass regardless of whether the
-ring changed) and is still identical a further 100ms later (genuinely
-stable, not a lucky mid-transition read).
+**No transition in flight, not guessed-finished** (review round 5,
+PR #412): the focus target's `box-shadow`/`border-color` (or `outline`,
+for the input/scroll-area recipe) are mid-`transition` for a little while
+after `.focus()` fires, and reading them back too early would capture a
+value neither side's settled recipe ever actually renders. Rounds 3-4
+guessed a fixed delay was long enough, then replaced that with
+`waitForStyleSettle`: polling the focus target's own computed style every
+20ms until five consecutive reads came back byte-identical. Round 4 found
+that comparison vacuous on its own (a shape mismatch let "changed from
+baseline" pass regardless of whether the ring actually changed — fixed by
+comparing via `focusRingSignature` on both sides), and round 5 found a
+deeper problem with the poll itself: instrumenting it with
+`document.timeline.currentTime` showed this sandbox's headless Chrome,
+under `--dump-dom --virtual-time-budget`, can freeze the animation/
+transition clock at an arbitrary intermediate frame for the whole poll
+window — repeated-identical reads can't tell "finished" from "frozen"
+(measured on shadcn.html's button-focus-target at desktop width: roughly
+1 in 13 runs). No amount of extra polling time fixes this, since the
+clock itself might not be advancing at all.
 
-**Known gap, not yet closed** (review round 4, PR #412): instrumenting
-this poll showed that this sandbox's headless Chrome, under `--dump-dom
---virtual-time-budget`, can occasionally freeze the animation/transition
-clock itself (`document.timeline.currentTime` stops advancing, independent
-of `performance.now()`/timers) for the whole 1500ms cap. When that
-happens, `waitForStyleSettle` polls N identical reads of a value that is
-actually still at its pre-focus starting frame, not the real final one —
-repeated-identical can't tell "finished" from "frozen." Measured on
-shadcn.html's button-focus-target at desktop width: roughly 1 in 13 runs.
-A longer wait doesn't fix this (the freeze can last the whole cap
-regardless of its size); closing it properly means either disabling the
-transition for the capture entirely or force-finishing it via the Web
-Animations API, both of which change what this mechanism verifies, so
-that decision is intentionally left open rather than picked here.
+Round 5's fix removes the thing being guessed about instead of guessing
+harder: `?computed=1`'s capture path (only — not the plain screenshot
+path) injects a `*, *::before, *::after { transition: none !important;
+animation: none !important; }` override and forces a style flush
+*before* `.focus()` runs (`parity-targets.mjs`'s
+`disableTransitionsForCapture`), so there is no transition left to
+finish — the computed value read immediately after `.focus()` already is
+the final one, under any clock behavior.
+`document.getAnimations().length === 0` is asserted right after focus as
+direct proof nothing is mid-flight that could freeze. The override only
+affects this capture step's own measurement reliability, not what #406
+actually compares: `PROPERTIES` never reads a `transition-*` property, so
+it can't mask the real gap #427 tracks (mikui-web's text-field/
+scroll-area CSS having no transitions at all).
+
+A second, independent check closes a gap every round since round 1 left
+open: comparing the settled value against its *unfocused* baseline only
+proves it changed, not that it changed to the *correct* value — exactly
+the kind of bug a shape mismatch could hide for two rounds.
+`captureExpectedFocusRingSignature` builds an independently-authored probe
+per side (mikui: a literal copy of the `.btn.parity-btn:focus-visible`/
+`.text-field:focus-visible` declaration text, applied with no focus
+needed at all; shadcn: a fresh element carrying only the focus-ring-
+relevant utility classes copied from button.tsx's/input.tsx's own class
+strings, given its own real keyboard focus since Tailwind's ring
+composite needs a real `:focus-visible` match to resolve) and reads that
+probe's own `focusRingSignature` back as the known-correct value, derived
+live from the same theme-scoped CSS cascade rather than a hardcoded
+color/spread that would need its own copy per theme. The shadcn probe is
+focused only *after* `captureReport` has already read the real target —
+focusing it earlier would steal `document.activeElement` away from the
+target `captureReport` itself still needs to match `:focus-visible`.
+mikui.html/shadcn.html's own self-check asserts the real target's value
+both differs from its pre-focus baseline and equals this probe-derived
+expected value. `waitForStyleSettle` and its `SETTLE_POLL_INTERVAL_MS`/
+`SETTLE_STABLE_READS`/`SETTLE_MAX_WAIT_MS` tuning (rounds 3-4) are removed
+entirely — the two approaches don't coexist.
 
 **Normalization** (`compare-lib.mjs`, `node --test`-covered in
 `compare-lib.test.mjs`): two corrections keep "any difference is a finding"
@@ -286,11 +309,14 @@ It exits non-zero when it finds any — useful for a future CI job (see
 already finds real, previously-undocumented gaps worth filing as follow-ups
 rather than this run being "clean": every button's `line-height`/vertical
 `padding` versus button.tsx's own recipe; every input's `line-height`,
-vertical `padding`, `box-shadow`, and (in light mode) `background-color`
-versus input.tsx's own recipe; the input focus-target's `border-color`
-mismatching its own ring color; and the already-documented Card corner-
-radius gap (see the comparison table below) confirmed computationally
-rather than by eye.
+vertical `padding`, `box-shadow`, and `background-color` versus input.tsx's
+own recipe; and the already-documented Card corner-radius gap (see the
+comparison table below) confirmed computationally rather than by eye. (An
+earlier draft of this list also named the input focus-target's
+`border-color` mismatching its own ring color — review round 5, PR #412
+found that finding no longer reproduces under the round 5 capture fix,
+likely an artifact of the settle-poll mechanism that fix replaced, not a
+real gap; removed from this list accordingly.)
 
 ## Host-side contract test
 

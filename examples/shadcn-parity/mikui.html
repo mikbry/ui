@@ -60,12 +60,19 @@
       const focusParam = params.get('focus');
       const focusMode = focusParam === 'input' || focusParam === 'invalid' ? focusParam : 'button';
       const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget }[focusMode];
+      // #406 review round 5: disable all transitions/animations before
+      // focusing, so the value read immediately after `.focus()` below
+      // already is the final one under any clock behavior — no settle-
+      // poll needed, and no risk of reading a frozen mid-transition frame
+      // (see parity-targets.mjs's `disableTransitionsForCapture` doc for
+      // the settle-poll approach this replaces and why it was replaced).
+      if (computedMode) parityTargets.disableTransitionsForCapture(focusTarget);
       // Capturing the baseline with `focusRingSignature` itself (not an ad
       // hoc hand-rolled subset of its fields) before `.focus()` is what
       // makes the "did it actually change" assertion further down
-      // apples-to-apples against `waitForStyleSettle`'s own signature,
-      // rather than comparing two differently-shaped strings that could
-      // never be equal regardless of whether the ring changed at all.
+      // apples-to-apples, rather than comparing two differently-shaped
+      // strings that could never be equal regardless of whether the ring
+      // changed at all (review round 4).
       const focusRingBaseline = computedMode ? parityTargets.focusRingSignature(focusTarget) : null;
       focusTarget.focus();
       const disabled = [...document.querySelectorAll('.btn-primary')].find((b) => b.disabled);
@@ -94,36 +101,40 @@
       assert(scrollArea.scrollHeight > scrollArea.clientHeight, 'scroll area content overflows its bounded height');
 
       if (computedMode) {
-        // #406 review round 3: verify the focus-ring transition has
-        // actually finished, not guess a wait is long enough — see
-        // parity-targets.mjs's `waitForStyleSettle`/`SETTLE_POLL_INTERVAL_MS`
-        // doc for why this polls computed style values directly instead of
-        // a fixed delay or `document.getAnimations()[...].finished` (the
-        // latter verified to hang forever under headless Chrome's
-        // `--virtual-time-budget` clock), and for a known, disclosed gap
-        // in this approach (round 4, PR #412) that a longer wait can't fix.
-        const { captureReport, waitForStyleSettle, focusRingSignature } = parityTargets;
-        const settledSignature = await waitForStyleSettle(focusTarget);
-
-        // Regression test for the settle-poll itself: assert the *actual
-        // settled* focus-ring values, not just that captureReport grabbed
-        // some value. The baseline is captured with `focusRingSignature`
-        // itself (round 4, PR #412) so this comparison is apples-to-apples
-        // against `waitForStyleSettle`'s own signature, not two
-        // differently-shaped strings that could never be equal regardless
-        // of whether the ring changed at all.
+        // #406 review round 5: with transitions disabled (above) before
+        // `.focus()` fired, the value read right now already is the final
+        // one — read it first (forces Chrome to actually resolve style),
+        // then confirm nothing is mid-flight that could have frozen: see
+        // parity-targets.mjs's `disableTransitionsForCapture` doc for the
+        // round 3-4 settle-poll this replaces, and why.
+        const { captureReport, focusRingSignature, captureExpectedFocusRingSignature } = parityTargets;
+        const actualSignature = focusRingSignature(focusTarget);
         assert(
-          settledSignature !== focusRingBaseline,
-          'focus target focus-ring (box-shadow/border-color/outline) changed from its unfocused baseline once settled (focus-ring recipe actually fired)',
+          document.getAnimations().length === 0,
+          'no animation/transition is in flight on focus (transitions are disabled for this capture)',
         );
-        await new Promise((resolve) => setTimeout(resolve, 100));
         assert(
-          focusRingSignature(focusTarget) === settledSignature,
-          'focus target focus-ring (box-shadow/border-color/outline) is still the settled value 100ms later (genuinely stable, not a lucky mid-transition read)',
+          actualSignature !== focusRingBaseline,
+          'focus target focus-ring (box-shadow/border-color/outline) changed from its unfocused baseline (focus-ring recipe actually fired)',
         );
 
         const report = captureReport('mikui', focusMode);
         document.getElementById('computed-report').textContent = JSON.stringify(report);
+
+        // Assert against the actual expected recipe value, not just
+        // "changed from baseline" (round 1-4's weaker check, which is
+        // exactly what let the round 4 shape-mismatch bug slip through
+        // undetected for two rounds) — via an independently-authored
+        // probe, never the real target itself. Run only after captureReport
+        // above: see captureExpectedFocusRingSignature's doc for why.
+        const expectedSignature = captureExpectedFocusRingSignature('mikui', focusMode, focusTarget);
+        focusTarget.focus(); // restore: the probe above may have stolen it
+        if (expectedSignature !== null) {
+          assert(
+            actualSignature === expectedSignature,
+            'focus target focus-ring (box-shadow/border-color/outline) matches the independently-authored expected recipe value',
+          );
+        }
       }
 
       result.textContent = 'PASS';

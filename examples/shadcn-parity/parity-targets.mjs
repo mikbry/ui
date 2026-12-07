@@ -128,45 +128,17 @@ export const NOT_COMPARABLE = [
   },
 ];
 
-/**
- * Settle-poll tuning for #406's focus-ring capture (review round 3 on
- * PR #412): a longer fixed wait before reading `getComputedStyle` back is
- * still a guess, not a verification, no matter how generous the margin.
- * This instead polls the focused element's own `boxShadow`/
- * `borderTopColor` — the two properties mikui.css's `.btn:focus-visible`
- * rule and shadcn's `focus-visible:border-ring`/`focus-visible:ring-*`
- * utilities both actually drive through a real CSS `transition` (see
- * mikui.css's `.btn.parity-btn` rule and button.tsx's/input.tsx's own
- * `transition-all`/`transition-[color,box-shadow]`) — until
- * `SETTLE_STABLE_READS` consecutive reads, `SETTLE_POLL_INTERVAL_MS` apart,
- * come back byte-identical. Not `document.getAnimations()[...].finished`:
- * verified (see mikui.html's/shadcn.html's own module doc) that it hangs
- * forever under headless Chrome's `--virtual-time-budget` clock — this
- * reads computed style values directly in a loop instead, which depends
- * on no browser API that clock breaks. `SETTLE_MAX_WAIT_MS` is only a
- * last-resort cap so a genuinely stuck page can't hang the capture
- * forever; it is not what does the verifying, so a run that hits it still
- * returns whatever the last read was rather than throwing — a stuck page
- * is already a correctness problem this poll can't solve by waiting
- * longer, and the regression assertions in mikui.html/shadcn.html (not
- * this function) are what actually catch a value that never settled.
- */
-export const SETTLE_POLL_INTERVAL_MS = 20;
-const SETTLE_STABLE_READS = 5;
-const SETTLE_MAX_WAIT_MS = 1500;
-
 /** Covers both of this fixture's actual focus-ring recipes: mikui.css's
  * `.btn:focus-visible` rule (button-focus-target) changes `box-shadow`/
- * `border-color` under a real `transition`, but `crates/web/styles.css`'s
- * `.text-field:focus-visible`/`.scroll-area:focus-visible` rules
- * (input-focus-target) change `outline` instead — with no `transition`
- * property on `.text-field` at all. Reading only box-shadow/border-color
- * would never show a difference for an input-focus-target run, making the
- * "actually changed" regression assertion in mikui.html/shadcn.html
- * falsely fail even though the (outline) ring genuinely did paint —
- * reading both covers whichever property this run's target actually uses.
- * Exported so mikui.html/shadcn.html can capture an unfocused baseline
- * with the exact same signature `waitForStyleSettle` polls for. */
+ * `border-color`, but `crates/web/styles.css`'s `.text-field:focus-visible`/
+ * `.scroll-area:focus-visible` rules (input-focus-target) change `outline`
+ * instead. Reading only box-shadow/border-color would never show a
+ * difference for an input-focus-target run, making the "actually changed"
+ * regression assertion in mikui.html/shadcn.html falsely fail even though
+ * the (outline) ring genuinely did paint — reading both covers whichever
+ * property this run's target actually uses. Exported so mikui.html/
+ * shadcn.html can capture an unfocused baseline, and read the focused
+ * value back, with one shared definition of what "the focus ring" means. */
 export function focusRingSignature(el) {
   const style = getComputedStyle(el);
   return [
@@ -179,62 +151,162 @@ export function focusRingSignature(el) {
 }
 
 /**
- * Resolves once `el`'s `focusRingSignature` has read identically
- * `SETTLE_STABLE_READS` times in a row (or `SETTLE_MAX_WAIT_MS` has
- * elapsed), returning that signature. Call on the page's current focus
- * target before `captureReport`, so its box-shadow/border-color are read
- * back only once the focus-ring transition has actually finished, not
- * guessed-finished.
+ * Injects a document-wide `transition: none !important; animation: none
+ * !important` override and forces a style flush on `el` — review round 5's
+ * (#406, PR #412) fix for a problem rounds 3-4's settle-poll
+ * (`waitForStyleSettle`, removed in round 5) could never fully rule out:
+ * under headless Chrome's `--virtual-time-budget` clock, a CSS transition
+ * can freeze at an arbitrary intermediate frame, and polling the same
+ * (frozen, non-final) value twice in a row is indistinguishable from "the
+ * transition genuinely finished" — no amount of extra poll time fixes
+ * that, since the clock itself might not be advancing. Disabling every
+ * transition/animation before `.focus()` removes the thing being guessed
+ * about instead of guessing harder: the computed value read immediately
+ * after `.focus()` already *is* the final value, under any clock
+ * behavior, because there is no transition left to finish.
  *
- * KNOWN GAP (#406 review round 4, PR #412, not fixed — see the PR thread
- * for the investigation and the decision on how to proceed): instrumenting
- * this poll with `document.timeline.currentTime` showed that this sandbox's
- * headless Chrome, run with `--dump-dom --virtual-time-budget`, can freeze
- * the animation/transition clock indefinitely (observed up to the full
- * `SETTLE_MAX_WAIT_MS`), independent of `performance.now()`/`setTimeout`,
- * which keep advancing normally. When that happens, this function
- * correctly polls N-stable-reads of a value that is actually still at (or
- * near) its pre-focus starting frame, not the true final value — and
- * returns it as if settled, because repeated-identical reads can't tell
- * "finished" from "frozen." Measured for shadcn.html's button-focus-target
- * at desktop width: roughly 1 in 3 runs. The existing regression
- * assertions in mikui.html/shadcn.html mostly don't catch this (a frozen
- * mid-transition frame usually serializes differently from the literal
- * pre-focus baseline, so "differs from baseline" still passes; the frozen
- * value has already been stable far longer than the 100ms recheck
- * window). Racing the poll against `requestAnimationFrame` made the freeze
- * *more* frequent, not less, which points at the browser's own rendering
- * pipeline rather than anything pollable from script. The fixes that would
- * actually close this (disabling the transition for the capture, or
- * force-finishing it via the Web Animations API) change what this
- * mechanism verifies, so they're left for a deliberate decision rather
- * than applied here.
+ * Call only in the `?computed=1` capture path, before `.focus()` — never
+ * in the plain screenshot path, which still wants the real transition for
+ * what gets screenshotted. The override is `*`-wide and `!important` so it
+ * wins regardless of specificity, but it only affects *this capture step's
+ * own measurement reliability*: `PROPERTIES` above never reads a
+ * `transition-*` property, so it can't mask the real, separately-tracked
+ * gap #427 covers (mikui-web's text-field/scroll-area CSS having no
+ * transitions at all) — if a `transition-*` property is ever added to
+ * `PROPERTIES`, it must be captured before this override runs, or this
+ * comment's claim stops holding.
  */
-export async function waitForStyleSettle(el) {
-  let last = null;
-  let stableCount = 0;
-  const start = performance.now();
-  for (;;) {
-    const current = focusRingSignature(el);
-    if (current === last) {
-      stableCount += 1;
-      if (stableCount >= SETTLE_STABLE_READS) return current;
-    } else {
-      stableCount = 0;
-    }
-    last = current;
-    if (performance.now() - start >= SETTLE_MAX_WAIT_MS) return current;
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_INTERVAL_MS));
+export function disableTransitionsForCapture(el) {
+  const style = document.createElement('style');
+  style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+  document.head.appendChild(style);
+  // Force Chrome to actually resolve style under the override before the
+  // caller proceeds to `.focus()` — reading any computed value back forces
+  // that resolution; the specific property read doesn't matter.
+  void getComputedStyle(el).boxShadow;
+}
+
+/**
+ * Independently-authored focus-ring recipes for the "equals the actual
+ * expected value" check below — not derived from the element being
+ * tested, so a regression in its real CSS/markup shows up as a mismatch
+ * instead of trivially matching itself (the failure mode a same-element
+ * clone would have: changing mikui.css's `3px` to `2px` would change what
+ * a clone of that same element computes too, so clone-vs-real could never
+ * catch it — the exact reasoning that ruled out a clone-based oracle
+ * before one was ever built).
+ *
+ * mikui: a literal copy of mikui.css's `.btn.parity-btn:focus-visible` and
+ * crates/web/styles.css's `.text-field:focus-visible` declarations —
+ * `var(--ring)`/`color-mix()` still resolve live against whichever theme
+ * is active; only the selector/pseudo-class matching is bypassed.
+ *
+ * shadcn: not a hand-reconstructed box-shadow formula. Reading
+ * dist/shadcn.css directly (not guessed from memory of Tailwind's ring
+ * technique — the exact kind of guess this directory's README documents
+ * going wrong before #406) showed `.shadow-xs` and the three
+ * `focus-visible:ring-*`/`border-ring` utilities all write into the *same*
+ * composite `box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow),
+ * var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)`
+ * expression, so input.tsx's `shadow-xs` layers into the exact property
+ * the ring utilities do — a hand-derived formula that missed this would
+ * silently drop that layer for the input recipe alone. Only the utility
+ * classes `dist/shadcn.css` shows actually feed `boxShadow`/`borderColor`
+ * are listed below, not the full class string, so an unrelated class
+ * change elsewhere (padding, color) can't make this list stale.
+ */
+const EXPECTED_FOCUS_RING = {
+  mikui: {
+    button:
+      'outline: none; border-color: var(--ring); ' +
+      'box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);',
+    input:
+      'border-color: var(--ring, #3b82f6); outline: 2px solid transparent; outline-offset: 2px; ' +
+      'box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);',
+  },
+  shadcn: {
+    button: ['outline-none', 'focus-visible:border-ring', 'focus-visible:ring-[3px]', 'focus-visible:ring-ring/50'],
+    // Same three ring utilities as button, plus `shadow-xs` — see this
+    // module's doc above for why that needs including too.
+    input: [
+      'outline-none',
+      'shadow-xs',
+      'focus-visible:border-ring',
+      'focus-visible:ring-[3px]',
+      'focus-visible:ring-ring/50',
+    ],
+  },
+};
+
+/**
+ * Returns the known-correct `focusRingSignature` for `side`'s `mode`
+ * recipe (`null` if this `(side, mode)` isn't covered — today, only
+ * `'button'`/`'input'`, matching the two modes `compare-computed-
+ * styles.mjs` actually drives; `'invalid'`'s extra aria-invalid-ring
+ * interaction is deliberately not covered, see its mikui.html/shadcn.html
+ * call site), via a disposable probe element of the same tag as `el`,
+ * appended to `document.body` so theme-scoped custom properties
+ * (`--ring`, `.dark`) resolve the same way they would for the real
+ * element.
+ *
+ * mikui's probe is never focused — its recipe is applied directly as
+ * inline style, so there's nothing to steal `document.activeElement` away
+ * from. shadcn's probe *is* given real focus, since its ring composite
+ * depends on several `--tw-ring-*` custom properties that only a real
+ * `:focus-visible` match sets (see the module doc above: reading
+ * dist/shadcn.css showed a hand-derived formula would also have to
+ * replicate the `shadow-xs` layer for the input recipe, not just the ring
+ * utilities — real focus gets both for free from the same compiled CSS).
+ * Call only
+ * *after* `captureReport` has already read the real focus target —
+ * focusing this probe moves `document.activeElement` away from it, which
+ * would make a `focusMode`-matching target in `TARGETS` stop matching
+ * `:focus-visible` mid-capture, the exact "steals focus" bug an earlier
+ * draft of this mechanism hit (see the PR thread).
+ *
+ * `outlineColor` (one of `focusRingSignature`'s five fields) resolves to
+ * `currentColor` whenever a recipe's `outline` is `none`/unset rather than
+ * an explicit color (mikui's button recipe; shadcn's `outline-none`
+ * utility only sets `outline-style`, not `outline-color` — confirmed by
+ * reading dist/shadcn.css), so it tracks the element's inherited `color`,
+ * which has nothing to do with the focus ring itself. A bare probe with no
+ * other styling resolves a *different* `color` than the real target (a
+ * white button label vs. this probe's default near-black), which would
+ * fail the signature comparison below over a property neither recipe
+ * actually varies by focus state. Copying the real element's own resolved
+ * `color` onto the probe — not any part of its focus-ring recipe —
+ * neutralizes that, without affecting the box-shadow/border-color
+ * comparison this function actually exists to verify.
+ */
+export function captureExpectedFocusRingSignature(side, mode, el) {
+  const recipe = EXPECTED_FOCUS_RING[side]?.[mode];
+  if (!recipe) return null;
+
+  const probe = document.createElement(el.tagName);
+  document.body.appendChild(probe);
+  probe.style.color = getComputedStyle(el).color;
+  if (typeof recipe === 'string') {
+    probe.style.cssText += `;${recipe}`;
+  } else {
+    probe.classList.add(...recipe);
+    probe.focus();
   }
+  probe.style.position = 'fixed';
+  probe.style.top = '-9999px';
+  probe.style.left = '-9999px';
+  const signature = focusRingSignature(probe);
+  probe.remove();
+  return signature;
 }
 
 /**
  * Captures `PROPERTIES` for every `TARGETS` entry on whichever side this
  * page is (`side`: `'mikui'` or `'shadcn'`), under the page's current
  * `?focus=` mode. Call only after the page's own self-check has already
- * passed and `waitForStyleSettle` above has resolved on the current focus
- * target, so no Tailwind `transition-all`/`transition-[color,box-shadow]`
- * is still mid-flight.
+ * passed and, in `?computed=1` mode, after `disableTransitionsForCapture`
+ * has run and `.focus()` has fired — see that function's doc above for why
+ * this capture path disables transitions outright rather than waiting for
+ * one to finish.
  *
  * Hard-fails (throws) on a selector matching zero or more than one element,
  * or on a `focusMode` target that doesn't actually match `:focus-visible`
