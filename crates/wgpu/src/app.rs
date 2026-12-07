@@ -2098,6 +2098,63 @@ impl WgpuApp {
             .set_text_field_value(node_id, &value, caret, Some(anchor))
     }
 
+    /// `WindowEvent::MouseInput`'s `ElementState::Released` arm's full
+    /// decision, factored out so it's callable from a unit test without a
+    /// live `ActiveEventLoop`/window (same rationale as
+    /// [`WgpuApp::on_about_to_wait_tick`]) — the regression this exists
+    /// for (#446 follow-up) only reproduces by actually driving this
+    /// release logic with a cursor outside the dragged field's own rect,
+    /// not by poking [`WgpuApp::begin_text_field_drag`]/
+    /// [`WgpuApp::extend_text_field_drag_selection`] directly. Returns
+    /// whether the caller should rebuild the scene and request a redraw.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
+        // #446 regression: a release that ends a text-field drag can
+        // land outside the field's own rect (dragging past its edge) —
+        // capture which field (if any) was mid-drag BEFORE clearing, so
+        // that case is handled as completing the drag rather than
+        // falling through to the ordinary click-miss path below, which
+        // would otherwise blur it.
+        let drag_node = self.text_field_drag.take().map(|(node, _)| node);
+        // #335: ending a drag is not a click — it must not fire an
+        // action or blur a focused text field just because the release
+        // landed outside every hit-test entry.
+        if self.end_scroll_thumb_drag() {
+            return false;
+        }
+        let click = self.pointer.on_release(&self.hit_tests, cursor);
+        // #366: `on_release` clears the armed slot unconditionally (win
+        // or lose) — fold that into this release's own rebuild decision
+        // below.
+        let armed_changed = self.update_armed_node();
+        // #312/#446: a click on a `TextField` focuses it instead of
+        // firing (text fields never carry an action); a click anywhere
+        // else — a `None` miss, or a hit on some other node — blurs
+        // whichever field was focused, matching a real `<input>` losing
+        // focus to a click elsewhere on the page. A release that
+        // completes a text-field drag (`drag_node`) always resolves to
+        // that same field instead of `click`'s node — `on_release` only
+        // fires when the release lands back on the armed node, so this
+        // only ever overrides the miss case, never disagrees with a real
+        // hit.
+        let focus_target = drag_node.or_else(|| click.map(|c| c.node));
+        let focus_changed = self.handle_text_field_focus_click(focus_target);
+        // #388: a click's keyboard-focus consequence, independent of
+        // `focus_changed`'s text-editing one above — see
+        // `sync_focused_node_on_click`'s own doc for why a Button click
+        // still clears a stale Tab-focus ring even though it changes
+        // nothing `handle_text_field_focus_click` cares about.
+        let keyboard_focus_changed = self.sync_focused_node_on_click(focus_target);
+        let Some(click) = click else {
+            // Release on different node / empty space / after cancel —
+            // armed slot already cleared inside `on_release`. Nothing to
+            // fire, but a drag that just completed (or a focus/armed
+            // change) still needs a repaint.
+            return focus_changed || keyboard_focus_changed || armed_changed || drag_node.is_some();
+        };
+        self.fire_action(click) || focus_changed || keyboard_focus_changed || armed_changed
+    }
+
     /// Blur whichever `TextField` is focused, if any (#312). Returns
     /// whether anything actually changed.
     ///
@@ -2588,59 +2645,7 @@ impl ApplicationHandler for WgpuApp {
                         }
                     }
                     ElementState::Released => {
-                        self.text_field_drag = None;
-                        // #335: ending a drag is not a click — it must
-                        // not fire an action or blur a focused text field
-                        // just because the release landed outside every
-                        // hit-test entry.
-                        if self.end_scroll_thumb_drag() {
-                            return;
-                        }
-                        let click = self.pointer.on_release(&self.hit_tests, cursor);
-                        // #366: `on_release` clears the armed slot
-                        // unconditionally (win or lose) — fold that into
-                        // this release's own rebuild decision below.
-                        let armed_changed = self.update_armed_node();
-                        // #312: a click on a `TextField` focuses it instead
-                        // of firing (text fields never carry an action);
-                        // a click anywhere else — a `None` miss, or a hit
-                        // on some other node — blurs whichever field was
-                        // focused, matching a real `<input>` losing focus
-                        // to a click elsewhere on the page.
-                        let focus_changed =
-                            self.handle_text_field_focus_click(click.map(|c| c.node));
-                        // #388: a click's keyboard-focus consequence,
-                        // independent of `focus_changed`'s text-editing
-                        // one above — see `sync_focused_node_on_click`'s
-                        // own doc for why a Button click still clears a
-                        // stale Tab-focus ring even though it changes
-                        // nothing `handle_text_field_focus_click` cares
-                        // about.
-                        let keyboard_focus_changed =
-                            self.sync_focused_node_on_click(click.map(|c| c.node));
-                        let Some(click) = click else {
-                            if focus_changed || keyboard_focus_changed || armed_changed {
-                                self.rebuild_scene_from_tree();
-                                if let Some(state) = self.state.as_ref() {
-                                    state.window.request_redraw();
-                                }
-                            }
-                            // Release on different node / empty space /
-                            // after cancel — armed slot already cleared
-                            // inside `on_release`. Nothing to fire.
-                            return;
-                        };
-                        if self.fire_action(click)
-                            || focus_changed
-                            || keyboard_focus_changed
-                            || armed_changed
-                        {
-                            // Action requested a redraw — rebuild from
-                            // the (now-dirty) tree and ask winit for a
-                            // redraw. The `request_redraw` call is made
-                            // HERE in the event loop, NOT from inside
-                            // the action closure (Sprint 4 anti-pattern
-                            // guard).
+                        if self.handle_mouse_release(cursor) {
                             self.rebuild_scene_from_tree();
                             if let Some(state) = self.state.as_ref() {
                                 state.window.request_redraw();
@@ -6022,6 +6027,53 @@ mod tests {
 
         assert!(app.text_field_drag.is_none());
         assert!(!app.extend_text_field_drag_selection(50.0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn releasing_a_drag_outside_the_field_keeps_it_focused_instead_of_blurring() {
+        use crate::types::Point;
+
+        // #446 follow-up regression (post-merge codex review): the
+        // release handler used to clear `text_field_drag` before
+        // computing the click/focus decision, so a release that lands
+        // past the field's own edge — `on_release` sees no hit-test
+        // entry there — fell through to the ordinary "clicked
+        // elsewhere" blur path even though the user never actually left
+        // this field's drag gesture.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let press = Point::new(field_rect.origin.x + 5.0, field_rect.origin.y + 5.0);
+
+        let armed = app.pointer.on_press(&app.hit_tests, press);
+        app.text_field_drag = app.begin_text_field_drag(armed, press.x);
+        assert!(
+            app.text_field_drag.is_some(),
+            "the press landed on the field"
+        );
+
+        let release = Point::new(field_rect.origin.x + field_rect.size.width + 500.0, press.y);
+        assert!(
+            app.handle_mouse_release(release),
+            "completing a drag still needs a repaint"
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(
+            core_ref.tree().focused_text_field(),
+            Some(field),
+            "a release that completes a text-field drag must not blur it"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]

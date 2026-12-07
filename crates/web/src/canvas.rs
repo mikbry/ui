@@ -523,24 +523,31 @@ impl CanvasApp {
     /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`.
     fn on_pointer_up(&mut self, x: f64, y: f64) {
         self.pointer_press_active = false;
-        self.text_field_drag = None;
+        // #446 regression: a release that ends a text-field drag can
+        // land outside the field's own rect (dragging past its edge) —
+        // capture which field (if any) was mid-drag BEFORE clearing, so
+        // that case is handled as completing the drag rather than
+        // falling through to the ordinary click-miss path below, which
+        // would otherwise blur it.
+        let drag_node = self.text_field_drag.take().map(|(node, _)| node);
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
         let click = self.pointer.on_release(&self.hit_tests, cursor);
-        // #372: a click on a `TextField` focuses it instead of firing (text
-        // fields never carry an action); a click anywhere else — a miss, or
-        // a hit on some other node — blurs whichever field was focused.
-        // Decided regardless of whether `click` also fires an action, same
-        // as the native `WgpuApp`'s own `MouseInput` handling.
-        self.handle_text_field_focus_click(click.map(|c| c.node));
+        // #372/#446: a click on a `TextField` focuses it instead of firing
+        // (text fields never carry an action); a click anywhere else — a
+        // miss, or a hit on some other node — blurs whichever field was
+        // focused. Decided regardless of whether `click` also fires an
+        // action, same as the native `WgpuApp`'s own `MouseInput` handling.
+        let focus_target = text_field_release_focus_target(drag_node, click.map(|c| c.node));
+        self.handle_text_field_focus_click(focus_target);
         // #391: a click's keyboard-focus consequence, independent of the
         // text-editing one above — see `clicked_keyboard_focus`'s own doc
         // for why a `Button` click still clears a stale Tab-focus ring even
         // though it changes nothing `handle_text_field_focus_click` cares
         // about, same as the native `WgpuApp::sync_focused_node_on_click`.
-        self.focused_node = clicked_keyboard_focus(self.core.tree(), click.map(|c| c.node));
+        self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         if let Some(click) = click {
             self.fire_action(click);
         }
@@ -1112,6 +1119,29 @@ fn focus_or_blur_text_field(tree: &mut AppTree, clicked: Option<NodeId>) -> bool
         Some(id) => tree.focus_text_field(id),
         None => tree.blur_text_field(),
     }
+}
+
+/// Resolve what [`CanvasApp::on_pointer_up`] should feed into both of its
+/// focus decisions ([`focus_or_blur_text_field`] / [`clicked_keyboard_focus`])
+/// for this release — `drag_node` is whichever `TextField` (if any) was
+/// mid-drag-selection before this release, `click` is whatever node the
+/// pointer's own hit-test resolved the release to (`None` on a miss).
+/// Split out, same rationale as [`focus_or_blur_text_field`] itself, so
+/// the #446 follow-up regression below is testable without a
+/// `CanvasApp`/`HtmlCanvasElement`: a release that completes a
+/// text-field drag can land outside that field's own rect (dragging
+/// past its edge), where `click` is `None` — exactly the shape of a
+/// miss on empty space — so always preferring `drag_node` is what keeps
+/// that release from blurring the field it was still mid-drag inside.
+/// `click` can never name a *different* `TextField` than `drag_node`
+/// when both are `Some`: the underlying `PointerState::on_release` only
+/// ever produces a hit when the release lands back on the same node the
+/// press armed, which is the same node `drag_node` was seeded from.
+fn text_field_release_focus_target(
+    drag_node: Option<NodeId>,
+    click: Option<NodeId>,
+) -> Option<NodeId> {
+    drag_node.or(click)
 }
 
 /// Translate a DOM `KeyboardEvent.key` string into the shared
@@ -1946,6 +1976,38 @@ mod tests {
         assert!(focus_or_blur_text_field(app.tree_mut(), Some(field)));
         // A miss (empty space, or a hit on some other node) blurs it.
         assert!(focus_or_blur_text_field(app.tree_mut(), None));
+        assert_eq!(app.tree().focused_text_field(), None);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn releasing_a_drag_outside_the_field_keeps_it_focused_instead_of_blurring() {
+        // #446 follow-up regression (post-merge codex review):
+        // `on_pointer_up` used to feed `focus_or_blur_text_field` straight
+        // from `click` (the pointer release's own hit-test), so a release
+        // past the dragged field's own edge — where `click` is `None`,
+        // the same shape as a miss on empty space — blurred the field it
+        // was still mid-drag-selecting inside. `text_field_release_focus_target`
+        // always prefers the in-progress drag's own node over that miss.
+        let (mut app, field) = text_field_app();
+        assert!(focus_or_blur_text_field(app.tree_mut(), Some(field)));
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+
+        let focus_target = text_field_release_focus_target(Some(field), None);
+        assert!(!focus_or_blur_text_field(app.tree_mut(), focus_target));
+        assert_eq!(
+            app.tree().focused_text_field(),
+            Some(field),
+            "a release that completes a text-field drag must not blur it"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_genuine_miss_with_no_drag_in_progress_still_blurs() {
+        let (mut app, field) = text_field_app();
+        assert!(focus_or_blur_text_field(app.tree_mut(), Some(field)));
+
+        let focus_target = text_field_release_focus_target(None, None);
+        assert!(focus_or_blur_text_field(app.tree_mut(), focus_target));
         assert_eq!(app.tree().focused_text_field(), None);
     }
 
