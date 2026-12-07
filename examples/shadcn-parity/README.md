@@ -243,6 +243,20 @@ TrueType face can be, since that stack resolves to whatever sans-serif
 font the visiting OS/browser supplies — but it's a representative,
 narrow-decoder-compatible general sans rather than a display face.
 
+**`ScrollArea` scrollbar mis-sizing (#414).** Before #380/#419 landed the
+`w-*` width scale above, a flex-column child with no explicit width
+stretched to the column's full cross-axis size by default (the same
+default `h-48`'s own height axis would hit without an explicit height).
+`scroll_area()`'s canvas fixture had no width class, so its box stretched
+to the whole canvas instead of the DOM pane's 320px (`width: 20rem`) box,
+and the scrollbar track `render_scroll_area` paints landed at the canvas's
+far-right edge instead of right after the item rows — confirmed via
+`screenshots/webgpu-scroll-area-414-{before,after}.png`. The fixture's own
+`w-80` class above (landed with #419, same fix this issue called for)
+already resolves it; this issue's own contribution is the scrollbar/
+scene-primitive regression tests confirming the track sits at the box's
+own right edge, not the canvas's.
+
 **`ScrollArea.shrink-0` (#374 review round 2).** Real CSS-pixel-matched
 spacing on the card/button-row/input-row above the `ScrollArea` means that
 column's unshrinkable content (`layout_container`'s doc: a plain `View`/
