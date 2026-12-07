@@ -115,7 +115,9 @@ mod tessellation;
 pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
 pub use high_level::Mikui;
-pub use pointer::{hit_test, text_field_caret_hit, ClickHit, PointerState};
+pub use pointer::{
+    cursor_for_hit, hit_test, text_field_caret_hit, ClickHit, PointerCursor, PointerState,
+};
 #[cfg(all(not(target_arch = "wasm32"), feature = "offscreen"))]
 pub use render::capture::capture_scene_rgba;
 pub use render::embedded::{EmbeddedColorSpace, EmbeddedRenderer};

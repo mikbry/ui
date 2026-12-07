@@ -29,11 +29,11 @@ use winit::{
     application::ApplicationHandler,
     event::{MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
-    window::{Window, WindowAttributes, WindowId},
+    window::{CursorIcon, Window, WindowAttributes, WindowId},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::pointer::{left_button_state, PointerState};
+use crate::pointer::{left_button_state, PointerCursor, PointerState};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
@@ -309,6 +309,17 @@ pub struct WgpuApp {
     /// costs nothing.
     #[cfg(not(target_arch = "wasm32"))]
     armed_node: Option<NodeId>,
+    /// The OS cursor icon last pushed to the live window (#445), as
+    /// computed by [`WgpuApp::update_cursor_icon`] from
+    /// [`crate::pointer::PointerState::cursor_icon`] at the latched
+    /// cursor position. Tracked (rather than recomputing and comparing
+    /// against the window's own, unreadable state every move) purely so
+    /// `update_cursor_icon` only calls `winit::window::Window::set_cursor`
+    /// on an actual change — unlike `hovered_node`/`armed_node`, this
+    /// never feeds `WalkOptions` or gates a rebuild: the cursor icon is
+    /// pure window chrome, nothing in the tree depends on it.
+    #[cfg(not(target_arch = "wasm32"))]
+    current_cursor: PointerCursor,
     /// The keyboard Tab-focus cycle's current `NodeId`, if any (#388), as
     /// last set by [`WgpuApp::apply_tab_press`] — threaded into
     /// [`WalkOptions::focused_node`] every rebuild, same lifetime and
@@ -431,6 +442,19 @@ const RESIZE_REDRAW_PUMP_TICKS: u8 = 60;
 #[cfg(not(target_arch = "wasm32"))]
 const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 
+/// Maps [`PointerCursor`] onto the equivalent `winit::window::CursorIcon`
+/// (#445) — the one platform-specific step [`WgpuApp::update_cursor_icon`]
+/// needs around the otherwise backend-neutral `PointerCursor` both
+/// `mikui-wgpu` and `mikui-web` share.
+#[cfg(not(target_arch = "wasm32"))]
+fn winit_cursor_icon(cursor: PointerCursor) -> CursorIcon {
+    match cursor {
+        PointerCursor::Default => CursorIcon::Default,
+        PointerCursor::Pointer => CursorIcon::Pointer,
+        PointerCursor::Text => CursorIcon::Text,
+    }
+}
+
 /// Caret blink half-period in milliseconds (#351) — one on/off half-cycle;
 /// the standard ~500ms a desktop text caret sits in each state (the common
 /// Windows/macOS/GTK default range).
@@ -528,6 +552,8 @@ impl WgpuApp {
             hovered_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             armed_node: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            current_cursor: PointerCursor::default(),
             #[cfg(not(target_arch = "wasm32"))]
             focused_node: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1629,6 +1655,34 @@ impl WgpuApp {
         true
     }
 
+    /// Recompute [`WgpuApp::current_cursor`] from
+    /// [`crate::pointer::PointerState::cursor_icon`] at the live cursor
+    /// position and push it to the window if it changed (#445). Unlike
+    /// [`WgpuApp::update_hovered_node`]/[`WgpuApp::update_armed_node`],
+    /// never calls `mark_dirty` or reports a change to the caller — the
+    /// cursor icon is pure window chrome, not something any tree subtree
+    /// or `WalkCache` entry depends on, so there is nothing here that
+    /// needs a rebuild.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_cursor_icon(&mut self) {
+        let scale = self.cursor_scale_factor();
+        let desired = match self.core.as_ref() {
+            Some(core) => {
+                let core_ref = core.borrow();
+                self.pointer
+                    .cursor_icon(core_ref.tree(), &self.hit_tests, scale)
+            }
+            None => PointerCursor::Default,
+        };
+        if desired == self.current_cursor {
+            return;
+        }
+        self.current_cursor = desired;
+        if let Some(state) = self.state.as_ref() {
+            state.window.set_cursor(winit_cursor_icon(desired));
+        }
+    }
+
     /// Keyboard Tab order for the current frame (#388, extended by #390):
     /// every enabled, actionable `Button` (one with a live `on_press`,
     /// matching the same "something Enter/Space could fire" bar a real
@@ -2270,6 +2324,12 @@ impl WgpuApp {
         // cursor left repaints back to idle.
         let hover_changed = self.update_hovered_node();
         let armed_changed = self.update_armed_node();
+        // #445: `cursor_icon`'s own `cursor_present` guard (just cleared by
+        // `on_cursor_left` above) resets this to `Default` — a cursor left
+        // mid-hover over a `TextField`/`Button` must not leave the window
+        // showing an I-beam/pointer the OS is no longer actually painting
+        // over this window at all.
+        self.update_cursor_icon();
         hover_changed || armed_changed
     }
 
@@ -2916,6 +2976,10 @@ impl ApplicationHandler for WgpuApp {
                         state.window.request_redraw();
                     }
                 }
+                // #445: an I-beam (or pointer/default) cursor over whatever
+                // this move landed on — no rebuild/redraw needed, see
+                // `update_cursor_icon`'s own doc for why.
+                self.update_cursor_icon();
             }
             WindowEvent::CursorLeft { .. } => {
                 if self.handle_cursor_left() {
@@ -3990,6 +4054,102 @@ mod tests {
             "leaving the window mid-press must report a change"
         );
         assert_eq!(app.armed_node, None);
+    }
+
+    /// #445: `update_cursor_icon` resolves `Text` over an enabled
+    /// `TextField`, `Pointer` over an enabled, actionable `Button`, and
+    /// `Default` over empty space, a disabled `Button`, and a disabled
+    /// `TextField` — and resets to `Default` once the cursor leaves the
+    /// window, same `cursor_present` guard [`PointerState::hovered`]
+    /// itself relies on (#294).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn update_cursor_icon_reflects_text_field_button_and_disabled_controls() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let core = CoreMikui::new()
+            .child(Button::new("Save").on_press(|| {}))
+            .child(Button::new("Disabled").on_press(|| {}).disabled(true))
+            .child(TextField::new("hi"))
+            .child(TextField::new("bye").disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let hit_for = |app: &WgpuApp, pred: fn(&NodeKind) -> bool| -> HitTestEntry {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let node_id = core_ref
+                .tree()
+                .nodes()
+                .find(|n| pred(&n.kind))
+                .expect("fixture must contain this node")
+                .id;
+            *app.hit_tests
+                .iter()
+                .find(|h| h.node == node_id)
+                .expect("the node must produce a hit-test entry")
+        };
+        let button_hit = hit_for(
+            &app,
+            |k| matches!(k, NodeKind::Button(b) if b.label == "Save"),
+        );
+        let disabled_button_hit = hit_for(
+            &app,
+            |k| matches!(k, NodeKind::Button(b) if b.label == "Disabled"),
+        );
+        let field_hit = hit_for(&app, |k| matches!(k, NodeKind::TextField(f) if !f.disabled));
+        let disabled_field_hit =
+            hit_for(&app, |k| matches!(k, NodeKind::TextField(f) if f.disabled));
+
+        let move_to = |app: &mut WgpuApp, hit: &HitTestEntry| {
+            let effective = app.cursor_scale_factor();
+            app.pointer.update_cursor_raw(
+                (hit.rect.origin.x + hit.rect.size.width / 2.0) as f64 * effective,
+                (hit.rect.origin.y + hit.rect.size.height / 2.0) as f64 * effective,
+            );
+            app.update_cursor_icon();
+        };
+
+        assert_eq!(
+            app.current_cursor,
+            PointerCursor::Default,
+            "no cursor has latched yet"
+        );
+
+        move_to(&mut app, &button_hit);
+        assert_eq!(app.current_cursor, PointerCursor::Pointer);
+
+        move_to(&mut app, &field_hit);
+        assert_eq!(app.current_cursor, PointerCursor::Text);
+
+        move_to(&mut app, &disabled_button_hit);
+        assert_eq!(
+            app.current_cursor,
+            PointerCursor::Default,
+            "a disabled button's painted blocker must not read as clickable"
+        );
+
+        move_to(&mut app, &disabled_field_hit);
+        assert_eq!(
+            app.current_cursor,
+            PointerCursor::Default,
+            "a disabled text field must not show the I-beam"
+        );
+
+        // Empty space, far outside every fixture node.
+        app.pointer.update_cursor_raw(-100.0, -100.0);
+        app.update_cursor_icon();
+        assert_eq!(app.current_cursor, PointerCursor::Default);
+
+        move_to(&mut app, &button_hit);
+        assert_eq!(app.current_cursor, PointerCursor::Pointer);
+        app.pointer.on_cursor_left();
+        app.update_cursor_icon();
+        assert_eq!(
+            app.current_cursor,
+            PointerCursor::Default,
+            "leaving the window must reset the cursor even mid-hover"
+        );
     }
 
     /// #388: [`WgpuApp::focus_order`] must include only enabled, actionable
