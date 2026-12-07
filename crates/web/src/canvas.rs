@@ -24,7 +24,7 @@
 //!   calling an OS/browser clipboard API inline) — routed through the
 //!   same backend-neutral state machines
 //!   ([`mikui_wgpu::PointerState`], [`mikui_wgpu::ScrollState`],
-//!   [`mikui_wgpu::text_edit::TextEditState`]) the native `InputRouter`
+//!   [`mikui_core::headless::TextEditState`]) the native `InputRouter`
 //!   (#176) is itself built from — and, as of #374 review round 5, the
 //!   `<canvas>` element's own inline CSS `height`: [`CanvasApp::
 //!   rebuild_and_render`] writes a taller one whenever the mounted tree's
@@ -124,14 +124,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use mikui_core::headless::TextEditState;
 use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
-    clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState,
-    text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
-    HitTestEntry, NodeLayout, PointerCursor, PointerState, Rect, Scene, ScrollState, Size,
-    WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    clamped_physical_size, growth_target, rect_contains, text_field_caret_hit, walk_app_tree,
+    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, PointerCursor,
+    PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
+    WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;

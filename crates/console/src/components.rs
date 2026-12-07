@@ -58,11 +58,15 @@ pub struct ConsoleButton {
 /// typed-input edit loop ([`crate::high_level::Mikui::run`]) mutates this
 /// field's `value` on every keystroke via
 /// `mikui_runtime::AppTree::set_text_field_value`, so it needs the node
-/// identity to write back to, not just a read-time snapshot.
+/// identity to write back to, not just a read-time snapshot. `caret` is
+/// likewise read straight from the tree (#449) — real mid-string caret
+/// placement, driven through `mikui_core::headless::TextEditState`, rather
+/// than the pre-#449 append/remove-at-the-end-only edit loop.
 #[derive(Clone, Debug)]
 pub struct ConsoleTextField {
     pub node: NodeId,
     pub value: String,
+    pub caret: usize,
     pub placeholder: String,
     pub disabled: bool,
     pub invalid: bool,
@@ -338,6 +342,7 @@ fn walk_children(
                 selectables.push(Selectable::TextField(ConsoleTextField {
                     node: *child_id,
                     value: f.value.clone(),
+                    caret: f.caret,
                     placeholder: f.placeholder.clone(),
                     disabled: f.disabled,
                     invalid: f.invalid,
@@ -576,6 +581,11 @@ mod tests {
             panic!("expected a TextField selectable")
         };
         assert_eq!(field.value, "hi");
+        assert_eq!(
+            field.caret,
+            "hi".len(),
+            "caret defaults to the end, same as TextEditState::new"
+        );
         assert_eq!(field.placeholder, "Email");
         assert!(field.invalid);
         assert!(!field.disabled);

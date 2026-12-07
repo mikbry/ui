@@ -71,7 +71,7 @@ pub mod prelude {
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant, Focusable,
         KeyboardInteractable, MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
         SegmentedSelect, SegmentedSelectBuilder, Slider, SliderBuilder, Text as HeadlessText,
-        TextAlign, TextBuilder, TextVariant, TextWeight, Toggle, ToggleBuilder,
+        TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight, Toggle, ToggleBuilder,
     };
 
     // Error handling
