@@ -89,9 +89,9 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
 /// hit.
 ///
 /// Exception: when the **entire** string is whitespace, `rest` below is
-/// empty and this falls back to measuring `text` directly via `prepare`
-/// rather than collapsing every position to `0.0` (#446 follow-up, codex
-/// review) — see that branch's own doc for why.
+/// empty and this falls back to a sentinel-prefixed measurement rather
+/// than collapsing every position to `0.0` (#446 follow-up, codex review)
+/// — see that branch's own doc for why.
 fn glyph_offsets(
     text_system: &dyn TextSystem,
     text: &str,
@@ -133,24 +133,51 @@ fn glyph_offsets(
         // made `caret_for_x`'s nearest-distance search always pick
         // index 0 regardless of the click's actual x.
         //
-        // `prepare` (not `layout`/`wrap`) specifically: `wrap`'s own
-        // line-breaking trims a line's leading whitespace (see this
-        // function's own doc above) and would reduce an all-whitespace
-        // line to nothing, reproducing the exact bug this fixes.
-        // `prepare` is the width-invariant shaping half alone — one
-        // `ShapedGlyph` per source character, including whitespace,
-        // with no line-breaking involved — so it measures each
-        // character's own advance width untouched.
-        let shaped = text_system.prepare(text, &spec);
-        let mut x = 0.0_f32;
-        for glyph in &shaped.glyphs {
-            let cluster = glyph.cluster as usize;
-            if cluster >= char_count {
-                continue;
+        // Can't just measure `text` directly via `layout`/`wrap`
+        // (`wrap`'s own line-breaking trims a line's leading whitespace
+        // — see this function's own doc above — and would reduce an
+        // all-whitespace line to nothing, reproducing the exact bug
+        // this fixes) nor via `prepare` alone (a second codex review
+        // follow-up: `CompositeTextSystem` — the real-font provider
+        // that matters in production — doesn't override `prepare`, so
+        // the base `TextSystem` trait's default no-op falls through
+        // with zero shaped glyphs; `BitmapTextSystem` only happened to
+        // work because it does override it).
+        //
+        // Instead: prepend one non-whitespace sentinel char and measure
+        // *that* via the ordinary `layout` both branches already use —
+        // a leading sentinel means the line no longer starts with
+        // whitespace, so `wrap`'s leading-trim (which both providers'
+        // line-breakers apply unconditionally, regardless of width —
+        // see `wrap_paragraph`/`wrap_paragraph_by_width`) has nothing
+        // to trim. Every real character's own measured position then
+        // just needs shifting back by the sentinel's advance width to
+        // re-zero against `text`'s own origin rather than the padded
+        // string's.
+        let sentinel = 'x';
+        let padded = format!("{sentinel}{text}");
+        let padded_char_count = char_count + 1;
+        let mut padded_offsets = vec![0.0_f32; padded_char_count + 1];
+        let runs = text_system.layout(&padded, &spec, None);
+        for run in &runs {
+            for glyph in &run.glyphs {
+                let cluster = glyph.cluster as usize;
+                if cluster >= padded_char_count {
+                    continue;
+                }
+                let start = run.origin_x_px + glyph.x_px;
+                let end = start + glyph.x_advance_px;
+                padded_offsets[cluster] = start;
+                padded_offsets[cluster + 1] = padded_offsets[cluster + 1].max(end);
             }
-            offsets[cluster] = x;
-            x += glyph.x_advance_px;
-            offsets[cluster + 1] = offsets[cluster + 1].max(x);
+        }
+        // `padded_offsets[1]` is where the sentinel ends and `text`'s
+        // own first character begins — the shift that re-zeroes every
+        // real position, discarding the sentinel's own entry
+        // (`padded_offsets[0]`) entirely.
+        let shift = padded_offsets[1];
+        for (char_idx, offset) in offsets.iter_mut().enumerate() {
+            *offset = padded_offsets[char_idx + 1] - shift;
         }
         return offsets;
     }
@@ -698,8 +725,10 @@ mod tests {
     /// each glyph's own x-position must now resolve to its own increasing
     /// byte offset, exactly like it already does for ordinary text —
     /// `advance` is `BitmapTextSystem`'s real, uniform per-glyph advance
-    /// width (#157), the same value `glyph_offsets`' fallback measures via
-    /// `prepare`, so each query lands unambiguously on its own index.
+    /// width (#157), so each query lands unambiguously on its own index.
+    /// `BitmapTextSystem` only, here — see the `CompositeTextSystem`/Abel
+    /// variant right below for the real-font provider that actually
+    /// ships in production.
     #[test]
     fn caret_for_x_resolves_distinct_increasing_offsets_across_all_whitespace_text() {
         let theme = WgpuTheme::default();
@@ -735,6 +764,89 @@ mod tests {
             &text_system,
             text,
             FontId::BITMAP,
+            style,
+            rect,
+            text_rect.origin.x + text_rect.size.width + 50.0,
+        );
+        assert_eq!(past_the_end, text.len());
+    }
+
+    /// #446 follow-up regression (codex review, round 2): the fix above
+    /// only exercised `BitmapTextSystem` — against the real-font
+    /// `CompositeTextSystem` (Abel, same fixture
+    /// `text_field_editable_caret_after_leading_space_lands_past_the_rendered_text_slug`
+    /// already uses), `glyph_offsets`' first attempt at this fix
+    /// silently fell back to the original all-zero-offsets bug: it
+    /// measured via `TextSystem::prepare`, which `CompositeTextSystem`
+    /// doesn't override, so the base trait's default no-op produced
+    /// zero shaped glyphs and every position collapsed right back to
+    /// `0.0`. Rather than assume a known, uniform advance width per
+    /// glyph (a real font's isn't necessarily either — unlike
+    /// `BitmapTextSystem`'s), this reads `glyph_offsets`' own real
+    /// measured positions directly and asserts a click at each one
+    /// resolves back to that exact byte offset — the same round-trip
+    /// contract `caret_for_x_round_trips_through_the_painted_caret_position`
+    /// already pins for ordinary text.
+    #[test]
+    fn caret_for_x_resolves_distinct_increasing_offsets_across_all_whitespace_text_with_a_real_font(
+    ) {
+        use mikui_text::CompositeTextSystem;
+
+        // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
+        // fixture, never bundled into this crate's shipped (non-test) code.
+        const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let theme = WgpuTheme::default();
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let rect = editable_rect();
+        let style = theme.input(true);
+        let text_rect = rect.inset(style.padding);
+        let text = "   ";
+
+        let text_style = TextStyle {
+            align: TextAlign::Start,
+            color: style.text_color,
+            ..style.text_style
+        };
+        let real_offsets = glyph_offsets(&text_system, text, font_id, &text_style);
+        assert_eq!(
+            real_offsets.len(),
+            text.len() + 1,
+            "one offset per byte plus end-of-text"
+        );
+        assert!(
+            real_offsets.windows(2).all(|pair| pair[0] < pair[1]),
+            "glyph_offsets must return strictly increasing positions for all-whitespace text, \
+             not collapse them all to the same value: {real_offsets:?}"
+        );
+
+        let resolved: Vec<usize> = real_offsets
+            .iter()
+            .map(|&offset| {
+                caret_for_x(
+                    &text_system,
+                    text,
+                    font_id,
+                    style,
+                    rect,
+                    text_rect.origin.x + offset,
+                )
+            })
+            .collect();
+        assert_eq!(
+            resolved,
+            (0..=text.len()).collect::<Vec<_>>(),
+            "a click at each whitespace glyph's own real measured position must resolve back \
+             to that exact byte offset"
+        );
+
+        let past_the_end = caret_for_x(
+            &text_system,
+            text,
+            font_id,
             style,
             rect,
             text_rect.origin.x + text_rect.size.width + 50.0,
