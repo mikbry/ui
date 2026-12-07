@@ -1,0 +1,338 @@
+// Shared target/property definitions for #406's automated DOM-vs-shadcn
+// computed-style diff. Imported by both mikui.html/shadcn.html (in-browser,
+// to capture each page's own report) and compare-computed-styles.mjs
+// (Node, to label the diff output) — one definition, not three, so a future
+// fixture change (a renamed class, an added component) only has to update
+// this file for both the capture and the comparison to stay in sync.
+//
+// Each target names exactly one element per page via an explicit selector
+// pair, never a shared `.parity-*` class matched by document order: three
+// of this fixture's own elements have no `.parity-*` counterpart on one
+// side (the card's title/description/content slots are `data-slot`-only on
+// the shadcn side, see README.md), and index-based matching would silently
+// pair the wrong two elements if a target were ever inserted or removed
+// without updating every list in lockstep. `captureReport` below asserts
+// each selector matches exactly one element for the same reason: a renamed
+// class must fail loudly, not silently drop coverage.
+
+/** Longhand-only: shorthand properties (`padding`, `border-radius`, ...)
+ * resolve inconsistently across engines when the four sides/corners
+ * differ, and per-corner `border-radius` is explicitly what #406 asks for. */
+export const PROPERTIES = [
+  'fontSize',
+  'lineHeight',
+  'paddingTop',
+  'paddingRight',
+  'paddingBottom',
+  'paddingLeft',
+  'borderTopLeftRadius',
+  'borderTopRightRadius',
+  'borderBottomRightRadius',
+  'borderBottomLeftRadius',
+  'height',
+  'borderTopWidth',
+  'borderRightWidth',
+  'borderBottomWidth',
+  'borderLeftWidth',
+  'borderTopColor',
+  'borderRightColor',
+  'borderBottomColor',
+  'borderLeftColor',
+  'boxShadow',
+  'backgroundColor',
+  'color',
+];
+
+/**
+ * `focusMode`, when set, names which `?focus=` run this target's
+ * `:focus-visible` state is captured under — `captureReport` hard-fails if
+ * the element doesn't actually match `:focus-visible` during that run
+ * (asserting unfocused values under a mismatched focus mode would silently
+ * report a false "match" instead of no data at all). Omitted for targets
+ * with no focus-visible recipe of their own.
+ */
+export const TARGETS = [
+  { name: 'card', mikui: '.parity-card', shadcn: '[data-slot="card"]' },
+  { name: 'card-header', mikui: '.parity-card-header', shadcn: '[data-slot="card-header"]' },
+  { name: 'card-title', mikui: '.parity-card-title', shadcn: '[data-slot="card-title"]' },
+  {
+    name: 'card-description',
+    mikui: '.parity-card-description',
+    shadcn: '[data-slot="card-description"]',
+  },
+  { name: 'card-content', mikui: '.parity-card-content', shadcn: '[data-slot="card-content"]' },
+  { name: 'card-footer', mikui: '.parity-card-footer', shadcn: '[data-slot="card-footer"]' },
+  {
+    name: 'card-footer-cancel (button, outline)',
+    mikui: '.parity-card-footer > button:nth-child(1)',
+    shadcn: '[data-slot="card-footer"] > button:nth-child(1)',
+  },
+  {
+    name: 'card-footer-invite (button, default)',
+    mikui: '.parity-card-footer > button:nth-child(2)',
+    shadcn: '[data-slot="card-footer"] > button:nth-child(2)',
+  },
+  {
+    name: 'button-default',
+    mikui: '.parity-button-row > button:nth-child(1)',
+    shadcn: '.parity-button-row > button:nth-child(1)',
+  },
+  {
+    name: 'button-outline',
+    mikui: '.parity-button-row > button:nth-child(2)',
+    shadcn: '.parity-button-row > button:nth-child(2)',
+  },
+  {
+    name: 'button-disabled',
+    mikui: '.parity-button-row > button:nth-child(3)',
+    shadcn: '.parity-button-row > button:nth-child(3)',
+  },
+  {
+    name: 'button-focus-target',
+    mikui: '.parity-btn-focus-target',
+    shadcn: '#focus-target',
+    focusMode: 'button',
+  },
+  { name: 'input-default', mikui: '.parity-input-default', shadcn: '.parity-input-default' },
+  { name: 'input-disabled', mikui: '.parity-input-disabled', shadcn: '.parity-input-disabled' },
+  { name: 'input-invalid', mikui: '.parity-input-invalid', shadcn: '.parity-input-invalid' },
+  {
+    name: 'input-focus-target',
+    mikui: '.parity-input-focus-target',
+    shadcn: '#input-focus-target',
+    focusMode: 'input',
+  },
+  { name: 'scroll-area', mikui: '.parity-scroll', shadcn: '[data-slot="scroll-area"]' },
+  // Representative only: all ten rows share the same class/recipe on both
+  // pages (see src/lib.rs's `scroll_area()` / shadcn.html's markup), so
+  // capturing the rest would repeat this one row's values ten times over.
+  {
+    name: 'scroll-item (representative)',
+    mikui: '.parity-scroll-item:first-child',
+    shadcn: '.parity-scroll-item:first-child',
+  },
+];
+
+/** Named, not silently skipped: mikui-web's `ScrollArea` is a single native-
+ * scrollbar `<div>` (README.md's "structural difference, not expected to
+ * converge"), so there is no mikui DOM node to pair with shadcn's custom
+ * `scroll-area-scrollbar`/`scroll-area-thumb` divs, and `getComputedStyle`
+ * doesn't reliably read `::-webkit-scrollbar` pseudo-elements either way. */
+export const NOT_COMPARABLE = [
+  {
+    name: 'scroll-area-scrollbar/thumb',
+    reason:
+      "mikui-web's ScrollArea has no scrollbar/thumb DOM node (native scrollbar) to pair " +
+      "with shadcn's data-slot=\"scroll-area-scrollbar\"/\"scroll-area-thumb\" divs — a " +
+      'structural difference, not a CSS gap (see README.md comparison table).',
+  },
+];
+
+/** Covers both of this fixture's actual focus-ring recipes: mikui.css's
+ * `.btn:focus-visible` rule (button-focus-target) changes `box-shadow`/
+ * `border-color`, but `crates/web/styles.css`'s `.text-field:focus-visible`/
+ * `.scroll-area:focus-visible` rules (input-focus-target) change `outline`
+ * instead. Reading only box-shadow/border-color would never show a
+ * difference for an input-focus-target run, making the "actually changed"
+ * regression assertion in mikui.html/shadcn.html falsely fail even though
+ * the (outline) ring genuinely did paint — reading both covers whichever
+ * property this run's target actually uses. Exported so mikui.html/
+ * shadcn.html can capture an unfocused baseline, and read the focused
+ * value back, with one shared definition of what "the focus ring" means. */
+export function focusRingSignature(el) {
+  const style = getComputedStyle(el);
+  return [
+    style.boxShadow,
+    style.borderTopColor,
+    style.outlineColor,
+    style.outlineWidth,
+    style.outlineStyle,
+  ].join('|');
+}
+
+/**
+ * Injects a document-wide `transition: none !important; animation: none
+ * !important` override and forces a style flush on `el` — review round 5's
+ * (#406, PR #412) fix for a problem rounds 3-4's settle-poll
+ * (`waitForStyleSettle`, removed in round 5) could never fully rule out:
+ * under headless Chrome's `--virtual-time-budget` clock, a CSS transition
+ * can freeze at an arbitrary intermediate frame, and polling the same
+ * (frozen, non-final) value twice in a row is indistinguishable from "the
+ * transition genuinely finished" — no amount of extra poll time fixes
+ * that, since the clock itself might not be advancing. Disabling every
+ * transition/animation before `.focus()` removes the thing being guessed
+ * about instead of guessing harder: the computed value read immediately
+ * after `.focus()` already *is* the final value, under any clock
+ * behavior, because there is no transition left to finish.
+ *
+ * Call only in the `?computed=1` capture path, before `.focus()` — never
+ * in the plain screenshot path, which still wants the real transition for
+ * what gets screenshotted. The override is `*`-wide and `!important` so it
+ * wins regardless of specificity, but it only affects *this capture step's
+ * own measurement reliability*: `PROPERTIES` above never reads a
+ * `transition-*` property, so it can't mask the real, separately-tracked
+ * gap #427 covers (mikui-web's text-field/scroll-area CSS having no
+ * transitions at all) — if a `transition-*` property is ever added to
+ * `PROPERTIES`, it must be captured before this override runs, or this
+ * comment's claim stops holding.
+ */
+export function disableTransitionsForCapture(el) {
+  const style = document.createElement('style');
+  style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+  document.head.appendChild(style);
+  // Force Chrome to actually resolve style under the override before the
+  // caller proceeds to `.focus()` — reading any computed value back forces
+  // that resolution; the specific property read doesn't matter.
+  void getComputedStyle(el).boxShadow;
+}
+
+/**
+ * Independently-authored focus-ring recipes for the "equals the actual
+ * expected value" check below — not derived from the element being
+ * tested, so a regression in its real CSS/markup shows up as a mismatch
+ * instead of trivially matching itself (the failure mode a same-element
+ * clone would have: changing mikui.css's `3px` to `2px` would change what
+ * a clone of that same element computes too, so clone-vs-real could never
+ * catch it — the exact reasoning that ruled out a clone-based oracle
+ * before one was ever built).
+ *
+ * mikui: a literal copy of mikui.css's `.btn.parity-btn:focus-visible` and
+ * crates/web/styles.css's `.text-field:focus-visible` declarations —
+ * `var(--ring)`/`color-mix()` still resolve live against whichever theme
+ * is active; only the selector/pseudo-class matching is bypassed.
+ *
+ * shadcn: not a hand-reconstructed box-shadow formula. Reading
+ * dist/shadcn.css directly (not guessed from memory of Tailwind's ring
+ * technique — the exact kind of guess this directory's README documents
+ * going wrong before #406) showed `.shadow-xs` and the three
+ * `focus-visible:ring-*`/`border-ring` utilities all write into the *same*
+ * composite `box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow),
+ * var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)`
+ * expression, so input.tsx's `shadow-xs` layers into the exact property
+ * the ring utilities do — a hand-derived formula that missed this would
+ * silently drop that layer for the input recipe alone. Only the utility
+ * classes `dist/shadcn.css` shows actually feed `boxShadow`/`borderColor`
+ * are listed below, not the full class string, so an unrelated class
+ * change elsewhere (padding, color) can't make this list stale.
+ */
+const EXPECTED_FOCUS_RING = {
+  mikui: {
+    button:
+      'outline: none; border-color: var(--ring); ' +
+      'box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);',
+    input:
+      'border-color: var(--ring, #3b82f6); outline: 2px solid transparent; outline-offset: 2px; ' +
+      'box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);',
+  },
+  shadcn: {
+    button: ['outline-none', 'focus-visible:border-ring', 'focus-visible:ring-[3px]', 'focus-visible:ring-ring/50'],
+    // Same three ring utilities as button, plus `shadow-xs` — see this
+    // module's doc above for why that needs including too.
+    input: [
+      'outline-none',
+      'shadow-xs',
+      'focus-visible:border-ring',
+      'focus-visible:ring-[3px]',
+      'focus-visible:ring-ring/50',
+    ],
+  },
+};
+
+/**
+ * Returns the known-correct `focusRingSignature` for `side`'s `mode`
+ * recipe (`null` if this `(side, mode)` isn't covered — today, only
+ * `'button'`/`'input'`, matching the two modes `compare-computed-
+ * styles.mjs` actually drives; `'invalid'`'s extra aria-invalid-ring
+ * interaction is deliberately not covered, see its mikui.html/shadcn.html
+ * call site), via a disposable probe element of the same tag as `el`,
+ * appended to `document.body` so theme-scoped custom properties
+ * (`--ring`, `.dark`) resolve the same way they would for the real
+ * element.
+ *
+ * mikui's probe is never focused — its recipe is applied directly as
+ * inline style, so there's nothing to steal `document.activeElement` away
+ * from. shadcn's probe *is* given real focus, since its ring composite
+ * depends on several `--tw-ring-*` custom properties that only a real
+ * `:focus-visible` match sets (see the module doc above: reading
+ * dist/shadcn.css showed a hand-derived formula would also have to
+ * replicate the `shadow-xs` layer for the input recipe, not just the ring
+ * utilities — real focus gets both for free from the same compiled CSS).
+ * Call only
+ * *after* `captureReport` has already read the real focus target —
+ * focusing this probe moves `document.activeElement` away from it, which
+ * would make a `focusMode`-matching target in `TARGETS` stop matching
+ * `:focus-visible` mid-capture, the exact "steals focus" bug an earlier
+ * draft of this mechanism hit (see the PR thread).
+ *
+ * `outlineColor` (one of `focusRingSignature`'s five fields) resolves to
+ * `currentColor` whenever a recipe's `outline` is `none`/unset rather than
+ * an explicit color (mikui's button recipe; shadcn's `outline-none`
+ * utility only sets `outline-style`, not `outline-color` — confirmed by
+ * reading dist/shadcn.css), so it tracks the element's inherited `color`,
+ * which has nothing to do with the focus ring itself. A bare probe with no
+ * other styling resolves a *different* `color` than the real target (a
+ * white button label vs. this probe's default near-black), which would
+ * fail the signature comparison below over a property neither recipe
+ * actually varies by focus state. Copying the real element's own resolved
+ * `color` onto the probe — not any part of its focus-ring recipe —
+ * neutralizes that, without affecting the box-shadow/border-color
+ * comparison this function actually exists to verify.
+ */
+export function captureExpectedFocusRingSignature(side, mode, el) {
+  const recipe = EXPECTED_FOCUS_RING[side]?.[mode];
+  if (!recipe) return null;
+
+  const probe = document.createElement(el.tagName);
+  document.body.appendChild(probe);
+  probe.style.color = getComputedStyle(el).color;
+  if (typeof recipe === 'string') {
+    probe.style.cssText += `;${recipe}`;
+  } else {
+    probe.classList.add(...recipe);
+    probe.focus();
+  }
+  probe.style.position = 'fixed';
+  probe.style.top = '-9999px';
+  probe.style.left = '-9999px';
+  const signature = focusRingSignature(probe);
+  probe.remove();
+  return signature;
+}
+
+/**
+ * Captures `PROPERTIES` for every `TARGETS` entry on whichever side this
+ * page is (`side`: `'mikui'` or `'shadcn'`), under the page's current
+ * `?focus=` mode. Call only after the page's own self-check has already
+ * passed and, in `?computed=1` mode, after `disableTransitionsForCapture`
+ * has run and `.focus()` has fired — see that function's doc above for why
+ * this capture path disables transitions outright rather than waiting for
+ * one to finish.
+ *
+ * Hard-fails (throws) on a selector matching zero or more than one element,
+ * or on a `focusMode` target that doesn't actually match `:focus-visible`
+ * when `focusMode` is the page's current run — see the module doc above
+ * for why both would otherwise silently under-report.
+ */
+export function captureReport(side, currentFocusMode) {
+  const report = {};
+  for (const target of TARGETS) {
+    const selector = target[side];
+    const matches = document.querySelectorAll(selector);
+    if (matches.length !== 1) {
+      throw new Error(
+        `target "${target.name}" (${side}): selector "${selector}" matched ${matches.length} elements, expected 1`,
+      );
+    }
+    const el = matches[0];
+    if (target.focusMode === currentFocusMode && !el.matches(':focus-visible')) {
+      throw new Error(
+        `target "${target.name}" (${side}): expected to match :focus-visible under focus=${currentFocusMode}, but did not`,
+      );
+    }
+    const style = getComputedStyle(el);
+    const values = {};
+    for (const prop of PROPERTIES) values[prop] = style[prop];
+    report[target.name] = values;
+  }
+  return report;
+}

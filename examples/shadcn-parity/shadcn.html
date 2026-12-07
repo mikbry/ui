@@ -99,7 +99,12 @@
   </div>
 
   <pre id="result">RUNNING</pre>
+  <script type="application/json" id="computed-report"></script>
   <script type="module">
+    // #406: compare-computed-styles.mjs's own query param — see mikui.html's
+    // matching comment for why this is gated (and dynamically imported)
+    // rather than always-on.
+
     const params = new URLSearchParams(location.search);
     document.documentElement.classList.toggle('dark', params.get('theme') === 'dark');
     window.addEventListener('message', (event) => {
@@ -124,6 +129,19 @@
       const focusParam = params.get('focus');
       const focusMode = focusParam === 'input' || focusParam === 'invalid' ? focusParam : 'button';
       const focusTarget = { input: inputFocusTarget, invalid: invalidFocusTarget, button: buttonFocusTarget }[focusMode];
+      // See mikui.html's matching comment (#406 review round 4): the
+      // import is gated on `?computed=1`, but moved ahead of `.focus()`
+      // so the baseline below can use `focusRingSignature` itself, not a
+      // differently-shaped ad hoc string that could never compare equal.
+      const computedMode = params.get('computed') === '1';
+      const parityTargets = computedMode ? await import('./parity-targets.mjs') : null;
+      // See mikui.html's matching comment (#406 review round 5): disables
+      // all transitions/animations before focusing, so the value read
+      // immediately after `.focus()` below already is the final one under
+      // any clock behavior — see parity-targets.mjs's
+      // `disableTransitionsForCapture` doc for why.
+      if (computedMode) parityTargets.disableTransitionsForCapture(focusTarget);
+      const focusRingBaseline = computedMode ? parityTargets.focusRingSignature(focusTarget) : null;
       focusTarget.focus();
       const disabled = document.querySelector('[data-variant="default"][disabled]');
       const card = document.querySelector('[data-slot="card"]');
@@ -214,6 +232,37 @@
       assertThumbWithinTrack('at max scroll');
       scrollViewport.scrollTop = originalScrollTop;
       updateScrollThumb();
+
+      if (computedMode) {
+        // See mikui.html's matching comment (#406 review round 5): with
+        // transitions disabled before `.focus()` fired, the value read
+        // right now already is the final one.
+        const { captureReport, focusRingSignature, captureExpectedFocusRingSignature } = parityTargets;
+        const actualSignature = focusRingSignature(focusTarget);
+        assert(
+          document.getAnimations().length === 0,
+          'no animation/transition is in flight on focus (transitions are disabled for this capture)',
+        );
+        assert(
+          actualSignature !== focusRingBaseline,
+          'focus target focus-ring (box-shadow/border-color/outline) changed from its unfocused baseline (focus-ring recipe actually fired)',
+        );
+
+        const report = captureReport('shadcn', focusMode);
+        document.getElementById('computed-report').textContent = JSON.stringify(report);
+
+        // See mikui.html's matching comment: assert against the actual
+        // expected recipe value, not just "changed from baseline", via an
+        // independently-authored probe. Run only after captureReport above.
+        const expectedSignature = captureExpectedFocusRingSignature('shadcn', focusMode, focusTarget);
+        focusTarget.focus(); // restore: the probe above may have stolen it
+        if (expectedSignature !== null) {
+          assert(
+            actualSignature === expectedSignature,
+            'focus target focus-ring (box-shadow/border-color/outline) matches the independently-authored expected recipe value',
+          );
+        }
+      }
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';
