@@ -44,7 +44,28 @@
     background: var(--secondary); color: var(--secondary-foreground);
     padding: 0.1rem 0.3rem; border-radius: 0.25rem;
   }
-  #result { padding: 4px 12px; font: 11px/1.4 monospace; color: var(--muted-foreground); }
+  /* #429: `position: fixed` (out of normal flow), not the default
+     `static` — a `static` `#result` sits in-flow *below* `#mikui-canvas`,
+     and that canvas is already sized to exactly fill the viewport
+     (`height: 100vh`/`min-height: 100vh` above, or `rebuild_and_render`'s
+     own grow-to-content write once content needs more) whenever its
+     content fits. Any in-flow sibling below it, however small, then
+     makes `<body>`'s total content height taller than the viewport by
+     that sibling's own height — triggering a native page-level scrollbar
+     with nothing on the page actually needing one, confirmed empirically
+     (`document.documentElement.scrollHeight` 23px past `window.innerHeight`
+     at a window tall enough for the canvas content alone). shadcn's real
+     reference page has no such always-present status readout, so it never
+     hits this. Fixed positioning removes `#result` from flow entirely —
+     it overlays the canvas instead of extending the page past it, with
+     no effect on this element's own test-observability role (every check
+     that reads it, `webgpu-smoke.mjs` included, reads `dataset`/DOM state
+     via `--dump-dom`, never this element's layout position). */
+  #result {
+    position: fixed; left: 0; bottom: 0;
+    padding: 4px 12px; font: 11px/1.4 monospace; color: var(--muted-foreground);
+    background: var(--background); pointer-events: none;
+  }
 </style>
 <body>
   <canvas id="mikui-canvas"></canvas>
