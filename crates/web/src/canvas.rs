@@ -287,6 +287,23 @@ struct CanvasApp {
     /// "last request wins" tradeoff every other single-flight async
     /// dispatch in this module already makes.
     pending_clipboard_op: Option<PendingClipboardOp>,
+    /// Anchor timestamp for the caret blink's phase (#425, porting #351's
+    /// native blink onto the shared `mikui_runtime::animation` primitive
+    /// and closing #444 — this canvas had no blink timer of any kind
+    /// before this), as `Performance::now()` milliseconds — mirrors the
+    /// native `WgpuApp::caret_blink_anchor`'s own role, but a plain `f64`
+    /// since `std::time::Instant` panics on `wasm32-unknown-unknown`.
+    /// `None` until a field is first focused (see
+    /// [`CanvasApp::restart_caret_blink_if_newly_focused`]), matching the
+    /// pre-focus steady-caret default [`CanvasApp::caret_blink_phase`]
+    /// falls back to.
+    caret_blink_anchor_ms: Option<f64>,
+    /// Blink phase as of the last poll tick that actually looked at it
+    /// (#425) — mirrors `WgpuApp::caret_blink_last_visible`'s redraw-only-
+    /// on-change contract exactly: [`CanvasApp::tick_caret_blink`] only
+    /// reports "redraw" on a genuine on/off transition, not on every poll
+    /// that happens to land while a field is focused.
+    caret_blink_last_visible: Option<bool>,
 }
 
 /// A focused `TextField`'s `(value, caret, anchor)` at some prior point in
@@ -333,6 +350,61 @@ impl CanvasApp {
     /// notch-to-pixel conversion; kept local since that constant is
     /// native-only (`#[cfg(not(target_arch = "wasm32"))]`).
     const WHEEL_LINE_HEIGHT_PX: f32 = 20.0;
+
+    /// Whether the caret should currently paint (#425/#351/#444) — freshly
+    /// computed from wall-clock elapsed time on every call, never cached,
+    /// mirroring the native `WgpuApp::rebuild_scene_from_tree`'s own
+    /// `caret_visible` field doc exactly: whatever triggered a rebuild, the
+    /// caret must paint the phase that's actually current right now.
+    /// `true` when no field has ever been focused yet (`caret_blink_anchor_ms`
+    /// is `None`) — a steady caret is a harmless pre-focus default, same as
+    /// native's `self.state.is_none()` guard.
+    fn caret_blink_phase(&self) -> bool {
+        let Some(anchor_ms) = self.caret_blink_anchor_ms else {
+            return true;
+        };
+        let elapsed_ms = (now_ms() - anchor_ms).max(0.0);
+        mikui_runtime::animation::caret_visible(std::time::Duration::from_secs_f64(
+            elapsed_ms / 1000.0,
+        ))
+    }
+
+    /// Restarts the caret blink phase (#425, mirrors native `WgpuApp`'s
+    /// three identical call sites — `handle_text_field_focus_click`,
+    /// `apply_tab_press`'s own inline check) when `focus_changed` just made
+    /// a `TextField` the tree's text-editing focus: a newly-focused field's
+    /// caret must start visible instead of silently joining whatever phase
+    /// already happens to be running (which could be "off"). A no-op on a
+    /// blur, or on a click/Tab that lands on anything other than a
+    /// `TextField` (`focus_changed` is only ever `true` alongside a real
+    /// text-editing focus change in both call sites this is used from).
+    fn restart_caret_blink_if_newly_focused(&mut self, focus_changed: bool) {
+        if focus_changed && self.core.tree().focused_text_field().is_some() {
+            self.caret_blink_anchor_ms = Some(now_ms());
+            self.caret_blink_last_visible = None;
+        }
+    }
+
+    /// The caret blink timer's poll tick (#425/#444) — mirrors native
+    /// `WgpuApp::on_about_to_wait_tick`'s own redraw-only-on-change
+    /// contract: returns whether the phase actually flipped since the last
+    /// tick, the caller's ([`start_caret_blink_timer`]'s) signal to call
+    /// [`CanvasApp::rebuild_and_render`]. Resets `caret_blink_last_visible`
+    /// to `None` whenever nothing is focused, same as native, so the next
+    /// focus starts its own on/off comparison fresh rather than comparing
+    /// against a stale phase from a previously-focused field.
+    fn tick_caret_blink(&mut self) -> bool {
+        if self.core.tree().focused_text_field().is_none() {
+            self.caret_blink_last_visible = None;
+            return false;
+        }
+        let now_visible = self.caret_blink_phase();
+        if self.caret_blink_last_visible == Some(now_visible) {
+            return false;
+        }
+        self.caret_blink_last_visible = Some(now_visible);
+        true
+    }
 
     /// Walks `core` through `mikui-wgpu`'s pipeline and draws it, and (as
     /// of #374 review round 5) grows the `<canvas>` element's own inline
@@ -398,7 +470,12 @@ impl CanvasApp {
             slug_font_id: self.slug_font_id,
             slug_font_id_bold: self.slug_font_id_bold,
             slug_font_id_medium: self.slug_font_id_medium,
-            caret_visible: true,
+            // #425/#444: freshly computed from wall-clock elapsed time on
+            // every rebuild, same as the native `WgpuApp::
+            // rebuild_scene_from_tree`'s own `caret_visible` field — see
+            // `CanvasApp::caret_blink_phase`'s own doc for why this isn't
+            // cached.
+            caret_visible: self.caret_blink_phase(),
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
             armed_node,
@@ -805,7 +882,8 @@ impl CanvasApp {
             return false;
         }
         self.focused_node = Some(new_focus);
-        sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
+        let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
+        self.restart_caret_blink_if_newly_focused(focus_changed);
         true
     }
 
@@ -826,6 +904,7 @@ impl CanvasApp {
     /// than panicking.
     fn handle_text_field_focus_click(&mut self, clicked: Option<NodeId>) -> bool {
         let changed = focus_or_blur_text_field(self.core.tree_mut(), clicked);
+        self.restart_caret_blink_if_newly_focused(changed);
         if self.core.tree().focused_text_field().is_some() {
             let _ = self.canvas.focus();
         }
@@ -1095,7 +1174,8 @@ impl CanvasApp {
             return;
         };
         self.focused_node = Some(entry);
-        sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
+        let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
+        self.restart_caret_blink_if_newly_focused(focus_changed);
         self.rebuild_and_render();
     }
 
@@ -2323,6 +2403,8 @@ pub async fn mount(
         device_pixel_ratio,
         platform_host: Rc::new(WebClipboardHost),
         pending_clipboard_op: None,
+        caret_blink_anchor_ms: None,
+        caret_blink_last_visible: None,
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().rebuild_and_render();
@@ -2649,6 +2731,8 @@ fn wire_listeners(
             }
         }
     }
+
+    start_caret_blink_timer(app);
 }
 
 /// Wires the #423 review round 6 focus-trap sentinel mechanism (see
@@ -2722,6 +2806,69 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .max(0.0001);
     app.borrow_mut()
         .resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+}
+
+/// Current time in milliseconds from the browser's monotonic clock (#425)
+/// — `Performance::now()`, the `wasm32-unknown-unknown`-safe stand-in for
+/// native's `std::time::Instant` (which panics on this target). `0.0` if
+/// no `window`/`Performance` is reachable at all (never expected in a real
+/// browser; this canvas has no other use for either), which just means a
+/// freshly-focused field's blink anchor starts at an arbitrary but
+/// internally-consistent zero point rather than panicking.
+fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map(|performance| performance.now())
+        .unwrap_or(0.0)
+}
+
+/// Poll interval, in milliseconds, for the caret blink's wasm-side timer
+/// (#425/#444) — the browser counterpart to native's exact `WaitUntil`
+/// wake-on-next-transition arming (`WgpuApp::on_about_to_wait_tick`),
+/// which has no equivalent here: a `<canvas>` with no continuous render
+/// loop has no "wake me at this exact future instant" browser primitive
+/// short of a recursive `setTimeout` chain. A plain `setInterval`,
+/// deliberately coarser than an exact wake, is far simpler to get right
+/// and ticks much more often than
+/// [`mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS`] (500ms), so no
+/// on/off transition is ever missed by more than this many milliseconds —
+/// imperceptible — while costing nothing but a cheap "is anything focused"
+/// check on every tick while no field is focused.
+const CARET_BLINK_POLL_MS: i32 = 100;
+
+/// Starts the `setInterval` that drives the canvas caret's blink (#425,
+/// closing #444 — `mikui-web` had no blink timer at all before this).
+/// Left running for the canvas's whole lifetime, same `Closure::forget`
+/// leak convention [`wire_listeners`] uses for every other DOM listener —
+/// see [`CARET_BLINK_POLL_MS`]'s own doc for why a plain interval, not a
+/// precisely-armed `setTimeout`, is enough here. Only actually redraws on
+/// a genuine on/off transition ([`CanvasApp::tick_caret_blink`]'s own
+/// contract), mirroring native `WgpuApp::on_about_to_wait_tick`'s
+/// redraw-only-on-change behavior exactly.
+fn start_caret_blink_timer(app: &Rc<RefCell<CanvasApp>>) {
+    let app = Rc::clone(app);
+    let closure = Closure::wrap(Box::new(move || {
+        let should_redraw = app.borrow_mut().tick_caret_blink();
+        if should_redraw {
+            app.borrow_mut().rebuild_and_render();
+        }
+    }) as Box<dyn FnMut()>);
+    let armed = web_sys::window().and_then(|window| {
+        window
+            .set_interval_with_callback_and_timeout_and_arguments_0(
+                closure.as_ref().unchecked_ref(),
+                CARET_BLINK_POLL_MS,
+            )
+            .ok()
+    });
+    if armed.is_none() {
+        web_sys::console::warn_1(
+            &"mikui-web canvas: failed to arm the caret blink timer — focused TextFields will \
+              show a steady (non-blinking) caret"
+                .into(),
+        );
+    }
+    closure.forget();
 }
 
 #[cfg(test)]
