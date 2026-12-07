@@ -404,6 +404,11 @@ pub struct ScrollbarStyle {
     /// matter how long the content is relative to the viewport (#194) — a
     /// thumb smaller than this stops being reliably grabbable.
     pub min_thumb_len: f32,
+    /// Color of the outer ring drawn when the `ScrollArea` itself has
+    /// keyboard focus (#390) — same token [`ButtonStyle::focus_ring_color`]
+    /// uses across every variant, so a focused `ScrollArea` draws the same
+    /// ring color a focused `Button` does.
+    pub focus_ring_color: Color,
 }
 
 /// Concrete, resolved color swatch look-and-feel. Used by list rows and
@@ -944,6 +949,7 @@ impl WgpuTheme {
             track_fill: self.tokens.scrollbar_track,
             thumb_fill: self.tokens.border.with_alpha(0.55),
             min_thumb_len: 24.0,
+            focus_ring_color: self.tokens.primary_ring,
         }
     }
 

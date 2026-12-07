@@ -179,6 +179,8 @@ pub struct WgpuRenderCtx<'a> {
     /// for the full contract. `render_button` reads this to paint
     /// `ButtonStyle::focus_ring_color` around the button, the same way
     /// `hovered_node`/`armed_node` drive their own paint decisions.
+    /// `render_scroll_area` (#390) reads it the same way to ring a
+    /// Tab-focused `ScrollArea`'s own box.
     pub focused_node: Option<NodeId>,
     /// Mirrors [`crate::walker::WalkOptions::slug_font_id`] (#351): the
     /// `FontId` real glyph measurement (caret/selection placement in

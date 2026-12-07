@@ -207,6 +207,45 @@ pub(crate) fn emit_focus_ring(scene: &mut Scene, rect: Rect, corner_radius: f32,
     });
 }
 
+/// Stroke-only ring drawn *inside* `rect`, the mirror image of
+/// [`emit_focus_ring`]: its outer edge sits [`FOCUS_RING_GAP_PX`] in from
+/// `rect`'s own edge, and the [`FOCUS_RING_WIDTH_PX`]-wide stroke continues
+/// inward from there — so the whole ring, gap included, always stays inside
+/// `rect`, never past it. `corner_radii` shrinks by the same inset (clamped
+/// to 0) so the ring stays concentric with `corner_radius`.
+///
+/// Exists because [`emit_focus_ring`]'s outset convention assumes the
+/// focused element has margin around it to outset *into* — true for a
+/// `Button` (CSS's `focus-visible` default), but not for a `ScrollArea`,
+/// which routinely fills its parent's clip region edge to edge (#390 review
+/// round 2): an outset ring painted there gets scissored away entirely by
+/// whatever clip scope is active once this `ScrollArea`'s own `push_clip`
+/// scope has already been popped — an ancestor `ScrollArea`'s still-active
+/// clip when nested, or the canvas/window bounds at the top level — making
+/// the "focused" affordance invisible even though keyboard focus/paging
+/// both work correctly — the same idea as Tailwind's `ring-inset` utility
+/// or a negative CSS `outline-offset`, used for exactly this case: an
+/// element with no surrounding margin to outset a ring into. `pub(crate)`
+/// for the same reason as [`emit_focus_ring`]:
+/// [`crate::walker::render_scroll_area`] is its only caller.
+pub(crate) fn emit_inset_focus_ring(
+    scene: &mut Scene,
+    rect: Rect,
+    corner_radius: f32,
+    color: Color,
+) {
+    let inset = FOCUS_RING_GAP_PX;
+    scene.quad(Quad {
+        rect: rect.expand(-inset),
+        fill: Color::TRANSPARENT,
+        corner_radii: CornerRadii::all((corner_radius - inset).max(0.0)),
+        stroke: Some(Stroke {
+            color,
+            width: FOCUS_RING_WIDTH_PX,
+        }),
+    });
+}
+
 /// Triangulated rounded-rect fill + border. `corner_radii` is faceted into a
 /// many-sided polygon by `tessellation::tessellate_quad` (#212) — rounded,
 /// but with hard, non-anti-aliased edges, unlike the vector lane's true
