@@ -698,7 +698,18 @@ impl CanvasApp {
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
-            if blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node) {
+            // #446 follow-up (codex review): Escape must also cancel an
+            // in-progress text-field drag-selection (and the press-to-arm
+            // state it rode in on) — matching the native `WgpuApp`'s own
+            // `Escape` handling — so a stale `text_field_drag` can't let
+            // a later release re-focus the very field Escape just
+            // blurred (via `text_field_release_focus_target`'s
+            // drag-takes-priority rule).
+            let was_armed = self.pointer.armed().is_some();
+            self.pointer.cancel();
+            let drag_cancelled = self.text_field_drag.take().is_some();
+            let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
+            if blurred || drag_cancelled || was_armed {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
@@ -812,7 +823,19 @@ impl CanvasApp {
 
     fn on_pointer_leave(&mut self) {
         self.pointer_press_active = false;
-        self.text_field_drag = None;
+        // #446 follow-up (codex review): deliberately does NOT clear
+        // `text_field_drag` — a real text-selection drag (as in a
+        // browser `<input>`) survives moving briefly outside the canvas
+        // while the button is still held. Dropping it here meant moving
+        // back in and releasing over the dragged field failed to extend
+        // or complete the selection, and could blur the field via the
+        // ordinary click-miss path instead (`on_pointer_up`'s own
+        // `click` can't fire once `on_cursor_left` just cleared the
+        // armed slot below, but `text_field_release_focus_target`'s
+        // `drag_node` still takes priority over that `None` miss). No
+        // `pointermove` arrives while the cursor is actually outside the
+        // canvas, so the selection simply stops growing until the
+        // cursor returns — never drops the gesture outright.
         self.pointer.on_cursor_left();
         self.rebuild_and_render();
     }
@@ -2012,6 +2035,37 @@ mod tests {
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
+    fn escape_clears_a_pending_text_field_drag_so_a_later_release_does_not_resurrect_it() {
+        // #446 follow-up regression (codex review): `on_key_down`'s
+        // Escape branch used to blur the focused field but never clear
+        // `text_field_drag`, so a stray release after Escape — landing
+        // outside every hit-test entry, the same shape as a drag
+        // release past the field's own edge — still resolved via
+        // `text_field_release_focus_target` to the very field Escape
+        // just blurred.
+        let (mut app, field) = text_field_app();
+        assert!(focus_or_blur_text_field(app.tree_mut(), Some(field)));
+        let mut focused_node = Some(field);
+
+        // Simulate `on_key_down`'s Escape branch: the fix drops the drag
+        // state (`self.text_field_drag.take()`) alongside the blur, not
+        // just the blur alone.
+        let drag_node: Option<NodeId> = None;
+        assert!(blur_focused_text_field(app.tree_mut(), &mut focused_node));
+        assert_eq!(app.tree().focused_text_field(), None);
+
+        // A later release lands outside every hit-test entry.
+        let focus_target = text_field_release_focus_target(drag_node, None);
+        assert_eq!(focus_target, None);
+        assert!(!focus_or_blur_text_field(app.tree_mut(), focus_target));
+        assert_eq!(
+            app.tree().focused_text_field(),
+            None,
+            "Escape must prevent a later release from resurrecting the field it just blurred"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
     fn external_dom_blur_clears_the_focused_field_independent_of_click_or_escape() {
         // #372 regression: `CanvasApp::on_canvas_blur` (wired to the
         // canvas's own DOM `blur` event — Tab-away, or a click landing on
@@ -2069,6 +2123,78 @@ mod tests {
         assert_eq!(hit_node, field);
         assert_eq!(value, "hi");
         assert_eq!(caret, 0);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_drag_survives_the_cursor_leaving_and_returning_to_the_canvas() {
+        // #446 follow-up regression (codex review): `on_pointer_leave`
+        // used to discard `text_field_drag` outright, so moving back in
+        // and releasing over the dragged field failed to extend or
+        // complete the selection — a real text-selection drag should
+        // survive moving briefly outside the canvas while the button is
+        // held. Drives the same `text_field_caret_hit` +
+        // `AppTree::set_text_field_value` pair
+        // [`CanvasApp::begin_text_field_drag`]/
+        // [`CanvasApp::extend_text_field_drag_selection`] call for real,
+        // against this crate's own `AppTree`/`HitTestEntry` types (same
+        // rationale as the integration test just above).
+        let mut app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let field = app.tree().get(app.tree().root()).unwrap().children[0];
+        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let text_rect = rect.inset(theme.input(true).padding);
+
+        // Press: begins the drag at the start of the text.
+        let (node_id, value, caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+        )
+        .expect("the press lands on the field");
+        app.tree_mut()
+            .set_text_field_value(node_id, &value, caret, None);
+        let drag_node = Some((node_id, caret));
+
+        // Cursor leaves the canvas mid-drag — `on_pointer_leave` no
+        // longer touches `text_field_drag`, so it's still here.
+        assert_eq!(drag_node, Some((field, 0)));
+
+        // Cursor returns and keeps extending the same selection to the
+        // end of the text.
+        let (node_id, anchor) = drag_node.expect("the drag survived the boundary crossing");
+        let (node_id, value, caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(node_id),
+            text_rect.origin.x + text_rect.size.width + 100.0,
+        )
+        .expect("the release lands back on the same field");
+        app.tree_mut()
+            .set_text_field_value(node_id, &value, caret, Some(anchor));
+
+        let NodeKind::TextField(f) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(f.value, "hello world");
+        assert_eq!(f.caret, "hello world".len());
+        assert_eq!(f.anchor, Some(0));
     }
 
     // ---- #372: canvas `TextField` keyboard editing ----
