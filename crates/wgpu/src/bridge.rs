@@ -192,6 +192,9 @@ pub struct WgpuRenderCtx<'a> {
     /// Mirrors [`crate::walker::WalkOptions::caret_visible`] (#351) — see
     /// its doc comment.
     pub caret_visible: bool,
+    /// Mirrors [`crate::walker::WalkOptions::focus_ring_fade_delta`]
+    /// (#457) — see its doc comment.
+    pub focus_ring_fade_delta: f32,
 }
 
 /// Registry of custom-component handlers keyed by `type_name`. Built-in
@@ -689,6 +692,7 @@ mod tests {
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
         };
 
         let outcome = registry
@@ -761,6 +765,7 @@ mod tests {
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
         };
 
         registry
@@ -811,6 +816,7 @@ mod tests {
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
         }
     }
 

@@ -63,7 +63,16 @@
 //! here keep a single scalar anchor field, matching the single
 //! `caret_blink_anchor` field #351 already shipped — introduce the keyed
 //! map when a second, genuinely concurrent consumer (e.g. a per-field
-//! focus-ring fade) actually needs it.
+//! focus-ring fade) actually needs it. #457 lands exactly that
+//! focus-ring fade as [`focus_ring_fade`]'s second real consumer, but
+//! still only one field can ever hold keyboard focus at a time (the same
+//! singleton invariant [`caret_blink`] already relies on), so it still
+//! doesn't need the map either — both backends gained a second scalar
+//! anchor (native's `focus_ring_fade_anchor`, web's
+//! `focus_ring_fade_anchor_ms`), not a keyed collection. This stays
+//! deferred until a consumer with genuinely concurrent per-node instances
+//! (e.g. a button's hover-fade running while a separate field's
+//! focus-ring is also fading) actually lands.
 
 use std::time::Duration;
 
@@ -189,6 +198,39 @@ pub fn caret_visible(elapsed: Duration) -> bool {
     advance(elapsed, &caret_blink()).0 < 0.5
 }
 
+/// Default duration for a text field's focus-ring color fade (#457, the
+/// second real `Animation` consumer #425's own Scope section deferred —
+/// see this module's own top-level doc). shadcn's real `Input`/`Button`
+/// recipes declare `transition-[color,box-shadow]` with no explicit
+/// `duration-*` utility (see `examples/shadcn-parity/shadcn.html`'s
+/// `.parity-input`/`.parity-btn` classes), so they inherit Tailwind's
+/// default `150ms` transition-duration. Shared here so every backend's
+/// fade agrees by construction, matching [`CARET_BLINK_HALF_PERIOD_MS`]'s
+/// own rationale.
+pub const FOCUS_RING_FADE_DURATION_MS: u64 = 150;
+
+/// The canonical text-field focus-ring fade [`Animation`] (#457): a
+/// **oneshot**, linearly-eased transition — unlike [`caret_blink`]'s
+/// repeating boolean square wave, [`focus_ring_fade_progress`]'s returned
+/// delta is a `[0, 1]` mix factor a backend lerps its own idle/focused
+/// chrome colors by (an actual eased color value, not just an on/off
+/// threshold), clamped at `1.0` once [`advance`] reports `done`.
+pub fn focus_ring_fade() -> Animation {
+    Animation::new(Duration::from_millis(FOCUS_RING_FADE_DURATION_MS))
+}
+
+/// [`advance`] specialized to [`focus_ring_fade`] (#457) — the fade's
+/// current `(mix_factor, done)` pair for `elapsed` time since a field
+/// gained focus. `mikui-runtime` has no `Color` type of its own to return
+/// an already-interpolated value directly (see this module's own "Why
+/// mikui-runtime" doc); each backend lerps its own idle → focused stroke
+/// color by the returned mix factor, the same split [`caret_visible`]
+/// already draws between "pure phase math" (here) and "resolved paint
+/// color" (the backend).
+pub fn focus_ring_fade_progress(elapsed: Duration) -> (f32, bool) {
+    advance(elapsed, &focus_ring_fade())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +338,45 @@ mod tests {
             animation.duration,
             Duration::from_millis(2 * CARET_BLINK_HALF_PERIOD_MS)
         );
+    }
+
+    // ---- focus_ring_fade / focus_ring_fade_progress (#457) ----
+
+    #[test]
+    fn focus_ring_fade_is_a_oneshot_animation_of_the_shadcn_default_duration() {
+        let animation = focus_ring_fade();
+        assert!(
+            animation.oneshot,
+            "a focus-ring fade plays once, it doesn't loop like the caret blink"
+        );
+        assert_eq!(
+            animation.duration,
+            Duration::from_millis(FOCUS_RING_FADE_DURATION_MS)
+        );
+    }
+
+    #[test]
+    fn focus_ring_fade_progress_ramps_linearly_then_clamps_done_at_the_duration() {
+        let (delta, done) = focus_ring_fade_progress(Duration::ZERO);
+        assert_eq!(delta, 0.0, "a freshly-focused field starts at idle chrome");
+        assert!(!done);
+
+        let (delta, done) =
+            focus_ring_fade_progress(Duration::from_millis(FOCUS_RING_FADE_DURATION_MS / 2));
+        assert_eq!(delta, 0.5, "halfway through the fade is an even mix");
+        assert!(!done);
+
+        let (delta, done) =
+            focus_ring_fade_progress(Duration::from_millis(FOCUS_RING_FADE_DURATION_MS));
+        assert_eq!(delta, 1.0, "fully elapsed lands exactly on focused chrome");
+        assert!(done);
+
+        let (delta, done) =
+            focus_ring_fade_progress(Duration::from_millis(FOCUS_RING_FADE_DURATION_MS * 10));
+        assert_eq!(
+            delta, 1.0,
+            "delta clamps, never overshoots past focused chrome"
+        );
+        assert!(done);
     }
 }

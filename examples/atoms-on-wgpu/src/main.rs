@@ -182,6 +182,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &std::collections::HashMap::new(),
             hovered_node: None,
             armed_node: None,

@@ -260,6 +260,20 @@ pub struct WalkOptions<'a> {
     /// headless `walk_app_tree` callers) — it reproduces the pre-#351
     /// steady-caret behavior rather than silently going dark.
     pub caret_visible: bool,
+    /// Text-field focus-ring color fade mix factor (#457) for the
+    /// currently-[`AppTree::focused_text_field`] — `render_text_field`
+    /// lerps its idle → focused stroke color by this `[0, 1]` value
+    /// (`0.0`: idle chrome, `1.0`: fully focused chrome), mirroring
+    /// `caret_visible`'s own host-driven-timer shape but for a *oneshot*,
+    /// non-boolean animation (`mikui_runtime::animation::focus_ring_fade`)
+    /// instead of blink's repeating boolean one. Unrelated to `focused`
+    /// itself: an unfocused field always paints its idle chrome directly,
+    /// no interpolation. `1.0` is the correct default for every caller
+    /// that has no fade timer of its own (every test,
+    /// `examples/atoms-on-wgpu`, headless `walk_app_tree` callers) — it
+    /// reproduces the pre-#457 instant-snap-to-focused behavior rather
+    /// than freezing a field permanently mid-fade.
+    pub focus_ring_fade_delta: f32,
     /// Live scroll offset per `ScrollArea` node (#328) — see
     /// [`WgpuRenderCtx::scroll_offsets`]'s doc comment. The common case
     /// (no live host, or nothing scrolled yet) passes an empty map; a
@@ -1002,6 +1016,7 @@ fn walk_app_tree_inner(
             focused_node: options.focused_node,
             slug_font_id: options.slug_font_id,
             caret_visible: options.caret_visible,
+            focus_ring_fade_delta: options.focus_ring_fade_delta,
         };
 
         if let Some(root) = tree.get(tree.root()) {
@@ -2049,10 +2064,34 @@ fn render_text_field(
 ) {
     let theme = ctx.theme;
     let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
-    let base_style = if field.invalid {
-        theme.input_invalid(focused)
+    let (idle_style, active_style) = if field.invalid {
+        (theme.input_invalid(false), theme.input_invalid(true))
     } else {
-        theme.input(focused)
+        (theme.input(false), theme.input(true))
+    };
+    // #457: fade the ring/stroke color from idle to focused chrome over
+    // the shared text-field focus-ring fade — the second, oneshot,
+    // non-boolean consumer of `mikui_runtime::animation`'s #425
+    // primitive — instead of snapping instantly. `ctx.focus_ring_fade_delta`
+    // is the host's own elapsed-based mix factor: `0.0` right as focus
+    // lands, `1.0` once the fade completes (or for a host with no live
+    // fade timer of its own — see `WgpuApp::rebuild_scene_from_tree`'s
+    // own default). Fade-in only (see the #457 PR description's
+    // scope-decision note): an unfocused field always paints
+    // `idle_style` directly, no interpolation, so losing focus still
+    // snaps instantly, exactly as it did before this field existed. An
+    // invalid field's `idle_style.stroke`/`active_style.stroke` are the
+    // same `destructive` token either way (`WgpuTheme::input_invalid`),
+    // so this lerp is a no-op there — the destructive ring never fades.
+    let base_style = if focused {
+        InputStyle {
+            stroke: idle_style
+                .stroke
+                .lerp(active_style.stroke, ctx.focus_ring_fade_delta),
+            ..active_style
+        }
+    } else {
+        idle_style
     };
     // #359: while focused, a class-declared `focus:` override picks the
     // fill/text-color *role* in place of the theme's own built-in focus
@@ -2395,6 +2434,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -2527,6 +2567,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -2694,6 +2735,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -2769,6 +2811,7 @@ mod tests {
                 slug_font_id_bold: None,
                 slug_font_id_medium: None,
                 caret_visible: true,
+                focus_ring_fade_delta: 1.0,
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
@@ -2873,6 +2916,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -3035,6 +3079,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -3052,6 +3097,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -3500,6 +3546,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets,
             hovered_node: None,
             armed_node: None,
@@ -4259,6 +4306,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
             hovered_node: None,
             armed_node: None,
@@ -4277,6 +4325,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &offsets_5,
             hovered_node: None,
             armed_node: None,
@@ -4451,6 +4500,61 @@ mod tests {
         );
     }
 
+    /// #457: a focused field's ring/stroke color is a lerp between its
+    /// idle and focused chrome, driven by `WalkOptions::focus_ring_fade_delta`
+    /// — `0.0` must paint exactly the idle stroke color (the fade's very
+    /// start), `1.0` exactly the focused one (matching `focused` at `true`
+    /// pre-#457, no behavior change there), and a midpoint strictly
+    /// between the two, not equal to either.
+    #[test]
+    fn focus_ring_fade_delta_interpolates_the_stroke_color_between_idle_and_focused() {
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let field = texts_first_node(&core);
+        core.tree_mut().focus_text_field(field);
+
+        let stroke_at = |delta: f32| {
+            let registry = WgpuRendererRegistry::with_defaults();
+            let text_system = BitmapTextSystem::new();
+            let options = WalkOptions {
+                viewport: Size::new(800.0, 600.0),
+                theme: WgpuTheme::default(),
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: delta,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+            };
+            let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => q.stroke,
+                    _ => None,
+                })
+                .expect("focused field must paint a stroked quad")
+                .color
+        };
+
+        let theme = WgpuTheme::default();
+        let idle_stroke = theme.input(false).stroke;
+        let focused_stroke = theme.input(true).stroke;
+        assert_eq!(stroke_at(0.0), idle_stroke, "delta 0.0 is the fade's start");
+        assert_eq!(
+            stroke_at(1.0),
+            focused_stroke,
+            "delta 1.0 is the fade's end, same as pre-#457's instant-focused stroke"
+        );
+        let mid_stroke = stroke_at(0.5);
+        assert_ne!(mid_stroke, idle_stroke);
+        assert_ne!(mid_stroke, focused_stroke);
+    }
+
     /// The caret only paints while the node is the tree's
     /// `focused_text_field` — matching a real `<input>` that draws no
     /// caret once it loses focus.
@@ -4567,6 +4671,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: false,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -4611,6 +4716,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -4628,6 +4734,7 @@ mod tests {
 
         let hidden_options = WalkOptions {
             caret_visible: false,
+            focus_ring_fade_delta: 1.0,
             ..visible_options
         };
         let (hidden_out, _) =
@@ -4646,6 +4753,75 @@ mod tests {
             "toggling caret_visible across two cached walks of the same \
              unchanged tree must still toggle the painted caret bar, not \
              replay the first walk's cached primitives"
+        );
+    }
+
+    /// #457 analogue of the #351 regression just above: a focused field's
+    /// `stats.saw_custom = true` guard (added for the caret blink) must
+    /// also cover `focus_ring_fade_delta` — the fade's own mix factor
+    /// changes every tick the same way the blink phase does, with nothing
+    /// in the tree itself dirtying.
+    #[test]
+    fn focus_ring_fade_is_never_served_stale_from_the_cache() {
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let field = texts_first_node(&core);
+        core.tree_mut().focus_text_field(field);
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+
+        let idle_delta_options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 0.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+        };
+        let (idle_out, _) =
+            walk_app_tree_cached(core.tree(), &registry, &idle_delta_options, &mut cache)
+                .expect("walk (delta 0.0)");
+        let idle_stroke = idle_out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => q.stroke,
+                _ => None,
+            })
+            .expect("focused field must paint a stroked quad")
+            .color;
+
+        let focused_delta_options = WalkOptions {
+            focus_ring_fade_delta: 1.0,
+            ..idle_delta_options
+        };
+        let (focused_out, _) =
+            walk_app_tree_cached(core.tree(), &registry, &focused_delta_options, &mut cache)
+                .expect("walk (delta 1.0)");
+        let focused_stroke = focused_out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => q.stroke,
+                _ => None,
+            })
+            .expect("focused field must paint a stroked quad")
+            .color;
+
+        assert_ne!(
+            idle_stroke, focused_stroke,
+            "changing focus_ring_fade_delta across two cached walks of the \
+             same unchanged tree must still repaint the new mix color, not \
+             replay the first walk's cached stroke"
         );
     }
 
@@ -4683,6 +4859,7 @@ mod tests {
                 slug_font_id_bold: None,
                 slug_font_id_medium: None,
                 caret_visible: true,
+                focus_ring_fade_delta: 1.0,
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
@@ -4800,6 +4977,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
@@ -4871,6 +5049,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
@@ -4929,6 +5108,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
@@ -4977,6 +5157,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
@@ -5030,6 +5211,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: Some(button_id),
@@ -5086,6 +5268,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: Some(button_id),
@@ -5143,6 +5326,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -5204,6 +5388,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -5269,6 +5454,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -5390,6 +5576,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -5468,6 +5655,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -5522,6 +5710,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
@@ -5577,6 +5766,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
@@ -5629,6 +5819,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
@@ -5686,6 +5877,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
@@ -5734,6 +5926,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
@@ -6079,6 +6272,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -6249,6 +6443,7 @@ mod tests {
                     slug_font_id_bold: None,
                     slug_font_id_medium: None,
                     caret_visible: true,
+                    focus_ring_fade_delta: 1.0,
                     scroll_offsets: &HashMap::new(),
                     hovered_node: None,
                     armed_node: None,
@@ -6411,6 +6606,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -6506,6 +6702,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -6562,6 +6759,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
@@ -6630,6 +6828,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: empty_scroll_offsets(),
             hovered_node: None,
             armed_node: None,
@@ -6903,6 +7102,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
