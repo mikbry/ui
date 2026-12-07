@@ -1995,9 +1995,10 @@ impl WgpuApp {
     /// the only one that could clear the tree's text-field focus without
     /// already keeping `focused_node` in sync with it itself
     /// (`apply_tab_press`/`sync_focused_node_on_click`/
-    /// `handle_text_field_focus_click` each update both together; a
-    /// `mikui-web` `canvas.rs` call is a structurally separate app with no
-    /// `focused_node` of its own to desync). Without this, `Escape` on a
+    /// `handle_text_field_focus_click` each update both together).
+    /// `mikui-web`'s `canvas.rs` is a structurally separate app with its
+    /// own `focused_node` field (#391) and ports this exact fix as its own
+    /// `blur_focused_text_field` free function. Without this, `Escape` on a
     /// lone Tab-focused `TextField` cleared the tree's own text-editing
     /// focus but left `focused_node` still pointing at it; the next Tab
     /// press's `apply_tab_press` would then compute the very same node as

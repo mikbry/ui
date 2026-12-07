@@ -323,6 +323,19 @@ mod canvas_demo {
         })
     }
 
+    /// Test/debug introspection only (#391) — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_focused_node_is_some`].
+    /// `false` (rather than a panic) before `canvas_start` has mounted,
+    /// same convention as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn debug_focused_node_is_some() -> bool {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|h| h.debug_focused_node_is_some())
+        })
+    }
+
     /// `mikui-wgpu` ships no built-in light theme (`WgpuTheme::default()` is
     /// a dark palette) — pixel parity with shadcn's own light tokens is
     /// #278's DOM-path concern, not this pane's. This is a plausible,

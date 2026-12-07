@@ -383,6 +383,271 @@ try {
     console.log('PASS: wheel events over the card fall through to page scroll, wheel events over the ScrollArea are claimed');
   }
 
+  // 8. Keyboard Tab-focus traversal (`?testTab=1`, #391, see webgpu.html's
+  // own comment): a single `keydown` Tab dispatched straight at the canvas
+  // must reach `CanvasApp::on_key_down` -> `apply_tab_press` and set a real
+  // `focused_node` — `debug_focused_node_is_some()` is the synchronous,
+  // reliable signal for this, same rationale as check 4's `debug_is_armed()`
+  // (a WebGPU canvas's own pixels aren't reliably readable from outside the
+  // page). This proves the keyboard-focus signal that feeds the internal
+  // `focus_ring_color` rendering (#388) is actually live end-to-end in a
+  // real browser, not just that the Rust code compiles and its pure-logic
+  // unit tests pass.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTab=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTab=1 run did not mount cleanly\n${dom}`);
+    }
+    const focusedNodeIsSome = dataAttr(dom, 'tab-focused-node-is-some');
+    if (focusedNodeIsSome !== 'true') {
+      throw new Error(`expected a single Tab keydown to set a real focused_node, got data-tab-focused-node-is-some="${focusedNodeIsSome}"\n${dom}`);
+    }
+    console.log('PASS: a Tab keydown sets a real keyboard-focus node end-to-end');
+  }
+
+  // 9. Focus indicator on first Tab-in (`?testFocusIn=1`, #423 review, see
+  // webgpu.html's own comment): `canvas.focus()` alone, with no keydown
+  // dispatched at all, simulates DOM focus arriving via the browser's own
+  // default Tab action from elsewhere on the page — the exact case that
+  // previously left `focused_node` (and so the internal ring) unset until
+  // the *next* keypress. A `true` here proves `CanvasApp::on_canvas_focus`
+  // initializes it on arrival by itself.
+  {
+    const dom = await dumpDom(chrome, `${base}?testFocusIn=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testFocusIn=1 run did not mount cleanly\n${dom}`);
+    }
+    const focusInNodeIsSome = dataAttr(dom, 'focus-in-node-is-some');
+    if (focusInNodeIsSome !== 'true') {
+      throw new Error(`expected canvas.focus() alone (no keydown) to set a real focused_node, got data-focus-in-node-is-some="${focusInNodeIsSome}"\n${dom}`);
+    }
+    console.log('PASS: DOM focus landing on the canvas alone sets a real keyboard-focus node, before any keydown');
+  }
+
+  // 10. No keyboard trap at the Tab cycle's boundary (`?testTabEscape=1`,
+  // #423 review, see webgpu.html's own comment): this fixture's canvas
+  // pane has exactly three real Tab stops. A fresh `canvas.focus()` lands
+  // on the first (per check 9); three more forward Tabs then move to the
+  // second, to the third (the cycle's end), and the third Tab must not
+  // wrap back to the first — `apply_tab_press` must decline to consume
+  // that third Tab (no `event.prevent_default()`), so a real browser's own
+  // default Tab action can move focus off the canvas instead of cycling
+  // forever. `dispatchEvent`'s own return value (`true` unless
+  // `preventDefault()` was called) is the synchronous signal for this,
+  // same technique check 7 already uses for wheel-event consumption.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabEscape=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabEscape=1 run did not mount cleanly\n${dom}`);
+    }
+    const consumedWithinCycle = dataAttr(dom, 'tab-escape-consumed-within-cycle');
+    if (consumedWithinCycle !== 'true') {
+      throw new Error(`expected the second and third Tab (still within the 3-stop cycle) to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
+    }
+    const notConsumedPastLastStop = dataAttr(dom, 'tab-escape-not-consumed-past-last-stop');
+    if (notConsumedPastLastStop !== 'true') {
+      throw new Error(`expected the third Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
+    }
+    console.log('PASS: Tab past the last focusable stop is left alone instead of wrapping -- no keyboard trap');
+  }
+
+  // 11. Backward Tab-in lands on the last stop, not the first
+  // (`?testTabInBackward=1`, #423 review round 2, see webgpu.html's own
+  // comment): `CanvasApp::on_canvas_focus` must read the arriving
+  // `FocusEvent`'s `related_target` to tell a forward Tab-in from a
+  // backward Shift+Tab-in — a `FocusEvent` carries no Shift-key state of
+  // its own. A single Shift+Tab after that arrival being *consumed*
+  // (`dispatchEvent` returning `false`) is only possible if it actually
+  // landed on the last of this fixture's three Tab stops, not the first.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabInBackward=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabInBackward=1 run did not mount cleanly\n${dom}`);
+    }
+    const consumed = dataAttr(dom, 'tab-in-backward-consumed');
+    if (consumed !== 'true') {
+      throw new Error(`expected a backward Tab-in to land on the last Tab stop (so the following Shift+Tab is still mid-cycle and gets consumed), got data-tab-in-backward-consumed="${consumed}" -- on_canvas_focus likely landed on the first stop instead\n${dom}`);
+    }
+    console.log('PASS: a backward Tab-in (relatedTarget after the canvas) lands on the last Tab stop, not the first');
+  }
+
+  // 12. Tabbing out past the last stop and back in lands on the *first*
+  // stop again, not the last (`?testTabOutAndBackIn=1`, #423 review round
+  // 3 -- see webgpu.html's own comment for why this is a known,
+  // deliberate gap rather than a bug: a null `related_target` isn't
+  // unique to an OS-level window-switch-and-back, it's also exactly what
+  // escaping past the last stop and tabbing back in produces whenever the
+  // canvas is its document's only/first Tab stop -- a round-3 fix attempt
+  // that stashed and restored the last-focused node on exactly this
+  // signal was reverted after this check (added first, to prove the
+  // mutation) demonstrated it permanently traps forward Tab progress at
+  // the last stop once reached once).
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabOutAndBackIn=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabOutAndBackIn=1 run did not mount cleanly\n${dom}`);
+    }
+    const escaped = dataAttr(dom, 'tab-out-and-back-in-escaped');
+    if (escaped !== 'true') {
+      throw new Error(`expected the third forward Tab to escape the cycle (not be consumed), got data-tab-out-and-back-in-escaped="${escaped}"\n${dom}`);
+    }
+    const reentryConsumed = dataAttr(dom, 'tab-out-and-back-in-reentry-consumed');
+    if (reentryConsumed !== 'true') {
+      throw new Error(`expected re-entry (blur then focus, a null-related_target arrival) to land on the first stop, so the next forward Tab is consumed, got data-tab-out-and-back-in-reentry-consumed="${reentryConsumed}"\n${dom}`);
+    }
+    console.log('PASS: tabbing out past the last stop and back in lands on the first stop again, not stuck at the last');
+  }
+
+  // 13. A `FocusEvent` with no `related_target` at all and no preceding
+  // real Tab navigation -- the one remaining case this can happen in now
+  // that the sentinel mechanism (checks 14-16 below) handles every real
+  // Tab/Shift+Tab-in, same-origin frame boundary or not -- still defaults
+  // to the *first* stop (`?testTabInAcrossFrameBoundary=1`, #423 review
+  // round 4, trimmed round 6, see webgpu.html's own comment): the
+  // immediately-following Shift+Tab must re-escape (not be consumed).
+  // Rounds 4/5's own `pending_tab_shift`/`Window::top`/sibling-iframe
+  // fallback mechanism, and this check's own former "Case 2" (a Shift+Tab
+  // recorded on `window` resolving the same arrival backward instead), were
+  // deleted entirely in round 6 -- see `crates/web/src/canvas.rs`'s module
+  // doc for why a bounded fallback for the frame-boundary case
+  // specifically is no longer needed once real Tab navigation always
+  // passes through a sentinel first.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabInAcrossFrameBoundary=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabInAcrossFrameBoundary=1 run did not mount cleanly\n${dom}`);
+    }
+    const forwardEscaped = dataAttr(dom, 'tab-in-across-frame-forward-escaped');
+    if (forwardEscaped !== 'true') {
+      throw new Error(`expected a null-related_target focus with no recorded Tab keydown to still default to the first stop (so the following Shift+Tab re-escapes), got data-tab-in-across-frame-forward-escaped="${forwardEscaped}"\n${dom}`);
+    }
+    console.log('PASS: a null-related_target focus with no preceding Tab navigation still defaults to the first Tab stop');
+  }
+
+  // 14. Forward Tab-in via the *before* focus-trap sentinel lands on the
+  // *first* stop (`?testTabInViaBeforeSentinel=1`, #423 review round 6,
+  // see webgpu.html's own comment): the standard focus-trap sentinel
+  // pattern (MUI's FocusTrap, react-focus-lock) that replaced rounds 4-5's
+  // `window.top`/sibling-iframe keydown-listener approach entirely --
+  // `mount` (`crates/web/src/canvas.rs`) inserts two invisible,
+  // keyboard-focusable sentinels immediately before/after the canvas; the
+  // browser's own native sequential focus navigation already crosses
+  // frame boundaries correctly on its own (same-origin or not), so
+  // whichever sentinel catches an incoming Tab/Shift+Tab always redirects
+  // onto the canvas with a real, resolvable `related_target` (the
+  // sentinel itself) -- no cross-frame introspection needed at all. Both
+  // assertions run off the same arrival: a Shift+Tab immediately after
+  // must re-escape (boundary, proving this landed on the *first* of this
+  // fixture's three stops, not some middle one), and a plain Tab right
+  // after that must still be consumed (still mid-cycle) -- a dispatched
+  // `keydown` that isn't consumed never actually moves real DOM focus for
+  // a synthetic event, so the first assertion doesn't disturb the second.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabInViaBeforeSentinel=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabInViaBeforeSentinel=1 run did not mount cleanly\n${dom}`);
+    }
+    const shiftTabEscaped = dataAttr(dom, 'tab-in-via-before-sentinel-shift-tab-escaped');
+    if (shiftTabEscaped !== 'true') {
+      throw new Error(`expected focusing the before-sentinel to land on the first Tab stop (so the following Shift+Tab re-escapes), got data-tab-in-via-before-sentinel-shift-tab-escaped="${shiftTabEscaped}" -- wire_sentinel_listeners likely isn't redirecting the before-sentinel's focus onto the canvas\n${dom}`);
+    }
+    const tabConsumed = dataAttr(dom, 'tab-in-via-before-sentinel-tab-consumed');
+    if (tabConsumed !== 'true') {
+      throw new Error(`expected the following forward Tab (still mid-cycle) to be consumed, got data-tab-in-via-before-sentinel-tab-consumed="${tabConsumed}"\n${dom}`);
+    }
+    console.log('PASS: a Tab-in via the before-sentinel lands on the first Tab stop');
+  }
+
+  // 15. Backward Shift+Tab-in via the *after* focus-trap sentinel lands on
+  // the *last* stop (`?testTabInViaAfterSentinel=1`, #423 review round 6,
+  // see webgpu.html's own comment and check 14 above) -- the mirror image:
+  // this is exactly what a real backward Shift+Tab-in arriving from
+  // anywhere after the canvas in document order produces, same-document,
+  // the top-level page, or a same-origin sibling iframe, with no
+  // cross-frame introspection needed, unlike rounds 4-5's own approach.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabInViaAfterSentinel=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabInViaAfterSentinel=1 run did not mount cleanly\n${dom}`);
+    }
+    const tabEscaped = dataAttr(dom, 'tab-in-via-after-sentinel-tab-escaped');
+    if (tabEscaped !== 'true') {
+      throw new Error(`expected focusing the after-sentinel to land on the last Tab stop (so the following forward Tab re-escapes), got data-tab-in-via-after-sentinel-tab-escaped="${tabEscaped}" -- wire_sentinel_listeners likely isn't redirecting the after-sentinel's focus onto the canvas\n${dom}`);
+    }
+    const shiftTabConsumed = dataAttr(dom, 'tab-in-via-after-sentinel-shift-tab-consumed');
+    if (shiftTabConsumed !== 'true') {
+      throw new Error(`expected the following Shift+Tab (still mid-cycle) to be consumed, got data-tab-in-via-after-sentinel-shift-tab-consumed="${shiftTabConsumed}"\n${dom}`);
+    }
+    console.log('PASS: a Shift+Tab-in via the after-sentinel lands on the last Tab stop');
+  }
+
+  // 16. Both sentinels' own `tabIndex` toggles correctly with real canvas
+  // focus/blur (`?testSentinelTabindexTogglesOnFocusBlur=1`, #423 review
+  // round 6, see webgpu.html's own comment): `-1` (skipped by real Tab
+  // navigation) while the canvas holds focus -- without this, escaping
+  // the internal Tab cycle at a boundary would immediately re-enter via
+  // the very sentinel it just passed, the same WCAG 2.1.2 keyboard trap
+  // #423 was originally filed over -- and back to `0` (focusable again)
+  // once the canvas loses focus, ready for the next entry.
+  {
+    const dom = await dumpDom(chrome, `${base}?testSentinelTabindexTogglesOnFocusBlur=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testSentinelTabindexTogglesOnFocusBlur=1 run did not mount cleanly\n${dom}`);
+    }
+    const onFocus = dataAttr(dom, 'sentinel-tabindex-on-focus');
+    if (onFocus !== '-1,-1') {
+      throw new Error(`expected both sentinels at tabindex -1 while the canvas holds focus, got data-sentinel-tabindex-on-focus="${onFocus}" -- wire_sentinel_listeners' canvas focus listener likely isn't toggling them\n${dom}`);
+    }
+    const onBlur = dataAttr(dom, 'sentinel-tabindex-on-blur');
+    if (onBlur !== '0,0') {
+      throw new Error(`expected both sentinels back at tabindex 0 once the canvas loses focus, got data-sentinel-tabindex-on-blur="${onBlur}" -- wire_sentinel_listeners' canvas blur listener likely isn't toggling them\n${dom}`);
+    }
+    console.log('PASS: both focus-trap sentinels toggle tabindex -1/0 with real canvas focus/blur');
+  }
+
+  // 17. A TextField click doesn't panic via the focus-listener's reentrant
+  // path, and still flips both sentinels to tabindex -1
+  // (`?testClickThenFocusIn=1`, #423 review round 2, extended round 6, see
+  // webgpu.html's own comment): `CanvasApp::handle_text_field_focus_click`'s
+  // own `canvas.focus()` call fires the canvas's `focus` DOM event
+  // synchronously while `CanvasApp::on_pointer_up` (which called it) still
+  // holds the app mutably borrowed. `wire_listeners`'s `focus` listener
+  // uses `try_borrow_mut` to decline that reentrant call instead of
+  // panicking -- but `wire_sentinel_listeners`'s own canvas `focus`
+  // listener is deliberately independent of that borrow, so it must still
+  // fire here: a real, trusted `.focus()` API call always fires a real
+  // focus event regardless of what reentrant Rust-side state declined to
+  // act on it, and a missed toggle here would reintroduce the keyboard
+  // trap check 16 above locks in. `smokeState(dom) !== 'pass'` alone does
+  // *not* catch the reentrancy regression: `dataset.smoke` is set once,
+  // early, before any `?test…` block runs, and a panic inside a later DOM
+  // listener never propagates back out to clear it (listener exceptions
+  // report to `window`'s own `error` event and are otherwise swallowed) --
+  // confirmed empirically by temporarily reverting `try_borrow_mut` to
+  // `borrow_mut` during review: `smokeState` kept reading `'pass'` even
+  // with the panic reintroduced. `windowErrors` (webgpu.html's own
+  // collector) is what actually proves it.
+  {
+    const dom = await dumpDom(chrome, `${base}?testClickThenFocusIn=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testClickThenFocusIn=1 run did not mount cleanly\n${dom}`);
+    }
+    const errorCount = dataAttr(dom, 'click-then-focus-in-error-count');
+    if (errorCount !== '0') {
+      const firstError = dataAttr(dom, 'click-then-focus-in-first-error');
+      throw new Error(`expected no uncaught window errors from clicking the Email field, got ${errorCount} (first: ${firstError}) -- the focus listener's reentrant canvas.focus() call likely panicked\n${dom}`);
+    }
+    const focusedNodeIsSome = dataAttr(dom, 'click-then-focus-in-node-is-some');
+    if (focusedNodeIsSome !== 'true') {
+      throw new Error(`expected a click on the Email field to still set a real focused_node despite the reentrant focus event, got data-click-then-focus-in-node-is-some="${focusedNodeIsSome}"\n${dom}`);
+    }
+    const sentinelTabindex = dataAttr(dom, 'click-then-focus-in-sentinel-tabindex');
+    if (sentinelTabindex !== '-1,-1') {
+      throw new Error(`expected both sentinels at tabindex -1 after the reentrant click-driven focus, got data-click-then-focus-in-sentinel-tabindex="${sentinelTabindex}" -- the tabindex toggle listener likely isn't independent of the reentrant-borrow decline\n${dom}`);
+    }
+    console.log('PASS: clicking a TextField does not panic via the focus listener\'s reentrant canvas.focus() call, and still toggles both sentinels to tabindex -1');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();
