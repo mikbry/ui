@@ -141,8 +141,8 @@ use crate::theme::{
     WgpuTheme,
 };
 use crate::types::{
-    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
-    Scene, Size, Stroke, Text, TextAlign, TextStyle,
+    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Insets, Point, Primitive, Quad,
+    Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
 /// One interactive region or inert blocker collected during the walk. The
@@ -1691,6 +1691,26 @@ fn render_text(
         ..body_style
     };
 
+    // #432: a bare `Text` leaf's own `border`/`border-t`/`border-b` paints
+    // a hairline on `rect` (its own border-box, already widened by any
+    // `px-*`/`py-*` padding — see `mikui_layout::leaf_padding_px` below)
+    // before the glyphs themselves, same chrome-then-content order
+    // `render_view`'s own `bg-card`/`border` quad uses.
+    render_text_borders(ctx, style, rect);
+
+    // #432: `px-*`/`py-*` insets the glyphs by exactly the padding
+    // `mikui_layout::compute_layout` already baked into `rect`'s size for
+    // this leaf, so the two can never disagree — the same "one source of
+    // truth, read twice" contract #179's comment below relies on for
+    // height/line-count agreement.
+    let (pad_x, pad_y) = mikui_layout::leaf_padding_px(style);
+    let content_rect = rect.inset(Insets {
+        left: pad_x,
+        top: pad_y,
+        right: pad_x,
+        bottom: pad_y,
+    });
+
     // #179: `rect`'s height already reserves exactly as many lines as the
     // real text system produces at this width — not a character-count
     // estimate — because `WgpuLeafMeasure::measure_text` (run during the
@@ -1701,7 +1721,7 @@ fn render_text(
     // — same text system, same spec, same width, so the two can never
     // disagree.
     ctx.scene.text(Text {
-        rect,
+        rect: content_rect,
         content: text.content.clone(),
         style: text_style,
     });
@@ -1710,6 +1730,49 @@ fn render_text(
         node: node.id,
         rect,
     });
+}
+
+/// Paints `style`'s `border`/`border-t`/`border-b` hairlines on `rect`
+/// (#432) — the `Text`-leaf counterpart to [`render_view`]'s `style.border`
+/// quad, since before this no `NodeKind` painted a *directional* border at
+/// all (`border_top`/`border_bottom` parsed into `ResolvedStyle` but never
+/// consumed — see `mikui_runtime::style`). `border` (all sides) wins
+/// outright over the two directional flags and returns early: the class
+/// parser gives `border-b border` on one node no special combination rule,
+/// so drawing the full outline once already covers the bottom edge the
+/// directional flag would otherwise paint again.
+fn render_text_borders(ctx: &mut WgpuRenderCtx<'_>, style: &ResolvedStyle, rect: Rect) {
+    let color = ctx.theme.tokens.border;
+    let width = ctx.theme.tokens.spacing.stroke_width_hairline;
+    if style.border {
+        ctx.scene.primitives.push(Primitive::Quad(Quad {
+            rect,
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: Some(Stroke { color, width }),
+        }));
+        return;
+    }
+    if style.border_top {
+        ctx.scene.primitives.push(Primitive::Quad(Quad {
+            rect: Rect::new(rect.origin, Size::new(rect.size.width, width)),
+            fill: color,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        }));
+    }
+    if style.border_bottom {
+        let y = rect.origin.y + rect.size.height - width;
+        ctx.scene.primitives.push(Primitive::Quad(Quad {
+            rect: Rect::new(
+                Point::new(rect.origin.x, y),
+                Size::new(rect.size.width, width),
+            ),
+            fill: color,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        }));
+    }
 }
 
 /// Renders [`mikui_runtime::NodeKind::Button`]. `button.disabled`,
@@ -2480,6 +2543,70 @@ mod tests {
     fn texts_first_node(core: &CoreMikui) -> NodeId {
         let root = core.tree().get(core.tree().root()).expect("root");
         root.children[0]
+    }
+
+    /// #432: a bare `Text` leaf's own `px-*`/`py-*`/`border-b` previously
+    /// had no render-side effect at all — `render_text` always drew the
+    /// glyphs across its full laid-out rect, and no `NodeKind` painted a
+    /// directional border (`border_top`/`border_bottom` parsed into
+    /// `ResolvedStyle` but never consumed). Confirms both land together:
+    /// the `Text` primitive's own rect is inset by the leaf's padding, and
+    /// `border-b` paints a hairline `Quad` flush with the padded box's
+    /// bottom edge, in the theme's `border` color.
+    #[test]
+    fn text_leaf_padding_and_border_bottom_inset_the_glyph_rect_and_paint_a_hairline() {
+        let core = CoreMikui::new().child(CoreText::new("hi").class("px-2 py-1 border-b"));
+        let out = walk(&core);
+
+        let text_node = texts_first_node(&core);
+        let layout_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == text_node)
+            .map(|l| l.rect)
+            .expect("Text node has a layout rect");
+
+        let glyph_rect = text_primitives(&out.scene)[0].rect;
+
+        const PAD_X: f32 = 8.0; // px-2 = 2 * TAILWIND_UNIT_PX (4px)
+        const PAD_Y: f32 = 4.0; // py-1 = 1 * 4px
+        assert!(
+            (glyph_rect.origin.x - (layout_rect.origin.x + PAD_X)).abs() < 0.01
+                && (glyph_rect.origin.y - (layout_rect.origin.y + PAD_Y)).abs() < 0.01,
+            "the glyph rect must be inset by the leaf's own padding from \
+             its laid-out box: layout={layout_rect:?}, glyph={glyph_rect:?}"
+        );
+        assert!(
+            (glyph_rect.size.width - (layout_rect.size.width - PAD_X * 2.0)).abs() < 0.01
+                && (glyph_rect.size.height - (layout_rect.size.height - PAD_Y * 2.0)).abs() < 0.01,
+            "the glyph rect must shrink by the padding on both axes too: \
+             layout={layout_rect:?}, glyph={glyph_rect:?}"
+        );
+
+        let theme = WgpuTheme::default();
+        let hairline = theme.tokens.spacing.stroke_width_hairline;
+        let border_color = theme.tokens.border;
+        let bottom_quad = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.fill == border_color && q.stroke.is_none() => Some(*q),
+                _ => None,
+            })
+            .expect("border-b must push a filled hairline Quad in the theme's border color");
+        assert!(
+            (bottom_quad.rect.origin.y
+                - (layout_rect.origin.y + layout_rect.size.height - hairline))
+                .abs()
+                < 0.01,
+            "the hairline must sit flush with the padded box's bottom \
+             edge: quad={bottom_quad:?}, layout={layout_rect:?}"
+        );
+        assert!(
+            (bottom_quad.rect.size.width - layout_rect.size.width).abs() < 0.01,
+            "the hairline must span the box's full width: {bottom_quad:?}"
+        );
     }
 
     /// #287 acceptance: `mikui_layout` actually understands `flex`/`gap-*`,

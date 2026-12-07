@@ -321,6 +321,16 @@ fn padding_y_px(style: &ResolvedStyle) -> f32 {
         .unwrap_or(0.0)
 }
 
+/// `(padding_x_px, padding_y_px)` for a leaf that resolves its own padding
+/// directly rather than through `layout_container` (#432) — `Text` today.
+/// `pub` so a backend's own leaf renderer (e.g. `mikui-wgpu`'s `render_text`)
+/// can inset the same amount this crate already baked into the leaf's
+/// computed box size, rather than re-deriving the Tailwind-unit conversion
+/// from scratch and risking the two drifting apart.
+pub fn leaf_padding_px(style: &ResolvedStyle) -> (f32, f32) {
+    (padding_x_px(style), padding_y_px(style))
+}
+
 fn margin_top_px(style: &ResolvedStyle) -> f32 {
     style
         .margin_top
@@ -454,11 +464,18 @@ fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
             }
             width
         }
+        // #432: a `Text` leaf's own `px-*`/`p-*` padding (see `leaf_padding_px`)
+        // widens its box the same way a container's does — this is a basis
+        // query (no `avail_width` to measure against), so the padding adds
+        // on top of the intrinsic (never-wrapped) content width, same shape
+        // as the container arm above's `inner + pad_x * 2.0`.
         NodeKind::Text(t) => {
+            let pad_x = padding_x_px(&node.resolved);
             measure
                 .measure_text(&t.content, t.variant, &node.resolved, None)
                 .size
                 .width
+                + pad_x * 2.0
         }
         NodeKind::Button(b) => {
             measure
@@ -646,16 +663,22 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
             }
             width
         }
-        NodeKind::Text(t) => t
-            .content
-            .split_whitespace()
-            .map(|word| {
-                measure
-                    .measure_text(word, t.variant, &node.resolved, None)
-                    .size
-                    .width
-            })
-            .fold(0.0_f32, f32::max),
+        // #432: same `pad_x * 2.0` addition as `natural_width`'s `Text` arm
+        // — the widest unbreakable word still carries the leaf's own
+        // padding on top, same as a container's min-content floor does.
+        NodeKind::Text(t) => {
+            let pad_x = padding_x_px(&node.resolved);
+            t.content
+                .split_whitespace()
+                .map(|word| {
+                    measure
+                        .measure_text(word, t.variant, &node.resolved, None)
+                        .size
+                        .width
+                })
+                .fold(0.0_f32, f32::max)
+                + pad_x * 2.0
+        }
         NodeKind::Button(b) => {
             measure
                 .measure_button(&b.label, b.variant, &node.resolved, None)
@@ -748,14 +771,22 @@ fn layout_subtree_inner(
                 force_height,
             )
         }
+        // #432: `px-*`/`py-*`/`p-*` on a bare `Text` leaf — previously only
+        // `layout_container` (View/Card/Root/ScrollArea) resolved either
+        // axis of padding. The content is measured against the padding-
+        // shrunk width (mirroring `layout_container`'s own `inner_width`),
+        // then both axes grow the leaf's own box back out by the padding —
+        // a render-side render_text (`mikui-wgpu`) insets by the same
+        // `leaf_padding_px` amount to recover the content's own rect.
         NodeKind::Text(t) => {
-            let m = measure.measure_text(
-                &t.content,
-                t.variant,
-                &node.resolved,
-                Some(avail_width.max(0.0)),
-            );
-            ComputedNode::leaf(m.size)
+            let style = &node.resolved;
+            let (pad_x, pad_y) = leaf_padding_px(style);
+            let inner_avail_width = (avail_width - pad_x * 2.0).max(0.0);
+            let m = measure.measure_text(&t.content, t.variant, style, Some(inner_avail_width));
+            ComputedNode::leaf(Size::new(
+                m.size.width + pad_x * 2.0,
+                m.size.height + pad_y * 2.0,
+            ))
         }
         NodeKind::Button(b) => {
             let m = measure.measure_button(
