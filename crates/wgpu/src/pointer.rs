@@ -193,6 +193,76 @@ impl PointerState {
         self.armed = None;
         self.cursor_present = false;
     }
+
+    /// The cursor icon to show for the pointer's current position (#445):
+    /// `Default` before the first `CursorMoved`/`pointermove` and after
+    /// [`PointerState::on_cursor_left`] (same `cursor_present` guard as
+    /// [`PointerState::hovered`], for the same reason — a stale latched
+    /// position must not keep reporting whatever it used to sit over once
+    /// the pointer has actually left), otherwise [`cursor_for_hit`] at the
+    /// latched position. Read-only, like `hovered` — safe to call every
+    /// frame regardless of whether anything else in this module's
+    /// press-to-arm contract is mid-gesture.
+    pub fn cursor_icon(
+        &self,
+        tree: &AppTree,
+        hit_entries: &[HitTestEntry],
+        scale_factor: f64,
+    ) -> PointerCursor {
+        if !self.cursor_present {
+            return PointerCursor::Default;
+        }
+        let Some(cursor) = self.cursor_logical(scale_factor) else {
+            return PointerCursor::Default;
+        };
+        cursor_for_hit(tree, hit_entries, cursor)
+    }
+}
+
+/// Cursor icon the host (a browser `<canvas>` or a native OS window)
+/// should show for whatever's under the pointer (#445): `Text` over a
+/// live `TextField`, `Pointer` over any other hit that still carries a
+/// live `action` (an enabled `Button`), `Default` everywhere else — a
+/// miss, a disabled entry's painted blocker ([`hit_test`] already
+/// excludes those from ever reaching here), or an enabled entry with no
+/// action (hover-only chrome with nothing to click, e.g. a plain `View`
+/// or `ScrollArea` hit purely for its own silhouette).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PointerCursor {
+    #[default]
+    Default,
+    Pointer,
+    Text,
+}
+
+/// Resolves [`PointerCursor`] for `cursor`'s current hit-test — the pure
+/// classification [`PointerState::cursor_icon`] delegates to, shared by
+/// both backends (#445): `mikui-web`'s canvas module writes the result
+/// through `web_sys`'s CSS `cursor` property, the native `WgpuApp`
+/// through `winit::window::Window::set_cursor`. Delegates the hit itself
+/// to [`hit_test`] (same reverse-paint-order, disabled-blocks-traversal
+/// contract every other pointer routing in this module shares) rather
+/// than re-deriving it, so a `TextField`/`Button` cursor can never
+/// disagree with what a click at the same point would actually hit.
+pub fn cursor_for_hit(
+    tree: &AppTree,
+    hit_entries: &[HitTestEntry],
+    cursor: Point,
+) -> PointerCursor {
+    let Some(hit) = hit_test(hit_entries, cursor) else {
+        return PointerCursor::Default;
+    };
+    if matches!(
+        tree.get(hit.node).map(|node| &node.kind),
+        Some(NodeKind::TextField(_))
+    ) {
+        return PointerCursor::Text;
+    }
+    if hit.action.is_some() {
+        PointerCursor::Pointer
+    } else {
+        PointerCursor::Default
+    }
 }
 
 /// Convert a raw `winit::ElementState + MouseButton` pair to a typed
@@ -804,5 +874,136 @@ mod tests {
             50.0,
         )
         .is_none());
+    }
+
+    // ---- #445: shared `cursor_for_hit` / `PointerState::cursor_icon` ----
+
+    #[test]
+    fn cursor_for_hit_is_text_over_an_enabled_text_field() {
+        let (app, field) = text_field_app();
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 20.0));
+        let hits = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        assert_eq!(
+            cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
+            PointerCursor::Text
+        );
+    }
+
+    #[test]
+    fn cursor_for_hit_is_default_over_a_disabled_text_field() {
+        let mut disabled_app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi").disabled(true));
+        let field = disabled_app
+            .tree()
+            .get(disabled_app.tree().root())
+            .unwrap()
+            .children[0];
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 20.0));
+        // `disabled: true` mirrors `render_text_field`'s own
+        // `disabled: field.disabled` (#445) — the hit this real frame
+        // would ever produce for a disabled field.
+        let hits = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: true,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        assert_eq!(
+            cursor_for_hit(disabled_app.tree_mut(), &hits, Point::new(50.0, 10.0)),
+            PointerCursor::Default,
+            "a disabled field's painted blocker must not show the I-beam"
+        );
+    }
+
+    #[test]
+    fn cursor_for_hit_is_pointer_over_an_entry_carrying_an_action() {
+        // Any non-`TextField` node works here — `cursor_for_hit` only asks
+        // whether the hit's own `action` is set, not which built-in kind
+        // it is (a real frame would only ever carry one via an enabled
+        // `Button`, but the classification itself doesn't care).
+        let (app, _field) = text_field_app();
+        let root = app.tree().root();
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 20.0));
+        let hits = vec![HitTestEntry {
+            rect,
+            node: root,
+            action: Some(RtActionId::from_raw(1, 0)),
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        assert_eq!(
+            cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
+            PointerCursor::Pointer
+        );
+    }
+
+    #[test]
+    fn cursor_for_hit_is_default_on_a_miss_or_an_action_less_hit() {
+        let (app, _field) = text_field_app();
+        let root = app.tree().root();
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 20.0));
+        let hits = vec![HitTestEntry {
+            rect,
+            node: root,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        assert_eq!(
+            cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
+            PointerCursor::Default,
+            "hover-only chrome with no action must not look clickable"
+        );
+        assert_eq!(
+            cursor_for_hit(app.tree(), &hits, Point::new(500.0, 500.0)),
+            PointerCursor::Default,
+            "a miss must read as Default too"
+        );
+    }
+
+    #[test]
+    fn pointer_state_cursor_icon_is_default_before_the_first_move_and_after_cursor_left() {
+        let (app, field) = text_field_app();
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 20.0));
+        let hits = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+
+        let mut p = PointerState::new();
+        assert_eq!(
+            p.cursor_icon(app.tree(), &hits, 1.0),
+            PointerCursor::Default,
+            "no cursor has latched yet"
+        );
+
+        p.update_cursor_raw(50.0, 10.0);
+        assert_eq!(p.cursor_icon(app.tree(), &hits, 1.0), PointerCursor::Text);
+
+        // #294's own `cursor_present` guard, reused here (#445): a stale
+        // latched position must stop reading as a hit once the pointer
+        // has actually left, even though `cursor_logical` would still
+        // happily return that stale position.
+        p.on_cursor_left();
+        assert_eq!(
+            p.cursor_icon(app.tree(), &hits, 1.0),
+            PointerCursor::Default,
+            "leaving the window must reset the cursor even mid-hover"
+        );
     }
 }

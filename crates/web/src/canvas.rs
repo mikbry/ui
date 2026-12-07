@@ -130,8 +130,8 @@ use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
     clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState,
     text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
-    HitTestEntry, NodeLayout, PointerState, Rect, Scene, ScrollState, Size, WalkOptions,
-    WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    HitTestEntry, NodeLayout, PointerCursor, PointerState, Rect, Scene, ScrollState, Size,
+    WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -196,6 +196,21 @@ struct CanvasApp {
     slug_font_id_medium: Option<FontId>,
     theme: WgpuTheme,
     pointer: PointerState,
+    /// The [`PointerCursor`] last written to [`CanvasApp::canvas`]'s own
+    /// CSS `cursor` style (#445), or `None` before the first write —
+    /// tracked so [`CanvasApp::rebuild_and_render`] only calls `web_sys`'s
+    /// `set_property("cursor", ..)` on an actual change. Deliberately
+    /// `Option<PointerCursor>`, not a bare `PointerCursor` defaulting to
+    /// `PointerCursor::Default` the way the native `WgpuApp::current_cursor`
+    /// does: a fresh `<canvas>` can inherit a non-`default` CSS `cursor`
+    /// from the surrounding page (the issue's own evidence cites
+    /// `examples/shadcn-parity/index.html`'s `body { cursor: pointer }`),
+    /// so the very first resolved `PointerCursor::Default` still has to be
+    /// written — see [`css_cursor_write`]'s own doc for why a bare
+    /// `PointerCursor` field would wrongly treat that first write as a
+    /// no-op. A native window needs no such guard: winit already starts
+    /// every fresh window at the OS's own default cursor.
+    current_cursor: Option<PointerCursor>,
     hit_tests: Vec<HitTestEntry>,
     scroll_offsets: HashMap<NodeId, f32>,
     scroll_areas: Vec<(NodeId, Rect)>,
@@ -402,6 +417,17 @@ impl CanvasApp {
             }
         };
         self.hit_tests = output.hit_tests;
+        // #445 follow-up (codex review): must run against *this* walk's
+        // fresh `hit_tests`, not the previous frame's — unlike the native
+        // `WgpuApp::update_cursor_icon` call sites (each already gated on
+        // a rebuild having just replaced `self.hit_tests`), this method
+        // rebuilds unconditionally on every call, so computing the cursor
+        // before this assignment would resolve it one frame stale on
+        // every layout-affecting change, not just a real pointer move —
+        // the same stale-cursor shape the reviewer's repro caught
+        // natively for a stationary-pointer scroll, here for every
+        // `rebuild_and_render` call regardless of what triggered it.
+        self.update_cursor_icon();
         self.scroll_areas = output
             .layouts
             .iter()
@@ -479,6 +505,26 @@ impl CanvasApp {
         }
 
         self.draw(&output.scene);
+    }
+
+    /// Writes the CSS `cursor` [`mikui_wgpu::PointerState::cursor_icon`]
+    /// resolves for the current hover onto the `<canvas>` element itself
+    /// (#445) — `"text"` over an enabled `TextField`, `"pointer"` over a
+    /// clickable control, `"default"` elsewhere — mirroring the native
+    /// `WgpuApp::update_cursor_icon`'s identical role for
+    /// `winit::window::Window::set_cursor`. The actual write-vs-skip
+    /// decision is [`css_cursor_write`] (a plain function so it's
+    /// testable without a real `<canvas>`); this runs on every
+    /// `rebuild_and_render`, not just on a real pointer move.
+    fn update_cursor_icon(&mut self) {
+        let desired =
+            self.pointer
+                .cursor_icon(self.core.tree(), &self.hit_tests, self.device_pixel_ratio);
+        let Some(css) = css_cursor_write(self.current_cursor, desired) else {
+            return;
+        };
+        self.current_cursor = Some(desired);
+        let _ = self.canvas.style().set_property("cursor", css);
     }
 
     fn draw(&mut self, scene: &Scene) {
@@ -1475,6 +1521,28 @@ fn pointer_owns_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool 
     drag_pointer_id == Some(pointer_id)
 }
 
+/// The CSS `cursor` value [`CanvasApp::update_cursor_icon`] should write
+/// for `desired`, or `None` to skip the `web_sys` call entirely (#445) —
+/// split out so the decision is testable without a real `<canvas>`, same
+/// rationale as [`pointer_may_drive_the_drag`] above.
+///
+/// Skips only when `prev` is *already* `Some(desired)` — a real repeat,
+/// not merely "`desired` happens to be `PointerCursor::Default`". `prev`
+/// being `None` (nothing written yet) always writes, even when `desired`
+/// is `PointerCursor::Default`: see [`CanvasApp::current_cursor`]'s own
+/// doc for why a bare `PointerCursor` field defaulting to `Default`
+/// would wrongly treat that very first write as a no-op.
+fn css_cursor_write(prev: Option<PointerCursor>, desired: PointerCursor) -> Option<&'static str> {
+    if prev == Some(desired) {
+        return None;
+    }
+    Some(match desired {
+        PointerCursor::Default => "default",
+        PointerCursor::Pointer => "pointer",
+        PointerCursor::Text => "text",
+    })
+}
+
 /// Translate a DOM `KeyboardEvent.key` string into the shared
 /// [`mikui_core::input::Key`] (#372) — the UI Events spec's named-key
 /// identifiers (`"ArrowLeft"`, `"Backspace"`, ...) are exactly the strings
@@ -2242,6 +2310,7 @@ pub async fn mount(
         slug_font_id_medium,
         theme,
         pointer: PointerState::new(),
+        current_cursor: None,
         hit_tests: Vec::new(),
         scroll_offsets: HashMap::new(),
         scroll_areas: Vec::new(),
@@ -2733,6 +2802,50 @@ mod tests {
         assert_eq!(
             CanvasApp::wheel_delta(42.0, 0, 180.0),
             WheelDelta::Pixels(42.0)
+        );
+    }
+
+    // ---- #445: `css_cursor_write` ----
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn first_write_is_never_skipped_even_when_default() {
+        // The regression this split-out function exists for: a fresh
+        // `<canvas>` can inherit a non-`default` CSS `cursor` from the
+        // surrounding page, so the very first resolved
+        // `PointerCursor::Default` must still be written — `prev: None`
+        // (nothing written yet), not `prev: Some(PointerCursor::Default)`,
+        // is what distinguishes "never written" from "already default".
+        assert_eq!(
+            css_cursor_write(None, PointerCursor::Default),
+            Some("default")
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_real_repeat_is_skipped() {
+        assert_eq!(
+            css_cursor_write(Some(PointerCursor::Default), PointerCursor::Default),
+            None
+        );
+        assert_eq!(
+            css_cursor_write(Some(PointerCursor::Text), PointerCursor::Text),
+            None
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn an_actual_change_writes_the_matching_css_value() {
+        assert_eq!(
+            css_cursor_write(Some(PointerCursor::Default), PointerCursor::Text),
+            Some("text")
+        );
+        assert_eq!(
+            css_cursor_write(Some(PointerCursor::Text), PointerCursor::Pointer),
+            Some("pointer")
+        );
+        assert_eq!(
+            css_cursor_write(Some(PointerCursor::Pointer), PointerCursor::Default),
+            Some("default")
         );
     }
 
