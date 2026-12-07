@@ -62,29 +62,34 @@
 //! real rather than left deferred — see [`at_tab_cycle_boundary`] and
 //! [`CanvasApp::on_canvas_focus`]'s own docs for how, including the
 //! forward-vs-backward Tab-in direction ([`tab_in_entry`]), resolved via
-//! the arriving `FocusEvent`'s own `related_target` rather than needing
-//! Shift-key state a `FocusEvent` doesn't carry.
+//! the arriving `FocusEvent`'s own `related_target` where that's enough,
+//! and otherwise via [`resolve_tab_in_direction`]'s own fallback (#423
+//! review round 4) — a `FocusEvent` carries no Shift-key state of its own,
+//! and `related_target` itself goes `null` not just when there's genuinely
+//! nothing before/after the canvas, but also whenever focus crosses a
+//! different browsing context's boundary (e.g.
+//! `examples/shadcn-parity/index.html`'s `<iframe>`), regardless of real
+//! document order.
 //!
-//! A `FocusEvent` with no `related_target` at all lands on the *first*
-//! Tab-order entry unconditionally, even when the canvas just escaped its
-//! own cycle via [`at_tab_cycle_boundary`] and the user immediately Tabs
-//! back in (#423 review round 3) — a null `related_target` isn't unique
-//! to an OS-level window/app focus change, it's also exactly what
-//! Tab-escaping and then Tab-returning produces whenever the canvas is
-//! its document's only/first Tab stop, true of every one of this
-//! fixture's own canvas panes (each `webgpu.html` is loaded inside an
-//! `<iframe>` by `examples/shadcn-parity/index.html`, so there's nothing
-//! before the canvas in *its* document to carry a `relatedTarget` on the
-//! way back either way). A fix attempt that stashed and restored the
-//! last-focused node on exactly that signal (unable to tell the two cases
-//! apart from a bare `FocusEvent`) was reverted after a regression test
+//! A `FocusEvent` with no `related_target` at all, *and* no recent Tab
+//! keydown for [`CanvasApp::pending_tab_shift`] to have recorded a
+//! direction from either, still lands on the *first* Tab-order entry
+//! unconditionally — e.g. the canvas just escaped its own cycle via
+//! [`at_tab_cycle_boundary`] and the user immediately Tabs back in from
+//! *outside* whatever window/frame `wire_listeners`'s capture-phase
+//! listener is registered on (#423 review round 3), or a real OS-level
+//! window/app focus change with no Tab press involved at all. A fix
+//! attempt that instead stashed and restored the last-focused node on
+//! exactly that signal (unable to tell the two cases apart from a bare
+//! `FocusEvent` alone) was reverted after a regression test
 //! (`?testTabOutAndBackIn=1` in `webgpu-smoke.mjs`) demonstrated it
 //! permanently traps forward Tab progress at the last stop once reached
 //! once — the same class of bug #423 itself was filed over. Landing on
-//! the first entry every time is simpler and never traps; it just means
-//! a real OS-level window-switch-and-back mid-edit on e.g. the third of
-//! three fields currently re-focuses the first field instead of where you
-//! left off, same as a fresh Tab-in would.
+//! the first entry in this remaining no-signal-at-all case is simpler and
+//! never traps; it just means a real OS-level window-switch-and-back
+//! mid-edit on e.g. the third of three fields currently re-focuses the
+//! first field instead of where you left off, same as a fresh Tab-in
+//! would.
 //!
 //! ## Fonts (#374)
 //!
@@ -190,6 +195,23 @@ struct CanvasApp {
     /// moment later by `on_pointer_up`'s own correct decision, but still
     /// wrong, wasted work in between.
     pointer_press_active: bool,
+    /// The most recent Tab keydown's own `shiftKey`, observed by a
+    /// capture-phase `keydown` listener [`wire_listeners`] attaches to the
+    /// *topmost* accessible `Window` (#423 review round 4) — a fallback
+    /// Tab-in direction for [`CanvasApp::on_canvas_focus`] to consult when
+    /// the arriving `FocusEvent`'s own `related_target` is `None` not
+    /// because there's nothing before/after the canvas, but because focus
+    /// just crossed a different browsing context's boundary (e.g.
+    /// `examples/shadcn-parity/index.html`'s `<iframe>`): the UI Events
+    /// spec, and every browser's actual implementation, always reports
+    /// `null` there regardless of document order, which `related_target`
+    /// alone can never tell apart from the "nothing before/after" case
+    /// [`tab_in_entry`]'s own doc already covers. See
+    /// [`resolve_tab_in_direction`] for how the two are reconciled.
+    /// Consumed (`Option::take`n) exactly once per `on_canvas_focus` call,
+    /// whether or not it ends up used, so a later, unrelated focus arrival
+    /// never reuses a stale direction.
+    pending_tab_shift: Option<bool>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -663,7 +685,12 @@ impl CanvasApp {
     /// `related_target` is the DOM `FocusEvent`'s own field of that name —
     /// the element that just lost focus, if any — used to tell a forward
     /// Tab-in from a backward Shift+Tab-in (a `FocusEvent` carries no
-    /// Shift-key state of its own) via [`tab_in_entry`]'s own doc.
+    /// Shift-key state of its own) via [`tab_in_entry`]'s own doc. When
+    /// `related_target` is `None`, [`resolve_tab_in_direction`] falls back
+    /// to [`CanvasApp::pending_tab_shift`] (#423 review round 4) rather
+    /// than assuming forward unconditionally — see that field's own doc
+    /// for why a bare `None` is ambiguous between "nothing before/after"
+    /// and "focus just crossed a frame boundary".
     ///
     /// Does nothing when [`CanvasApp::pointer_press_active`] is set (that
     /// field's own doc covers why: the browser's native mousedown-driven
@@ -677,6 +704,10 @@ impl CanvasApp {
     /// [`wire_listeners`]'s `focus` listener, which declines the call
     /// itself via `try_borrow_mut`.
     fn on_canvas_focus(&mut self, related_target: Option<web_sys::Node>) {
+        // Taken unconditionally, even on an early return below — see
+        // `pending_tab_shift`'s own doc on why a one-shot consume here
+        // (rather than only when actually used) matters.
+        let pending_tab_shift = self.pending_tab_shift.take();
         if self.pointer_press_active {
             return;
         }
@@ -684,8 +715,10 @@ impl CanvasApp {
             return;
         }
         let order = focus_order(self.core.tree(), &self.layouts);
-        let arrived_from_after = related_target
-            .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
+        let related_follows_canvas =
+            related_target.map(|related| node_follows(self.canvas.unchecked_ref(), &related));
+        let arrived_from_after =
+            resolve_tab_in_direction(related_follows_canvas, pending_tab_shift);
         let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
             return;
         };
@@ -903,6 +936,32 @@ fn tab_in_entry(order: &[NodeId], arrived_from_after: bool) -> Option<NodeId> {
     } else {
         order.first().copied()
     }
+}
+
+/// Resolves [`CanvasApp::on_canvas_focus`]'s own `arrived_from_after`
+/// (#423 review round 4), reconciling the arriving `FocusEvent`'s own
+/// `related_target` with the most recent Tab keydown's recorded `shiftKey`
+/// ([`CanvasApp::pending_tab_shift`]) for when `related_target` alone
+/// doesn't resolve a direction. `related_follows_canvas` is
+/// [`node_follows`]'s own result against `related_target`, already `None`
+/// when `related_target` itself was `None` — a bare `FocusEvent` carries
+/// no way to tell "nothing before/after the canvas" apart from "focus
+/// just crossed a different browsing context's boundary" ([`node_follows`]
+/// can't see across that boundary either way, and the spec mandates a
+/// `null` `related_target` there regardless of real document order).
+///
+/// `related_follows_canvas` wins whenever it's available — it reflects
+/// this exact focus arrival, where `pending_tab_shift` is only ever a
+/// *recent* keydown that may or may not be the one that caused it. Falls
+/// back to `pending_tab_shift` next, and only then to `false` (forward) —
+/// the same default [`tab_in_entry`]'s own doc already covers for a
+/// genuine OS-level focus change with no preceding Tab press to recover a
+/// direction from at all.
+fn resolve_tab_in_direction(
+    related_follows_canvas: Option<bool>,
+    pending_tab_shift: Option<bool>,
+) -> bool {
+    related_follows_canvas.unwrap_or_else(|| pending_tab_shift.unwrap_or(false))
 }
 
 /// Blur whichever `TextField` is focused in `tree`, if any (#372), also
@@ -1330,6 +1389,7 @@ pub async fn mount(
         layouts: Vec::new(),
         focused_node: None,
         pointer_press_active: false,
+        pending_tab_shift: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
@@ -1477,6 +1537,41 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
             app.on_canvas_focus(related_target);
         }) as Box<dyn FnMut(web_sys::FocusEvent)>);
         let _ = canvas.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // #423 review round 4: records the most recent Tab keydown's own
+    // `shiftKey` into `CanvasApp::pending_tab_shift`, for `on_canvas_focus`
+    // to fall back on when a later `focus` event's own `related_target`
+    // can't resolve a direction (see that field's own doc). Registered on
+    // `Window::top` rather than this canvas's own `window()` — when this
+    // canvas is embedded in a same-origin `<iframe>` (the exact
+    // `examples/shadcn-parity/index.html` case this exists for), a
+    // backward Shift+Tab that lands here from the parent page fires its
+    // `keydown` on *that* ancestor document, never on this one, so only a
+    // listener actually registered there can observe it; `Window::top`
+    // resolves to this same window when there's no embedding at all, so
+    // one registration covers both cases. Capture phase, not bubble: it
+    // must run before any element along the real dispatch path could call
+    // `stopPropagation` and keep this listener from ever seeing the event
+    // (a bubble listener on `window` is the very last stop on that path).
+    // `Window::top` can fail (a `JsValue` error) for a genuinely
+    // cross-origin ancestor — the embedding this fixture tests is
+    // same-origin so that doesn't happen here, but a production host that
+    // embeds this canvas cross-origin simply doesn't get this fallback,
+    // same as today, rather than panicking.
+    if let Ok(Some(top)) = web_sys::window().map_or(Ok(None), |w| w.top()) {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            if key_from_dom_key_string(&event.key()) == Key::Tab {
+                app.borrow_mut().pending_tab_shift = Some(event.shift_key());
+            }
+        }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+        let _ = top.add_event_listener_with_callback_and_bool(
+            "keydown",
+            closure.as_ref().unchecked_ref(),
+            true,
+        );
         closure.forget();
     }
 
@@ -2041,6 +2136,38 @@ mod tests {
     fn tab_in_entry_is_none_with_nothing_focusable() {
         assert_eq!(tab_in_entry(&[], false), None);
         assert_eq!(tab_in_entry(&[], true), None);
+    }
+
+    /// #423 review round 4: `related_follows_canvas` (from a real
+    /// `related_target`) always wins when it's available, regardless of
+    /// `pending_tab_shift` — it reflects this exact focus arrival, not
+    /// just a recent keydown that may be stale or unrelated.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn resolve_tab_in_direction_prefers_a_real_related_target_over_pending_tab_shift() {
+        assert!(!resolve_tab_in_direction(Some(false), Some(true)));
+        assert!(resolve_tab_in_direction(Some(true), Some(false)));
+    }
+
+    /// #423 review round 4: the exact iframe-boundary case #423's own
+    /// round-4 review found — a backward Shift+Tab-in whose `FocusEvent`
+    /// has no `related_target` at all (crossing a different browsing
+    /// context's boundary always reports `null` there, never mind real
+    /// document order) must still resolve backward when a Shift+Tab was
+    /// just recorded, not silently default to forward.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn resolve_tab_in_direction_falls_back_to_pending_tab_shift_when_related_target_is_none() {
+        assert!(resolve_tab_in_direction(None, Some(true)));
+        assert!(!resolve_tab_in_direction(None, Some(false)));
+    }
+
+    /// #423 review round 3's own known gap: with no `related_target` and
+    /// no recent Tab keydown recorded either (a genuine OS-level focus
+    /// change with nothing to recover a direction from at all), this must
+    /// still default to forward (the first entry) — never silently assume
+    /// backward with nothing to base that on.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn resolve_tab_in_direction_defaults_to_forward_with_no_signal_at_all() {
+        assert!(!resolve_tab_in_direction(None, None));
     }
 
     /// #391: landing Tab on an enabled `TextField` must focus it for

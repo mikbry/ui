@@ -498,7 +498,40 @@ try {
     console.log('PASS: tabbing out past the last stop and back in lands on the first stop again, not stuck at the last');
   }
 
-  // 13. A TextField click doesn't panic via the focus-listener's reentrant
+  // 13. A backward Shift+Tab-in whose `FocusEvent` carries no
+  // `related_target` at all -- not because there's nothing before the
+  // canvas, but because focus just crossed a different browsing context's
+  // boundary (the real `examples/shadcn-parity/index.html` case: this
+  // canvas lives inside an `<iframe>`, and the UI Events spec/every real
+  // browser reports a null `related_target` crossing that boundary
+  // regardless of document order) -- still lands on the *last* stop, not
+  // the first (`?testTabInAcrossFrameBoundary=1`, #423 review round 4, see
+  // webgpu.html's own comment). Before this fix, a null `related_target`
+  // always meant "land on the first stop"; the fallback this check locks
+  // in is `CanvasApp::pending_tab_shift`, recorded by a capture-phase
+  // `keydown` listener `wire_listeners` attaches to `Window::top` (so it
+  // can observe a Tab keydown that fires on an *ancestor* document's
+  // window, never on the canvas's own, when genuinely embedded) -- this
+  // harness isn't embedded, so its own `window` already *is* `Window::top`,
+  // which is what lets a plain `window.dispatchEvent` simulate that
+  // listener firing.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabInAcrossFrameBoundary=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabInAcrossFrameBoundary=1 run did not mount cleanly\n${dom}`);
+    }
+    const forwardEscaped = dataAttr(dom, 'tab-in-across-frame-forward-escaped');
+    if (forwardEscaped !== 'true') {
+      throw new Error(`expected a null-related_target focus with no recorded Tab keydown to still default to the first stop (so the following Shift+Tab re-escapes), got data-tab-in-across-frame-forward-escaped="${forwardEscaped}"\n${dom}`);
+    }
+    const backwardConsumed = dataAttr(dom, 'tab-in-across-frame-backward-consumed');
+    if (backwardConsumed !== 'true') {
+      throw new Error(`expected a null-related_target focus preceded by a recorded Shift+Tab keydown to land on the last stop (so the following Shift+Tab is still mid-cycle and gets consumed), got data-tab-in-across-frame-backward-consumed="${backwardConsumed}" -- the pending_tab_shift fallback likely isn't wired up\n${dom}`);
+    }
+    console.log('PASS: a backward Shift+Tab-in across a frame boundary (null related_target, a recorded Shift+Tab) lands on the last Tab stop, not the first');
+  }
+
+  // 14. A TextField click doesn't panic via the focus-listener's reentrant
   // path (`?testClickThenFocusIn=1`, #423 review round 2, see webgpu.html's
   // own comment): `CanvasApp::handle_text_field_focus_click`'s own
   // `canvas.focus()` call fires the canvas's `focus` DOM event

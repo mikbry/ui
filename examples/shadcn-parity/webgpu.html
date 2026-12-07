@@ -393,6 +393,80 @@
             String(!reentryTabNotPrevented);
         }
 
+        // `?testTabInAcrossFrameBoundary=1` (webgpu-smoke.mjs only, #423
+        // review round 4): a backward Shift+Tab-in whose `FocusEvent` has
+        // no `related_target` at all because focus just crossed a
+        // different browsing context's boundary — the real
+        // `examples/shadcn-parity/index.html` case, where this canvas
+        // lives inside an `<iframe>` and a Shift+Tab from the parent page
+        // is exactly this. The UI Events spec (and every browser's actual
+        // implementation) reports `null` there regardless of real
+        // document order, which is indistinguishable from "nothing
+        // before/after the canvas" by `related_target` alone — before
+        // this fix, that made a genuine backward entry land on the
+        // *first* stop instead of the last, so the very next Shift+Tab
+        // immediately re-escaped, skipping every other stop. This harness
+        // loads `webgpu.html` directly rather than through `index.html`'s
+        // `<iframe>` (headless Chrome's `--dump-dom` needs a single real
+        // top-level navigation), so a real nested-frame boundary isn't
+        // reproducible here — a synthetic null-`related_target`
+        // `FocusEvent` is the direct, spec-accurate stand-in for one, same
+        // as `?testTabInBackward=1` above already stands in for a real
+        // Shift+Tab focus-order traversal rather than driving the
+        // browser's own. `tab(shift)` dispatches on `window` (not the
+        // canvas) because the fix this locks in — `wire_listeners`'s
+        // capture-phase `keydown` listener on `Window::top` — exists
+        // specifically to observe a Tab keydown that fires on an
+        // *ancestor* document's window, never on the canvas's own; this
+        // page isn't embedded, so its own `window` already *is*
+        // `Window::top`, making it the right target to simulate that
+        // listener actually receiving the event.
+        //
+        // Case 1 (forward, no preceding Tab recorded): a bare
+        // null-`related_target` focus with nothing recorded beforehand
+        // must still default to the *first* stop (round 3's own known
+        // gap, deliberately unchanged) — the immediately-following
+        // Shift+Tab must re-escape (not be consumed).
+        //
+        // Case 2 (backward, a Shift+Tab recorded first): recording a real
+        // Shift+Tab keydown on `window` just before the same
+        // null-`related_target` focus must land on the *last* stop
+        // instead — the immediately-following Shift+Tab must now be
+        // consumed (still mid-cycle), proving the fallback actually
+        // resolved backward rather than defaulting to forward.
+        if (params.get('testTabInAcrossFrameBoundary') === '1') {
+          // Entirely synthetic throughout, deliberately never calling the
+          // real `canvas.focus()`/`canvas.blur()`: this test's whole point
+          // is a `relatedTarget` the real browser would never hand a
+          // same-document focus/blur pair, so mixing in real focus-state
+          // tracking would be inconsistent (a real `.blur()` is a no-op
+          // unless `document.activeElement` genuinely is the canvas,
+          // which it never becomes here) rather than load-bearing.
+          const tab = (shift) => window.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true,
+          }));
+          const focusWithNoRelatedTarget = () => canvas.dispatchEvent(
+            new FocusEvent('focus', { relatedTarget: null }),
+          );
+          const blurCanvas = () => canvas.dispatchEvent(new FocusEvent('blur'));
+
+          focusWithNoRelatedTarget();
+          const forwardEscapedNotPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.tabInAcrossFrameForwardEscaped =
+            String(forwardEscapedNotPrevented);
+
+          blurCanvas();
+          tab(true);
+          focusWithNoRelatedTarget();
+          const backwardShiftTabNotPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.tabInAcrossFrameBackwardConsumed =
+            String(!backwardShiftTabNotPrevented);
+        }
+
         // `?testClickThenFocusIn=1` (webgpu-smoke.mjs only, #423 review
         // round 2): `CanvasApp::handle_text_field_focus_click`'s own
         // `canvas.focus()` call (for a click landing on an enabled
