@@ -1243,7 +1243,14 @@ fn walk_node(
             cache,
             stats,
         )?,
-        NodeKind::Text(t) => render_text(node, t, ctx, rect.unwrap_or_else(fallback_rect), layouts),
+        NodeKind::Text(t) => render_text(
+            node,
+            t,
+            ctx,
+            rect.unwrap_or_else(fallback_rect),
+            layout.text_content_width_px(node.id),
+            layouts,
+        ),
         NodeKind::Button(b) => {
             render_button(node, b, ctx, rect.unwrap_or_else(fallback_rect), layouts)
         }
@@ -1661,6 +1668,7 @@ fn render_text(
     text: &mikui_runtime::TextProps,
     ctx: &mut WgpuRenderCtx<'_>,
     rect: Rect,
+    measured_content_width: Option<f32>,
     layouts: &mut Vec<NodeLayout>,
 ) {
     let style = &node.resolved;
@@ -1704,29 +1712,28 @@ fn render_text(
     // truth, read twice" contract #179's comment below relies on for
     // height/line-count agreement.
     //
-    // #439 review round 2 gave this its own independent epsilon on top of
-    // a plain subtraction, which compounded with `mikui_layout::flex`'s
-    // own slack and could let content fit at render time that didn't fit
-    // at layout time (an unexplained blank line). Removing that epsilon
-    // (round 2's fix) assumed a plain add-then-subtract round trip through
-    // `pad_x * 2.0` was close enough to exact for any real font metric —
-    // false in general: f32 addition then subtraction of the same operand
-    // is not *always* its own exact inverse, and round 3's review found a
-    // width where the two independently-rounded reconstructions (this one
-    // vs. `mikui_layout::flex`'s own `Text` arm) landed a few ulps apart —
-    // enough, at that exact wrap boundary, to lose a line of text the
-    // layout pass had already reserved room for (the opposite failure
-    // from round 1's blank line).
+    // #439 review rounds 2 and 3 each tried recovering this leaf's content
+    // width at render time — first by subtracting padding back out of
+    // `rect` plus its own independent epsilon (round 2, which compounded
+    // with `mikui_layout::flex`'s own slack and could show content that
+    // didn't actually fit at layout time), then by replaying `flex`'s
+    // formula against `rect`'s width after making that width `avail_width`
+    // verbatim (round 3, which fixed the first bug but broke shrink-to-fit
+    // sizing for every `Text` leaf, since that same `rect` width also feeds
+    // every ancestor's own sizing/alignment decisions — see
+    // `mikui_layout::flex`'s `Text` arm doc comment).
     //
-    // The fix: `rect`'s width *is* `avail_width` verbatim (floored at its
-    // own padding — see that arm's doc comment), stored with no
-    // arithmetic on the way in, so this can *replay* that arm's identical
-    // `WIDTH_RECOVERY_EPSILON_PX` formula against the identical input
-    // instead of inverting a sum — provably bit-identical, not merely
-    // close.
+    // The actual fix: don't reconstruct this at all. `measured_content_width`
+    // is the exact value `mikui_layout::flex`'s `Text` arm measured
+    // against, threaded straight through `LayoutResult::text_content_width_px`
+    // — no arithmetic on either end, so it can't disagree with what layout
+    // decided. The `rect.size.width`-based fallback below only matters for
+    // the documented `RecurseChildren` gap (`fallback_rect`, above), where
+    // there is no recorded layout entry for this node at all.
     let (pad_x, pad_y) = mikui_layout::leaf_padding_px(style);
-    let inner_width =
-        (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0);
+    let inner_width = measured_content_width.unwrap_or_else(|| {
+        (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0)
+    });
     let content_rect = Rect::new(
         Point::new(rect.origin.x + pad_x, rect.origin.y + pad_y),
         Size::new(inner_width, (rect.size.height - pad_y * 2.0).max(0.0)),
@@ -2598,14 +2605,17 @@ mod tests {
              its laid-out box: layout={layout_rect:?}, glyph={glyph_rect:?}"
         );
         // Width tolerance widened past the position assertion's 0.01 above
-        // (#439 review round 3): `render_text` deliberately *replays*
-        // `mikui_layout::flex`'s own `WIDTH_RECOVERY_EPSILON_PX` slack
-        // against `layout_rect.size.width` rather than just subtracting
-        // padding back out of it — the exact same formula, not a second,
-        // independent reconstruction (see both arms' doc comments) — so
-        // the glyph rect's width is deliberately `WIDTH_RECOVERY_EPSILON_PX`
-        // wider than a bare `layout_rect.size.width - PAD_X * 2.0`. Height
-        // carries no such epsilon, so it stays exact.
+        // (#439 review round 3, mechanism replaced in round 4): the glyph
+        // rect's width comes from `LayoutResult::text_content_width_px`
+        // (the exact value `mikui_layout::flex`'s `Text` arm measured
+        // against — `WIDTH_RECOVERY_EPSILON_PX` slack included), not from
+        // subtracting padding back out of `layout_rect.size.width` — the
+        // two are no longer required to agree to the same ulp (this real
+        // measurer happens to echo its width argument back regardless, so
+        // here they still land close; `mikui_layout`'s own `FakeMeasure`-
+        // based tests are where that stops holding — see the `Text` arm's
+        // own doc comment). Height carries no such epsilon, so it stays
+        // exact.
         assert!(
             (glyph_rect.size.width - (layout_rect.size.width - PAD_X * 2.0)).abs() < 0.1
                 && (glyph_rect.size.height - (layout_rect.size.height - PAD_Y * 2.0)).abs() < 0.01,
@@ -2715,12 +2725,18 @@ mod tests {
     /// reconstructions (layout's vs. `render_text`'s) actually disagreed —
     /// layout reserved a single 20px line, but render's recovered content
     /// width needed two, silently losing the second line of text (the
-    /// opposite failure from round 1's blank line). The fix stores the
-    /// leaf's box width as `avail_width` verbatim (no arithmetic on the
-    /// way in — see that arm's own doc comment) so `render_text` can
-    /// *replay* the identical `WIDTH_RECOVERY_EPSILON_PX` formula against
-    /// the identical input instead of inverting a sum, which is provably
-    /// bit-identical rather than merely close.
+    /// opposite failure from round 1's blank line). Round 3's fix stored
+    /// the leaf's own box width as `avail_width` verbatim so `render_text`
+    /// could replay the identical formula — provably bit-identical, but at
+    /// the cost of discarding whatever width the measurer actually
+    /// reported for the leaf's own box, breaking shrink-to-fit sizing
+    /// against `mikui_layout`'s own test measurer (round 4). The fix that
+    /// stuck: thread the exact measured width through `LayoutResult::
+    /// text_content_width_px` instead, a side channel `render_text` reads
+    /// directly with no arithmetic of its own — bit-identical by
+    /// construction, with the leaf's own box width (what `LayoutResult::
+    /// get` reports) left to whatever the measurer decided, not
+    /// substituted.
     ///
     /// This drives the real `WgpuLeafMeasure`/`CompositeTextSystem` path
     /// (not a mock measurer) at the exact reported repro width, then scans

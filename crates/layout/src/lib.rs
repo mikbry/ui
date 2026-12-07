@@ -1572,6 +1572,83 @@ mod tests {
         assert_eq!(rect.size.height, 20.0);
     }
 
+    /// #439 review round 4: a severe regression round 3 introduced — its
+    /// `box_width = avail_width.max(pad_x * 2.0)` discarded whatever
+    /// shrink-to-fit width the measurer actually returned, unconditionally
+    /// reporting a `Text` leaf's own box as the *offered* width, exactly
+    /// the bug the `Image` arm's `flex_grow` gate (immediately above this
+    /// one) exists to prevent for images — a plain two-letter `Text::new
+    /// ("hi")` under an ordinary `Align::Stretch` column (no `flex-1`) must
+    /// size to its own ~16px content width (`FakeMeasure`'s 8px/char), not
+    /// stretch to fill the column, the same as `image_without_flex_grow_
+    /// keeps_its_intrinsic_width_under_a_stretch_aligned_column` establishes
+    /// for `Image`.
+    #[test]
+    fn text_without_flex_grow_keeps_its_content_width_under_a_stretch_aligned_column() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let column = tree.push_view(root, "").unwrap(); // default direction is Column
+        let text = tree.push_text(column, "hi", TextVariant::Body, "").unwrap();
+        let measure = FakeMeasure::new();
+        // A viewport far wider than the 16px content width, so a bug that
+        // stretches to `inner_width` is unmistakable.
+        let result = compute_layout(&tree, Size::new(1000.0, 300.0), &measure);
+        let rect = result.get(text).unwrap();
+        assert_eq!(
+            rect.size.width, 16.0,
+            "a Text leaf with no flex-1 must keep its own content width \
+             even under a stretch column, not stretch to fill it: {rect:?}"
+        );
+    }
+
+    /// Same regression as the Column case above, for a `Row` slot: a
+    /// non-growing `Text` sibling next to a `flex-1` child must stay at its
+    /// own content width — the row's free-space distribution hands it that
+    /// as its own forced basis already, but round 3's bug would have
+    /// discarded whatever width `distribute_main_axis` decided and
+    /// substituted the *input* `avail_width` verbatim regardless.
+    #[test]
+    fn text_without_flex_grow_keeps_its_content_width_as_a_non_growing_row_slot() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex").unwrap();
+        let text = tree.push_text(row, "hi", TextVariant::Body, "").unwrap();
+        tree.push_view(row, "flex-1").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(1000.0, 300.0), &measure);
+        let rect = result.get(text).unwrap();
+        assert_eq!(
+            rect.size.width, 16.0,
+            "a non-growing Text row slot must stay at its own content \
+             width, not the row's free space it was never offered to grow \
+             into: {rect:?}"
+        );
+    }
+
+    /// The review's own example of the downstream damage round 3's bug
+    /// caused: "`Align::Center`'s `min()`" reading a `Text` leaf's own
+    /// reported box width. `items-center` centers a Column's children
+    /// along the cross axis using each child's own box width — if that
+    /// width is wrongly reported as the full `avail_width` (round 3's
+    /// bug), centering becomes a no-op (the box already spans the whole
+    /// column, so there's no free space on either side to center within).
+    #[test]
+    fn items_center_centers_a_non_growing_text_leaf_by_its_own_content_width() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let column = tree.push_view(root, "items-center").unwrap();
+        let text = tree.push_text(column, "hi", TextVariant::Body, "").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(1000.0, 300.0), &measure);
+        let rect = result.get(text).unwrap();
+        assert_eq!(rect.size.width, 16.0);
+        assert!(
+            (rect.origin.x - 492.0).abs() < 0.01,
+            "(1000 - 16) / 2 = 492, centered by the leaf's own 16px \
+             content width: {rect:?}"
+        );
+    }
+
     #[test]
     fn text_leaf_padding_grows_its_box_and_shrinks_the_width_available_to_wrap_against() {
         // #432: `px-*`/`py-*` on a bare `Text` leaf now resolves the same
@@ -1602,15 +1679,20 @@ mod tests {
         );
 
         let padded_rect = result.get(padded).unwrap();
-        // #439 review round 3: the leaf's own box width is `avail_width`
-        // itself (see the `Text` arm's own doc comment) — not derived
-        // from what got measured — so this lands bit-exactly on
-        // `avail_width`, not just approximately.
+        // Tolerance widened past the other assertions' 0.01 (#439 review
+        // round 4): this leaf's own box width stays content-based
+        // (shrink-to-fit — see the `Text` arm's own doc comment), and this
+        // leaf wraps (`FakeMeasure::measure_str`'s "doesn't fit" branch
+        // echoes its `max_width_px` argument back exactly), whose argument
+        // is `avail_width - pad_x * 2.0` plus `WIDTH_RECOVERY_EPSILON_PX`'s
+        // small, deliberate slack — so the measured width lands a few
+        // hundredths of a pixel above `avail_width - pad_x * 2.0`, not
+        // bit-exactly on it.
         assert!(
-            (padded_rect.size.width - 104.0).abs() < 0.01,
-            "the padded leaf's own box must still land at exactly the full \
-             avail_width (padding widens the box back out after shrinking \
-             what the content measures against): got {padded_rect:?}"
+            (padded_rect.size.width - 104.0).abs() < 0.1,
+            "the padded leaf's own box must still land at (approximately) \
+             the full avail_width (padding widens the box back out after \
+             shrinking what the content measures against): got {padded_rect:?}"
         );
         assert!(
             (padded_rect.size.height - 48.0).abs() < 0.01,
