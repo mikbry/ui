@@ -17,8 +17,9 @@
 //!   (including the unsupported-adapter error contract), per-frame scene
 //!   rebuild + draw, resize/device-pixel-ratio tracking, pointer/wheel
 //!   input, click-to-focus + keyboard text editing for a canvas
-//!   `TextField` (#372) — routed through the same backend-neutral state
-//!   machines ([`mikui_wgpu::PointerState`], [`mikui_wgpu::ScrollState`],
+//!   `TextField` (#372), keyboard Tab-focus traversal (#391) — routed
+//!   through the same backend-neutral state machines
+//!   ([`mikui_wgpu::PointerState`], [`mikui_wgpu::ScrollState`],
 //!   [`mikui_wgpu::text_edit::TextEditState`]) the native `InputRouter`
 //!   (#176) is itself built from — and, as of #374 review round 5, the
 //!   `<canvas>` element's own inline CSS `height`: [`CanvasApp::
@@ -28,8 +29,11 @@
 //!   scroll chrome of its own. It does **not** reuse `InputRouter`
 //!   directly: that type's modal-stack/Tab-focus-trap contract is
 //!   winit-`WindowEvent`-shaped and this path has no dialog/modal surface
-//!   to trap focus inside — a wasm32-shaped adapter for it remains a
-//!   follow-up (#372's own issue body tracks the options).
+//!   to trap focus inside. Tab-focus traversal (#391) instead ports
+//!   `mikui_wgpu::app::WgpuApp`'s own hand-rolled `focus_order`/
+//!   `apply_tab_press` approach (#388) directly onto [`CanvasApp`]'s
+//!   `layouts`/`focused_node` state — see [`focus_order`]/
+//!   [`next_tab_focus`]/[`CanvasApp::apply_tab_press`]'s own doc comments.
 //! - **The caller** (e.g. `examples/shadcn-parity`'s canvas pane): the
 //!   component tree's content, the `<canvas>` element's existence and its
 //!   own CSS otherwise, and whatever light/dark [`mikui_wgpu::WgpuTheme`]
@@ -46,9 +50,57 @@
 //! ## Known gaps (Phase 1, mirrors [`mikui_wgpu::EmbeddedRenderer`]'s own)
 //!
 //! No `Primitive::Backdrop` blur and no `Primitive::Image` lane yet (both
-//! are native-`Renderer`-only today, tracked by #250). A wasm32-shaped
-//! `InputRouter` adapter (modal-stack/Tab-focus-trap) is not wired up —
-//! see the module docs above (#372).
+//! are native-`Renderer`-only today, tracked by #250). Tab-focus
+//! traversal (#391) does not scroll a newly-focused node that sits
+//! scrolled out of view inside a `ScrollArea` back into view — the native
+//! `WgpuApp::scroll_into_view` counterpart (#388 review follow-up) is a
+//! tracked follow-up here, out of this issue's stated scope (Shift+Tab +
+//! wraparound parity, not scroll positioning); tracked as #416.
+//!
+//! Two more, web-specific (no native counterpart), were filed as #423 (a
+//! WCAG 2.1.2 keyboard trap, plus a missing-ring nuance) and fixed for
+//! real rather than left deferred — see [`at_tab_cycle_boundary`] and
+//! [`CanvasApp::on_canvas_focus`]'s own docs for how, including the
+//! forward-vs-backward Tab-in direction ([`tab_in_entry`]), resolved via
+//! the arriving `FocusEvent`'s own `related_target`. Rounds 4 and 5
+//! attempted to patch around `related_target` going `null` whenever focus
+//! crosses a different browsing context's boundary (regardless of real
+//! document order) with a capture-phase `keydown` listener on
+//! `Window::top` and, later, every same-origin sibling `<iframe>` — both
+//! rounds found a new failure mode in turn (round 5's own sibling-frame
+//! gap; a round-6 review additionally found the round-5 fix itself could
+//! crash on a genuinely cross-origin ancestor, since `Window::document()`
+//! throws rather than returning an error there, contradicting this
+//! module's own prior claim that it degraded gracefully). Round 6 deleted
+//! that entire direction and replaced it with the standard focus-trap
+//! sentinel pattern (MUI's `FocusTrap`, react-focus-lock): [`mount`]
+//! inserts two invisible, keyboard-focusable sentinel elements immediately
+//! before/after the canvas, so the browser's own native sequential focus
+//! navigation — which already crosses frame boundaries correctly on its
+//! own, same-origin or not, with no introspection needed — always lands
+//! on one of them first, which immediately redirects onto the canvas.
+//! That redirect's own `focus` event is same-document and so always
+//! carries a real, resolvable `related_target` (the sentinel itself); see
+//! [`mount`]'s own doc for the full mechanism.
+//!
+//! A `FocusEvent` with no `related_target` at all still lands on the
+//! *first* Tab-order entry unconditionally — now only reachable via a
+//! direct, non-Tab-driven `.focus()` call (e.g. a real OS-level
+//! window/app focus change, or this crate's own test harness simulating
+//! one) rather than any real Tab navigation, since a real Tab/Shift+Tab
+//! always passes through one sentinel or the other first. A fix attempt
+//! in round 3 that instead stashed and restored the last-focused node on
+//! exactly that signal (unable to tell a genuine window-switch apart from
+//! Tabbing out past the last stop and immediately back in, which produces
+//! the identical null `related_target`) was reverted after a regression
+//! test (`?testTabOutAndBackIn=1` in `webgpu-smoke.mjs`) demonstrated it
+//! permanently traps forward Tab progress at the last stop once reached
+//! once — the same class of bug #423 itself was filed over. Landing on
+//! the first entry in this remaining no-signal-at-all case is simpler and
+//! never traps; it just means a real OS-level window-switch-and-back
+//! mid-edit on e.g. the third of three fields currently re-focuses the
+//! first field instead of where you left off, same as a fresh Tab-in
+//! would.
 //!
 //! ## Fonts (#374)
 //!
@@ -73,8 +125,8 @@ use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
     clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState, walk_app_tree,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, PointerState, Rect, Scene,
-    ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, PointerState, Rect,
+    Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -129,6 +181,31 @@ struct CanvasApp {
     hit_tests: Vec<HitTestEntry>,
     scroll_offsets: HashMap<NodeId, f32>,
     scroll_areas: Vec<(NodeId, Rect)>,
+    /// The last rebuild's per-node layout snapshot (#391), same shape and
+    /// source `WgpuApp::focus_order` reads from natively — see
+    /// [`focus_order`]'s own doc comment for why this is sourced from here
+    /// rather than `hit_tests`.
+    layouts: Vec<NodeLayout>,
+    /// The keyboard Tab-focus cycle's current `NodeId`, if any (#391) —
+    /// mirrors `WgpuApp::focused_node`'s own role natively: `None` until
+    /// the first Tab press, threaded into [`WalkOptions::focused_node`]
+    /// every rebuild so `render_button` can paint the focus ring.
+    focused_node: Option<NodeId>,
+    /// `true` from [`CanvasApp::on_pointer_down`] until the matching
+    /// [`CanvasApp::on_pointer_up`]/[`CanvasApp::on_pointer_leave`] (#423
+    /// review round 2): a mousedown on a focusable element — this canvas,
+    /// once [`mount`] calls `set_tab_index(0)` on it — runs the browser's
+    /// own default focus-shift *before* the matching `pointerup`/`click`,
+    /// which fires this element's DOM `focus` event (and so
+    /// [`CanvasApp::on_canvas_focus`]) mid-click, before
+    /// [`CanvasApp::on_pointer_up`] has even run the hit-test that decides
+    /// what was actually clicked. Without checking this,
+    /// `on_canvas_focus` would auto-focus the *first* Tab-order entry on
+    /// every single click anywhere on the canvas — not just the one that
+    /// actually lands on a focusable control — immediately clobbered a
+    /// moment later by `on_pointer_up`'s own correct decision, but still
+    /// wrong, wasted work in between.
+    pointer_press_active: bool,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -207,12 +284,10 @@ impl CanvasApp {
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
             armed_node,
-            // #388's Tab-focus traversal is native-only (`WgpuApp`) for
-            // now — the wasm32-shaped `InputRouter` adapter this module's
-            // own doc comment already flags as a tracked, separate gap
-            // (modal-stack/Tab-focus-trap for the embedding-host canvas
-            // path) still has no live call site here.
-            focused_node: None,
+            // #391: the canvas-pane half of #388's native Tab-focus
+            // traversal — see [`CanvasApp::apply_tab_press`]'s own doc
+            // comment for how `self.focused_node` gets set.
+            focused_node: self.focused_node,
         };
         let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
             Ok(output) => output,
@@ -235,6 +310,10 @@ impl CanvasApp {
             })
             .map(|l| (l.node, l.rect))
             .collect();
+        // #391: snapshot this frame's layouts for `focus_order` — same
+        // source (not `hit_tests`) and same reasoning as the native
+        // `WgpuApp::focus_order`'s own doc comment.
+        self.layouts = output.layouts.clone();
         // #328: write back the *clamped* offsets this walk actually used —
         // same reasoning as the native `WgpuApp::try_rebuild_scene_from_tree`
         // (see that method's own comment): otherwise an over-scroll only
@@ -407,6 +486,7 @@ impl CanvasApp {
     /// that fires with no preceding move, would otherwise hit-test against
     /// a stale or absent cursor).
     fn on_pointer_down(&mut self, x: f64, y: f64) {
+        self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
@@ -417,6 +497,7 @@ impl CanvasApp {
 
     /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`.
     fn on_pointer_up(&mut self, x: f64, y: f64) {
+        self.pointer_press_active = false;
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
@@ -428,10 +509,66 @@ impl CanvasApp {
         // Decided regardless of whether `click` also fires an action, same
         // as the native `WgpuApp`'s own `MouseInput` handling.
         self.handle_text_field_focus_click(click.map(|c| c.node));
+        // #391: a click's keyboard-focus consequence, independent of the
+        // text-editing one above — see `clicked_keyboard_focus`'s own doc
+        // for why a `Button` click still clears a stale Tab-focus ring even
+        // though it changes nothing `handle_text_field_focus_click` cares
+        // about, same as the native `WgpuApp::sync_focused_node_on_click`.
+        self.focused_node = clicked_keyboard_focus(self.core.tree(), click.map(|c| c.node));
         if let Some(click) = click {
             self.fire_action(click);
         }
         self.rebuild_and_render();
+    }
+
+    /// Move [`CanvasApp::focused_node`] to the next (`shift == false`) or
+    /// previous (`shift == true`, i.e. Shift+Tab) entry in this frame's
+    /// [`focus_order`] — the canvas-pane half of #388's native
+    /// `WgpuApp::apply_tab_press` (#391), same wrap-around math (split
+    /// into the pure [`next_tab_focus`] below) and same click-equivalent
+    /// `TextField` focus sync (split into the pure
+    /// [`sync_text_field_focus_for_tab`] below) as a click applies via
+    /// [`CanvasApp::handle_text_field_focus_click`]. Unlike the native
+    /// method, does **not** scroll a newly-focused node that sits
+    /// outside a `ScrollArea`'s current viewport back into view — see
+    /// this module's "Known gaps" doc.
+    ///
+    /// **Deliberately does not wrap at the cycle's boundary (#423
+    /// review), unlike the native method.** Native `WgpuApp` always wraps
+    /// because a winit window's Tab scope ends at the OS window — there's
+    /// no "rest of the page" to escape into, so wrapping forever is the
+    /// only sensible behavior. The canvas embeds in a real DOM page: with
+    /// 2+ focusable nodes, always wrapping (and always consuming the
+    /// event via `event.prevent_default()`, as the first shipped version
+    /// of this method did) made it impossible for a keyboard user to Tab
+    /// *out* of the canvas at all — a WCAG 2.1.2 keyboard trap. See
+    /// [`at_tab_cycle_boundary`] for the boundary check this uses instead.
+    ///
+    /// Returns `false` (and leaves `focused_node` untouched) when nothing
+    /// in the current frame is focusable, Tab would land back on the
+    /// already-focused node (the single-focusable-entry case — with no
+    /// scroll-into-view to still act on, that really is a complete no-op
+    /// here, unlike natively), or the current focus is already at the
+    /// end of the cycle in the pressed direction. In every `false` case,
+    /// the caller ([`CanvasApp::on_key_down`]) must not call
+    /// `event.prevent_default()`, so the browser's own default Tab action
+    /// runs instead — moving real DOM focus off the canvas entirely, at
+    /// which point [`CanvasApp::on_canvas_blur`] clears `focused_node`
+    /// once that focus change actually lands.
+    fn apply_tab_press(&mut self, shift: bool) -> bool {
+        let order = focus_order(self.core.tree(), &self.layouts);
+        if at_tab_cycle_boundary(&order, self.focused_node, shift) {
+            return false;
+        }
+        let Some(new_focus) = next_tab_focus(&order, self.focused_node, shift) else {
+            return false;
+        };
+        if Some(new_focus) == self.focused_node {
+            return false;
+        }
+        self.focused_node = Some(new_focus);
+        sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
+        true
     }
 
     /// Click-to-focus/blur a canvas `TextField` (#372): applies
@@ -441,6 +578,14 @@ impl CanvasApp {
     /// events — a browser never grants a plain `<canvas>` keyboard focus on
     /// its own, even in response to the real pointer click that got us
     /// here.
+    ///
+    /// This `.focus()` call fires the canvas's own DOM `focus` event (and
+    /// so [`CanvasApp::on_canvas_focus`]) *synchronously*, reentering this
+    /// same `Rc<RefCell<CanvasApp>>` while this very method call (itself
+    /// called from [`CanvasApp::on_pointer_up`]) still holds it borrowed
+    /// mutably (#423 review round 2) — see [`CanvasApp::on_canvas_focus`]'s
+    /// own doc for how it detects and declines that reentrant call rather
+    /// than panicking.
     fn handle_text_field_focus_click(&mut self, clicked: Option<NodeId>) -> bool {
         let changed = focus_or_blur_text_field(self.core.tree_mut(), clicked);
         if self.core.tree().focused_text_field().is_some() {
@@ -449,20 +594,31 @@ impl CanvasApp {
         changed
     }
 
-    /// DOM `keydown` entry point for canvas keyboard text editing (#372).
-    /// Escape is handled before [`apply_focused_text_field_key`] — same
-    /// precedence as the native `WgpuApp`'s own top-level `Escape`
-    /// handling — so it always blurs whichever field is focused, rather
-    /// than being just another key that function might decline. Every
-    /// other key only has an effect while a `TextField` is focused;
+    /// DOM `keydown` entry point for canvas keyboard text editing (#372)
+    /// and Tab-focus traversal (#391). Escape, then Tab, are both handled
+    /// before [`apply_focused_text_field_key`] — same precedence as the
+    /// native `WgpuApp`'s own top-level `Escape`/`Tab` handling in its
+    /// `WindowEvent::KeyboardInput` match, so Tab always moves focus
+    /// (never types a tab character into a field) and Escape always blurs
+    /// whichever field is focused, rather than either being just another
+    /// key [`apply_focused_text_field_key`] might decline. Every other key
+    /// only has an effect while a `TextField` is focused;
     /// `event.prevent_default()` fires only when something was actually
     /// applied, so e.g. Tab still moves real DOM focus off the canvas when
-    /// nothing here claims it.
+    /// [`CanvasApp::apply_tab_press`] finds nothing focusable.
     fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) {
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
-            if self.core.tree_mut().blur_text_field() {
+            if blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node) {
+                event.prevent_default();
+                self.rebuild_and_render();
+            }
+            return;
+        }
+
+        if key == Key::Tab {
+            if self.apply_tab_press(event.shift_key()) {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
@@ -492,13 +648,82 @@ impl CanvasApp {
     /// focus by some other means — and the next `keydown` the canvas
     /// receives (once it regains focus) would silently resume editing a
     /// field the user never re-clicked.
+    ///
+    /// Also clears [`CanvasApp::focused_node`] (#391), same reasoning: a
+    /// Tab-focused `Button`'s ring is purely a keyboard-focus indicator, so
+    /// it must not keep painting once the canvas itself no longer holds
+    /// real DOM keyboard focus at all — e.g. Tab away from a lone
+    /// focusable `Button` (where [`CanvasApp::apply_tab_press`] correctly
+    /// declines to claim the keypress, letting the browser's own default
+    /// Tab action move DOM focus off the canvas) must not leave that
+    /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
-        if self.core.tree_mut().blur_text_field() {
+        if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             self.rebuild_and_render();
         }
     }
 
+    /// DOM `focus` entry point (#423 review): the canvas gaining real DOM
+    /// keyboard focus. The one case this exists for is a Tab *into* the
+    /// canvas from elsewhere on the page — the browser's own default Tab
+    /// action moves DOM focus onto the canvas as a consequence of a
+    /// `keydown` that fired on whatever element *previously* had focus,
+    /// not on the canvas, so [`CanvasApp::on_key_down`]'s own Tab handling
+    /// never runs for it. Without this, `focused_node` would stay `None`
+    /// through that transition — `examples/shadcn-parity/webgpu.html`
+    /// already suppresses the browser's native focus outline
+    /// unconditionally (#391), so with no internal ring painted either, a
+    /// keyboard user Tabbing onto the canvas would see no focus indicator
+    /// at all until their *next* keypress.
+    ///
+    /// `related_target` is the DOM `FocusEvent`'s own field of that name —
+    /// the element that just lost focus, if any — used to tell a forward
+    /// Tab-in from a backward Shift+Tab-in (a `FocusEvent` carries no
+    /// Shift-key state of its own) via [`tab_in_entry`]'s own doc. As of
+    /// #423 review round 6, the two sentinel elements [`mount`] inserts
+    /// immediately before/after the canvas (see that function's own doc)
+    /// are exactly what makes this reliable even across a same-origin
+    /// frame boundary: whichever sentinel the browser's own native
+    /// sequential focus navigation lands on first redirects immediately
+    /// onto the canvas via its own `.focus()` call, so `related_target`
+    /// here is that sentinel — a real, same-document node `node_follows`
+    /// can always place relative to the canvas, never `None` for that
+    /// reason. `related_target` can still be `None` for a cause unrelated
+    /// to Tab navigation entirely (this module's own "Known gaps" doc
+    /// covers the remaining case); [`tab_in_entry`] defaults forward there,
+    /// same as before.
+    ///
+    /// Does nothing when [`CanvasApp::pointer_press_active`] is set (that
+    /// field's own doc covers why: the browser's native mousedown-driven
+    /// focus-shift fires this same event mid-click, before
+    /// [`CanvasApp::on_pointer_up`] has even hit-tested what was actually
+    /// clicked) or when `focused_node` is already `Some` (nothing to
+    /// initialize). The other reentrant trigger —
+    /// [`CanvasApp::handle_text_field_focus_click`]'s own explicit
+    /// `canvas.focus()` call, from inside an already-mutably-borrowed
+    /// `CanvasApp` — never reaches this method body at all: see
+    /// [`wire_listeners`]'s `focus` listener, which declines the call
+    /// itself via `try_borrow_mut`.
+    fn on_canvas_focus(&mut self, related_target: Option<web_sys::Node>) {
+        if self.pointer_press_active {
+            return;
+        }
+        if self.focused_node.is_some() {
+            return;
+        }
+        let order = focus_order(self.core.tree(), &self.layouts);
+        let arrived_from_after = related_target
+            .is_some_and(|related| node_follows(self.canvas.unchecked_ref(), &related));
+        let Some(entry) = tab_in_entry(&order, arrived_from_after) else {
+            return;
+        };
+        self.focused_node = Some(entry);
+        sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
+        self.rebuild_and_render();
+    }
+
     fn on_pointer_leave(&mut self) {
+        self.pointer_press_active = false;
         self.pointer.on_cursor_left();
         self.rebuild_and_render();
     }
@@ -598,6 +823,191 @@ impl CanvasApp {
     fn set_theme(&mut self, theme: WgpuTheme) {
         self.theme = theme;
         self.rebuild_and_render();
+    }
+}
+
+/// Keyboard Tab order for the canvas's current frame (#391), mirroring
+/// `mikui_wgpu::app::WgpuApp::focus_order`'s exact filter: every enabled,
+/// actionable `Button` (one with a live `on_press`) plus every enabled
+/// `TextField`, in document order. Sourced from `layouts` (the walker's
+/// per-node layout snapshot), not a hit-test list, for the same reason
+/// the native method is: a `ScrollArea`'s clipped-out-of-view descendants
+/// still get a `NodeLayout` entry (so a scrolled-out-of-view control
+/// stays a real Tab stop) but no hit-test entry. Split out from
+/// [`CanvasApp::apply_tab_press`] as a free function — same testability
+/// rationale as [`focus_or_blur_text_field`] below — taking `tree`/
+/// `layouts` directly instead of reading `&self`.
+fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
+    layouts
+        .iter()
+        .filter_map(|layout| {
+            let focusable = tree.get(layout.node).is_some_and(|node| match &node.kind {
+                NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
+                NodeKind::TextField(f) => !f.disabled,
+                _ => false,
+            });
+            focusable.then_some(layout.node)
+        })
+        .collect()
+}
+
+/// Pure next-in-cycle computation for Tab (`shift == false`) / Shift+Tab
+/// (`shift == true`) over `order`, wrapping at both ends — the same
+/// cycling arithmetic `mikui_wgpu::app::WgpuApp::apply_tab_press` uses
+/// natively, extracted here with no `AppTree`/`CanvasApp` involved at all
+/// so the wrap-around math itself is directly testable. `current` is the
+/// presently-focused entry, if any (`None` before the first Tab press,
+/// same convention as [`CanvasApp::focused_node`]). Returns `None` only
+/// when `order` is empty — there's nothing to focus at all.
+fn next_tab_focus(order: &[NodeId], current: Option<NodeId>, shift: bool) -> Option<NodeId> {
+    let len = order.len();
+    if len == 0 {
+        return None;
+    }
+    let position = current.and_then(|id| order.iter().position(|&candidate| candidate == id));
+    let next = match position {
+        None => {
+            if shift {
+                len - 1
+            } else {
+                0
+            }
+        }
+        Some(index) => {
+            if shift {
+                (index + len - 1) % len
+            } else {
+                (index + 1) % len
+            }
+        }
+    };
+    Some(order[next])
+}
+
+/// Whether `current`'s position in `order` already sits at the end of the
+/// cycle in the pressed direction — the last entry for a forward Tab, or
+/// the first entry for a backward Shift+Tab (#423 review). This is the
+/// boundary at which [`CanvasApp::apply_tab_press`] must stop and let the
+/// browser's own default Tab action move real DOM focus off the canvas,
+/// rather than calling [`next_tab_focus`] and wrapping back around —
+/// unconditional wrapping is exactly what made Tab unable to ever leave
+/// the canvas (a WCAG 2.1.2 keyboard trap) once 2+ nodes were focusable.
+///
+/// `current == None` is never a boundary: it means no cycle is in
+/// progress yet (the very first Tab press, or DOM focus just arrived from
+/// elsewhere with nothing focused internally yet), so landing on the
+/// first/last entry via `next_tab_focus` is the correct destination, not
+/// something to escape from. A `current` not present in `order` at all
+/// (stale after the tree changed) is likewise never a boundary, for the
+/// same reason.
+fn at_tab_cycle_boundary(order: &[NodeId], current: Option<NodeId>, shift: bool) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    let Some(index) = order.iter().position(|&id| id == current) else {
+        return false;
+    };
+    if shift {
+        index == 0
+    } else {
+        index + 1 == order.len()
+    }
+}
+
+/// Which end of `order` a DOM Tab-in should land on (#423 review round 2:
+/// [`CanvasApp::on_canvas_focus`]), given whether the element that just
+/// lost focus (a `FocusEvent`'s own `related_target`) sits *after* the
+/// canvas in document order. A forward Tab-in always arrives from an
+/// element before the canvas (or from nothing — e.g. a fresh page load
+/// with the canvas already focused by other means) and should land on the
+/// *first* entry, matching ordinary sequential Tab order; a backward
+/// Shift+Tab-in arrives from an element after the canvas and should land
+/// on the *last* entry instead, or the single Shift+Tab that follows
+/// would immediately hit [`at_tab_cycle_boundary`] and exit again having
+/// only ever reached one stop. Returns `None` only when `order` is empty.
+fn tab_in_entry(order: &[NodeId], arrived_from_after: bool) -> Option<NodeId> {
+    if arrived_from_after {
+        order.last().copied()
+    } else {
+        order.first().copied()
+    }
+}
+
+/// Blur whichever `TextField` is focused in `tree`, if any (#372), also
+/// clearing `*focused_node` when it does (#391 review) — mirrors the
+/// native `WgpuApp::blur_focused_text_field`'s own #388-review fix
+/// exactly: without this, Escape blurs the tree's text-editing focus but
+/// leaves `*focused_node` still pointing at that same node, so the next
+/// Tab press's [`next_tab_focus`] computes that very same node as the
+/// only candidate, sees it equal `*focused_node`, and
+/// [`CanvasApp::apply_tab_press`] treats it as a same-node no-op —
+/// permanently refusing to re-focus a field Escape just blurred. A
+/// Tab-focused `Button` (where `blur_text_field` is always a no-op, since
+/// it was never the tree's text-editing focus) keeps its ring across
+/// Escape, same as native. Returns whether the tree's own text-editing
+/// focus changed — the caller's redraw signal.
+fn blur_focused_text_field(tree: &mut AppTree, focused_node: &mut Option<NodeId>) -> bool {
+    let changed = tree.blur_text_field();
+    if changed {
+        *focused_node = None;
+    }
+    changed
+}
+
+/// What losing real DOM keyboard focus on the canvas element itself (#391
+/// review) does to both focus mechanisms: unlike [`blur_focused_text_field`]
+/// (Escape, #391 review), `*focused_node` clears unconditionally here, not
+/// only when `tree.blur_text_field()` reports a change — a Tab-focused
+/// `Button` has no tree-level text-editing focus to blur at all, so without
+/// this its ring would otherwise outlive the canvas losing real DOM focus
+/// entirely (e.g. the user Tabs or clicks away to another element on the
+/// page). Returns whether either changed — the caller's redraw signal.
+fn clear_focus_on_canvas_blur(tree: &mut AppTree, focused_node: &mut Option<NodeId>) -> bool {
+    let blurred_text_field = tree.blur_text_field();
+    let cleared_focus_ring = focused_node.take().is_some();
+    blurred_text_field || cleared_focus_ring
+}
+
+/// Pure decision for what a mouse click does to [`CanvasApp::focused_node`]
+/// (#391), mirroring `mikui_wgpu::app::WgpuApp::sync_focused_node_on_click`
+/// exactly: a click on an enabled `TextField` sets it; any other outcome —
+/// a miss, a `Button`, anything else — clears it, so a Tab-focused
+/// `Button`'s ring never lingers once the mouse clicks elsewhere (real
+/// `:focus-visible` convention: a mouse-driven focus change shows no ring
+/// of its own). Keeping `focused_node` in sync with every click, not just
+/// Tab presses, means the next Tab press's "current position" reflects
+/// whatever the mouse just focused, same as native — without this, Tab to
+/// a `Button` (ring shows), then clicking a `TextField` elsewhere would
+/// leave the `Button`'s ring painted (nothing clears `focused_node`) while
+/// the `TextField` separately shows a caret, and the *next* Tab press
+/// would resume from the stale `Button` position instead of the field the
+/// user just clicked.
+fn clicked_keyboard_focus(tree: &AppTree, clicked: Option<NodeId>) -> Option<NodeId> {
+    clicked.filter(|&id| {
+        tree.get(id)
+            .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+    })
+}
+
+/// Sync `tree`'s own `TextField` focus to a newly Tab-focused `new_focus`
+/// (#391): focuses it for typing if it's a live, enabled `TextField`
+/// (the same click-focus rule [`focus_or_blur_text_field`] applies),
+/// otherwise blurs whichever field (if any) was previously focused —
+/// landing Tab on a plain `Button` must not leave a stale field looking
+/// focused. Split out from [`CanvasApp::apply_tab_press`] so this half of
+/// the Tab-focus sync is also testable against a plain [`AppTree`], with
+/// no `CanvasApp`/GPU device to construct — same rationale as
+/// [`focus_or_blur_text_field`]. Returns whether the tree's focus state
+/// actually changed.
+fn sync_text_field_focus_for_tab(tree: &mut AppTree, new_focus: NodeId) -> bool {
+    let new_is_text_field = matches!(
+        tree.get(new_focus).map(|n| &n.kind),
+        Some(NodeKind::TextField(f)) if !f.disabled
+    );
+    if new_is_text_field {
+        tree.focus_text_field(new_focus)
+    } else {
+        tree.blur_text_field()
     }
 }
 
@@ -786,6 +1196,19 @@ impl CanvasHandle {
     pub fn debug_last_frame_slug_bytes(&self) -> usize {
         self.inner.borrow().renderer.last_frame_slug_bytes()
     }
+
+    /// Test/debug introspection only — whether the keyboard Tab-focus
+    /// cycle (#391) currently sits on a node, i.e.
+    /// [`CanvasApp::focused_node`] is `Some`. Exists for the same reason
+    /// [`Self::debug_is_armed`] does: a real end-to-end smoke test can
+    /// drive a `keydown` Tab event and assert this flipped `true` with no
+    /// unreliable WebGPU pixel readback involved — confirming the
+    /// internal `focus_ring_color` rendering (#388) actually has a live
+    /// `focused_node` reaching it, independent of whether the ring is
+    /// visually correct on screen.
+    pub fn debug_focused_node_is_some(&self) -> bool {
+        self.inner.borrow().focused_node.is_some()
+    }
 }
 
 /// Mount a WebGPU canvas app (#277): negotiate a WebGPU adapter/device
@@ -932,13 +1355,47 @@ pub async fn mount(
         hit_tests: Vec::new(),
         scroll_offsets: HashMap::new(),
         scroll_areas: Vec::new(),
+        layouts: Vec::new(),
+        focused_node: None,
+        pointer_press_active: false,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().rebuild_and_render();
 
-    wire_listeners(&canvas, &app);
+    // #423 review round 6: two invisible, keyboard-focusable sentinel
+    // elements flanking the canvas in the DOM — see the module doc's
+    // "Known gaps" section for the full "why" (replaces rounds 4-5's
+    // `window.top`/sibling-iframe keydown-listener approach entirely).
+    // Each is inserted as a direct sibling so `node_follows` sees it on
+    // the correct side of the canvas once its own `focus` listener
+    // (`wire_sentinel_listeners`) redirects real DOM focus onto the
+    // canvas.
+    let document = canvas
+        .owner_document()
+        .ok_or_else(|| CanvasError("canvas has no owner document".into()))?;
+    let parent = canvas.parent_node().ok_or_else(|| {
+        CanvasError("canvas has no parent element to insert focus sentinels into".into())
+    })?;
+    let sentinel_before = make_focus_sentinel(&document, "before")?;
+    let sentinel_after = make_focus_sentinel(&document, "after")?;
+    parent
+        .insert_before(&sentinel_before, Some(&canvas))
+        .map_err(|err| {
+            CanvasError(format!(
+                "inserting the before-focus sentinel failed: {err:?}"
+            ))
+        })?;
+    parent
+        .insert_before(&sentinel_after, canvas.next_sibling().as_ref())
+        .map_err(|err| {
+            CanvasError(format!(
+                "inserting the after-focus sentinel failed: {err:?}"
+            ))
+        })?;
+
+    wire_listeners(&canvas, &sentinel_before, &sentinel_after, &app);
 
     Ok(CanvasHandle { inner: app })
 }
@@ -954,6 +1411,41 @@ fn canvas_origin(app: &Rc<RefCell<CanvasApp>>) -> (f64, f64, f64) {
     (rect.left(), rect.top(), app.device_pixel_ratio)
 }
 
+/// Whether `other` sits after `reference` in document order (#423 review
+/// round 2: [`CanvasApp::on_canvas_focus`]'s own direction check), via
+/// `Node::compare_document_position`'s `DOCUMENT_POSITION_FOLLOWING` bit —
+/// the standard DOM way to answer "is A before or after B", with no
+/// traversal of our own needed.
+fn node_follows(reference: &web_sys::Node, other: &web_sys::Node) -> bool {
+    let relation = reference.compare_document_position(other);
+    relation & web_sys::Node::DOCUMENT_POSITION_FOLLOWING != 0
+}
+
+/// Builds one of [`mount`]'s two focus-trap sentinel elements (#423 review
+/// round 6) — an invisible but keyboard-focusable `<div>` (`tabindex="0"`),
+/// tagged `data-mikui-focus-sentinel="before"`/`"after"` so
+/// `webgpu-smoke.mjs` can find it by attribute. Hidden via `position:
+/// fixed` plus zero size/opacity and `pointer-events: none` — never
+/// `display: none`/`visibility: hidden`, either of which also makes an
+/// element unfocusable, defeating the entire mechanism this exists for.
+fn make_focus_sentinel(
+    document: &web_sys::Document,
+    which: &str,
+) -> Result<web_sys::HtmlElement, CanvasError> {
+    let element = document
+        .create_element("div")
+        .map_err(|err| CanvasError(format!("creating a focus sentinel failed: {err:?}")))?
+        .dyn_into::<web_sys::HtmlElement>()
+        .map_err(|_| CanvasError("focus sentinel element was not an HtmlElement".into()))?;
+    element.set_tab_index(0);
+    let _ = element.set_attribute("data-mikui-focus-sentinel", which);
+    let _ = element.set_attribute(
+        "style",
+        "position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none;",
+    );
+    Ok(element)
+}
+
 /// Register the DOM listeners `mount` needs: pointer move/down/up/leave,
 /// keydown and blur (#372, canvas text editing — keydown only reaches this
 /// listener while the canvas itself holds DOM focus, see `mount`'s
@@ -961,11 +1453,17 @@ fn canvas_origin(app: &Rc<RefCell<CanvasApp>>) -> (f64, f64, f64) {
 /// DOM focus is lost by any means, not just the click-elsewhere/Escape
 /// paths `CanvasApp` itself also handles), wheel, and window resize (for
 /// device-pixel-ratio and layout-driven size changes, e.g. the host page
-/// shrinking this canvas's `<iframe>`). Each
-/// closure clones `app` and is intentionally leaked (`Closure::forget`) —
-/// same convention as `crate::render`'s DOM component listeners — since
+/// shrinking this canvas's `<iframe>`), plus (#423 review round 6) the
+/// focus-trap sentinel wiring split out as [`wire_sentinel_listeners`].
+/// Each closure clones `app` and is intentionally leaked (`Closure::forget`)
+/// — same convention as `crate::render`'s DOM component listeners — since
 /// the app is meant to live for the page's lifetime.
-fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
+fn wire_listeners(
+    canvas: &HtmlCanvasElement,
+    sentinel_before: &web_sys::HtmlElement,
+    sentinel_after: &web_sys::HtmlElement,
+    app: &Rc<RefCell<CanvasApp>>,
+) {
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
@@ -1046,6 +1544,36 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
 
     {
         let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::FocusEvent| {
+            // `try_borrow_mut` (#423 review round 2), not `borrow_mut`: a
+            // click that lands on an enabled `TextField`
+            // (`CanvasApp::handle_text_field_focus_click`) calls
+            // `canvas.focus()` itself from *inside* an already-borrowed
+            // `CanvasApp` (via `CanvasApp::on_pointer_up`), which fires
+            // this same `focus` event synchronously, reentrantly, before
+            // that outer borrow is ever released — `borrow_mut` here would
+            // panic. A failed borrow unambiguously means this is that
+            // reentrant click-driven call, since every other path this
+            // listener can fire from happens outside any existing
+            // `CanvasApp` borrow; declining it is exactly correct, since
+            // `on_pointer_up` already owns setting `focused_node` to the
+            // actually-clicked node right after this call returns.
+            let Ok(mut app) = app.try_borrow_mut() else {
+                return;
+            };
+            let related_target = event
+                .related_target()
+                .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+            app.on_canvas_focus(related_target);
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
+        let _ = canvas.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    wire_sentinel_listeners(canvas, sentinel_before, sentinel_after);
+
+    {
+        let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::WheelEvent| {
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
@@ -1114,6 +1642,66 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
     }
 }
 
+/// Wires the #423 review round 6 focus-trap sentinel mechanism (see
+/// [`mount`]'s own doc for why): each sentinel's own `focus` listener
+/// redirects straight onto the canvas, and the canvas's own `focus`/`blur`
+/// listeners toggle both sentinels' `tabIndex` between `0` (focusable,
+/// ready to catch the next Tab/Shift+Tab-in) and `-1` (skipped by Tab
+/// navigation, so escaping the canvas's own internal cycle at a boundary
+/// doesn't immediately re-enter via the very sentinel it just passed).
+///
+/// Deliberately **two separate, app-independent listeners** on the canvas
+/// itself for the tabindex toggle — not folded into
+/// [`CanvasApp::on_canvas_focus`]/[`CanvasApp::on_canvas_blur`], which both
+/// decline to run in cases this toggle must not skip: `on_canvas_focus`
+/// returns early while [`CanvasApp::pointer_press_active`] is set, and its
+/// own listener's `try_borrow_mut` silently declines the reentrant call
+/// [`CanvasApp::handle_text_field_focus_click`] makes (`CanvasApp` already
+/// borrowed mutably) — a click that focuses a `TextField` must still flip
+/// both sentinels to `-1`, or a subsequent forward Tab escaping the cycle
+/// would immediately re-enter through the still-`0` after-sentinel instead
+/// of truly leaving, reintroducing the exact WCAG 2.1.2 keyboard trap
+/// #423 was originally filed over. These two listeners run unconditionally
+/// on every real canvas `focus`/`blur`, independent of `CanvasApp`'s own
+/// borrow state or any of its fields.
+fn wire_sentinel_listeners(
+    canvas: &HtmlCanvasElement,
+    sentinel_before: &web_sys::HtmlElement,
+    sentinel_after: &web_sys::HtmlElement,
+) {
+    for sentinel in [sentinel_before, sentinel_after] {
+        let canvas = canvas.clone();
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
+            let _ = canvas.focus();
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
+        let _ =
+            sentinel.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    {
+        let before = sentinel_before.clone();
+        let after = sentinel_after.clone();
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
+            before.set_tab_index(-1);
+            after.set_tab_index(-1);
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
+        let _ = canvas.add_event_listener_with_callback("focus", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    {
+        let before = sentinel_before.clone();
+        let after = sentinel_after.clone();
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::FocusEvent| {
+            before.set_tab_index(0);
+            after.set_tab_index(0);
+        }) as Box<dyn FnMut(web_sys::FocusEvent)>);
+        let _ = canvas.add_event_listener_with_callback("blur", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+}
+
 /// Shared by the `window` `resize` listener and the canvas's own
 /// `ResizeObserver` — re-reads the canvas's current layout box +
 /// `devicePixelRatio` and reconfigures the surface to match.
@@ -1133,12 +1721,22 @@ mod tests {
 
     // `wasm_bindgen_test` is required (not plain `#[test]`) because this
     // whole crate target is `wasm32-unknown-unknown` when `webgpu` is
-    // enabled — the Rust native test harness doesn't run there at all. CI
-    // only compiles these (`cargo test -p mikui-web --target
-    // wasm32-unknown-unknown --no-run`, no browser/chromedriver available);
-    // running them for real is `wasm-pack test --headless --chrome
-    // crates/web --features webgpu` locally, same documented gap as every
-    // other `#[wasm_bindgen_test]` in this crate.
+    // enabled — the Rust native test harness doesn't run there at all.
+    // No CI job test-compiles `mikui-web --features webgpu` for wasm32
+    // today (#391 review: checked the actual `ci.yml` — its wasm32+webgpu
+    // leg only `cargo build`s, never `cargo test`s; the separate
+    // `--no-run` "Compile mikui-web tests" step doesn't pass `--features
+    // webgpu` at all, so it never touches this module either), so this
+    // suite isn't even compile-checked by CI, let alone executed.
+    // `cargo test -p mikui-web --target wasm32-unknown-unknown --features
+    // webgpu --no-run --locked` is the local compile check. This module
+    // has no `wasm_bindgen_test_configure!(run_in_browser)` (unlike
+    // `crates/web/tests/dispatch_scope.rs`/`text_field_attrs.rs`, which
+    // do), so `wasm-pack test --headless --chrome` skips it outright
+    // ("only configured to run in node.js") — every test below is a pure
+    // function with no real `web_sys`/DOM/GPU call, so `wasm-pack test
+    // --node crates/web --features webgpu` is what actually runs them
+    // (confirmed empirically, #391 review).
 
     // `clamped_physical_size`/`growth_target`'s own regression coverage
     // (#374 review follow-up to round 5's content-driven canvas growth)
@@ -1412,5 +2010,337 @@ mod tests {
             false,
             false
         ));
+    }
+
+    // ---- #391: canvas Tab-focus traversal ----
+
+    /// Real [`walk_app_tree`] output for `core`'s current tree — the same
+    /// `layouts` source [`focus_order`] reads natively via `CanvasApp`,
+    /// built here with no `CanvasApp`/GPU device at all (`walk_app_tree`
+    /// itself is pure tree-walking, independent of the wgpu device/surface
+    /// `CanvasApp` otherwise needs to actually draw).
+    fn layouts_for(core: &mikui_core::components::Mikui) -> Vec<NodeLayout> {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(640.0, 480.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+        };
+        walk_app_tree(core.tree(), &registry, &options)
+            .expect("a plain View/Button/TextField tree must always walk")
+            .layouts
+    }
+
+    /// #391: [`focus_order`] must include only enabled, actionable
+    /// `Button`s and enabled `TextField`s, in document order — same bar
+    /// as `WgpuApp::focus_order`'s own regression coverage — skipping a
+    /// disabled button, a button with no `on_press` handler at all, and a
+    /// disabled `TextField`.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_order_lists_enabled_actionable_buttons_and_enabled_text_fields() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let core = CoreMikui::new()
+            .child(Button::new("Save").on_press(|| {}))
+            .child(Button::new("Disabled").on_press(|| {}).disabled(true))
+            .child(Button::new("Decorative"))
+            .child(TextField::new("hi"))
+            .child(TextField::new("bye").disabled(true));
+
+        let node_for_label = |label: &str| -> NodeId {
+            core.tree()
+                .nodes()
+                .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == label))
+                .expect("fixture must contain this button")
+                .id
+        };
+        let save_id = node_for_label("Save");
+        let disabled_id = node_for_label("Disabled");
+        let decorative_id = node_for_label("Decorative");
+
+        let layouts = layouts_for(&core);
+        let order = focus_order(core.tree(), &layouts);
+        assert_eq!(
+            order.len(),
+            2,
+            "only the enabled, actionable button and the enabled text field \
+             belong in the Tab order: {order:?}"
+        );
+        assert_eq!(order[0], save_id, "document order: the button comes first");
+        assert!(
+            !order.contains(&disabled_id),
+            "a disabled button must never be a Tab stop"
+        );
+        assert!(
+            !order.contains(&decorative_id),
+            "a button with no action has nothing for Tab/Enter to fire, so it's not a Tab stop"
+        );
+    }
+
+    /// #391: Tab moves forward through [`next_tab_focus`]'s order one
+    /// entry at a time, wrapping from the last entry back to the first;
+    /// Shift+Tab reverses, wrapping from `None` to the last entry and
+    /// from the first back to the last — ordinary browser Tab behavior,
+    /// same contract as `WgpuApp::apply_tab_press`'s own wrap-around math.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn next_tab_focus_cycles_forward_shift_reverses_and_wraps_at_both_ends() {
+        let a = NodeId::from_raw(1, 0);
+        let b = NodeId::from_raw(2, 0);
+        let c = NodeId::from_raw(3, 0);
+        let order = [a, b, c];
+
+        assert_eq!(next_tab_focus(&order, None, false), Some(a));
+        assert_eq!(next_tab_focus(&order, Some(a), false), Some(b));
+        assert_eq!(next_tab_focus(&order, Some(b), false), Some(c));
+        assert_eq!(
+            next_tab_focus(&order, Some(c), false),
+            Some(a),
+            "Tab from the last entry wraps back to the first"
+        );
+
+        assert_eq!(
+            next_tab_focus(&order, None, true),
+            Some(c),
+            "Shift+Tab with nothing focused starts from the last entry"
+        );
+        assert_eq!(next_tab_focus(&order, Some(c), true), Some(b));
+        assert_eq!(
+            next_tab_focus(&order, Some(a), true),
+            Some(c),
+            "Shift+Tab from the first entry wraps back to the last"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn next_tab_focus_is_none_with_nothing_focusable() {
+        assert_eq!(next_tab_focus(&[], None, false), None);
+        assert_eq!(next_tab_focus(&[], None, true), None);
+    }
+
+    /// #423 review: a keyboard trap regression — with 2+ focusable nodes,
+    /// Tab from the last entry (or Shift+Tab from the first) must be
+    /// recognized as the cycle's boundary, not wrapped past, so
+    /// `CanvasApp::apply_tab_press` can decline to consume the event and
+    /// let the browser move real DOM focus off the canvas instead.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn at_tab_cycle_boundary_is_true_only_at_the_end_of_the_pressed_direction() {
+        let a = NodeId::from_raw(1, 0);
+        let b = NodeId::from_raw(2, 0);
+        let c = NodeId::from_raw(3, 0);
+        let order = [a, b, c];
+
+        // Forward Tab: only the last entry is a boundary.
+        assert!(!at_tab_cycle_boundary(&order, Some(a), false));
+        assert!(!at_tab_cycle_boundary(&order, Some(b), false));
+        assert!(at_tab_cycle_boundary(&order, Some(c), false));
+
+        // Shift+Tab: only the first entry is a boundary.
+        assert!(at_tab_cycle_boundary(&order, Some(a), true));
+        assert!(!at_tab_cycle_boundary(&order, Some(b), true));
+        assert!(!at_tab_cycle_boundary(&order, Some(c), true));
+
+        // Nothing focused yet is never a boundary -- there's no cycle in
+        // progress to escape, so `next_tab_focus` must still run and pick
+        // the first (or last, for Shift+Tab) entry.
+        assert!(!at_tab_cycle_boundary(&order, None, false));
+        assert!(!at_tab_cycle_boundary(&order, None, true));
+
+        // A stale/unknown current node (not present in `order` at all) is
+        // likewise never a boundary, for the same reason.
+        let stale = NodeId::from_raw(99, 0);
+        assert!(!at_tab_cycle_boundary(&order, Some(stale), false));
+        assert!(!at_tab_cycle_boundary(&order, Some(stale), true));
+    }
+
+    /// #423 review: with exactly one focusable entry, it's simultaneously
+    /// the first and the last, so both Tab and Shift+Tab are boundaries —
+    /// matching the pre-#423 behavior (the single-focusable-entry
+    /// same-node check in `CanvasApp::apply_tab_press`) that already let
+    /// Tab escape a lone focusable node rather than trap on it.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn at_tab_cycle_boundary_with_one_entry_is_a_boundary_both_directions() {
+        let only = NodeId::from_raw(1, 0);
+        let order = [only];
+        assert!(at_tab_cycle_boundary(&order, Some(only), false));
+        assert!(at_tab_cycle_boundary(&order, Some(only), true));
+    }
+
+    /// #423 review round 2: a forward Tab-in (nothing arrived from after
+    /// the canvas) lands on the first entry, matching ordinary sequential
+    /// Tab order; a backward Shift+Tab-in (the element that lost focus
+    /// sits after the canvas) lands on the last entry instead, so the
+    /// very next Shift+Tab doesn't immediately hit `at_tab_cycle_boundary`
+    /// and exit again having only reached one stop.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_in_entry_picks_the_first_entry_forward_and_the_last_entry_backward() {
+        let a = NodeId::from_raw(1, 0);
+        let b = NodeId::from_raw(2, 0);
+        let c = NodeId::from_raw(3, 0);
+        let order = [a, b, c];
+
+        assert_eq!(tab_in_entry(&order, false), Some(a));
+        assert_eq!(tab_in_entry(&order, true), Some(c));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_in_entry_is_none_with_nothing_focusable() {
+        assert_eq!(tab_in_entry(&[], false), None);
+        assert_eq!(tab_in_entry(&[], true), None);
+    }
+
+    /// #391: landing Tab on an enabled `TextField` must focus it for
+    /// typing, the same way clicking it would
+    /// ([`focus_or_blur_text_field`]'s own rule); landing on a `Button`
+    /// instead must blur whichever field was previously focused, so a
+    /// stale field doesn't keep looking focused once Tab has moved on.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn sync_text_field_focus_for_tab_focuses_and_blurs_text_fields_like_a_click_would() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let mut app = CoreMikui::new()
+            .child(Button::new("Save").on_press(|| {}))
+            .child(TextField::new("hi"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let button = root.children[0];
+        let field = root.children[1];
+
+        assert!(sync_text_field_focus_for_tab(app.tree_mut(), field));
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+
+        assert!(sync_text_field_focus_for_tab(app.tree_mut(), button));
+        assert_eq!(
+            app.tree().focused_text_field(),
+            None,
+            "Tab landing on a plain Button must blur the previously-focused field"
+        );
+    }
+
+    /// #391: [`clicked_keyboard_focus`] must set `focused_node` for a
+    /// click on an enabled `TextField`, and clear it for every other
+    /// outcome (a miss, a `Button`, a disabled `TextField`) — mirroring
+    /// `WgpuApp::sync_focused_node_on_click`'s exact rule, so a stale
+    /// Tab-focused `Button`'s ring can never outlive a later click.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clicked_keyboard_focus_tracks_only_text_field_clicks() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField};
+
+        let app = CoreMikui::new()
+            .child(Button::new("Save").on_press(|| {}))
+            .child(TextField::new("hi"))
+            .child(TextField::new("bye").disabled(true));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let button = root.children[0];
+        let field = root.children[1];
+        let disabled_field = root.children[2];
+
+        assert_eq!(
+            clicked_keyboard_focus(app.tree(), Some(field)),
+            Some(field),
+            "clicking an enabled TextField must set focused_node to it"
+        );
+        assert_eq!(
+            clicked_keyboard_focus(app.tree(), Some(button)),
+            None,
+            "clicking a Button must clear focused_node, not set it to the Button"
+        );
+        assert_eq!(
+            clicked_keyboard_focus(app.tree(), Some(disabled_field)),
+            None,
+            "clicking a disabled TextField must not set focused_node"
+        );
+        assert_eq!(
+            clicked_keyboard_focus(app.tree(), None),
+            None,
+            "a miss must clear focused_node"
+        );
+    }
+
+    /// #391 review: mirrors the native `WgpuApp`'s own
+    /// `tab_then_escape_then_tab_refocuses_a_lone_text_field` regression
+    /// exactly, driving the same free functions
+    /// [`CanvasApp::apply_tab_press`]/[`CanvasApp::on_key_down`]'s Escape
+    /// branch call. Without [`blur_focused_text_field`] also clearing
+    /// `focused_node`, the second Tab below would see the lone `TextField`
+    /// already equal to the stale `focused_node` and refuse to re-focus
+    /// it — the exact #388-review bug this ports.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_then_escape_then_tab_refocuses_a_lone_text_field() {
+        let (mut app, field) = text_field_app();
+        let layouts = layouts_for(&app);
+        let mut focused_node: Option<NodeId> = None;
+
+        let order = focus_order(app.tree(), &layouts);
+        assert_eq!(order, vec![field], "fixture must have exactly one Tab stop");
+
+        focused_node = next_tab_focus(&order, focused_node, false);
+        assert_eq!(focused_node, Some(field));
+        sync_text_field_focus_for_tab(app.tree_mut(), field);
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+
+        assert!(
+            blur_focused_text_field(app.tree_mut(), &mut focused_node),
+            "Escape must blur the focused field"
+        );
+        assert_eq!(
+            focused_node, None,
+            "Escape must also clear the stale Tab position so a later Tab can refocus"
+        );
+        assert_eq!(app.tree().focused_text_field(), None);
+
+        focused_node = next_tab_focus(&order, focused_node, false);
+        assert_eq!(
+            focused_node,
+            Some(field),
+            "the next Tab must be able to refocus the same lone field"
+        );
+        sync_text_field_focus_for_tab(app.tree_mut(), field);
+        assert_eq!(
+            app.tree().focused_text_field(),
+            Some(field),
+            "Tab must actually refocus it for typing, not just move focused_node"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clear_focus_on_canvas_blur_clears_a_tab_focused_button_with_no_text_field_focus_to_blur() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+
+        // A Tab-focused `Button` has no tree-level text-editing focus for
+        // `tree.blur_text_field()` to report a change on — unlike Escape
+        // (`blur_focused_text_field`), this must still clear `focused_node`
+        // unconditionally, or a Button's ring would outlive the canvas
+        // losing real DOM keyboard focus entirely (#391 review).
+        let mut core = CoreMikui::new().child(Button::new("Save").on_press(|| {}));
+        let save_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == "Save"))
+            .expect("fixture must contain this button")
+            .id;
+
+        let mut focused_node = Some(save_id);
+        assert!(
+            clear_focus_on_canvas_blur(core.tree_mut(), &mut focused_node),
+            "must report a change even though no text field was ever focused"
+        );
+        assert_eq!(focused_node, None);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn clear_focus_on_canvas_blur_is_a_no_op_with_nothing_focused() {
+        let mut core = mikui_core::components::Mikui::new();
+        let mut focused_node: Option<NodeId> = None;
+        assert!(!clear_focus_on_canvas_blur(
+            core.tree_mut(),
+            &mut focused_node
+        ));
+        assert_eq!(focused_node, None);
     }
 }

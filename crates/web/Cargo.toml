@@ -37,7 +37,8 @@ web-sys = { workspace = true, features = [
     "PointerEvent",
     "WheelEvent",
     "DomRect",
-    "ResizeObserver"
+    "ResizeObserver",
+    "FocusEvent",
 ] }
 js-sys = { workspace = true }
 thiserror = { workspace = true }
