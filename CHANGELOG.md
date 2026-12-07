@@ -156,38 +156,7 @@ breaking changes can land on minor bumps).
   node is hit-tested today) stay deferred — see #359's follow-up
   discussion for why each is a genuine blocker, not a scope cut.
 
-- **Real OS clipboard copy/cut/paste for a focused `TextField` on both
-  backends (#447), superseding #317's clipboard bullet.** Ctrl/Cmd+C/X/V
-  did nothing on web or native even though `TextEditState::copy`/`cut`/
-  `paste` (#185) already existed and were tested — nothing wired a real
-  clipboard to them. The issue's original framing assumed wiring
-  `arboard`/`navigator.clipboard` directly into `crates/wgpu/src/app.rs`/
-  `crates/web/src/canvas.rs`; an architecture correction redirected this
-  through `mikui-core`'s existing `PlatformHost` trait (`crates/core/
-  src/platform.rs`, from closed #206) instead, which neither backend had
-  started consuming and which was missing a paste/read method. `
-  PlatformHost` gains `paste_from_clipboard`/`copy_to_clipboard_then`,
-  both callback-based (not a direct `Result` return) because a web
-  host's real clipboard access is `Promise`-based — `copy_to_clipboard`
-  itself is unchanged, kept for the pure-copy case that never depends on
-  the write's outcome. `WgpuApp`/the web `CanvasApp` each gain a
-  `platform_host` seam (`WgpuApp::with_platform_host`/`Mikui::
-  with_platform_host`, threaded through the `mikui` facade too); `WgpuApp`
-  defaults to no host configured (not `NoopPlatformHost`) so an
-  unconfigured app's Ctrl/Cmd+C/X/V stay the pre-#447 no-op instead of
-  silently reaching an always-succeeding clipboard. `mikui-web`'s canvas
-  ships its own `WebClipboardHost` (`navigator.clipboard`, feature-
-  detected); `native-showcase` adds an `arboard`-backed demo
-  (`default-features = false`, evaluated for maintenance/transitive
-  footprint same as #201's SVG work applied before banning svgtypes/usvg
-  in `deny.toml`) — its `clipboard-win`/`error-code` Windows-only
-  transitives are BSL-1.0, scoped into `deny.toml` via `licenses.
-  exceptions` for exactly those two crates. Ctrl+X on both backends only
-  deletes the selection once the clipboard write has actually succeeded
-  (not merely been dispatched) — on web this means the delete is
-  deferred until the async write's `Promise` resolves, re-checked
-  against a snapshot of the selection taken at keypress so a selection
-  that changed while the write was in flight isn't blindly deleted.
+- **Real OS clipboard copy/cut/paste for a focused `TextField` on both backends (#447), superseding #317's clipboard bullet.** Ctrl/Cmd+C/X/V did nothing on web or native even though `TextEditState::copy`/`cut`/`paste` (#185) already existed and were tested — nothing wired a real clipboard to them. The issue's original framing assumed wiring `arboard`/`navigator.clipboard` directly into `crates/wgpu/src/app.rs`/`crates/web/src/canvas.rs`; an architecture correction redirected this through `mikui-core`'s existing `PlatformHost` trait (`crates/core/src/platform.rs`, from closed #206) instead, which neither backend had started consuming and which was missing a paste/read method. `PlatformHost` gains `paste_from_clipboard`/`copy_to_clipboard_then`, both callback-based (not a direct `Result` return) because a web host's real clipboard access is `Promise`-based — `copy_to_clipboard` itself is unchanged, kept for the pure-copy case that never depends on the write's outcome. `WgpuApp`/the web `CanvasApp` each gain a `platform_host` seam (`WgpuApp::set_platform_host`, `Mikui::with_platform_host` on both `mikui-wgpu`'s own high-level `Mikui` and the top-level `mikui` facade); `WgpuApp` defaults to no host configured (not `NoopPlatformHost`) so an unconfigured app's Ctrl/Cmd+C/X/V stay the pre-#447 no-op instead of silently reaching an always-succeeding clipboard. `mikui-web`'s canvas ships its own `WebClipboardHost` (`navigator.clipboard`, feature-detected); `native-showcase` adds an `arboard`-backed demo (`default-features = false`, evaluated for maintenance/transitive footprint same as #201's SVG work applied before banning svgtypes/usvg in `deny.toml`) — its `clipboard-win`/`error-code` Windows-only transitives are BSL-1.0, scoped into `deny.toml` via `licenses.exceptions` for exactly those two crates. Ctrl+X on both backends only deletes the selection once the clipboard write has actually succeeded (not merely been dispatched) — on web this means the delete is deferred until the async write's `Promise` resolves, re-checked against a snapshot of the selection taken at keypress so a selection that changed while the write was in flight isn't blindly deleted. An empty paste (`navigator.clipboard.readText()` resolving to `""` when the real clipboard holds only an image or a file) is also a no-op rather than deleting a selection and inserting nothing.
 
 ### Fixed
 - **`shadcn-parity`'s WebGPU canvas scrollbar thumb/track was sized to the

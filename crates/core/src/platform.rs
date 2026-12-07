@@ -114,11 +114,11 @@ pub trait PlatformHost {
     /// once with the result (#447 review follow-up) — the write-side
     /// counterpart to [`paste_from_clipboard`](Self::paste_from_clipboard)'s
     /// callback shape, for callers whose own mutation must wait on
-    /// whether the write actually succeeded. [`copy_to_clipboard`]
-    /// (Self::copy_to_clipboard) alone can't answer that on a host whose
-    /// real write is `Promise`-based: a web host can only report "the
-    /// write was requested", not "the write succeeded" or "was denied" —
-    /// see `mikui-web`'s `canvas` module (its `WebClipboardHost`, not
+    /// whether the write actually succeeded. [`copy_to_clipboard`](Self::copy_to_clipboard)
+    /// alone can't answer that on a host whose real write is
+    /// `Promise`-based: a web host can only report "the write was
+    /// requested", not "the write succeeded" or "was denied" — see
+    /// `mikui-web`'s `canvas` module (its `WebClipboardHost`, not
     /// reachable from this crate) for the concrete case this exists to
     /// fix: Ctrl+X there must only delete the selection once the
     /// clipboard write it depends on has actually gone through, not
