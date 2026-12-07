@@ -50,23 +50,29 @@ pub struct ShadowStyle {
 /// white branch cannot reuse it: this renderer blends in linear light
 /// (the module-level color-space contract), where lightening a near-black
 /// background is far more visually potent than darkening a near-white one
-/// by the same nominal alpha. Two real, measured anchors, read directly
-/// from `examples/shadcn-parity/screenshots/webgpu-card-shadow-430-after-
-/// dark.png` (#430's own real headless-Chrome evidence — the actual
-/// rendered page, not a formula): the default theme's page background is
-/// byte 10, and the elevated card's own `card_fill` interior is byte 22.
-/// Naively reusing `alpha` (effective, post blur-opacity-fudge, `0.21`)
-/// for a white fill over `surface` composites to final on-screen byte
-/// ≈127 — brighter than the card itself, inverting the elevation it is
-/// meant to show. A weaker but still-Material-derived weight (half of
-/// Material's own dp1 elevation-overlay alpha, 2.5% instead of 5% —
-/// Material's literal 5% figure lands at byte 22 here too, tied with
-/// `card_fill`, which reads as "a bigger card", not a lift) composited
-/// the way Material actually composites it — directly in display/sRGB
-/// space — lands at final byte ≈16: distinctly between the page's 10 and
-/// the card's 22, not tied with either. [`linear_alpha_for_srgb_blend`]
-/// (#433) finds the linear alpha this renderer needs to reproduce that
-/// same sRGB-space composite against `surface`.
+/// by the same nominal alpha — naively reusing `alpha` (effective, post
+/// blur-opacity-fudge, `0.21`) for a white fill over `surface` is far too
+/// strong a starting point by that same reasoning. [`linear_alpha_for_srgb_
+/// blend`] (#433) solves for the linear alpha this renderer needs to
+/// reproduce a much weaker nominal composite instead — half of Material's
+/// own dp1 elevation-overlay weight (2.5%, white, composited the way
+/// Material actually composites it: directly in display/sRGB space) — as
+/// a deliberately conservative starting point, since this renderer's own
+/// blend behavior under repeated/compounded 8-bit storage (every GPU
+/// backend this renders on, not just one) isn't itself precisely modeled
+/// here.
+///
+/// That starting point is then validated, not just computed: a real
+/// headless-Chrome capture of `examples/shadcn-parity`'s actual WebGPU
+/// canvas pane, both themes, both before and after this change (#442's
+/// own `screenshots/webgpu-card-shadow-442-{before,after}-{dark,light}
+/// .png`, the same methodology #430 used) measures the default dark
+/// theme's page background at byte 10, the elevated card's own
+/// `card_fill` interior at byte 22, and this branch's shadow halo at byte
+/// 11 — measurably *lighter* than the page (the #442 fix), and nowhere
+/// near `card_fill`'s own tone (no "bigger card" regression). The light
+/// theme's black branch is unaffected (byte 250 page, 197 halo, same
+/// `card_shadow` token #430 already validated).
 fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
     if luma < 0.5 {
@@ -1643,11 +1649,13 @@ mod tests {
         // `card_shadow`'s own stored (light-theme-tuned) black literal —
         // see `elevation_shadow_color`. Its alpha is independently solved
         // (half of Material's dp1 5% overlay, reproduced via
-        // `linear_alpha_for_srgb_blend` against the default `surface`),
-        // hand-computed to ≈0.003683 (final on-screen byte ≈16 — between
-        // the real measured `surface` byte 10 and `card_fill` byte 22,
-        // see `elevation_shadow_color`'s own doc for the full
-        // derivation, anchored to #430's real screenshot evidence).
+        // `linear_alpha_for_srgb_blend` against the default `surface`) to
+        // ≈0.003683 — a deliberately conservative starting point,
+        // validated against a real headless-Chrome capture of
+        // `examples/shadcn-parity`'s own WebGPU canvas pane: `surface`
+        // byte 10, `card_fill` byte 22, this halo byte 11 — measurably
+        // lighter than the page, nowhere near `card_fill`'s own tone (see
+        // `elevation_shadow_color`'s own doc for the full derivation).
         // `blur_radius`/`spread` still come straight from the stored
         // token.
         assert_eq!(shadow.color.r, 1.0);

@@ -282,22 +282,22 @@ fn card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface() {
     let probe_y = (rect.origin.y + rect.size.height / 2.0) as u32; // 56, away from any corner arc
 
     // #442's derived alpha (~0.003683, see `elevation_shadow_color`'s own
-    // doc) is deliberately subtle on the real, *final* sRGB-encoded
-    // display pixel (byte ~10 -> ~16, hand-computed there and confirmed
-    // against #430's own real screenshot measurements) — correctly so, a
-    // stronger alpha would land on or past `card_fill`'s own real
-    // measured byte ~22 and invert the elevation hierarchy. But this
-    // harness's `INTERMEDIATE_FORMAT` target is linear with no
-    // present-pass re-encode, so that subtlety can collapse toward a
-    // single 8-bit quantization step here — too close to the floor for a
-    // magnitude assertion to be meaningful on *this* harness. So this
-    // only asserts *direction* (lighter, never darker or equal — which
-    // the pre-#442 black shadow would have failed) and *width* (spans
-    // `expand_amount`, not just a 1px AA fringe); the precise on-screen
-    // magnitude is covered instead by `theme.rs`'s
-    // `card_elevated_adds_the_card_shadow_token_and_nothing_
-    // else` unit test, which asserts the real `Color` value in full f32
-    // precision with no 8-bit floor.
+    // doc) is deliberately subtle — a real headless-Chrome capture of
+    // `examples/shadcn-parity`'s actual WebGPU canvas pane measures it at
+    // final on-screen byte 11 against `surface`'s own byte 10 and
+    // `card_fill`'s byte 22 (that doc's full derivation) — lighter than
+    // the page, nowhere near `card_fill`'s tone. This harness's own
+    // `INTERMEDIATE_FORMAT` target is linear with no present-pass
+    // re-encode, and runs on a different GPU backend (Lavapipe, not the
+    // real screenshot's Metal-backed Chrome) than the capture above, so
+    // its own raw readback bytes aren't expected to reproduce that exact
+    // magnitude — only the *direction* (lighter, never darker or equal —
+    // which the pre-#442 black shadow would have failed) and *width*
+    // (spans `expand_amount`, not just a 1px AA fringe) are asserted
+    // here; the precise on-screen magnitude is covered instead by
+    // `theme.rs`'s `card_elevated_adds_the_card_shadow_token_and_nothing_
+    // else` unit test (full f32 precision, no GPU involved) plus the real
+    // screenshot evidence above.
     let halo_near = texel(&pixels, right_edge + 1, probe_y);
     assert!(
         halo_near[0] > background[0]
