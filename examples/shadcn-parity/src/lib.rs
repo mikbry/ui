@@ -67,16 +67,14 @@ fn card() -> Card {
                         .class("parity-card-description text-sm text-muted-foreground"),
                 ),
         )
-        // #374 known gap: `.parity-card-content`'s own `padding-inline:
-        // 1.5rem` has no canvas-pane equivalent here — `mikui-layout` only
-        // resolves padding on a container (`View`/`Card`/`ScrollArea`), not
-        // a bare `Text` leaf (`crates/layout/src/flex.rs`'s `layout_
-        // container` is the only `padding_x_px`/`padding_y_px` caller) — so
-        // this line's text sits flush against the card's own edge instead
-        // of inset like the header/footer rows either side of it. Filed as
-        // a follow-up rather than restructuring this leaf into a wrapping
-        // `View` just to carry padding, which the issue doesn't ask for.
-        .child(Text::new("3 members · 2 pending invites").class("parity-card-content"))
+        // #432: `px-6` = `.parity-card-content`'s own `padding-inline:
+        // 1.5rem` — previously had no canvas-pane equivalent (`mikui-layout`
+        // only resolved padding on a container, not a bare `Text` leaf), so
+        // this line's text sat flush against the card's own edge instead of
+        // inset like the header/footer rows either side of it. `Text` now
+        // resolves its own `px-*`/`py-*` directly (`leaf_padding_px`),
+        // closing that gap without wrapping this leaf in an extra `View`.
+        .child(Text::new("3 members · 2 pending invites").class("parity-card-content px-6"))
         .child(
             // `px-6` = `.parity-card-footer`'s `padding-inline: 1.5rem`.
             View::new()
@@ -177,12 +175,14 @@ fn scroll_area() -> ScrollArea {
     // `h-48` = 192px = `mikui.css`'s `.scroll-area.parity-scroll { height:
     // 12rem }` — without a bounded height the canvas pane's `ScrollArea`
     // has nothing to clip against, so all 10 rows render unclipped (#374).
-    // `mt-6` = that file's `margin-top: 1.5rem`. `flex flex-col gap-4`
-    // approximates (no exact equivalent — see `card()`'s "known gap" note
-    // above: a `Text` leaf can't carry its own padding here) each row's
-    // `.parity-scroll-item { padding: 0.5rem 0.75rem }` vertical inset as
-    // an inter-row gap instead, so the box's row density is closer to the
-    // DOM pane's rather than every row packed edge-to-edge.
+    // `mt-6` = that file's `margin-top: 1.5rem`. `flex flex-col` (no `gap-*`
+    // — #432 removed the `gap-4` stand-in this fixture used before `Text`
+    // could carry its own padding) is now a true row-density match for
+    // `.parity-scroll-item { padding: 0.5rem 0.75rem; border-bottom: 1px
+    // solid var(--border) }`: each row below carries that same `py-2 px-3`
+    // directly, plus `border-b` (except the last row, mirroring that same
+    // rule's own `:last-child { border-bottom: none }`), instead of an
+    // inter-row gap approximating the padding from outside.
     //
     // `shrink-0` (#374 review round 2): `mikui-layout`'s `ScrollArea`
     // shrink-to-zero floor (#328) means that once the card + button row +
@@ -219,14 +219,25 @@ fn scroll_area() -> ScrollArea {
     // `canvas.toDataURL()`, which this fixture's own history already found
     // unreliable here) — see
     // `screenshots/webgpu-scroll-area-414-{before,after}.png`.
-    let mut area =
-        ScrollArea::new().class("parity-scroll h-48 w-80 mt-6 flex flex-col gap-4 shrink-0");
+    let mut area = ScrollArea::new().class("parity-scroll h-48 w-80 mt-6 flex flex-col shrink-0");
     for n in 1..=10 {
         // #431 audit: `parity-scroll-item` had the same marker-only-class
         // gap as the card title/description above — `mikui.css`'s rule
         // sets `font-size: 0.875rem` with no canvas-side equivalent; `text-
         // sm` restores it.
-        area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item text-sm"));
+        //
+        // #432: `py-2 px-3` = `.parity-scroll-item`'s own `padding: 0.5rem
+        // 0.75rem`; `border-b` on every row but the last matches that same
+        // class's `border-bottom: 1px solid var(--border)` /
+        // `:last-child { border-bottom: none }` pair — previously a bare
+        // `Text` leaf couldn't resolve either, so the canvas pane's rows
+        // ran together with no divider at all.
+        let class = if n < 10 {
+            "parity-scroll-item text-sm py-2 px-3 border-b"
+        } else {
+            "parity-scroll-item text-sm py-2 px-3"
+        };
+        area = area.child(Text::new(format!("Item {n:02}")).class(class));
     }
     area
 }
