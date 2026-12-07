@@ -56,36 +56,49 @@ pub struct ShadowStyle {
 /// to scale a much weaker *nominal* composite alpha down to the actual
 /// linear alpha this renderer needs.
 ///
-/// `DARK_OVERLAY_NOMINAL_ALPHA` below was tuned against a real
+/// `DARK_OVERLAY_NOMINAL_ALPHA` below was first tuned against a real
 /// headless-Chrome capture of `examples/shadcn-parity`'s actual WebGPU
 /// canvas pane — a sweep of nominal alphas against the default dark
 /// theme's real `surface`/`card_fill` pair measured the halo at
-/// on-screen byte 16 (page byte 10, `card_fill` byte ~22–23) for the
-/// shipped `0.15`.
+/// on-screen byte 16 (page byte 10, `card_fill` byte ~22–23) for an
+/// initially-shipped `0.15`.
 ///
-/// **That measurement is not trustworthy evidence of this function's real
-/// linear-space behavior.** Re-deriving the same sweep under the
-/// assumption that the web canvas blends in *display* (sRGB) space,
-/// not the linear space this module's own color-space contract
-/// specifies, reproduces every measured byte in the sweep exactly — the
-/// web canvas is evidently not blending where this renderer's docs say it
-/// does. On a genuinely linear-blending backend (confirmed on CI's
-/// Lavapipe harness, `card_shadow_vector_gpu.rs`'s dark-theme pixel
-/// test), `surface` and `card_fill`'s own composite land only 1-2 raw
-/// bytes apart, and this same `0.15` overshoots *past* `card_fill`'s own
-/// tone there — a real "bigger card" regression, not a quantization
+/// **That measurement was not trustworthy evidence of this function's
+/// real linear-space behavior.** Re-deriving the same sweep under the
+/// assumption that the web canvas blends in *display* (sRGB) space, not
+/// the linear space this module's own color-space contract specifies,
+/// reproduces every measured byte in the sweep exactly — the web canvas
+/// is evidently not blending where this renderer's docs say it does. On
+/// a genuinely linear-blending backend (confirmed on CI's Lavapipe
+/// harness, `card_shadow_vector_gpu.rs`'s dark-theme pixel test),
+/// `surface` and `card_fill`'s own raw composite land only 1-2 bytes
+/// apart (CI's real numbers: `surface` byte 1, `card_fill` byte 3) — and
+/// `0.15` overshot *past* `card_fill`'s own tone there (real measured
+/// halo: byte 7) — a "bigger card" regression, not a quantization
 /// artifact. There is no single value of this constant that is correct
-/// for both color-space behaviors. See #464 and that test's own doc
-/// comment for the confirmed numbers; `0.15` ships here because it is the
-/// value validated against this fix's actual stated target (the WebGPU
-/// canvas pane #442 was filed against), not because the cross-backend
-/// conflict is resolved.
+/// for both color-space behaviors (tracked in #464, which is about the
+/// web canvas's own sRGB-vs-linear defect, not this token).
+///
+/// `0.035` below was picked analytically instead of by further guessing:
+/// the blend-into-`Rgba8Unorm` equation that reproduced CI's real `0.15`
+/// numbers exactly (`target_linear*(254/255) + surface_linear_byte/255`,
+/// `surface_linear_byte` = 1) was inverted to solve for the nominal alpha
+/// landing the halo at raw byte 2 — strictly between `surface`'s byte 1
+/// and `card_fill`'s byte 3, with margin either side against small
+/// floating-point drift (the safe window is roughly `0.023`-`0.056`).
+/// This keeps CI's `gpu-offscreen` job green, at the cost of a much
+/// weaker effect on the (apparently sRGB-blending) web canvas — browser
+/// byte 11, only 1 level above the page, no stronger than the band #430
+/// already called imperceptible. Fixing that for real means fixing the
+/// web canvas's actual blend space, or giving near-black composites more
+/// precision than this 8-bit linear budget allows — #464's scope, not
+/// this token's.
 fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
     if luma < 0.5 {
-        // See this function's own doc for the measurement sweep that
-        // picked this value — not derived purely analytically.
-        const DARK_OVERLAY_NOMINAL_ALPHA: f32 = 0.15;
+        // See this function's own doc for the analytic derivation of
+        // this value from CI's real Lavapipe readback.
+        const DARK_OVERLAY_NOMINAL_ALPHA: f32 = 0.035;
         let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
         let target_linear_alpha =
             linear_alpha_for_srgb_blend(white, surface, DARK_OVERLAY_NOMINAL_ALPHA);
@@ -1657,19 +1670,19 @@ mod tests {
         // elevation shadow must resolve to a *derived* white overlay, not
         // `card_shadow`'s own stored (light-theme-tuned) black literal —
         // see `elevation_shadow_color`. Its alpha (`DARK_OVERLAY_NOMINAL_
-        // ALPHA`, tuned via a real headless-Chrome measurement sweep, not
-        // derived analytically — see that function's own doc) resolves to
-        // ≈0.04203 here, landing the shadow halo at display byte 16
-        // against `surface`'s own byte 10 and `card_fill`'s byte ~22-23 —
-        // a real, legible gap on both sides, not just a formula
-        // prediction.
+        // ALPHA`) was tuned analytically against CI's own real Lavapipe
+        // readback (see that function's own doc for the full derivation
+        // and why an earlier, web-canvas-tuned value overshot there) to
+        // land this harness's linear blend at raw byte 2 — strictly
+        // between `surface`'s own byte 1 and `card_fill`'s byte 3 on that
+        // backend. ≈0.005491 here.
         assert_eq!(shadow.color.r, 1.0);
         assert_eq!(shadow.color.g, 1.0);
         assert_eq!(shadow.color.b, 1.0);
         assert!(
-            (shadow.color.a - 0.04203).abs() < 0.001,
+            (shadow.color.a - 0.005491).abs() < 0.0005,
             "card_elevated()'s derived white-overlay alpha drifted away \
-             from the hand-computed #442 target (~0.04203) — got {}",
+             from the analytically-tuned #442 target (~0.005491) — got {}",
             shadow.color.a
         );
         assert_eq!(shadow.blur_radius, theme.tokens.card_shadow.blur_radius);
