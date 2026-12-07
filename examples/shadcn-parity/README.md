@@ -222,10 +222,26 @@ forever under headless Chrome's `--virtual-time-budget` clock, the same
 category of headless-only quirk the "Scroll Area focus ring" row below
 already documents for `:focus-visible` on this exact page. mikui.html/
 shadcn.html's own self-check then asserts the *settled* value both
-differs from the pre-focus baseline (the ring recipe actually fired) and
-is still identical a further 100ms later (genuinely stable, not a lucky
-mid-transition read) — a real browser regression test of the settle-poll
-itself, not just that `captureReport` grabbed some value.
+differs from the pre-focus baseline (the ring recipe actually fired,
+compared via `focusRingSignature` on both sides of the check — review
+round 4, PR #412 — so it can't trivially pass regardless of whether the
+ring changed) and is still identical a further 100ms later (genuinely
+stable, not a lucky mid-transition read).
+
+**Known gap, not yet closed** (review round 4, PR #412): instrumenting
+this poll showed that this sandbox's headless Chrome, under `--dump-dom
+--virtual-time-budget`, can occasionally freeze the animation/transition
+clock itself (`document.timeline.currentTime` stops advancing, independent
+of `performance.now()`/timers) for the whole 1500ms cap. When that
+happens, `waitForStyleSettle` polls N identical reads of a value that is
+actually still at its pre-focus starting frame, not the real final one —
+repeated-identical can't tell "finished" from "frozen." Measured on
+shadcn.html's button-focus-target at desktop width: roughly 1 in 13 runs.
+A longer wait doesn't fix this (the freeze can last the whole cap
+regardless of its size); closing it properly means either disabling the
+transition for the capture entirely or force-finishing it via the Web
+Animations API, both of which change what this mechanism verifies, so
+that decision is intentionally left open rather than picked here.
 
 **Normalization** (`compare-lib.mjs`, `node --test`-covered in
 `compare-lib.test.mjs`): two corrections keep "any difference is a finding"

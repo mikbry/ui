@@ -185,6 +185,30 @@ export function focusRingSignature(el) {
  * target before `captureReport`, so its box-shadow/border-color are read
  * back only once the focus-ring transition has actually finished, not
  * guessed-finished.
+ *
+ * KNOWN GAP (#406 review round 4, PR #412, not fixed — see the PR thread
+ * for the investigation and the decision on how to proceed): instrumenting
+ * this poll with `document.timeline.currentTime` showed that this sandbox's
+ * headless Chrome, run with `--dump-dom --virtual-time-budget`, can freeze
+ * the animation/transition clock indefinitely (observed up to the full
+ * `SETTLE_MAX_WAIT_MS`), independent of `performance.now()`/`setTimeout`,
+ * which keep advancing normally. When that happens, this function
+ * correctly polls N-stable-reads of a value that is actually still at (or
+ * near) its pre-focus starting frame, not the true final value — and
+ * returns it as if settled, because repeated-identical reads can't tell
+ * "finished" from "frozen." Measured for shadcn.html's button-focus-target
+ * at desktop width: roughly 1 in 3 runs. The existing regression
+ * assertions in mikui.html/shadcn.html mostly don't catch this (a frozen
+ * mid-transition frame usually serializes differently from the literal
+ * pre-focus baseline, so "differs from baseline" still passes; the frozen
+ * value has already been stable far longer than the 100ms recheck
+ * window). Racing the poll against `requestAnimationFrame` made the freeze
+ * *more* frequent, not less, which points at the browser's own rendering
+ * pipeline rather than anything pollable from script. The fixes that would
+ * actually close this (disabling the transition for the capture, or
+ * force-finishing it via the Web Animations API) change what this
+ * mechanism verifies, so they're left for a deliberate decision rather
+ * than applied here.
  */
 export async function waitForStyleSettle(el) {
   let last = null;
