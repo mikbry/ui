@@ -346,6 +346,7 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
             line_height_px: 36.0,
             color: Color::rgb(1.0, 1.0, 1.0),
             align: TextAlign::Start,
+            weight: crate::types::FontWeight::Regular,
         },
     });
 

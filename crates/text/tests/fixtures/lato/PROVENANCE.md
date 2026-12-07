@@ -1,19 +1,23 @@
 # Lato test-font provenance
 
 - Family: Lato
-- Style: Regular
-- PostScript name: Lato-Regular
+- Styles: Regular, Bold, Medium (#434 added Bold and Medium for
+  font-weight rendering support)
+- PostScript names: Lato-Regular, Lato-Bold, Lato-Medium
 - Upstream: https://github.com/google/fonts
 - Upstream revision: `b992d238136f804eb32e21b78d1c737c560223b3`
-- Font source: https://raw.githubusercontent.com/google/fonts/b992d238136f804eb32e21b78d1c737c560223b3/ofl/lato/Lato-Regular.ttf
+- Font source: https://raw.githubusercontent.com/google/fonts/b992d238136f804eb32e21b78d1c737c560223b3/ofl/lato/Lato-Regular.ttf,
+  .../ofl/lato/Lato-Bold.ttf, and .../ofl/lato/Lato-Medium.ttf
 - License source: https://raw.githubusercontent.com/google/fonts/b992d238136f804eb32e21b78d1c737c560223b3/ofl/lato/OFL.txt
-- Retrieved: 2026-12-04
-- License: SIL Open Font License 1.1 (see `OFL.txt`)
+- Retrieved: 2026-12-04 (Regular), 2026-12-07 (Bold, Medium)
+- License: SIL Open Font License 1.1 (see `OFL.txt`), covers all three styles
 
 ## Integrity
 
 ```text
 d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251  Lato-Regular.ttf
+8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1  Lato-Bold.ttf
+d3ac182a6833e005745dd75679fbad081c0b12535df4e93ad8ed57817a31a338  Lato-Medium.ttf
 74ba064d03f1f1c4a952da936c3eb71866c34404916734de3cae73b34357e59e  OFL.txt
 ```
 
@@ -41,6 +45,16 @@ outline, verified against the decoder in `sfnt_lato.rs`. It is also a
 non-condensed, broadly neutral sans-serif, unlike the display-style Abel
 face — a closer match to shadcn/ui's reference typeface shape per #381's
 scope, with no decoder changes needed.
+
+`Lato-Bold.ttf` and `Lato-Medium.ttf` (#434) are the same static-instance,
+`glyf`-only build as `Lato-Regular.ttf`, two more weights in the same
+upstream family — the same showcase-set glyphs decode as simple outlines
+through the identical decoder, verified by the same `sfnt_lato.rs` test
+extended to cover both. `Lato-Medium.ttf` exists because shadcn/ui renders
+Button labels at `font-weight: 500` unconditionally (`examples/
+shadcn-parity/mikui.css`'s `.btn.parity-btn`), not at `font-semibold`/700
+— #434's own scope note calls out "medium for buttons" as part of the
+minimum fix, distinct from the Card title's `font-semibold`/Bold.
 
 The font is committed only as a deterministic parser/rendering fixture.
 It is not the production-default mikui font.

@@ -157,10 +157,10 @@ pub use mikui_text::{CompositeTextSystem, FontId};
 // Low-level types
 pub use types::{
     clamped_physical_size, growth_target, rect_contains, AtlasRect, Axis, Backdrop, Color,
-    Constraints, CornerRadii, DotAnimation, DotAnimationInstance, Element, FontFaceId, GlyphKey,
-    GlyphPlacement, GuiTriangle, HitRegion, Icon, IconId, IconMask, Insets, PanelLayout, Point,
-    Primitive, Quad, RasterizedGlyph, Rect, Scene, Shadow, Size, StackCursor, StackStyle, Stroke,
-    Text, TextAlign, TextBuffer, TextStyle,
+    Constraints, CornerRadii, DotAnimation, DotAnimationInstance, Element, FontFaceId, FontWeight,
+    GlyphKey, GlyphPlacement, GuiTriangle, HitRegion, Icon, IconId, IconMask, Insets, PanelLayout,
+    Point, Primitive, Quad, RasterizedGlyph, Rect, Scene, Shadow, Size, StackCursor, StackStyle,
+    Stroke, Text, TextAlign, TextBuffer, TextStyle,
 };
 
 // #139: the scene-level VectorPath primitive's placement struct. Gated the

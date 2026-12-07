@@ -64,7 +64,8 @@
 
 use mikui_wgpu::components::label;
 use mikui_wgpu::{
-    Color, CornerRadii, FontFaceId, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle,
+    Color, CornerRadii, FontFaceId, FontWeight, Point, Quad, Rect, Scene, Size, Stroke, TextAlign,
+    TextStyle,
 };
 
 const WINDOW: Size = Size::new(860.0, 660.0);
@@ -111,6 +112,7 @@ fn heading_style() -> TextStyle {
         line_height_px: 26.0,
         color: Color::rgb(0.98, 0.95, 0.90),
         align: TextAlign::Start,
+        weight: FontWeight::Regular,
     }
 }
 
@@ -121,6 +123,7 @@ fn caption_style() -> TextStyle {
         line_height_px: 18.0,
         color: Color::rgba(0.92, 0.88, 0.82, 0.92),
         align: TextAlign::Start,
+        weight: FontWeight::Regular,
     }
 }
 
@@ -131,6 +134,7 @@ fn column_header_style() -> TextStyle {
         line_height_px: 18.0,
         color: Color::rgba(0.94, 0.79, 0.48, 0.95),
         align: TextAlign::Start,
+        weight: FontWeight::Regular,
     }
 }
 
@@ -141,6 +145,7 @@ fn row_label_style() -> TextStyle {
         line_height_px: 16.0,
         color: Color::rgba(0.85, 0.82, 0.78, 0.85),
         align: TextAlign::Start,
+        weight: FontWeight::Regular,
     }
 }
 
