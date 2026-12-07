@@ -137,8 +137,38 @@ pub struct ThemeTokens {
     /// [`InputStyle`] — an "elevated surface" tone.
     pub card_selected_fill: Color,
     pub input_active_fill: Color,
-    /// Recessed-surface tone shared by the slider track and an idle
-    /// (unfocused) text input.
+    /// shadcn's `--input` token (#433) — a separate, slightly stronger
+    /// color than [`Self::border`] (shadcn's real pinned dark theme: 15%
+    /// vs 10% white alpha) used for `border-input` and as the base of the
+    /// idle [`InputStyle`]'s faint `dark:bg-input/30` fill. The compiled
+    /// Tailwind rule for a `/<n>` opacity modifier on a `var()`-sourced
+    /// color is `color-mix(in oklab, var(--input) <n>%, transparent)`
+    /// (see `examples/shadcn-parity/mikui.css`'s `.dark .btn-outline`
+    /// rule for a pinned example) — mixing-with-transparent *scales* the
+    /// color's own alpha rather than overriding it, so `WgpuTheme::input`
+    /// starts from `input.a * 0.30`, not a flat 30%-alpha tint. That's the
+    /// literal sRGB-space alpha shadcn composites; a later review (#433)
+    /// found this renderer's own linear-space blend (correct for
+    /// anti-aliased text, see [`crate::types::Color`]'s color-space
+    /// contract) renders that same nominal alpha visibly brighter than a
+    /// browser would, so `WgpuTheme::input` corrects it via
+    /// [`crate::types::linear_alpha_for_srgb_blend`] rather than using
+    /// `input.multiply_alpha(0.30)` directly.
+    pub input: Color,
+    /// Multiplier (`0.0..=1.0`) on the idle [`InputStyle`]'s tinted fill
+    /// (#433 review follow-up): shadcn's real recipe is `bg-transparent
+    /// dark:bg-input/30` — the tint is a **dark-mode-only** variant; a
+    /// light theme's idle input background is fully transparent, not a
+    /// lighter version of the same tint. `WgpuTheme` has no explicit
+    /// light/dark flag (by design — this module's own tests prove
+    /// arbitrary token swapping, not a mode enum), so this is
+    /// the seam a theme uses to say "I'm a light palette, skip the tint"
+    /// without `WgpuTheme::input` needing to detect that itself. `1.0`
+    /// (every built-in token set here) keeps today's dark-mode tint
+    /// unchanged; a light-mode theme (e.g.
+    /// `examples/shadcn-parity`'s `light_theme()`) sets this to `0.0`.
+    pub input_idle_fill_opacity: f32,
+    /// Recessed-surface tone shared by the slider and progress-bar track.
     pub surface_sunken: Color,
     pub scrollbar_track: Color,
     pub swatch_stroke: Color,
@@ -200,6 +230,13 @@ pub struct SpacingTokens {
     /// its final width (#287) — previously `walker.rs`-local
     /// `BUTTON_PADDING_X_PX`.
     pub button_padding_x: f32,
+    /// Fixed text-input height (#433), mirroring shadcn `Input`'s `h-9`
+    /// (36px) the same way [`Self::button_height`] mirrors a button's own
+    /// fixed height — previously `walker::WgpuLeafMeasure::measure_text_field`
+    /// derived the height from `InputStyle`'s line-height + padding alone,
+    /// which with the recipe's small vertical padding landed well short of
+    /// shadcn's fixed box.
+    pub input_height: f32,
 }
 
 /// Two-state marker for interactive widgets. `Active` means "currently
@@ -583,6 +620,7 @@ impl Default for WgpuTheme {
             blur_radius_glass: 24.0,
             button_height: 36.0,
             button_padding_x: 16.0,
+            input_height: 36.0,
         };
         // #366: RGB channels below are shadcn's real pinned dark-mode
         // neutral-theme values (`examples/shadcn-parity/tokens.css`'s
@@ -630,6 +668,8 @@ impl Default for WgpuTheme {
             caption_on_primary: Color::rgba(0.10, 0.10, 0.10, 1.0),
             card_selected_fill: Color::rgba(0.1767, 0.1767, 0.1767, 0.96),
             input_active_fill: Color::rgba(0.1733, 0.1733, 0.1733, 0.98),
+            input: Color::rgba(1.0, 1.0, 1.0, 0.15), // --input: oklch(1 0 0 / 15%)
+            input_idle_fill_opacity: 1.0, // dark mode: shadcn's `dark:bg-input/30` applies
             surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
             scrollbar_track: Color::rgba(0.03, 0.03, 0.03, 0.55),
             swatch_stroke: Color::rgba(0.0, 0.0, 0.0, 0.35),
@@ -917,31 +957,97 @@ impl WgpuTheme {
         }
     }
 
+    /// [`InputStyle`]'s own font-size resolution (#433), distinct from the
+    /// generic [`Self::body_style`]: shadcn's real `Input` recipe sets
+    /// `text-base md:text-sm` (16px below Tailwind's `md:` breakpoint,
+    /// 14px at/above it), not a flat body-copy size unrelated to the
+    /// Input recipe. `mikui-wgpu`'s theme resolvers have no viewport-
+    /// width-aware breakpoint plumbing yet — `mikui-runtime`'s class-string
+    /// parser documents `sm:`/`md:` prefixes as a no-op (see
+    /// `crates/runtime/src/style.rs`) — so this always resolves to the
+    /// desktop (`md:text-sm`) value; the narrow-viewport `text-base`
+    /// branch is deferred (see the #433 PR description).
+    fn input_text_style(&self) -> TextStyle {
+        TextStyle {
+            // shadcn's `--text-sm`/`--text-sm--line-height`: 0.875rem
+            // (14px) with a `calc(1.25 / 0.875)` unitless line-height.
+            font_size_px: 14.0,
+            line_height_px: 20.0,
+            ..self.body_style()
+        }
+    }
+
     /// Text input chrome. `active` means focused for keyboard editing.
     pub fn input(&self, active: bool) -> InputStyle {
+        let text_style = self.input_text_style();
+        // Vertical padding centers one line of `text_style` inside the
+        // fixed `input_height` box (#433 review follow-up): a flat 1px
+        // padding left most of a 36px-tall box above the text/caret, and
+        // `text_field_editable`'s selection/caret quads are drawn at
+        // exactly `text_rect.size.height`, so an uncentered inset would
+        // have painted an oversized caret bar too. Same for both
+        // focus states — the box never resizes when focus changes.
+        let vertical_padding =
+            ((self.tokens.spacing.input_height - text_style.line_height_px) / 2.0).max(0.0);
+        let padding = Insets::symmetric(6.0, vertical_padding);
         if active {
             InputStyle {
                 fill: self.tokens.input_active_fill,
                 stroke: self.tokens.primary,
                 text_color: self.tokens.muted_foreground.with_alpha(1.0),
-                text_style: self.body_style(),
+                text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
-                padding: Insets::symmetric(6.0, 1.0),
+                padding,
                 selection_fill: self.tokens.primary.multiply_alpha(0.4),
                 caret_color: self.tokens.primary_ring,
             }
         } else {
+            // shadcn's `dark:bg-input/30` (#433): `color-mix(in oklab,
+            // var(--input) 30%, transparent)` scales `--input`'s own alpha
+            // rather than overriding it — see `ThemeTokens::input`'s doc
+            // comment for the compiled-CSS evidence. That's the literal
+            // *sRGB-space* alpha a browser would composite; this renderer
+            // blends in linear light (ADR 0006, correct for anti-aliased
+            // text), which makes the same nominal alpha read visibly
+            // brighter against a dark surface (a fresh #433 review measured
+            // this fill rendering as `rgb(64,64,64)` here vs. the
+            // `rgb(32,32,32)` a browser would show for the same alpha).
+            // `linear_alpha_for_srgb_blend` solves for the linear alpha that
+            // reproduces shadcn's sRGB-composited look through this
+            // renderer's own (unchanged) linear pipeline instead, given the
+            // background the fill actually sits on. That's `card_fill`, not
+            // the bare page `surface` (a later review follow-up confirmed:
+            // every real `TextField` in `examples/showcase-common`'s
+            // gallery/showcase scenes — the ones `component-gallery-
+            // input.png` captures — is a `.child()` of a `Card`, so it
+            // renders on `card_fill`).
+            let idle_fill_css_alpha = self.tokens.input.a * 0.30;
+            let idle_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
+                self.tokens.input,
+                self.tokens.card_fill,
+                idle_fill_css_alpha,
+            );
+            // shadcn's `dark:bg-input/30` is a dark-mode-*only* variant —
+            // the base recipe is `bg-transparent` (#433 review follow-up:
+            // see `ThemeTokens::input_idle_fill_opacity`'s doc comment). A
+            // light-palette theme sets that multiplier to `0.0`, making
+            // this fully transparent rather than a lighter tint.
+            let idle_fill_alpha = idle_fill_alpha * self.tokens.input_idle_fill_opacity;
             InputStyle {
-                fill: self.tokens.surface_sunken,
-                stroke: self.tokens.border.with_alpha(0.22),
+                fill: self.tokens.input.with_alpha(idle_fill_alpha),
+                // Full-strength `--input` (#433), not `border` — shadcn's
+                // real `Input` is `border-input`, a distinct (slightly
+                // stronger) token from the generic `border`, at full
+                // opacity rather than a further-dampened hairline.
+                stroke: self.tokens.input,
                 text_color: self.tokens.muted_foreground.with_alpha(1.0),
-                text_style: self.body_style(),
+                text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
                 selection_fill: self.tokens.primary.multiply_alpha(0.4),
                 caret_color: self.tokens.primary_ring,
-                padding: Insets::symmetric(6.0, 1.0),
+                padding,
             }
         }
     }
@@ -1510,6 +1616,7 @@ mod tests {
             blur_radius_glass: 17.0,
             button_height: 40.0,
             button_padding_x: 20.0,
+            input_height: 48.0,
         };
         let tokens = ThemeTokens {
             primary: Color::rgba(0.10, 0.50, 0.90, 1.0),
@@ -1539,6 +1646,8 @@ mod tests {
             caption_on_primary: Color::rgba(1.0, 1.0, 1.0, 1.0),
             card_selected_fill: Color::rgba(0.75, 0.80, 0.95, 1.0),
             input_active_fill: Color::rgba(0.85, 0.88, 0.98, 1.0),
+            input: Color::rgba(0.70, 0.73, 0.85, 1.0),
+            input_idle_fill_opacity: 0.5,
             surface_sunken: Color::rgba(0.80, 0.82, 0.90, 1.0),
             scrollbar_track: Color::rgba(0.75, 0.75, 0.80, 1.0),
             swatch_stroke: Color::rgba(0.30, 0.30, 0.35, 1.0),
@@ -1763,5 +1872,170 @@ mod tests {
             style.tint.a < 1.0,
             "glass_tint is the blur-mode mix color and must stay translucent"
         );
+    }
+
+    /// #433: the idle (unfocused) `Input` fill must be a faint tint, not
+    /// `surface_sunken` (a distinct, visibly-colored sunken-surface tone
+    /// the slider/progress-bar track also uses). Its alpha starts from
+    /// `color-mix(in oklab, var(--input) 30%, transparent)` *scaling*
+    /// `--input`'s own alpha (0.15 in the pinned dark palette) — but a
+    /// later review (#433) found that nominal alpha renders visibly
+    /// brighter than shadcn's own sRGB-composited look once run through
+    /// this renderer's linear blend, so [`WgpuTheme::input`] corrects it via
+    /// [`crate::types::linear_alpha_for_srgb_blend`] rather than using
+    /// `0.15 * 0.30` directly — hence the `<` here, not `==`.
+    #[test]
+    fn input_idle_fill_is_a_faint_tint_not_surface_sunken() {
+        let theme = WgpuTheme::default();
+        let idle = theme.input(false);
+        assert_ne!(idle.fill, theme.tokens.surface_sunken);
+        assert_eq!(idle.fill.r, theme.tokens.input.r);
+        assert_eq!(idle.fill.g, theme.tokens.input.g);
+        assert_eq!(idle.fill.b, theme.tokens.input.b);
+        assert!(
+            idle.fill.a > 0.0 && idle.fill.a < theme.tokens.input.a * 0.30,
+            "the linear-blend-corrected alpha must stay positive but land \
+             under the naive 30%-of-input-alpha mix (which overshoots once \
+             linear-blended), got {}",
+            idle.fill.a
+        );
+        assert!(
+            idle.fill.a < 0.1,
+            "the corrected alpha must stay faint (<0.1 alpha), got {}",
+            idle.fill.a
+        );
+    }
+
+    /// #433 review: shadcn's real `Input` recipe is `bg-transparent
+    /// dark:bg-input/30` — the tint only applies in dark mode; a light
+    /// theme's idle fill must be fully transparent, not a lighter version
+    /// of the same tint. `WgpuTheme` has no light/dark flag, so a theme
+    /// expresses "I'm light, skip the tint" via
+    /// `tokens.input_idle_fill_opacity = 0.0` (mirroring
+    /// `examples/shadcn-parity`'s `light_theme()`) — this must zero the
+    /// fill's alpha while leaving the stroke (shared, full-strength
+    /// `border-input` in both light and dark) untouched.
+    #[test]
+    fn input_idle_fill_opacity_zero_makes_the_fill_fully_transparent() {
+        let mut theme = WgpuTheme::default();
+        let dark_stroke = theme.input(false).stroke;
+        theme.tokens.input_idle_fill_opacity = 0.0;
+        let idle = theme.input(false);
+        assert_eq!(
+            idle.fill.a, 0.0,
+            "a light theme's idle fill must be fully transparent, not a \
+             lighter tint"
+        );
+        assert_eq!(
+            idle.stroke, dark_stroke,
+            "input_idle_fill_opacity must only affect the fill — the \
+             border-input stroke is shared, full-strength, in both modes"
+        );
+    }
+
+    /// #433 review: the default (dark) palette's `input_idle_fill_opacity`
+    /// must stay `1.0` so this fix doesn't change dark mode's own
+    /// already-corrected behavior.
+    #[test]
+    fn default_theme_keeps_dark_mode_idle_fill_at_full_opacity() {
+        assert_eq!(WgpuTheme::default().tokens.input_idle_fill_opacity, 1.0);
+    }
+
+    /// #433 review (rendered-pixel check, not just an alpha-value
+    /// assertion — an alpha-only assertion can't catch this): running the
+    /// resolver's actual idle fill through this renderer's real linear
+    /// blend, over `tokens.card_fill` — the background the fill actually
+    /// sits on in practice (a later review follow-up confirmed every real
+    /// `TextField` in `examples/showcase-common`'s gallery/showcase scenes
+    /// is a `.child()` of a `Card`, not drawn directly on the bare page
+    /// `surface`) — must land on the same final sRGB pixel shadcn's naive
+    /// sRGB-space composite of the same nominal `color-mix` alpha would —
+    /// not the visibly brighter pixel the pre-correction alpha produced.
+    #[test]
+    fn input_idle_fill_matches_shadcns_srgb_composited_look_once_rendered() {
+        use crate::types::{linear_to_srgb, srgb_to_linear};
+        let theme = WgpuTheme::default();
+        let idle = theme.input(false);
+        let bg = theme.tokens.card_fill;
+        let naive_css_alpha = theme.tokens.input.a * 0.30;
+
+        // What this renderer's actual linear pipeline produces for the
+        // corrected fill, re-encoded back to sRGB (what a screenshot shows).
+        let fg_linear = srgb_to_linear(idle.fill.r);
+        let bg_linear = srgb_to_linear(bg.r);
+        let rendered_linear = fg_linear * idle.fill.a + bg_linear * (1.0 - idle.fill.a);
+        let rendered_srgb = linear_to_srgb(rendered_linear);
+
+        // What a browser would show for the literal, uncorrected shadcn
+        // alpha, composited directly in sRGB (gamma) space.
+        let shadcn_srgb = theme.tokens.input.r * naive_css_alpha + bg.r * (1.0 - naive_css_alpha);
+
+        assert!(
+            (rendered_srgb - shadcn_srgb).abs() < 0.01,
+            "rendered pixel {rendered_srgb} should match shadcn's sRGB-\
+             composited look {shadcn_srgb} within rounding, not the \
+             brighter linear-blend result the naive alpha would have given"
+        );
+    }
+
+    /// #433: the idle stroke must be the full-strength `--input` token
+    /// (shadcn's `border-input`, at its own native alpha), not `border`
+    /// dampened further by an extra `.with_alpha(0.22)` multiplier — the
+    /// pre-#433 input read as a near-invisible hairline.
+    #[test]
+    fn input_idle_stroke_is_full_strength_input_token() {
+        let theme = WgpuTheme::default();
+        assert_eq!(theme.input(false).stroke, theme.tokens.input);
+        assert_ne!(
+            theme.tokens.input, theme.tokens.border,
+            "`--input` and `--border` are distinct shadcn tokens (15% vs 10% \
+             alpha in the pinned dark palette) — the fixture must actually \
+             exercise that distinction"
+        );
+    }
+
+    /// #433: `Input`'s font size/line-height must be its own resolution,
+    /// distinct from the generic `body_style()` (previously a flat,
+    /// unrelated 13px) — and identical regardless of focus, since the box
+    /// must not resize when a field gains or loses focus.
+    #[test]
+    fn input_text_style_differs_from_body_style_and_is_focus_invariant() {
+        let theme = WgpuTheme::default();
+        let idle_text_style = theme.input(false).text_style;
+        assert_eq!(idle_text_style, theme.input(true).text_style);
+        assert_ne!(
+            idle_text_style.font_size_px,
+            theme.body_style().font_size_px
+        );
+        assert_eq!(idle_text_style.font_size_px, 14.0);
+        assert_eq!(idle_text_style.line_height_px, 20.0);
+    }
+
+    /// #433 review follow-up: a flat 1px vertical padding left most of the
+    /// fixed `input_height` box above the text — `text_field_editable`'s
+    /// caret/selection quads are drawn at exactly `text_rect.size.height`,
+    /// so an off-center inset paints an oversized caret too. Padding must
+    /// vertically center one line of `text_style` in the box, for both
+    /// focus states.
+    #[test]
+    fn input_padding_centers_one_line_in_the_fixed_height_box() {
+        let theme = WgpuTheme::default();
+        for active in [false, true] {
+            let style = theme.input(active);
+            let text_rect_height =
+                theme.tokens.spacing.input_height - style.padding.top - style.padding.bottom;
+            assert!(
+                (text_rect_height - style.text_style.line_height_px).abs() < 0.01,
+                "active={active}: padding-inset height {text_rect_height} must equal \
+                 one line ({}), got top={} bottom={}",
+                style.text_style.line_height_px,
+                style.padding.top,
+                style.padding.bottom
+            );
+            assert_eq!(
+                style.padding.top, style.padding.bottom,
+                "active={active}: vertical padding must be symmetric to center the line"
+            );
+        }
     }
 }

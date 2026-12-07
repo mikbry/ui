@@ -659,6 +659,45 @@ pub fn linear_to_srgb(component: f32) -> f32 {
     }
 }
 
+/// Solves for the **linear** alpha this renderer's linear-space blend must
+/// use so the final pixel (after [`Color::to_linear_rgba`]'s conversion and
+/// the present pass's linear→sRGB re-encode) matches the literal sRGB-space
+/// alpha blend of `fg` over `bg` at `css_alpha` — the composite a browser (or
+/// any other gamma-space compositor, e.g. CSS's `color-mix`) would produce.
+///
+/// mikui deliberately blends in linear light (this module's own
+/// color-space contract above — it fixes darkened anti-aliased text edges),
+/// which is the physically correct choice, but it means the *same* nominal
+/// alpha reads visibly brighter against a dark background than a gamma-space
+/// reference renders (#433 review: a `rgba(255,255,255,0.045)` fill over a
+/// `rgb(22,22,22)` surface composited to `rgb(64,64,64)` through this
+/// renderer vs. `rgb(32,32,32)` in a browser). For a translucent tint that's
+/// meant to visually *match* a gamma-space reference — not to be physically
+/// correct in its own right — this computes the linear alpha that reproduces
+/// the same final sRGB pixel through this renderer's actual pipeline, given
+/// the specific `bg` the tint is expected to sit on. It's a per-background
+/// approximation (only the alpha changes with `bg`, never the renderer's
+/// blend space), not a general fix for every other translucent token's own
+/// share of the same divergence — see #439.
+///
+/// Solved per-channel and averaged; exact when `fg` and `bg` are both
+/// neutral grays (the only case this is used for today).
+pub fn linear_alpha_for_srgb_blend(fg: Color, bg: Color, css_alpha: f32) -> f32 {
+    let solve_channel = |fg_c: f32, bg_c: f32| -> f32 {
+        let target_srgb = fg_c * css_alpha + bg_c * (1.0 - css_alpha);
+        let target_linear = srgb_to_linear(target_srgb);
+        let fg_linear = srgb_to_linear(fg_c);
+        let bg_linear = srgb_to_linear(bg_c);
+        let denom = fg_linear - bg_linear;
+        if denom.abs() < f32::EPSILON {
+            css_alpha
+        } else {
+            ((target_linear - bg_linear) / denom).clamp(0.0, 1.0)
+        }
+    };
+    (solve_channel(fg.r, bg.r) + solve_channel(fg.g, bg.g) + solve_channel(fg.b, bg.b)) / 3.0
+}
+
 impl Point {
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
@@ -1210,6 +1249,58 @@ mod tests {
         assert!((linear[1] - 0.21404114).abs() < 1e-5);
         assert!((linear[2] - 0.21404114).abs() < 1e-5);
         assert_eq!(linear[3], 0.5, "alpha stays linear");
+    }
+
+    /// #433 review: the exact rendered-pixel discrepancy a fresh codex
+    /// review measured — `rgba(255,255,255,0.045)` composited over a
+    /// `rgb(22,22,22)` surface read as `rgb(64,64,64)` through this
+    /// renderer's linear blend, vs. `rgb(32,32,32)` for the same nominal
+    /// alpha composited in plain sRGB space (what shadcn/a browser
+    /// renders). `linear_alpha_for_srgb_blend` must solve for an alpha
+    /// that, run back through the *same* linear blend, reproduces the
+    /// sRGB-composited target instead.
+    #[test]
+    fn linear_alpha_for_srgb_blend_matches_measured_regression() {
+        let white = Color::from_srgb(1.0, 1.0, 1.0);
+        let surface = Color::from_srgb(22.0 / 255.0, 22.0 / 255.0, 22.0 / 255.0);
+        let css_alpha = 0.045;
+
+        let alpha = linear_alpha_for_srgb_blend(white, surface, css_alpha);
+        // The naive (uncorrected) alpha overshoots visibly once linear-blended.
+        assert!(
+            alpha < css_alpha,
+            "corrected alpha {alpha} should be smaller than the naive css alpha {css_alpha}"
+        );
+
+        // Re-run the renderer's actual linear blend at the corrected alpha
+        // and confirm the re-encoded sRGB pixel lands on the ~32/255 target,
+        // not the ~64/255 the naive alpha produced.
+        let fg_linear = srgb_to_linear(white.r);
+        let bg_linear = srgb_to_linear(surface.r);
+        let blended_linear = fg_linear * alpha + bg_linear * (1.0 - alpha);
+        let blended_srgb_255 = linear_to_srgb(blended_linear) * 255.0;
+        assert!(
+            (blended_srgb_255 - 32.0).abs() < 2.0,
+            "corrected alpha should re-encode to ~32/255, got {blended_srgb_255}"
+        );
+
+        // The naive alpha, run through the same linear blend, reproduces the
+        // measured regression (~64/255) — confirms the test's own math
+        // matches what the renderer actually does.
+        let naive_linear = fg_linear * css_alpha + bg_linear * (1.0 - css_alpha);
+        let naive_srgb_255 = linear_to_srgb(naive_linear) * 255.0;
+        assert!(
+            (naive_srgb_255 - 64.0).abs() < 2.0,
+            "naive alpha should reproduce the measured ~64/255 regression, got {naive_srgb_255}"
+        );
+    }
+
+    #[test]
+    fn linear_alpha_for_srgb_blend_is_identity_at_zero_and_full_coverage() {
+        let fg = Color::from_srgb(0.9, 0.2, 0.5);
+        let bg = Color::from_srgb(0.1, 0.1, 0.1);
+        assert!(linear_alpha_for_srgb_blend(fg, bg, 0.0).abs() < 1e-5);
+        assert!((linear_alpha_for_srgb_blend(fg, bg, 1.0) - 1.0).abs() < 1e-5);
     }
 
     #[test]

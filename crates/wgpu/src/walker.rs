@@ -635,12 +635,14 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         Measured::new(width, spacing.button_height)
     }
 
-    /// A `TextField`'s height is fixed (theme input padding around one line
-    /// of body text, same box `render_text_field` paints); its width is
-    /// normally container-driven (`max_width_px: Some`, a real `<input>`
-    /// stretches to fill its row) — only a `None` max-content query (a
-    /// Row's flex-basis measurement) falls back to content-driven sizing,
-    /// against whichever of `value`/`placeholder` is wider.
+    /// A `TextField`'s height is fixed (#433: `theme.tokens.spacing.input_height`,
+    /// matching shadcn `Input`'s `h-9` — previously derived from
+    /// `InputStyle`'s line-height + padding, which landed short of the real
+    /// recipe's fixed box), the same box `render_text_field` paints; its
+    /// width is normally container-driven (`max_width_px: Some`, a real
+    /// `<input>` stretches to fill its row) — only a `None` max-content
+    /// query (a Row's flex-basis measurement) falls back to content-driven
+    /// sizing, against whichever of `value`/`placeholder` is wider.
     fn measure_text_field(
         &self,
         value: &str,
@@ -649,8 +651,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         max_width_px: Option<f32>,
     ) -> Measured {
         let input_style = self.theme.input(false);
-        let line_height = input_style.text_style.line_height_px;
-        let height = line_height + input_style.padding.top + input_style.padding.bottom;
+        let height = self.theme.tokens.spacing.input_height;
         match max_width_px {
             Some(width) => Measured::new(width, height),
             None => {
@@ -3906,6 +3907,27 @@ mod tests {
         let texts = text_primitives(&out.scene);
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].content, "a");
+    }
+
+    /// #433: a `TextField`'s laid-out height must be the theme's own
+    /// `spacing.input_height` (shadcn `Input`'s fixed `h-9`, 36px) — not
+    /// the pre-#433 line-height + padding derivation, which with the
+    /// recipe's small vertical padding landed well short of that box.
+    #[test]
+    fn text_field_height_matches_the_theme_input_height_token() {
+        let core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let out = walk(&core);
+        let field = texts_first_node(&core);
+        let rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == field)
+            .expect("text field has a layout entry")
+            .rect;
+        assert_eq!(
+            rect.size.height,
+            WgpuTheme::default().tokens.spacing.input_height
+        );
     }
 
     /// Disabled chrome dims fill/stroke and registers a non-firing,
