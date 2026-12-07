@@ -208,16 +208,28 @@ struct CanvasApp {
     /// wrong, wasted work in between.
     pointer_press_active: bool,
     /// `Some((node, anchor))` from [`CanvasApp::on_pointer_down`] landing on
-    /// an enabled `TextField`, until the matching [`CanvasApp::on_pointer_up`]/
-    /// [`CanvasApp::on_pointer_leave`] (#446) — `anchor` is the caret byte
-    /// offset the press itself resolved via [`CanvasApp::begin_text_field_drag`].
-    /// Every `pointermove` while this is `Some` extends the field's
-    /// selection from that fixed anchor to the drag's current position
+    /// an enabled `TextField`, until the matching [`CanvasApp::on_pointer_up`]
+    /// or an Escape press (#446) — `anchor` is the caret byte offset the
+    /// press itself resolved via [`CanvasApp::begin_text_field_drag`]. Every
+    /// `pointermove` while this is `Some` extends the field's selection from
+    /// that fixed anchor to the drag's current position
     /// ([`CanvasApp::extend_text_field_drag_selection`]) — the same
     /// anchor/caret mechanics keyboard Shift+Arrow already drives through
     /// `TextEditState`, just driven by mouse position instead of a key
-    /// repeat.
+    /// repeat. Deliberately **not** cleared by [`CanvasApp::on_pointer_leave`]
+    /// (codex review follow-up) — see that method's own doc.
     text_field_drag: Option<(NodeId, usize)>,
+    /// The `pointer_id` [`CanvasApp::on_pointer_down`] captured (via
+    /// `web_sys::Element::set_pointer_capture`) for the duration of
+    /// [`CanvasApp::text_field_drag`], or `None` whenever that is `None`
+    /// (codex review follow-up to #446). A `pointerup`/`pointermove` fires
+    /// on whatever element is actually under the cursor — without capture,
+    /// dragging a selection out past the canvas's own bounds and releasing
+    /// there sends this canvas no `pointerup` at all, leaving
+    /// `text_field_drag` set indefinitely. Capturing the pointer keeps both
+    /// events routed here regardless of where on the page the cursor
+    /// physically is, so the drag still completes correctly.
+    drag_pointer_id: Option<i32>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -502,11 +514,14 @@ impl CanvasApp {
     /// takes — a `pointerdown` carries its own position independently of
     /// whatever `pointermove` last recorded (a touch tap, or any down/up
     /// that fires with no preceding move, would otherwise hit-test against
-    /// a stale or absent cursor).
-    fn on_pointer_down(&mut self, x: f64, y: f64) {
+    /// a stale or absent cursor). `pointer_id` is the DOM `PointerEvent`'s
+    /// own id — needed only to capture it when a drag actually begins; see
+    /// [`CanvasApp::drag_pointer_id`]'s own doc.
+    fn on_pointer_down(&mut self, x: f64, y: f64, pointer_id: i32) {
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
         self.text_field_drag = None;
+        self.drag_pointer_id = None;
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
@@ -517,6 +532,12 @@ impl CanvasApp {
         // `text_field_drag` so a drag before release extends a selection
         // from this same point.
         self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
+        if self.text_field_drag.is_some() {
+            // #446 follow-up (codex review): see `drag_pointer_id`'s own
+            // doc for why this drag needs the pointer captured.
+            let _ = self.canvas.set_pointer_capture(pointer_id);
+            self.drag_pointer_id = Some(pointer_id);
+        }
         self.rebuild_and_render();
     }
 
@@ -530,6 +551,16 @@ impl CanvasApp {
         // falling through to the ordinary click-miss path below, which
         // would otherwise blur it.
         let drag_node = self.text_field_drag.take().map(|(node, _)| node);
+        if let Some(pointer_id) = self.drag_pointer_id.take() {
+            // #446 follow-up (codex review): release the capture
+            // `on_pointer_down` set for this drag — the browser already
+            // does this automatically on `pointerup`, but releasing
+            // explicitly ties its lifetime obviously to
+            // `text_field_drag`'s own rather than relying on that
+            // implicit behavior. Done before the early-return below so
+            // it still runs even if `cursor_logical` comes back `None`.
+            let _ = self.canvas.release_pointer_capture(pointer_id);
+        }
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
@@ -708,6 +739,13 @@ impl CanvasApp {
             let was_armed = self.pointer.armed().is_some();
             self.pointer.cancel();
             let drag_cancelled = self.text_field_drag.take().is_some();
+            if let Some(pointer_id) = self.drag_pointer_id.take() {
+                // #446 follow-up (codex review): release the capture
+                // `on_pointer_down` set for this drag — Escape cancels
+                // the drag without a matching `pointerup`, so nothing
+                // else would ever release it.
+                let _ = self.canvas.release_pointer_capture(pointer_id);
+            }
             let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
             if blurred || drag_cancelled || was_armed {
                 event.prevent_default();
@@ -835,7 +873,13 @@ impl CanvasApp {
         // `drag_node` still takes priority over that `None` miss). No
         // `pointermove` arrives while the cursor is actually outside the
         // canvas, so the selection simply stops growing until the
-        // cursor returns — never drops the gesture outright.
+        // cursor returns — never drops the gesture outright. This
+        // leave itself is also why `on_pointer_down` captures the
+        // pointer (`drag_pointer_id`) in the first place — without it,
+        // a release past the canvas's bounds would fire no `pointerup`
+        // on this element at all (pointer events fire on whatever
+        // element is actually under the cursor), leaving the drag state
+        // preserved here with no event left to ever complete it.
         self.pointer.on_cursor_left();
         self.rebuild_and_render();
     }
@@ -1494,6 +1538,7 @@ pub async fn mount(
         focused_node: None,
         pointer_press_active: false,
         text_field_drag: None,
+        drag_pointer_id: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
@@ -1626,7 +1671,7 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_down(x, y);
+            app.borrow_mut().on_pointer_down(x, y, event.pointer_id());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());

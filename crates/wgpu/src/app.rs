@@ -245,6 +245,20 @@ pub struct WgpuApp {
     /// exactly — the two backends share the hit-test
     /// ([`crate::pointer::text_field_caret_hit`]) but each keeps its own
     /// copy of this transient drag state, same as `scroll_drag` above.
+    ///
+    /// Needs no `mikui-web`-style pointer-capture equivalent (codex
+    /// review follow-up, verified rather than assumed): unlike a DOM
+    /// `pointerup`, which the Pointer Events spec dispatches to whatever
+    /// element is actually under the cursor unless the page opts in via
+    /// `setPointerCapture`, winit's `WindowEvent::MouseInput` keeps
+    /// targeting the window a button was pressed over for the rest of
+    /// that press/release cycle regardless of where the cursor visually
+    /// ends up — the OS-level implicit capture every native GUI drag
+    /// gesture already relies on. `scroll_drag`'s own doc above already
+    /// depends on exactly this guarantee (a release arriving after
+    /// `CursorLeft` still ends that drag normally), and this field is
+    /// deliberately not cleared on `CursorLeft` for the identical reason
+    /// — see [`WgpuApp::handle_cursor_left`]'s own doc.
     #[cfg(not(target_arch = "wasm32"))]
     text_field_drag: Option<(NodeId, usize)>,
     /// The real pointer's currently-hovered `NodeId` (#294), as last
