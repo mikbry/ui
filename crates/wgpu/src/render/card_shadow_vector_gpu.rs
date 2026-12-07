@@ -278,43 +278,53 @@ fn card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface() {
     // Far corner of the target, untouched by the card or its shadow halo —
     // the real dark `surface` background to compare the halo against.
     let background = texel(&pixels, 4, 4);
+    // Deep in the card's own fill (`test_rect`'s center, 32+24 on each
+    // axis) — untouched by the shadow halo or any border/AA fringe.
+    let card_interior = texel(&pixels, 56, 56);
     let right_edge = rect.origin.x as u32 + rect.size.width as u32; // 80
     let probe_y = (rect.origin.y + rect.size.height / 2.0) as u32; // 56, away from any corner arc
 
-    // #442's derived alpha (~0.003683, see `elevation_shadow_color`'s own
-    // doc) is deliberately subtle — a real headless-Chrome capture of
-    // `examples/shadcn-parity`'s actual WebGPU canvas pane measures it at
-    // final on-screen byte 11 against `surface`'s own byte 10 and
-    // `card_fill`'s byte 22 (that doc's full derivation) — lighter than
-    // the page, nowhere near `card_fill`'s tone. This harness's own
-    // `INTERMEDIATE_FORMAT` target is linear with no present-pass
-    // re-encode, and runs on a different GPU backend (Lavapipe, not the
-    // real screenshot's Metal-backed Chrome) than the capture above, so
-    // its own raw readback bytes aren't expected to reproduce that exact
-    // magnitude — only the *direction* (lighter, never darker or equal —
-    // which the pre-#442 black shadow would have failed) and *width*
-    // (spans `expand_amount`, not just a 1px AA fringe) are asserted
-    // here; the precise on-screen magnitude is covered instead by
-    // `theme.rs`'s `card_elevated_adds_the_card_shadow_token_and_nothing_
-    // else` unit test (full f32 precision, no GPU involved) plus the real
-    // screenshot evidence above.
+    // #442's derived alpha (tuned via a real headless-Chrome measurement
+    // sweep, not derived analytically — see `elevation_shadow_color`'s
+    // own doc) lands the shadow halo at real on-screen byte 16 against
+    // `surface`'s own byte 10 and `card_fill`'s byte ~22-23: lighter than
+    // the page, clearly short of `card_fill`'s own tone (no "bigger card"
+    // regression). This harness's `INTERMEDIATE_FORMAT` target is linear
+    // with no present-pass re-encode, and runs on a different GPU backend
+    // (Lavapipe, not the real measurement's Metal-backed Chrome), so its
+    // own raw readback bytes aren't expected to reproduce that exact
+    // magnitude — but the same ordering must hold regardless of backend:
+    // strictly between the background and the card's own fill, never
+    // tied with either (a tie with the card would be the "bigger card"
+    // regression `elevation_shadow_color`'s doc warns a too-strong alpha
+    // causes; a tie with the background is the original #442 bug).
     let halo_near = texel(&pixels, right_edge + 1, probe_y);
     assert!(
         halo_near[0] > background[0]
             && halo_near[1] > background[1]
-            && halo_near[2] > background[2],
-        "pixel just outside the card must be measurably lighter than the \
-         dark default surface background (#442) — halo {halo_near:?} vs \
-         background {background:?}"
+            && halo_near[2] > background[2]
+            && halo_near[0] < card_interior[0]
+            && halo_near[1] < card_interior[1]
+            && halo_near[2] < card_interior[2],
+        "pixel just outside the card must sit strictly between the dark \
+         default surface background and the card's own fill (#442) — \
+         background {background:?}, halo {halo_near:?}, card interior \
+         {card_interior:?}"
     );
 
     let far_edge = expand_amount.floor() as u32 - 1;
     let halo_far = texel(&pixels, right_edge + far_edge, probe_y);
     assert!(
-        halo_far[0] > background[0] && halo_far[1] > background[1] && halo_far[2] > background[2],
+        halo_far[0] > background[0]
+            && halo_far[1] > background[1]
+            && halo_far[2] > background[2]
+            && halo_far[0] < card_interior[0]
+            && halo_far[1] < card_interior[1]
+            && halo_far[2] < card_interior[2],
         "the lightened halo must span its own full expand_amount \
          ({expand_amount}px), not just a thin AA fringe at the card's edge \
-         — pixel {far_edge}px out is back at background level: {halo_far:?}"
+         — background {background:?}, pixel {far_edge}px out {halo_far:?}, \
+         card interior {card_interior:?}"
     );
 
     let beyond = texel(

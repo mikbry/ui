@@ -51,35 +51,47 @@ pub struct ShadowStyle {
 /// (the module-level color-space contract), where lightening a near-black
 /// background is far more visually potent than darkening a near-white one
 /// by the same nominal alpha — naively reusing `alpha` (effective, post
-/// blur-opacity-fudge, `0.21`) for a white fill over `surface` is far too
-/// strong a starting point by that same reasoning. [`linear_alpha_for_srgb_
-/// blend`] (#433) solves for the linear alpha this renderer needs to
-/// reproduce a much weaker nominal composite instead — half of Material's
-/// own dp1 elevation-overlay weight (2.5%, white, composited the way
-/// Material actually composites it: directly in display/sRGB space) — as
-/// a deliberately conservative starting point, since this renderer's own
-/// blend behavior under repeated/compounded 8-bit storage (every GPU
-/// backend this renders on, not just one) isn't itself precisely modeled
-/// here.
+/// blur-opacity-fudge, `0.21`) for a white fill over `surface` overshoots
+/// badly. [`linear_alpha_for_srgb_blend`] (#433) gives a surface-aware way
+/// to scale a much weaker *nominal* composite alpha down to the actual
+/// linear alpha this renderer needs — composited the way a naive
+/// sRGB-space compositor (e.g. Material's own real elevation-overlay
+/// algorithm) would, not a literal "reproduce this exact browser pixel"
+/// guarantee: measurement (below) found this renderer's own real output
+/// doesn't land exactly where that formula predicts, so the nominal input
+/// alpha was tuned empirically, not derived purely analytically.
 ///
-/// That starting point is then validated, not just computed: a real
-/// headless-Chrome capture of `examples/shadcn-parity`'s actual WebGPU
-/// canvas pane, both themes, both before and after this change (#442's
-/// own `screenshots/webgpu-card-shadow-442-{before,after}-{dark,light}
-/// .png`, the same methodology #430 used) measures the default dark
-/// theme's page background at byte 10, the elevated card's own
-/// `card_fill` interior at byte 22, and this branch's shadow halo at byte
-/// 11 — measurably *lighter* than the page (the #442 fix), and nowhere
-/// near `card_fill`'s own tone (no "bigger card" regression). The light
-/// theme's black branch is unaffected (byte 250 page, 197 halo, same
-/// `card_shadow` token #430 already validated).
+/// Tuned via a real headless-Chrome capture of `examples/shadcn-parity`'s
+/// actual WebGPU canvas pane (not a formula) — a sweep of nominal alphas
+/// against the default dark theme's real `surface`/`card_fill` pair:
+///
+/// | nominal alpha | shadow halo (display byte) |
+/// |---|---|
+/// | 0.05 | 11 |
+/// | 0.10 | 13 |
+/// | 0.12 | 14 |
+/// | **0.15 (shipped)** | **16** |
+/// | 0.18 | 18 |
+/// | 0.20 | 20 |
+/// | 0.25 | 25 (exceeds `card_fill`'s own byte ~22–23 — a visible "bigger
+/// |      | card" regression, not elevation) |
+///
+/// `0.15` lands the halo (byte 16) clearly between the page background
+/// (byte 10) and the elevated card's own `card_fill` interior (byte
+/// ~22–23) — a real, legible gap on both sides, confirmed against the
+/// live rendered pixels, not assumed from the formula above. The light
+/// theme's black branch is unaffected (confirmed separately: page byte
+/// 250, halo byte 197, the same numbers #430 already validated) — this
+/// constant only feeds the white/dark branch.
 fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
     if luma < 0.5 {
-        const HALF_MATERIAL_DP1_OVERLAY_ALPHA: f32 = 0.025;
+        // See this function's own doc for the measurement sweep that
+        // picked this value — not derived purely analytically.
+        const DARK_OVERLAY_NOMINAL_ALPHA: f32 = 0.15;
         let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
         let target_linear_alpha =
-            linear_alpha_for_srgb_blend(white, surface, HALF_MATERIAL_DP1_OVERLAY_ALPHA);
+            linear_alpha_for_srgb_blend(white, surface, DARK_OVERLAY_NOMINAL_ALPHA);
         // Undo the `* 0.6` blur-opacity fudge `components::shadow::emit_shadow`
         // applies to `color.a` before the actual blend, so the *post-fudge*
         // alpha lands on `target_linear_alpha`.
@@ -1647,24 +1659,20 @@ mod tests {
         // #442: the default theme's `surface` is near-black, so the
         // elevation shadow must resolve to a *derived* white overlay, not
         // `card_shadow`'s own stored (light-theme-tuned) black literal —
-        // see `elevation_shadow_color`. Its alpha is independently solved
-        // (half of Material's dp1 5% overlay, reproduced via
-        // `linear_alpha_for_srgb_blend` against the default `surface`) to
-        // ≈0.003683 — a deliberately conservative starting point,
-        // validated against a real headless-Chrome capture of
-        // `examples/shadcn-parity`'s own WebGPU canvas pane: `surface`
-        // byte 10, `card_fill` byte 22, this halo byte 11 — measurably
-        // lighter than the page, nowhere near `card_fill`'s own tone (see
-        // `elevation_shadow_color`'s own doc for the full derivation).
-        // `blur_radius`/`spread` still come straight from the stored
-        // token.
+        // see `elevation_shadow_color`. Its alpha (`DARK_OVERLAY_NOMINAL_
+        // ALPHA`, tuned via a real headless-Chrome measurement sweep, not
+        // derived analytically — see that function's own doc) resolves to
+        // ≈0.04203 here, landing the shadow halo at display byte 16
+        // against `surface`'s own byte 10 and `card_fill`'s byte ~22-23 —
+        // a real, legible gap on both sides, not just a formula
+        // prediction.
         assert_eq!(shadow.color.r, 1.0);
         assert_eq!(shadow.color.g, 1.0);
         assert_eq!(shadow.color.b, 1.0);
         assert!(
-            (shadow.color.a - 0.003683).abs() < 0.0002,
+            (shadow.color.a - 0.04203).abs() < 0.001,
             "card_elevated()'s derived white-overlay alpha drifted away \
-             from the hand-computed #442 target (~0.003683) — got {}",
+             from the hand-computed #442 target (~0.04203) — got {}",
             shadow.color.a
         );
         assert_eq!(shadow.blur_radius, theme.tokens.card_shadow.blur_radius);
