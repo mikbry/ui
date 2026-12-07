@@ -2403,9 +2403,9 @@ impl WgpuApp {
     /// `from_parts`-on-the-node's-current-value shape as
     /// [`Self::apply_focused_text_field_key`]. Never mutates `self.core`
     /// — Ctrl+C never needs to, and Ctrl+X's destructive half is the
-    /// separate [`Self::delete_focused_text_field_selection`], kept apart
-    /// so [`Self::try_clipboard_shortcut`] can order the real clipboard
-    /// write between the two. Returns `None` in the same cases
+    /// separate [`delete_focused_text_field_selection_if_unchanged`],
+    /// kept apart so [`Self::try_clipboard_shortcut`] can order the real
+    /// clipboard write between the two. Returns `None` in the same cases
     /// [`Self::apply_focused_text_field_key`] returns `false` in (nothing
     /// focused, the focused node disabled/stale) — plus when there's no
     /// selection, same as a real OS text field's Ctrl+C/X with nothing
@@ -2420,48 +2420,6 @@ impl WgpuApp {
             _ => return None,
         };
         crate::text_edit::TextEditState::from_parts(value, caret, anchor).copy()
-    }
-
-    /// Ctrl/Cmd+X's destructive half (#447): delete the focused
-    /// `TextField`'s current selection via `TextEditState::cut`, same
-    /// `from_parts`/`set_text_field_value` shape as
-    /// [`Self::apply_focused_text_field_key`]. Callers must only reach
-    /// this after `self.platform_host.copy_to_clipboard` has already
-    /// *succeeded* for the same selection — see
-    /// [`Self::try_clipboard_shortcut`]'s own doc for why that ordering
-    /// matters (deleting first would lose the text outright if the host
-    /// rejects or can't receive the copy). Returns `false` in the same
-    /// cases [`Self::copy_focused_text_field_selection`] returns `None`
-    /// in.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn delete_focused_text_field_selection(&mut self) -> bool {
-        let Some(core) = self.core.as_ref() else {
-            return false;
-        };
-        let Some((id, value, caret, anchor)) = ({
-            let core_ref = core.borrow();
-            core_ref.tree().focused_text_field().and_then(|id| {
-                match core_ref.tree().get(id).map(|n| &n.kind) {
-                    Some(NodeKind::TextField(f)) if !f.disabled => {
-                        Some((id, f.value.clone(), f.caret, f.anchor))
-                    }
-                    _ => None,
-                }
-            })
-        }) else {
-            return false;
-        };
-        let mut state = crate::text_edit::TextEditState::from_parts(value, caret, anchor);
-        if state.cut().is_none() {
-            return false;
-        }
-        core.borrow_mut().tree_mut().set_text_field_value(
-            id,
-            state.text(),
-            state.caret(),
-            state.anchor(),
-        );
-        true
     }
 
     /// Ctrl/Cmd+C's/+X's/+V's full interception (#447): checked *before*
@@ -2491,14 +2449,18 @@ impl WgpuApp {
     /// field is focused and the key matches — `mutated` tells the caller
     /// whether to redraw.
     ///
-    /// Ctrl/Cmd+X's `platform_host.copy_to_clipboard` call happens
-    /// **before** [`Self::delete_focused_text_field_selection`], and that
-    /// delete only runs if the copy returned `Ok` — unlike the pre-#447
-    /// no-op, deleting a selection the host never actually received would
-    /// be silent data loss. `copy_to_clipboard` is synchronous on every
-    /// `PlatformHost` this crate ships (no async native implementation
-    /// exists), so this ordering needs no callback indirection, unlike
-    /// Ctrl/Cmd+V below.
+    /// Ctrl/Cmd+X's `platform_host.copy_to_clipboard_then` call happens
+    /// before [`delete_focused_text_field_selection_if_unchanged`] (#447
+    /// review follow-up), and that delete only runs once the callback
+    /// reports the write actually *succeeded* — `copy_to_clipboard`'s
+    /// plain `Ok` only means the write was dispatched, not that it was
+    /// received (`copy_to_clipboard_then`'s own doc); unlike the pre-#447
+    /// no-op, deleting a selection the host never actually received
+    /// would be silent data loss. Callback-based for the exact same
+    /// reason Ctrl/Cmd+V below is: every `PlatformHost` this crate ships
+    /// fires it synchronously today, but the trait allows a host not
+    /// to, and this must stay correct either way — mirroring
+    /// `mikui-web`'s own `spawn_clipboard_cut`.
     ///
     /// Ctrl/Cmd+V's `platform_host.paste_from_clipboard` is callback-based
     /// (`PlatformHost`'s own doc explains why: a web host's real
@@ -2543,13 +2505,33 @@ impl WgpuApp {
             }
             Some(false)
         } else if ch.eq_ignore_ascii_case("x") {
-            let mutated = match self.copy_focused_text_field_selection() {
-                Some(text) if platform_host.copy_to_clipboard(&text).is_ok() => {
-                    self.delete_focused_text_field_selection()
-                }
-                _ => false,
+            let Some(text) = self.copy_focused_text_field_selection() else {
+                return Some(false);
             };
-            Some(mutated)
+            // #447 review regression: `copy_to_clipboard`'s `Ok` only
+            // means the write was *dispatched*, not that it actually
+            // succeeded — see `copy_to_clipboard_then`'s own doc. The
+            // snapshot here is what
+            // `delete_focused_text_field_selection_if_unchanged`
+            // re-checks once that callback actually resolves, same
+            // reason the Ctrl/Cmd+V arm above needs one.
+            let Some(snapshot) = focused_text_field_snapshot(core) else {
+                return Some(false);
+            };
+            let core = Rc::clone(core);
+            let dirty = Rc::new(Cell::new(false));
+            let dirty_flag = Rc::clone(&dirty);
+            platform_host.copy_to_clipboard_then(
+                &text,
+                Box::new(move |result| {
+                    if result.is_ok()
+                        && delete_focused_text_field_selection_if_unchanged(&core, &snapshot)
+                    {
+                        dirty_flag.set(true);
+                    }
+                }),
+            );
+            Some(dirty.get())
         } else if ch.eq_ignore_ascii_case("v") {
             // #447 review regression: captured here, before the
             // callback below may fire later — see
@@ -2625,7 +2607,7 @@ fn focused_text_field_snapshot(
 /// cloned `Rc<RefCell<mikui_core::components::Mikui>>`, never `&mut
 /// WgpuApp` itself — see that method's own doc for why. Returns whether
 /// anything was applied, same cases as
-/// [`WgpuApp::delete_focused_text_field_selection`].
+/// [`delete_focused_text_field_selection_if_unchanged`].
 ///
 /// Only applies when the focused field's current `(id, value, caret,
 /// anchor)` still matches `snapshot` *exactly* (review follow-up on
@@ -2659,6 +2641,50 @@ fn apply_clipboard_paste_to_core(
         snapshot.anchor,
     );
     state.paste(text);
+    core.borrow_mut().tree_mut().set_text_field_value(
+        snapshot.field,
+        state.text(),
+        state.caret(),
+        state.anchor(),
+    );
+    true
+}
+
+/// Ctrl/Cmd+X's deferred destructive half (#447 review follow-up),
+/// used by [`WgpuApp::try_clipboard_shortcut`]'s Ctrl/Cmd+X arm once
+/// `platform_host.copy_to_clipboard_then`'s callback actually reports
+/// the write succeeded, rather than merely having been dispatched —
+/// `copy_to_clipboard`'s plain `Ok` can't tell the two apart
+/// (`copy_to_clipboard_then`'s own doc) — mirroring `mikui-web`'s
+/// `delete_focused_text_field_selection_if_unchanged`/
+/// `spawn_clipboard_cut`. A free function, not a `WgpuApp` method, for
+/// the same reason [`apply_clipboard_paste_to_core`] is: the callback
+/// can only close over a cloned
+/// `Rc<RefCell<mikui_core::components::Mikui>>`, never `&mut WgpuApp`.
+///
+/// Only deletes when the focused field's current `(id, value, caret,
+/// anchor)` still matches `snapshot` *exactly* — by the time the
+/// callback fires, the user may have blurred, retyped, or re-selected,
+/// and deleting "whatever is currently selected" at that point could
+/// delete text the clipboard write was never actually about. Returns
+/// `false` in that case, and in the same cases
+/// [`WgpuApp::copy_focused_text_field_selection`] returns `None` in.
+#[cfg(not(target_arch = "wasm32"))]
+fn delete_focused_text_field_selection_if_unchanged(
+    core: &Rc<RefCell<mikui_core::components::Mikui>>,
+    snapshot: &FocusedTextFieldSnapshot,
+) -> bool {
+    if focused_text_field_snapshot(core).as_ref() != Some(snapshot) {
+        return false;
+    }
+    let mut state = crate::text_edit::TextEditState::from_parts(
+        snapshot.value.clone(),
+        snapshot.caret,
+        snapshot.anchor,
+    );
+    if state.cut().is_none() {
+        return false;
+    }
     core.borrow_mut().tree_mut().set_text_field_value(
         snapshot.field,
         state.text(),
@@ -6658,17 +6684,25 @@ mod tests {
     // ---- #447: real OS clipboard via `PlatformHost` ----
 
     /// Test-only [`mikui_core::platform::PlatformHost`] that records every
-    /// `copy_to_clipboard` call instead of touching a real clipboard,
-    /// optionally fails it (`copy_should_fail`), and answers
-    /// `paste_from_clipboard` with whatever `paste_result` was set to —
-    /// same role `mikui_core::platform`'s own `RecordingPlatformHost` test
-    /// double plays there, duplicated here rather than shared since it's
-    /// test-only code in two different crates.
+    /// `copy_to_clipboard`/`copy_to_clipboard_then` call instead of
+    /// touching a real clipboard, optionally fails the dispatch itself
+    /// (`copy_should_fail`) or, independently, fails only
+    /// `copy_to_clipboard_then`'s completion while still recording the
+    /// text as dispatched (`copy_then_completion_should_fail` — #447
+    /// review regression: simulates a write that goes through but a
+    /// host later reports couldn't actually be confirmed, which
+    /// `copy_to_clipboard`'s plain `Ok` can't distinguish from genuine
+    /// success), and answers `paste_from_clipboard` with whatever
+    /// `paste_result` was set to — same role `mikui_core::platform`'s
+    /// own `RecordingPlatformHost` test double plays there, duplicated
+    /// here rather than shared since it's test-only code in two
+    /// different crates.
     #[cfg(not(target_arch = "wasm32"))]
     #[derive(Default)]
     struct RecordingPlatformHost {
         copied: RefCell<Vec<String>>,
         copy_should_fail: Cell<bool>,
+        copy_then_completion_should_fail: Cell<bool>,
         paste_result: RefCell<Option<Result<String, String>>>,
     }
 
@@ -6682,6 +6716,27 @@ mod tests {
             }
             self.copied.borrow_mut().push(text.to_string());
             Ok(())
+        }
+
+        fn copy_to_clipboard_then(
+            &self,
+            text: &str,
+            callback: Box<dyn FnOnce(Result<(), mikui_core::error::MikuiError>)>,
+        ) {
+            if self.copy_should_fail.get() {
+                callback(Err(mikui_core::error::MikuiError::generic(
+                    "RecordingPlatformHost: copy_to_clipboard_then configured to fail",
+                )));
+                return;
+            }
+            self.copied.borrow_mut().push(text.to_string());
+            if self.copy_then_completion_should_fail.get() {
+                callback(Err(mikui_core::error::MikuiError::generic(
+                    "RecordingPlatformHost: copy_to_clipboard_then completion configured to fail",
+                )));
+            } else {
+                callback(Ok(()));
+            }
         }
 
         fn share(
@@ -6792,6 +6847,44 @@ mod tests {
             Some(false)
         );
         assert!(host.copied.borrow().is_empty());
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "hi");
+    }
+
+    /// #447 review regression: `copy_to_clipboard`'s plain `Ok` only
+    /// means the write was *dispatched* — a host whose
+    /// `copy_to_clipboard_then` dispatches the write (the text is
+    /// recorded, as a real `writeText()` having been sent) but then
+    /// reports the completion itself failed (denied permission after
+    /// the fact, a dropped connection, …) must leave the field
+    /// untouched, same as an outright-rejected dispatch. Confirms Ctrl+X
+    /// no longer deletes on the strength of dispatch alone.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_with_a_dispatched_but_unconfirmed_copy_leaves_the_field_untouched() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        host.copy_then_completion_should_fail.set(true);
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(false)
+        );
+        // The write was dispatched (recorded) — only its completion
+        // failed — but the field must still be untouched.
+        assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
 
         let core_ref = app.core.as_ref().unwrap().borrow();
         let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
