@@ -501,11 +501,17 @@ impl CanvasApp {
 
     /// #446: besides the ordinary hover-rebuild, extends whichever
     /// `TextField` drag-selection [`CanvasApp::on_pointer_down`] may have
-    /// started — see [`CanvasApp::text_field_drag`]'s own doc.
-    fn on_pointer_move(&mut self, x: f64, y: f64) {
+    /// started — see [`CanvasApp::text_field_drag`]'s own doc. `pointer_id`
+    /// gates that extension to the pointer that actually owns the drag
+    /// (#446 follow-up, codex review: multi-pointer isolation) — a second
+    /// simultaneous pointer (multi-touch, pen+touch) moving must not steer
+    /// a selection some other pointer is dragging.
+    fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32) {
         self.pointer.update_cursor_raw(x, y);
-        if let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) {
-            self.extend_text_field_drag_selection(cursor.x);
+        if pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
+            if let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) {
+                self.extend_text_field_drag_selection(cursor.x);
+            }
         }
         self.rebuild_and_render();
     }
@@ -515,9 +521,20 @@ impl CanvasApp {
     /// whatever `pointermove` last recorded (a touch tap, or any down/up
     /// that fires with no preceding move, would otherwise hit-test against
     /// a stale or absent cursor). `pointer_id` is the DOM `PointerEvent`'s
-    /// own id — needed only to capture it when a drag actually begins; see
-    /// [`CanvasApp::drag_pointer_id`]'s own doc.
+    /// own id — needed both to capture it when a drag actually begins (see
+    /// [`CanvasApp::drag_pointer_id`]'s own doc) and for multi-pointer
+    /// isolation below.
     fn on_pointer_down(&mut self, x: f64, y: f64, pointer_id: i32) {
+        // #446 follow-up (codex review): multi-pointer isolation — a
+        // second simultaneous pointer (multi-touch, pen+touch) must not
+        // hijack a drag some other pointer already owns. Neither
+        // `PointerState` nor `text_field_drag` have any concept of
+        // concurrent gestures, so the simplest correct behavior is to
+        // ignore this press outright while that's the case, leaving the
+        // existing drag completely undisturbed.
+        if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
+            return;
+        }
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
         self.text_field_drag = None;
@@ -541,8 +558,13 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`.
-    fn on_pointer_up(&mut self, x: f64, y: f64) {
+    /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`. `pointer_id`
+    /// gates the drag-completion handling below to the pointer that
+    /// actually owns [`CanvasApp::text_field_drag`] (#446 follow-up, codex
+    /// review: multi-pointer isolation) — a second pointer's release must
+    /// not complete or cancel a drag some other pointer owns; it still
+    /// resolves its own click normally, just without touching that state.
+    fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
         self.pointer_press_active = false;
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
@@ -550,8 +572,9 @@ impl CanvasApp {
         // that case is handled as completing the drag rather than
         // falling through to the ordinary click-miss path below, which
         // would otherwise blur it.
-        let drag_node = self.text_field_drag.take().map(|(node, _)| node);
-        if let Some(pointer_id) = self.drag_pointer_id.take() {
+        let drag_node = if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+            self.drag_pointer_id = None;
+            let node = self.text_field_drag.take().map(|(node, _)| node);
             // #446 follow-up (codex review): release the capture
             // `on_pointer_down` set for this drag — the browser already
             // does this automatically on `pointerup`, but releasing
@@ -560,7 +583,10 @@ impl CanvasApp {
             // implicit behavior. Done before the early-return below so
             // it still runs even if `cursor_logical` comes back `None`.
             let _ = self.canvas.release_pointer_capture(pointer_id);
-        }
+            node
+        } else {
+            None
+        };
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
@@ -881,6 +907,42 @@ impl CanvasApp {
         // element is actually under the cursor), leaving the drag state
         // preserved here with no event left to ever complete it.
         self.pointer.on_cursor_left();
+        self.rebuild_and_render();
+    }
+
+    /// `pointercancel`/`lostpointercapture` entry point (#446 follow-up,
+    /// codex review). Per the Pointer Events spec's "suppressing a pointer
+    /// event stream" — a right-click/context-menu mid-drag, a browser
+    /// gesture-recognition takeover, an OS-level interruption — fires
+    /// `pointercancel` and silently releases capture with **no**
+    /// `pointerup` at all. Without a listener for that, `text_field_drag`/
+    /// `drag_pointer_id` stayed set indefinitely: the same "stuck drag"
+    /// failure the pointer-capture fix just solved for the outside-release
+    /// case, recurring through a different trigger. Also wired to
+    /// `lostpointercapture` — which fires on every capture release,
+    /// including the ordinary one [`CanvasApp::on_pointer_up`]/
+    /// [`CanvasApp::on_key_down`]'s Escape branch already perform
+    /// themselves — so by the time it runs in those already-handled
+    /// cases, `drag_pointer_id` is already `None` and this is a no-op; it
+    /// only does real work for a genuine browser-forced cancellation.
+    ///
+    /// `pointer_id` gates this to the pointer that actually owns the drag
+    /// (same multi-pointer isolation as [`CanvasApp::on_pointer_up`]) — a
+    /// second pointer getting cancelled must not disturb a drag some
+    /// other pointer owns. Settles the drag's focus consequence exactly
+    /// like `on_pointer_up` does when a drag was in progress: completes
+    /// it in place (keeps the field focused) rather than blurring it,
+    /// since there's no release position to hit-test against here.
+    fn on_pointer_cancelled(&mut self, pointer_id: i32) {
+        self.pointer_press_active = false;
+        if !pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+            return;
+        }
+        self.drag_pointer_id = None;
+        let drag_node = self.text_field_drag.take().map(|(node, _)| node);
+        let focus_target = text_field_release_focus_target(drag_node, None);
+        self.handle_text_field_focus_click(focus_target);
+        self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         self.rebuild_and_render();
     }
 
@@ -1209,6 +1271,29 @@ fn text_field_release_focus_target(
     click: Option<NodeId>,
 ) -> Option<NodeId> {
     drag_node.or(click)
+}
+
+/// Whether `pointer_id` may begin or steer a text-field drag right now
+/// (#446 follow-up, codex review: multi-pointer isolation) — `true`
+/// whenever no drag is in progress at all (`drag_pointer_id` is `None`,
+/// so any pointer is free to start or extend one) or `pointer_id` is the
+/// one that already owns it. `false` only for a second, different
+/// pointer (multi-touch, pen+touch) trying to interact with a drag some
+/// other pointer owns — split out, same rationale as
+/// [`text_field_release_focus_target`], so this decision is testable
+/// without a `CanvasApp`.
+fn pointer_may_drive_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
+    drag_pointer_id.is_none_or(|owner| owner == pointer_id)
+}
+
+/// Whether `pointer_id` is the one actually dragging right now (#446
+/// follow-up, codex review: multi-pointer isolation). Unlike
+/// [`pointer_may_drive_the_drag`], `false` both for a mismatched pointer
+/// *and* for no drag in progress at all — only the pointer that began a
+/// drag may end or cancel it; a second pointer's release/cancel must
+/// resolve its own gesture without touching one it never owned.
+fn pointer_owns_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
+    drag_pointer_id == Some(pointer_id)
 }
 
 /// Translate a DOM `KeyboardEvent.key` string into the shared
@@ -1651,7 +1736,7 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_move(x, y);
+            app.borrow_mut().on_pointer_move(x, y, event.pointer_id());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointermove", closure.as_ref().unchecked_ref());
@@ -1687,7 +1772,7 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_up(x, y);
+            app.borrow_mut().on_pointer_up(x, y, event.pointer_id());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("pointerup", closure.as_ref().unchecked_ref());
@@ -1701,6 +1786,31 @@ fn wire_listeners(
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerleave", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // #446 follow-up (codex review): `pointercancel`/`lostpointercapture`
+    // — see `CanvasApp::on_pointer_cancelled`'s own doc for why both are
+    // wired to the exact same handler.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            app.borrow_mut().on_pointer_cancelled(event.pointer_id());
+        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
+        let _ = canvas
+            .add_event_listener_with_callback("pointercancel", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            app.borrow_mut().on_pointer_cancelled(event.pointer_id());
+        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
+        let _ = canvas.add_event_listener_with_callback(
+            "lostpointercapture",
+            closure.as_ref().unchecked_ref(),
+        );
         closure.forget();
     }
 
@@ -2077,6 +2187,45 @@ mod tests {
         let focus_target = text_field_release_focus_target(None, None);
         assert!(focus_or_blur_text_field(app.tree_mut(), focus_target));
         assert_eq!(app.tree().focused_text_field(), None);
+    }
+
+    // ---- #446 follow-up: multi-pointer isolation (codex review) ----
+    //
+    // `on_pointer_down`/`on_pointer_move`/`on_pointer_up`/
+    // `on_pointer_cancelled` each gate on one of these two pure
+    // decisions before touching `text_field_drag`/`drag_pointer_id` — a
+    // true end-to-end regression (two concurrent `pointer_id`s actually
+    // racing through the DOM) needs a multi-pointer dispatch harness
+    // this crate's test module doesn't have (no `CanvasApp` is ever
+    // constructed here at all — see this module's own top comment), so
+    // this is the decision itself, exhaustively.
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn no_drag_in_progress_lets_any_pointer_begin_or_steer_one() {
+        assert!(pointer_may_drive_the_drag(None, 1));
+        assert!(pointer_may_drive_the_drag(None, 2));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn the_owning_pointer_may_keep_driving_its_own_drag() {
+        assert!(pointer_may_drive_the_drag(Some(1), 1));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_second_pointer_may_not_steer_a_drag_it_does_not_own() {
+        // #446 follow-up regression (codex review): a second
+        // simultaneous pointer (multi-touch, pen+touch) must not hijack
+        // or steer a drag some other pointer already owns.
+        assert!(!pointer_may_drive_the_drag(Some(1), 2));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn only_the_owning_pointer_can_end_or_cancel_its_own_drag() {
+        assert!(pointer_owns_the_drag(Some(1), 1));
+        assert!(!pointer_owns_the_drag(Some(1), 2));
+        // Unlike `pointer_may_drive_the_drag`, no drag in progress at
+        // all is also "doesn't own it" — there's nothing to end/cancel.
+        assert!(!pointer_owns_the_drag(None, 1));
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
