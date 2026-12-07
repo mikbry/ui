@@ -87,6 +87,11 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
 /// path already does for both shipped providers), instead of depending on
 /// whichever provider's own internal trim behavior this call happens to
 /// hit.
+///
+/// Exception: when the **entire** string is whitespace, `rest` below is
+/// empty and this falls back to measuring `text` directly via `prepare`
+/// rather than collapsing every position to `0.0` (#446 follow-up, codex
+/// review) — see that branch's own doc for why.
 fn glyph_offsets(
     text_system: &dyn TextSystem,
     text: &str,
@@ -99,22 +104,6 @@ fn glyph_offsets(
         return offsets;
     }
 
-    let leading_ws_chars = text.chars().take_while(|c| c.is_whitespace()).count();
-    let leading_ws_bytes: usize = text
-        .chars()
-        .take(leading_ws_chars)
-        .map(char::len_utf8)
-        .sum();
-    let rest = &text[leading_ws_bytes..];
-    if rest.is_empty() {
-        // Entirely whitespace: every position, including end-of-text,
-        // renders at the box origin — there is no real content left to
-        // measure, mirroring the empty line the paint path's own trim
-        // would collapse this down to.
-        return offsets;
-    }
-    let rest_char_count = char_count - leading_ws_chars;
-
     let spec = LayoutSpec {
         font_id,
         font_generation: 0,
@@ -126,6 +115,47 @@ fn glyph_offsets(
         variations: VariationSettings::empty(),
         synthesis_flags: 0,
     };
+
+    let leading_ws_chars = text.chars().take_while(|c| c.is_whitespace()).count();
+    let leading_ws_bytes: usize = text
+        .chars()
+        .take(leading_ws_chars)
+        .map(char::len_utf8)
+        .sum();
+    let rest = &text[leading_ws_bytes..];
+    if rest.is_empty() {
+        // Entirely whitespace (#446 follow-up, codex review): nothing
+        // paints — mirrors the empty line the paint path's own trim
+        // would collapse this down to — but a click must still resolve
+        // to a distinct, monotonically increasing offset per character
+        // so Home/End/Backspace/arrow-key behavior afterward is sane.
+        // Collapsing every position to the box origin, as this used to,
+        // made `caret_for_x`'s nearest-distance search always pick
+        // index 0 regardless of the click's actual x.
+        //
+        // `prepare` (not `layout`/`wrap`) specifically: `wrap`'s own
+        // line-breaking trims a line's leading whitespace (see this
+        // function's own doc above) and would reduce an all-whitespace
+        // line to nothing, reproducing the exact bug this fixes.
+        // `prepare` is the width-invariant shaping half alone — one
+        // `ShapedGlyph` per source character, including whitespace,
+        // with no line-breaking involved — so it measures each
+        // character's own advance width untouched.
+        let shaped = text_system.prepare(text, &spec);
+        let mut x = 0.0_f32;
+        for glyph in &shaped.glyphs {
+            let cluster = glyph.cluster as usize;
+            if cluster >= char_count {
+                continue;
+            }
+            offsets[cluster] = x;
+            x += glyph.x_advance_px;
+            offsets[cluster + 1] = offsets[cluster + 1].max(x);
+        }
+        return offsets;
+    }
+    let rest_char_count = char_count - leading_ws_chars;
+
     let runs = text_system.layout(rest, &spec, None);
     for run in &runs {
         for glyph in &run.glyphs {
@@ -657,6 +687,59 @@ mod tests {
             text_rect.origin.x + text_rect.size.width + 50.0,
         );
         assert_eq!(after, "hello".len());
+    }
+
+    /// #446 follow-up regression (codex review): an entirely-whitespace
+    /// `TextField`'s `glyph_offsets` used to collapse every position to
+    /// `0.0` (nothing visually renders for it), which made
+    /// `caret_for_x`'s nearest-distance search always pick byte offset 0
+    /// regardless of where the click actually landed — e.g. a click past
+    /// the end of `"   "` resolved to 0 instead of 3. Clicking at (roughly)
+    /// each glyph's own x-position must now resolve to its own increasing
+    /// byte offset, exactly like it already does for ordinary text —
+    /// `advance` is `BitmapTextSystem`'s real, uniform per-glyph advance
+    /// width (#157), the same value `glyph_offsets`' fallback measures via
+    /// `prepare`, so each query lands unambiguously on its own index.
+    #[test]
+    fn caret_for_x_resolves_distinct_increasing_offsets_across_all_whitespace_text() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = editable_rect();
+        let style = theme.input(true);
+        let text_rect = rect.inset(style.padding);
+        let text = "   ";
+        let advance =
+            mikui_text::GLYPH_ADVANCE_PX * mikui_text::bitmap_scale(style.text_style.font_size_px);
+
+        let offsets: Vec<usize> = (0..=text.len())
+            .map(|i| {
+                caret_for_x(
+                    &text_system,
+                    text,
+                    FontId::BITMAP,
+                    style,
+                    rect,
+                    text_rect.origin.x + i as f32 * advance,
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            offsets,
+            vec![0, 1, 2, 3],
+            "clicks at each whitespace glyph's own x-position must resolve to \
+             increasing byte offsets, not collapse to 0 everywhere"
+        );
+
+        let past_the_end = caret_for_x(
+            &text_system,
+            text,
+            FontId::BITMAP,
+            style,
+            rect,
+            text_rect.origin.x + text_rect.size.width + 50.0,
+        );
+        assert_eq!(past_the_end, text.len());
     }
 
     /// #446: a click roughly at the x-position `text_field_editable` itself
