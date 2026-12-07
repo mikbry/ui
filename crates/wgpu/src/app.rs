@@ -362,6 +362,25 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
+    /// Anchor instant for the text-field focus-ring color fade (#457, the
+    /// second real consumer #425's own Scope section deferred): `Some(now)`
+    /// from the moment a field *gains* focus, cleared back to `None` by
+    /// `rebuild_scene_from_tree`'s `focus_ring_fade_delta` computation the
+    /// instant [`mikui_runtime::animation::advance`] reports the fade
+    /// `done` (mirrors `caret_blink_anchor`'s own anchor-plus-pure-driver
+    /// shape, but drives a *oneshot*, non-boolean animation instead of a
+    /// repeating boolean one). Fade-in only: losing focus clears this back
+    /// to `None` rather than animating the reverse direction, so a blurred
+    /// field's chrome snaps to idle instantly, exactly as it did before
+    /// this field existed — see the #457 PR description's scope-decision
+    /// note. Set on gaining focus and cleared on losing it at the same
+    /// three call sites that restart/clear `caret_blink_anchor` for a
+    /// focus transition (Tab, click, Escape) — unlike that field, this one
+    /// is *not* also restarted by `apply_focused_text_field_key` on every
+    /// edit, since re-fading the ring on every keystroke isn't the
+    /// behavior being ported here.
+    #[cfg(not(target_arch = "wasm32"))]
+    focus_ring_fade_anchor: Option<std::time::Instant>,
 }
 
 /// Lower bound [`WgpuApp::set_ui_scale`] clamps to — small enough to still
@@ -552,6 +571,8 @@ impl WgpuApp {
             caret_blink_last_visible: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            focus_ring_fade_anchor: None,
         }
     }
 
@@ -884,6 +905,39 @@ impl WgpuApp {
         // an arbitrary but harmless choice between two states a real
         // cursor position genuinely can't disambiguate further.
         const MAX_HOVER_RECONCILE_PASSES: u8 = 4;
+        // #457: computed once, here, rather than inline in the loop's own
+        // `WalkOptions` literal below — this is the single place that both
+        // reads the fresh elapsed time *and* clears `focus_ring_fade_anchor`
+        // back to `None` the instant `advance` reports the fade `done`, so
+        // the frame that paints mix factor `1.0` and the write that stops
+        // `on_about_to_wait_tick`/`RedrawRequested` from waking for this
+        // fade again come from the exact same `elapsed()` read. Splitting
+        // those across two separate calls (one to decide whether to
+        // redraw, a later one to decide whether to keep polling) let the
+        // two drift: a fade could finish between them and never actually
+        // paint its `1.0` end state until some unrelated redraw happened
+        // to land later.
+        let focus_ring_fade_delta = match self.focus_ring_fade_anchor {
+            None => 1.0,
+            // No live winit window — no `about_to_wait` tick will ever
+            // drive this fade further, so there's no partial frame worth
+            // holding onto; settle (and clear) it immediately instead of
+            // leaving it anchored forever waiting for a tick that never
+            // comes. Same "steady, not frozen mid-fade" reasoning
+            // `caret_visible` applies for a host with no driver.
+            Some(_) if self.state.is_none() => {
+                self.focus_ring_fade_anchor = None;
+                1.0
+            }
+            Some(anchor) => {
+                let (delta, done) =
+                    mikui_runtime::animation::focus_ring_fade_progress(anchor.elapsed());
+                if done {
+                    self.focus_ring_fade_anchor = None;
+                }
+                delta
+            }
+        };
         for _ in 0..MAX_HOVER_RECONCILE_PASSES {
             // Re-borrowed fresh each pass (not hoisted above the loop):
             // `self.update_hovered_node()` below needs `&mut self`, and a
@@ -937,6 +991,7 @@ impl WgpuApp {
                 // no driver to ever toggle it again.
                 caret_visible: self.state.is_none()
                     || mikui_runtime::animation::caret_visible(self.caret_blink_anchor.elapsed()),
+                focus_ring_fade_delta,
             };
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();
@@ -1341,6 +1396,28 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn resize_redraw_pump_armed(&self) -> bool {
         self.resize_redraw_pending > 0
+    }
+
+    /// True while the text-field focus-ring fade (#457) still has an
+    /// anchor to drive. Reports presence (`focus_ring_fade_anchor.is_some()`),
+    /// not "not yet done": the one read of
+    /// [`mikui_runtime::animation::advance`]'s `done` that actually matters
+    /// happens inside `rebuild_scene_from_tree` itself, which is also what
+    /// clears the anchor back to `None` — this method and that clear must
+    /// never race off two separate `elapsed()` reads, or the fade's own
+    /// final `1.0` frame could be dropped (polled here as "already done,
+    /// skip the redraw" microseconds before a rebuild would have painted
+    /// it). Used both to keep driving redraws every `about_to_wait` tick
+    /// while a fade is anchored (same `request_redraw` call the resize
+    /// pump shares) and to force `RedrawRequested` to rebuild the scene
+    /// each of those ticks, since `AppTree::is_dirty` has no way to see
+    /// this host-side timer either (same reasoning as
+    /// `caret_blink_redraw_pending`, but computed fresh here instead of
+    /// edge-triggered, because every tick's interpolated color is new, not
+    /// just the on/off transitions a boolean blink has).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn focus_ring_fade_in_progress(&self) -> bool {
+        self.focus_ring_fade_anchor.is_some()
     }
 
     /// Consume one frame of the resize pump budget. Called only on a
@@ -1858,6 +1935,13 @@ impl WgpuApp {
             // phase already happens to be running, same as a click-focus.
             self.caret_blink_anchor = std::time::Instant::now();
             self.caret_blink_last_visible = None;
+            // #457: start this field's focus-ring fade from idle chrome,
+            // same as a click-focus.
+            self.focus_ring_fade_anchor = Some(std::time::Instant::now());
+        } else if focus_changed {
+            // #457: Tab moved away from a text field (or there wasn't one
+            // to begin with) — no fade to animate into idle chrome.
+            self.focus_ring_fade_anchor = None;
         }
         // `focus_text_field`/`blur_text_field` only `touch()` the node(s)
         // whose own focus actually changed — they say nothing about a
@@ -2141,6 +2225,12 @@ impl WgpuApp {
             // phase already happens to be running (which could be "off").
             self.caret_blink_anchor = std::time::Instant::now();
             self.caret_blink_last_visible = None;
+            // #457: start this field's focus-ring fade from idle chrome.
+            self.focus_ring_fade_anchor = Some(std::time::Instant::now());
+        } else if changed {
+            // #457: clicked away from a text field (empty space or another
+            // control) — no fade to animate into idle chrome.
+            self.focus_ring_fade_anchor = None;
         }
         changed
     }
@@ -2367,6 +2457,8 @@ impl WgpuApp {
         let changed = core.borrow_mut().tree_mut().blur_text_field();
         if changed {
             self.focused_node = None;
+            // #457: no fade to animate into idle chrome on an Escape blur.
+            self.focus_ring_fade_anchor = None;
         }
         changed
     }
@@ -3149,7 +3241,12 @@ impl ApplicationHandler for WgpuApp {
                     .as_ref()
                     .map(|c| c.borrow().tree().is_dirty())
                     .unwrap_or(false)
-                    || self.caret_blink_redraw_pending;
+                    || self.caret_blink_redraw_pending
+                    // #457: the focus-ring fade is a continuous function of
+                    // elapsed time, not an edge-triggered flag — rebuild
+                    // every tick it's still running so each repaint picks
+                    // up a fresh interpolated color.
+                    || self.focus_ring_fade_in_progress();
                 if needs_rebuild {
                     self.rebuild_scene_from_tree();
                     self.caret_blink_redraw_pending = false;
@@ -3251,7 +3348,10 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         self.frame_counter = self.frame_counter.saturating_add(1);
-        if self.resize_redraw_pump_armed() || self.redraw_requested {
+        if self.resize_redraw_pump_armed()
+            || self.redraw_requested
+            || self.focus_ring_fade_in_progress()
+        {
             if let Some(state) = self.state.as_ref() {
                 state.window.request_redraw();
             }
@@ -3372,6 +3472,63 @@ mod tests {
             !app.caret_blink_redraw_pending,
             "a second tick within the same half-period must not \
              re-request a redraw — nothing about the phase changed"
+        );
+    }
+
+    /// #457: the focus-ring fade's anchor lifecycle — set on gaining focus,
+    /// still "in progress" partway through the fade's own duration,
+    /// settled (not "in progress") once `FOCUS_RING_FADE_DURATION_MS` has
+    /// actually elapsed, and cleared back out on blur with nothing left
+    /// to animate.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn focus_ring_fade_in_progress_tracks_the_anchor_through_focus_and_blur() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+
+        assert!(
+            !app.focus_ring_fade_in_progress(),
+            "nothing focused yet: no fade anchored"
+        );
+
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        assert!(
+            app.focus_ring_fade_in_progress(),
+            "a freshly-focused field must anchor a fade still in flight, \
+             before anything has rebuilt the scene to settle it"
+        );
+
+        // `with_app_tree` has no live `state` (no winit window), so
+        // `rebuild_scene_from_tree` takes the headless branch: it settles
+        // (and clears) the anchor on this very first rebuild regardless of
+        // how much wall-clock time has actually elapsed, since no
+        // `about_to_wait` tick will ever come along later to finish the
+        // fade for real — see that branch's own doc comment.
+        app.rebuild_scene_from_tree();
+        assert!(
+            !app.focus_ring_fade_in_progress(),
+            "a headless host settles the fade on its very first rebuild, \
+             with no partial frame left to hold onto"
+        );
+
+        // Blur, then focus again fresh (a no-change re-focus-click on an
+        // already-focused field sets no new anchor), to get a genuine
+        // focus transition to blur straight out of again, with no rebuild
+        // in between this time.
+        app.handle_text_field_focus_click(None);
+        app.handle_text_field_focus_click(Some(field));
+        assert!(
+            app.focus_ring_fade_in_progress(),
+            "the fresh re-focus must anchor a new fade"
+        );
+        app.handle_text_field_focus_click(None);
+        assert!(
+            !app.focus_ring_fade_in_progress(),
+            "blurring clears the anchor directly — no fade-out direction \
+             to animate, and no rebuild even needed to see that"
         );
     }
 

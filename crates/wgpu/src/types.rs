@@ -862,6 +862,26 @@ impl Color {
             ..self
         }
     }
+
+    /// Linearly interpolates from `self` (`t = 0.0`) to `other` (`t = 1.0`),
+    /// per **sRGB-perceptual** channel (#457) — the same space every
+    /// `Color` literal in the tree is authored in (see this type's own
+    /// color-space contract above); [`to_linear_rgba`](Self::to_linear_rgba)
+    /// still converts the *result* to linear once, at the render boundary,
+    /// exactly as it would any other `Color` value. Backs the text-field
+    /// focus-ring color fade (`mikui_runtime::animation::focus_ring_fade`)
+    /// — the mix factor a caller passes as `t` is that fade's own `advance`
+    /// delta, expected in `[0, 1]`, but not clamped here: an out-of-range
+    /// `t` just extrapolates, matching every other unclamped `f32` input
+    /// this crate's geometry/color types accept.
+    pub fn lerp(self, other: Color, t: f32) -> Color {
+        Self {
+            r: self.r + (other.r - self.r) * t,
+            g: self.g + (other.g - self.g) * t,
+            b: self.b + (other.b - self.b) * t,
+            a: self.a + (other.a - self.a) * t,
+        }
+    }
 }
 
 impl Scene {
@@ -1312,6 +1332,22 @@ mod tests {
             Color::from_srgb_a(0.2, 0.4, 0.6, 0.8),
             Color::rgba(0.2, 0.4, 0.6, 0.8)
         );
+    }
+
+    // ---- #457: Color::lerp (focus-ring fade mix) ----
+
+    #[test]
+    fn color_lerp_is_identity_at_the_endpoints_and_averages_at_the_midpoint() {
+        let idle = Color::from_srgb_a(0.1, 0.2, 0.3, 0.4);
+        let focused = Color::from_srgb_a(0.9, 0.8, 0.7, 1.0);
+        assert_eq!(idle.lerp(focused, 0.0), idle);
+        assert_eq!(idle.lerp(focused, 1.0), focused);
+        let mid = idle.lerp(focused, 0.5);
+        let expected = Color::from_srgb_a(0.5, 0.5, 0.5, 0.7);
+        assert!((mid.r - expected.r).abs() < 1e-6);
+        assert!((mid.g - expected.g).abs() < 1e-6);
+        assert!((mid.b - expected.b).abs() < 1e-6);
+        assert!((mid.a - expected.a).abs() < 1e-6);
     }
 
     // ---- #176: rect_contains_rounded (exact hit-testing) ----

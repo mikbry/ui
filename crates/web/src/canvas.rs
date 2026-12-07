@@ -122,7 +122,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use mikui_core::headless::TextEditState;
 use mikui_core::input::Key;
@@ -161,6 +161,13 @@ impl From<CanvasError> for JsValue {
         js_sys::Error::new(&err.0).into()
     }
 }
+
+/// The self-referencing `Rc<RefCell<Option<Closure>>>` cell
+/// [`CanvasApp::arm_focus_ring_fade_frame`]/[`focus_ring_fade_frame_tick`]
+/// share to keep a recursive `requestAnimationFrame` loop's own `Closure`
+/// alive across reschedulings — named only to keep `clippy::type_complexity`
+/// quiet at both of this type's two use sites.
+type AnimationFrameClosureCell = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
 /// Live canvas-backed mikui app: the GPU objects, the component tree, and
 /// the per-frame input/scroll state [`CanvasHandle`]'s event listeners
@@ -315,6 +322,57 @@ struct CanvasApp {
     /// reports "redraw" on a genuine on/off transition, not on every poll
     /// that happens to land while a field is focused.
     caret_blink_last_visible: Option<bool>,
+    /// Anchor timestamp for the text-field focus-ring color fade's phase
+    /// (#457, the second real `mikui_runtime::animation` consumer #425's
+    /// own Scope section deferred), as a `Performance::now()` millisecond
+    /// timestamp — mirrors `caret_blink_anchor_ms`'s own anchor shape, but
+    /// drives a *oneshot*, non-boolean animation instead of blink's
+    /// repeating boolean one (see `rebuild_and_render`'s
+    /// `focus_ring_fade_delta` computation). Unlike that field, this one
+    /// stays `Option`: `None` means "no fade in flight", which is exactly
+    /// the right answer both before any field has ever been focused and
+    /// for a tree `mount`ed with a `TextField` already focused (no
+    /// `focus_changed` event of its own ever sets this) — that field's
+    /// chrome just renders at its resting focused state (mix factor
+    /// `1.0`), the same "nothing to interpolate" case `caret_blink_anchor_ms`
+    /// itself had to work around by never being absent. Fade-in only:
+    /// losing focus clears this back to `None` rather than animating the
+    /// reverse direction, so a blurred field's chrome snaps to idle
+    /// instantly, exactly as it did before this field existed — see the
+    /// #457 PR description's scope-decision note.
+    focus_ring_fade_anchor_ms: Option<f64>,
+    /// `requestAnimationFrame` handle for the focus-ring fade's own poll
+    /// loop (#457 review follow-up), when one is currently scheduled —
+    /// `None` whenever nothing is mid-fade. Replaced an always-on 16ms
+    /// `setInterval` armed once at `mount` and never cleared, which woke
+    /// every mounted canvas ~62 times/second for its entire lifetime even
+    /// with nothing ever focused; `CanvasApp::arm_focus_ring_fade_frame`/
+    /// `disarm_focus_ring_fade_frame` now start and stop this handle
+    /// exactly around a fade's own 150ms lifetime, driven by
+    /// [`focus_ring_fade_poll_decision`]'s pure start/stop/no-op contract
+    /// — see that function's own doc and tests for the actual regression
+    /// coverage (this module's test suite can construct neither a real
+    /// `CanvasApp` nor a `window` to exercise the rAF scheduling calls
+    /// themselves directly; see the module header comment).
+    focus_ring_fade_raf_handle: Option<i32>,
+    /// A weak handle back to this `CanvasApp`'s own `Rc<RefCell<_>>`
+    /// wrapper (set once, in [`mount`], right after that `Rc` is created —
+    /// before that, `Weak::new()`, which always upgrades to `None` and is
+    /// a harmless no-op anywhere it's read). `arm_focus_ring_fade_frame`'s
+    /// recursive `requestAnimationFrame` loop needs its own `Rc` clone to
+    /// re-borrow `self` from inside a callback that runs *after* the
+    /// borrow that triggered arming has already ended — an ordinary
+    /// `&mut self` method has no way to obtain that `Rc` on its own, and
+    /// every existing `Rc`-needing callback in this module
+    /// ([`spawn_clipboard_paste`], [`start_caret_blink_timer`], …) instead
+    /// takes it as an explicit parameter from a caller that already holds
+    /// one; arming happens from three different call sites nested several
+    /// methods deep ([`CanvasApp::apply_tab_press`],
+    /// [`CanvasApp::handle_text_field_focus_click`],
+    /// [`CanvasApp::on_canvas_focus`]), so threading an explicit parameter
+    /// through all three would touch far more of this module than owning
+    /// a weak self-reference does.
+    self_weak: Weak<RefCell<CanvasApp>>,
 }
 
 /// A focused `TextField`'s `(value, caret, anchor)` at some prior point in
@@ -393,6 +451,34 @@ impl CanvasApp {
         }
     }
 
+    /// Starts or clears the text-field focus-ring color fade's anchor
+    /// (#457) at the same three call sites that restart the caret blink
+    /// above — `focus_changed` is that same decision. `Some(now_ms())`
+    /// when the tree's own text-editing focus landed on a field (fade in
+    /// from idle chrome, same as a fresh click/Tab focus natively); `None`
+    /// when `focus_changed` moved it to anything else — a miss, a
+    /// `Button`, or genuinely nothing — since there's no fade-out
+    /// direction to animate (see [`Self::focus_ring_fade_anchor_ms`]'s own
+    /// scope-decision doc). A no-op when `focus_changed` is `false`, same
+    /// short-circuit [`Self::restart_caret_blink_if_newly_focused`] relies
+    /// on. Also arms/disarms the `requestAnimationFrame` poll loop around
+    /// exactly this transition, via [`focus_ring_fade_poll_decision`] —
+    /// see that function's own doc for why this used to run a 16ms
+    /// `setInterval` for the canvas's entire lifetime instead.
+    fn sync_focus_ring_fade_anchor(&mut self, focus_changed: bool) {
+        if !focus_changed {
+            return;
+        }
+        let was_anchored = self.focus_ring_fade_anchor_ms;
+        self.focus_ring_fade_anchor_ms =
+            self.core.tree().focused_text_field().is_some().then(now_ms);
+        match focus_ring_fade_poll_decision(was_anchored, self.focus_ring_fade_anchor_ms) {
+            FocusRingFadePoll::Start => self.arm_focus_ring_fade_frame(),
+            FocusRingFadePoll::Stop => self.disarm_focus_ring_fade_frame(),
+            FocusRingFadePoll::NoOp => {}
+        }
+    }
+
     /// The caret blink timer's poll tick (#425/#444) — mirrors native
     /// `WgpuApp::on_about_to_wait_tick`'s own redraw-only-on-change
     /// contract: returns whether the phase actually flipped since the last
@@ -412,6 +498,96 @@ impl CanvasApp {
         }
         self.caret_blink_last_visible = Some(now_visible);
         true
+    }
+
+    /// The focus-ring fade's own "is there still something to animate"
+    /// check (#457), read from inside [`focus_ring_fade_frame_tick`]'s
+    /// `requestAnimationFrame` loop — unlike
+    /// [`Self::tick_caret_blink`]'s redraw-only-on-change contract, every
+    /// tick this reports `true` requests a redraw, not only a discrete
+    /// on/off transition: the fade is a continuous interpolation, so every
+    /// tick's mix factor is new. Reports presence
+    /// (`focus_ring_fade_anchor_ms.is_some()`), not "not yet done": the one
+    /// read of [`mikui_runtime::animation::advance`]'s `done` that actually
+    /// matters happens inside `rebuild_and_render` itself, which is also
+    /// what clears the anchor back to `None` — this method and that clear
+    /// must never race off two separate elapsed-time reads, or the fade's
+    /// own final `1.0` frame could be dropped (polled here as "already
+    /// done, skip the redraw" microseconds before a rebuild would have
+    /// painted it). A settled or unfocused field needs no extra redraws,
+    /// same "idle means no polling cost" invariant `tick_caret_blink` keeps
+    /// once nothing is focused.
+    fn tick_focus_ring_fade(&self) -> bool {
+        self.focus_ring_fade_anchor_ms.is_some()
+    }
+
+    /// Schedules the first `requestAnimationFrame` tick of the focus-ring
+    /// fade's poll loop (#457 review follow-up — see
+    /// [`focus_ring_fade_poll_decision`]'s own doc for the resource-waste
+    /// bug this replaced: an always-on 16ms `setInterval`, armed once at
+    /// `mount` and never cleared, that polled every mounted canvas
+    /// forever even with nothing ever focused). Idempotent
+    /// (`focus_ring_fade_raf_handle.is_some()` is treated as "already
+    /// armed, nothing to do") and a silent no-op with no `window` or no
+    /// live `self_weak` (headless/non-browser hosts, or — defensively —
+    /// a call after this `CanvasApp` has somehow outlived its own `Rc`).
+    ///
+    /// Only the *first* tick's handle is stored directly on `self` here —
+    /// `self` is already `&mut CanvasApp`, i.e. an active borrow of the
+    /// exact `RefCell` `self_weak` points at, so the closure built here
+    /// must not try to re-borrow it via `app.borrow_mut()` until *after*
+    /// this call returns and that borrow ends. Every later tick, from
+    /// inside [`focus_ring_fade_frame_tick`]'s own asynchronous callback
+    /// (which holds no such borrow), is free to use `app.borrow_mut()`
+    /// directly.
+    fn arm_focus_ring_fade_frame(&mut self) {
+        if self.focus_ring_fade_raf_handle.is_some() {
+            return;
+        }
+        let Some(app) = self.self_weak.upgrade() else {
+            return;
+        };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let cell: AnimationFrameClosureCell = Rc::new(RefCell::new(None));
+        let armed_cell = Rc::clone(&cell);
+        let frame_app = Rc::clone(&app);
+        *armed_cell.borrow_mut() = Some(Closure::wrap(Box::new(move || {
+            focus_ring_fade_frame_tick(&frame_app, &cell);
+        }) as Box<dyn FnMut()>));
+        let handle = window
+            .request_animation_frame(
+                armed_cell
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .as_ref()
+                    .unchecked_ref(),
+            )
+            .ok();
+        if handle.is_none() {
+            let _ = armed_cell.borrow_mut().take();
+        }
+        self.focus_ring_fade_raf_handle = handle;
+    }
+
+    /// Cancels the focus-ring fade's pending `requestAnimationFrame` tick,
+    /// if one is scheduled (#457 review follow-up). Called the instant a
+    /// fade's anchor is cleared — on blur, and from `rebuild_and_render`'s
+    /// own settle-on-`done` — so a blurred or just-settled field's canvas
+    /// goes straight back to zero polling cost rather than waiting out one
+    /// more already-redundant tick. A no-op with no handle currently
+    /// scheduled (every call site reaches this immediately after setting
+    /// `focus_ring_fade_anchor_ms` to `None`, whether or not a loop
+    /// happened to be running) or no `window`.
+    fn disarm_focus_ring_fade_frame(&mut self) {
+        let Some(handle) = self.focus_ring_fade_raf_handle.take() else {
+            return;
+        };
+        if let Some(window) = web_sys::window() {
+            let _ = window.cancel_animation_frame(handle);
+        }
     }
 
     /// Walks `core` through `mikui-wgpu`'s pipeline and draws it, and (as
@@ -466,6 +642,28 @@ impl CanvasApp {
                 Some(NodeKind::Button(b)) if !b.disabled
             )
         });
+        // #457: computed once, here, rather than inline in the `WalkOptions`
+        // literal below — this is the single place that both reads the
+        // fresh elapsed time *and* clears `focus_ring_fade_anchor_ms` back
+        // to `None` the instant `advance` reports the fade `done`, so the
+        // frame that paints mix factor `1.0` and the write that stops
+        // `tick_focus_ring_fade` from waking this timer again come from the
+        // exact same `now_ms()` read. Splitting those across two separate
+        // calls (one to decide whether to redraw, a later one to decide
+        // whether to keep polling) let the two drift: a fade could finish
+        // between them and never actually paint its `1.0` end state until
+        // some unrelated redraw happened to land later.
+        let focus_ring_fade_delta = match self.focus_ring_fade_anchor_ms {
+            None => 1.0,
+            Some(anchor) => {
+                let (delta, done) = focus_ring_fade_progress_at(anchor, now_ms());
+                if done {
+                    self.focus_ring_fade_anchor_ms = None;
+                    self.disarm_focus_ring_fade_frame();
+                }
+                delta
+            }
+        };
         let options = WalkOptions {
             viewport,
             theme: self.theme,
@@ -484,6 +682,7 @@ impl CanvasApp {
             // `CanvasApp::caret_blink_phase`'s own doc for why this isn't
             // cached.
             caret_visible: self.caret_blink_phase(),
+            focus_ring_fade_delta,
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
             armed_node,
@@ -892,6 +1091,7 @@ impl CanvasApp {
         self.focused_node = Some(new_focus);
         let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
         self.restart_caret_blink_if_newly_focused(focus_changed);
+        self.sync_focus_ring_fade_anchor(focus_changed);
         true
     }
 
@@ -913,6 +1113,7 @@ impl CanvasApp {
     fn handle_text_field_focus_click(&mut self, clicked: Option<NodeId>) -> bool {
         let changed = focus_or_blur_text_field(self.core.tree_mut(), clicked);
         self.restart_caret_blink_if_newly_focused(changed);
+        self.sync_focus_ring_fade_anchor(changed);
         if self.core.tree().focused_text_field().is_some() {
             let _ = self.canvas.focus();
         }
@@ -1031,6 +1232,11 @@ impl CanvasApp {
                 let _ = self.canvas.release_pointer_capture(pointer_id);
             }
             let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
+            if blurred {
+                // #457: no fade to animate into idle chrome on an Escape blur.
+                self.focus_ring_fade_anchor_ms = None;
+                self.disarm_focus_ring_fade_frame();
+            }
             if blurred || drag_cancelled || was_armed {
                 event.prevent_default();
                 self.rebuild_and_render();
@@ -1136,6 +1342,9 @@ impl CanvasApp {
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
+            // #457: no fade to animate into idle chrome on a canvas blur.
+            self.focus_ring_fade_anchor_ms = None;
+            self.disarm_focus_ring_fade_frame();
             self.rebuild_and_render();
         }
     }
@@ -1197,6 +1406,7 @@ impl CanvasApp {
         self.focused_node = Some(entry);
         let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
         self.restart_caret_blink_if_newly_focused(focus_changed);
+        self.sync_focus_ring_fade_anchor(focus_changed);
         self.rebuild_and_render();
     }
 
@@ -2432,8 +2642,23 @@ pub async fn mount(
         // anchor and so never blinked at all).
         caret_blink_anchor_ms: now_ms(),
         caret_blink_last_visible: None,
+        // #457: `None`, not `Some(now_ms())` — a tree handed to `mount`
+        // with a `TextField` already focused should render that field's
+        // already-focused chrome immediately (`focus_ring_fade_delta`
+        // defaults to `1.0` when this is `None`), not play a fade it has
+        // no "gained focus just now" event to anchor.
+        focus_ring_fade_anchor_ms: None,
+        // Nothing is anchored yet, so there's nothing to poll for yet
+        // either — `arm_focus_ring_fade_frame` only ever runs from a real
+        // focus transition after this point.
+        focus_ring_fade_raf_handle: None,
+        // `Weak::new()` here always upgrades to `None`, a harmless no-op
+        // anywhere it's read — real below, once this `CanvasApp` actually
+        // has an `Rc<RefCell<_>>` of its own to point back to.
+        self_weak: Weak::new(),
     };
     let app = Rc::new(RefCell::new(app));
+    app.borrow_mut().self_weak = Rc::downgrade(&app);
     app.borrow_mut().rebuild_and_render();
 
     // #423 review round 6: two invisible, keyboard-focusable sentinel
@@ -2760,6 +2985,10 @@ fn wire_listeners(
     }
 
     start_caret_blink_timer(app);
+    // #457 review follow-up: no always-on timer for the focus-ring fade —
+    // `CanvasApp::arm_focus_ring_fade_frame` schedules its own
+    // `requestAnimationFrame` loop only once a fade actually begins (see
+    // `focus_ring_fade_poll_decision`'s own doc).
 }
 
 /// Wires the #423 review round 6 focus-trap sentinel mechanism (see
@@ -2862,6 +3091,19 @@ fn caret_blink_phase_at(anchor_ms: f64, now_ms: f64) -> bool {
     mikui_runtime::animation::caret_visible(std::time::Duration::from_secs_f64(elapsed_ms / 1000.0))
 }
 
+/// The pure half of [`CanvasApp::tick_focus_ring_fade`]/`rebuild_and_render`'s
+/// `focus_ring_fade_delta` computation (#457) — same "unit-testable without
+/// a real `Performance` clock" split [`caret_blink_phase_at`] already
+/// establishes. `anchor_ms` and `now_ms` are both plain
+/// `Performance.now()`-shaped milliseconds; `now_ms < anchor_ms` clamps to
+/// elapsed `0.0`, same as `caret_blink_phase_at`.
+fn focus_ring_fade_progress_at(anchor_ms: f64, now_ms: f64) -> (f32, bool) {
+    let elapsed_ms = (now_ms - anchor_ms).max(0.0);
+    mikui_runtime::animation::focus_ring_fade_progress(std::time::Duration::from_secs_f64(
+        elapsed_ms / 1000.0,
+    ))
+}
+
 /// Poll interval, in milliseconds, for the caret blink's wasm-side timer
 /// (#425/#444) — the browser counterpart to native's exact `WaitUntil`
 /// wake-on-next-transition arming (`WgpuApp::on_about_to_wait_tick`),
@@ -2909,6 +3151,95 @@ fn start_caret_blink_timer(app: &Rc<RefCell<CanvasApp>>) {
         );
     }
     closure.forget();
+}
+
+/// The decision [`CanvasApp::sync_focus_ring_fade_anchor`] (and
+/// `rebuild_and_render`'s own settle-on-`done` clear) makes about the
+/// focus-ring fade's `requestAnimationFrame` poll loop, as a pure function
+/// of the anchor's before/after state across one transition (#457 review
+/// follow-up).
+///
+/// **The bug this replaced:** the first shipped version of this fade
+/// armed a 16ms `setInterval` once in [`mount`] and never cleared it —
+/// every mounted canvas woke ~62 times a second for its entire lifetime,
+/// even with nothing ever focused and no fade ever in flight (`tick_focus_
+/// ring_fade` just returned `false`, a no-op, on every one of those
+/// ticks). The fade only ever runs for 150ms at a time; polling for the
+/// canvas's whole lifetime is a true always-on cost for what should be a
+/// rare, bounded burst.
+///
+/// This function is deliberately a pure, DOM-free decision — `(None,
+/// Some(_))` means `Start`, `(Some(_), None)` means `Stop`, anything else
+/// (including `Some(_) -> Some(_)`, which never actually happens here:
+/// every anchored-to-anchored transition goes through a `None` first,
+/// since blur always runs before the next focus) is `NoOp` — so it can be
+/// tested directly without a real `CanvasApp`, `window`, or `document`
+/// (this module's own test suite can construct none of the three; see
+/// the module header comment). The actual DOM scheduling this decision
+/// drives (`CanvasApp::arm_focus_ring_fade_frame`/
+/// `disarm_focus_ring_fade_frame`, and the `requestAnimationFrame` loop
+/// `focus_ring_fade_frame_tick` runs) is mechanical glue with no further
+/// decision logic of its own — this is the thing actually worth
+/// regression-testing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FocusRingFadePoll {
+    Start,
+    Stop,
+    NoOp,
+}
+
+fn focus_ring_fade_poll_decision(
+    anchor_before: Option<f64>,
+    anchor_after: Option<f64>,
+) -> FocusRingFadePoll {
+    match (anchor_before.is_some(), anchor_after.is_some()) {
+        (false, true) => FocusRingFadePoll::Start,
+        (true, false) => FocusRingFadePoll::Stop,
+        _ => FocusRingFadePoll::NoOp,
+    }
+}
+
+/// One `requestAnimationFrame` tick of the focus-ring fade's poll loop
+/// (#457 review follow-up), armed by
+/// [`CanvasApp::arm_focus_ring_fade_frame`] and self-rescheduling via
+/// `cell` for as long as [`CanvasApp::tick_focus_ring_fade`] keeps
+/// reporting a fade still anchored — the standard `Rc<RefCell<Option<
+/// Closure>>>` self-referencing idiom for a recursive `requestAnimationFrame`
+/// loop (see the Rust-and-WebAssembly book's own "requestAnimationFrame"
+/// example): `cell` holds the very `Closure` this function's caller is
+/// running from, so re-registering it (the `Some` branch) keeps it alive
+/// for the next tick, and dropping it via `.take()` (every `None`/`Stop`
+/// branch) is what actually frees it once there's nothing left to
+/// reschedule — without that `.take()`, `cell` would keep itself alive
+/// forever via its own stored closure's capture of `cell` itself, a
+/// genuine `Rc` cycle leak.
+///
+/// Checks `tick_focus_ring_fade()` *twice*: once before rebuilding (a
+/// fade canceled synchronously between this tick being scheduled and it
+/// actually firing — e.g. a blur in between — has nothing left to redraw
+/// for), and once after (`rebuild_and_render`'s own settle-on-`done` may
+/// have just cleared the anchor and disarmed this very loop from inside
+/// that call; rescheduling anyway here would re-arm a loop that call just
+/// stopped).
+fn focus_ring_fade_frame_tick(app: &Rc<RefCell<CanvasApp>>, cell: &AnimationFrameClosureCell) {
+    if !app.borrow().tick_focus_ring_fade() {
+        let _ = cell.borrow_mut().take();
+        return;
+    }
+    app.borrow_mut().rebuild_and_render();
+    if !app.borrow().tick_focus_ring_fade() {
+        let _ = cell.borrow_mut().take();
+        return;
+    }
+    let next_handle = web_sys::window().and_then(|window| {
+        window
+            .request_animation_frame(cell.borrow().as_ref().unwrap().as_ref().unchecked_ref())
+            .ok()
+    });
+    if next_handle.is_none() {
+        let _ = cell.borrow_mut().take();
+    }
+    app.borrow_mut().focus_ring_fade_raf_handle = next_handle;
 }
 
 #[cfg(test)]
@@ -2989,6 +3320,100 @@ mod tests {
         assert!(
             caret_blink_phase_at(anchor, anchor + 1000.0),
             "and back on a full period later"
+        );
+    }
+
+    // ---- #457: focus-ring fade progress (second real `Animation` consumer) ----
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_ring_fade_progress_at_ramps_linearly_then_settles_done() {
+        let anchor = 12_345.0;
+        let (delta, done) = focus_ring_fade_progress_at(anchor, anchor);
+        assert_eq!(delta, 0.0, "right at the anchor, the fade hasn't started");
+        assert!(!done);
+
+        let half = mikui_runtime::animation::FOCUS_RING_FADE_DURATION_MS as f64 / 2.0;
+        let (delta, done) = focus_ring_fade_progress_at(anchor, anchor + half);
+        assert_eq!(delta, 0.5, "halfway through the fade is an even mix");
+        assert!(!done);
+
+        let full = mikui_runtime::animation::FOCUS_RING_FADE_DURATION_MS as f64;
+        let (delta, done) = focus_ring_fade_progress_at(anchor, anchor + full);
+        assert_eq!(delta, 1.0, "fully elapsed lands exactly on focused chrome");
+        assert!(done);
+
+        let (delta, done) = focus_ring_fade_progress_at(anchor, anchor - 5.0);
+        assert_eq!(
+            delta, 0.0,
+            "now_ms before anchor_ms (clock skew) clamps to elapsed 0.0, same as caret_blink_phase_at"
+        );
+        assert!(!done);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_ring_fade_progress_at_is_not_done_until_the_duration_fully_elapses() {
+        let full = mikui_runtime::animation::FOCUS_RING_FADE_DURATION_MS as f64;
+        assert!(
+            !focus_ring_fade_progress_at(0.0, 0.0).1,
+            "a fresh anchor is not yet done"
+        );
+        assert!(
+            !focus_ring_fade_progress_at(0.0, full - 1.0).1,
+            "still not done one millisecond short of the fade's own duration"
+        );
+        assert!(
+            focus_ring_fade_progress_at(0.0, full).1,
+            "once elapsed reaches the fade's own duration, it reports done — \
+             `CanvasApp::tick_focus_ring_fade` stops requesting redraws from \
+             exactly this transition"
+        );
+    }
+
+    // ---- #457 review follow-up: focus-ring fade poll loop start/stop ----
+    //
+    // Regression coverage for the resource-waste bug `focus_ring_fade_poll_
+    // decision`'s own doc describes: a prior implementation armed a 16ms
+    // `setInterval` once at `mount` and never cleared it, polling every
+    // mounted canvas forever even with nothing ever focused. This module's
+    // test suite can construct neither a real `CanvasApp` nor a `window`
+    // (see the module header comment), so these test the pure decision
+    // function directly — the actual `requestAnimationFrame`/
+    // `cancelAnimationFrame` calls it drives are mechanical DOM glue with
+    // no decision logic of their own.
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn nothing_focused_means_no_poll_loop_ever_starts() {
+        assert_eq!(
+            focus_ring_fade_poll_decision(None, None),
+            FocusRingFadePoll::NoOp,
+            "staying unfocused across a transition (e.g. clicking empty \
+             space with nothing focused already) must never start polling"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_fresh_focus_starts_the_poll_loop_and_losing_focus_stops_it() {
+        assert_eq!(
+            focus_ring_fade_poll_decision(None, Some(1_000.0)),
+            FocusRingFadePoll::Start,
+            "gaining focus (anchor None -> Some) must start the poll loop"
+        );
+        assert_eq!(
+            focus_ring_fade_poll_decision(Some(1_000.0), None),
+            FocusRingFadePoll::Stop,
+            "losing focus (anchor Some -> None) must stop it again — \
+             covers both an explicit blur and `rebuild_and_render`'s own \
+             settle-on-`done` clearing the anchor once the fade finishes"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn staying_focused_on_the_same_anchor_is_a_no_op() {
+        assert_eq!(
+            focus_ring_fade_poll_decision(Some(1_000.0), Some(1_000.0)),
+            FocusRingFadePoll::NoOp,
+            "an unchanged anchor must neither re-start nor stop an \
+             already-running (or already-stopped) poll loop"
         );
     }
 
@@ -3867,6 +4292,7 @@ mod tests {
             slug_font_id_bold: None,
             slug_font_id_medium: None,
             caret_visible: true,
+            focus_ring_fade_delta: 1.0,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
