@@ -29,6 +29,16 @@
 //! dark default's near-black `surface` makes a *black* shadow a much weaker
 //! signal no matter the alpha).
 //!
+//! #442 adds the dark-theme counterpart: `WgpuTheme::card_elevated` now
+//! re-derives the shadow's color from `surface`'s own luma
+//! (`theme.rs`'s `elevation_shadow_color`), so
+//! `card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface`
+//! clears to the real dark `surface` color and asserts the halo reads
+//! *lighter*, not darker, and spans the same `expand_amount` width — see
+//! that test's own doc for why it asserts direction/width rather than an
+//! exact magnitude (this harness's linear intermediate target has no
+//! present-pass re-encode, unlike the real on-screen pixel).
+//!
 //! Dual-gated like [`super::card_vector_gpu`] (`gpu-tests` + `slug`).
 
 use super::offscreen::OffscreenRenderer;
@@ -69,8 +79,11 @@ fn test_rect() -> Rect {
     Rect::new(Point::new(32.0, 32.0), Size::new(48.0, 48.0))
 }
 
-fn render_real_card_to_white(rect: Rect) -> Vec<u8> {
-    let theme = WgpuTheme::default();
+/// Renders the real `components::card` entry point with `theme.card_elevated()`
+/// over `clear`. Shared by the light-theme (#430) and dark-theme (#442)
+/// pixel tests below — only the background clear color differs between the
+/// two.
+fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) -> Vec<u8> {
     let style = theme.card_elevated();
     assert!(
         style.shadow.is_some(),
@@ -111,10 +124,7 @@ fn render_real_card_to_white(rect: Rect) -> Vec<u8> {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    // White, not black: the light-theme contrast case — see
-                    // the module doc for why this is the one where #430's
-                    // fix is actually measurable.
-                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    load: wgpu::LoadOp::Clear(clear),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -129,6 +139,12 @@ fn render_real_card_to_white(rect: Rect) -> Vec<u8> {
     renderer
         .read_rgba()
         .expect("offscreen readback must succeed")
+}
+
+fn render_real_card_to_white(rect: Rect) -> Vec<u8> {
+    // White, not black: the light-theme contrast case — see the module doc
+    // for why this is the one where #430's fix is actually measurable.
+    render_real_card_elevated(&WgpuTheme::default(), rect, wgpu::Color::WHITE)
 }
 
 fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
@@ -217,5 +233,98 @@ fn card_shadow_paints_a_measurable_multi_pixel_halo() {
         [255, 255, 255, 255],
         "well past the shadow's own expand_amount, the background must be \
          untouched — got {beyond:?}"
+    );
+}
+
+/// #442: the dark default theme's `surface` is near-black
+/// (`rgb(10, 10, 10)`) — a black shadow over it is structurally
+/// invisible no matter how opaque (see `theme.rs`'s `card_shadow` doc and
+/// `elevation_shadow_color`), so `card_elevated()` must now resolve to a
+/// **lighter**-than-background overlay there. Mirrors
+/// `card_shadow_paints_a_measurable_multi_pixel_halo` exactly, but clears
+/// to the real `WgpuTheme::default()` `surface` color instead of white,
+/// and asserts the halo is measurably *lighter*, not darker.
+#[test]
+fn card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface() {
+    let rect = test_rect();
+    let theme = WgpuTheme::default();
+    let shadow = theme
+        .card_elevated()
+        .shadow
+        .expect("card_elevated always sets a shadow");
+    assert!(
+        shadow.color.r > 0.5 && shadow.color.g > 0.5 && shadow.color.b > 0.5,
+        "card_elevated()'s shadow must resolve to a light overlay against \
+         the dark default surface (#442) — got {:?}",
+        shadow.color
+    );
+
+    let expand_amount = shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35;
+
+    // Clear to `surface`'s own *linear* value, not its authored
+    // sRGB-perceptual literal — `INTERMEDIATE_FORMAT` (what this harness
+    // reads back) is linear, and a `wgpu::Color` clear is written
+    // straight into it with no shader-side conversion, same as what the
+    // real renderer's own `surface` paint would leave behind.
+    let [sr, sg, sb, _] = theme.tokens.surface.to_linear_rgba();
+    let clear = wgpu::Color {
+        r: sr as f64,
+        g: sg as f64,
+        b: sb as f64,
+        a: 1.0,
+    };
+    let pixels = render_real_card_elevated(&theme, rect, clear);
+
+    // Far corner of the target, untouched by the card or its shadow halo —
+    // the real dark `surface` background to compare the halo against.
+    let background = texel(&pixels, 4, 4);
+    let right_edge = rect.origin.x as u32 + rect.size.width as u32; // 80
+    let probe_y = (rect.origin.y + rect.size.height / 2.0) as u32; // 56, away from any corner arc
+
+    // #442's derived alpha (~0.003683, see `elevation_shadow_color`'s own
+    // doc) is deliberately subtle on the real, *final* sRGB-encoded
+    // display pixel (byte ~10 -> ~16, hand-computed there and confirmed
+    // against #430's own real screenshot measurements) — correctly so, a
+    // stronger alpha would land on or past `card_fill`'s own real
+    // measured byte ~22 and invert the elevation hierarchy. But this
+    // harness's `INTERMEDIATE_FORMAT` target is linear with no
+    // present-pass re-encode, so that subtlety can collapse toward a
+    // single 8-bit quantization step here — too close to the floor for a
+    // magnitude assertion to be meaningful on *this* harness. So this
+    // only asserts *direction* (lighter, never darker or equal — which
+    // the pre-#442 black shadow would have failed) and *width* (spans
+    // `expand_amount`, not just a 1px AA fringe); the precise on-screen
+    // magnitude is covered instead by `theme.rs`'s
+    // `card_elevated_adds_the_card_shadow_token_and_nothing_
+    // else` unit test, which asserts the real `Color` value in full f32
+    // precision with no 8-bit floor.
+    let halo_near = texel(&pixels, right_edge + 1, probe_y);
+    assert!(
+        halo_near[0] > background[0]
+            && halo_near[1] > background[1]
+            && halo_near[2] > background[2],
+        "pixel just outside the card must be measurably lighter than the \
+         dark default surface background (#442) — halo {halo_near:?} vs \
+         background {background:?}"
+    );
+
+    let far_edge = expand_amount.floor() as u32 - 1;
+    let halo_far = texel(&pixels, right_edge + far_edge, probe_y);
+    assert!(
+        halo_far[0] > background[0] && halo_far[1] > background[1] && halo_far[2] > background[2],
+        "the lightened halo must span its own full expand_amount \
+         ({expand_amount}px), not just a thin AA fringe at the card's edge \
+         — pixel {far_edge}px out is back at background level: {halo_far:?}"
+    );
+
+    let beyond = texel(
+        &pixels,
+        right_edge + expand_amount.ceil() as u32 + 4,
+        probe_y,
+    );
+    assert_eq!(
+        beyond, background,
+        "well past the shadow's own expand_amount, the background must be \
+         untouched — got {beyond:?}, background {background:?}"
     );
 }
