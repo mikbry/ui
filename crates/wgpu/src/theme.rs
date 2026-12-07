@@ -137,8 +137,19 @@ pub struct ThemeTokens {
     /// [`InputStyle`] — an "elevated surface" tone.
     pub card_selected_fill: Color,
     pub input_active_fill: Color,
-    /// Recessed-surface tone shared by the slider track and an idle
-    /// (unfocused) text input.
+    /// shadcn's `--input` token (#433) — a separate, slightly stronger
+    /// color than [`Self::border`] (shadcn's real pinned dark theme: 15%
+    /// vs 10% white alpha) used for `border-input` and as the base of the
+    /// idle [`InputStyle`]'s faint `dark:bg-input/30` fill. The compiled
+    /// Tailwind rule for a `/<n>` opacity modifier on a `var()`-sourced
+    /// color is `color-mix(in oklab, var(--input) <n>%, transparent)`
+    /// (see `examples/shadcn-parity/mikui.css`'s `.dark .btn-outline`
+    /// rule for a pinned example) — mixing-with-transparent *scales* the
+    /// color's own alpha rather than overriding it, so `WgpuTheme::input`
+    /// resolves the idle fill as `input.multiply_alpha(0.30)`, not a flat
+    /// 30%-alpha tint.
+    pub input: Color,
+    /// Recessed-surface tone shared by the slider and progress-bar track.
     pub surface_sunken: Color,
     pub scrollbar_track: Color,
     pub swatch_stroke: Color,
@@ -200,6 +211,13 @@ pub struct SpacingTokens {
     /// its final width (#287) — previously `walker.rs`-local
     /// `BUTTON_PADDING_X_PX`.
     pub button_padding_x: f32,
+    /// Fixed text-input height (#433), mirroring shadcn `Input`'s `h-9`
+    /// (36px) the same way [`Self::button_height`] mirrors a button's own
+    /// fixed height — previously `walker::WgpuLeafMeasure::measure_text_field`
+    /// derived the height from `InputStyle`'s line-height + padding alone,
+    /// which with the recipe's small vertical padding landed well short of
+    /// shadcn's fixed box.
+    pub input_height: f32,
 }
 
 /// Two-state marker for interactive widgets. `Active` means "currently
@@ -583,6 +601,7 @@ impl Default for WgpuTheme {
             blur_radius_glass: 24.0,
             button_height: 36.0,
             button_padding_x: 16.0,
+            input_height: 36.0,
         };
         // #366: RGB channels below are shadcn's real pinned dark-mode
         // neutral-theme values (`examples/shadcn-parity/tokens.css`'s
@@ -630,6 +649,7 @@ impl Default for WgpuTheme {
             caption_on_primary: Color::rgba(0.10, 0.10, 0.10, 1.0),
             card_selected_fill: Color::rgba(0.1767, 0.1767, 0.1767, 0.96),
             input_active_fill: Color::rgba(0.1733, 0.1733, 0.1733, 0.98),
+            input: Color::rgba(1.0, 1.0, 1.0, 0.15), // --input: oklch(1 0 0 / 15%)
             surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
             scrollbar_track: Color::rgba(0.03, 0.03, 0.03, 0.55),
             swatch_stroke: Color::rgba(0.0, 0.0, 0.0, 0.35),
@@ -885,31 +905,70 @@ impl WgpuTheme {
         }
     }
 
+    /// [`InputStyle`]'s own font-size resolution (#433), distinct from the
+    /// generic [`Self::body_style`]: shadcn's real `Input` recipe sets
+    /// `text-base md:text-sm` (16px below Tailwind's `md:` breakpoint,
+    /// 14px at/above it), not a flat body-copy size unrelated to the
+    /// Input recipe. `mikui-wgpu`'s theme resolvers have no viewport-
+    /// width-aware breakpoint plumbing yet — `mikui-runtime`'s class-string
+    /// parser documents `sm:`/`md:` prefixes as a no-op (see
+    /// `crates/runtime/src/style.rs`) — so this always resolves to the
+    /// desktop (`md:text-sm`) value; the narrow-viewport `text-base`
+    /// branch is deferred (see the #433 PR description).
+    fn input_text_style(&self) -> TextStyle {
+        TextStyle {
+            // shadcn's `--text-sm`/`--text-sm--line-height`: 0.875rem
+            // (14px) with a `calc(1.25 / 0.875)` unitless line-height.
+            font_size_px: 14.0,
+            line_height_px: 20.0,
+            ..self.body_style()
+        }
+    }
+
     /// Text input chrome. `active` means focused for keyboard editing.
     pub fn input(&self, active: bool) -> InputStyle {
+        let text_style = self.input_text_style();
+        // Vertical padding centers one line of `text_style` inside the
+        // fixed `input_height` box (#433 review follow-up): a flat 1px
+        // padding left most of a 36px-tall box above the text/caret, and
+        // `text_field_editable`'s selection/caret quads are drawn at
+        // exactly `text_rect.size.height`, so an uncentered inset would
+        // have painted an oversized caret bar too. Same for both
+        // focus states — the box never resizes when focus changes.
+        let vertical_padding =
+            ((self.tokens.spacing.input_height - text_style.line_height_px) / 2.0).max(0.0);
+        let padding = Insets::symmetric(6.0, vertical_padding);
         if active {
             InputStyle {
                 fill: self.tokens.input_active_fill,
                 stroke: self.tokens.primary,
                 text_color: self.tokens.muted_foreground.with_alpha(1.0),
-                text_style: self.body_style(),
+                text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
-                padding: Insets::symmetric(6.0, 1.0),
+                padding,
                 selection_fill: self.tokens.primary.multiply_alpha(0.4),
                 caret_color: self.tokens.primary_ring,
             }
         } else {
             InputStyle {
-                fill: self.tokens.surface_sunken,
-                stroke: self.tokens.border.with_alpha(0.22),
+                // shadcn's `dark:bg-input/30` (#433): `color-mix(in oklab,
+                // var(--input) 30%, transparent)` scales `--input`'s own
+                // alpha rather than overriding it — see `ThemeTokens::input`'s
+                // doc comment for the compiled-CSS evidence.
+                fill: self.tokens.input.multiply_alpha(0.30),
+                // Full-strength `--input` (#433), not `border` — shadcn's
+                // real `Input` is `border-input`, a distinct (slightly
+                // stronger) token from the generic `border`, at full
+                // opacity rather than a further-dampened hairline.
+                stroke: self.tokens.input,
                 text_color: self.tokens.muted_foreground.with_alpha(1.0),
-                text_style: self.body_style(),
+                text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
                 selection_fill: self.tokens.primary.multiply_alpha(0.4),
                 caret_color: self.tokens.primary_ring,
-                padding: Insets::symmetric(6.0, 1.0),
+                padding,
             }
         }
     }
@@ -1441,6 +1500,7 @@ mod tests {
             blur_radius_glass: 17.0,
             button_height: 40.0,
             button_padding_x: 20.0,
+            input_height: 48.0,
         };
         let tokens = ThemeTokens {
             primary: Color::rgba(0.10, 0.50, 0.90, 1.0),
@@ -1470,6 +1530,7 @@ mod tests {
             caption_on_primary: Color::rgba(1.0, 1.0, 1.0, 1.0),
             card_selected_fill: Color::rgba(0.75, 0.80, 0.95, 1.0),
             input_active_fill: Color::rgba(0.85, 0.88, 0.98, 1.0),
+            input: Color::rgba(0.70, 0.73, 0.85, 1.0),
             surface_sunken: Color::rgba(0.80, 0.82, 0.90, 1.0),
             scrollbar_track: Color::rgba(0.75, 0.75, 0.80, 1.0),
             swatch_stroke: Color::rgba(0.30, 0.30, 0.35, 1.0),
@@ -1694,5 +1755,86 @@ mod tests {
             style.tint.a < 1.0,
             "glass_tint is the blur-mode mix color and must stay translucent"
         );
+    }
+
+    /// #433: the idle (unfocused) `Input` fill must be a faint tint, not
+    /// `surface_sunken` (a distinct, visibly-colored sunken-surface tone
+    /// the slider/progress-bar track also uses) — and its alpha must
+    /// reflect `color-mix(in oklab, var(--input) 30%, transparent)`
+    /// *scaling* `--input`'s own alpha (0.15 in the pinned dark palette),
+    /// not a flat 30%-alpha override, which would read as a visibly
+    /// filled box rather than a faint one.
+    #[test]
+    fn input_idle_fill_is_a_faint_tint_not_surface_sunken() {
+        let theme = WgpuTheme::default();
+        let idle = theme.input(false);
+        assert_ne!(idle.fill, theme.tokens.surface_sunken);
+        assert_eq!(idle.fill, theme.tokens.input.multiply_alpha(0.30));
+        assert!(
+            idle.fill.a < 0.1,
+            "a 30%-of-15%-alpha mix must stay faint (<0.1 alpha), got {}",
+            idle.fill.a
+        );
+    }
+
+    /// #433: the idle stroke must be the full-strength `--input` token
+    /// (shadcn's `border-input`, at its own native alpha), not `border`
+    /// dampened further by an extra `.with_alpha(0.22)` multiplier — the
+    /// pre-#433 input read as a near-invisible hairline.
+    #[test]
+    fn input_idle_stroke_is_full_strength_input_token() {
+        let theme = WgpuTheme::default();
+        assert_eq!(theme.input(false).stroke, theme.tokens.input);
+        assert_ne!(
+            theme.tokens.input, theme.tokens.border,
+            "`--input` and `--border` are distinct shadcn tokens (15% vs 10% \
+             alpha in the pinned dark palette) — the fixture must actually \
+             exercise that distinction"
+        );
+    }
+
+    /// #433: `Input`'s font size/line-height must be its own resolution,
+    /// distinct from the generic `body_style()` (previously a flat,
+    /// unrelated 13px) — and identical regardless of focus, since the box
+    /// must not resize when a field gains or loses focus.
+    #[test]
+    fn input_text_style_differs_from_body_style_and_is_focus_invariant() {
+        let theme = WgpuTheme::default();
+        let idle_text_style = theme.input(false).text_style;
+        assert_eq!(idle_text_style, theme.input(true).text_style);
+        assert_ne!(
+            idle_text_style.font_size_px,
+            theme.body_style().font_size_px
+        );
+        assert_eq!(idle_text_style.font_size_px, 14.0);
+        assert_eq!(idle_text_style.line_height_px, 20.0);
+    }
+
+    /// #433 review follow-up: a flat 1px vertical padding left most of the
+    /// fixed `input_height` box above the text — `text_field_editable`'s
+    /// caret/selection quads are drawn at exactly `text_rect.size.height`,
+    /// so an off-center inset paints an oversized caret too. Padding must
+    /// vertically center one line of `text_style` in the box, for both
+    /// focus states.
+    #[test]
+    fn input_padding_centers_one_line_in_the_fixed_height_box() {
+        let theme = WgpuTheme::default();
+        for active in [false, true] {
+            let style = theme.input(active);
+            let text_rect_height =
+                theme.tokens.spacing.input_height - style.padding.top - style.padding.bottom;
+            assert!(
+                (text_rect_height - style.text_style.line_height_px).abs() < 0.01,
+                "active={active}: padding-inset height {text_rect_height} must equal \
+                 one line ({}), got top={} bottom={}",
+                style.text_style.line_height_px,
+                style.padding.top,
+                style.padding.bottom
+            );
+            assert_eq!(
+                style.padding.top, style.padding.bottom,
+                "active={active}: vertical padding must be symmetric to center the line"
+            );
+        }
     }
 }
