@@ -45,6 +45,11 @@ web-sys = { workspace = true, features = [
     # (`writeText`/`readText`) are called directly.
     "Navigator",
     "Clipboard",
+    # Caret-blink timer (#425/#444) — `Window::performance()` is the
+    # wasm-safe clock `mikui-web` anchors the shared `mikui_runtime::
+    # animation` primitive against (`std::time::Instant` panics on
+    # `wasm32-unknown-unknown`).
+    "Performance",
 ] }
 js-sys = { workspace = true }
 thiserror = { workspace = true }

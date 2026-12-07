@@ -17,6 +17,11 @@
 //! - [`diff_keyed`] — minimal add/remove/reorder/update operations for a
 //!   shuffled keyed child list (#268); pairs with [`AppTree::reorder_children`]
 //!   to apply the result.
+//! - [`Animation`] / [`advance`] (#425) — a backend-agnostic
+//!   `{duration, oneshot, easing}` state-transition value type plus the
+//!   pure per-tick driver every backend ports its own timers onto, e.g.
+//!   [`caret_blink`]/[`caret_visible`] for the caret-blink timer #351/#444
+//!   used to hand-roll per backend.
 //! - JSON snapshots (feature `snapshot`) — canonical, key-sorted
 //!   serializations used by the parity tests to prove Rust, C, and Python
 //!   constructions all produce the same tree.
@@ -40,6 +45,7 @@
 //! arrives.
 
 pub mod actions;
+pub mod animation;
 pub mod diff;
 pub mod props;
 pub mod style;
@@ -49,6 +55,9 @@ pub mod tree;
 pub mod snapshot;
 
 pub use actions::{ActionId, ActionRegistry, LocalAction, RuntimeCtx, RuntimeSignal};
+pub use animation::{
+    advance, caret_blink, caret_visible, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,
+};
 pub use diff::{diff_keyed, DiffOp};
 pub use props::{
     ButtonVariant, ButtonVariantParseError, ImageFit, ImageFormat, TextVariant,

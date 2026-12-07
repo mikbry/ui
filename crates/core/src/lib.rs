@@ -24,6 +24,10 @@
 //! - **Platform services** ([`platform::PlatformHost`]) — the contract a
 //!   host implements so mikui can reach the OS clipboard / native share sheet
 //!   without touching platform APIs itself.
+//! - **Animation primitive** ([`animation::Animation`], [`animation::advance`])
+//!   — a backend-agnostic state-transition value type + pure per-tick
+//!   driver (#425), re-exported from `mikui-runtime` the same way
+//!   [`style::StyleClass`] is.
 //!
 //! ## What does *not* belong here
 //!
@@ -38,6 +42,7 @@
 //! reaching for a backend type while editing `mikui-core`, that is the cue to
 //! move the code out of core.
 
+pub mod animation;
 pub mod components;
 pub mod error;
 pub mod event;
@@ -74,6 +79,11 @@ pub mod prelude {
 
     // Platform services (clipboard, native share) — see `platform` module docs.
     pub use crate::platform::{NoopPlatformHost, PlatformHost, ShareRequest};
+
+    // Animation primitive (#425) — see `animation` module docs.
+    pub use crate::animation::{
+        advance, caret_blink, caret_visible, Animation, Easing, CARET_BLINK_HALF_PERIOD_MS,
+    };
 
     // Other modules
     pub use crate::event::*;
