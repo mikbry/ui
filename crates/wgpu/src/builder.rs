@@ -265,7 +265,16 @@ impl<'a, T> UiBuilder<'a, T> {
     where
         T: Copy,
     {
-        let row_height: f32 = 60.0;
+        // The input box's height must match `WgpuTheme::input`'s own
+        // `spacing.input_height` token (#433 review follow-up): that
+        // resolver centers `InputStyle::text_style` inside a box of exactly
+        // that height, so a shorter, hardcoded box here (the pre-#433 20px)
+        // would inset the *same* padding into a too-short rect and clip the
+        // glyphs. The row's own height grows to match, and the steppers
+        // shift down by the same amount so nothing overlaps.
+        let input_height = self.theme.tokens.spacing.input_height;
+        let stepper_size = 20.0_f32;
+        let row_height: f32 = 5.0 + input_height + 6.0 + stepper_size + 8.0;
         let row_rect = self.reserve_row(row_height);
         components::card(self.scene, row_rect, self.theme.card());
         components::label(
@@ -281,7 +290,7 @@ impl<'a, T> UiBuilder<'a, T> {
                 row_rect.origin.x + row_rect.size.width - input_width - 10.0,
                 row_rect.origin.y + 5.0,
             ),
-            Size::new(input_width, 20.0),
+            Size::new(input_width, input_height),
         );
         components::text_field(
             self.scene,
@@ -298,7 +307,6 @@ impl<'a, T> UiBuilder<'a, T> {
             return self.gap(6.0);
         };
 
-        let stepper_size = 20.0_f32;
         let stepper_y = row_rect.origin.y + row_height - stepper_size - 8.0;
         let plus_rect = Rect::new(
             Point::new(
