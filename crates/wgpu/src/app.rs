@@ -329,8 +329,9 @@ pub struct WgpuApp {
     /// the signal, written directly by `apply_tab_press`.
     #[cfg(not(target_arch = "wasm32"))]
     focused_node: Option<NodeId>,
-    /// Anchor instant for the caret blink's phase (#351): `caret_on`
-    /// (below) toggles every [`CARET_BLINK_HALF_PERIOD_MS`] since this
+    /// Anchor instant for the caret blink's phase (#351):
+    /// [`mikui_runtime::animation::caret_visible`] toggles every
+    /// [`mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS`] since this
     /// instant, so the blink phase is a pure function of elapsed time
     /// rather than a mutable toggle a frame could increment twice (or
     /// zero times) depending on how many `about_to_wait` ticks land
@@ -455,31 +456,20 @@ fn winit_cursor_icon(cursor: PointerCursor) -> CursorIcon {
     }
 }
 
-/// Caret blink half-period in milliseconds (#351) — one on/off half-cycle;
-/// the standard ~500ms a desktop text caret sits in each state (the common
-/// Windows/macOS/GTK default range).
-#[cfg(not(target_arch = "wasm32"))]
-const CARET_BLINK_HALF_PERIOD_MS: u64 = 500;
-
-/// Pure caret-blink phase (#351): a 50%-duty-cycle square wave with no
-/// mutable toggle state, so every caller computing it from the same
-/// `elapsed` agrees — `on_about_to_wait_tick` (deciding whether to wake)
-/// and `try_rebuild_scene_from_tree` (deciding whether to paint) can never
-/// drift out of sync the way a separately-incremented bool could.
-#[cfg(not(target_arch = "wasm32"))]
-fn caret_on(elapsed: std::time::Duration) -> bool {
-    (elapsed.as_millis() / CARET_BLINK_HALF_PERIOD_MS as u128).is_multiple_of(2)
-}
-
-/// The next instant `caret_on` flips, given it last computed `elapsed` at
-/// `anchor + elapsed` (#351) — used to arm `ControlFlow::WaitUntil` so the
-/// event loop wakes exactly on the next transition instead of polling.
+/// The next instant the caret blink's phase
+/// ([`mikui_runtime::animation::caret_visible`]) flips, given it last
+/// computed `elapsed` at `anchor + elapsed` (#351, ported onto the shared
+/// animation primitive by #425) — used to arm `ControlFlow::WaitUntil` so
+/// the event loop wakes exactly on the next transition instead of polling.
+/// Stays local (not part of `mikui_runtime::animation`) since arming a
+/// winit `ControlFlow` is native-only wake-scheduling, not part of the
+/// portable primitive itself — see that module's own "Deferred" docs.
 #[cfg(not(target_arch = "wasm32"))]
 fn next_caret_blink_deadline(
     anchor: std::time::Instant,
     elapsed: std::time::Duration,
 ) -> std::time::Instant {
-    let half_period_ms = CARET_BLINK_HALF_PERIOD_MS as u128;
+    let half_period_ms = mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS as u128;
     let periods_elapsed = elapsed.as_millis() / half_period_ms;
     let next_boundary_ms = (periods_elapsed + 1) * half_period_ms;
     anchor + std::time::Duration::from_millis(next_boundary_ms as u64)
@@ -945,7 +935,8 @@ impl WgpuApp {
                 // frozen wherever it happened to land — a steady caret, as
                 // before #351, is strictly better than that for a host with
                 // no driver to ever toggle it again.
-                caret_visible: self.state.is_none() || caret_on(self.caret_blink_anchor.elapsed()),
+                caret_visible: self.state.is_none()
+                    || mikui_runtime::animation::caret_visible(self.caret_blink_anchor.elapsed()),
             };
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();
@@ -3277,7 +3268,7 @@ impl WgpuApp {
         }
 
         let elapsed = self.caret_blink_anchor.elapsed();
-        let now_visible = caret_on(elapsed);
+        let now_visible = mikui_runtime::animation::caret_visible(elapsed);
         if self.caret_blink_last_visible != Some(now_visible) {
             self.caret_blink_last_visible = Some(now_visible);
             self.caret_blink_redraw_pending = true;
@@ -3294,31 +3285,36 @@ mod tests {
     use super::*;
     use crate::Size;
 
-    /// Pure 50%-duty-cycle square wave (#351): "on" for the first half
-    /// of each period, "off" for the second, with no mutable toggle state
-    /// to drift — exercised directly with hand-built `Duration`s rather
-    /// than a real clock, matching `on_about_to_wait_tick`'s own tests
-    /// (which never drive a live `ActiveEventLoop`).
+    /// Integration guard (#425): `WgpuApp` itself must agree with
+    /// `mikui_runtime::animation::caret_visible` at the exact boundaries
+    /// `on_about_to_wait_tick`/`rebuild_scene_from_tree` rely on — the
+    /// primitive's own duty-cycle math is covered in
+    /// `mikui_runtime::animation`'s unit tests; this just confirms nothing
+    /// in this crate shadows or diverges from it.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn caret_on_toggles_every_half_period() {
+        use mikui_runtime::animation::{caret_visible, CARET_BLINK_HALF_PERIOD_MS};
         use std::time::Duration;
 
-        assert!(caret_on(Duration::from_millis(0)), "phase starts visible");
         assert!(
-            caret_on(Duration::from_millis(CARET_BLINK_HALF_PERIOD_MS - 1)),
+            caret_visible(Duration::from_millis(0)),
+            "phase starts visible"
+        );
+        assert!(
+            caret_visible(Duration::from_millis(CARET_BLINK_HALF_PERIOD_MS - 1)),
             "still visible just before the first half-period boundary"
         );
         assert!(
-            !caret_on(Duration::from_millis(CARET_BLINK_HALF_PERIOD_MS)),
+            !caret_visible(Duration::from_millis(CARET_BLINK_HALF_PERIOD_MS)),
             "flips at the first half-period boundary"
         );
         assert!(
-            !caret_on(Duration::from_millis(2 * CARET_BLINK_HALF_PERIOD_MS - 1)),
+            !caret_visible(Duration::from_millis(2 * CARET_BLINK_HALF_PERIOD_MS - 1)),
             "still hidden just before the second boundary"
         );
         assert!(
-            caret_on(Duration::from_millis(2 * CARET_BLINK_HALF_PERIOD_MS)),
+            caret_visible(Duration::from_millis(2 * CARET_BLINK_HALF_PERIOD_MS)),
             "flips back to visible at the second boundary (one full period)"
         );
     }
@@ -3326,6 +3322,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn next_caret_blink_deadline_lands_exactly_on_the_next_boundary() {
+        use mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS;
         use std::time::Duration;
 
         let anchor = std::time::Instant::now();
@@ -3398,11 +3395,11 @@ mod tests {
         // Backdate the anchor well into the blink-off half-period.
         app.caret_blink_anchor = std::time::Instant::now()
             .checked_sub(std::time::Duration::from_millis(
-                CARET_BLINK_HALF_PERIOD_MS + 250,
+                mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS + 250,
             ))
             .expect("backdating under a second never underflows");
         assert!(
-            !caret_on(app.caret_blink_anchor.elapsed()),
+            !mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
             "sanity: the backdated anchor must actually land in the off phase"
         );
 
