@@ -1008,9 +1008,26 @@ impl WgpuApp {
                 }
             }
             if !self.update_hovered_node() {
+                // #445 follow-up (codex review): a rebuild's own fresh
+                // `hit_tests` can move a different control under a
+                // *stationary* cursor — same "the caller that triggered
+                // this rebuild doesn't know to recheck" rationale as
+                // `update_hovered_node`'s own call just above (#294
+                // review follow-up), and the same confirmed repro shape:
+                // scrolling a `Button` under a motionless pointer left a
+                // stale I-beam/pointer/default cursor showing until the
+                // next real `CursorMoved`, because `update_cursor_icon`
+                // was only ever wired into `WindowEvent::CursorMoved`/
+                // `CursorLeft`. Calling it here, against this pass's own
+                // just-replaced `self.hit_tests`, covers every other
+                // dirty-tree rebuild path (scroll, resize, focus, an
+                // action firing a layout change, …) without scattering a
+                // call into each of their own event handlers individually.
+                self.update_cursor_icon();
                 return true;
             }
         }
+        self.update_cursor_icon();
         true
     }
 
@@ -5123,6 +5140,93 @@ mod tests {
             app.hovered_node,
             Some(beta_node),
             "hover must move to the newly-positioned button even though the mouse never moved"
+        );
+    }
+
+    /// #445 follow-up (codex review): same stationary-pointer shape as
+    /// [`scrolling_under_a_stationary_cursor_moves_hover_to_the_newly_positioned_button`]
+    /// (#294/PR #360) above, but for `current_cursor` — a `Button` that
+    /// scrolls under a motionless pointer must flip the resolved cursor
+    /// icon to `Pointer` too, even though no `WindowEvent::CursorMoved`
+    /// ever fires. Before this fix, `update_cursor_icon` was wired only
+    /// into `CursorMoved`/`CursorLeft`, so `try_rebuild_scene_from_tree`'s
+    /// own wheel-driven rebuild never touched it — exactly the reviewer's
+    /// own confirmed repro (scrolling a button under a fixed pointer left
+    /// a stale icon showing). `update_cursor_icon` is called exactly once
+    /// up front, mirroring where a real `CursorMoved` would have landed
+    /// before the scroll — never again after that, so the only thing
+    /// left to move the cursor to `Pointer` is the plain
+    /// `apply_wheel_to_scroll_area` + `rebuild_scene_from_tree` sequence
+    /// `WindowEvent::MouseWheel`'s own arm runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scrolling_a_button_under_a_stationary_pointer_updates_the_cursor_icon() {
+        use crate::types::Point;
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, View};
+
+        // Same one-button-tall box as the hover regression test above: a
+        // full scroll swaps which button occupies the stationary point.
+        // Only `Beta` carries an action — `Alpha` hit-tests but resolves
+        // to `Default` (no action), so the transition to `Pointer` can
+        // only come from `Beta` actually landing under the cursor.
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-9").child(
+                View::new()
+                    .child(Button::new("Alpha"))
+                    .child(Button::new("Beta").on_press(|| {})),
+            ),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+
+        let stationary = Point::new(scroll_rect.origin.x + 32.0, scroll_rect.origin.y + 18.0);
+        let effective = app.cursor_scale_factor();
+        app.pointer.update_cursor_raw(
+            stationary.x as f64 * effective,
+            stationary.y as f64 * effective,
+        );
+        // The one and only cursor-icon recompute in this whole test —
+        // standing in for the real `CursorMoved` handler's own call,
+        // which would have run once, before the scroll below.
+        app.update_cursor_icon();
+        let alpha_node = crate::pointer::hit_test(&app.hit_tests, stationary)
+            .expect("the stationary point must be hit-testable before any scroll")
+            .node;
+        assert_eq!(
+            app.current_cursor,
+            PointerCursor::Default,
+            "sanity: Alpha has no action, so the stationary cursor starts out Default"
+        );
+
+        assert!(
+            app.apply_wheel_to_scroll_area(MouseScrollDelta::LineDelta(0.0, -3.0)),
+            "a wheel event over the ScrollArea must change its stored offset"
+        );
+        assert!(app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0);
+
+        // The real `WindowEvent::MouseWheel` arm's own call. No cursor
+        // motion, no explicit `update_cursor_icon` call here — this is
+        // exactly the call the fix adds inside `try_rebuild_scene_from_tree`.
+        app.rebuild_scene_from_tree();
+
+        let beta_node = crate::pointer::hit_test(&app.hit_tests, stationary)
+            .expect("the stationary point must be hit-testable after scrolling")
+            .node;
+        assert_ne!(
+            beta_node, alpha_node,
+            "sanity: a different node now occupies the stationary point"
+        );
+        assert_eq!(
+            app.current_cursor,
+            PointerCursor::Pointer,
+            "the actionable button that scrolled under the stationary pointer \
+             must flip the cursor icon even though the mouse never moved"
         );
     }
 

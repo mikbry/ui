@@ -386,7 +386,6 @@ impl CanvasApp {
                 Some(NodeKind::Button(b)) if !b.disabled
             )
         });
-        self.update_cursor_icon();
         let options = WalkOptions {
             viewport,
             theme: self.theme,
@@ -418,6 +417,17 @@ impl CanvasApp {
             }
         };
         self.hit_tests = output.hit_tests;
+        // #445 follow-up (codex review): must run against *this* walk's
+        // fresh `hit_tests`, not the previous frame's — unlike the native
+        // `WgpuApp::update_cursor_icon` call sites (each already gated on
+        // a rebuild having just replaced `self.hit_tests`), this method
+        // rebuilds unconditionally on every call, so computing the cursor
+        // before this assignment would resolve it one frame stale on
+        // every layout-affecting change, not just a real pointer move —
+        // the same stale-cursor shape the reviewer's repro caught
+        // natively for a stationary-pointer scroll, here for every
+        // `rebuild_and_render` call regardless of what triggered it.
+        self.update_cursor_icon();
         self.scroll_areas = output
             .layouts
             .iter()
