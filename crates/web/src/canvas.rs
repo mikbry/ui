@@ -17,8 +17,12 @@
 //!   (including the unsupported-adapter error contract), per-frame scene
 //!   rebuild + draw, resize/device-pixel-ratio tracking, pointer/wheel
 //!   input, click-to-focus + keyboard text editing for a canvas
-//!   `TextField` (#372), keyboard Tab-focus traversal (#391) — routed
-//!   through the same backend-neutral state machines
+//!   `TextField` (#372), keyboard Tab-focus traversal (#391), real-OS-
+//!   clipboard Ctrl/Cmd+C/X/V (#447, routed through a [`WebClipboardHost`]
+//!   — a [`mikui_core::platform::PlatformHost`] implementation, same seam
+//!   the native `WgpuApp` routes through, rather than either backend
+//!   calling an OS/browser clipboard API inline) — routed through the
+//!   same backend-neutral state machines
 //!   ([`mikui_wgpu::PointerState`], [`mikui_wgpu::ScrollState`],
 //!   [`mikui_wgpu::text_edit::TextEditState`]) the native `InputRouter`
 //!   (#176) is itself built from — and, as of #374 review round 5, the
@@ -246,6 +250,66 @@ struct CanvasApp {
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
+    /// The real-OS-clipboard seam (#447) a focused `TextField`'s
+    /// Ctrl/Cmd+C/X/V routes through — [`WebClipboardHost`] in practice,
+    /// never swapped at runtime today, but typed as the trait object
+    /// (matching the native `WgpuApp::platform_host` field) rather than
+    /// the concrete type so [`CanvasApp::on_key_down`]'s dispatch code
+    /// doesn't need to know which implementation it's holding.
+    platform_host: Rc<dyn mikui_core::platform::PlatformHost>,
+    /// Set by [`CanvasApp::on_key_down`] when it returns `true` to signal
+    /// an async clipboard dispatch is needed (#447 review follow-up):
+    /// Ctrl+V and Ctrl+X both need one (`PlatformHost::paste_from_clipboard`/
+    /// `copy_to_clipboard_then` are both callback-based for exactly this
+    /// reason — see their own docs), but with different post-resolution
+    /// behavior, so `on_key_down`'s own `bool` return can't carry enough
+    /// information by itself. [`wire_listeners`]'s keydown closure reads
+    /// (and clears) this immediately after `on_key_down` returns `true`,
+    /// then dispatches to [`spawn_clipboard_paste`]/[`spawn_clipboard_cut`]
+    /// accordingly. Always `None` again by the time `on_key_down` next
+    /// runs — a key that fires a second clipboard shortcut before the
+    /// first one's callback has resolved simply overwrites it, the same
+    /// "last request wins" tradeoff every other single-flight async
+    /// dispatch in this module already makes.
+    pending_clipboard_op: Option<PendingClipboardOp>,
+}
+
+/// A focused `TextField`'s `(value, caret, anchor)` at some prior point in
+/// time, plus the field's own [`NodeId`] (#447 review follow-up). Lets a
+/// deferred/async clipboard callback (currently only
+/// [`spawn_clipboard_cut`]'s) tell whether the field it's about to mutate
+/// is still in exactly the state it captured it in, rather than blindly
+/// trusting that nothing changed while the real OS clipboard write was in
+/// flight.
+#[derive(Clone, PartialEq, Debug)]
+struct FocusedTextFieldSnapshot {
+    field: NodeId,
+    value: String,
+    caret: usize,
+    anchor: Option<usize>,
+}
+
+/// What async clipboard follow-up (#447 review follow-up)
+/// [`wire_listeners`]'s keydown closure must dispatch after
+/// [`CanvasApp::on_key_down`] returns `true` signaling one is pending —
+/// see [`CanvasApp::pending_clipboard_op`]'s own doc for why a plain
+/// `bool` isn't enough.
+enum PendingClipboardOp {
+    /// Ctrl/Cmd+V: dispatch [`spawn_clipboard_paste`] with the snapshot
+    /// the paste must still match once the clipboard read resolves —
+    /// same reasoning as `Cut`'s own snapshot below (review follow-up:
+    /// without this, a paste that outlives a refocus to a different
+    /// field would land in whichever field happens to be focused when
+    /// the read settles, not the one Ctrl/Cmd+V was actually pressed in).
+    Paste { snapshot: FocusedTextFieldSnapshot },
+    /// Ctrl/Cmd+X: dispatch [`spawn_clipboard_cut`] with the selection
+    /// text already read (`attempt_copy`-free — collecting it is a pure
+    /// `AppTree` read, no reason to defer it) and the snapshot the delete
+    /// must still match once the clipboard write resolves.
+    Cut {
+        snapshot: FocusedTextFieldSnapshot,
+        text: String,
+    },
 }
 
 impl CanvasApp {
@@ -777,19 +841,42 @@ impl CanvasApp {
             .set_text_field_value(node_id, &value, caret, Some(anchor));
     }
 
-    /// DOM `keydown` entry point for canvas keyboard text editing (#372)
-    /// and Tab-focus traversal (#391). Escape, then Tab, are both handled
-    /// before [`apply_focused_text_field_key`] — same precedence as the
-    /// native `WgpuApp`'s own top-level `Escape`/`Tab` handling in its
+    /// DOM `keydown` entry point for canvas keyboard text editing (#372),
+    /// Tab-focus traversal (#391), and real-OS-clipboard copy/cut/paste
+    /// (#447, routed through `self.platform_host` — see
+    /// [`mikui_core::platform::PlatformHost`]'s own module doc for why
+    /// neither this nor the native `WgpuApp` ever call an OS/browser
+    /// clipboard API directly). Escape, then Tab, are both handled before
+    /// [`apply_focused_text_field_key`] — same precedence as the native
+    /// `WgpuApp`'s own top-level `Escape`/`Tab` handling in its
     /// `WindowEvent::KeyboardInput` match, so Tab always moves focus
     /// (never types a tab character into a field) and Escape always blurs
     /// whichever field is focused, rather than either being just another
-    /// key [`apply_focused_text_field_key`] might decline. Every other key
-    /// only has an effect while a `TextField` is focused;
+    /// key [`apply_focused_text_field_key`] might decline. Ctrl/Cmd+C/X/V
+    /// are handled next, *before* [`apply_focused_text_field_key`] too —
+    /// same reason as Escape/Tab: that function's own #329 guard treats
+    /// every unassigned Ctrl/Cmd-held key as a no-op, so these three must
+    /// be intercepted here or they'd never reach a handler at all. Every
+    /// other key only has an effect while a `TextField` is focused;
     /// `event.prevent_default()` fires only when something was actually
     /// applied, so e.g. Tab still moves real DOM focus off the canvas when
     /// [`CanvasApp::apply_tab_press`] finds nothing focusable.
-    fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) {
+    ///
+    /// Ctrl/Cmd+C goes through `self.platform_host.copy_to_clipboard`
+    /// synchronously and never mutates anything, so it's handled
+    /// entirely inline here. Ctrl/Cmd+X and +V instead set
+    /// [`Self::pending_clipboard_op`] and return `true`, expecting
+    /// [`wire_listeners`]'s `keydown` closure — this method's only
+    /// caller — to dispatch [`spawn_clipboard_cut`]/[`spawn_clipboard_paste`]
+    /// (review follow-up on #447): both need the real clipboard write/read
+    /// to actually *resolve*, not merely be requested, before deciding
+    /// whether to mutate — `PlatformHost::copy_to_clipboard_then`/
+    /// `paste_from_clipboard` are both callback-based for exactly this
+    /// reason (a web host's real clipboard access is `Promise`-based),
+    /// and nothing about applying an eventual callback result to
+    /// `self.core` can happen from inside this `&mut self` call without
+    /// first returning from it. Every other path returns `false`.
+    fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> bool {
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
@@ -815,7 +902,7 @@ impl CanvasApp {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
-            return;
+            return false;
         }
 
         if key == Key::Tab {
@@ -823,7 +910,49 @@ impl CanvasApp {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
-            return;
+            return false;
+        }
+
+        let ctrl_or_cmd = event.ctrl_key() || event.meta_key();
+        if ctrl_or_cmd && self.core.tree().focused_text_field().is_some() {
+            match key {
+                Key::Char('c') | Key::Char('C') => {
+                    event.prevent_default();
+                    let platform_host = Rc::clone(&self.platform_host);
+                    apply_copy_shortcut(self.core.tree(), |text| {
+                        let _ = platform_host.copy_to_clipboard(text);
+                    });
+                    return false;
+                }
+                Key::Char('x') | Key::Char('X') => {
+                    event.prevent_default();
+                    let Some(text) = copy_focused_text_field_selection(self.core.tree()) else {
+                        return false;
+                    };
+                    // #447 review regression: the snapshot here is what
+                    // `delete_focused_text_field_selection_if_unchanged`
+                    // re-checks once the deferred write resolves — see
+                    // `spawn_clipboard_cut`'s own doc.
+                    let Some(snapshot) = focused_text_field_snapshot(self.core.tree()) else {
+                        return false;
+                    };
+                    self.pending_clipboard_op = Some(PendingClipboardOp::Cut { snapshot, text });
+                    return true;
+                }
+                Key::Char('v') | Key::Char('V') => {
+                    event.prevent_default();
+                    // #447 review regression: the snapshot here is what
+                    // `paste_into_focused_text_field_if_unchanged`
+                    // re-checks once the deferred read resolves — see
+                    // `spawn_clipboard_paste`'s own doc.
+                    let Some(snapshot) = focused_text_field_snapshot(self.core.tree()) else {
+                        return false;
+                    };
+                    self.pending_clipboard_op = Some(PendingClipboardOp::Paste { snapshot });
+                    return true;
+                }
+                _ => {}
+            }
         }
 
         let handled = apply_focused_text_field_key(
@@ -837,6 +966,7 @@ impl CanvasApp {
             event.prevent_default();
             self.rebuild_and_render();
         }
+        false
     }
 
     /// DOM `blur` entry point (#372): the canvas itself losing real DOM
@@ -1401,11 +1531,18 @@ fn key_from_dom_key_string(dom_key: &str) -> Key {
 /// node is disabled or has gone stale, or `key` isn't one this path
 /// handles — including every other Ctrl/Cmd-held key with no shortcut of
 /// its own, which must stay a no-op rather than fall through to insertion
-/// (same #329 guard the native method applies). Deliberately out of scope
-/// here, same as natively: real OS clipboard and IME composition —
-/// `TextEditState::copy`/`cut`/`paste`/`set_composing` remain exactly as
-/// shipped, just not yet wired to a live OS clipboard or an `Ime`-shaped
-/// DOM event from this entry point.
+/// (same #329 guard the native method applies). This function itself has
+/// no Ctrl/Cmd+C/X/V shortcut — a direct call with one of those three
+/// falls into that same no-shortcut no-op guard and returns `false`, same
+/// as e.g. Ctrl+Z. In real usage, [`CanvasApp::on_key_down`] intercepts
+/// all three *before* ever calling this function (#447) — routing them
+/// through [`copy_focused_text_field_selection`]/
+/// [`delete_focused_text_field_selection`]/[`paste_into_focused_text_field`]
+/// and `self.platform_host` instead — so this function's own guard is a
+/// defense-in-depth backstop, not the real dispatch path for them. IME
+/// composition stays deliberately out of scope, same as natively —
+/// `TextEditState::set_composing` remains exactly as shipped, just not
+/// yet wired to an `Ime`-shaped DOM event from this entry point.
 fn apply_focused_text_field_key(
     tree: &mut AppTree,
     key: &Key,
@@ -1445,6 +1582,423 @@ fn apply_focused_text_field_key(
 
     tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
     true
+}
+
+/// Snapshots the focused `TextField`'s `(id, value, caret, anchor)`
+/// (#447 review follow-up), the read shared by
+/// [`copy_focused_text_field_selection`] and the deferred-cut path
+/// ([`CanvasApp::on_key_down`]'s Ctrl/Cmd+X arm,
+/// [`delete_focused_text_field_selection_if_unchanged`]). Returns `None`
+/// when nothing is focused or the focused node is disabled or has gone
+/// stale.
+fn focused_text_field_snapshot(tree: &AppTree) -> Option<FocusedTextFieldSnapshot> {
+    let field = tree.focused_text_field()?;
+    match tree.get(field).map(|n| &n.kind) {
+        Some(NodeKind::TextField(f)) if !f.disabled => Some(FocusedTextFieldSnapshot {
+            field,
+            value: f.value.clone(),
+            caret: f.caret,
+            anchor: f.anchor,
+        }),
+        _ => None,
+    }
+}
+
+/// Ctrl/Cmd+C's and +X's shared read-only half (#447): extract the
+/// focused `TextField`'s selection via `TextEditState::copy`, same
+/// `from_parts`-on-the-node's-current-value shape as
+/// [`apply_focused_text_field_key`]. Never mutates `tree` — Ctrl+C never
+/// needs to; Ctrl+X's destructive half is the separate
+/// [`delete_focused_text_field_selection`]/
+/// [`delete_focused_text_field_selection_if_unchanged`], deliberately not
+/// run here — see [`CanvasApp::on_key_down`]'s own doc for why the two
+/// must be ordered around the real clipboard write rather than combined.
+///
+/// Returns `None` when nothing is focused, the focused node is disabled
+/// or has gone stale, or there is no selection — same as a real OS text
+/// field, where Ctrl+C/X with nothing selected is a no-op the OS
+/// clipboard never even sees.
+fn copy_focused_text_field_selection(tree: &AppTree) -> Option<String> {
+    let snapshot = focused_text_field_snapshot(tree)?;
+    TextEditState::from_parts(snapshot.value, snapshot.caret, snapshot.anchor).copy()
+}
+
+/// Ctrl/Cmd+X's destructive half (#447): delete the focused `TextField`'s
+/// current selection via `TextEditState::cut`, same `from_parts`/
+/// `set_text_field_value` shape as [`apply_focused_text_field_key`].
+/// Separate from [`copy_focused_text_field_selection`] (which never
+/// mutates) so a caller can order the real clipboard write *before* this
+/// — see [`CanvasApp::on_key_down`]'s own doc for why that ordering
+/// matters: deleting a selection the OS clipboard never actually received
+/// would be silent data loss, a regression #447 must not introduce.
+/// Returns `false` in the same cases [`copy_focused_text_field_selection`]
+/// returns `None` in.
+fn delete_focused_text_field_selection(tree: &mut AppTree) -> bool {
+    let Some(id) = tree.focused_text_field() else {
+        return false;
+    };
+    let Some((value, caret, anchor)) = (match tree.get(id).map(|n| &n.kind) {
+        Some(NodeKind::TextField(f)) if !f.disabled => Some((f.value.clone(), f.caret, f.anchor)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let mut state = TextEditState::from_parts(value, caret, anchor);
+    if state.cut().is_none() {
+        return false;
+    }
+    tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
+    true
+}
+
+/// Ctrl/Cmd+X's *deferred* destructive half (#447 review follow-up),
+/// used by [`spawn_clipboard_cut`] once its real OS clipboard write has
+/// actually resolved rather than merely been dispatched (see that
+/// function's own doc, and [`mikui_core::platform::PlatformHost::
+/// copy_to_clipboard_then`]'s, for why the write can't be assumed done
+/// by the time [`CanvasApp::on_key_down`] returns). By the time the
+/// write resolves, the user may have blurred, retyped, or re-selected —
+/// deleting "whatever is currently selected" at that point could delete
+/// text the clipboard write was never actually about. This only deletes
+/// when the focused field's current `(id, value, caret, anchor)` still
+/// matches `snapshot` *exactly*; otherwise it's a no-op, same as
+/// [`delete_focused_text_field_selection`]'s own no-op cases.
+fn delete_focused_text_field_selection_if_unchanged(
+    tree: &mut AppTree,
+    snapshot: &FocusedTextFieldSnapshot,
+) -> bool {
+    if focused_text_field_snapshot(tree).as_ref() != Some(snapshot) {
+        return false;
+    }
+    delete_focused_text_field_selection(tree)
+}
+
+/// Ctrl/Cmd+C's full dispatch (#447): read the focused `TextField`'s
+/// selection and, if there is one, hand it to `attempt_copy` — which
+/// stands in for `platform_host.copy_to_clipboard` (not reachable from a
+/// pure `AppTree`-only function). Never mutates `tree`; `attempt_copy`'s
+/// result is otherwise unused — split out of [`CanvasApp::on_key_down`]
+/// purely so the "is there a selection at all" decision is unit-testable
+/// without a real `CanvasApp`/GPU device, same reasoning
+/// [`focus_or_blur_text_field`]'s own doc gives for an analogous split.
+///
+/// Ctrl/Cmd+X does **not** go through this — see
+/// [`CanvasApp::on_key_down`]'s own doc for why its delete must be
+/// deferred until the real clipboard write actually resolves
+/// ([`spawn_clipboard_cut`]/[`delete_focused_text_field_selection_if_unchanged`]),
+/// which this synchronous, no-mutation shape can't express.
+fn apply_copy_shortcut(tree: &AppTree, attempt_copy: impl FnOnce(&str)) {
+    if let Some(text) = copy_focused_text_field_selection(tree) {
+        attempt_copy(&text);
+    }
+}
+
+/// Ctrl/Cmd+V's post-callback half (#447): apply clipboard `text` at the
+/// focused `TextField`'s caret via `TextEditState::paste`, same
+/// `from_parts`/`set_text_field_value` shape as
+/// [`apply_focused_text_field_key`]. Takes `text` rather than reading the
+/// real OS clipboard itself — [`PlatformHost::paste_from_clipboard`] is
+/// callback-based (the web implementation's `navigator.clipboard.readText()`
+/// is `Promise`-based), so [`spawn_clipboard_paste`] calls this only once
+/// that callback fires, re-reading whatever is focused *now* rather than
+/// trusting state captured when Ctrl/Cmd+V first fired — the user could
+/// have blurred, or focused a different field, by the time it does.
+///
+/// Returns whether anything was applied — `false` (same cases as
+/// [`copy_focused_text_field_selection`]) when nothing is focused or the
+/// focused node is disabled or has gone stale; unlike that function,
+/// there's no selection-less no-op case here, since pasting with no
+/// selection is still a valid insertion at the caret. An **empty**
+/// `text` is a no-op too (review follow-up on #447) — `navigator.
+/// clipboard.readText()` resolves to `""` when the real clipboard holds
+/// only an image or a file, not a data-loss signal the way an `Err`
+/// from [`PlatformHost::paste_from_clipboard`] is; without this check,
+/// Ctrl+V while such a clipboard is held would silently delete an
+/// existing selection and insert nothing, unlike a native text field
+/// (`arboard::Clipboard::get_text` already returns `Err` for non-text
+/// content, so `mikui-wgpu`'s native clipboard-shortcut dispatch never
+/// hits this case).
+///
+/// [`PlatformHost::paste_from_clipboard`]: mikui_core::platform::PlatformHost::paste_from_clipboard
+fn paste_into_focused_text_field(tree: &mut AppTree, text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let Some(id) = tree.focused_text_field() else {
+        return false;
+    };
+    let Some((value, caret, anchor)) = (match tree.get(id).map(|n| &n.kind) {
+        Some(NodeKind::TextField(f)) if !f.disabled => Some((f.value.clone(), f.caret, f.anchor)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let mut state = TextEditState::from_parts(value, caret, anchor);
+    state.paste(text);
+    tree.set_text_field_value(id, state.text(), state.caret(), state.anchor());
+    true
+}
+
+/// Ctrl/Cmd+V's *deferred* post-callback half (#447 review follow-up),
+/// used by [`spawn_clipboard_paste`] once its real OS clipboard read has
+/// actually resolved. By the time it does, the user may have blurred,
+/// refocused a different field, or retyped — applying the paste to
+/// "whichever field is focused now" (what [`paste_into_focused_text_field`]
+/// alone does) could land text read for one field into a completely
+/// different one the user has since clicked into. This only pastes when
+/// the focused field's current `(id, value, caret, anchor)` still
+/// matches `snapshot` *exactly* — same contract as
+/// [`delete_focused_text_field_selection_if_unchanged`]; otherwise it's a
+/// no-op, same as [`paste_into_focused_text_field`]'s own no-op cases.
+fn paste_into_focused_text_field_if_unchanged(
+    tree: &mut AppTree,
+    snapshot: &FocusedTextFieldSnapshot,
+    text: &str,
+) -> bool {
+    if focused_text_field_snapshot(tree).as_ref() != Some(snapshot) {
+        return false;
+    }
+    paste_into_focused_text_field(tree, text)
+}
+
+/// Feature-detects `navigator.clipboard` (#447): `Navigator::clipboard()`
+/// is a non-nullable Web IDL attribute, so `web_sys` always returns some
+/// [`web_sys::Clipboard`] handle — but on a browser/context that doesn't
+/// actually implement the Clipboard API (an insecure, non-HTTPS origin;
+/// an older browser), the underlying JS property is `undefined`, and that
+/// handle just wraps it. Reading a possibly-absent JS property never
+/// throws, so this check is always safe; only *calling a method* on an
+/// `undefined` handle would throw, which is exactly what every
+/// [`WebClipboardHost`] method uses this to avoid. `None` is this
+/// module's documented graceful fallback for that case.
+fn navigator_clipboard() -> Option<web_sys::Clipboard> {
+    let clipboard = web_sys::window()?.navigator().clipboard();
+    let value: &JsValue = clipboard.as_ref();
+    if value.is_undefined() || value.is_null() {
+        None
+    } else {
+        Some(clipboard)
+    }
+}
+
+/// [`mikui_core::platform::PlatformHost`] implementation for the WebGPU
+/// canvas (#447, architecture-corrected from this issue's original
+/// framing): `navigator.clipboard`, routed through the shared
+/// `PlatformHost` seam (`crates/core/src/platform.rs`, closed #206)
+/// instead of [`CanvasApp::on_key_down`] calling a browser clipboard API
+/// inline — that seam exists specifically so neither backend touches an
+/// OS/browser clipboard API directly, which matters once a deployment
+/// target is sandboxed (#173). Zero new dependency: `web_sys::Clipboard`
+/// is already this crate's own browser-facing surface, the same
+/// `web-sys` dependency the rest of this module already has.
+struct WebClipboardHost;
+
+impl mikui_core::platform::PlatformHost for WebClipboardHost {
+    /// Fire-and-forget: `navigator.clipboard.writeText` is
+    /// `Promise`-based, so this can't block on (or report) the real OS
+    /// write — `Ok(())` means only "a real clipboard exists and the
+    /// write was *requested*", not "the write succeeded". That weaker
+    /// guarantee is exactly what [`CanvasApp::on_key_down`]'s pure
+    /// Ctrl/Cmd+C path needs (nothing mutates either way, so there is
+    /// nothing for a rejected write to endanger); Ctrl/Cmd+X instead goes
+    /// through [`copy_to_clipboard_then`](Self::copy_to_clipboard_then),
+    /// whose stronger, callback-reported guarantee its destructive delete
+    /// actually depends on — see that method's own doc, and
+    /// [`spawn_clipboard_cut`]'s. A *rejected* write `Promise` here (e.g.
+    /// denied permission) can't flow back through this already-`Ok`
+    /// return — it's logged to the console instead, the documented
+    /// graceful fallback for the plain Ctrl+C case.
+    fn copy_to_clipboard(&self, text: &str) -> Result<(), mikui_core::error::MikuiError> {
+        let Some(clipboard) = navigator_clipboard() else {
+            return Err(mikui_core::error::MikuiError::generic(
+                "WebClipboardHost::copy_to_clipboard: navigator.clipboard is unavailable",
+            ));
+        };
+        // `write_text` itself (which creates the `Promise` and starts the
+        // real OS-level write attempt) runs synchronously, in the same
+        // call stack as the user gesture that triggered this — some
+        // browsers (Safari in particular) only allow a clipboard write to
+        // start within that synchronous window; only the `.await` below
+        // needs `spawn_local`.
+        let promise = clipboard.write_text(text);
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(err) = wasm_bindgen_futures::JsFuture::from(promise).await {
+                web_sys::console::warn_2(
+                    &JsValue::from_str("mikui: navigator.clipboard.writeText rejected"),
+                    &err,
+                );
+            }
+        });
+        Ok(())
+    }
+
+    /// The async-correct counterpart to [`copy_to_clipboard`](Self::copy_to_clipboard)
+    /// (review follow-up on #447): `callback` fires only once the real
+    /// `navigator.clipboard.writeText()` `Promise` actually settles,
+    /// reporting whether the write succeeded or was rejected — unlike
+    /// `copy_to_clipboard`'s `Ok`, which means only "a real clipboard
+    /// exists and the write was requested". [`spawn_clipboard_cut`] is
+    /// this method's one caller: Ctrl+X's delete must wait for this, not
+    /// `copy_to_clipboard`'s weaker guarantee, or a rejected write
+    /// (denied permission, document not focused, an iframe's permissions
+    /// policy) would delete a selection the clipboard never actually
+    /// received.
+    fn copy_to_clipboard_then(
+        &self,
+        text: &str,
+        callback: Box<dyn FnOnce(Result<(), mikui_core::error::MikuiError>)>,
+    ) {
+        let Some(clipboard) = navigator_clipboard() else {
+            callback(Err(mikui_core::error::MikuiError::generic(
+                "WebClipboardHost::copy_to_clipboard_then: navigator.clipboard is unavailable",
+            )));
+            return;
+        };
+        // Same Safari-gesture-window reasoning as `copy_to_clipboard`:
+        // `write_text` creates the `Promise` synchronously, before
+        // `spawn_local` defers only the `.await`.
+        let promise = clipboard.write_text(text);
+        wasm_bindgen_futures::spawn_local(async move {
+            match wasm_bindgen_futures::JsFuture::from(promise).await {
+                Ok(_) => callback(Ok(())),
+                Err(err) => {
+                    web_sys::console::warn_2(
+                        &JsValue::from_str("mikui: navigator.clipboard.writeText rejected"),
+                        &err,
+                    );
+                    callback(Err(mikui_core::error::MikuiError::generic(
+                        "WebClipboardHost::copy_to_clipboard_then: writeText rejected (denied permission?)",
+                    )));
+                }
+            }
+        });
+    }
+
+    /// Not part of #447's scope — this host exists for the canvas
+    /// `TextField` clipboard seam only, no share-sheet UI exists for the
+    /// WebGPU canvas today.
+    fn share(
+        &self,
+        _request: mikui_core::platform::ShareRequest,
+    ) -> Result<(), mikui_core::error::MikuiError> {
+        Err(mikui_core::error::MikuiError::generic(
+            "WebClipboardHost::share: not implemented (#447 is clipboard-only scope)",
+        ))
+    }
+
+    /// Reads `navigator.clipboard.readText()`, a `Promise`, hence the
+    /// callback rather than a direct return — see
+    /// [`mikui_core::platform::PlatformHost::paste_from_clipboard`]'s own
+    /// doc for the contract. Calls `callback` synchronously (before this
+    /// method returns) only in the no-clipboard case; otherwise it fires
+    /// later, once the `Promise` settles, from inside a
+    /// `wasm_bindgen_futures::spawn_local` task.
+    fn paste_from_clipboard(
+        &self,
+        callback: Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>,
+    ) {
+        let Some(clipboard) = navigator_clipboard() else {
+            callback(Err(mikui_core::error::MikuiError::generic(
+                "WebClipboardHost::paste_from_clipboard: navigator.clipboard is unavailable",
+            )));
+            return;
+        };
+        // Same Safari-gesture-window reasoning as `copy_to_clipboard`:
+        // `read_text` creates the `Promise` synchronously, before
+        // `spawn_local` defers only the `.await`.
+        let promise = clipboard.read_text();
+        wasm_bindgen_futures::spawn_local(async move {
+            match wasm_bindgen_futures::JsFuture::from(promise).await {
+                Ok(value) => match value.as_string() {
+                    Some(text) => callback(Ok(text)),
+                    None => callback(Err(mikui_core::error::MikuiError::generic(
+                        "WebClipboardHost::paste_from_clipboard: readText resolved to a non-string value",
+                    ))),
+                },
+                Err(err) => {
+                    web_sys::console::warn_2(
+                        &JsValue::from_str("mikui: navigator.clipboard.readText rejected"),
+                        &err,
+                    );
+                    callback(Err(mikui_core::error::MikuiError::generic(
+                        "WebClipboardHost::paste_from_clipboard: readText rejected (denied permission?)",
+                    )));
+                }
+            }
+        });
+    }
+}
+
+/// Drives Ctrl/Cmd+V's async half (#447): calls `app`'s current
+/// `platform_host.paste_from_clipboard`, applying whatever text comes
+/// back only if the focused field still matches `snapshot` — via
+/// [`paste_into_focused_text_field_if_unchanged`] — and redrawing only if
+/// that actually changed something (review follow-up: previously this
+/// applied to "whichever field is focused when the read resolves" with
+/// no check at all, so Ctrl/Cmd+V in one field followed by a click into
+/// another before the read settled would overwrite the second field's
+/// selection with the first field's paste). The callback closes over a
+/// cloned `Rc<RefCell<CanvasApp>>`, never `self`/`app` itself borrowed
+/// across the call — same reason [`CanvasApp::on_canvas_focus`]'s own
+/// doc gives for a `try_borrow_mut`-shaped reentrancy concern elsewhere
+/// in this module: whatever fires this callback must not assume `app` is
+/// unborrowed at the moment it does.
+fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextFieldSnapshot) {
+    let host = Rc::clone(&app.borrow().platform_host);
+    host.paste_from_clipboard(Box::new(move |result| match result {
+        Ok(text) => {
+            let mut app = app.borrow_mut();
+            if paste_into_focused_text_field_if_unchanged(app.core.tree_mut(), &snapshot, &text) {
+                app.rebuild_and_render();
+            }
+        }
+        Err(err) => {
+            web_sys::console::warn_1(&JsValue::from_str(&format!(
+                "mikui: clipboard paste declined: {err}"
+            )));
+        }
+    }));
+}
+
+/// Drives Ctrl/Cmd+X's deferred destructive half (#447 review follow-up,
+/// the fix for the regression `apply_copy_shortcut`'s sibling used to
+/// carry): calls `app`'s current `platform_host.copy_to_clipboard_then`
+/// with `text`, and only deletes the selection — via
+/// [`delete_focused_text_field_selection_if_unchanged`], re-checked
+/// against `snapshot` — once that callback reports the write actually
+/// succeeded. A write that's merely *dispatched* (what
+/// `copy_to_clipboard`'s `Ok` used to mean on [`WebClipboardHost`], and
+/// still does for the plain Ctrl+C path) is not enough here: a rejected
+/// `navigator.clipboard.writeText()` `Promise` (denied permission,
+/// document not focused, an iframe's permissions policy — exactly the
+/// "handle permission-denied/unavailable gracefully" cases #447 names)
+/// must now leave the field untouched instead of deleting into a
+/// clipboard that never actually received the text.
+///
+/// Same reentrancy shape as [`spawn_clipboard_paste`]: the callback
+/// closes over a cloned `Rc<RefCell<CanvasApp>>`, never borrows `app`
+/// across the call that schedules it.
+fn spawn_clipboard_cut(
+    app: Rc<RefCell<CanvasApp>>,
+    snapshot: FocusedTextFieldSnapshot,
+    text: String,
+) {
+    let host = Rc::clone(&app.borrow().platform_host);
+    host.copy_to_clipboard_then(
+        &text,
+        Box::new(move |result| {
+            if let Err(err) = result {
+                web_sys::console::warn_1(&JsValue::from_str(&format!(
+                    "mikui: clipboard cut declined, field left untouched: {err}"
+                )));
+                return;
+            }
+            let mut app = app.borrow_mut();
+            if delete_focused_text_field_selection_if_unchanged(app.core.tree_mut(), &snapshot) {
+                app.rebuild_and_render();
+            }
+        }),
+    );
 }
 
 /// Live handle to a mounted canvas app (#277). Cheap to clone (an `Rc`
@@ -1698,6 +2252,8 @@ pub async fn mount(
         drag_pointer_id: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
+        platform_host: Rc::new(WebClipboardHost),
+        pending_clipboard_op: None,
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().rebuild_and_render();
@@ -1882,7 +2438,35 @@ fn wire_listeners(
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-            app.borrow_mut().on_key_down(&event);
+            // Ctrl/Cmd+V's and +X's real-OS-clipboard access (#447) is
+            // callback-based (`PlatformHost::paste_from_clipboard`/
+            // `copy_to_clipboard_then`), so `on_key_down` itself can't
+            // drive either — it sets `pending_clipboard_op` and returns
+            // `true`, leaving the actual dispatch to this closure
+            // instead, the one place holding a clonable
+            // `Rc<RefCell<CanvasApp>>` to pass to `spawn_clipboard_paste`/
+            // `spawn_clipboard_cut`. Each `borrow_mut()` is bound to its
+            // own `let` so the `RefMut` drops at the end of *that*
+            // statement — important here, unlike the `if` above it: an
+            // `if` condition's temporaries drop before its block runs,
+            // but a `match` scrutinee's live for the whole `match`, so
+            // `match app.borrow_mut()....take() { ... }` would hold the
+            // borrow across every arm and panic the moment an arm calls
+            // `app.borrow()` again (both `spawn_clipboard_paste` and
+            // `spawn_clipboard_cut` do, immediately).
+            let dispatch = app.borrow_mut().on_key_down(&event);
+            if dispatch {
+                let pending_op = app.borrow_mut().pending_clipboard_op.take();
+                match pending_op {
+                    Some(PendingClipboardOp::Paste { snapshot }) => {
+                        spawn_clipboard_paste(Rc::clone(&app), snapshot)
+                    }
+                    Some(PendingClipboardOp::Cut { snapshot, text }) => {
+                        spawn_clipboard_cut(Rc::clone(&app), snapshot, text)
+                    }
+                    None => {}
+                }
+            }
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref());
@@ -2586,8 +3170,12 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn an_unassigned_ctrl_held_key_does_not_insert() {
-        // #329 parity: Ctrl+C has no shortcut wired here, so it must stay a
-        // no-op rather than insert the literal "c".
+        // #329 parity, still true post-#447: `apply_focused_text_field_key`
+        // itself has no Ctrl+C shortcut — that's handled a level up, in
+        // `on_key_down`, before this function is ever called for it in
+        // real usage (see this function's own doc) — so called directly
+        // with Ctrl+C, it must still stay a no-op rather than insert the
+        // literal "c".
         let (mut app, field) = text_field_app();
         app.tree_mut().focus_text_field(field);
         assert!(!apply_focused_text_field_key(
@@ -2615,6 +3203,266 @@ mod tests {
         ));
     }
 
+    // ---- #447: real OS clipboard — synchronous copy/cut/paste halves ----
+
+    fn select_all(app: &mut mikui_core::components::Mikui) {
+        assert!(apply_focused_text_field_key(
+            app.tree_mut(),
+            &Key::Char('a'),
+            false,
+            true,
+            false
+        ));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn copying_a_selection_returns_it_without_mutating_the_field() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        assert_eq!(
+            copy_focused_text_field_selection(app.tree()),
+            Some("hi".to_string())
+        );
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "hi");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn deleting_a_selection_removes_it_from_the_field() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        assert!(delete_focused_text_field_selection(app.tree_mut()));
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn copying_with_no_selection_is_a_no_op() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        assert_eq!(copy_focused_text_field_selection(app.tree()), None);
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        // A no-selection copy must never mutate the field.
+        assert_eq!(props.value, "hi");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn deleting_with_no_selection_is_a_no_op() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        assert!(!delete_focused_text_field_selection(app.tree_mut()));
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "hi");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn copy_or_delete_with_nothing_focused_is_a_no_op() {
+        let (mut app, _field) = text_field_app();
+        assert_eq!(copy_focused_text_field_selection(app.tree()), None);
+        assert!(!delete_focused_text_field_selection(app.tree_mut()));
+    }
+
+    // ---- #447: Ctrl/Cmd+C's dispatch, and Ctrl/Cmd+X's deferred delete ----
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn ctrl_c_copies_without_mutating_and_calls_the_host_exactly_once() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        let calls = RefCell::new(Vec::new());
+        apply_copy_shortcut(app.tree(), |text| calls.borrow_mut().push(text.to_string()));
+        assert_eq!(*calls.borrow(), vec!["hi".to_string()]);
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "hi");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn ctrl_c_with_no_selection_never_calls_the_host() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        let called = RefCell::new(false);
+        apply_copy_shortcut(app.tree(), |_text| *called.borrow_mut() = true);
+        assert!(!*called.borrow());
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn ctrl_x_deletes_once_the_write_resolves_and_the_selection_is_unchanged() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        let snapshot = focused_text_field_snapshot(app.tree()).expect("field is focused");
+
+        assert!(delete_focused_text_field_selection_if_unchanged(
+            app.tree_mut(),
+            &snapshot
+        ));
+
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn ctrl_x_leaves_the_field_untouched_if_the_selection_changed_before_the_write_resolved() {
+        // #447 review regression: a snapshot taken when Ctrl+X first
+        // fired must not authorize deleting *whatever is selected* once
+        // the async clipboard write later resolves — only the exact
+        // selection it was taken for. Simulates the user re-selecting
+        // (or retyping) while `WebClipboardHost::copy_to_clipboard_then`'s
+        // `navigator.clipboard.writeText()` call was still in flight.
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        let stale_snapshot = focused_text_field_snapshot(app.tree()).expect("field is focused");
+
+        app.tree_mut()
+            .set_text_field_value(field, "bye", 3, Some(0));
+
+        assert!(!delete_focused_text_field_selection_if_unchanged(
+            app.tree_mut(),
+            &stale_snapshot
+        ));
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "bye");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn delete_if_unchanged_with_nothing_currently_focused_is_a_no_op() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        let snapshot = focused_text_field_snapshot(app.tree()).expect("field is focused");
+        blur_focused_text_field(app.tree_mut(), &mut None);
+
+        assert!(!delete_focused_text_field_selection_if_unchanged(
+            app.tree_mut(),
+            &snapshot
+        ));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn pasting_replaces_the_selection_with_the_given_text() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        assert!(paste_into_focused_text_field(app.tree_mut(), "bye"));
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "bye");
+        assert_eq!(props.caret, 3);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn pasting_with_no_selection_inserts_at_the_caret() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        assert!(paste_into_focused_text_field(app.tree_mut(), "!"));
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        // `text_field_app`'s field starts with the caret at the end of "hi".
+        assert_eq!(props.value, "hi!");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn paste_with_nothing_focused_is_a_no_op() {
+        let (mut app, _field) = text_field_app();
+        assert!(!paste_into_focused_text_field(app.tree_mut(), "bye"));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn pasting_an_empty_clipboard_leaves_a_selection_untouched() {
+        // #447 review regression: `navigator.clipboard.readText()`
+        // resolves to "" when the real clipboard holds only an image or
+        // a file — that must not delete an existing selection the way a
+        // real (non-empty) paste would.
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        assert!(!paste_into_focused_text_field(app.tree_mut(), ""));
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "hi");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn paste_if_unchanged_applies_once_the_read_resolves_and_the_field_is_unchanged() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        let snapshot = focused_text_field_snapshot(app.tree()).expect("field is focused");
+
+        assert!(paste_into_focused_text_field_if_unchanged(
+            app.tree_mut(),
+            &snapshot,
+            "bye"
+        ));
+
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "bye");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn paste_leaves_the_field_untouched_if_focus_moved_to_a_different_field_before_the_read_resolved(
+    ) {
+        // #447 review regression: a snapshot taken when Ctrl+V first
+        // fired in field A must not authorize pasting into whichever
+        // field happens to be focused once the async clipboard read
+        // later resolves — only field A, and only if it's still exactly
+        // as it was. Simulates clicking into a second field B before
+        // `WebClipboardHost::paste_from_clipboard`'s
+        // `navigator.clipboard.readText()` call settles; previously
+        // `spawn_clipboard_paste` applied to "whichever field is focused
+        // now" with no check at all, so B's content would be overwritten
+        // with text that was never copied from or meant for it.
+        let mut app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let field_a = root.children[0];
+        let field_b = root.children[1];
+
+        app.tree_mut().focus_text_field(field_a);
+        let snapshot_a = focused_text_field_snapshot(app.tree()).expect("field A is focused");
+
+        // The user clicks into field B before the clipboard read resolves.
+        app.tree_mut().focus_text_field(field_b);
+
+        assert!(!paste_into_focused_text_field_if_unchanged(
+            app.tree_mut(),
+            &snapshot_a,
+            "stolen"
+        ));
+
+        let NodeKind::TextField(props_a) = &app.tree().get(field_a).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props_a.value, "hi");
+        let NodeKind::TextField(props_b) = &app.tree().get(field_b).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props_b.value, "yo");
+    }
+
     // ---- #391: canvas Tab-focus traversal ----
 
     /// Real [`walk_app_tree`] output for `core`'s current tree — the same
@@ -2630,6 +3478,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,

@@ -33,6 +33,63 @@ use showcase_common::create_showcase_ui;
 #[cfg(feature = "slug")]
 const ABEL_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
 
+/// Real-OS-clipboard [`mikui_core::platform::PlatformHost`] for this
+/// showcase's `TextField`s (#447) — the `arboard`-backed demonstration
+/// the issue asked for, so Ctrl/Cmd+C/X/V actually reaches the system
+/// clipboard here instead of staying a pure in-memory `TextEditState`
+/// operation. `arboard::Clipboard`'s own methods need `&mut self`; a
+/// `RefCell` is the standard interior-mutability bridge to the trait's
+/// `&self` methods, same role it plays in every other `PlatformHost` test
+/// double in this codebase.
+struct ArboardClipboardHost {
+    clipboard: std::cell::RefCell<arboard::Clipboard>,
+}
+
+impl ArboardClipboardHost {
+    fn new() -> Result<Self, arboard::Error> {
+        Ok(Self {
+            clipboard: std::cell::RefCell::new(arboard::Clipboard::new()?),
+        })
+    }
+}
+
+impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
+    fn copy_to_clipboard(&self, text: &str) -> Result<(), mikui_core::error::MikuiError> {
+        self.clipboard.borrow_mut().set_text(text).map_err(|e| {
+            mikui_core::error::MikuiError::generic(format!(
+                "ArboardClipboardHost: copy_to_clipboard failed: {e}"
+            ))
+        })
+    }
+
+    fn share(
+        &self,
+        _request: mikui_core::platform::ShareRequest,
+    ) -> Result<(), mikui_core::error::MikuiError> {
+        Err(mikui_core::error::MikuiError::generic(
+            "ArboardClipboardHost: share is not supported — arboard is clipboard-only",
+        ))
+    }
+
+    fn paste_from_clipboard(
+        &self,
+        callback: Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>,
+    ) {
+        // Synchronous, unlike `mikui-web`'s `navigator.clipboard`-backed
+        // host — `arboard::Clipboard::get_text` blocks on the OS call, so
+        // `callback` always fires before this method returns. See
+        // `PlatformHost::paste_from_clipboard`'s own doc for why the
+        // trait is callback-based anyway (a web host can't make that
+        // same guarantee).
+        let result = self.clipboard.borrow_mut().get_text().map_err(|e| {
+            mikui_core::error::MikuiError::generic(format!(
+                "ArboardClipboardHost: paste_from_clipboard failed: {e}"
+            ))
+        });
+        callback(result);
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = match create_showcase_ui() {
         Ok(app) => app,
@@ -57,6 +114,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("Failed to select Slug font: {}", e);
                 return Err(Box::<dyn std::error::Error>::from(e.to_string()));
             }
+        }
+    };
+
+    // #447: a real OS clipboard for this showcase's `TextField`s. A
+    // clipboard being unavailable (headless CI, no display server) is not
+    // fatal to the showcase itself — fall back to `WgpuApp`'s own default
+    // (`NoopPlatformHost`) rather than failing `main` outright, same
+    // tolerance `HEADLESS=1` already gets elsewhere in this binary.
+    let app = match ArboardClipboardHost::new() {
+        Ok(host) => app.with_platform_host(std::rc::Rc::new(host)),
+        Err(e) => {
+            eprintln!("ArboardClipboardHost unavailable, clipboard shortcuts will no-op: {e}");
+            app
         }
     };
 

@@ -72,7 +72,21 @@ allow = [
     "CC0-1.0",
     "MPL-2.0",
 ]
-exceptions = []
+# #447: `arboard` (native-showcase's real-OS-clipboard `PlatformHost`
+# demo) pulls `clipboard-win`/`error-code` on Windows only, both under
+# the Boost Software License 1.0 (BSL-1.0 — the short, OSI-approved,
+# FSF-free permissive Boost license; not to be confused with the
+# Business Source License, which *does* have a time-delayed-open-source
+# clause BSL-1.0 has none of). Scoped to exactly these two crates,
+# rather than a workspace-wide `allow` entry, matching the narrow,
+# per-crate scrutiny #201's SVG work applied before banning
+# svgtypes/usvg — this license is accepted for these two dependencies
+# specifically, not pre-approved for whatever else might pull it in
+# later.
+exceptions = [
+    { allow = ["BSL-1.0"], name = "clipboard-win" },
+    { allow = ["BSL-1.0"], name = "error-code" },
+]
 
 [[licenses.clarify]]
 crate = "ring"
