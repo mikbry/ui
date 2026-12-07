@@ -295,8 +295,13 @@ struct FocusedTextFieldSnapshot {
 /// see [`CanvasApp::pending_clipboard_op`]'s own doc for why a plain
 /// `bool` isn't enough.
 enum PendingClipboardOp {
-    /// Ctrl/Cmd+V: dispatch [`spawn_clipboard_paste`].
-    Paste,
+    /// Ctrl/Cmd+V: dispatch [`spawn_clipboard_paste`] with the snapshot
+    /// the paste must still match once the clipboard read resolves —
+    /// same reasoning as `Cut`'s own snapshot below (review follow-up:
+    /// without this, a paste that outlives a refocus to a different
+    /// field would land in whichever field happens to be focused when
+    /// the read settles, not the one Ctrl/Cmd+V was actually pressed in).
+    Paste { snapshot: FocusedTextFieldSnapshot },
     /// Ctrl/Cmd+X: dispatch [`spawn_clipboard_cut`] with the selection
     /// text already read (`attempt_copy`-free — collecting it is a pure
     /// `AppTree` read, no reason to defer it) and the snapshot the delete
@@ -936,7 +941,14 @@ impl CanvasApp {
                 }
                 Key::Char('v') | Key::Char('V') => {
                     event.prevent_default();
-                    self.pending_clipboard_op = Some(PendingClipboardOp::Paste);
+                    // #447 review regression: the snapshot here is what
+                    // `paste_into_focused_text_field_if_unchanged`
+                    // re-checks once the deferred read resolves — see
+                    // `spawn_clipboard_paste`'s own doc.
+                    let Some(snapshot) = focused_text_field_snapshot(self.core.tree()) else {
+                        return false;
+                    };
+                    self.pending_clipboard_op = Some(PendingClipboardOp::Paste { snapshot });
                     return true;
                 }
                 _ => {}
@@ -1727,6 +1739,28 @@ fn paste_into_focused_text_field(tree: &mut AppTree, text: &str) -> bool {
     true
 }
 
+/// Ctrl/Cmd+V's *deferred* post-callback half (#447 review follow-up),
+/// used by [`spawn_clipboard_paste`] once its real OS clipboard read has
+/// actually resolved. By the time it does, the user may have blurred,
+/// refocused a different field, or retyped — applying the paste to
+/// "whichever field is focused now" (what [`paste_into_focused_text_field`]
+/// alone does) could land text read for one field into a completely
+/// different one the user has since clicked into. This only pastes when
+/// the focused field's current `(id, value, caret, anchor)` still
+/// matches `snapshot` *exactly* — same contract as
+/// [`delete_focused_text_field_selection_if_unchanged`]; otherwise it's a
+/// no-op, same as [`paste_into_focused_text_field`]'s own no-op cases.
+fn paste_into_focused_text_field_if_unchanged(
+    tree: &mut AppTree,
+    snapshot: &FocusedTextFieldSnapshot,
+    text: &str,
+) -> bool {
+    if focused_text_field_snapshot(tree).as_ref() != Some(snapshot) {
+        return false;
+    }
+    paste_into_focused_text_field(tree, text)
+}
+
 /// Feature-detects `navigator.clipboard` (#447): `Navigator::clipboard()`
 /// is a non-nullable Web IDL attribute, so `web_sys` always returns some
 /// [`web_sys::Clipboard`] handle — but on a browser/context that doesn't
@@ -1897,19 +1931,24 @@ impl mikui_core::platform::PlatformHost for WebClipboardHost {
 
 /// Drives Ctrl/Cmd+V's async half (#447): calls `app`'s current
 /// `platform_host.paste_from_clipboard`, applying whatever text comes
-/// back to `app`'s *then*-focused field via [`paste_into_focused_text_field`]
-/// and redrawing only if that actually changed something. The callback
-/// closes over a cloned `Rc<RefCell<CanvasApp>>`, never `self`/`app`
-/// itself borrowed across the call — same reason [`CanvasApp::
-/// on_canvas_focus`]'s own doc gives for a `try_borrow_mut`-shaped
-/// reentrancy concern elsewhere in this module: whatever fires this
-/// callback must not assume `app` is unborrowed at the moment it does.
-fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>) {
+/// back only if the focused field still matches `snapshot` — via
+/// [`paste_into_focused_text_field_if_unchanged`] — and redrawing only if
+/// that actually changed something (review follow-up: previously this
+/// applied to "whichever field is focused when the read resolves" with
+/// no check at all, so Ctrl/Cmd+V in one field followed by a click into
+/// another before the read settled would overwrite the second field's
+/// selection with the first field's paste). The callback closes over a
+/// cloned `Rc<RefCell<CanvasApp>>`, never `self`/`app` itself borrowed
+/// across the call — same reason [`CanvasApp::on_canvas_focus`]'s own
+/// doc gives for a `try_borrow_mut`-shaped reentrancy concern elsewhere
+/// in this module: whatever fires this callback must not assume `app` is
+/// unborrowed at the moment it does.
+fn spawn_clipboard_paste(app: Rc<RefCell<CanvasApp>>, snapshot: FocusedTextFieldSnapshot) {
     let host = Rc::clone(&app.borrow().platform_host);
     host.paste_from_clipboard(Box::new(move |result| match result {
         Ok(text) => {
             let mut app = app.borrow_mut();
-            if paste_into_focused_text_field(app.core.tree_mut(), &text) {
+            if paste_into_focused_text_field_if_unchanged(app.core.tree_mut(), &snapshot, &text) {
                 app.rebuild_and_render();
             }
         }
@@ -2419,7 +2458,9 @@ fn wire_listeners(
             if dispatch {
                 let pending_op = app.borrow_mut().pending_clipboard_op.take();
                 match pending_op {
-                    Some(PendingClipboardOp::Paste) => spawn_clipboard_paste(Rc::clone(&app)),
+                    Some(PendingClipboardOp::Paste { snapshot }) => {
+                        spawn_clipboard_paste(Rc::clone(&app), snapshot)
+                    }
                     Some(PendingClipboardOp::Cut { snapshot, text }) => {
                         spawn_clipboard_cut(Rc::clone(&app), snapshot, text)
                     }
@@ -3361,6 +3402,67 @@ mod tests {
         assert_eq!(props.value, "hi");
     }
 
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn paste_if_unchanged_applies_once_the_read_resolves_and_the_field_is_unchanged() {
+        let (mut app, field) = text_field_app();
+        app.tree_mut().focus_text_field(field);
+        select_all(&mut app);
+        let snapshot = focused_text_field_snapshot(app.tree()).expect("field is focused");
+
+        assert!(paste_into_focused_text_field_if_unchanged(
+            app.tree_mut(),
+            &snapshot,
+            "bye"
+        ));
+
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props.value, "bye");
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn paste_leaves_the_field_untouched_if_focus_moved_to_a_different_field_before_the_read_resolved(
+    ) {
+        // #447 review regression: a snapshot taken when Ctrl+V first
+        // fired in field A must not authorize pasting into whichever
+        // field happens to be focused once the async clipboard read
+        // later resolves — only field A, and only if it's still exactly
+        // as it was. Simulates clicking into a second field B before
+        // `WebClipboardHost::paste_from_clipboard`'s
+        // `navigator.clipboard.readText()` call settles; previously
+        // `spawn_clipboard_paste` applied to "whichever field is focused
+        // now" with no check at all, so B's content would be overwritten
+        // with text that was never copied from or meant for it.
+        let mut app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let field_a = root.children[0];
+        let field_b = root.children[1];
+
+        app.tree_mut().focus_text_field(field_a);
+        let snapshot_a = focused_text_field_snapshot(app.tree()).expect("field A is focused");
+
+        // The user clicks into field B before the clipboard read resolves.
+        app.tree_mut().focus_text_field(field_b);
+
+        assert!(!paste_into_focused_text_field_if_unchanged(
+            app.tree_mut(),
+            &snapshot_a,
+            "stolen"
+        ));
+
+        let NodeKind::TextField(props_a) = &app.tree().get(field_a).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props_a.value, "hi");
+        let NodeKind::TextField(props_b) = &app.tree().get(field_b).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(props_b.value, "yo");
+    }
+
     // ---- #391: canvas Tab-focus traversal ----
 
     /// Real [`walk_app_tree`] output for `core`'s current tree — the same
@@ -3376,6 +3478,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,

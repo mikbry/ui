@@ -2490,13 +2490,16 @@ impl WgpuApp {
     /// Ctrl/Cmd+V's `platform_host.paste_from_clipboard` is callback-based
     /// (`PlatformHost`'s own doc explains why: a web host's real
     /// clipboard read is `Promise`-based) — the callback here closes only
-    /// over a cloned `Rc<RefCell<mikui_core::components::Mikui>>` and a
-    /// shared dirty flag, never `self`, so it stays valid whether the
-    /// host invokes it immediately (true of every `PlatformHost` this PR
+    /// over a cloned `Rc<RefCell<mikui_core::components::Mikui>>`, a
+    /// snapshot of the focused field taken before the call, and a shared
+    /// dirty flag, never `self`, so it stays valid whether the host
+    /// invokes it immediately (true of every `PlatformHost` this crate
     /// ships) or later. A later-firing callback would still correctly
-    /// mutate the tree, just without this call triggering *this* frame's
-    /// redraw — a documented limitation, not a silent gap, since no async
-    /// native host exists yet to hit it.
+    /// mutate the tree — but only if the focused field still matches
+    /// that snapshot exactly ([`apply_clipboard_paste_to_core`]'s own
+    /// doc; review follow-up on #447) — just without this call
+    /// triggering *this* frame's redraw, a documented limitation, not a
+    /// silent gap, since no async native host exists yet to hit it.
     ///
     /// Returns `None` — same as "not intercepted, fall through" — when no
     /// `platform_host` is configured at all (review follow-up on #447):
@@ -2535,12 +2538,19 @@ impl WgpuApp {
                 Some(mutated)
             }
             PhysicalKey::Code(KeyCode::KeyV) => {
+                // #447 review regression: captured here, before the
+                // callback below may fire later — see
+                // `apply_clipboard_paste_to_core`'s own doc for why it
+                // must still match once that callback actually runs.
+                let Some(snapshot) = focused_text_field_snapshot(core) else {
+                    return Some(false);
+                };
                 let core = Rc::clone(core);
                 let dirty = Rc::new(Cell::new(false));
                 let dirty_flag = Rc::clone(&dirty);
                 platform_host.paste_from_clipboard(Box::new(move |result| {
                     if let Ok(text) = result {
-                        if apply_clipboard_paste_to_core(&core, &text) {
+                        if apply_clipboard_paste_to_core(&core, &snapshot, &text) {
                             dirty_flag.set(true);
                         }
                     }
@@ -2549,6 +2559,47 @@ impl WgpuApp {
             }
             _ => None,
         }
+    }
+}
+
+/// Snapshots the focused `TextField`'s `(id, value, caret, anchor)`
+/// (#447 review follow-up), mirroring `mikui-web`'s
+/// `FocusedTextFieldSnapshot`/`focused_text_field_snapshot` — the seam
+/// that lets [`apply_clipboard_paste_to_core`] tell whether the field
+/// it's about to mutate is still in exactly the state
+/// [`WgpuApp::try_clipboard_shortcut`]'s Ctrl/Cmd+V arm captured it in,
+/// rather than blindly trusting that nothing changed while
+/// `platform_host.paste_from_clipboard`'s callback was in flight. Every
+/// native `PlatformHost` this crate ships fires that callback
+/// synchronously, so this can't yet be observed to matter in practice —
+/// but the trait itself is callback-based specifically because a host
+/// is allowed to defer it (`PlatformHost`'s own doc), and `mikui-web`'s
+/// identical risk is real today, so this guards the same contract on
+/// both backends rather than leaving native looking safe only by
+/// accident of every host it currently ships being synchronous.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, PartialEq, Debug)]
+struct FocusedTextFieldSnapshot {
+    field: NodeId,
+    value: String,
+    caret: usize,
+    anchor: Option<usize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn focused_text_field_snapshot(
+    core: &Rc<RefCell<mikui_core::components::Mikui>>,
+) -> Option<FocusedTextFieldSnapshot> {
+    let core_ref = core.borrow();
+    let field = core_ref.tree().focused_text_field()?;
+    match core_ref.tree().get(field).map(|n| &n.kind) {
+        Some(NodeKind::TextField(f)) if !f.disabled => Some(FocusedTextFieldSnapshot {
+            field,
+            value: f.value.clone(),
+            caret: f.caret,
+            anchor: f.anchor,
+        }),
+        _ => None,
     }
 }
 
@@ -2562,28 +2613,41 @@ impl WgpuApp {
 /// WgpuApp` itself — see that method's own doc for why. Returns whether
 /// anything was applied, same cases as
 /// [`WgpuApp::delete_focused_text_field_selection`].
+///
+/// Only applies when the focused field's current `(id, value, caret,
+/// anchor)` still matches `snapshot` *exactly* (review follow-up on
+/// #447) — without this, a callback that fires after the user has
+/// blurred, refocused a different field, or retyped would apply
+/// `text` to whichever field happens to be focused *now*, not the one
+/// Ctrl/Cmd+V was actually pressed in. Also a no-op for an empty `text`
+/// (same review follow-up, mirroring `mikui-web`'s
+/// `paste_into_focused_text_field`): a real paste with nothing selected
+/// is still a valid insertion, but an empty clipboard read is not a
+/// "paste empty string over the selection, deleting it" instruction —
+/// no native `PlatformHost` this crate ships can actually produce this
+/// case today (`arboard::Clipboard::get_text` returns `Err`, not `Ok("")`,
+/// for non-text clipboard content), but the guard belongs here rather
+/// than relying on every future native host to reimplement it.
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_clipboard_paste_to_core(
     core: &Rc<RefCell<mikui_core::components::Mikui>>,
+    snapshot: &FocusedTextFieldSnapshot,
     text: &str,
 ) -> bool {
-    let Some((id, value, caret, anchor)) = ({
-        let core_ref = core.borrow();
-        core_ref.tree().focused_text_field().and_then(|id| {
-            match core_ref.tree().get(id).map(|n| &n.kind) {
-                Some(NodeKind::TextField(f)) if !f.disabled => {
-                    Some((id, f.value.clone(), f.caret, f.anchor))
-                }
-                _ => None,
-            }
-        })
-    }) else {
+    if text.is_empty() {
         return false;
-    };
-    let mut state = crate::text_edit::TextEditState::from_parts(value, caret, anchor);
+    }
+    if focused_text_field_snapshot(core).as_ref() != Some(snapshot) {
+        return false;
+    }
+    let mut state = crate::text_edit::TextEditState::from_parts(
+        snapshot.value.clone(),
+        snapshot.caret,
+        snapshot.anchor,
+    );
     state.paste(text);
     core.borrow_mut().tree_mut().set_text_field_value(
-        id,
+        snapshot.field,
         state.text(),
         state.caret(),
         state.anchor(),
@@ -6748,6 +6812,81 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "bye");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_with_an_empty_clipboard_leaves_a_selection_untouched() {
+        // #447 review regression: an empty successful paste read (a
+        // clipboard holding only an image/file) must not delete an
+        // existing selection — same guard `mikui-web`'s
+        // `paste_into_focused_text_field` already applies.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        *host.paste_result.borrow_mut() = Some(Ok(String::new()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(PhysicalKey::Code(KeyCode::KeyV)),
+            Some(false)
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.value, "hi");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_clipboard_paste_to_core_is_a_no_op_once_the_snapshot_is_stale() {
+        // #447 review regression: a snapshot taken when Ctrl+V first
+        // fired in field A must not authorize pasting into whichever
+        // field happens to be focused once
+        // `platform_host.paste_from_clipboard`'s callback later fires —
+        // only field A, and only if it's still exactly as it was.
+        // Simulates a host whose callback fires after the user has
+        // already clicked into a second field B — every native
+        // `PlatformHost` this crate ships fires synchronously today, so
+        // this exercises `apply_clipboard_paste_to_core` directly rather
+        // than through `try_clipboard_shortcut`.
+        let core_app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core_app, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+        let core = Rc::clone(app.core.as_ref().unwrap());
+        let snapshot_a = focused_text_field_snapshot(&core).expect("field A is focused");
+
+        // The user clicks into field B before the callback fires.
+        app.handle_text_field_focus_click(Some(field_b));
+
+        assert!(!apply_clipboard_paste_to_core(&core, &snapshot_a, "stolen"));
+
+        let core_ref = core.borrow();
+        let NodeKind::TextField(props_a) = &core_ref.tree().get(field_a).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(props_a.value, "hi");
+        let NodeKind::TextField(props_b) = &core_ref.tree().get(field_b).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(props_b.value, "yo");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
