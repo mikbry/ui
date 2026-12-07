@@ -652,10 +652,40 @@ impl Default for WgpuTheme {
             // offset or layering, only a single blur/spread/color, so this
             // is an approximation sized to read as "shallow lift", not a
             // literal conversion of the two CSS layers.
+            //
+            // #430: the pre-#430 values here (`blur_radius: 6.0, spread:
+            // 0.0, alpha: 0.3`) technically painted — `tessellate_shadow`/
+            // `emit_shadow` do reach the GPU for both the triangulated and
+            // `slug`-vector lanes (confirmed by walking the real
+            // `examples/shadcn-parity` fixture and reading back actual
+            // canvas pixels, light and dark) — but `expand_amount =
+            // spread + blur_radius * 0.35` only grew the shadow rect by
+            // 2.1px, at an effective alpha of `0.3 * 0.6 = 0.18` (the
+            // `tessellate_shadow`/`emit_shadow` 0.6 blur-opacity fudge
+            // factor). Neither primitive lane paints an actual soft
+            // falloff (a flat, hard-edged expanded rect either way — see
+            // those functions' docs), so the *only* lever available here
+            // is making that flat band wide/opaque enough to read as a
+            // shadow rather than disappear into rounding error. Raised to
+            // `spread: 2.0, blur_radius: 10.0` (expand 5.5px, +~2.6x) and
+            // `alpha: 0.35` (effective 0.21, +~17%) — bigger than before,
+            // still deliberately short of `shadow` above (expand 8.4px,
+            // effective alpha 0.228): a card's lift must stay shallower
+            // than a floating panel's. On the light-theme page background
+            // `examples/shadcn-parity`'s own `canvas_demo::light_theme`
+            // paints, this reads as a clearly visible (if still thin) drop
+            // shadow instead of the pre-#430 near-invisible hairline. On
+            // the dark default page background (`surface` here is
+            // `rgb(10, 10, 10)`), a *black* shadow is inherently
+            // low-contrast against an already-near-black backdrop no
+            // matter how opaque it's made — filed as a follow-up
+            // (dark-theme elevation needs a lighter overlay color, not a
+            // darker one, same as Material's dark-theme elevation
+            // convention) rather than solved here.
             card_shadow: ShadowStyle {
-                color: Color::rgba(0.0, 0.0, 0.0, 0.3),
-                blur_radius: 6.0,
-                spread: 0.0,
+                color: Color::rgba(0.0, 0.0, 0.0, 0.35),
+                blur_radius: 10.0,
+                spread: 2.0,
             },
             spacing,
         };
