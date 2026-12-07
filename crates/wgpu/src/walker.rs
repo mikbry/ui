@@ -141,8 +141,8 @@ use crate::theme::{
     WgpuTheme,
 };
 use crate::types::{
-    Color, CornerRadii, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect, Scene, Size,
-    Stroke, Text, TextAlign, TextStyle,
+    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
+    Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
 /// One interactive region or inert blocker collected during the walk. The
@@ -235,6 +235,21 @@ pub struct WalkOptions<'a> {
     pub theme: WgpuTheme,
     pub text_system: &'a dyn TextSystem,
     pub slug_font_id: Option<FontId>,
+    /// #434: the bold counterpart of `slug_font_id` — the `FontId` a
+    /// `Text` node resolving to [`crate::types::FontWeight::Bold`] (a
+    /// `font-semibold`/`font-bold` class) measures against, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) metrics when no bold
+    /// face is registered. Mirrors `slug_font_id` field-for-field, same
+    /// reasoning: the measurer must agree with whatever the render pass's
+    /// `expand_slug_text` call actually paints bold text with.
+    pub slug_font_id_bold: Option<FontId>,
+    /// #434: the medium-weight counterpart of `slug_font_id` — the
+    /// `FontId` [`WgpuTheme::button_style`]'s label always resolves to
+    /// (shadcn renders Button labels at `font-medium` unconditionally,
+    /// not via a class), or `None` to fall back to `slug_font_id`'s own
+    /// (regular) metrics when no medium face is registered. Mirrors
+    /// `slug_font_id_bold` field-for-field.
+    pub slug_font_id_medium: Option<FontId>,
     /// Blink-timer phase (#351) for the currently-[`AppTree::focused_text_field`]
     /// — `render_text_field` paints a caret only while this is `true`.
     /// Unrelated to `focused` itself: a field's input chrome stays steady
@@ -455,6 +470,12 @@ pub struct WgpuLeafMeasure<'a> {
     /// silently truncating or re-wrapping text the walker never flagged as
     /// overflowing.
     pub slug_font_id: Option<FontId>,
+    /// Mirrors [`WalkOptions::slug_font_id_bold`] (#434) the same way
+    /// `slug_font_id` mirrors [`WalkOptions::slug_font_id`].
+    pub slug_font_id_bold: Option<FontId>,
+    /// Mirrors [`WalkOptions::slug_font_id_medium`] (#434) the same way
+    /// `slug_font_id` mirrors [`WalkOptions::slug_font_id`].
+    pub slug_font_id_medium: Option<FontId>,
 }
 
 impl WgpuLeafMeasure<'_> {
@@ -472,12 +493,21 @@ impl WgpuLeafMeasure<'_> {
     /// trait's own docs) reports the real max-content (never-wrapped)
     /// width instead, since a basis query needs the leaf's *intrinsic*
     /// size, not an available-space echo.
+    /// `weight` is the weight the *paint* path will actually use for this
+    /// same content — passed in rather than resolved from `style` here, so
+    /// `measure_button`/`measure_text_field` (whose paint paths,
+    /// `render_button`/`render_text_field`, never read `style`'s own
+    /// `font_semibold`/`font_bold` at all) can't drift from what
+    /// `resolved_font_weight(style)` would compute for an unrelated node.
+    /// Only `measure_text` (mirroring `render_text`) resolves weight from
+    /// `style` itself.
     fn measure_text_inner(
         &self,
         content: &str,
         variant: TextVariant,
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
+        weight: FontWeight,
     ) -> Measured {
         let font_size = text_font_size_px(variant, style);
         let line_height = (font_size * 1.25).max(font_size + 2.0);
@@ -486,8 +516,19 @@ impl WgpuLeafMeasure<'_> {
         } else {
             TextAlign::Start
         };
+        // #434: measure against the same face `expand_text_primitive` will
+        // actually paint this weight with — a bold/medium-resolving
+        // `FontId` falling back to `slug_font_id` (not `FontId::BITMAP`)
+        // when the weight's own face isn't registered mirrors that
+        // function's own fallback.
+        let font_id = match weight {
+            FontWeight::Bold => self.slug_font_id_bold.or(self.slug_font_id),
+            FontWeight::Medium => self.slug_font_id_medium.or(self.slug_font_id),
+            FontWeight::Regular => self.slug_font_id,
+        }
+        .unwrap_or(FontId::BITMAP);
         let spec = LayoutSpec {
-            font_id: self.slug_font_id.unwrap_or(FontId::BITMAP),
+            font_id,
             font_generation: 0,
             font_size_px: font_size,
             line_height_px: line_height,
@@ -550,7 +591,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        self.measure_text_inner(content, variant, style, max_width_px)
+        self.measure_text_inner(
+            content,
+            variant,
+            style,
+            max_width_px,
+            resolved_font_weight(style),
+        )
     }
 
     /// Button width is always content-driven (label width + theme
@@ -567,8 +614,20 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
+        // #434: `render_button` always paints its label at
+        // `WgpuTheme::button_style`'s `FontWeight::Medium` — shadcn's
+        // `font-medium` is unconditional on the widget, not class-driven —
+        // so this measures against that same fixed weight regardless of
+        // `style`'s own `font_semibold`/`font_bold` (which `render_button`
+        // never reads).
         let label_width = self
-            .measure_text_inner(label, TextVariant::Label, style, None)
+            .measure_text_inner(
+                label,
+                TextVariant::Label,
+                style,
+                None,
+                crate::types::FontWeight::Medium,
+            )
             .size
             .width;
         let spacing = &self.theme.tokens.spacing;
@@ -595,12 +654,29 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         match max_width_px {
             Some(width) => Measured::new(width, height),
             None => {
+                // #434: `render_text_field` always paints at the input's
+                // own `body_style`-derived (regular) weight — never reads
+                // `style`'s resolved weight at all — so this measures
+                // against a fixed `Regular`, same reasoning as
+                // `measure_button`'s fixed `Medium` above.
                 let value_width = self
-                    .measure_text_inner(value, TextVariant::Body, style, None)
+                    .measure_text_inner(
+                        value,
+                        TextVariant::Body,
+                        style,
+                        None,
+                        crate::types::FontWeight::Regular,
+                    )
                     .size
                     .width;
                 let placeholder_width = self
-                    .measure_text_inner(placeholder, TextVariant::Body, style, None)
+                    .measure_text_inner(
+                        placeholder,
+                        TextVariant::Body,
+                        style,
+                        None,
+                        crate::types::FontWeight::Regular,
+                    )
                     .size
                     .width;
                 let content_width = value_width.max(placeholder_width);
@@ -895,6 +971,8 @@ fn walk_app_tree_inner(
         theme: &options.theme,
         text_system: options.text_system,
         slug_font_id: options.slug_font_id,
+        slug_font_id_bold: options.slug_font_id_bold,
+        slug_font_id_medium: options.slug_font_id_medium,
     };
     let mut layout_result = mikui_layout::compute_layout(
         tree,
@@ -1609,6 +1687,7 @@ fn render_text(
         line_height_px: line_height,
         color,
         align,
+        weight: resolved_font_weight(style),
         ..body_style
     };
 
@@ -2143,6 +2222,20 @@ fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
     }
 }
 
+/// #434: `font-semibold`/`font-bold` (`ResolvedStyle::font_semibold`/
+/// `font_bold`, `mikui_runtime::style`) both map to [`FontWeight::Bold`] —
+/// the renderer has exactly one non-regular face registered (see
+/// `slug_text::expand_text_primitive`), so there is no distinct "semibold"
+/// slot to route to separately. `font-medium` is not a case this maps:
+/// the parser does not recognize that token yet (tracked as a follow-up).
+fn resolved_font_weight(style: &ResolvedStyle) -> FontWeight {
+    if style.font_semibold || style.font_bold {
+        FontWeight::Bold
+    } else {
+        FontWeight::Regular
+    }
+}
+
 fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
@@ -2207,6 +2300,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2254,6 +2349,66 @@ mod tests {
         assert_eq!(out.layouts[0].node, texts_first_node(&core));
     }
 
+    /// #434: `font-semibold`/`font-bold` must resolve to
+    /// [`FontWeight::Bold`] on the painted `Text` primitive, and a plain
+    /// node (no weight class) must stay [`FontWeight::Regular`] — the
+    /// structural gap this issue reports is exactly `ResolvedStyle::
+    /// font_semibold` being parsed but never reaching here.
+    #[test]
+    fn font_weight_class_resolves_to_bold_text_style() {
+        let core = CoreMikui::new()
+            .child(CoreText::new("Team members").class("font-semibold"))
+            .child(CoreText::new("Invite teammates to collaborate."));
+        let out = walk(&core);
+        let texts = text_primitives(&out.scene);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(texts[0].style.weight, FontWeight::Bold);
+        assert_eq!(texts[1].style.weight, FontWeight::Regular);
+    }
+
+    /// #434 review follow-up: `render_button` always paints its label at
+    /// `WgpuTheme::button_style`'s `FontWeight::Medium`, regardless of any
+    /// class-resolved weight on the `Button` node itself (`font-semibold`
+    /// on a `Button` is meaningless today — themed widgets don't consume
+    /// `ResolvedStyle` for their label weight at all). `measure_button`
+    /// must agree: if it resolved weight from the node's own class instead
+    /// of the fixed `Medium` `render_button` actually paints with, a
+    /// `Button` with `font-semibold` would reserve bold-width layout space
+    /// while painting at medium width — layout and paint disagreeing about
+    /// what the button actually looks like.
+    #[test]
+    fn button_label_weight_and_measured_width_ignore_the_nodes_own_class() {
+        let plain = CoreMikui::new().child(
+            Button::new("Ok")
+                .variant(ButtonVariant::Primary)
+                .on_press(|| {}),
+        );
+        let classed = CoreMikui::new().child(
+            Button::new("Ok")
+                .variant(ButtonVariant::Primary)
+                .class("font-semibold")
+                .on_press(|| {}),
+        );
+        let plain_out = walk(&plain);
+        let classed_out = walk(&classed);
+
+        let plain_weight = text_primitives(&plain_out.scene)[0].style.weight;
+        let classed_weight = text_primitives(&classed_out.scene)[0].style.weight;
+        assert_eq!(plain_weight, FontWeight::Medium);
+        assert_eq!(
+            classed_weight,
+            FontWeight::Medium,
+            "a Button's own font-semibold class must not change its \
+             painted label weight away from the theme's fixed Medium"
+        );
+
+        assert_eq!(
+            plain_out.layouts[0].rect.size.width, classed_out.layouts[0].rect.size.width,
+            "measure_button must reserve the same width regardless of the \
+             node's own class, since render_button never varies by it either"
+        );
+    }
+
     /// Focused regression for the reviewer's #179 repro: a character-count
     /// estimate reserved 2 lines for "Accessibility configuration
     /// preferences" as a Heading1 at 1280x720 @ ui_scale 3 (viewport
@@ -2277,6 +2432,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2428,6 +2585,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2443,6 +2602,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2464,7 +2625,9 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let expanded = crate::slug_text::expand_slug_text(
             &slug_out.scene.primitives,
-            font_id,
+            Some(font_id),
+            None,
+            None,
             &text_system,
             &mut cache,
         );
@@ -2479,6 +2642,146 @@ mod tests {
              glyph — fewer means the walker's rect (measured against \
              `slug_font_id`) was still too narrow for Abel's real glyph \
              widths and the label got ellipsized/truncated"
+        );
+    }
+
+    /// #441 review follow-up: reproduces the reviewer's exact repro — a
+    /// *bold-only* configuration (`slug_font_id_bold` registered,
+    /// `slug_font_id` itself `None`, i.e. no regular face at all). Before
+    /// this fix, `EmbeddedRenderer::render_into` gated its whole
+    /// `expand_slug_text` call on `self.slug_font_id.map(..)`, so a
+    /// bold-only config always fell through to `scene.primitives`
+    /// unexpanded — painted as bitmap text — while `measure_text_inner`
+    /// had already reserved layout space against the *Slug* metrics of
+    /// the bold face via `slug_font_id_bold.or(slug_font_id)`. Bitmap and
+    /// Slug glyph metrics diverge, so the reserved box could be too narrow
+    /// for what actually painted — truncation, not just a cosmetic
+    /// mismatch.
+    ///
+    /// Drives `WgpuLeafMeasure` directly (same pattern as the test above)
+    /// rather than a full `walk_app_tree`, since a block `Text` node's
+    /// rect normally stretches to its container's width regardless of
+    /// font — `measure_text_inner`'s own *natural* (unconstrained,
+    /// `max_width_px: None`) width is what actually differs between
+    /// bitmap and Slug metrics, and what a non-stretched caller (e.g. a
+    /// Row's content-driven sizing pass) would reserve.
+    ///
+    /// Asserts both halves of the fix: (1) the bold face's natural Slug
+    /// width differs from the bitmap width, and (2) `expand_slug_text` —
+    /// called exactly as `EmbeddedRenderer` now calls it, with
+    /// `slug_font_id: None` — fully converts the bold-weight text to Slug
+    /// glyphs inside a box sized to that Slug width, with no
+    /// leftover/truncated bitmap text.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+    #[test]
+    fn bold_only_config_with_no_regular_face_measures_and_paints_consistently() {
+        use mikui_runtime::style::ResolvedStyle;
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
+        // fixture, never bundled into this crate's shipped (non-test) code.
+        const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let mut text_system = CompositeTextSystem::new();
+        let bold_font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let theme = WgpuTheme::default();
+        let bold_style = ResolvedStyle {
+            font_bold: true,
+            ..ResolvedStyle::default()
+        };
+        let title = "WWWWWWWWWW";
+
+        let bitmap_measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+        };
+        let bitmap_width = bitmap_measure
+            .measure_text(title, TextVariant::Heading2, &bold_style, None)
+            .size
+            .width;
+
+        // Bold-only: `slug_font_id` (regular) is `None`, only
+        // `slug_font_id_bold` is registered.
+        let bold_only_measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: Some(bold_font_id),
+            slug_font_id_medium: None,
+        };
+        let bold_only_width = bold_only_measure
+            .measure_text(title, TextVariant::Heading2, &bold_style, None)
+            .size
+            .width;
+
+        assert!(
+            (bold_only_width - bitmap_width).abs() > 1.0,
+            "measurement must change once a bold Slug font is registered, \
+             even with no regular face at all (bitmap={bitmap_width}, \
+             bold-only={bold_only_width})"
+        );
+
+        // The box `measure_text_inner` would actually reserve for this
+        // text in a bold-only config — exactly `bold_only_width` wide, no
+        // slack. If paint falls back to the (wider) bitmap lane, the
+        // wider-than-reserved text must get truncated/bailed to a narrowed
+        // primitive below.
+        let primitive = Primitive::Text(PrimitiveText {
+            rect: crate::types::Rect::new(
+                crate::types::Point::new(0.0, 0.0),
+                Size::new(bold_only_width, 24.0),
+            ),
+            content: title.to_string(),
+            style: crate::types::TextStyle {
+                font: crate::types::FontFaceId(0),
+                font_size_px: 18.0,
+                line_height_px: 22.5,
+                color: crate::types::Color::rgb(1.0, 1.0, 1.0),
+                align: crate::types::TextAlign::Start,
+                weight: FontWeight::Bold,
+            },
+        });
+
+        // Mirror exactly what `EmbeddedRenderer::render_into` now does:
+        // call `expand_slug_text` with `slug_font_id: None` alongside the
+        // registered bold face.
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let expanded = crate::slug_text::expand_slug_text(
+            &[primitive],
+            None,
+            Some(bold_font_id),
+            None,
+            &text_system,
+            &mut cache,
+        );
+        let slug_glyphs = expanded
+            .iter()
+            .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
+            .count();
+        let leftover_bitmap_text = expanded
+            .iter()
+            .any(|p| matches!(p, Primitive::Text(t) if t.content == title));
+        assert_eq!(
+            slug_glyphs,
+            title.chars().count(),
+            "every character of the bold-weight title must survive as a \
+             Slug glyph in a bold-only config, inside the exact box \
+             measurement reserved — fewer means the paint path fell back \
+             to bitmap despite measurement reserving space against the \
+             bold face's Slug metrics, exactly the truncation bug this \
+             test guards against"
+        );
+        assert!(
+            !leftover_bitmap_text,
+            "the title must not survive as an unexpanded bitmap `Text` \
+             primitive once a bold face is registered, even with no \
+             regular face configured"
         );
     }
 
@@ -2523,6 +2826,8 @@ mod tests {
             theme: &theme,
             text_system: &text_system,
             slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
         };
 
         // U+1F642 (🙂) has no Slug outline in Abel, so it falls back to the
@@ -2745,6 +3050,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets,
             hovered_node: None,
@@ -3502,6 +3809,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
             hovered_node: None,
@@ -3518,6 +3827,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &offsets_5,
             hovered_node: None,
@@ -3785,6 +4096,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: false,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -3827,6 +4140,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -3897,6 +4212,8 @@ mod tests {
                 theme: WgpuTheme::default(),
                 text_system: &text_system,
                 slug_font_id: Some(font_id),
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
                 caret_visible: true,
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
@@ -4012,6 +4329,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4081,6 +4400,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4137,6 +4458,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4183,6 +4506,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4234,6 +4559,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4288,6 +4615,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4343,6 +4672,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4402,6 +4733,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4465,6 +4798,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4584,6 +4919,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4660,6 +4997,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4712,6 +5051,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4765,6 +5106,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4815,6 +5158,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4870,6 +5215,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4916,6 +5263,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -5259,6 +5608,8 @@ mod tests {
             theme,
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5427,6 +5778,8 @@ mod tests {
                     theme: WgpuTheme::default(),
                     text_system: &text_system,
                     slug_font_id: None,
+                    slug_font_id_bold: None,
+                    slug_font_id_medium: None,
                     caret_visible: true,
                     scroll_offsets: &HashMap::new(),
                     hovered_node: None,
@@ -5587,6 +5940,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5680,6 +6035,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5734,6 +6091,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5800,6 +6159,8 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: empty_scroll_offsets(),
             hovered_node: None,
@@ -6071,6 +6432,8 @@ mod tests {
             theme: theme_b,
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,

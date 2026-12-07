@@ -8,6 +8,49 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **`mikui-wgpu` can now render bold and medium font weights, not just
+  regular (#434).** `TextStyle` gained a `weight: FontWeight` field
+  (`Regular`/`Medium`/`Bold`); the Slug render path (`slug_text::
+  expand_text_primitive`) and the layout measurer (`WgpuLeafMeasure::
+  measure_text_inner`) both resolve it to whichever registered `FontId`
+  the renderer currently has for that weight, falling back to the regular
+  face when the weight's own face isn't registered. Generic `Text` nodes
+  resolve `Bold` from `ResolvedStyle::font_semibold`/`font_bold` (the
+  class parser already recognized these; nothing downstream ever read
+  them). Themed `Button` labels always resolve `Medium`, unconditionally —
+  shadcn renders Button labels at `font-weight: 500` regardless of any
+  class, not via `font-medium` class-parsing (which `mikui_runtime::style`
+  still doesn't recognize; tracked separately in #440). Wired end-to-end
+  for `examples/shadcn-parity`'s WebGPU canvas pane via two new registered
+  faces, `Lato-Bold.ttf` and `Lato-Medium.ttf` (same upstream build and
+  simple-outline guarantee as the existing `Lato-Regular.ttf`, see
+  `fixtures/lato/PROVENANCE.md`); the native `WgpuApp`/`Renderer` path
+  keeps its pre-#434 single-weight behavior, since nothing on that path
+  renders a weight-classed fixture yet.
+
+  **BREAKING:** `mikui_wgpu::slug_text::expand_slug_text`/
+  `expand_text_primitive` each gained a new `slug_font_id_medium:
+  Option<FontId>` parameter (after the existing `slug_font_id_bold`); every
+  `WalkOptions`/`WgpuLeafMeasure` literal gained a `slug_font_id_medium`
+  field alongside `slug_font_id_bold`; `mikui_web::canvas::mount` gained a
+  new `slug_font_id_medium: Option<FontId>` parameter (after
+  `slug_font_id_bold`) and `EmbeddedRenderer` gained a matching
+  `set_slug_font_medium` setter, mirroring the bold-weight pair's own
+  shape. An existing caller passes `None` at each new call site to keep
+  the pre-#434 single-weight behavior unchanged.
+
+  **BREAKING (review follow-up):** `expand_slug_text`/
+  `expand_text_primitive`'s existing `slug_font_id` parameter changed from
+  `FontId` to `Option<FontId>`, matching the bold/medium parameters next to
+  it — a caller with only a bold/medium face registered and no regular one
+  can now pass `None` there directly, rather than a sentinel `FontId` no
+  face is registered under. This also fixes a real bug a second review
+  pass caught: `EmbeddedRenderer::render_into` previously gated the whole
+  Slug expansion on `slug_font_id` (regular) being registered, so a
+  bold/medium-only configuration silently painted via the bitmap lane
+  while `measure_text_inner` had already reserved layout space against
+  that weight's (narrower) Slug metrics — truncating the painted text. The
+  gate now triggers on *any* of the three weights being registered.
 - **`examples/shadcn-parity`'s WebGPU canvas pane now registers Lato instead
   of Abel for its Slug-lane SFNT face (#381).** #374 first wired a real SFNT
   face into the canvas pane to clear a blocky-bitmap-glyph bug, reusing the

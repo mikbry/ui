@@ -804,6 +804,17 @@ impl WgpuApp {
                 slug_font_id: self.slug_font_id,
                 #[cfg(not(feature = "slug"))]
                 slug_font_id: None,
+                // #434: `WgpuApp` has no bold/medium-face API yet — native
+                // callers (`host-embed-wgpu`, `native-showcase`,
+                // `component-gallery`) stay on the single-weight path for
+                // generic `Text` nodes; only the web canvas pane
+                // (`mikui_web::canvas::mount`) wires a bold face through.
+                // `render_button`'s label still resolves `FontWeight::
+                // Medium` from `WgpuTheme::button_style` regardless (see
+                // its own doc comment) — it just always falls back to the
+                // regular face here, same as any other native-path button.
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
                 scroll_offsets: &self.scroll_offsets,
                 hovered_node: self.hovered_node,
                 armed_node: self.armed_node,
@@ -5272,7 +5283,9 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let expanded = crate::slug_text::expand_slug_text(
             &app.scene().primitives,
-            app.slug_font_id().expect("font id set above"),
+            Some(app.slug_font_id().expect("font id set above")),
+            None,
+            None,
             app.text_system().as_ref(),
             &mut cache,
         );

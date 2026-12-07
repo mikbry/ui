@@ -16,7 +16,7 @@
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
 use crate::types::FontFaceId;
-use crate::types::{Color, Insets, Stroke, TextAlign, TextStyle};
+use crate::types::{Color, FontWeight, Insets, Stroke, TextAlign, TextStyle};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelStyle {
@@ -720,6 +720,7 @@ impl WgpuTheme {
             line_height_px: 20.0,
             color: self.tokens.surface_foreground,
             align: TextAlign::Start,
+            weight: FontWeight::Regular,
         }
     }
 
@@ -732,6 +733,7 @@ impl WgpuTheme {
             line_height_px: 18.0,
             color: self.tokens.body_foreground.with_alpha(0.92),
             align: TextAlign::Start,
+            weight: FontWeight::Regular,
         }
     }
 
@@ -1015,8 +1017,14 @@ impl WgpuTheme {
                 self.body_style(),
             ),
         };
+        // #434: shadcn renders every Button label at `font-weight: 500`
+        // unconditionally (`.btn.parity-btn` in `examples/shadcn-parity/
+        // mikui.css`), not via a class the author attaches per-button — so
+        // this always overrides `label_size`'s own (regular) weight,
+        // regardless of variant/size.
         let label_style = TextStyle {
             align: TextAlign::Center,
+            weight: FontWeight::Medium,
             ..label_size
         };
 
@@ -1386,6 +1394,37 @@ mod tests {
         let sm = theme.button_style(ButtonVariant::Default, ButtonSize::Sm);
         let lg = theme.button_style(ButtonVariant::Default, ButtonSize::Lg);
         assert!(sm.corner_radius < lg.corner_radius);
+    }
+
+    /// #434: shadcn renders Button labels at `font-weight: 500`
+    /// unconditionally — every variant/size combination must resolve
+    /// `FontWeight::Medium`, not just the Default/Default pair other tests
+    /// happen to exercise.
+    #[test]
+    fn button_style_label_is_always_medium_weight() {
+        let theme = WgpuTheme::default();
+        for variant in [
+            ButtonVariant::Default,
+            ButtonVariant::Destructive,
+            ButtonVariant::Outline,
+            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
+            ButtonVariant::Link,
+        ] {
+            for size in [
+                ButtonSize::Default,
+                ButtonSize::Sm,
+                ButtonSize::Lg,
+                ButtonSize::Icon,
+            ] {
+                let style = theme.button_style(variant, size);
+                assert_eq!(
+                    style.label_style.weight,
+                    FontWeight::Medium,
+                    "button_style({variant:?}, {size:?})'s label must be FontWeight::Medium"
+                );
+            }
+        }
     }
 
     #[test]
