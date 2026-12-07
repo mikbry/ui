@@ -1,0 +1,365 @@
+//! Cross-platform component model.
+//!
+//! `mikui-core` keeps a thin ergonomic builder layer (`View` / `Text` /
+//! `Button`) so user code reads naturally:
+//!
+//! ```ignore
+//! Mikui::new().child(
+//!     View::new()
+//!         .class("flex")
+//!         .child(Text::new("hello").variant(TextVariant::Heading1))
+//!         .child(Button::new("ok").on_press(|| println!("pressed"))),
+//! );
+//! ```
+//!
+//! Under the hood, `Mikui::child` *lowers* the builder values into an
+//! [`mikui_runtime::AppTree`] via the [`LoweringRegistry`]. After lowering,
+//! every backend walks the same `AppTree` (web / console / wgpu / C / Python)
+//! and the parity gate (issue #51 §2) holds.
+//!
+//! ## Why both builders and the AppTree
+//!
+//! The Rust public API was load-bearing for v0.4.1 consumers — notably
+//! `examples/showcase-common/src/lib.rs`, which must compile byte-unchanged
+//! per acceptance criterion #9. The runtime tree is the *storage* layer;
+//! the builders are *sugar on handles* (Codex Q2). One model, two
+//! ergonomic frontends (Rust + FFI).
+//!
+//! ## Extending the registry
+//!
+//! Custom component types implement [`LowerToTree`] and register through
+//! [`LoweringRegistry::register`]. Sprint 4 ships a `TestWidget` extension
+//! proof in the parity test suite (`crates/runtime/tests/parity.rs`).
+//! Real shadcn-parity components (Separator, Tabs, …) are deferred to
+//! Sprint 6+ per the issue's "Out of scope" section.
+
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+
+use mikui_runtime::{AppTree, ClassParseError, NodeId};
+
+pub mod button;
+pub mod card;
+pub mod image;
+pub mod menu_list;
+pub mod scroll_area;
+pub mod text;
+pub mod text_field;
+pub mod view;
+
+pub use button::*;
+pub use card::*;
+pub use image::*;
+pub use menu_list::*;
+pub use scroll_area::*;
+pub use text::*;
+pub use text_field::*;
+pub use view::*;
+
+/// Marker trait for every renderable component.
+///
+/// `Component` is `Any` so the [`LoweringRegistry`] can dispatch by
+/// [`TypeId`]. User-defined components implement
+/// `Component` (the marker) plus [`LowerToTree`] (the lowering) and
+/// register the type in the registry.
+pub trait Component: Any {
+    /// Optional stable identifier used by backends for diffing or focus
+    /// tracking. The default implementation returns `None`.
+    fn id(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// Lowering trait — converts a builder value into one or more nodes in an
+/// [`AppTree`] and returns the id of the inserted root for that builder.
+///
+/// Implementations take `&mut self` so internal `Vec<Box<dyn Component>>`
+/// children can be moved out via `std::mem::take` without consuming the box
+/// — this avoids the trait-object upcast (`Box<dyn Component>` →
+/// `Box<dyn Any>`) which is unstable on the workspace MSRV (Rust 1.84;
+/// stabilised in 1.86).
+///
+/// Downstream components implement this on their own types and register
+/// them through a [`LoweringRegistry`].
+pub trait LowerToTree: Component {
+    /// Lower `self` under `parent`, returning the id of the inserted root.
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError>;
+}
+
+type LowerFn = Box<
+    dyn Fn(
+        &mut dyn Component,
+        &mut AppTree,
+        NodeId,
+        &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError>,
+>;
+
+/// Registry of [`LowerToTree`] handlers keyed by [`TypeId`]. Mirrors the
+/// `WebRendererRegistry` extension pattern at the lowering boundary so the
+/// same shape works for every binding.
+pub struct LoweringRegistry {
+    handlers: HashMap<TypeId, LowerFn>,
+}
+
+impl LoweringRegistry {
+    /// Empty registry. Prefer [`LoweringRegistry::with_defaults`].
+    pub fn new() -> Self {
+        Self {
+            handlers: HashMap::new(),
+        }
+    }
+
+    /// Registry pre-populated with lowering for the built-in `mikui-core`
+    /// component types ([`View`], [`Text`], [`Button`]).
+    pub fn with_defaults() -> Self {
+        let mut reg = Self::new();
+        reg.register::<View>();
+        reg.register::<Text>();
+        reg.register::<Button>();
+        reg.register::<Card>();
+        reg.register::<ScrollArea>();
+        reg.register::<TextField>();
+        reg.register::<Image>();
+        reg.register::<MenuList>();
+        reg
+    }
+
+    /// Register `T` so the registry can lower it. Re-registering overwrites.
+    pub fn register<T: LowerToTree + 'static>(&mut self) -> &mut Self {
+        self.handlers.insert(
+            TypeId::of::<T>(),
+            Box::new(|comp, tree, parent, registry| {
+                // Same downcast pattern `mikui-web`'s `WebRendererRegistry`
+                // uses: cast `&mut dyn Component` to `&mut dyn Any` (works
+                // because `Component: Any`) and then downcast to the
+                // concrete type the handler was registered for.
+                let any: &mut dyn Any = comp;
+                let typed = any
+                    .downcast_mut::<T>()
+                    .expect("LoweringRegistry: TypeId matched but downcast failed");
+                typed.lower_to_tree(tree, parent, registry)
+            }),
+        );
+        self
+    }
+
+    pub fn has_lowering_for<T: 'static>(&self) -> bool {
+        self.handlers.contains_key(&TypeId::of::<T>())
+    }
+
+    /// Lower a boxed builder value into `tree` under `parent`.
+    ///
+    /// The handler downcasts `&mut dyn Component` to the concrete type, so
+    /// the box can move data out of internal fields (e.g. `View::children`)
+    /// via `std::mem::take` rather than consuming the box itself.
+    ///
+    /// Errors:
+    /// - The component's type was never registered → returns a
+    ///   `ClassParseError::UnknownToken` carrying the missing type-id. We
+    ///   surface as a class-parse-shaped error so callers have a single
+    ///   error type to handle. Future sprints may add a richer `LowerError`
+    ///   if extension volume grows.
+    ///
+    /// An unrecognized utility in the component's class string is *not* an
+    /// error (#269) — it is dropped (and logged) by `StyleClass::parse`,
+    /// which never fails on it.
+    pub fn lower_boxed(
+        &self,
+        mut boxed: Box<dyn Component>,
+        tree: &mut AppTree,
+        parent: NodeId,
+    ) -> Result<NodeId, ClassParseError> {
+        let any_ref: &dyn Any = &*boxed;
+        let type_id = any_ref.type_id();
+        if let Some(handler) = self.handlers.get(&type_id) {
+            handler(&mut *boxed, tree, parent, self)
+        } else {
+            Err(ClassParseError::UnknownToken(format!(
+                "<unregistered component type {type_id:?}>"
+            )))
+        }
+    }
+}
+
+impl Default for LoweringRegistry {
+    fn default() -> Self {
+        Self::with_defaults()
+    }
+}
+
+/// Top-level app container. Holds the [`AppTree`] and the
+/// [`LoweringRegistry`] used to convert builder values into nodes.
+pub struct Mikui {
+    tree: AppTree,
+    registry: LoweringRegistry,
+}
+
+impl Mikui {
+    pub fn new() -> Self {
+        Self {
+            tree: AppTree::new(),
+            registry: LoweringRegistry::with_defaults(),
+        }
+    }
+
+    /// Build a `Mikui` around a pre-existing [`AppTree`]. Used by FFI
+    /// bindings (`mikui-c`, `mikui-py`) that own their `AppTree` directly
+    /// and need to hand it to a backend's `run` loop without losing it
+    /// in the process.
+    ///
+    /// The lowering registry resets to defaults — any custom registrations
+    /// the caller wants must be re-applied via [`Mikui::register`].
+    pub fn with_tree(tree: AppTree) -> Self {
+        Self {
+            tree,
+            registry: LoweringRegistry::with_defaults(),
+        }
+    }
+
+    /// Append a child to this UI tree.
+    ///
+    /// `.child()` keeps the user-facing builder API infallible (matching the
+    /// v0.4.1 surface). Since #269, an unrecognized utility class in the
+    /// child's class string is *not* a reason to panic — `StyleClass::parse`
+    /// drops it (logging a warning) and every other class on the string
+    /// still applies. The panic below is `#[track_caller]`, so on the rare
+    /// genuine error it still blames your `.child(...)` call site instead of
+    /// mikui-core internals.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if `child`'s concrete type was never registered with this
+    /// `Mikui`'s [`LoweringRegistry`] (see [`Mikui::register`]) — a
+    /// programming error, not a class-string typo. For the fallible variant
+    /// that surfaces [`ClassParseError`] instead of panicking, use
+    /// [`Mikui::try_child`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use mikui_core::prelude::{Mikui, View};
+    ///
+    /// let app = Mikui::new().child(View::new().class("flex-col gap-4"));
+    /// assert_eq!(app.children_len(), 1);
+    /// ```
+    #[track_caller]
+    pub fn child(mut self, child: impl Component + 'static) -> Self {
+        let boxed: Box<dyn Component> = Box::new(child);
+        let root = self.tree.root();
+        if let Err(err) = self.registry.lower_boxed(boxed, &mut self.tree, root) {
+            panic!("mikui-core: failed to append child — {err}");
+        }
+        self
+    }
+
+    /// Fallible variant of [`Mikui::child`] that returns an error instead of
+    /// panicking. Since #269 the only remaining error source is
+    /// `child`'s type not being registered with this `Mikui` — an
+    /// unrecognized utility class is never an error (see [`Mikui::child`]).
+    pub fn try_child(mut self, child: impl Component + 'static) -> Result<Self, ClassParseError> {
+        let boxed: Box<dyn Component> = Box::new(child);
+        let root = self.tree.root();
+        self.registry.lower_boxed(boxed, &mut self.tree, root)?;
+        Ok(self)
+    }
+
+    /// Register a custom component type with the lowering registry.
+    pub fn register<T: LowerToTree + 'static>(mut self) -> Self {
+        self.registry.register::<T>();
+        self
+    }
+
+    /// Read access to the constructed tree. Backends consume this.
+    pub fn tree(&self) -> &AppTree {
+        &self.tree
+    }
+
+    /// Mutable tree access. Backends that need to fire actions or rebuild
+    /// nodes after construction use this.
+    pub fn tree_mut(&mut self) -> &mut AppTree {
+        &mut self.tree
+    }
+
+    /// Read access to the lowering registry.
+    pub fn registry(&self) -> &LoweringRegistry {
+        &self.registry
+    }
+
+    /// Consume `self` and yield (tree, registry) — used by backend bridges
+    /// that want to take ownership and append more nodes themselves.
+    pub fn into_parts(self) -> (AppTree, LoweringRegistry) {
+        (self.tree, self.registry)
+    }
+
+    /// Number of children directly under the root. Kept for backwards
+    /// compatibility with tests that asserted on the old `.children().len()`
+    /// shape; new code should walk `tree()` instead.
+    pub fn children_len(&self) -> usize {
+        self.tree
+            .get(self.tree.root())
+            .map(|n| n.children.len())
+            .unwrap_or(0)
+    }
+}
+
+impl Default for Mikui {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mikui_runtime::ButtonVariant;
+
+    #[test]
+    fn component_tree_is_constructible_without_any_backend() {
+        let app = Mikui::new().child(
+            View::new()
+                .class("flex")
+                .child(Text::new("hello"))
+                .child(Button::new("ok").variant(ButtonVariant::Primary)),
+        );
+
+        // Root + outer View + Text + Button = 4 live nodes.
+        assert_eq!(app.tree().len(), 4);
+        assert_eq!(app.children_len(), 1);
+    }
+
+    #[test]
+    fn try_child_succeeds_on_an_unknown_class() {
+        // #269: an unrecognized utility class is dropped, not an error.
+        let app = Mikui::new()
+            .try_child(View::new().class("totally-bogus-utility"))
+            .expect("try_child must not reject an unknown class");
+        assert_eq!(app.children_len(), 1);
+    }
+
+    #[test]
+    fn child_does_not_panic_on_unknown_class() {
+        // #269 acceptance criterion: an unrecognized token does not panic —
+        // the component still gets appended.
+        let app = Mikui::new().child(View::new().class("totally-bogus-utility"));
+        assert_eq!(app.children_len(), 1);
+    }
+
+    #[test]
+    fn child_still_applies_every_other_class_around_an_unknown_token() {
+        // #269 acceptance criterion: the component still renders with its
+        // other classes applied, regardless of where the unknown token sits
+        // in the string.
+        let app = Mikui::new().child(View::new().class("flex-col totally-bogus-utility gap-4"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let view = app.tree().get(root.children[0]).unwrap();
+        assert!(view.resolved.flex_column);
+        assert_eq!(view.resolved.gap, Some(4));
+        assert_eq!(view.resolved.unknown_count, 1);
+    }
+}

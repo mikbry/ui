@@ -1,8 +1,8 @@
 # mikui Component Gallery
 
 A native (`mikui-wgpu`) catalogue of every component currently promoted into
-the shared `mikui-core` contract — today, [`Button`](../../crates/core/src/components.rs)
-and [`Card`](../../crates/core/src/components.rs). One section per
+the shared `mikui-core` contract — today, [`Button`](../../crates/core/src/components/button.rs)
+and [`Card`](../../crates/core/src/components/card.rs). One section per
 component, with its meaningful state variants shown side by side.
 
 This is the native counterpart to #278's web/shadcn-parity fixture, but

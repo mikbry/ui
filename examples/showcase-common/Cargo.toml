@@ -20,7 +20,7 @@ web-sys = { workspace = true, optional = true }
 [dev-dependencies]
 # #310 gallery tests lower section builders into a backend-free
 # `mikui_core::components::Mikui` tree and assert on `NodeKind` directly —
-# the same pattern `mikui-core`'s own `components.rs` tests use.
+# the same pattern `mikui-core`'s own `components/` module tests use.
 mikui-runtime = { path = "../../crates/runtime" }
 
 [features]
