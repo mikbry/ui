@@ -127,6 +127,19 @@ const TAILWIND_UNIT_PX: f32 = 4.0;
 /// combines with the generic numeric `max-w-*` scale (#380).
 const MAX_W_4XL_PX: f32 = 896.0;
 
+/// Slack added when a `Text` leaf's own padding (#432) is subtracted back
+/// out of an `avail_width` to recover the width its content gets measured
+/// against. `avail_width` here is frequently itself `content_width +
+/// pad_x * 2.0` one or more additions removed (a Row hands back exactly
+/// the padded basis `natural_width` computed for this same leaf) — f32
+/// addition then subtraction of the same operand is not always its own
+/// exact inverse, so without slack the recovered width can land a hair
+/// below the real content width and force an unwanted wrap even though
+/// the row has ample room. 0.05px is far above realistic f32 rounding
+/// error at UI magnitudes and far below anything a layout would ever need
+/// to render differently.
+const WIDTH_RECOVERY_EPSILON_PX: f32 = 0.05;
+
 /// A `TextField`'s row-axis min-content floor (#342 review follow-up to
 /// #338). Unlike `Text`/`Button`, a `TextField` is a viewport onto its
 /// value, not an atomic token — `measure_text_field`'s own doc comment
@@ -781,7 +794,8 @@ fn layout_subtree_inner(
         NodeKind::Text(t) => {
             let style = &node.resolved;
             let (pad_x, pad_y) = leaf_padding_px(style);
-            let inner_avail_width = (avail_width - pad_x * 2.0).max(0.0);
+            let inner_avail_width =
+                (avail_width - pad_x * 2.0 + WIDTH_RECOVERY_EPSILON_PX).max(0.0);
             let m = measure.measure_text(&t.content, t.variant, style, Some(inner_avail_width));
             ComputedNode::leaf(Size::new(
                 m.size.width + pad_x * 2.0,

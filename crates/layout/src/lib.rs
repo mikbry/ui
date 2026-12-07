@@ -1602,11 +1602,18 @@ mod tests {
         );
 
         let padded_rect = result.get(padded).unwrap();
+        // Tolerance widened past the other assertions' 0.01: this leaf
+        // wraps (`FakeMeasure::measure_str`'s "doesn't fit" branch echoes
+        // its `max_width_px` argument back exactly), and that argument is
+        // `avail_width - pad_x * 2.0` plus `WIDTH_RECOVERY_EPSILON_PX`'s
+        // small, deliberate slack (see that constant's doc comment) —
+        // so the recovered box width lands a few hundredths of a pixel
+        // above `avail_width`, not bit-exactly on it.
         assert!(
-            (padded_rect.size.width - 104.0).abs() < 0.01,
-            "the padded leaf's own box must still land at the full avail_width \
-             (padding widens the box back out after shrinking what the content \
-             measures against): got {padded_rect:?}"
+            (padded_rect.size.width - 104.0).abs() < 0.1,
+            "the padded leaf's own box must still land at (approximately) \
+             the full avail_width (padding widens the box back out after \
+             shrinking what the content measures against): got {padded_rect:?}"
         );
         assert!(
             (padded_rect.size.height - 48.0).abs() < 0.01,

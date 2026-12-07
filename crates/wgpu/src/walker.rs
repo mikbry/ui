@@ -1656,6 +1656,19 @@ fn render_scroll_area(
     Ok(())
 }
 
+/// Mirrors `mikui_layout::flex`'s own `WIDTH_RECOVERY_EPSILON_PX` (private
+/// to that crate, so duplicated here rather than exported just for this):
+/// `content_rect` below recovers its size by subtracting `pad_x`/`pad_y`
+/// back out of `rect`, a float `rect` built by *adding* that same padding
+/// during the layout pass — f32 addition then subtraction of the same
+/// operand isn't always its own exact inverse. Without slack here,
+/// `tessellate_text`'s own re-layout of `content_rect.size` (`#179`'s "one
+/// source of truth, read twice" contract this function's comment below
+/// describes) could disagree with the layout pass's wrap/line-count
+/// decision by a hair, even though both measured the same content against
+/// the same nominal width.
+const TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX: f32 = 0.05;
+
 fn render_text(
     node: &mikui_runtime::Node,
     text: &mikui_runtime::TextProps,
@@ -1704,12 +1717,21 @@ fn render_text(
     // truth, read twice" contract #179's comment below relies on for
     // height/line-count agreement.
     let (pad_x, pad_y) = mikui_layout::leaf_padding_px(style);
-    let content_rect = rect.inset(Insets {
-        left: pad_x,
-        top: pad_y,
-        right: pad_x,
-        bottom: pad_y,
-    });
+    let content_rect = {
+        let inset = rect.inset(Insets {
+            left: pad_x,
+            top: pad_y,
+            right: pad_x,
+            bottom: pad_y,
+        });
+        Rect::new(
+            inset.origin,
+            Size::new(
+                inset.size.width + TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX,
+                inset.size.height + TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX,
+            ),
+        )
+    };
 
     // #179: `rect`'s height already reserves exactly as many lines as the
     // real text system produces at this width — not a character-count
@@ -2576,9 +2598,16 @@ mod tests {
             "the glyph rect must be inset by the leaf's own padding from \
              its laid-out box: layout={layout_rect:?}, glyph={glyph_rect:?}"
         );
+        // Tolerance widened past the position assertion's 0.01 above: both
+        // `layout_rect` and `glyph_rect` each separately recover an inner
+        // width/height by subtracting this leaf's own padding back out of a
+        // sum that padding was added into earlier (`WIDTH_RECOVERY_EPSILON_PX`
+        // in `mikui_layout::flex`, `TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX`
+        // here — see their doc comments), each nudging its own recovered
+        // value up by a few hundredths of a pixel of slack on purpose.
         assert!(
-            (glyph_rect.size.width - (layout_rect.size.width - PAD_X * 2.0)).abs() < 0.01
-                && (glyph_rect.size.height - (layout_rect.size.height - PAD_Y * 2.0)).abs() < 0.01,
+            (glyph_rect.size.width - (layout_rect.size.width - PAD_X * 2.0)).abs() < 0.15
+                && (glyph_rect.size.height - (layout_rect.size.height - PAD_Y * 2.0)).abs() < 0.15,
             "the glyph rect must shrink by the padding on both axes too: \
              layout={layout_rect:?}, glyph={glyph_rect:?}"
         );
@@ -2606,6 +2635,66 @@ mod tests {
         assert!(
             (bottom_quad.rect.size.width - layout_rect.size.width).abs() < 0.01,
             "the hairline must span the box's full width: {bottom_quad:?}"
+        );
+    }
+
+    /// #439 review round 1: a real font's glyph advances almost never land
+    /// on exact f32 multiples the way `FakeMeasure`'s fixed-8px-per-char
+    /// model (and `BitmapTextSystem`'s fixed-advance bitmap glyphs) do —
+    /// which is exactly why this bug survived this crate's other `#432`
+    /// coverage above. `layout_subtree_inner`'s `Text` arm (`mikui_layout
+    /// ::flex`) recovers the width to measure "Save changes" against by
+    /// subtracting `px-6`'s padding back out of an `avail_width` that is
+    /// itself `content_width + padding` one or more float additions
+    /// upstream (a Row hands this leaf exactly its own forced basis). f32
+    /// addition then subtraction of the same operand isn't always its own
+    /// exact inverse: with Lato's real metrics, the recovered width landed
+    /// a hair below "Save changes"'s own natural width and forced an
+    /// unwanted second line even in an 800px-wide row with hundreds of
+    /// spare pixels — this reproduces that exact repro against the real
+    /// `WgpuLeafMeasure`/`CompositeTextSystem` path (not a mock measurer),
+    /// and regresses the `WIDTH_RECOVERY_EPSILON_PX`/
+    /// `TEXT_CONTENT_RECT_RECOVERY_EPSILON_PX` fix for it.
+    #[test]
+    fn px_padding_on_a_text_leaf_does_not_force_an_unwanted_wrap_with_a_real_font() {
+        use mikui_text::CompositeTextSystem;
+
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+
+        let core = CoreMikui::new().child(
+            View::new()
+                .class("flex")
+                .child(CoreText::new("Save changes").class("px-6")),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            caret_visible: true,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let texts = text_primitives(&out.scene);
+        assert_eq!(texts.len(), 1);
+        let line_height = texts[0].style.line_height_px;
+        assert!(
+            (texts[0].rect.size.height - line_height).abs() < 0.5,
+            "\"Save changes\" with px-6 in an 800px-wide row must stay on \
+             one line ({line_height}px tall) — got {:?}, which is the #439 \
+             review round-trip-rounding regression (an unwanted wrap even \
+             though the row has ample width)",
+            texts[0].rect
         );
     }
 
