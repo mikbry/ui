@@ -344,6 +344,13 @@ mod canvas_demo {
         // nearly invisible against this near-white `surface` (#433 review
         // follow-up).
         t.input = Color::rgba(0.0, 0.0, 0.0, 0.12);
+        // shadcn's `Input` recipe is `bg-transparent dark:bg-input/30` —
+        // the tint is dark-mode-*only*; light mode's idle background is
+        // fully transparent, not a lighter version of the same tint.
+        // Without this override `WgpuTheme::input`'s idle fill stayed
+        // tinted (now from this light `t.input`, itself meant for the
+        // stroke) even in light mode (#433 review follow-up).
+        t.input_idle_fill_opacity = 0.0;
         t.body_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
         t.muted = Color::rgba(0.93, 0.93, 0.92, 1.0);
         t.muted_foreground = Color::rgba(0.40, 0.40, 0.42, 1.0);

@@ -155,6 +155,19 @@ pub struct ThemeTokens {
     /// [`crate::types::linear_alpha_for_srgb_blend`] rather than using
     /// `input.multiply_alpha(0.30)` directly.
     pub input: Color,
+    /// Multiplier (`0.0..=1.0`) on the idle [`InputStyle`]'s tinted fill
+    /// (#433 review follow-up): shadcn's real recipe is `bg-transparent
+    /// dark:bg-input/30` — the tint is a **dark-mode-only** variant; a
+    /// light theme's idle input background is fully transparent, not a
+    /// lighter version of the same tint. `WgpuTheme` has no explicit
+    /// light/dark flag (by design — this module's own tests prove
+    /// arbitrary token swapping, not a mode enum), so this is
+    /// the seam a theme uses to say "I'm a light palette, skip the tint"
+    /// without `WgpuTheme::input` needing to detect that itself. `1.0`
+    /// (every built-in token set here) keeps today's dark-mode tint
+    /// unchanged; a light-mode theme (e.g.
+    /// `examples/shadcn-parity`'s `light_theme()`) sets this to `0.0`.
+    pub input_idle_fill_opacity: f32,
     /// Recessed-surface tone shared by the slider and progress-bar track.
     pub surface_sunken: Color,
     pub scrollbar_track: Color,
@@ -656,6 +669,7 @@ impl Default for WgpuTheme {
             card_selected_fill: Color::rgba(0.1767, 0.1767, 0.1767, 0.96),
             input_active_fill: Color::rgba(0.1733, 0.1733, 0.1733, 0.98),
             input: Color::rgba(1.0, 1.0, 1.0, 0.15), // --input: oklch(1 0 0 / 15%)
+            input_idle_fill_opacity: 1.0, // dark mode: shadcn's `dark:bg-input/30` applies
             surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
             scrollbar_track: Color::rgba(0.03, 0.03, 0.03, 0.55),
             swatch_stroke: Color::rgba(0.0, 0.0, 0.0, 0.35),
@@ -976,6 +990,12 @@ impl WgpuTheme {
                 self.tokens.surface,
                 idle_fill_css_alpha,
             );
+            // shadcn's `dark:bg-input/30` is a dark-mode-*only* variant —
+            // the base recipe is `bg-transparent` (#433 review follow-up:
+            // see `ThemeTokens::input_idle_fill_opacity`'s doc comment). A
+            // light-palette theme sets that multiplier to `0.0`, making
+            // this fully transparent rather than a lighter tint.
+            let idle_fill_alpha = idle_fill_alpha * self.tokens.input_idle_fill_opacity;
             InputStyle {
                 fill: self.tokens.input.with_alpha(idle_fill_alpha),
                 // Full-strength `--input` (#433), not `border` — shadcn's
@@ -1552,6 +1572,7 @@ mod tests {
             card_selected_fill: Color::rgba(0.75, 0.80, 0.95, 1.0),
             input_active_fill: Color::rgba(0.85, 0.88, 0.98, 1.0),
             input: Color::rgba(0.70, 0.73, 0.85, 1.0),
+            input_idle_fill_opacity: 0.5,
             surface_sunken: Color::rgba(0.80, 0.82, 0.90, 1.0),
             scrollbar_track: Color::rgba(0.75, 0.75, 0.80, 1.0),
             swatch_stroke: Color::rgba(0.30, 0.30, 0.35, 1.0),
@@ -1808,6 +1829,41 @@ mod tests {
             "the corrected alpha must stay faint (<0.1 alpha), got {}",
             idle.fill.a
         );
+    }
+
+    /// #433 review: shadcn's real `Input` recipe is `bg-transparent
+    /// dark:bg-input/30` — the tint only applies in dark mode; a light
+    /// theme's idle fill must be fully transparent, not a lighter version
+    /// of the same tint. `WgpuTheme` has no light/dark flag, so a theme
+    /// expresses "I'm light, skip the tint" via
+    /// `tokens.input_idle_fill_opacity = 0.0` (mirroring
+    /// `examples/shadcn-parity`'s `light_theme()`) — this must zero the
+    /// fill's alpha while leaving the stroke (shared, full-strength
+    /// `border-input` in both light and dark) untouched.
+    #[test]
+    fn input_idle_fill_opacity_zero_makes_the_fill_fully_transparent() {
+        let mut theme = WgpuTheme::default();
+        let dark_stroke = theme.input(false).stroke;
+        theme.tokens.input_idle_fill_opacity = 0.0;
+        let idle = theme.input(false);
+        assert_eq!(
+            idle.fill.a, 0.0,
+            "a light theme's idle fill must be fully transparent, not a \
+             lighter tint"
+        );
+        assert_eq!(
+            idle.stroke, dark_stroke,
+            "input_idle_fill_opacity must only affect the fill — the \
+             border-input stroke is shared, full-strength, in both modes"
+        );
+    }
+
+    /// #433 review: the default (dark) palette's `input_idle_fill_opacity`
+    /// must stay `1.0` so this fix doesn't change dark mode's own
+    /// already-corrected behavior.
+    #[test]
+    fn default_theme_keeps_dark_mode_idle_fill_at_full_opacity() {
+        assert_eq!(WgpuTheme::default().tokens.input_idle_fill_opacity, 1.0);
     }
 
     /// #433 review (rendered-pixel check, not just an alpha-value
