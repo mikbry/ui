@@ -188,6 +188,14 @@ pub struct EmbeddedRenderer {
     /// opt-in-only contract `slug_font_id` has.
     #[cfg(feature = "slug")]
     slug_font_id_bold: Option<FontId>,
+    /// #434: the medium counterpart of `slug_font_id` — the registered face
+    /// a themed `Button` label (always [`crate::types::FontWeight::Medium`],
+    /// see [`WgpuTheme::button_style`](crate::theme::WgpuTheme::button_style))
+    /// routes through, or `None` to fall back to `slug_font_id`'s own
+    /// (regular) face. Set via [`EmbeddedRenderer::set_slug_font_medium`];
+    /// `None` by default, same opt-in-only contract `slug_font_id` has.
+    #[cfg(feature = "slug")]
+    slug_font_id_medium: Option<FontId>,
     /// Persistent Slug blob cache backing [`crate::slug_text::expand_slug_text`]
     /// — held across frames (like [`super::Renderer::slug_text_cache`]) so a
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
@@ -248,6 +256,8 @@ impl EmbeddedRenderer {
             #[cfg(feature = "slug")]
             slug_font_id_bold: None,
             #[cfg(feature = "slug")]
+            slug_font_id_medium: None,
+            #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
             last_frame_ui_vertex_bytes: 0,
             #[cfg(feature = "slug")]
@@ -299,6 +309,18 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_font_bold(&mut self, font_id: Option<FontId>) {
         self.slug_font_id_bold = font_id;
+    }
+
+    /// Select the medium-weight counterpart of [`Self::set_slug_font`] —
+    /// the registered face a themed `Button` label (always
+    /// [`crate::types::FontWeight::Medium`]) routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face. `font_id` must
+    /// already be registered on whatever [`TextSystem`] the host's
+    /// component text resolves through, same contract [`Self::set_slug_font`]
+    /// has for the regular face.
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font_medium(&mut self, font_id: Option<FontId>) {
+        self.slug_font_id_medium = font_id;
     }
 
     /// Record the UI render pass for `scene` into the host's own `encoder`
@@ -409,11 +431,14 @@ impl EmbeddedRenderer {
         #[cfg(feature = "slug")]
         let slug_font_id_bold = self.slug_font_id_bold;
         #[cfg(feature = "slug")]
+        let slug_font_id_medium = self.slug_font_id_medium;
+        #[cfg(feature = "slug")]
         let expanded_primitives = self.slug_font_id.map(|font_id| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
                 font_id,
                 slug_font_id_bold,
+                slug_font_id_medium,
                 text_system,
                 &mut self.slug_text_cache,
             )

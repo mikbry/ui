@@ -205,6 +205,7 @@ pub fn expand_slug_text(
     primitives: &[Primitive],
     slug_font_id: FontId,
     slug_font_id_bold: Option<FontId>,
+    slug_font_id_medium: Option<FontId>,
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
 ) -> Vec<Primitive> {
@@ -216,6 +217,7 @@ pub fn expand_slug_text(
                     text,
                     slug_font_id,
                     slug_font_id_bold,
+                    slug_font_id_medium,
                     text_system,
                     cache,
                 ));
@@ -230,6 +232,7 @@ fn expand_text_primitive(
     text: &Text,
     slug_font_id: FontId,
     slug_font_id_bold: Option<FontId>,
+    slug_font_id_medium: Option<FontId>,
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
 ) -> Vec<Primitive> {
@@ -237,13 +240,16 @@ fn expand_text_primitive(
         return vec![Primitive::Text(text.clone())];
     }
 
-    // #434: a run that resolved to `FontWeight::Bold` (a `font-semibold`/
-    // `font-bold` class) routes to the renderer's registered bold face,
-    // falling back to the regular `slug_font_id` when no bold face is
-    // registered — the same no-op-when-absent contract `slug_font_id`
-    // itself already has against an unregistered font.
+    // #434: a run that resolved to `FontWeight::Bold`/`Medium` (Bold via a
+    // `font-semibold`/`font-bold` class; Medium via a themed `Button`
+    // label's own fixed weight) routes to the renderer's registered face
+    // for that weight, falling back to the regular `slug_font_id` when
+    // that weight's face isn't registered — the same no-op-when-absent
+    // contract `slug_font_id` itself already has against an unregistered
+    // font.
     let font_id = match text.style.weight {
         crate::types::FontWeight::Bold => slug_font_id_bold.unwrap_or(slug_font_id),
+        crate::types::FontWeight::Medium => slug_font_id_medium.unwrap_or(slug_font_id),
         crate::types::FontWeight::Regular => slug_font_id,
     };
 
@@ -595,7 +601,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (_, primitives) = text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -644,7 +650,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let primitives = bold_text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -680,6 +686,7 @@ mod tests {
             &primitives,
             font_id,
             Some(foreign_bold_font_id),
+            None,
             &sys,
             &mut cache,
         );
@@ -709,7 +716,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (_, primitives) = text_primitive("M中", 16.0);
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -848,7 +855,7 @@ mod tests {
         text.rect.size.width = 40.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
 
         let bitmap_texts: Vec<&Text> = expanded
             .iter()
@@ -878,7 +885,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (text, primitives) = text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, FontId::BITMAP, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, FontId::BITMAP, None, None, &sys, &mut cache);
         assert_eq!(expanded, vec![Primitive::Text(text)]);
     }
 
@@ -898,7 +905,7 @@ mod tests {
         text.style.align = TextAlign::Center;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -927,7 +934,7 @@ mod tests {
         text.rect.size.height *= 3.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -962,7 +969,7 @@ mod tests {
         );
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         let slug_glyphs: Vec<&PlacedSlugGlyph> = expanded
             .iter()
             .filter_map(|p| match p {
@@ -1002,7 +1009,7 @@ mod tests {
         text.rect.size.width = 1.0; // far narrower than "Mag" at 16px
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         assert_eq!(expanded, vec![Primitive::Text(text)]);
     }
 
@@ -1036,7 +1043,7 @@ mod tests {
         text.rect.size.width = (ellipsis_width + mag_width) / 2.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         assert!(
             expanded
                 .iter()
@@ -1074,7 +1081,7 @@ mod tests {
         // `bitmap_text_primitive` helper with the same `bmp_height`).
         let (text, primitives) = text_primitive("M中", 16.0);
 
-        let expanded = expand_slug_text(&primitives, font_id, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
         let fallback_text = expanded
             .iter()
             .find_map(|p| match p {
@@ -1135,7 +1142,7 @@ mod tests {
             stroke: None,
         });
         let primitives = vec![quad.clone()];
-        let expanded = expand_slug_text(&primitives, FontId::BITMAP, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, FontId::BITMAP, None, None, &sys, &mut cache);
         assert_eq!(expanded, vec![quad]);
     }
 }

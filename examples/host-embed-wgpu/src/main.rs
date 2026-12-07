@@ -2023,6 +2023,7 @@ mod tests {
                 &scene.primitives,
                 abel_font_id,
                 None,
+                None,
                 &text_system,
                 &mut cache,
             );

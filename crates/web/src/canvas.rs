@@ -182,6 +182,13 @@ struct CanvasApp {
     /// then falls back to `slug_font_id`'s own (regular) face, same
     /// no-op-when-absent contract `slug_font_id` itself has.
     slug_font_id_bold: Option<FontId>,
+    /// #434: the medium counterpart of `slug_font_id` — mirrors
+    /// [`mikui_wgpu::EmbeddedRenderer::set_slug_font_medium`]'s doc. `None`
+    /// means no medium face is registered; a themed `Button` label (always
+    /// `FontWeight::Medium`) then falls back to `slug_font_id`'s own
+    /// (regular) face, same no-op-when-absent contract `slug_font_id`
+    /// itself has.
+    slug_font_id_medium: Option<FontId>,
     theme: WgpuTheme,
     pointer: PointerState,
     hit_tests: Vec<HitTestEntry>,
@@ -287,6 +294,7 @@ impl CanvasApp {
             // re-wrap text the walker measured against bitmap metrics.
             slug_font_id: self.slug_font_id,
             slug_font_id_bold: self.slug_font_id_bold,
+            slug_font_id_medium: self.slug_font_id_medium,
             caret_visible: true,
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
@@ -1259,12 +1267,20 @@ impl CanvasHandle {
 /// regular face (the pre-#434 behavior). Same already-registered-on-
 /// `text_system` contract as `slug_font_id`.
 ///
+/// `slug_font_id_medium` (#434) is the same optional counterpart for
+/// `FontWeight::Medium` — the weight a themed `Button` label always
+/// resolves to (shadcn renders Button labels at `font-weight: 500`
+/// unconditionally, not via a class). `Some(medium_id)` routes Button
+/// labels through that registered face; `None` falls back to
+/// `slug_font_id`'s own (regular) face.
+///
 /// Returns [`CanvasError`] when no WebGPU adapter/device is available —
 /// the Rust-side half of ADR 0013's unsupported-WebGPU contract. The
 /// caller is expected to have already checked `navigator.gpu` in JS before
 /// invoking this at all (see `examples/shadcn-parity/webgpu.html`); this
 /// covers the case where `navigator.gpu` exists but no real adapter does
 /// (a blocklisted GPU, a headless browser).
+#[allow(clippy::too_many_arguments)] // #434 added `slug_font_id_medium`; every argument is load-bearing mount state, same escape hatch as `walker::render_view`/`components::button`.
 pub async fn mount(
     canvas: HtmlCanvasElement,
     core: mikui_core::components::Mikui,
@@ -1273,6 +1289,7 @@ pub async fn mount(
     text_system: Box<dyn TextSystem>,
     slug_font_id: Option<FontId>,
     slug_font_id_bold: Option<FontId>,
+    slug_font_id_medium: Option<FontId>,
 ) -> Result<CanvasHandle, CanvasError> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
@@ -1353,9 +1370,10 @@ pub async fn mount(
     // through. `None` keeps `EmbeddedRenderer`'s pre-#374 bitmap-only
     // default.
     renderer.set_slug_font(slug_font_id);
-    // #434: the bold-weight counterpart — a no-op when the caller passes
-    // `None`, same as `slug_font_id` itself above.
+    // #434: the bold/medium-weight counterparts — a no-op when the caller
+    // passes `None`, same as `slug_font_id` itself above.
     renderer.set_slug_font_bold(slug_font_id_bold);
+    renderer.set_slug_font_medium(slug_font_id_medium);
 
     let app = CanvasApp {
         canvas: canvas.clone(),
@@ -1369,6 +1387,7 @@ pub async fn mount(
         text_system,
         slug_font_id,
         slug_font_id_bold,
+        slug_font_id_medium,
         theme,
         pointer: PointerState::new(),
         hit_tests: Vec::new(),

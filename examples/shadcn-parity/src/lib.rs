@@ -297,6 +297,13 @@ mod canvas_demo {
     /// through the same narrow SFNT decoder.
     const LATO_BOLD_TTF: &[u8] =
         include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Bold.ttf");
+    /// Medium weight of the same family (#434): shadcn renders every Button
+    /// label at `font-weight: 500` unconditionally (`.btn.parity-btn` in
+    /// `mikui.css`), not via a class — registered as its own `FontId` so
+    /// `WgpuTheme::button_style`'s label (always `FontWeight::Medium`) has
+    /// a real face to route through instead of falling back to regular.
+    const LATO_MEDIUM_TTF: &[u8] =
+        include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Medium.ttf");
 
     thread_local! {
         /// Test/debug introspection only (#277, `webgpu-smoke.mjs`) — holds
@@ -467,6 +474,12 @@ mod canvas_demo {
                 0,
             )
             .expect("Lato-Bold registers");
+        let lato_medium_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(LATO_MEDIUM_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Lato-Medium registers");
 
         let initial_theme = theme_for(query_param("theme").as_deref());
         let handle = mikui_web::canvas::mount(
@@ -477,6 +490,7 @@ mod canvas_demo {
             Box::new(text_system),
             Some(lato_font_id),
             Some(lato_bold_font_id),
+            Some(lato_medium_font_id),
         )
         .await
         .map_err(JsValue::from)?;
@@ -724,10 +738,12 @@ mod tests {
         // (non-test) code outside the `canvas_demo` module's own copy.
         const LATO: &[u8] =
             include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
-        // #434: the bold counterpart `canvas_demo::canvas_start` also
-        // registers now.
+        // #434: the bold/medium counterparts `canvas_demo::canvas_start`
+        // also registers now.
         const LATO_BOLD: &[u8] =
             include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Bold.ttf");
+        const LATO_MEDIUM: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Medium.ttf");
 
         let mut text_system = CompositeTextSystem::new();
         let font_id = text_system
@@ -739,6 +755,12 @@ mod tests {
                 0,
             )
             .expect("Lato-Bold registers");
+        let medium_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(LATO_MEDIUM.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Lato-Medium registers");
 
         // Helper: a fresh `fixture()`, walked at `viewport_height` with
         // `scroll_offsets` (empty for an unscrolled walk).
@@ -746,6 +768,7 @@ mod tests {
             text_system: &CompositeTextSystem,
             font_id: FontId,
             bold_font_id: FontId,
+            medium_font_id: FontId,
             viewport_height: f32,
             scroll_offsets: &HashMap<NodeId, f32>,
         ) -> (Mikui, WalkOutput) {
@@ -757,6 +780,7 @@ mod tests {
                 text_system,
                 slug_font_id: Some(font_id),
                 slug_font_id_bold: Some(bold_font_id),
+                slug_font_id_medium: Some(medium_font_id),
                 caret_visible: true,
                 scroll_offsets,
                 hovered_node: None,
@@ -813,8 +837,14 @@ mod tests {
         // is actually necessary here (the natural content height really
         // does exceed this viewport), not a no-op.
         {
-            let (app, output) =
-                walk_at(&text_system, font_id, bold_font_id, 413.0, &HashMap::new());
+            let (app, output) = walk_at(
+                &text_system,
+                font_id,
+                bold_font_id,
+                medium_font_id,
+                413.0,
+                &HashMap::new(),
+            );
             let (_, too_short_rect, _) = scroll_rect(&app, &output);
             assert!(
                 (too_short_rect.size.height - 192.0).abs() < 0.5,
@@ -865,8 +895,14 @@ mod tests {
         // time (post-growth), so it still lands inside the box either
         // way; that small extra growth doesn't change what it's asserting.
         {
-            let (app, output) =
-                walk_at(&text_system, font_id, bold_font_id, 603.0, &HashMap::new());
+            let (app, output) = walk_at(
+                &text_system,
+                font_id,
+                bold_font_id,
+                medium_font_id,
+                603.0,
+                &HashMap::new(),
+            );
             let (node, rect, content_len) = scroll_rect(&app, &output);
             assert!(
                 rect.size.height > 0.0,
@@ -898,7 +934,14 @@ mod tests {
         // default `--window-size=1280,800` headless Chrome run reports for
         // this fixture — keeps this test's numbers checkable against a real
         // browser run rather than an arbitrary viewport.
-        let (app, output) = walk_at(&text_system, font_id, bold_font_id, 713.0, &HashMap::new());
+        let (app, output) = walk_at(
+            &text_system,
+            font_id,
+            bold_font_id,
+            medium_font_id,
+            713.0,
+            &HashMap::new(),
+        );
 
         let rect_for_button = |label: &str| -> Rect {
             output
@@ -1015,11 +1058,31 @@ mod tests {
              FontWeight::Bold on its Text primitive"
         );
 
+        // #434: the footer's "Cancel"/"Invite" button labels must resolve
+        // to the themed Medium weight — shadcn renders Button labels at
+        // `font-weight: 500` unconditionally, not via a class the walker
+        // reads from the node.
+        let cancel_button_weight = output
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) if t.content == "Cancel" => Some(t.style.weight),
+                _ => None,
+            })
+            .expect("the Cancel button's Text primitive must be present");
+        assert_eq!(
+            cancel_button_weight,
+            mikui_wgpu::FontWeight::Medium,
+            "a themed Button's label must resolve to FontWeight::Medium"
+        );
+
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let expanded = mikui_wgpu::slug_text::expand_slug_text(
             &output.scene.primitives,
             font_id,
             Some(bold_font_id),
+            Some(medium_font_id),
             &text_system,
             &mut cache,
         );
@@ -1090,6 +1153,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: Some(font_id),
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &scroll_offsets,
             hovered_node: None,

@@ -243,6 +243,13 @@ pub struct WalkOptions<'a> {
     /// reasoning: the measurer must agree with whatever the render pass's
     /// `expand_slug_text` call actually paints bold text with.
     pub slug_font_id_bold: Option<FontId>,
+    /// #434: the medium-weight counterpart of `slug_font_id` — the
+    /// `FontId` [`WgpuTheme::button_style`]'s label always resolves to
+    /// (shadcn renders Button labels at `font-medium` unconditionally,
+    /// not via a class), or `None` to fall back to `slug_font_id`'s own
+    /// (regular) metrics when no medium face is registered. Mirrors
+    /// `slug_font_id_bold` field-for-field.
+    pub slug_font_id_medium: Option<FontId>,
     /// Blink-timer phase (#351) for the currently-[`AppTree::focused_text_field`]
     /// — `render_text_field` paints a caret only while this is `true`.
     /// Unrelated to `focused` itself: a field's input chrome stays steady
@@ -466,6 +473,9 @@ pub struct WgpuLeafMeasure<'a> {
     /// Mirrors [`WalkOptions::slug_font_id_bold`] (#434) the same way
     /// `slug_font_id` mirrors [`WalkOptions::slug_font_id`].
     pub slug_font_id_bold: Option<FontId>,
+    /// Mirrors [`WalkOptions::slug_font_id_medium`] (#434) the same way
+    /// `slug_font_id` mirrors [`WalkOptions::slug_font_id`].
+    pub slug_font_id_medium: Option<FontId>,
 }
 
 impl WgpuLeafMeasure<'_> {
@@ -483,12 +493,21 @@ impl WgpuLeafMeasure<'_> {
     /// trait's own docs) reports the real max-content (never-wrapped)
     /// width instead, since a basis query needs the leaf's *intrinsic*
     /// size, not an available-space echo.
+    /// `weight` is the weight the *paint* path will actually use for this
+    /// same content — passed in rather than resolved from `style` here, so
+    /// `measure_button`/`measure_text_field` (whose paint paths,
+    /// `render_button`/`render_text_field`, never read `style`'s own
+    /// `font_semibold`/`font_bold` at all) can't drift from what
+    /// `resolved_font_weight(style)` would compute for an unrelated node.
+    /// Only `measure_text` (mirroring `render_text`) resolves weight from
+    /// `style` itself.
     fn measure_text_inner(
         &self,
         content: &str,
         variant: TextVariant,
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
+        weight: FontWeight,
     ) -> Measured {
         let font_size = text_font_size_px(variant, style);
         let line_height = (font_size * 1.25).max(font_size + 2.0);
@@ -498,11 +517,13 @@ impl WgpuLeafMeasure<'_> {
             TextAlign::Start
         };
         // #434: measure against the same face `expand_text_primitive` will
-        // actually paint this weight with — a bold-resolving `FontId`
-        // falling back to `slug_font_id` (not `FontId::BITMAP`) when no
-        // bold face is registered mirrors that function's own fallback.
-        let font_id = match resolved_font_weight(style) {
+        // actually paint this weight with — a bold/medium-resolving
+        // `FontId` falling back to `slug_font_id` (not `FontId::BITMAP`)
+        // when the weight's own face isn't registered mirrors that
+        // function's own fallback.
+        let font_id = match weight {
             FontWeight::Bold => self.slug_font_id_bold.or(self.slug_font_id),
+            FontWeight::Medium => self.slug_font_id_medium.or(self.slug_font_id),
             FontWeight::Regular => self.slug_font_id,
         }
         .unwrap_or(FontId::BITMAP);
@@ -570,7 +591,13 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        self.measure_text_inner(content, variant, style, max_width_px)
+        self.measure_text_inner(
+            content,
+            variant,
+            style,
+            max_width_px,
+            resolved_font_weight(style),
+        )
     }
 
     /// Button width is always content-driven (label width + theme
@@ -587,8 +614,20 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
+        // #434: `render_button` always paints its label at
+        // `WgpuTheme::button_style`'s `FontWeight::Medium` — shadcn's
+        // `font-medium` is unconditional on the widget, not class-driven —
+        // so this measures against that same fixed weight regardless of
+        // `style`'s own `font_semibold`/`font_bold` (which `render_button`
+        // never reads).
         let label_width = self
-            .measure_text_inner(label, TextVariant::Label, style, None)
+            .measure_text_inner(
+                label,
+                TextVariant::Label,
+                style,
+                None,
+                crate::types::FontWeight::Medium,
+            )
             .size
             .width;
         let spacing = &self.theme.tokens.spacing;
@@ -615,12 +654,29 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         match max_width_px {
             Some(width) => Measured::new(width, height),
             None => {
+                // #434: `render_text_field` always paints at the input's
+                // own `body_style`-derived (regular) weight — never reads
+                // `style`'s resolved weight at all — so this measures
+                // against a fixed `Regular`, same reasoning as
+                // `measure_button`'s fixed `Medium` above.
                 let value_width = self
-                    .measure_text_inner(value, TextVariant::Body, style, None)
+                    .measure_text_inner(
+                        value,
+                        TextVariant::Body,
+                        style,
+                        None,
+                        crate::types::FontWeight::Regular,
+                    )
                     .size
                     .width;
                 let placeholder_width = self
-                    .measure_text_inner(placeholder, TextVariant::Body, style, None)
+                    .measure_text_inner(
+                        placeholder,
+                        TextVariant::Body,
+                        style,
+                        None,
+                        crate::types::FontWeight::Regular,
+                    )
                     .size
                     .width;
                 let content_width = value_width.max(placeholder_width);
@@ -916,6 +972,7 @@ fn walk_app_tree_inner(
         text_system: options.text_system,
         slug_font_id: options.slug_font_id,
         slug_font_id_bold: options.slug_font_id_bold,
+        slug_font_id_medium: options.slug_font_id_medium,
     };
     let mut layout_result = mikui_layout::compute_layout(
         tree,
@@ -2244,6 +2301,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2308,6 +2366,49 @@ mod tests {
         assert_eq!(texts[1].style.weight, FontWeight::Regular);
     }
 
+    /// #434 review follow-up: `render_button` always paints its label at
+    /// `WgpuTheme::button_style`'s `FontWeight::Medium`, regardless of any
+    /// class-resolved weight on the `Button` node itself (`font-semibold`
+    /// on a `Button` is meaningless today — themed widgets don't consume
+    /// `ResolvedStyle` for their label weight at all). `measure_button`
+    /// must agree: if it resolved weight from the node's own class instead
+    /// of the fixed `Medium` `render_button` actually paints with, a
+    /// `Button` with `font-semibold` would reserve bold-width layout space
+    /// while painting at medium width — layout and paint disagreeing about
+    /// what the button actually looks like.
+    #[test]
+    fn button_label_weight_and_measured_width_ignore_the_nodes_own_class() {
+        let plain = CoreMikui::new().child(
+            Button::new("Ok")
+                .variant(ButtonVariant::Primary)
+                .on_press(|| {}),
+        );
+        let classed = CoreMikui::new().child(
+            Button::new("Ok")
+                .variant(ButtonVariant::Primary)
+                .class("font-semibold")
+                .on_press(|| {}),
+        );
+        let plain_out = walk(&plain);
+        let classed_out = walk(&classed);
+
+        let plain_weight = text_primitives(&plain_out.scene)[0].style.weight;
+        let classed_weight = text_primitives(&classed_out.scene)[0].style.weight;
+        assert_eq!(plain_weight, FontWeight::Medium);
+        assert_eq!(
+            classed_weight,
+            FontWeight::Medium,
+            "a Button's own font-semibold class must not change its \
+             painted label weight away from the theme's fixed Medium"
+        );
+
+        assert_eq!(
+            plain_out.layouts[0].rect.size.width, classed_out.layouts[0].rect.size.width,
+            "measure_button must reserve the same width regardless of the \
+             node's own class, since render_button never varies by it either"
+        );
+    }
+
     /// Focused regression for the reviewer's #179 repro: a character-count
     /// estimate reserved 2 lines for "Accessibility configuration
     /// preferences" as a Heading1 at 1280x720 @ ui_scale 3 (viewport
@@ -2332,6 +2433,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2484,6 +2586,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2500,6 +2603,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: Some(font_id),
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2522,6 +2626,7 @@ mod tests {
         let expanded = crate::slug_text::expand_slug_text(
             &slug_out.scene.primitives,
             font_id,
+            None,
             None,
             &text_system,
             &mut cache,
@@ -2582,6 +2687,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: Some(font_id),
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
         };
 
         // U+1F642 (🙂) has no Slug outline in Abel, so it falls back to the
@@ -2805,6 +2911,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets,
             hovered_node: None,
@@ -3563,6 +3670,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
             hovered_node: None,
@@ -3580,6 +3688,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &offsets_5,
             hovered_node: None,
@@ -3848,6 +3957,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: false,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -3891,6 +4001,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -3962,6 +4073,7 @@ mod tests {
                 text_system: &text_system,
                 slug_font_id: Some(font_id),
                 slug_font_id_bold: None,
+                slug_font_id_medium: None,
                 caret_visible: true,
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
@@ -4078,6 +4190,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4148,6 +4261,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4205,6 +4319,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4252,6 +4367,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4304,6 +4420,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4359,6 +4476,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4415,6 +4533,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4475,6 +4594,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4539,6 +4659,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4659,6 +4780,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4736,6 +4858,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4789,6 +4912,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4843,6 +4967,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4894,6 +5019,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4950,6 +5076,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4997,6 +5124,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -5341,6 +5469,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5510,6 +5639,7 @@ mod tests {
                     text_system: &text_system,
                     slug_font_id: None,
                     slug_font_id_bold: None,
+                    slug_font_id_medium: None,
                     caret_visible: true,
                     scroll_offsets: &HashMap::new(),
                     hovered_node: None,
@@ -5671,6 +5801,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5765,6 +5896,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5820,6 +5952,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5887,6 +6020,7 @@ mod tests {
             text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: empty_scroll_offsets(),
             hovered_node: None,
@@ -6159,6 +6293,7 @@ mod tests {
             text_system: &text_system,
             slug_font_id: None,
             slug_font_id_bold: None,
+            slug_font_id_medium: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,

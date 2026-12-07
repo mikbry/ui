@@ -53,6 +53,7 @@ fn mikui_layout_rects_convert_cleanly_into_wgpu_types_and_cover_every_visible_no
         text_system: &text_system,
         slug_font_id: None,
         slug_font_id_bold: None,
+        slug_font_id_medium: None,
     };
     let result = compute_layout(core.tree(), LayoutSize::new(800.0, 600.0), &measure);
 
