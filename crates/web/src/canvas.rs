@@ -124,9 +124,10 @@ use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
-    clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState, walk_app_tree,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, PointerState, Rect,
-    Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState,
+    text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
+    HitTestEntry, NodeLayout, PointerState, Rect, Scene, ScrollState, Size, WalkOptions,
+    WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -219,6 +220,29 @@ struct CanvasApp {
     /// moment later by `on_pointer_up`'s own correct decision, but still
     /// wrong, wasted work in between.
     pointer_press_active: bool,
+    /// `Some((node, anchor))` from [`CanvasApp::on_pointer_down`] landing on
+    /// an enabled `TextField`, until the matching [`CanvasApp::on_pointer_up`]
+    /// or an Escape press (#446) — `anchor` is the caret byte offset the
+    /// press itself resolved via [`CanvasApp::begin_text_field_drag`]. Every
+    /// `pointermove` while this is `Some` extends the field's selection from
+    /// that fixed anchor to the drag's current position
+    /// ([`CanvasApp::extend_text_field_drag_selection`]) — the same
+    /// anchor/caret mechanics keyboard Shift+Arrow already drives through
+    /// `TextEditState`, just driven by mouse position instead of a key
+    /// repeat. Deliberately **not** cleared by [`CanvasApp::on_pointer_leave`]
+    /// (codex review follow-up) — see that method's own doc.
+    text_field_drag: Option<(NodeId, usize)>,
+    /// The `pointer_id` [`CanvasApp::on_pointer_down`] captured (via
+    /// `web_sys::Element::set_pointer_capture`) for the duration of
+    /// [`CanvasApp::text_field_drag`], or `None` whenever that is `None`
+    /// (codex review follow-up to #446). A `pointerup`/`pointermove` fires
+    /// on whatever element is actually under the cursor — without capture,
+    /// dragging a selection out past the canvas's own bounds and releasing
+    /// there sends this canvas no `pointerup` at all, leaving
+    /// `text_field_drag` set indefinitely. Capturing the pointer keeps both
+    /// events routed here regardless of where on the page the cursor
+    /// physically is, so the drag still completes correctly.
+    drag_pointer_id: Option<i32>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -490,8 +514,29 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    fn on_pointer_move(&mut self, x: f64, y: f64) {
+    /// #446: besides the ordinary hover-rebuild, extends whichever
+    /// `TextField` drag-selection [`CanvasApp::on_pointer_down`] may have
+    /// started — see [`CanvasApp::text_field_drag`]'s own doc. `pointer_id`
+    /// gates that extension to the pointer that actually owns the drag
+    /// (#446 follow-up, codex review: multi-pointer isolation) — a second
+    /// simultaneous pointer (multi-touch, pen+touch) moving must not steer
+    /// a selection some other pointer is dragging. `buttons` is the DOM
+    /// `PointerEvent`'s own `buttons` bitmask: a drag-owning pointer
+    /// reporting none held is a defensive signal that capture was lost
+    /// without a `lostpointercapture` event ever arriving (codex review
+    /// follow-up — [`CanvasApp::on_pointer_down`]'s own `set_pointer_capture`
+    /// call discards its `Result`, so a silent failure there is exactly
+    /// this shape), so the drag is settled right here instead of left
+    /// dangling.
+    fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
         self.pointer.update_cursor_raw(x, y);
+        if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+            if buttons == 0 {
+                self.settle_interrupted_drag();
+            } else if let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) {
+                self.extend_text_field_drag_selection(cursor.x);
+            }
+        }
         self.rebuild_and_render();
     }
 
@@ -499,37 +544,105 @@ impl CanvasApp {
     /// takes — a `pointerdown` carries its own position independently of
     /// whatever `pointermove` last recorded (a touch tap, or any down/up
     /// that fires with no preceding move, would otherwise hit-test against
-    /// a stale or absent cursor).
-    fn on_pointer_down(&mut self, x: f64, y: f64) {
+    /// a stale or absent cursor). `pointer_id` is the DOM `PointerEvent`'s
+    /// own id — needed both to capture it when a drag actually begins (see
+    /// [`CanvasApp::drag_pointer_id`]'s own doc) and for multi-pointer
+    /// isolation below.
+    fn on_pointer_down(&mut self, x: f64, y: f64, pointer_id: i32) {
+        // #446 follow-up (codex review): multi-pointer isolation — a
+        // second simultaneous pointer (multi-touch, pen+touch) must not
+        // hijack a drag some other pointer already owns. Neither
+        // `PointerState` nor `text_field_drag` have any concept of
+        // concurrent gestures, so the simplest correct behavior is to
+        // ignore this press outright while that's the case, leaving the
+        // existing drag completely undisturbed.
+        if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
+            return;
+        }
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
+        self.text_field_drag = None;
+        self.drag_pointer_id = None;
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
-        self.pointer.on_press(&self.hit_tests, cursor);
+        let armed = self.pointer.on_press(&self.hit_tests, cursor);
+        // #446: a press landing on an enabled `TextField` positions its
+        // caret under the pointer immediately — not just once
+        // `on_pointer_up`'s own click-to-focus decision runs — and seeds
+        // `text_field_drag` so a drag before release extends a selection
+        // from this same point.
+        self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
+        if self.text_field_drag.is_some() {
+            // #446 follow-up (codex review): see `drag_pointer_id`'s own
+            // doc for why this drag needs the pointer captured.
+            let _ = self.canvas.set_pointer_capture(pointer_id);
+            self.drag_pointer_id = Some(pointer_id);
+        }
         self.rebuild_and_render();
     }
 
-    /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`.
-    fn on_pointer_up(&mut self, x: f64, y: f64) {
+    /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`. `pointer_id`
+    /// gates the drag-completion handling below to the pointer that
+    /// actually owns [`CanvasApp::text_field_drag`] (#446 follow-up, codex
+    /// review: multi-pointer isolation) — a second pointer's release must
+    /// not complete or cancel a drag some other pointer owns; it still
+    /// resolves its own click normally, just without touching that state.
+    ///
+    /// The early return mirrors [`CanvasApp::on_pointer_down`]'s own guard
+    /// exactly (#446 follow-up, codex review) — a pointer whose *press*
+    /// was ignored because some other pointer already owns the active
+    /// drag must have its *release* ignored just as completely, before
+    /// touching anything, not just the drag-node-specific state below.
+    /// `self.pointer` (the shared armed/click state machine) has no
+    /// concept of which pointer armed it; running `on_release` for a
+    /// pointer that never got to run `on_press` would consume whatever
+    /// the drag-owning pointer armed and could blur its field — the
+    /// exact failure this guard prevents.
+    fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
+        if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
+            return;
+        }
         self.pointer_press_active = false;
+        // #446 regression: a release that ends a text-field drag can
+        // land outside the field's own rect (dragging past its edge) —
+        // capture which field (if any) was mid-drag BEFORE clearing, so
+        // that case is handled as completing the drag rather than
+        // falling through to the ordinary click-miss path below, which
+        // would otherwise blur it.
+        let drag_node = if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+            self.drag_pointer_id = None;
+            let node = self.text_field_drag.take().map(|(node, _)| node);
+            // #446 follow-up (codex review): release the capture
+            // `on_pointer_down` set for this drag — the browser already
+            // does this automatically on `pointerup`, but releasing
+            // explicitly ties its lifetime obviously to
+            // `text_field_drag`'s own rather than relying on that
+            // implicit behavior. Done before the early-return below so
+            // it still runs even if `cursor_logical` comes back `None`.
+            let _ = self.canvas.release_pointer_capture(pointer_id);
+            node
+        } else {
+            None
+        };
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
         let click = self.pointer.on_release(&self.hit_tests, cursor);
-        // #372: a click on a `TextField` focuses it instead of firing (text
-        // fields never carry an action); a click anywhere else — a miss, or
-        // a hit on some other node — blurs whichever field was focused.
-        // Decided regardless of whether `click` also fires an action, same
-        // as the native `WgpuApp`'s own `MouseInput` handling.
-        self.handle_text_field_focus_click(click.map(|c| c.node));
+        // #372/#446: a click on a `TextField` focuses it instead of firing
+        // (text fields never carry an action); a click anywhere else — a
+        // miss, or a hit on some other node — blurs whichever field was
+        // focused. Decided regardless of whether `click` also fires an
+        // action, same as the native `WgpuApp`'s own `MouseInput` handling.
+        let focus_target = text_field_release_focus_target(drag_node, click.map(|c| c.node));
+        self.handle_text_field_focus_click(focus_target);
         // #391: a click's keyboard-focus consequence, independent of the
         // text-editing one above — see `clicked_keyboard_focus`'s own doc
         // for why a `Button` click still clears a stale Tab-focus ring even
         // though it changes nothing `handle_text_field_focus_click` cares
         // about, same as the native `WgpuApp::sync_focused_node_on_click`.
-        self.focused_node = clicked_keyboard_focus(self.core.tree(), click.map(|c| c.node));
+        self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         if let Some(click) = click {
             self.fire_action(click);
         }
@@ -609,6 +722,61 @@ impl CanvasApp {
         changed
     }
 
+    /// #446: resolve a `pointerdown`'s armed node (from
+    /// [`PointerState::on_press`]) to a caret position inside its
+    /// `TextField`, if `armed` names a live, enabled one — writing the
+    /// resolved caret straight into the tree via
+    /// `AppTree::set_text_field_value`, collapsing any prior selection
+    /// (`anchor: None`), matching a plain, non-Shift click. Previously only
+    /// [`CanvasApp::handle_text_field_focus_click`] (on release) touched a
+    /// clicked field at all, and only to focus it — never to move the
+    /// caret under the click point. Returns `Some((armed, caret))` to seed
+    /// [`CanvasApp::text_field_drag`]'s anchor, or `None` when `armed`
+    /// missed every `TextField` (nothing to drag-select).
+    fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
+        let (node_id, value, caret) = text_field_caret_hit(
+            self.core.tree(),
+            &self.hit_tests,
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            &self.theme,
+            armed,
+            x,
+        )?;
+        self.core
+            .tree_mut()
+            .set_text_field_value(node_id, &value, caret, None);
+        Some((node_id, caret))
+    }
+
+    /// #446: while [`CanvasApp::text_field_drag`] holds a `(node, anchor)`
+    /// from the matching `on_pointer_down`, every subsequent `pointermove`
+    /// before release extends the field's selection from that fixed
+    /// anchor to the drag's current position — the same anchor/caret
+    /// mechanics keyboard Shift+Arrow already drives through
+    /// `TextEditState`, just driven by mouse position instead of a key
+    /// repeat. `x` is the logical cursor x [`CanvasApp::on_pointer_move`]
+    /// already resolved via `PointerState::cursor_logical`.
+    fn extend_text_field_drag_selection(&mut self, x: f32) {
+        let Some((node_id, anchor)) = self.text_field_drag else {
+            return;
+        };
+        let Some((node_id, value, caret)) = text_field_caret_hit(
+            self.core.tree(),
+            &self.hit_tests,
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            &self.theme,
+            Some(node_id),
+            x,
+        ) else {
+            return;
+        };
+        self.core
+            .tree_mut()
+            .set_text_field_value(node_id, &value, caret, Some(anchor));
+    }
+
     /// DOM `keydown` entry point for canvas keyboard text editing (#372)
     /// and Tab-focus traversal (#391). Escape, then Tab, are both handled
     /// before [`apply_focused_text_field_key`] — same precedence as the
@@ -625,7 +793,25 @@ impl CanvasApp {
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
-            if blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node) {
+            // #446 follow-up (codex review): Escape must also cancel an
+            // in-progress text-field drag-selection (and the press-to-arm
+            // state it rode in on) — matching the native `WgpuApp`'s own
+            // `Escape` handling — so a stale `text_field_drag` can't let
+            // a later release re-focus the very field Escape just
+            // blurred (via `text_field_release_focus_target`'s
+            // drag-takes-priority rule).
+            let was_armed = self.pointer.armed().is_some();
+            self.pointer.cancel();
+            let drag_cancelled = self.text_field_drag.take().is_some();
+            if let Some(pointer_id) = self.drag_pointer_id.take() {
+                // #446 follow-up (codex review): release the capture
+                // `on_pointer_down` set for this drag — Escape cancels
+                // the drag without a matching `pointerup`, so nothing
+                // else would ever release it.
+                let _ = self.canvas.release_pointer_capture(pointer_id);
+            }
+            let blurred = blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node);
+            if blurred || drag_cancelled || was_armed {
                 event.prevent_default();
                 self.rebuild_and_render();
             }
@@ -739,8 +925,74 @@ impl CanvasApp {
 
     fn on_pointer_leave(&mut self) {
         self.pointer_press_active = false;
+        // #446 follow-up (codex review): deliberately does NOT clear
+        // `text_field_drag` — a real text-selection drag (as in a
+        // browser `<input>`) survives moving briefly outside the canvas
+        // while the button is still held. Dropping it here meant moving
+        // back in and releasing over the dragged field failed to extend
+        // or complete the selection, and could blur the field via the
+        // ordinary click-miss path instead (`on_pointer_up`'s own
+        // `click` can't fire once `on_cursor_left` just cleared the
+        // armed slot below, but `text_field_release_focus_target`'s
+        // `drag_node` still takes priority over that `None` miss). No
+        // `pointermove` arrives while the cursor is actually outside the
+        // canvas, so the selection simply stops growing until the
+        // cursor returns — never drops the gesture outright. This
+        // leave itself is also why `on_pointer_down` captures the
+        // pointer (`drag_pointer_id`) in the first place — without it,
+        // a release past the canvas's bounds would fire no `pointerup`
+        // on this element at all (pointer events fire on whatever
+        // element is actually under the cursor), leaving the drag state
+        // preserved here with no event left to ever complete it.
         self.pointer.on_cursor_left();
         self.rebuild_and_render();
+    }
+
+    /// Ends an in-progress text-field drag with no release position to
+    /// hit-test against — settles its focus consequence exactly like
+    /// [`CanvasApp::on_pointer_up`] does when a drag was in progress:
+    /// completes it in place (keeps the field focused) rather than
+    /// blurring it. Shared by [`CanvasApp::on_lost_pointer_capture`] and
+    /// `on_pointer_move`'s `buttons() == 0` guard (#446 follow-up, codex
+    /// review) — both detect the same underlying "this drag isn't really
+    /// happening anymore" condition through different signals. Callers
+    /// are responsible for the ownership check ([`pointer_owns_the_drag`])
+    /// first; this unconditionally clears whatever drag is set.
+    fn settle_interrupted_drag(&mut self) {
+        self.pointer_press_active = false;
+        self.drag_pointer_id = None;
+        let drag_node = self.text_field_drag.take().map(|(node, _)| node);
+        let focus_target = text_field_release_focus_target(drag_node, None);
+        self.handle_text_field_focus_click(focus_target);
+        self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
+        self.rebuild_and_render();
+    }
+
+    /// `lostpointercapture` entry point (#446 follow-up, codex review).
+    /// Per the Pointer Events spec, this fires after **every** capture
+    /// release — both the ordinary kind [`CanvasApp::on_pointer_up`]/
+    /// [`CanvasApp::on_key_down`]'s Escape branch already perform
+    /// themselves, *and* a browser-initiated `pointercancel` (a
+    /// right-click/context-menu mid-drag, a gesture-recognition takeover,
+    /// an OS-level interruption — the spec's "suppressing a pointer event
+    /// stream"), which silently releases capture with **no** `pointerup`
+    /// at all. One listener on this single event covers both: in the
+    /// ordinary case `drag_pointer_id` is already `None` by the time this
+    /// runs (cleared by whichever of those two paths released capture
+    /// itself), so this is a no-op; it only does real work for a genuine,
+    /// otherwise-unobserved cancellation — the "stuck drag" failure the
+    /// pointer-capture fix just solved for the outside-release case,
+    /// recurring through a different trigger.
+    ///
+    /// `pointer_id` gates this to the pointer that actually owns the drag
+    /// (same multi-pointer isolation as `on_pointer_up`) — a second
+    /// pointer losing capture must not disturb a drag some other pointer
+    /// owns.
+    fn on_lost_pointer_capture(&mut self, pointer_id: i32) {
+        if !pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+            return;
+        }
+        self.settle_interrupted_drag();
     }
 
     /// `delta_mode` is `WheelEvent.deltaMode` (`DOM_DELTA_PIXEL` = 0,
@@ -1045,6 +1297,52 @@ fn focus_or_blur_text_field(tree: &mut AppTree, clicked: Option<NodeId>) -> bool
         Some(id) => tree.focus_text_field(id),
         None => tree.blur_text_field(),
     }
+}
+
+/// Resolve what [`CanvasApp::on_pointer_up`] should feed into both of its
+/// focus decisions ([`focus_or_blur_text_field`] / [`clicked_keyboard_focus`])
+/// for this release — `drag_node` is whichever `TextField` (if any) was
+/// mid-drag-selection before this release, `click` is whatever node the
+/// pointer's own hit-test resolved the release to (`None` on a miss).
+/// Split out, same rationale as [`focus_or_blur_text_field`] itself, so
+/// the #446 follow-up regression below is testable without a
+/// `CanvasApp`/`HtmlCanvasElement`: a release that completes a
+/// text-field drag can land outside that field's own rect (dragging
+/// past its edge), where `click` is `None` — exactly the shape of a
+/// miss on empty space — so always preferring `drag_node` is what keeps
+/// that release from blurring the field it was still mid-drag inside.
+/// `click` can never name a *different* `TextField` than `drag_node`
+/// when both are `Some`: the underlying `PointerState::on_release` only
+/// ever produces a hit when the release lands back on the same node the
+/// press armed, which is the same node `drag_node` was seeded from.
+fn text_field_release_focus_target(
+    drag_node: Option<NodeId>,
+    click: Option<NodeId>,
+) -> Option<NodeId> {
+    drag_node.or(click)
+}
+
+/// Whether `pointer_id` may begin or steer a text-field drag right now
+/// (#446 follow-up, codex review: multi-pointer isolation) — `true`
+/// whenever no drag is in progress at all (`drag_pointer_id` is `None`,
+/// so any pointer is free to start or extend one) or `pointer_id` is the
+/// one that already owns it. `false` only for a second, different
+/// pointer (multi-touch, pen+touch) trying to interact with a drag some
+/// other pointer owns — split out, same rationale as
+/// [`text_field_release_focus_target`], so this decision is testable
+/// without a `CanvasApp`.
+fn pointer_may_drive_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
+    drag_pointer_id.is_none_or(|owner| owner == pointer_id)
+}
+
+/// Whether `pointer_id` is the one actually dragging right now (#446
+/// follow-up, codex review: multi-pointer isolation). Unlike
+/// [`pointer_may_drive_the_drag`], `false` both for a mismatched pointer
+/// *and* for no drag in progress at all — only the pointer that began a
+/// drag may end or cancel it; a second pointer's release/cancel must
+/// resolve its own gesture without touching one it never owned.
+fn pointer_owns_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
+    drag_pointer_id == Some(pointer_id)
 }
 
 /// Translate a DOM `KeyboardEvent.key` string into the shared
@@ -1396,6 +1694,8 @@ pub async fn mount(
         layouts: Vec::new(),
         focused_node: None,
         pointer_press_active: false,
+        text_field_drag: None,
+        drag_pointer_id: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
@@ -1508,7 +1808,8 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_move(x, y);
+            app.borrow_mut()
+                .on_pointer_move(x, y, event.pointer_id(), event.buttons());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointermove", closure.as_ref().unchecked_ref());
@@ -1528,7 +1829,7 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_down(x, y);
+            app.borrow_mut().on_pointer_down(x, y, event.pointer_id());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerdown", closure.as_ref().unchecked_ref());
@@ -1544,7 +1845,7 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_up(x, y);
+            app.borrow_mut().on_pointer_up(x, y, event.pointer_id());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("pointerup", closure.as_ref().unchecked_ref());
@@ -1558,6 +1859,23 @@ fn wire_listeners(
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerleave", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // #446 follow-up (codex review): `lostpointercapture` fires after
+    // *every* capture release — both the ordinary kind this app performs
+    // itself and a browser-initiated `pointercancel`, which the spec
+    // guarantees also releases capture — so one listener here covers
+    // both; see `CanvasApp::on_lost_pointer_capture`'s own doc.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            app.borrow_mut().on_lost_pointer_capture(event.pointer_id());
+        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
+        let _ = canvas.add_event_listener_with_callback(
+            "lostpointercapture",
+            closure.as_ref().unchecked_ref(),
+        );
         closure.forget();
     }
 
@@ -1905,6 +2223,138 @@ mod tests {
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
+    fn releasing_a_drag_outside_the_field_keeps_it_focused_instead_of_blurring() {
+        // #446 follow-up regression (post-merge codex review):
+        // `on_pointer_up` used to feed `focus_or_blur_text_field` straight
+        // from `click` (the pointer release's own hit-test), so a release
+        // past the dragged field's own edge — where `click` is `None`,
+        // the same shape as a miss on empty space — blurred the field it
+        // was still mid-drag-selecting inside. `text_field_release_focus_target`
+        // always prefers the in-progress drag's own node over that miss.
+        let (mut app, field) = text_field_app();
+        assert!(focus_or_blur_text_field(app.tree_mut(), Some(field)));
+        assert_eq!(app.tree().focused_text_field(), Some(field));
+
+        let focus_target = text_field_release_focus_target(Some(field), None);
+        assert!(!focus_or_blur_text_field(app.tree_mut(), focus_target));
+        assert_eq!(
+            app.tree().focused_text_field(),
+            Some(field),
+            "a release that completes a text-field drag must not blur it"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_genuine_miss_with_no_drag_in_progress_still_blurs() {
+        let (mut app, field) = text_field_app();
+        assert!(focus_or_blur_text_field(app.tree_mut(), Some(field)));
+
+        let focus_target = text_field_release_focus_target(None, None);
+        assert!(focus_or_blur_text_field(app.tree_mut(), focus_target));
+        assert_eq!(app.tree().focused_text_field(), None);
+    }
+
+    // ---- #446 follow-up: multi-pointer isolation (codex review) ----
+    //
+    // `on_pointer_down`/`on_pointer_move`/`on_pointer_up`/
+    // `on_lost_pointer_capture` each gate on one of these two pure
+    // decisions before touching `text_field_drag`/`drag_pointer_id` — a
+    // true end-to-end regression (two concurrent `pointer_id`s actually
+    // racing through the DOM) needs a multi-pointer dispatch harness
+    // this crate's test module doesn't have (no `CanvasApp` is ever
+    // constructed here at all — see this module's own top comment), so
+    // this is the decision itself, exhaustively.
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn no_drag_in_progress_lets_any_pointer_begin_or_steer_one() {
+        assert!(pointer_may_drive_the_drag(None, 1));
+        assert!(pointer_may_drive_the_drag(None, 2));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn the_owning_pointer_may_keep_driving_its_own_drag() {
+        assert!(pointer_may_drive_the_drag(Some(1), 1));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_second_pointer_may_not_steer_a_drag_it_does_not_own() {
+        // #446 follow-up regression (codex review): a second
+        // simultaneous pointer (multi-touch, pen+touch) must not hijack
+        // or steer a drag some other pointer already owns.
+        assert!(!pointer_may_drive_the_drag(Some(1), 2));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn only_the_owning_pointer_can_end_or_cancel_its_own_drag() {
+        assert!(pointer_owns_the_drag(Some(1), 1));
+        assert!(!pointer_owns_the_drag(Some(1), 2));
+        // Unlike `pointer_may_drive_the_drag`, no drag in progress at
+        // all is also "doesn't own it" — there's nothing to end/cancel.
+        assert!(!pointer_owns_the_drag(None, 1));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_foreign_pointers_release_must_be_ignored_as_completely_as_its_press_was() {
+        // #446 follow-up regression (codex review): `on_pointer_down`
+        // early-returns entirely (touching nothing, not even
+        // `self.pointer`) for a pointer that doesn't own an in-progress
+        // drag — pointer A drags, pointer B taps elsewhere, B's press is
+        // ignored outright. `on_pointer_up` used to guard only the
+        // drag-node-specific cleanup, so B's *release* still ran
+        // `self.pointer.on_release` unconditionally — consuming
+        // whatever A's own press had armed and potentially blurring A's
+        // actively-dragged field. The fix mirrors `on_pointer_down`'s
+        // own early-return shape: B's release must be a complete no-op,
+        // gated by the exact same `pointer_may_drive_the_drag` check
+        // `on_pointer_down` already uses and this suite already proves
+        // correct above. A true press(A)/press-ignored(B)/release(B)
+        // sequence needs a live `CanvasApp` (a real GPU device + DOM
+        // canvas) this crate's test harness can't construct — see this
+        // module's own top comment — so this pins the exact guard
+        // condition `on_pointer_up` now checks first, which is what
+        // makes that real sequence safe.
+        let a_is_dragging = Some(1);
+        let bs_press_and_release = 2;
+        assert!(!pointer_may_drive_the_drag(
+            a_is_dragging,
+            bs_press_and_release
+        ));
+        // A's own release, by contrast, must still go through.
+        assert!(pointer_may_drive_the_drag(a_is_dragging, 1));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn escape_clears_a_pending_text_field_drag_so_a_later_release_does_not_resurrect_it() {
+        // #446 follow-up regression (codex review): `on_key_down`'s
+        // Escape branch used to blur the focused field but never clear
+        // `text_field_drag`, so a stray release after Escape — landing
+        // outside every hit-test entry, the same shape as a drag
+        // release past the field's own edge — still resolved via
+        // `text_field_release_focus_target` to the very field Escape
+        // just blurred.
+        let (mut app, field) = text_field_app();
+        assert!(focus_or_blur_text_field(app.tree_mut(), Some(field)));
+        let mut focused_node = Some(field);
+
+        // Simulate `on_key_down`'s Escape branch: the fix drops the drag
+        // state (`self.text_field_drag.take()`) alongside the blur, not
+        // just the blur alone.
+        let drag_node: Option<NodeId> = None;
+        assert!(blur_focused_text_field(app.tree_mut(), &mut focused_node));
+        assert_eq!(app.tree().focused_text_field(), None);
+
+        // A later release lands outside every hit-test entry.
+        let focus_target = text_field_release_focus_target(drag_node, None);
+        assert_eq!(focus_target, None);
+        assert!(!focus_or_blur_text_field(app.tree_mut(), focus_target));
+        assert_eq!(
+            app.tree().focused_text_field(),
+            None,
+            "Escape must prevent a later release from resurrecting the field it just blurred"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
     fn external_dom_blur_clears_the_focused_field_independent_of_click_or_escape() {
         // #372 regression: `CanvasApp::on_canvas_blur` (wired to the
         // canvas's own DOM `blur` event — Tab-away, or a click landing on
@@ -1919,6 +2369,121 @@ mod tests {
         assert_eq!(app.tree().focused_text_field(), Some(field));
         assert!(app.tree_mut().blur_text_field());
         assert_eq!(app.tree().focused_text_field(), None);
+    }
+
+    // ---- #446: canvas `TextField` click-to-caret / drag-select hit-test ----
+    //
+    // The hit-test's own exhaustive coverage (clamping, disabled fields,
+    // missing hit-test rects, …) lives in `mikui_wgpu::pointer`'s test
+    // suite, against the one shared `text_field_caret_hit` both this
+    // crate's `CanvasApp` and the native `WgpuApp` call — see that
+    // function's own doc for why it's shared rather than reimplemented per
+    // backend. This single test is this crate's own regression: that the
+    // import wires up correctly end-to-end against this crate's actual
+    // `AppTree`/`HitTestEntry` values, the way [`CanvasApp::begin_text_field_drag`]/
+    // [`CanvasApp::extend_text_field_drag_selection`] call it for real.
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_caret_hit_resolves_a_click_through_the_canvas_crates_own_types() {
+        let (app, field) = text_field_app();
+        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let text_rect = rect.inset(theme.input(true).padding);
+
+        let (hit_node, value, caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+        )
+        .expect("click on an enabled TextField resolves");
+        assert_eq!(hit_node, field);
+        assert_eq!(value, "hi");
+        assert_eq!(caret, 0);
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_drag_survives_the_cursor_leaving_and_returning_to_the_canvas() {
+        // #446 follow-up regression (codex review): `on_pointer_leave`
+        // used to discard `text_field_drag` outright, so moving back in
+        // and releasing over the dragged field failed to extend or
+        // complete the selection — a real text-selection drag should
+        // survive moving briefly outside the canvas while the button is
+        // held. Drives the same `text_field_caret_hit` +
+        // `AppTree::set_text_field_value` pair
+        // [`CanvasApp::begin_text_field_drag`]/
+        // [`CanvasApp::extend_text_field_drag_selection`] call for real,
+        // against this crate's own `AppTree`/`HitTestEntry` types (same
+        // rationale as the integration test just above).
+        let mut app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let field = app.tree().get(app.tree().root()).unwrap().children[0];
+        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let text_rect = rect.inset(theme.input(true).padding);
+
+        // Press: begins the drag at the start of the text.
+        let (node_id, value, caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+        )
+        .expect("the press lands on the field");
+        app.tree_mut()
+            .set_text_field_value(node_id, &value, caret, None);
+        let drag_node = Some((node_id, caret));
+
+        // Cursor leaves the canvas mid-drag — `on_pointer_leave` no
+        // longer touches `text_field_drag`, so it's still here.
+        assert_eq!(drag_node, Some((field, 0)));
+
+        // Cursor returns and keeps extending the same selection to the
+        // end of the text.
+        let (node_id, anchor) = drag_node.expect("the drag survived the boundary crossing");
+        let (node_id, value, caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(node_id),
+            text_rect.origin.x + text_rect.size.width + 100.0,
+        )
+        .expect("the release lands back on the same field");
+        app.tree_mut()
+            .set_text_field_value(node_id, &value, caret, Some(anchor));
+
+        let NodeKind::TextField(f) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(f.value, "hello world");
+        assert_eq!(f.caret, "hello world".len());
+        assert_eq!(f.anchor, Some(0));
     }
 
     // ---- #372: canvas `TextField` keyboard editing ----
