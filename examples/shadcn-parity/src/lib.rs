@@ -385,6 +385,21 @@ mod canvas_demo {
         t.card_fill = Color::rgba(1.0, 1.0, 1.0, 1.0);
         t.card_border = Color::rgba(0.0, 0.0, 0.0, 0.12);
         t.border = Color::rgba(0.0, 0.0, 0.0, 0.12);
+        // shadcn's light-mode `--input` equals its `--border`
+        // (`oklch(0.922 0 0)` both — see tokens.css:29-30), unlike dark
+        // mode where they diverge (10% vs 15% white alpha); without this
+        // override `WgpuTheme::input`'s idle stroke stayed the dark
+        // palette's translucent-white `tokens.input` even in light mode,
+        // nearly invisible against this near-white `surface` (#433 review
+        // follow-up).
+        t.input = Color::rgba(0.0, 0.0, 0.0, 0.12);
+        // shadcn's `Input` recipe is `bg-transparent dark:bg-input/30` —
+        // the tint is dark-mode-*only*; light mode's idle background is
+        // fully transparent, not a lighter version of the same tint.
+        // Without this override `WgpuTheme::input`'s idle fill stayed
+        // tinted (now from this light `t.input`, itself meant for the
+        // stroke) even in light mode (#433 review follow-up).
+        t.input_idle_fill_opacity = 0.0;
         t.body_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
         t.muted = Color::rgba(0.93, 0.93, 0.92, 1.0);
         t.muted_foreground = Color::rgba(0.40, 0.40, 0.42, 1.0);
