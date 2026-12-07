@@ -505,11 +505,20 @@ impl CanvasApp {
     /// gates that extension to the pointer that actually owns the drag
     /// (#446 follow-up, codex review: multi-pointer isolation) — a second
     /// simultaneous pointer (multi-touch, pen+touch) moving must not steer
-    /// a selection some other pointer is dragging.
-    fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32) {
+    /// a selection some other pointer is dragging. `buttons` is the DOM
+    /// `PointerEvent`'s own `buttons` bitmask: a drag-owning pointer
+    /// reporting none held is a defensive signal that capture was lost
+    /// without a `lostpointercapture` event ever arriving (codex review
+    /// follow-up — [`CanvasApp::on_pointer_down`]'s own `set_pointer_capture`
+    /// call discards its `Result`, so a silent failure there is exactly
+    /// this shape), so the drag is settled right here instead of left
+    /// dangling.
+    fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
         self.pointer.update_cursor_raw(x, y);
-        if pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
-            if let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) {
+        if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+            if buttons == 0 {
+                self.settle_interrupted_drag();
+            } else if let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) {
                 self.extend_text_field_drag_selection(cursor.x);
             }
         }
@@ -910,40 +919,51 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    /// `pointercancel`/`lostpointercapture` entry point (#446 follow-up,
-    /// codex review). Per the Pointer Events spec's "suppressing a pointer
-    /// event stream" — a right-click/context-menu mid-drag, a browser
-    /// gesture-recognition takeover, an OS-level interruption — fires
-    /// `pointercancel` and silently releases capture with **no**
-    /// `pointerup` at all. Without a listener for that, `text_field_drag`/
-    /// `drag_pointer_id` stayed set indefinitely: the same "stuck drag"
-    /// failure the pointer-capture fix just solved for the outside-release
-    /// case, recurring through a different trigger. Also wired to
-    /// `lostpointercapture` — which fires on every capture release,
-    /// including the ordinary one [`CanvasApp::on_pointer_up`]/
-    /// [`CanvasApp::on_key_down`]'s Escape branch already perform
-    /// themselves — so by the time it runs in those already-handled
-    /// cases, `drag_pointer_id` is already `None` and this is a no-op; it
-    /// only does real work for a genuine browser-forced cancellation.
-    ///
-    /// `pointer_id` gates this to the pointer that actually owns the drag
-    /// (same multi-pointer isolation as [`CanvasApp::on_pointer_up`]) — a
-    /// second pointer getting cancelled must not disturb a drag some
-    /// other pointer owns. Settles the drag's focus consequence exactly
-    /// like `on_pointer_up` does when a drag was in progress: completes
-    /// it in place (keeps the field focused) rather than blurring it,
-    /// since there's no release position to hit-test against here.
-    fn on_pointer_cancelled(&mut self, pointer_id: i32) {
+    /// Ends an in-progress text-field drag with no release position to
+    /// hit-test against — settles its focus consequence exactly like
+    /// [`CanvasApp::on_pointer_up`] does when a drag was in progress:
+    /// completes it in place (keeps the field focused) rather than
+    /// blurring it. Shared by [`CanvasApp::on_lost_pointer_capture`] and
+    /// `on_pointer_move`'s `buttons() == 0` guard (#446 follow-up, codex
+    /// review) — both detect the same underlying "this drag isn't really
+    /// happening anymore" condition through different signals. Callers
+    /// are responsible for the ownership check ([`pointer_owns_the_drag`])
+    /// first; this unconditionally clears whatever drag is set.
+    fn settle_interrupted_drag(&mut self) {
         self.pointer_press_active = false;
-        if !pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
-            return;
-        }
         self.drag_pointer_id = None;
         let drag_node = self.text_field_drag.take().map(|(node, _)| node);
         let focus_target = text_field_release_focus_target(drag_node, None);
         self.handle_text_field_focus_click(focus_target);
         self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         self.rebuild_and_render();
+    }
+
+    /// `lostpointercapture` entry point (#446 follow-up, codex review).
+    /// Per the Pointer Events spec, this fires after **every** capture
+    /// release — both the ordinary kind [`CanvasApp::on_pointer_up`]/
+    /// [`CanvasApp::on_key_down`]'s Escape branch already perform
+    /// themselves, *and* a browser-initiated `pointercancel` (a
+    /// right-click/context-menu mid-drag, a gesture-recognition takeover,
+    /// an OS-level interruption — the spec's "suppressing a pointer event
+    /// stream"), which silently releases capture with **no** `pointerup`
+    /// at all. One listener on this single event covers both: in the
+    /// ordinary case `drag_pointer_id` is already `None` by the time this
+    /// runs (cleared by whichever of those two paths released capture
+    /// itself), so this is a no-op; it only does real work for a genuine,
+    /// otherwise-unobserved cancellation — the "stuck drag" failure the
+    /// pointer-capture fix just solved for the outside-release case,
+    /// recurring through a different trigger.
+    ///
+    /// `pointer_id` gates this to the pointer that actually owns the drag
+    /// (same multi-pointer isolation as `on_pointer_up`) — a second
+    /// pointer losing capture must not disturb a drag some other pointer
+    /// owns.
+    fn on_lost_pointer_capture(&mut self, pointer_id: i32) {
+        if !pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
+            return;
+        }
+        self.settle_interrupted_drag();
     }
 
     /// `delta_mode` is `WheelEvent.deltaMode` (`DOM_DELTA_PIXEL` = 0,
@@ -1736,7 +1756,8 @@ fn wire_listeners(
             let (left, top, dpr) = canvas_origin(&app);
             let x = (event.client_x() as f64 - left) * dpr;
             let y = (event.client_y() as f64 - top) * dpr;
-            app.borrow_mut().on_pointer_move(x, y, event.pointer_id());
+            app.borrow_mut()
+                .on_pointer_move(x, y, event.pointer_id(), event.buttons());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointermove", closure.as_ref().unchecked_ref());
@@ -1789,23 +1810,15 @@ fn wire_listeners(
         closure.forget();
     }
 
-    // #446 follow-up (codex review): `pointercancel`/`lostpointercapture`
-    // — see `CanvasApp::on_pointer_cancelled`'s own doc for why both are
-    // wired to the exact same handler.
+    // #446 follow-up (codex review): `lostpointercapture` fires after
+    // *every* capture release — both the ordinary kind this app performs
+    // itself and a browser-initiated `pointercancel`, which the spec
+    // guarantees also releases capture — so one listener here covers
+    // both; see `CanvasApp::on_lost_pointer_capture`'s own doc.
     {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
-            app.borrow_mut().on_pointer_cancelled(event.pointer_id());
-        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
-        let _ = canvas
-            .add_event_listener_with_callback("pointercancel", closure.as_ref().unchecked_ref());
-        closure.forget();
-    }
-
-    {
-        let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
-            app.borrow_mut().on_pointer_cancelled(event.pointer_id());
+            app.borrow_mut().on_lost_pointer_capture(event.pointer_id());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas.add_event_listener_with_callback(
             "lostpointercapture",
@@ -2192,7 +2205,7 @@ mod tests {
     // ---- #446 follow-up: multi-pointer isolation (codex review) ----
     //
     // `on_pointer_down`/`on_pointer_move`/`on_pointer_up`/
-    // `on_pointer_cancelled` each gate on one of these two pure
+    // `on_lost_pointer_capture` each gate on one of these two pure
     // decisions before touching `text_field_drag`/`drag_pointer_id` — a
     // true end-to-end regression (two concurrent `pointer_id`s actually
     // racing through the DOM) needs a multi-pointer dispatch harness
