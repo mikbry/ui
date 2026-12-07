@@ -146,8 +146,14 @@ pub struct ThemeTokens {
     /// (see `examples/shadcn-parity/mikui.css`'s `.dark .btn-outline`
     /// rule for a pinned example) — mixing-with-transparent *scales* the
     /// color's own alpha rather than overriding it, so `WgpuTheme::input`
-    /// resolves the idle fill as `input.multiply_alpha(0.30)`, not a flat
-    /// 30%-alpha tint.
+    /// starts from `input.a * 0.30`, not a flat 30%-alpha tint. That's the
+    /// literal sRGB-space alpha shadcn composites; a later review (#433)
+    /// found this renderer's own linear-space blend (correct for
+    /// anti-aliased text, see [`crate::types::Color`]'s color-space
+    /// contract) renders that same nominal alpha visibly brighter than a
+    /// browser would, so `WgpuTheme::input` corrects it via
+    /// [`crate::types::linear_alpha_for_srgb_blend`] rather than using
+    /// `input.multiply_alpha(0.30)` directly.
     pub input: Color,
     /// Recessed-surface tone shared by the slider and progress-bar track.
     pub surface_sunken: Color,
@@ -951,12 +957,27 @@ impl WgpuTheme {
                 caret_color: self.tokens.primary_ring,
             }
         } else {
+            // shadcn's `dark:bg-input/30` (#433): `color-mix(in oklab,
+            // var(--input) 30%, transparent)` scales `--input`'s own alpha
+            // rather than overriding it — see `ThemeTokens::input`'s doc
+            // comment for the compiled-CSS evidence. That's the literal
+            // *sRGB-space* alpha a browser would composite; this renderer
+            // blends in linear light (ADR 0006, correct for anti-aliased
+            // text), which makes the same nominal alpha read visibly
+            // brighter against a dark surface (a fresh #433 review measured
+            // this fill rendering as `rgb(64,64,64)` here vs. the
+            // `rgb(32,32,32)` a browser would show for the same alpha).
+            // `linear_alpha_for_srgb_blend` solves for the linear alpha that
+            // reproduces shadcn's sRGB-composited look through this
+            // renderer's own (unchanged) linear pipeline instead.
+            let idle_fill_css_alpha = self.tokens.input.a * 0.30;
+            let idle_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
+                self.tokens.input,
+                self.tokens.surface,
+                idle_fill_css_alpha,
+            );
             InputStyle {
-                // shadcn's `dark:bg-input/30` (#433): `color-mix(in oklab,
-                // var(--input) 30%, transparent)` scales `--input`'s own
-                // alpha rather than overriding it — see `ThemeTokens::input`'s
-                // doc comment for the compiled-CSS evidence.
-                fill: self.tokens.input.multiply_alpha(0.30),
+                fill: self.tokens.input.with_alpha(idle_fill_alpha),
                 // Full-strength `--input` (#433), not `border` — shadcn's
                 // real `Input` is `border-input`, a distinct (slightly
                 // stronger) token from the generic `border`, at full
@@ -1759,21 +1780,67 @@ mod tests {
 
     /// #433: the idle (unfocused) `Input` fill must be a faint tint, not
     /// `surface_sunken` (a distinct, visibly-colored sunken-surface tone
-    /// the slider/progress-bar track also uses) — and its alpha must
-    /// reflect `color-mix(in oklab, var(--input) 30%, transparent)`
-    /// *scaling* `--input`'s own alpha (0.15 in the pinned dark palette),
-    /// not a flat 30%-alpha override, which would read as a visibly
-    /// filled box rather than a faint one.
+    /// the slider/progress-bar track also uses). Its alpha starts from
+    /// `color-mix(in oklab, var(--input) 30%, transparent)` *scaling*
+    /// `--input`'s own alpha (0.15 in the pinned dark palette) — but a
+    /// later review (#433) found that nominal alpha renders visibly
+    /// brighter than shadcn's own sRGB-composited look once run through
+    /// this renderer's linear blend, so [`WgpuTheme::input`] corrects it via
+    /// [`crate::types::linear_alpha_for_srgb_blend`] rather than using
+    /// `0.15 * 0.30` directly — hence the `<` here, not `==`.
     #[test]
     fn input_idle_fill_is_a_faint_tint_not_surface_sunken() {
         let theme = WgpuTheme::default();
         let idle = theme.input(false);
         assert_ne!(idle.fill, theme.tokens.surface_sunken);
-        assert_eq!(idle.fill, theme.tokens.input.multiply_alpha(0.30));
+        assert_eq!(idle.fill.r, theme.tokens.input.r);
+        assert_eq!(idle.fill.g, theme.tokens.input.g);
+        assert_eq!(idle.fill.b, theme.tokens.input.b);
+        assert!(
+            idle.fill.a > 0.0 && idle.fill.a < theme.tokens.input.a * 0.30,
+            "the linear-blend-corrected alpha must stay positive but land \
+             under the naive 30%-of-input-alpha mix (which overshoots once \
+             linear-blended), got {}",
+            idle.fill.a
+        );
         assert!(
             idle.fill.a < 0.1,
-            "a 30%-of-15%-alpha mix must stay faint (<0.1 alpha), got {}",
+            "the corrected alpha must stay faint (<0.1 alpha), got {}",
             idle.fill.a
+        );
+    }
+
+    /// #433 review (rendered-pixel check, not just an alpha-value
+    /// assertion — an alpha-only assertion can't catch this): running the
+    /// resolver's actual idle fill through this renderer's real linear
+    /// blend, over the real `tokens.surface` the fill sits on in practice,
+    /// must land on the same final sRGB pixel shadcn's naive sRGB-space
+    /// composite of the same nominal `color-mix` alpha would — not the
+    /// visibly brighter pixel the pre-correction alpha produced.
+    #[test]
+    fn input_idle_fill_matches_shadcns_srgb_composited_look_once_rendered() {
+        use crate::types::{linear_to_srgb, srgb_to_linear};
+        let theme = WgpuTheme::default();
+        let idle = theme.input(false);
+        let bg = theme.tokens.surface;
+        let naive_css_alpha = theme.tokens.input.a * 0.30;
+
+        // What this renderer's actual linear pipeline produces for the
+        // corrected fill, re-encoded back to sRGB (what a screenshot shows).
+        let fg_linear = srgb_to_linear(idle.fill.r);
+        let bg_linear = srgb_to_linear(bg.r);
+        let rendered_linear = fg_linear * idle.fill.a + bg_linear * (1.0 - idle.fill.a);
+        let rendered_srgb = linear_to_srgb(rendered_linear);
+
+        // What a browser would show for the literal, uncorrected shadcn
+        // alpha, composited directly in sRGB (gamma) space.
+        let shadcn_srgb = theme.tokens.input.r * naive_css_alpha + bg.r * (1.0 - naive_css_alpha);
+
+        assert!(
+            (rendered_srgb - shadcn_srgb).abs() < 0.01,
+            "rendered pixel {rendered_srgb} should match shadcn's sRGB-\
+             composited look {shadcn_srgb} within rounding, not the \
+             brighter linear-blend result the naive alpha would have given"
         );
     }
 
