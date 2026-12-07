@@ -573,7 +573,21 @@ impl CanvasApp {
     /// review: multi-pointer isolation) — a second pointer's release must
     /// not complete or cancel a drag some other pointer owns; it still
     /// resolves its own click normally, just without touching that state.
+    ///
+    /// The early return mirrors [`CanvasApp::on_pointer_down`]'s own guard
+    /// exactly (#446 follow-up, codex review) — a pointer whose *press*
+    /// was ignored because some other pointer already owns the active
+    /// drag must have its *release* ignored just as completely, before
+    /// touching anything, not just the drag-node-specific state below.
+    /// `self.pointer` (the shared armed/click state machine) has no
+    /// concept of which pointer armed it; running `on_release` for a
+    /// pointer that never got to run `on_press` would consume whatever
+    /// the drag-owning pointer armed and could blur its field — the
+    /// exact failure this guard prevents.
     fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
+        if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
+            return;
+        }
         self.pointer_press_active = false;
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
@@ -2239,6 +2253,36 @@ mod tests {
         // Unlike `pointer_may_drive_the_drag`, no drag in progress at
         // all is also "doesn't own it" — there's nothing to end/cancel.
         assert!(!pointer_owns_the_drag(None, 1));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn a_foreign_pointers_release_must_be_ignored_as_completely_as_its_press_was() {
+        // #446 follow-up regression (codex review): `on_pointer_down`
+        // early-returns entirely (touching nothing, not even
+        // `self.pointer`) for a pointer that doesn't own an in-progress
+        // drag — pointer A drags, pointer B taps elsewhere, B's press is
+        // ignored outright. `on_pointer_up` used to guard only the
+        // drag-node-specific cleanup, so B's *release* still ran
+        // `self.pointer.on_release` unconditionally — consuming
+        // whatever A's own press had armed and potentially blurring A's
+        // actively-dragged field. The fix mirrors `on_pointer_down`'s
+        // own early-return shape: B's release must be a complete no-op,
+        // gated by the exact same `pointer_may_drive_the_drag` check
+        // `on_pointer_down` already uses and this suite already proves
+        // correct above. A true press(A)/press-ignored(B)/release(B)
+        // sequence needs a live `CanvasApp` (a real GPU device + DOM
+        // canvas) this crate's test harness can't construct — see this
+        // module's own top comment — so this pins the exact guard
+        // condition `on_pointer_up` now checks first, which is what
+        // makes that real sequence safe.
+        let a_is_dragging = Some(1);
+        let bs_press_and_release = 2;
+        assert!(!pointer_may_drive_the_drag(
+            a_is_dragging,
+            bs_press_and_release
+        ));
+        // A's own release, by contrast, must still go through.
+        assert!(pointer_may_drive_the_drag(a_is_dragging, 1));
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
