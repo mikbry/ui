@@ -33,11 +33,14 @@
 //! re-derives the shadow's color from `surface`'s own luma
 //! (`theme.rs`'s `elevation_shadow_color`), so
 //! `card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface`
-//! clears to the real dark `surface` color and asserts the halo reads
-//! *lighter*, not darker, and spans the same `expand_amount` width — see
-//! that test's own doc for why it asserts direction/width rather than an
-//! exact magnitude (this harness's linear intermediate target has no
-//! present-pass re-encode, unlike the real on-screen pixel).
+//! clears to the real dark `surface` color and asserts the halo sits
+//! strictly between the background and `card_fill`'s own tone — see that
+//! test's own doc comment for a real CI failure this surfaced: the web
+//! canvas measurement #442's alpha was tuned against turned out to be
+//! blending in sRGB space rather than this renderer's documented linear
+//! contract, so the tuned value overshoots badly on a genuinely
+//! linear-blending backend (this harness, and real native hardware) —
+//! tracked as a blocking open question in #464, not resolved here.
 //!
 //! Dual-gated like [`super::card_vector_gpu`] (`gpu-tests` + `slug`).
 
@@ -300,49 +303,56 @@ fn card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface() {
     let right_edge = rect.origin.x as u32 + rect.size.width as u32; // 80
     let probe_y = (rect.origin.y + rect.size.height / 2.0) as u32; // 56, away from any corner arc
 
-    // #442's derived alpha (tuned via a real headless-Chrome measurement
-    // sweep, not derived analytically — see `elevation_shadow_color`'s own
-    // doc) lands the shadow halo at real on-screen byte 16 against
-    // `surface`'s own byte 10 and `card_fill`'s byte ~22-23 on the
-    // Metal-backed browser path — lighter than the page, clearly short of
-    // `card_fill`'s own tone.
-    //
-    // This harness's `INTERMEDIATE_FORMAT` readback does NOT reproduce that
-    // ordering: on Lavapipe, `surface`'s own near-black value and
-    // `card_fill`'s 92%-opacity composite over it round-trip to raw bytes
-    // only 1-2 apart (confirmed by a real CI run: background byte 1,
-    // card_interior byte 3) — a budget too narrow for any shadow alpha
-    // strong enough to read clearly on a real screen to land strictly
-    // inside without also tripping over 8-bit quantization one way or the
-    // other. A real run with this alpha measured the halo at byte 7,
-    // *past* `card_interior`'s own byte 3 — the "bigger card" overshoot
-    // `elevation_shadow_color`'s doc warns a too-strong alpha causes, but
-    // only on this backend's especially coarse quantization of near-black
-    // linear values; not reproduced on the real Metal/browser measurement
-    // above. Whether real native Vulkan/DX12 desktop hardware behaves like
-    // this CPU software rasterizer or like Metal's higher-precision
-    // blending is the open question tracked by #464 — only *direction*
-    // (lighter than the background, never tied or darker) is asserted
-    // here, not the card-relative magnitude, until that's resolved.
+    // #442's shipped alpha was tuned against a real headless-Chrome capture
+    // of the WebGPU canvas pane, landing the halo at on-screen byte 16
+    // between `surface`'s byte 10 and `card_fill`'s byte ~22-23 there. That
+    // measurement is NOT trustworthy evidence for this harness, or for a
+    // genuinely linear-blending backend in general: the browser numbers
+    // match a naive sRGB-space composite of the *linear* alpha this
+    // function computes, to the byte, across the entire tuning sweep —
+    // i.e. the web canvas is evidently blending in display/gamma space,
+    // not the linear space this renderer's own color-space contract (ADR
+    // 0006) specifies. This harness's `INTERMEDIATE_FORMAT` readback IS
+    // genuinely linear, and on it `surface` and `card_fill`'s composite are
+    // only 1-2 raw bytes apart (confirmed by a real CI run: background
+    // byte 1, card_interior byte 3) — too narrow for any shadow alpha
+    // strong enough to read on a real (correctly linear) screen to land
+    // strictly inside. The same CI run measured this alpha's halo at byte
+    // 7, *past* `card_interior`'s own byte 3 — a real "bigger card"
+    // overshoot, not a quantization artifact specific to this software
+    // rasterizer (native desktop Vulkan/DX12 blends in the same genuinely
+    // linear space `INTERMEDIATE_FORMAT` models). See #464: there is no
+    // single `card_shadow` alpha that is simultaneously correct for the
+    // (apparently sRGB-blending) web canvas and for a genuinely
+    // linear-blending backend at this near-black `surface` value — this is
+    // a renderer-level color-space defect, not a token-tuning gap.
     let halo_near = texel(&pixels, right_edge + 1, probe_y);
     assert!(
         halo_near[0] > background[0]
             && halo_near[1] > background[1]
-            && halo_near[2] > background[2],
-        "pixel just outside the card must be measurably lighter than the \
-         dark default surface background (#442) — halo {halo_near:?} vs \
-         background {background:?} (card interior {card_interior:?} for \
-         reference — see this test's own comment on why it isn't asserted \
-         against directly here)"
+            && halo_near[2] > background[2]
+            && halo_near[0] < card_interior[0]
+            && halo_near[1] < card_interior[1]
+            && halo_near[2] < card_interior[2],
+        "pixel just outside the card must sit strictly between the dark \
+         default surface background and the card's own fill (#442) — \
+         background {background:?}, halo {halo_near:?}, card interior \
+         {card_interior:?}"
     );
 
     let far_edge = expand_amount.floor() as u32 - 1;
     let halo_far = texel(&pixels, right_edge + far_edge, probe_y);
     assert!(
-        halo_far[0] > background[0] && halo_far[1] > background[1] && halo_far[2] > background[2],
+        halo_far[0] > background[0]
+            && halo_far[1] > background[1]
+            && halo_far[2] > background[2]
+            && halo_far[0] < card_interior[0]
+            && halo_far[1] < card_interior[1]
+            && halo_far[2] < card_interior[2],
         "the lightened halo must span its own full expand_amount \
          ({expand_amount}px), not just a thin AA fringe at the card's edge \
-         — pixel {far_edge}px out is back at background level: {halo_far:?}"
+         — background {background:?}, pixel {far_edge}px out {halo_far:?}, \
+         card interior {card_interior:?}"
     );
 
     let beyond = texel(

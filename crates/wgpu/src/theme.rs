@@ -52,37 +52,34 @@ pub struct ShadowStyle {
 /// background is far more visually potent than darkening a near-white one
 /// by the same nominal alpha — naively reusing `alpha` (effective, post
 /// blur-opacity-fudge, `0.21`) for a white fill over `surface` overshoots
-/// badly. [`linear_alpha_for_srgb_blend`] (#433) gives a surface-aware way
+/// badly. `linear_alpha_for_srgb_blend` (#433) gives a surface-aware way
 /// to scale a much weaker *nominal* composite alpha down to the actual
-/// linear alpha this renderer needs — composited the way a naive
-/// sRGB-space compositor (e.g. Material's own real elevation-overlay
-/// algorithm) would, not a literal "reproduce this exact browser pixel"
-/// guarantee: measurement (below) found this renderer's own real output
-/// doesn't land exactly where that formula predicts, so the nominal input
-/// alpha was tuned empirically, not derived purely analytically.
+/// linear alpha this renderer needs.
 ///
-/// Tuned via a real headless-Chrome capture of `examples/shadcn-parity`'s
-/// actual WebGPU canvas pane (not a formula) — a sweep of nominal alphas
-/// against the default dark theme's real `surface`/`card_fill` pair:
+/// `DARK_OVERLAY_NOMINAL_ALPHA` below was tuned against a real
+/// headless-Chrome capture of `examples/shadcn-parity`'s actual WebGPU
+/// canvas pane — a sweep of nominal alphas against the default dark
+/// theme's real `surface`/`card_fill` pair measured the halo at
+/// on-screen byte 16 (page byte 10, `card_fill` byte ~22–23) for the
+/// shipped `0.15`.
 ///
-/// | nominal alpha | shadow halo (display byte) |
-/// |---|---|
-/// | 0.05 | 11 |
-/// | 0.10 | 13 |
-/// | 0.12 | 14 |
-/// | **0.15 (shipped)** | **16** |
-/// | 0.18 | 18 |
-/// | 0.20 | 20 |
-/// | 0.25 | 25 (exceeds `card_fill`'s own byte ~22–23 — a visible "bigger
-/// |      | card" regression, not elevation) |
-///
-/// `0.15` lands the halo (byte 16) clearly between the page background
-/// (byte 10) and the elevated card's own `card_fill` interior (byte
-/// ~22–23) — a real, legible gap on both sides, confirmed against the
-/// live rendered pixels, not assumed from the formula above. The light
-/// theme's black branch is unaffected (confirmed separately: page byte
-/// 250, halo byte 197, the same numbers #430 already validated) — this
-/// constant only feeds the white/dark branch.
+/// **That measurement is not trustworthy evidence of this function's real
+/// linear-space behavior.** Re-deriving the same sweep under the
+/// assumption that the web canvas blends in *display* (sRGB) space,
+/// not the linear space this module's own color-space contract
+/// specifies, reproduces every measured byte in the sweep exactly — the
+/// web canvas is evidently not blending where this renderer's docs say it
+/// does. On a genuinely linear-blending backend (confirmed on CI's
+/// Lavapipe harness, `card_shadow_vector_gpu.rs`'s dark-theme pixel
+/// test), `surface` and `card_fill`'s own composite land only 1-2 raw
+/// bytes apart, and this same `0.15` overshoots *past* `card_fill`'s own
+/// tone there — a real "bigger card" regression, not a quantization
+/// artifact. There is no single value of this constant that is correct
+/// for both color-space behaviors. See #464 and that test's own doc
+/// comment for the confirmed numbers; `0.15` ships here because it is the
+/// value validated against this fix's actual stated target (the WebGPU
+/// canvas pane #442 was filed against), not because the cross-backend
+/// conflict is resolved.
 fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
     if luma < 0.5 {
@@ -261,7 +258,7 @@ pub struct ThemeTokens {
     /// gets), so `card_elevated` re-derives the actual hue from
     /// `surface`'s own luma each time, reusing only `color.a`,
     /// `blur_radius`, and `spread` from this token verbatim. See
-    /// [`elevation_shadow_color`].
+    /// `elevation_shadow_color`.
     pub card_shadow: ShadowStyle,
     /// Translucent tint mixed over the real backdrop blur behind a glass
     /// panel (#187) — darker and lower-alpha than `surface`, since the blur
@@ -918,7 +915,7 @@ impl WgpuTheme {
     ///
     /// #442: the shadow's actual color is re-derived from
     /// `self.tokens.surface`'s own luma every call (see
-    /// [`elevation_shadow_color`]) rather than painted straight from
+    /// `elevation_shadow_color`) rather than painted straight from
     /// `tokens.card_shadow.color` — a single hardcoded hue cannot be right
     /// for both a light and a dark surface. `card_shadow`'s own
     /// `color.a`, `blur_radius`, and `spread` are still the real
