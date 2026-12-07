@@ -2021,7 +2021,7 @@ mod tests {
 
             let expanded = expand_slug_text(
                 &scene.primitives,
-                abel_font_id,
+                Some(abel_font_id),
                 None,
                 None,
                 &text_system,

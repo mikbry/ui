@@ -429,14 +429,28 @@ impl EmbeddedRenderer {
         // `primitives` is exactly `scene.primitives` — byte-identical to the
         // pre-#259 bitmap-only embedded path.
         #[cfg(feature = "slug")]
+        let slug_font_id = self.slug_font_id;
+        #[cfg(feature = "slug")]
         let slug_font_id_bold = self.slug_font_id_bold;
         #[cfg(feature = "slug")]
         let slug_font_id_medium = self.slug_font_id_medium;
+        // #441 review follow-up: gate on *any* registered weight, not just
+        // the regular face — a bold/medium-only configuration (no regular
+        // face registered) must still expand through Slug for the weight it
+        // does have. Gating on `slug_font_id` alone previously made such a
+        // configuration silently fall all the way back to bitmap text,
+        // diverging from `WgpuLeafMeasure::measure_text_inner`'s own
+        // Slug-based measurement for that same weight — truncating the
+        // painted (wider, bitmap) text inside a box sized for the narrower
+        // Slug metrics.
         #[cfg(feature = "slug")]
-        let expanded_primitives = self.slug_font_id.map(|font_id| {
+        let expanded_primitives = (slug_font_id.is_some()
+            || slug_font_id_bold.is_some()
+            || slug_font_id_medium.is_some())
+        .then(|| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
-                font_id,
+                slug_font_id,
                 slug_font_id_bold,
                 slug_font_id_medium,
                 text_system,

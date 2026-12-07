@@ -201,9 +201,18 @@ pub fn place_slug_run(
 /// keeps the no-Slug-font-registered path byte-identical to the pre-#171
 /// bitmap-only renderer (#171 acceptance: "bitmap path is the unconditional
 /// fallback"). Non-`Text` primitives always pass through unchanged.
+///
+/// `slug_font_id` is itself optional (#441 review follow-up): a caller with
+/// only a bold/medium face registered and no regular one must still be able
+/// to route *that* weight's text through Slug, rather than the whole
+/// expansion being gated on the regular face specifically. A run whose
+/// resolved weight has no face at all (every one of `slug_font_id`/
+/// `slug_font_id_bold`/`slug_font_id_medium` applicable to it is `None`)
+/// falls through to the same unchanged-primitive path as the classic
+/// no-font-registered case above.
 pub fn expand_slug_text(
     primitives: &[Primitive],
-    slug_font_id: FontId,
+    slug_font_id: Option<FontId>,
     slug_font_id_bold: Option<FontId>,
     slug_font_id_medium: Option<FontId>,
     text_system: &dyn TextSystem,
@@ -230,7 +239,7 @@ pub fn expand_slug_text(
 
 fn expand_text_primitive(
     text: &Text,
-    slug_font_id: FontId,
+    slug_font_id: Option<FontId>,
     slug_font_id_bold: Option<FontId>,
     slug_font_id_medium: Option<FontId>,
     text_system: &dyn TextSystem,
@@ -247,10 +256,22 @@ fn expand_text_primitive(
     // that weight's face isn't registered — the same no-op-when-absent
     // contract `slug_font_id` itself already has against an unregistered
     // font.
+    //
+    // #441 review follow-up: this must mirror `WgpuLeafMeasure::
+    // measure_text_inner`'s own resolution exactly, including the case
+    // where `slug_font_id` (regular) itself is `None` — a bold/medium-only
+    // configuration still routes that weight's text through Slug here, so
+    // the paint path can't fall back to the (wider) bitmap lane for a run
+    // `measure_text_inner` already measured against Slug's (narrower)
+    // metrics. Only a weight with *no* applicable face at all bails to the
+    // unchanged-primitive/bitmap path below.
     let font_id = match text.style.weight {
-        crate::types::FontWeight::Bold => slug_font_id_bold.unwrap_or(slug_font_id),
-        crate::types::FontWeight::Medium => slug_font_id_medium.unwrap_or(slug_font_id),
+        crate::types::FontWeight::Bold => slug_font_id_bold.or(slug_font_id),
+        crate::types::FontWeight::Medium => slug_font_id_medium.or(slug_font_id),
         crate::types::FontWeight::Regular => slug_font_id,
+    };
+    let Some(font_id) = font_id else {
+        return vec![Primitive::Text(text.clone())];
     };
 
     let line_height = text.style.line_height_px.max(1.0);
@@ -601,7 +622,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (_, primitives) = text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -650,7 +671,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let primitives = bold_text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -659,6 +680,46 @@ mod tests {
             slug_count, 3,
             "Bold with no bold face registered must still render via the \
              regular `slug_font_id`, not silently drop to bitmap/nothing"
+        );
+    }
+
+    /// #441 review follow-up: a `Bold`-weight run must route through Slug
+    /// using `slug_font_id_bold` even when `slug_font_id` (regular) is
+    /// `None` — a bold-only configuration. Before this fix, `slug_font_id`
+    /// was a required (non-`Option`) parameter, so the only way to express
+    /// "no regular face" was a sentinel `FontId` that `sys` didn't
+    /// recognize; the real-world bug this guards against lived one layer
+    /// up, in the caller that decided *whether to call this function at
+    /// all* (`EmbeddedRenderer::render_into` gated the call on
+    /// `slug_font_id.is_some()`) — but this still pins the contract at the
+    /// function boundary: `slug_font_id: None` must not, by itself, make a
+    /// Bold-weight run fall back to bitmap when a bold face is available.
+    #[test]
+    fn bold_weight_routes_to_the_bold_face_with_no_regular_face_registered() {
+        let mut sys = CompositeTextSystem::new();
+        let bold_font_id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .unwrap();
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let primitives = bold_text_primitive("Mag", 16.0);
+
+        let expanded = expand_slug_text(
+            &primitives,
+            None,
+            Some(bold_font_id),
+            None,
+            &sys,
+            &mut cache,
+        );
+        let slug_count = expanded
+            .iter()
+            .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
+            .count();
+        assert_eq!(
+            slug_count, 3,
+            "Bold must render via the registered bold face even with no \
+             regular face at all — `slug_font_id: None` must not force a \
+             fall back to bitmap when `slug_font_id_bold` is available"
         );
     }
 
@@ -684,7 +745,7 @@ mod tests {
 
         let expanded = expand_slug_text(
             &primitives,
-            font_id,
+            Some(font_id),
             Some(foreign_bold_font_id),
             None,
             &sys,
@@ -716,7 +777,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (_, primitives) = text_primitive("M中", 16.0);
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -855,7 +916,7 @@ mod tests {
         text.rect.size.width = 40.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
 
         let bitmap_texts: Vec<&Text> = expanded
             .iter()
@@ -877,15 +938,16 @@ mod tests {
 
     #[test]
     fn no_slug_font_registered_passes_the_primitive_through_unchanged() {
-        // FontId::BITMAP never carries an SfntFace, so every run comes back
-        // Bitmap-class and the primitive must be pushed through byte-for-byte
-        // — the #171 acceptance criterion that the bitmap path stays the
-        // unconditional fallback when there's nothing to route to Slug.
+        // With every weight's font id `None`, `expand_text_primitive` bails
+        // before even calling into `text_system` — the primitive must be
+        // pushed through byte-for-byte, the #171 acceptance criterion that
+        // the bitmap path stays the unconditional fallback when there's
+        // nothing to route to Slug.
         let sys = CompositeTextSystem::new();
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let (text, primitives) = text_primitive("Mag", 16.0);
 
-        let expanded = expand_slug_text(&primitives, FontId::BITMAP, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, None, None, None, &sys, &mut cache);
         assert_eq!(expanded, vec![Primitive::Text(text)]);
     }
 
@@ -905,7 +967,7 @@ mod tests {
         text.style.align = TextAlign::Center;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -934,7 +996,7 @@ mod tests {
         text.rect.size.height *= 3.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         let slug_count = expanded
             .iter()
             .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
@@ -969,7 +1031,7 @@ mod tests {
         );
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         let slug_glyphs: Vec<&PlacedSlugGlyph> = expanded
             .iter()
             .filter_map(|p| match p {
@@ -1009,7 +1071,7 @@ mod tests {
         text.rect.size.width = 1.0; // far narrower than "Mag" at 16px
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         assert_eq!(expanded, vec![Primitive::Text(text)]);
     }
 
@@ -1043,7 +1105,7 @@ mod tests {
         text.rect.size.width = (ellipsis_width + mag_width) / 2.0;
         let primitives = vec![Primitive::Text(text.clone())];
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         assert!(
             expanded
                 .iter()
@@ -1081,7 +1143,7 @@ mod tests {
         // `bitmap_text_primitive` helper with the same `bmp_height`).
         let (text, primitives) = text_primitive("M中", 16.0);
 
-        let expanded = expand_slug_text(&primitives, font_id, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
         let fallback_text = expanded
             .iter()
             .find_map(|p| match p {
@@ -1142,7 +1204,7 @@ mod tests {
             stroke: None,
         });
         let primitives = vec![quad.clone()];
-        let expanded = expand_slug_text(&primitives, FontId::BITMAP, None, None, &sys, &mut cache);
+        let expanded = expand_slug_text(&primitives, None, None, None, &sys, &mut cache);
         assert_eq!(expanded, vec![quad]);
     }
 }

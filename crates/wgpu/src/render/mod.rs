@@ -729,10 +729,10 @@ impl Renderer {
         // `WgpuTheme::button_style`, but falls back to the regular face
         // here, same no-op-when-absent contract as bold.
         #[cfg(feature = "slug")]
-        let expanded_primitives = self.slug_font_id.map(|font_id| {
+        let expanded_primitives = self.slug_font_id.is_some().then(|| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
-                font_id,
+                self.slug_font_id,
                 None,
                 None,
                 text_system,

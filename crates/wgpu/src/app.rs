@@ -5283,7 +5283,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let expanded = crate::slug_text::expand_slug_text(
             &app.scene().primitives,
-            app.slug_font_id().expect("font id set above"),
+            Some(app.slug_font_id().expect("font id set above")),
             None,
             None,
             app.text_system().as_ref(),

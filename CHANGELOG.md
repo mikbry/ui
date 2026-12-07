@@ -38,6 +38,19 @@ breaking changes can land on minor bumps).
   `set_slug_font_medium` setter, mirroring the bold-weight pair's own
   shape. An existing caller passes `None` at each new call site to keep
   the pre-#434 single-weight behavior unchanged.
+
+  **BREAKING (review follow-up):** `expand_slug_text`/
+  `expand_text_primitive`'s existing `slug_font_id` parameter changed from
+  `FontId` to `Option<FontId>`, matching the bold/medium parameters next to
+  it — a caller with only a bold/medium face registered and no regular one
+  can now pass `None` there directly, rather than a sentinel `FontId` no
+  face is registered under. This also fixes a real bug a second review
+  pass caught: `EmbeddedRenderer::render_into` previously gated the whole
+  Slug expansion on `slug_font_id` (regular) being registered, so a
+  bold/medium-only configuration silently painted via the bitmap lane
+  while `measure_text_inner` had already reserved layout space against
+  that weight's (narrower) Slug metrics — truncating the painted text. The
+  gate now triggers on *any* of the three weights being registered.
 - **`examples/shadcn-parity`'s WebGPU canvas pane now registers Lato instead
   of Abel for its Slug-lane SFNT face (#381).** #374 first wired a real SFNT
   face into the canvas pane to clear a blocky-bitmap-glyph bug, reusing the

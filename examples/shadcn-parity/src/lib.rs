@@ -1080,7 +1080,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let expanded = mikui_wgpu::slug_text::expand_slug_text(
             &output.scene.primitives,
-            font_id,
+            Some(font_id),
             Some(bold_font_id),
             Some(medium_font_id),
             &text_system,

@@ -2625,7 +2625,7 @@ mod tests {
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let expanded = crate::slug_text::expand_slug_text(
             &slug_out.scene.primitives,
-            font_id,
+            Some(font_id),
             None,
             None,
             &text_system,
@@ -2642,6 +2642,146 @@ mod tests {
              glyph — fewer means the walker's rect (measured against \
              `slug_font_id`) was still too narrow for Abel's real glyph \
              widths and the label got ellipsized/truncated"
+        );
+    }
+
+    /// #441 review follow-up: reproduces the reviewer's exact repro — a
+    /// *bold-only* configuration (`slug_font_id_bold` registered,
+    /// `slug_font_id` itself `None`, i.e. no regular face at all). Before
+    /// this fix, `EmbeddedRenderer::render_into` gated its whole
+    /// `expand_slug_text` call on `self.slug_font_id.map(..)`, so a
+    /// bold-only config always fell through to `scene.primitives`
+    /// unexpanded — painted as bitmap text — while `measure_text_inner`
+    /// had already reserved layout space against the *Slug* metrics of
+    /// the bold face via `slug_font_id_bold.or(slug_font_id)`. Bitmap and
+    /// Slug glyph metrics diverge, so the reserved box could be too narrow
+    /// for what actually painted — truncation, not just a cosmetic
+    /// mismatch.
+    ///
+    /// Drives `WgpuLeafMeasure` directly (same pattern as the test above)
+    /// rather than a full `walk_app_tree`, since a block `Text` node's
+    /// rect normally stretches to its container's width regardless of
+    /// font — `measure_text_inner`'s own *natural* (unconstrained,
+    /// `max_width_px: None`) width is what actually differs between
+    /// bitmap and Slug metrics, and what a non-stretched caller (e.g. a
+    /// Row's content-driven sizing pass) would reserve.
+    ///
+    /// Asserts both halves of the fix: (1) the bold face's natural Slug
+    /// width differs from the bitmap width, and (2) `expand_slug_text` —
+    /// called exactly as `EmbeddedRenderer` now calls it, with
+    /// `slug_font_id: None` — fully converts the bold-weight text to Slug
+    /// glyphs inside a box sized to that Slug width, with no
+    /// leftover/truncated bitmap text.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+    #[test]
+    fn bold_only_config_with_no_regular_face_measures_and_paints_consistently() {
+        use mikui_runtime::style::ResolvedStyle;
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
+        // fixture, never bundled into this crate's shipped (non-test) code.
+        const ABEL: &[u8] = include_bytes!("../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let mut text_system = CompositeTextSystem::new();
+        let bold_font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let theme = WgpuTheme::default();
+        let bold_style = ResolvedStyle {
+            font_bold: true,
+            ..ResolvedStyle::default()
+        };
+        let title = "WWWWWWWWWW";
+
+        let bitmap_measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+        };
+        let bitmap_width = bitmap_measure
+            .measure_text(title, TextVariant::Heading2, &bold_style, None)
+            .size
+            .width;
+
+        // Bold-only: `slug_font_id` (regular) is `None`, only
+        // `slug_font_id_bold` is registered.
+        let bold_only_measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: Some(bold_font_id),
+            slug_font_id_medium: None,
+        };
+        let bold_only_width = bold_only_measure
+            .measure_text(title, TextVariant::Heading2, &bold_style, None)
+            .size
+            .width;
+
+        assert!(
+            (bold_only_width - bitmap_width).abs() > 1.0,
+            "measurement must change once a bold Slug font is registered, \
+             even with no regular face at all (bitmap={bitmap_width}, \
+             bold-only={bold_only_width})"
+        );
+
+        // The box `measure_text_inner` would actually reserve for this
+        // text in a bold-only config — exactly `bold_only_width` wide, no
+        // slack. If paint falls back to the (wider) bitmap lane, the
+        // wider-than-reserved text must get truncated/bailed to a narrowed
+        // primitive below.
+        let primitive = Primitive::Text(PrimitiveText {
+            rect: crate::types::Rect::new(
+                crate::types::Point::new(0.0, 0.0),
+                Size::new(bold_only_width, 24.0),
+            ),
+            content: title.to_string(),
+            style: crate::types::TextStyle {
+                font: crate::types::FontFaceId(0),
+                font_size_px: 18.0,
+                line_height_px: 22.5,
+                color: crate::types::Color::rgb(1.0, 1.0, 1.0),
+                align: crate::types::TextAlign::Start,
+                weight: FontWeight::Bold,
+            },
+        });
+
+        // Mirror exactly what `EmbeddedRenderer::render_into` now does:
+        // call `expand_slug_text` with `slug_font_id: None` alongside the
+        // registered bold face.
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let expanded = crate::slug_text::expand_slug_text(
+            &[primitive],
+            None,
+            Some(bold_font_id),
+            None,
+            &text_system,
+            &mut cache,
+        );
+        let slug_glyphs = expanded
+            .iter()
+            .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
+            .count();
+        let leftover_bitmap_text = expanded
+            .iter()
+            .any(|p| matches!(p, Primitive::Text(t) if t.content == title));
+        assert_eq!(
+            slug_glyphs,
+            title.chars().count(),
+            "every character of the bold-weight title must survive as a \
+             Slug glyph in a bold-only config, inside the exact box \
+             measurement reserved — fewer means the paint path fell back \
+             to bitmap despite measurement reserving space against the \
+             bold face's Slug metrics, exactly the truncation bug this \
+             test guards against"
+        );
+        assert!(
+            !leftover_bitmap_text,
+            "the title must not survive as an unexpanded bitmap `Text` \
+             primitive once a bold face is registered, even with no \
+             regular face configured"
         );
     }
 
