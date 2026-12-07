@@ -127,6 +127,29 @@
     const params = new URLSearchParams(location.search);
     const simulateUnsupported = params.get('simulateUnsupportedWebgpu') === '1';
 
+    // `?testTabInFromSiblingFrame=1` (webgpu-smoke.mjs only, #423 review
+    // round 5): must be created *before* `canvas_start()` below —
+    // `wire_listeners` (Rust) walks `Window::top`'s own document for
+    // `<iframe>` elements exactly once, at mount time, to attach its
+    // capture-phase Tab-direction listener to each one (see
+    // `crates/web/src/canvas.rs`'s own doc) — inserting this afterward
+    // wouldn't be discovered, same as the real
+    // `examples/shadcn-parity/index.html` topology this stands in for:
+    // its own three sibling `<iframe>`s are static markup, already
+    // present before any one of them starts running its own script.
+    // `about:blank` (same-origin, no network wait), `display: none` so it
+    // never disturbs layout/screenshots for every other check this same
+    // page also serves, inserted as the canvas's own previous sibling —
+    // the same relative position `#shadcn-frame` holds before
+    // `#webgpu-frame` in the real fixture.
+    let siblingTestFrame = null;
+    if (params.get('testTabInFromSiblingFrame') === '1') {
+      siblingTestFrame = document.createElement('iframe');
+      siblingTestFrame.src = 'about:blank';
+      siblingTestFrame.style.display = 'none';
+      document.body.insertBefore(siblingTestFrame, canvas);
+    }
+
     if (simulateUnsupported || !('gpu' in navigator)) {
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
@@ -464,6 +487,37 @@
             key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
           }));
           document.documentElement.dataset.tabInAcrossFrameBackwardConsumed =
+            String(!backwardShiftTabNotPrevented);
+        }
+
+        // `?testTabInFromSiblingFrame=1` (webgpu-smoke.mjs only, #423
+        // review round 5): the gap a review round found in round 4's own
+        // fix — `?testTabInAcrossFrameBoundary=1` above already proves a
+        // Shift+Tab recorded on `window` (standing in for `Window::top`)
+        // resolves a null-`related_target` arrival backward, but a real
+        // `examples/shadcn-parity/index.html` doesn't just put this
+        // canvas inside *an* `<iframe>`, it lays out three same-origin
+        // sibling `<iframe>`s side by side with no Tab-order coordination
+        // of their own — a backward Shift+Tab-in that arrives from the
+        // *previous sibling* frame (not from `window`/`window.top`
+        // itself) fires its keydown on that sibling's own separate
+        // window, which a listener registered only on `window`/
+        // `window.top` never sees. `siblingTestFrame` (created *before*
+        // `canvas_start()` above, so `wire_listeners`'s one-time DOM walk
+        // actually discovers it) stands in for that sibling — dispatching
+        // the Shift+Tab keydown on *its* `contentWindow`, not on
+        // `window`, is what actually exercises the new per-sibling-iframe
+        // listener rather than re-proving round 4's own `window`-level
+        // fix again.
+        if (params.get('testTabInFromSiblingFrame') === '1') {
+          siblingTestFrame.contentWindow.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
+          }));
+          canvas.dispatchEvent(new FocusEvent('focus', { relatedTarget: null }));
+          const backwardShiftTabNotPrevented = canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', shiftKey: true, bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.tabInFromSiblingFrameBackwardConsumed =
             String(!backwardShiftTabNotPrevented);
         }
 

@@ -64,12 +64,18 @@
 //! forward-vs-backward Tab-in direction ([`tab_in_entry`]), resolved via
 //! the arriving `FocusEvent`'s own `related_target` where that's enough,
 //! and otherwise via [`resolve_tab_in_direction`]'s own fallback (#423
-//! review round 4) — a `FocusEvent` carries no Shift-key state of its own,
-//! and `related_target` itself goes `null` not just when there's genuinely
-//! nothing before/after the canvas, but also whenever focus crosses a
-//! different browsing context's boundary (e.g.
-//! `examples/shadcn-parity/index.html`'s `<iframe>`), regardless of real
-//! document order.
+//! review round 4, extended round 5) — a `FocusEvent` carries no
+//! Shift-key state of its own, and `related_target` itself goes `null`
+//! not just when there's genuinely nothing before/after the canvas, but
+//! also whenever focus crosses a different browsing context's boundary
+//! (e.g. `examples/shadcn-parity/index.html`'s own `<iframe>`s — three of
+//! them, side by side, with no Tab-order coordination of their own),
+//! regardless of real document order. [`wire_listeners`]'s capture-phase
+//! `keydown` listener covers both a Tab press on `Window::top` itself
+//! *and* on every same-origin sibling `<iframe>` reachable from its
+//! document — round 4 only covered the former, missing a backward
+//! Shift+Tab-in that arrives from a *sibling* frame rather than from
+//! `window.top`'s own document directly.
 //!
 //! A `FocusEvent` with no `related_target` at all, *and* no recent Tab
 //! keydown for [`CanvasApp::pending_tab_shift`] to have recorded a
@@ -197,7 +203,9 @@ struct CanvasApp {
     pointer_press_active: bool,
     /// The most recent Tab keydown's own `shiftKey`, observed by a
     /// capture-phase `keydown` listener [`wire_listeners`] attaches to the
-    /// *topmost* accessible `Window` (#423 review round 4) — a fallback
+    /// *topmost* accessible `Window` and every same-origin sibling
+    /// `<iframe>` reachable from its document (#423 review round 4,
+    /// extended round 5) — a fallback
     /// Tab-in direction for [`CanvasApp::on_canvas_focus`] to consult when
     /// the arriving `FocusEvent`'s own `related_target` is `None` not
     /// because there's nothing before/after the canvas, but because focus
@@ -1540,26 +1548,55 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
         closure.forget();
     }
 
-    // #423 review round 4: records the most recent Tab keydown's own
-    // `shiftKey` into `CanvasApp::pending_tab_shift`, for `on_canvas_focus`
-    // to fall back on when a later `focus` event's own `related_target`
-    // can't resolve a direction (see that field's own doc). Registered on
-    // `Window::top` rather than this canvas's own `window()` — when this
-    // canvas is embedded in a same-origin `<iframe>` (the exact
-    // `examples/shadcn-parity/index.html` case this exists for), a
-    // backward Shift+Tab that lands here from the parent page fires its
-    // `keydown` on *that* ancestor document, never on this one, so only a
-    // listener actually registered there can observe it; `Window::top`
-    // resolves to this same window when there's no embedding at all, so
-    // one registration covers both cases. Capture phase, not bubble: it
-    // must run before any element along the real dispatch path could call
-    // `stopPropagation` and keep this listener from ever seeing the event
-    // (a bubble listener on `window` is the very last stop on that path).
-    // `Window::top` can fail (a `JsValue` error) for a genuinely
-    // cross-origin ancestor — the embedding this fixture tests is
-    // same-origin so that doesn't happen here, but a production host that
-    // embeds this canvas cross-origin simply doesn't get this fallback,
-    // same as today, rather than panicking.
+    // #423 review round 4 (extended round 5): records the most recent Tab
+    // keydown's own `shiftKey` into `CanvasApp::pending_tab_shift`, for
+    // `on_canvas_focus` to fall back on when a later `focus` event's own
+    // `related_target` can't resolve a direction (see that field's own
+    // doc). Registered on `Window::top` rather than this canvas's own
+    // `window()` — when this canvas is embedded in a same-origin
+    // `<iframe>` (the exact `examples/shadcn-parity/index.html` case this
+    // exists for), a backward Shift+Tab that lands here from the parent
+    // page fires its `keydown` on *that* ancestor document, never on this
+    // one, so only a listener actually registered there can observe it;
+    // `Window::top` resolves to this same window when there's no embedding
+    // at all, so one registration covers both cases. Capture phase, not
+    // bubble: it must run before any element along the real dispatch path
+    // could call `stopPropagation` and keep this listener from ever
+    // seeing the event (a bubble listener on `window` is the very last
+    // stop on that path).
+    //
+    // `Window::top` alone still misses one real topology (#423 review
+    // round 5): `examples/shadcn-parity/index.html` doesn't just put this
+    // canvas inside *an* `<iframe>`, it lays out three same-origin sibling
+    // `<iframe>`s side by side (`#mikui-frame`/`#shadcn-frame`/
+    // `#webgpu-frame`) with no Tab-order coordination of their own. A
+    // backward Shift+Tab-in that arrives here from the *previous sibling*
+    // frame (not from `window.top`'s own document directly) fires its
+    // `keydown` on that sibling's own separate window — a capture
+    // listener on `window.top` never sees it; keyboard events don't
+    // propagate across a frame boundary on their own, only bubble/capture
+    // within the one document they were dispatched in. Since every
+    // sibling here is same-origin, this additionally walks every
+    // `<iframe>` reachable from `Window::top`'s own document and attaches
+    // this exact same listener to each one's `content_window` too — not
+    // hardcoded to this fixture's specific frame names, so it covers any
+    // same-origin sibling topology, not just this one. One level only (no
+    // recursion into a sibling's own nested iframes, if it had any) — this
+    // repo's own fixture never nests more than one level deep, and this
+    // canvas has no way to learn a deeper topology exists at all.
+    // `content_window` is a stable `WindowProxy` that survives that
+    // iframe's own navigation, so attaching now (rather than waiting for
+    // each sibling's own `load` event) is correct even for a sibling whose
+    // own document hasn't finished loading yet — by the time its real
+    // content is interactive enough for a user to focus something inside
+    // it, this listener is already attached and ready.
+    //
+    // `Window::top`/`content_window` can both fail or come back empty for
+    // a genuinely cross-origin ancestor/sibling — the embedding this
+    // fixture tests is same-origin so that doesn't happen here, but a
+    // production host that embeds this canvas cross-origin simply doesn't
+    // get this fallback for that frame, same as today, rather than
+    // panicking.
     if let Ok(Some(top)) = web_sys::window().map_or(Ok(None), |w| w.top()) {
         let app = Rc::clone(app);
         let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
@@ -1567,11 +1604,22 @@ fn wire_listeners(canvas: &HtmlCanvasElement, app: &Rc<RefCell<CanvasApp>>) {
                 app.borrow_mut().pending_tab_shift = Some(event.shift_key());
             }
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
-        let _ = top.add_event_listener_with_callback_and_bool(
-            "keydown",
-            closure.as_ref().unchecked_ref(),
-            true,
-        );
+        let callback = closure.as_ref().unchecked_ref();
+        let _ = top.add_event_listener_with_callback_and_bool("keydown", callback, true);
+        if let Some(top_document) = top.document() {
+            let iframes = top_document.get_elements_by_tag_name("iframe");
+            for i in 0..iframes.length() {
+                let Some(sibling_window) = iframes
+                    .item(i)
+                    .and_then(|el| el.dyn_into::<web_sys::HtmlIFrameElement>().ok())
+                    .and_then(|iframe| iframe.content_window())
+                else {
+                    continue;
+                };
+                let _ = sibling_window
+                    .add_event_listener_with_callback_and_bool("keydown", callback, true);
+            }
+        }
         closure.forget();
     }
 

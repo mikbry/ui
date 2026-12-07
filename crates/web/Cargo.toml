@@ -38,7 +38,12 @@ web-sys = { workspace = true, features = [
     "WheelEvent",
     "DomRect",
     "ResizeObserver",
-    "FocusEvent"
+    "FocusEvent",
+    # #423 review round 5: `wire_listeners` walks `Window::top`'s own
+    # document for sibling `<iframe>`s to also attach its capture-phase
+    # Tab-direction listener to.
+    "HtmlCollection",
+    "HtmlIFrameElement"
 ] }
 js-sys = { workspace = true }
 thiserror = { workspace = true }

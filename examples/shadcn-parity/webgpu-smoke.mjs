@@ -531,7 +531,32 @@ try {
     console.log('PASS: a backward Shift+Tab-in across a frame boundary (null related_target, a recorded Shift+Tab) lands on the last Tab stop, not the first');
   }
 
-  // 14. A TextField click doesn't panic via the focus-listener's reentrant
+  // 14. The same backward Shift+Tab-in, but recorded on a *sibling*
+  // iframe's own window rather than on `window`/`window.top`
+  // (`?testTabInFromSiblingFrame=1`, #423 review round 5, see
+  // webgpu.html's own comment): check 13 above only proves the
+  // `window.top`-level fallback works; `examples/shadcn-parity/index.html`'s
+  // real topology lays out three same-origin sibling `<iframe>`s side by
+  // side with no Tab-order coordination of their own, so a backward
+  // Shift+Tab-in can just as easily arrive from the *previous sibling*
+  // frame, whose keydown never reaches `window.top` at all -- only a
+  // listener registered on that sibling's own window can observe it.
+  // `wire_listeners` now also walks every `<iframe>` reachable from
+  // `Window::top`'s own document and attaches the same listener to each
+  // one's `content_window`.
+  {
+    const dom = await dumpDom(chrome, `${base}?testTabInFromSiblingFrame=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testTabInFromSiblingFrame=1 run did not mount cleanly\n${dom}`);
+    }
+    const backwardConsumed = dataAttr(dom, 'tab-in-from-sibling-frame-backward-consumed');
+    if (backwardConsumed !== 'true') {
+      throw new Error(`expected a null-related_target focus preceded by a Shift+Tab keydown recorded on a *sibling* iframe's window to land on the last stop (so the following Shift+Tab is still mid-cycle and gets consumed), got data-tab-in-from-sibling-frame-backward-consumed="${backwardConsumed}" -- wire_listeners likely isn't attaching to sibling iframes\n${dom}`);
+    }
+    console.log('PASS: a backward Shift+Tab-in recorded on a sibling iframe\'s own window still lands on the last Tab stop, not the first');
+  }
+
+  // 15. A TextField click doesn't panic via the focus-listener's reentrant
   // path (`?testClickThenFocusIn=1`, #423 review round 2, see webgpu.html's
   // own comment): `CanvasApp::handle_text_field_focus_click`'s own
   // `canvas.focus()` call fires the canvas's `focus` DOM event
