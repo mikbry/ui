@@ -98,7 +98,7 @@ pub use segmented_select::segmented_select;
 pub use slider::{slider, slider_with_label, SliderRegions};
 pub use swatch::swatch;
 pub use text::{heading, label, text};
-pub use text_field::{text_field, text_field_editable};
+pub use text_field::{caret_for_x, text_field, text_field_editable};
 pub use toast::{toast_history, toast_stack};
 pub use toggle::{toggle, ToggleRegions};
 pub use tooltip::{tooltip, tooltip_rect, TooltipPlacement, TOOLTIP_GAP_PX};

@@ -124,9 +124,10 @@ use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
-    clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState, walk_app_tree,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, PointerState, Rect,
-    Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
+    clamped_physical_size, growth_target, rect_contains, text_edit::TextEditState,
+    text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
+    HitTestEntry, NodeLayout, PointerState, Rect, Scene, ScrollState, Size, WalkOptions,
+    WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -206,6 +207,17 @@ struct CanvasApp {
     /// moment later by `on_pointer_up`'s own correct decision, but still
     /// wrong, wasted work in between.
     pointer_press_active: bool,
+    /// `Some((node, anchor))` from [`CanvasApp::on_pointer_down`] landing on
+    /// an enabled `TextField`, until the matching [`CanvasApp::on_pointer_up`]/
+    /// [`CanvasApp::on_pointer_leave`] (#446) — `anchor` is the caret byte
+    /// offset the press itself resolved via [`CanvasApp::begin_text_field_drag`].
+    /// Every `pointermove` while this is `Some` extends the field's
+    /// selection from that fixed anchor to the drag's current position
+    /// ([`CanvasApp::extend_text_field_drag_selection`]) — the same
+    /// anchor/caret mechanics keyboard Shift+Arrow already drives through
+    /// `TextEditState`, just driven by mouse position instead of a key
+    /// repeat.
+    text_field_drag: Option<(NodeId, usize)>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
     device_pixel_ratio: f64,
@@ -475,8 +487,14 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
+    /// #446: besides the ordinary hover-rebuild, extends whichever
+    /// `TextField` drag-selection [`CanvasApp::on_pointer_down`] may have
+    /// started — see [`CanvasApp::text_field_drag`]'s own doc.
     fn on_pointer_move(&mut self, x: f64, y: f64) {
         self.pointer.update_cursor_raw(x, y);
+        if let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) {
+            self.extend_text_field_drag_selection(cursor.x);
+        }
         self.rebuild_and_render();
     }
 
@@ -488,16 +506,24 @@ impl CanvasApp {
     fn on_pointer_down(&mut self, x: f64, y: f64) {
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
+        self.text_field_drag = None;
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
         };
-        self.pointer.on_press(&self.hit_tests, cursor);
+        let armed = self.pointer.on_press(&self.hit_tests, cursor);
+        // #446: a press landing on an enabled `TextField` positions its
+        // caret under the pointer immediately — not just once
+        // `on_pointer_up`'s own click-to-focus decision runs — and seeds
+        // `text_field_drag` so a drag before release extends a selection
+        // from this same point.
+        self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
         self.rebuild_and_render();
     }
 
     /// Same rationale as [`Self::on_pointer_down`]'s `x`/`y`.
     fn on_pointer_up(&mut self, x: f64, y: f64) {
         self.pointer_press_active = false;
+        self.text_field_drag = None;
         self.pointer.update_cursor_raw(x, y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
@@ -592,6 +618,61 @@ impl CanvasApp {
             let _ = self.canvas.focus();
         }
         changed
+    }
+
+    /// #446: resolve a `pointerdown`'s armed node (from
+    /// [`PointerState::on_press`]) to a caret position inside its
+    /// `TextField`, if `armed` names a live, enabled one — writing the
+    /// resolved caret straight into the tree via
+    /// `AppTree::set_text_field_value`, collapsing any prior selection
+    /// (`anchor: None`), matching a plain, non-Shift click. Previously only
+    /// [`CanvasApp::handle_text_field_focus_click`] (on release) touched a
+    /// clicked field at all, and only to focus it — never to move the
+    /// caret under the click point. Returns `Some((armed, caret))` to seed
+    /// [`CanvasApp::text_field_drag`]'s anchor, or `None` when `armed`
+    /// missed every `TextField` (nothing to drag-select).
+    fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
+        let (node_id, value, caret) = text_field_caret_hit(
+            self.core.tree(),
+            &self.hit_tests,
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            &self.theme,
+            armed,
+            x,
+        )?;
+        self.core
+            .tree_mut()
+            .set_text_field_value(node_id, &value, caret, None);
+        Some((node_id, caret))
+    }
+
+    /// #446: while [`CanvasApp::text_field_drag`] holds a `(node, anchor)`
+    /// from the matching `on_pointer_down`, every subsequent `pointermove`
+    /// before release extends the field's selection from that fixed
+    /// anchor to the drag's current position — the same anchor/caret
+    /// mechanics keyboard Shift+Arrow already drives through
+    /// `TextEditState`, just driven by mouse position instead of a key
+    /// repeat. `x` is the logical cursor x [`CanvasApp::on_pointer_move`]
+    /// already resolved via `PointerState::cursor_logical`.
+    fn extend_text_field_drag_selection(&mut self, x: f32) {
+        let Some((node_id, anchor)) = self.text_field_drag else {
+            return;
+        };
+        let Some((node_id, value, caret)) = text_field_caret_hit(
+            self.core.tree(),
+            &self.hit_tests,
+            self.text_system.as_ref(),
+            self.slug_font_id.unwrap_or(FontId::BITMAP),
+            &self.theme,
+            Some(node_id),
+            x,
+        ) else {
+            return;
+        };
+        self.core
+            .tree_mut()
+            .set_text_field_value(node_id, &value, caret, Some(anchor));
     }
 
     /// DOM `keydown` entry point for canvas keyboard text editing (#372)
@@ -724,6 +805,7 @@ impl CanvasApp {
 
     fn on_pointer_leave(&mut self) {
         self.pointer_press_active = false;
+        self.text_field_drag = None;
         self.pointer.on_cursor_left();
         self.rebuild_and_render();
     }
@@ -1358,6 +1440,7 @@ pub async fn mount(
         layouts: Vec::new(),
         focused_node: None,
         pointer_press_active: false,
+        text_field_drag: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
     };
@@ -1881,6 +1964,49 @@ mod tests {
         assert_eq!(app.tree().focused_text_field(), Some(field));
         assert!(app.tree_mut().blur_text_field());
         assert_eq!(app.tree().focused_text_field(), None);
+    }
+
+    // ---- #446: canvas `TextField` click-to-caret / drag-select hit-test ----
+    //
+    // The hit-test's own exhaustive coverage (clamping, disabled fields,
+    // missing hit-test rects, …) lives in `mikui_wgpu::pointer`'s test
+    // suite, against the one shared `text_field_caret_hit` both this
+    // crate's `CanvasApp` and the native `WgpuApp` call — see that
+    // function's own doc for why it's shared rather than reimplemented per
+    // backend. This single test is this crate's own regression: that the
+    // import wires up correctly end-to-end against this crate's actual
+    // `AppTree`/`HitTestEntry` values, the way [`CanvasApp::begin_text_field_drag`]/
+    // [`CanvasApp::extend_text_field_drag_selection`] call it for real.
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn text_field_caret_hit_resolves_a_click_through_the_canvas_crates_own_types() {
+        let (app, field) = text_field_app();
+        let rect = Rect::new(mikui_wgpu::Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: mikui_wgpu::CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let text_rect = rect.inset(theme.input(true).padding);
+
+        let (hit_node, value, caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+        )
+        .expect("click on an enabled TextField resolves");
+        assert_eq!(hit_node, field);
+        assert_eq!(value, "hi");
+        assert_eq!(caret, 0);
     }
 
     // ---- #372: canvas `TextField` keyboard editing ----

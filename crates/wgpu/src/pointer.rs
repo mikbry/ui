@@ -34,8 +34,11 @@ use winit::dpi::PhysicalPosition;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::{ElementState, MouseButton};
 
-use mikui_runtime::{ActionId, NodeId};
+use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
+use mikui_text::{FontId, TextSystem};
 
+use crate::components::caret_for_x;
+use crate::theme::WgpuTheme;
 use crate::types::{rect_contains, rect_contains_rounded, Point};
 use crate::walker::HitTestEntry;
 
@@ -261,6 +264,55 @@ pub(crate) fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&
             .is_none_or(|clip| rect_contains(clip, cursor))
             && rect_contains_rounded(entry.rect, entry.corner_radii, cursor)
     })
+}
+
+/// Pure pixel-x → caret-byte-offset hit-test for a `TextField` (#446),
+/// shared by every backend that drives [`crate::text_edit::TextEditState`]
+/// through this crate's `AppTree` contract — `mikui-wgpu`'s own native
+/// `WgpuApp` and `mikui-web`'s `canvas` module both call this exact
+/// function rather than each hand-rolling the same hit-test. `target` is
+/// whatever node a pointer event's own hit-test resolved to (`None` on a
+/// miss — e.g. [`PointerState::on_press`]'s armed node, or
+/// [`PointerState::on_release`]'s [`ClickHit::node`]).
+///
+/// Resolves to `Some((node, value, caret))` when `target` names a live,
+/// enabled `TextField` with a current-frame entry in `hit_entries` —
+/// `value` is that field's current text, handed back alongside `caret`
+/// so a caller can round-trip both into `AppTree::set_text_field_value`
+/// without a second tree lookup. `None` otherwise (missed every
+/// `TextField`, the field is disabled, or its hit-test rect is missing —
+/// stale id, or hasn't rendered yet).
+///
+/// Delegates the actual x → byte-offset math to
+/// [`crate::components::caret_for_x`] against the *same* `rect`/`style`
+/// shape `crate::walker`'s `render_text_field` paints that field with
+/// this frame — see that function's own doc for why `theme.input(true)`
+/// is safe to hard-code here regardless of the field's real
+/// focus/invalid/disabled state: [`crate::theme::InputStyle::padding`]/
+/// `text_style` (the only two fields that affect a glyph x-position)
+/// never vary across [`WgpuTheme::input`]'s `active`/invalid/disabled-
+/// dimming axes, only fill/stroke/text *colors* do.
+pub fn text_field_caret_hit(
+    tree: &AppTree,
+    hit_entries: &[HitTestEntry],
+    text_system: &dyn TextSystem,
+    font_id: FontId,
+    theme: &WgpuTheme,
+    target: Option<NodeId>,
+    x: f32,
+) -> Option<(NodeId, String, usize)> {
+    let node_id = target?;
+    let value = match tree.get(node_id).map(|node| &node.kind) {
+        Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
+        _ => return None,
+    };
+    let field_rect = hit_entries
+        .iter()
+        .find(|entry| entry.node == node_id)
+        .map(|entry| entry.rect)?;
+    let style = theme.input(true);
+    let caret = caret_for_x(text_system, &value, font_id, style, field_rect, x);
+    Some((node_id, value, caret))
 }
 
 #[cfg(test)]
@@ -625,5 +677,132 @@ mod tests {
         let armed = p.on_press(&entries, Point::new(200.0, 200.0));
         assert!(armed.is_none());
         assert!(p.armed().is_none());
+    }
+
+    // ---- #446: shared `text_field_caret_hit` ----
+
+    fn text_field_app() -> (mikui_core::components::Mikui, NodeId) {
+        let app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let field = root.children[0];
+        (app, field)
+    }
+
+    #[test]
+    fn text_field_caret_hit_resolves_a_click_to_the_nearest_byte_offset() {
+        let (app, field) = text_field_app();
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = crate::theme::WgpuTheme::default();
+        let text_rect = rect.inset(theme.input(true).padding);
+
+        // A click right at the text origin must resolve to the very start
+        // of "hi" — the regression this issue exists for: before #446,
+        // nothing in either backend ever mapped a click's x back to a
+        // byte offset at all.
+        let (hit_node, value, caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+        )
+        .expect("click on an enabled TextField resolves");
+        assert_eq!(hit_node, field);
+        assert_eq!(value, "hi");
+        assert_eq!(caret, 0);
+
+        // A click well past the field's right edge clamps to end-of-text.
+        let (_, _, end_caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            text_rect.origin.x + text_rect.size.width + 100.0,
+        )
+        .expect("click on an enabled TextField resolves");
+        assert_eq!(end_caret, "hi".len());
+    }
+
+    #[test]
+    fn text_field_caret_hit_returns_none_for_a_miss_or_a_disabled_field() {
+        let (app, field) = text_field_app();
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = crate::theme::WgpuTheme::default();
+
+        // No target at all (the press/drag missed every node).
+        assert!(text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            None,
+            50.0,
+        )
+        .is_none());
+
+        // A disabled field never resolves, same as the click-to-focus
+        // decision both backends already make.
+        let mut disabled_app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi").disabled(true));
+        let disabled_field = disabled_app
+            .tree()
+            .get(disabled_app.tree().root())
+            .unwrap()
+            .children[0];
+        let disabled_hits = vec![HitTestEntry {
+            rect,
+            node: disabled_field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        assert!(text_field_caret_hit(
+            disabled_app.tree_mut(),
+            &disabled_hits,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(disabled_field),
+            50.0,
+        )
+        .is_none());
+
+        // A live, enabled target with no current-frame hit-test rect
+        // (stale id, or hasn't rendered yet) must not resolve either.
+        assert!(text_field_caret_hit(
+            app.tree(),
+            &[],
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            50.0,
+        )
+        .is_none());
     }
 }

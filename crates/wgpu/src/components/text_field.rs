@@ -156,6 +156,60 @@ fn char_index(text: &str, byte_idx: usize) -> usize {
     text[..byte_idx].chars().count()
 }
 
+/// Inverse of [`char_index`]: the byte offset of the `char_idx`-th char
+/// boundary in `text` — `text.chars().count()` itself maps to `text.len()`,
+/// the end-of-text position every call site here already treats as valid.
+fn byte_index_for_char(text: &str, char_idx: usize) -> usize {
+    text.char_indices()
+        .nth(char_idx)
+        .map(|(byte_idx, _)| byte_idx)
+        .unwrap_or(text.len())
+}
+
+/// Pixel-x → caret byte-offset hit-test (#446): the mathematical inverse of
+/// the caret x-position [`text_field_editable`] paints. Given a click/drag
+/// x-coordinate `x` in the same (absolute, logical) coordinate space as
+/// `rect`'s own origin, returns the nearest caret byte offset into `text`,
+/// clamping to the start/end of the text for a click before/after it —
+/// nearest-distance search over [`glyph_offsets`] naturally clamps there,
+/// since the first/last entries are the extreme positions a click can ever
+/// be closer to than any other.
+///
+/// Takes exactly the same `rect`/`style` shape [`text_field_editable`]
+/// does (the field's *outer* rect, not yet inset) rather than a pre-inset
+/// text rect, so a caller resolving a raw hit-test rect never has to
+/// re-derive that function's own padding/text-style transform itself —
+/// same contract, same [`glyph_offsets`] cache, so a hit-test and the
+/// caret it then paints always agree on the same glyph positions.
+pub fn caret_for_x(
+    text_system: &dyn TextSystem,
+    text: &str,
+    font_id: FontId,
+    style: InputStyle,
+    rect: Rect,
+    x: f32,
+) -> usize {
+    let text_rect = rect.inset(style.padding);
+    let text_style = TextStyle {
+        align: TextAlign::Start,
+        color: style.text_color,
+        ..style.text_style
+    };
+    let offsets = glyph_offsets(text_system, text, font_id, &text_style);
+    let relative_x = x - text_rect.origin.x;
+
+    let mut best_char_idx = 0;
+    let mut best_distance = f32::INFINITY;
+    for (char_idx, &offset) in offsets.iter().enumerate() {
+        let distance = (offset - relative_x).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best_char_idx = char_idx;
+        }
+    }
+    byte_index_for_char(text, best_char_idx)
+}
+
 /// Text input chrome. Draws the input box and right-aligned value text;
 /// focus / editing state is supplied by the caller each frame.
 pub fn text_field(scene: &mut Scene, rect: Rect, value: impl Into<String>, style: InputStyle) {
@@ -570,6 +624,88 @@ mod tests {
              \" hi\" and \"hi\" must place the end-of-text caret at the \
              same x"
         );
+    }
+
+    /// #446: a click at the field's left padding edge (the very start of
+    /// the text) must resolve to caret 0, and a click past the right edge
+    /// of the longest text must clamp to the end-of-text byte offset —
+    /// the two clamping cases `caret_for_x`'s own doc promises.
+    #[test]
+    fn caret_for_x_clamps_clicks_before_and_after_the_text() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = editable_rect();
+        let style = theme.input(true);
+        let text_rect = rect.inset(style.padding);
+
+        let before = caret_for_x(
+            &text_system,
+            "hello",
+            FontId::BITMAP,
+            style,
+            rect,
+            text_rect.origin.x - 50.0,
+        );
+        assert_eq!(before, 0);
+
+        let after = caret_for_x(
+            &text_system,
+            "hello",
+            FontId::BITMAP,
+            style,
+            rect,
+            text_rect.origin.x + text_rect.size.width + 50.0,
+        );
+        assert_eq!(after, "hello".len());
+    }
+
+    /// #446: a click roughly at the x-position `text_field_editable` itself
+    /// paints the caret at, for a given byte offset, must hit-test back to
+    /// that same offset — the round-trip a mouse click through this
+    /// function and the caret it then renders must agree on.
+    #[test]
+    fn caret_for_x_round_trips_through_the_painted_caret_position() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = editable_rect();
+        let style = theme.input(true);
+
+        let mut state = TextEditState::new("hello world");
+        state.move_home(false);
+        for _ in 0..6 {
+            state.move_right(false);
+        }
+        assert_eq!(state.caret(), 6, "caret sits right after \"hello \"");
+
+        let mut scene = Scene::new(Size::new(240.0, 80.0));
+        text_field_editable(
+            &mut scene,
+            rect,
+            &state,
+            style,
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
+        let caret_x = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.rect.size.width <= 1.5 => Some(q.rect.origin.x),
+                _ => None,
+            })
+            .next_back()
+            .expect("caret quad present");
+
+        let resolved = caret_for_x(
+            &text_system,
+            "hello world",
+            FontId::BITMAP,
+            style,
+            rect,
+            caret_x,
+        );
+        assert_eq!(resolved, state.caret());
     }
 
     /// #351 review follow-up regression (`CompositeTextSystem`/Slug):

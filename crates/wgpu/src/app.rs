@@ -233,6 +233,20 @@ pub struct WgpuApp {
     /// dragged id no longer appears in `scroll_areas`.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_drag: Option<(NodeId, crate::scroll::ScrollState)>,
+    /// `Some((node, anchor))` from [`WgpuApp::begin_text_field_drag`]
+    /// landing on an enabled `TextField`, until the matching
+    /// `MouseInput::Released` (#446) — `anchor` is the caret byte offset
+    /// the press itself resolved. Every `CursorMoved` while this is `Some`
+    /// extends that field's selection from the fixed anchor to the drag's
+    /// current position ([`WgpuApp::extend_text_field_drag_selection`]) —
+    /// the same anchor/caret mechanics keyboard Shift+Arrow already drives
+    /// through `TextEditState`, just driven by mouse position instead of a
+    /// key repeat. Mirrors `mikui-web`'s `canvas::CanvasApp::text_field_drag`
+    /// exactly — the two backends share the hit-test
+    /// ([`crate::pointer::text_field_caret_hit`]) but each keeps its own
+    /// copy of this transient drag state, same as `scroll_drag` above.
+    #[cfg(not(target_arch = "wasm32"))]
+    text_field_drag: Option<(NodeId, usize)>,
     /// The real pointer's currently-hovered `NodeId` (#294), as last
     /// computed by [`WgpuApp::update_hovered_node`] — threaded into
     /// [`WalkOptions::hovered_node`] every rebuild, same lifetime as
@@ -464,6 +478,8 @@ impl WgpuApp {
             scroll_content_lens: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_drag: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            text_field_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             hovered_node: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1987,6 +2003,101 @@ impl WgpuApp {
         changed
     }
 
+    /// The `FontId` [`WgpuApp::begin_text_field_drag`]/
+    /// [`WgpuApp::extend_text_field_drag_selection`] measure a `TextField`'s
+    /// glyph positions against (#446) — the same `slug_font_id.unwrap_or(FontId::BITMAP)`
+    /// the `rebuild_scene_from_tree` `WalkOptions` construction above
+    /// resolves, under the identical `feature = "slug"` cfg split, so a
+    /// click/drag hit-test always measures against the exact font the
+    /// render pass actually painted that field's caret with.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn text_field_font_id(&self) -> mikui_text::FontId {
+        #[cfg(feature = "slug")]
+        {
+            self.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP)
+        }
+        #[cfg(not(feature = "slug"))]
+        {
+            mikui_text::FontId::BITMAP
+        }
+    }
+
+    /// #446: resolve a `MouseInput::Pressed`'s armed node (from
+    /// [`crate::pointer::PointerState::on_press`]) to a caret position
+    /// inside its `TextField`, if `armed` names a live, enabled one —
+    /// writing the resolved caret straight into the tree via
+    /// `AppTree::set_text_field_value`, collapsing any prior selection
+    /// (`anchor: None`), matching a plain, non-Shift click. Previously only
+    /// [`WgpuApp::handle_text_field_focus_click`] (on release) touched a
+    /// clicked field at all, and only to focus it — never to move the
+    /// caret under the click point. Returns `Some((armed, caret))` to seed
+    /// [`WgpuApp::text_field_drag`]'s anchor, or `None` when `armed` missed
+    /// every `TextField` (nothing to drag-select) or no tree is mounted.
+    /// Shares the actual hit-test with `mikui-web`'s `canvas::CanvasApp::
+    /// begin_text_field_drag` via [`crate::pointer::text_field_caret_hit`]
+    /// rather than reimplementing it here.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
+        let core = self.core.as_ref()?;
+        let font_id = self.text_field_font_id();
+        let hit = {
+            let core_ref = core.borrow();
+            crate::pointer::text_field_caret_hit(
+                core_ref.tree(),
+                &self.hit_tests,
+                self.text_system.as_ref(),
+                font_id,
+                &self.theme,
+                armed,
+                x,
+            )
+        };
+        let (node_id, value, caret) = hit?;
+        core.borrow_mut()
+            .tree_mut()
+            .set_text_field_value(node_id, &value, caret, None);
+        Some((node_id, caret))
+    }
+
+    /// #446: while [`WgpuApp::text_field_drag`] holds a `(node, anchor)`
+    /// from the matching `MouseInput::Pressed`, every subsequent
+    /// `CursorMoved` before release extends the field's selection from
+    /// that fixed anchor to the drag's current position — the same
+    /// anchor/caret mechanics keyboard Shift+Arrow already drives through
+    /// `TextEditState`, just driven by mouse position instead of a key
+    /// repeat. Returns whether the tree's caret/selection actually
+    /// changed — same "caller decides whether to rebuild + request a
+    /// redraw" contract [`WgpuApp::update_scroll_thumb_drag`] already
+    /// uses for its own `CursorMoved`-driven drag.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn extend_text_field_drag_selection(&mut self, x: f32) -> bool {
+        let Some((node_id, anchor)) = self.text_field_drag else {
+            return false;
+        };
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let font_id = self.text_field_font_id();
+        let hit = {
+            let core_ref = core.borrow();
+            crate::pointer::text_field_caret_hit(
+                core_ref.tree(),
+                &self.hit_tests,
+                self.text_system.as_ref(),
+                font_id,
+                &self.theme,
+                Some(node_id),
+                x,
+            )
+        };
+        let Some((node_id, value, caret)) = hit else {
+            return false;
+        };
+        core.borrow_mut()
+            .tree_mut()
+            .set_text_field_value(node_id, &value, caret, Some(anchor))
+    }
+
     /// Blur whichever `TextField` is focused, if any (#312). Returns
     /// whether anything actually changed.
     ///
@@ -2289,6 +2400,16 @@ impl ApplicationHandler for WgpuApp {
                             state.window.request_redraw();
                         }
                     }
+                    // #446: extend an in-progress `TextField` drag-selection
+                    // on every move, same "redraw regardless of the
+                    // active-resize window" rationale as the scroll-thumb
+                    // drag just above.
+                    if self.extend_text_field_drag_selection(cursor.x) {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
+                    }
                 }
                 // M2 (#101): during the active-resize window, cursor motion
                 // directly schedules a redraw — INDEPENDENT of the resize
@@ -2332,6 +2453,11 @@ impl ApplicationHandler for WgpuApp {
                 // override painted just before the mouse left would stick
                 // forever: `cancel` alone never clears `cursor_present`.
                 self.pointer.on_cursor_left();
+                // #446: same drag-cancel affordance as the armed slot
+                // above — the cursor leaving the window stops extending
+                // any in-progress `TextField` drag-selection, matching
+                // `mikui-web`'s own `CanvasApp::on_pointer_leave`.
+                self.text_field_drag = None;
                 // #366: `on_cursor_left` also clears the armed slot (no
                 // fire — see its own doc) — `update_armed_node` must run
                 // alongside `update_hovered_node` so a button that was
@@ -2373,6 +2499,10 @@ impl ApplicationHandler for WgpuApp {
                     // and ends an in-progress scrollbar drag (#335) so a
                     // stray release can't resurrect any of them.
                     self.pointer.cancel();
+                    // #446: Escape is a cancel for an in-progress
+                    // `TextField` drag-selection too, same as the
+                    // scrollbar-thumb drag just below.
+                    self.text_field_drag = None;
                     // #366: `cancel` also clears the armed slot — repaint
                     // a mid-press button back to idle on Escape, too.
                     let armed_changed = self.update_armed_node();
@@ -2438,12 +2568,19 @@ impl ApplicationHandler for WgpuApp {
                         }
                         // Press-to-arm: record the topmost-hit node;
                         // never fire on press (Codex round-10 Q4).
-                        self.pointer.on_press(&self.hit_tests, cursor);
+                        let armed = self.pointer.on_press(&self.hit_tests, cursor);
+                        // #446: a press landing on an enabled `TextField`
+                        // positions its caret under the pointer
+                        // immediately — not just once release's own
+                        // click-to-focus decision runs — and seeds
+                        // `text_field_drag` so a drag before release
+                        // extends a selection from this same point.
+                        self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
                         // #366: repaint the newly-armed button's
                         // `active_*` press feedback immediately, rather
                         // than waiting for the eventual release/action
                         // rebuild.
-                        if self.update_armed_node() {
+                        if self.update_armed_node() || self.text_field_drag.is_some() {
                             self.rebuild_scene_from_tree();
                             if let Some(state) = self.state.as_ref() {
                                 state.window.request_redraw();
@@ -2451,6 +2588,7 @@ impl ApplicationHandler for WgpuApp {
                         }
                     }
                     ElementState::Released => {
+                        self.text_field_drag = None;
                         // #335: ending a drag is not a click — it must
                         // not fire an action or blur a focused text field
                         // just because the release landed outside every
@@ -5790,6 +5928,100 @@ mod tests {
                 .focused_text_field(),
             None
         );
+    }
+
+    // ---- #446: native `TextField` click-to-caret / drag-select ----
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_a_text_field_positions_the_caret_under_the_click() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+
+        // The regression this issue exists for: before #446, a press on a
+        // `TextField` only ever focused it (`handle_text_field_focus_click`)
+        // and never touched its caret at all.
+        let drag = app.begin_text_field_drag(Some(field), text_rect.origin.x);
+        assert_eq!(drag, Some((field, 0)));
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.caret, 0);
+        assert_eq!(f.anchor, None, "a plain click collapses any selection");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_a_disabled_text_field_does_not_begin_a_drag() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi").disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+
+        assert_eq!(app.begin_text_field_drag(Some(field), 0.0), None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dragging_after_a_press_extends_the_selection_from_the_press_anchor() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+
+        let drag = app.begin_text_field_drag(Some(field), text_rect.origin.x);
+        app.text_field_drag = drag;
+        let (_, anchor) = drag.expect("press landed on the field");
+        assert_eq!(anchor, 0);
+
+        // Drag out to the end of the text: the same anchor/caret mechanics
+        // keyboard Shift+End already drives through `TextEditState`, just
+        // driven by mouse position instead of a key press.
+        assert!(
+            app.extend_text_field_drag_selection(text_rect.origin.x + text_rect.size.width + 100.0)
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.caret, "hello world".len());
+        assert_eq!(f.anchor, Some(0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn extending_a_drag_with_nothing_in_progress_is_a_no_op() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        assert!(app.text_field_drag.is_none());
+        assert!(!app.extend_text_field_drag_selection(50.0));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
