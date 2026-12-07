@@ -88,11 +88,13 @@ pub enum NodeKind {
     /// A single-line editable text input (#312) — promoted from
     /// `mikui-wgpu`'s wgpu-local `components::text_field`/`TextEditState`
     /// (#185) into the shared contract, following the same promotion
-    /// pattern `Card` proved (#270/#301, ADR 0015). Every backend renders
-    /// it through its own native text-entry primitive (`mikui-web`: a real
-    /// `<input>`; `mikui-wgpu`: the existing caret/selection chrome;
-    /// `mikui-console`: a bracketed row) rather than `mikui-wgpu` staying
-    /// the sole owner of the component's existence.
+    /// pattern `Card` proved (#270/#301, ADR 0015). `TextEditState` itself
+    /// later made the same move, into `mikui-core::headless` (#449).
+    /// Every backend renders this props type through its own native
+    /// text-entry primitive (`mikui-web`: a real `<input>`; `mikui-wgpu`:
+    /// the existing caret/selection chrome; `mikui-console`: a bracketed
+    /// row with its own caret, #449) rather than `mikui-wgpu` staying the
+    /// sole owner of the component's existence.
     TextField(TextFieldProps),
     /// Source from either a GPU texture already in VRAM (host-supplied
     /// handle) or decoded image bytes (PNG/WebP, #196). A leaf — measured by
@@ -154,8 +156,9 @@ pub struct ScrollAreaProps {}
 /// input.
 ///
 /// `caret`/`anchor` are byte offsets into `value`, always on a UTF-8 char
-/// boundary — the same representation `mikui-wgpu`'s `TextEditState` (#185)
-/// already uses internally. Kept directional (an `anchor` rather than a
+/// boundary — the same representation `mikui_core::headless::
+/// TextEditState` (#185, promoted from `mikui-wgpu` in #449) already uses
+/// internally. Kept directional (an `anchor` rather than a
 /// normalized `(start, end)` selection) so an extend-selection gesture
 /// (Shift+Left/Right, or a native `<input>`'s `selectionDirection`) can
 /// round-trip through the tree without losing which end is the moving one.
@@ -1177,8 +1180,8 @@ impl AppTree {
 }
 
 /// Strip `\r`/`\n` from `s` (#312's `TextField` is single-line, same
-/// constraint `mikui-wgpu`'s `TextEditState::new`/`insert_str` already
-/// enforce). Borrows when there's nothing to strip.
+/// constraint `mikui_core::headless::TextEditState::new`/`insert_str`
+/// already enforce). Borrows when there's nothing to strip.
 fn strip_line_breaks(s: &str) -> std::borrow::Cow<'_, str> {
     if s.contains(['\r', '\n']) {
         std::borrow::Cow::Owned(s.chars().filter(|c| *c != '\r' && *c != '\n').collect())

@@ -8,6 +8,29 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **`TextEditState` moved from `mikui-wgpu` into `mikui-core`'s shared
+  `headless` module (#449), matching `headless::slider`/`headless::
+  toggle`/`headless::menu_list`'s pattern.** The caret/selection/IME-
+  composition model (#185) was the one interactive primitive still
+  wgpu-private rather than living alongside its five siblings — the
+  reason `mikui-web` had to depend on `mikui-wgpu` just to borrow it, and
+  the reason `mikui-console` couldn't do text editing at all. It now
+  implements `HeadlessComponent` (`State = Self`), `Focusable` (a new
+  `focused` field, purely additive), and `KeyboardInteractable`, same as
+  every other headless component. `crates/wgpu/src/text_edit.rs` is now a
+  thin re-export (`pub use mikui_core::headless::TextEditState;`), so
+  `mikui_wgpu::text_edit::TextEditState` and every existing wgpu-internal
+  call site keep resolving unchanged; `mikui-web`'s `canvas.rs` now
+  imports the type from `mikui-core` directly instead of through
+  `mikui-wgpu` (which stays a dependency there for everything else the
+  `webgpu` canvas feature needs). `mikui-console` gets its own consumer:
+  the typed-input edit loop now drives a real `TextEditState` instead of
+  a push/pop-at-the-end-only `String`, so Left/Right/Home/End/Delete move
+  a real caret mid-string and the rendered block cursor tracks it,
+  closing #317's "console caret/selection" bullet. Shift-extended
+  selection in the console loop stays open on #317 — this crate reads no
+  key modifiers yet, a separate change from this relocation.
+
 - **`mikui-wgpu` can now render bold and medium font weights, not just
   regular (#434).** `TextStyle` gained a `weight: FontWeight` field
   (`Regular`/`Medium`/`Bold`); the Slug render path (`slug_text::

@@ -11,6 +11,7 @@ use crossterm::{
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::Component;
+use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
@@ -35,10 +36,15 @@ pub struct Mikui {
     /// before typing does anything: while `editing` is set, every key
     /// `run()`'s match handles is interpreted as *content* for the
     /// selected field instead of navigation, and Enter/Esc commits back
-    /// out to navigation. Caret/selection are a documented follow-up
-    /// (#312's own acceptance criteria allow this for console
-    /// specifically) — editing only ever appends/removes at the end of
-    /// the value.
+    /// out to navigation. Left/Right/Home/End/Backspace/Delete now drive a
+    /// real mid-string caret through `mikui_core::headless::TextEditState`
+    /// (#449) — the pre-#449 append/remove-at-the-end-only restriction
+    /// (#312's own acceptance criteria allowed it for console specifically,
+    /// pending `TextEditState`'s promotion out of `mikui-wgpu`) is gone.
+    /// Shift-extended selection stays out of scope here: this loop has no
+    /// modifier-aware key source yet (`crossterm::event::KeyEvent::
+    /// modifiers` is read nowhere in this crate), so only a plain
+    /// (non-extending) caret is wired.
     ///
     /// A struct field rather than a local in `run()` (#337 round 3) so
     /// `handle_resize` can clear it from outside the loop body too — see
@@ -129,12 +135,15 @@ impl Mikui {
                 }) => continue,
                 Event::Key(KeyEvent { code, .. }) if self.editing => match code {
                     KeyCode::Enter | KeyCode::Esc => self.editing = false,
-                    KeyCode::Backspace => self.edit_selected_text_field(|value| {
-                        value.pop();
-                    }),
-                    KeyCode::Char(c) => self.edit_selected_text_field(|value| {
-                        value.push(c);
-                    }),
+                    KeyCode::Backspace => self.edit_selected_text_field(|state| state.backspace()),
+                    KeyCode::Delete => self.edit_selected_text_field(|state| state.delete()),
+                    KeyCode::Left => self.edit_selected_text_field(|state| state.move_left(false)),
+                    KeyCode::Right => {
+                        self.edit_selected_text_field(|state| state.move_right(false))
+                    }
+                    KeyCode::Home => self.edit_selected_text_field(|state| state.move_home(false)),
+                    KeyCode::End => self.edit_selected_text_field(|state| state.move_end(false)),
+                    KeyCode::Char(c) => self.edit_selected_text_field(|state| state.insert_char(c)),
                     _ => {}
                 },
                 Event::Key(KeyEvent { code, .. }) => match code {
@@ -200,15 +209,19 @@ impl Mikui {
         self.build_layout();
     }
 
-    /// Apply `edit` to the currently-selected `TextField`'s value, then
-    /// write the result back into the tree via
-    /// `mikui_runtime::AppTree::set_text_field_value` and re-walk (#312).
-    /// A no-op if the selection isn't an enabled `TextField` — e.g. a
-    /// stray character key pressed while `editing` is somehow still set
-    /// but the cursor has moved (shouldn't happen since `editing` only
-    /// ever toggles for the selected row, but this stays defensive rather
-    /// than assuming it).
-    fn edit_selected_text_field(&mut self, edit: impl FnOnce(&mut String)) {
+    /// Apply `edit` to the currently-selected `TextField`'s live
+    /// caret/text state — a `TextEditState` built fresh from the node's
+    /// current `value`/`caret` via `TextEditState::from_parts`, the same
+    /// transient-state pattern `mikui-wgpu`/`mikui-web` already drive
+    /// their own text-field key handling through (#449) — then write the
+    /// result back into the tree via
+    /// `mikui_runtime::AppTree::set_text_field_value` and re-walk. A no-op
+    /// if the selection isn't an enabled `TextField` — e.g. a stray
+    /// character key pressed while `editing` is somehow still set but the
+    /// cursor has moved (shouldn't happen since `editing` only ever
+    /// toggles for the selected row, but this stays defensive rather than
+    /// assuming it).
+    fn edit_selected_text_field(&mut self, edit: impl FnOnce(&mut TextEditState)) {
         let Some(Selectable::TextField(field)) = self.selectables.get(self.app.selected_index())
         else {
             return;
@@ -217,12 +230,14 @@ impl Mikui {
             return;
         }
         let node = field.node;
-        let mut value = field.value.clone();
-        edit(&mut value);
-        let caret = value.len();
-        self.core
-            .tree_mut()
-            .set_text_field_value(node, &value, caret, None);
+        let mut state = TextEditState::from_parts(field.value.clone(), field.caret, None);
+        edit(&mut state);
+        self.core.tree_mut().set_text_field_value(
+            node,
+            state.text(),
+            state.caret(),
+            state.anchor(),
+        );
         self.build_layout();
     }
 
@@ -593,21 +608,33 @@ fn button_styled_content(
 /// terminals, piped output), the documented console-native convention
 /// for #312's `aria-invalid` equivalent, since this crate has no
 /// theme/color-role system to hang a border-color change on the way
-/// `mikui-web`/`mikui-wgpu` do. A field in typed-input edit mode (#312)
-/// shows a trailing block cursor so the user can tell typing is live.
+/// `mikui-web`/`mikui-wgpu` do. A field in typed-input edit mode shows a
+/// block cursor at `field.caret`'s actual byte position (#449) — not
+/// always trailing, now that the edit loop supports mid-string movement —
+/// splitting `value` at the (already char-boundary-clamped, per
+/// `AppTree::set_text_field_value`) caret offset.
 fn text_field_styled_content(
     field: &crate::components::ConsoleTextField,
     is_selected: bool,
     is_editing: bool,
 ) -> StyledContent<String> {
-    let shown = if field.value.is_empty() {
-        field.placeholder.as_str()
-    } else {
-        field.value.as_str()
-    };
-    let cursor = if is_editing { "\u{2588}" } else { "" };
+    const CURSOR: &str = "\u{2588}";
     let invalid_marker = if field.invalid { "*" } else { "" };
-    let text = format!("[{shown}{cursor}]{invalid_marker}");
+    let shown = if !is_editing {
+        let shown = if field.value.is_empty() {
+            field.placeholder.as_str()
+        } else {
+            field.value.as_str()
+        };
+        shown.to_string()
+    } else if field.value.is_empty() {
+        format!("{CURSOR}{}", field.placeholder)
+    } else {
+        let caret = field.caret.min(field.value.len());
+        let (before, after) = field.value.split_at(caret);
+        format!("{before}{CURSOR}{after}")
+    };
+    let text = format!("[{shown}]{invalid_marker}");
 
     if field.disabled {
         return if is_selected {
@@ -1079,20 +1106,46 @@ mod tests {
         let mut app = app.child(mikui_core::components::TextField::new("ab"));
         app.build_layout();
 
-        app.edit_selected_text_field(|value| value.push('c'));
+        app.edit_selected_text_field(|state| state.insert_char('c'));
 
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
         assert_eq!(field.value, "abc");
+        assert_eq!(field.caret, 3);
 
-        app.edit_selected_text_field(|value| {
-            value.pop();
-        });
+        app.edit_selected_text_field(|state| state.backspace());
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
         };
         assert_eq!(field.value, "ab");
+    }
+
+    #[test]
+    fn edit_selected_text_field_moves_the_caret_mid_string_and_inserts_there() {
+        // Regression for #449: the pre-#449 loop only ever appended at the
+        // end — this exercises the actual "mid-string insert/delete, a
+        // visible caret" gap #317/#449 closes.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::TextField::new("ac"));
+        app.build_layout();
+
+        app.edit_selected_text_field(|state| state.move_left(false));
+        app.edit_selected_text_field(|state| state.insert_char('b'));
+
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
+        };
+        assert_eq!(field.value, "abc");
+        assert_eq!(field.caret, 2);
+
+        app.edit_selected_text_field(|state| state.move_home(false));
+        app.edit_selected_text_field(|state| state.delete());
+        let Selectable::TextField(field) = &app.selectables[0] else {
+            panic!("expected a TextField selectable")
+        };
+        assert_eq!(field.value, "bc");
+        assert_eq!(field.caret, 0);
     }
 
     #[test]
@@ -1101,7 +1154,7 @@ mod tests {
         let mut app = app.child(mikui_core::components::TextField::new("ab").disabled(true));
         app.build_layout();
 
-        app.edit_selected_text_field(|value| value.push('c'));
+        app.edit_selected_text_field(|state| state.insert_char('c'));
 
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
@@ -1130,6 +1183,7 @@ mod tests {
         let field = crate::components::ConsoleTextField {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
+            caret: 1,
             placeholder: String::new(),
             disabled: true,
             invalid: false,
@@ -1146,6 +1200,7 @@ mod tests {
         let field = crate::components::ConsoleTextField {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "x".to_string(),
+            caret: 1,
             placeholder: String::new(),
             disabled: false,
             invalid: true,
@@ -1163,6 +1218,7 @@ mod tests {
         let field = crate::components::ConsoleTextField {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: String::new(),
+            caret: 0,
             placeholder: "Email".to_string(),
             disabled: false,
             invalid: false,
@@ -1176,6 +1232,7 @@ mod tests {
         let field = crate::components::ConsoleTextField {
             node: mikui_runtime::NodeId::from_raw(0, 0),
             value: "ab".to_string(),
+            caret: 2,
             placeholder: String::new(),
             disabled: false,
             invalid: false,
@@ -1184,6 +1241,22 @@ mod tests {
         let not_editing = text_field_styled_content(&field, true, false);
         assert_ne!(editing.content(), not_editing.content());
         assert!(editing.content().contains('\u{2588}'));
+    }
+
+    #[test]
+    fn editing_text_field_shows_the_block_cursor_at_the_caret_position() {
+        // Regression for #449: the cursor glyph must land where `caret`
+        // says, not always trail the value.
+        let field = crate::components::ConsoleTextField {
+            node: mikui_runtime::NodeId::from_raw(0, 0),
+            value: "ac".to_string(),
+            caret: 1,
+            placeholder: String::new(),
+            disabled: false,
+            invalid: false,
+        };
+        let editing = text_field_styled_content(&field, true, true);
+        assert_eq!(editing.content(), "[a\u{2588}c]");
     }
 
     // ---- #337: ScrollArea pagination wiring ----
