@@ -180,6 +180,14 @@ pub struct EmbeddedRenderer {
     /// embedded path.
     #[cfg(feature = "slug")]
     slug_font_id: Option<FontId>,
+    /// #434: the bold counterpart of `slug_font_id` — the registered face
+    /// component text whose [`crate::types::TextStyle::weight`] resolved to
+    /// [`crate::types::FontWeight::Bold`] routes through, or `None` to fall
+    /// back to `slug_font_id`'s own (regular) face. Set via
+    /// [`EmbeddedRenderer::set_slug_font_bold`]; `None` by default, same
+    /// opt-in-only contract `slug_font_id` has.
+    #[cfg(feature = "slug")]
+    slug_font_id_bold: Option<FontId>,
     /// Persistent Slug blob cache backing [`crate::slug_text::expand_slug_text`]
     /// — held across frames (like [`super::Renderer::slug_text_cache`]) so a
     /// warm cache never re-decodes or re-encodes an already-seen glyph.
@@ -238,6 +246,8 @@ impl EmbeddedRenderer {
             #[cfg(feature = "slug")]
             slug_font_id: None,
             #[cfg(feature = "slug")]
+            slug_font_id_bold: None,
+            #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
             last_frame_ui_vertex_bytes: 0,
             #[cfg(feature = "slug")]
@@ -277,6 +287,18 @@ impl EmbeddedRenderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_font(&mut self, font_id: Option<FontId>) {
         self.slug_font_id = font_id;
+    }
+
+    /// Select the bold-weight counterpart of [`Self::set_slug_font`] — the
+    /// registered face a `font-semibold`/`font-bold`-resolving
+    /// [`crate::types::FontWeight::Bold`] run routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face. `font_id` must
+    /// already be registered on whatever [`TextSystem`] the host's
+    /// component text resolves through, same contract [`Self::set_slug_font`]
+    /// has for the regular face.
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font_bold(&mut self, font_id: Option<FontId>) {
+        self.slug_font_id_bold = font_id;
     }
 
     /// Record the UI render pass for `scene` into the host's own `encoder`
@@ -385,10 +407,13 @@ impl EmbeddedRenderer {
         // `primitives` is exactly `scene.primitives` — byte-identical to the
         // pre-#259 bitmap-only embedded path.
         #[cfg(feature = "slug")]
+        let slug_font_id_bold = self.slug_font_id_bold;
+        #[cfg(feature = "slug")]
         let expanded_primitives = self.slug_font_id.map(|font_id| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
                 font_id,
+                slug_font_id_bold,
                 text_system,
                 &mut self.slug_text_cache,
             )
@@ -1454,7 +1479,7 @@ mod tests {
             /// One `Primitive::Text` scene, identical across both tests below
             /// — only `EmbeddedRenderer::set_slug_font` differs between runs.
             fn text_scene(size: u32) -> Scene {
-                use crate::types::{FontFaceId, Text, TextAlign, TextStyle};
+                use crate::types::{FontFaceId, FontWeight, Text, TextAlign, TextStyle};
 
                 let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
                 scene.text(Text {
@@ -1466,6 +1491,7 @@ mod tests {
                         line_height_px: 28.0,
                         color: crate::Color::rgb(1.0, 1.0, 1.0),
                         align: TextAlign::Start,
+                        weight: FontWeight::Regular,
                     },
                 });
                 scene

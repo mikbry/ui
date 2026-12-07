@@ -59,7 +59,8 @@ fn gpu_demo() -> Result<(), Box<dyn std::error::Error>> {
 fn build_scene() -> mikui_wgpu::Scene {
     use mikui_vector2d::{SlugBlobCache, SlugConfig};
     use mikui_wgpu::{
-        place_slug_run, Color, FontFaceId, Point, Rect, Scene, Size, Text, TextAlign, TextStyle,
+        place_slug_run, Color, FontFaceId, FontWeight, Point, Rect, Scene, Size, Text, TextAlign,
+        TextStyle,
     };
 
     let mut sys = CompositeTextSystem::new();
@@ -99,6 +100,7 @@ fn build_scene() -> mikui_wgpu::Scene {
             line_height_px: 22.0,
             color: Color::rgb(0.85, 0.85, 0.85),
             align: TextAlign::Start,
+            weight: FontWeight::Regular,
         },
     });
     scene

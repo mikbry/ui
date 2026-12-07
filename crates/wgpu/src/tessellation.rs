@@ -14,8 +14,8 @@ use mikui_text::{
 };
 
 use crate::types::{
-    Color, CornerRadii, FontFaceId, GuiTriangle, Icon, Insets, Point, Primitive, Quad, Rect, Scene,
-    Shadow, Size, Text, TextAlign, TextStyle,
+    Color, CornerRadii, FontFaceId, FontWeight, GuiTriangle, Icon, Insets, Point, Primitive, Quad,
+    Rect, Scene, Shadow, Size, Text, TextAlign, TextStyle,
 };
 
 /// Number of straight-line segments approximating each 90° corner arc of a
@@ -469,6 +469,7 @@ fn tessellate_icon(
             line_height_px: icon.rect.size.height,
             color: icon.tint,
             align: TextAlign::Center,
+            weight: FontWeight::Regular,
         },
     };
     tessellate_text(triangles, &text, text_system, device_pixel_ratio);

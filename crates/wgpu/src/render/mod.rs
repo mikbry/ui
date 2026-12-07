@@ -720,11 +720,17 @@ impl Renderer {
         // already knows how to draw. With no font selected (the default) or
         // the `slug` feature off, `primitives` is exactly `scene.primitives`
         // — byte-identical to the pre-#171 bitmap-only renderer.
+        // #434: `Renderer` (the native `WgpuApp` path) has no bold-face API
+        // yet — see `WgpuApp`'s own `slug_font_id_bold: None` doc at its
+        // `WalkOptions` construction site. Only `EmbeddedRenderer` (the web
+        // canvas path `mikui_web::canvas::mount` drives) wires a real one
+        // through.
         #[cfg(feature = "slug")]
         let expanded_primitives = self.slug_font_id.map(|font_id| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
                 font_id,
+                None,
                 text_system,
                 &mut self.slug_text_cache,
             )

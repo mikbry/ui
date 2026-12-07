@@ -141,8 +141,8 @@ use crate::theme::{
     WgpuTheme,
 };
 use crate::types::{
-    Color, CornerRadii, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect, Scene, Size,
-    Stroke, Text, TextAlign, TextStyle,
+    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
+    Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
 /// One interactive region or inert blocker collected during the walk. The
@@ -235,6 +235,14 @@ pub struct WalkOptions<'a> {
     pub theme: WgpuTheme,
     pub text_system: &'a dyn TextSystem,
     pub slug_font_id: Option<FontId>,
+    /// #434: the bold counterpart of `slug_font_id` — the `FontId` a
+    /// `Text` node resolving to [`crate::types::FontWeight::Bold`] (a
+    /// `font-semibold`/`font-bold` class) measures against, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) metrics when no bold
+    /// face is registered. Mirrors `slug_font_id` field-for-field, same
+    /// reasoning: the measurer must agree with whatever the render pass's
+    /// `expand_slug_text` call actually paints bold text with.
+    pub slug_font_id_bold: Option<FontId>,
     /// Blink-timer phase (#351) for the currently-[`AppTree::focused_text_field`]
     /// — `render_text_field` paints a caret only while this is `true`.
     /// Unrelated to `focused` itself: a field's input chrome stays steady
@@ -455,6 +463,9 @@ pub struct WgpuLeafMeasure<'a> {
     /// silently truncating or re-wrapping text the walker never flagged as
     /// overflowing.
     pub slug_font_id: Option<FontId>,
+    /// Mirrors [`WalkOptions::slug_font_id_bold`] (#434) the same way
+    /// `slug_font_id` mirrors [`WalkOptions::slug_font_id`].
+    pub slug_font_id_bold: Option<FontId>,
 }
 
 impl WgpuLeafMeasure<'_> {
@@ -486,8 +497,17 @@ impl WgpuLeafMeasure<'_> {
         } else {
             TextAlign::Start
         };
+        // #434: measure against the same face `expand_text_primitive` will
+        // actually paint this weight with — a bold-resolving `FontId`
+        // falling back to `slug_font_id` (not `FontId::BITMAP`) when no
+        // bold face is registered mirrors that function's own fallback.
+        let font_id = match resolved_font_weight(style) {
+            FontWeight::Bold => self.slug_font_id_bold.or(self.slug_font_id),
+            FontWeight::Regular => self.slug_font_id,
+        }
+        .unwrap_or(FontId::BITMAP);
         let spec = LayoutSpec {
-            font_id: self.slug_font_id.unwrap_or(FontId::BITMAP),
+            font_id,
             font_generation: 0,
             font_size_px: font_size,
             line_height_px: line_height,
@@ -895,6 +915,7 @@ fn walk_app_tree_inner(
         theme: &options.theme,
         text_system: options.text_system,
         slug_font_id: options.slug_font_id,
+        slug_font_id_bold: options.slug_font_id_bold,
     };
     let mut layout_result = mikui_layout::compute_layout(
         tree,
@@ -1609,6 +1630,7 @@ fn render_text(
         line_height_px: line_height,
         color,
         align,
+        weight: resolved_font_weight(style),
         ..body_style
     };
 
@@ -2143,6 +2165,20 @@ fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
     }
 }
 
+/// #434: `font-semibold`/`font-bold` (`ResolvedStyle::font_semibold`/
+/// `font_bold`, `mikui_runtime::style`) both map to [`FontWeight::Bold`] —
+/// the renderer has exactly one non-regular face registered (see
+/// `slug_text::expand_text_primitive`), so there is no distinct "semibold"
+/// slot to route to separately. `font-medium` is not a case this maps:
+/// the parser does not recognize that token yet (tracked as a follow-up).
+fn resolved_font_weight(style: &ResolvedStyle) -> FontWeight {
+    if style.font_semibold || style.font_bold {
+        FontWeight::Bold
+    } else {
+        FontWeight::Regular
+    }
+}
+
 fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
@@ -2207,6 +2243,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2254,6 +2291,23 @@ mod tests {
         assert_eq!(out.layouts[0].node, texts_first_node(&core));
     }
 
+    /// #434: `font-semibold`/`font-bold` must resolve to
+    /// [`FontWeight::Bold`] on the painted `Text` primitive, and a plain
+    /// node (no weight class) must stay [`FontWeight::Regular`] — the
+    /// structural gap this issue reports is exactly `ResolvedStyle::
+    /// font_semibold` being parsed but never reaching here.
+    #[test]
+    fn font_weight_class_resolves_to_bold_text_style() {
+        let core = CoreMikui::new()
+            .child(CoreText::new("Team members").class("font-semibold"))
+            .child(CoreText::new("Invite teammates to collaborate."));
+        let out = walk(&core);
+        let texts = text_primitives(&out.scene);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(texts[0].style.weight, FontWeight::Bold);
+        assert_eq!(texts[1].style.weight, FontWeight::Regular);
+    }
+
     /// Focused regression for the reviewer's #179 repro: a character-count
     /// estimate reserved 2 lines for "Accessibility configuration
     /// preferences" as a Heading1 at 1280x720 @ ui_scale 3 (viewport
@@ -2277,6 +2331,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2428,6 +2483,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2443,6 +2499,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -2465,6 +2522,7 @@ mod tests {
         let expanded = crate::slug_text::expand_slug_text(
             &slug_out.scene.primitives,
             font_id,
+            None,
             &text_system,
             &mut cache,
         );
@@ -2523,6 +2581,7 @@ mod tests {
             theme: &theme,
             text_system: &text_system,
             slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
         };
 
         // U+1F642 (🙂) has no Slug outline in Abel, so it falls back to the
@@ -2745,6 +2804,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets,
             hovered_node: None,
@@ -3502,6 +3562,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
             hovered_node: None,
@@ -3518,6 +3579,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &offsets_5,
             hovered_node: None,
@@ -3785,6 +3847,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: false,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -3827,6 +3890,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -3897,6 +3961,7 @@ mod tests {
                 theme: WgpuTheme::default(),
                 text_system: &text_system,
                 slug_font_id: Some(font_id),
+                slug_font_id_bold: None,
                 caret_visible: true,
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
@@ -4012,6 +4077,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4081,6 +4147,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4137,6 +4204,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4183,6 +4251,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4234,6 +4303,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4288,6 +4358,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4343,6 +4414,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4402,6 +4474,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4465,6 +4538,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4584,6 +4658,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4660,6 +4735,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -4712,6 +4788,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4765,6 +4842,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4815,6 +4893,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4870,6 +4949,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -4916,6 +4996,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
@@ -5259,6 +5340,7 @@ mod tests {
             theme,
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5427,6 +5509,7 @@ mod tests {
                     theme: WgpuTheme::default(),
                     text_system: &text_system,
                     slug_font_id: None,
+                    slug_font_id_bold: None,
                     caret_visible: true,
                     scroll_offsets: &HashMap::new(),
                     hovered_node: None,
@@ -5587,6 +5670,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5680,6 +5764,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5734,6 +5819,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
@@ -5800,6 +5886,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: empty_scroll_offsets(),
             hovered_node: None,
@@ -6071,6 +6158,7 @@ mod tests {
             theme: theme_b,
             text_system: &text_system,
             slug_font_id: None,
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &HashMap::new(),
             hovered_node: None,

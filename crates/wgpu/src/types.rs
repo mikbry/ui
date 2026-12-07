@@ -332,6 +332,26 @@ pub struct TextStyle {
     pub line_height_px: f32,
     pub color: Color,
     pub align: TextAlign,
+    /// #434: semantic weight this run wants rendered. The Slug lane
+    /// (`slug_text::expand_text_primitive`) maps this to whichever
+    /// `FontId` the renderer currently has registered for that weight —
+    /// `Bold` falls back to `Regular`'s face when no bold face is
+    /// registered, same no-op-when-absent contract `slug_font_id` itself
+    /// already has. The bitmap lane (`tessellation::tessellate_text`)
+    /// ignores this; the built-in bitmap glyph table has one weight.
+    pub weight: FontWeight,
+}
+
+/// Semantic text weight a [`TextStyle`] asks the renderer to draw with —
+/// see that field's doc comment. Two variants only (#434's scope: match
+/// `mikui-runtime`'s `font-semibold`/`font-bold` classes, not a full
+/// variable-font weight axis); a third tier (e.g. `font-medium`) is a
+/// follow-up, not a case this enum needs yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FontWeight {
+    #[default]
+    Regular,
+    Bold,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -16,7 +16,7 @@
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
 use crate::types::FontFaceId;
-use crate::types::{Color, Insets, Stroke, TextAlign, TextStyle};
+use crate::types::{Color, FontWeight, Insets, Stroke, TextAlign, TextStyle};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelStyle {
@@ -720,6 +720,7 @@ impl WgpuTheme {
             line_height_px: 20.0,
             color: self.tokens.surface_foreground,
             align: TextAlign::Start,
+            weight: FontWeight::Regular,
         }
     }
 
@@ -732,6 +733,7 @@ impl WgpuTheme {
             line_height_px: 18.0,
             color: self.tokens.body_foreground.with_alpha(0.92),
             align: TextAlign::Start,
+            weight: FontWeight::Regular,
         }
     }
 

@@ -54,6 +54,13 @@ fn card() -> Card {
                 // foreground)` for these same two selectors, both already
                 // supported by the style parser (`crates/runtime/src/
                 // style.rs`).
+                //
+                // #434: parsing `font-semibold` alone wasn't enough — the
+                // wgpu canvas pane's walker/renderer never consumed
+                // `ResolvedStyle::font_semibold` either, so even after #431
+                // the title still painted at the same (regular) weight as
+                // the body text. This is the fixture that now exercises the
+                // Slug-lane Bold face registered below.
                 .child(Text::new("Team members").class("parity-card-title font-semibold"))
                 .child(
                     Text::new("Invite teammates to collaborate.")
@@ -282,6 +289,14 @@ mod canvas_demo {
     /// section.
     const LATO_TTF: &[u8] =
         include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+    /// Bold weight of the same family (#434): registered as its own
+    /// `FontId` so `mikui-wgpu`'s walker can route a `font-semibold`/
+    /// `font-bold` class (e.g. the Card title's `.parity-card-title`) to
+    /// it instead of `LATO_TTF`'s regular face — see
+    /// `fixtures/lato/PROVENANCE.md` for why this build decodes cleanly
+    /// through the same narrow SFNT decoder.
+    const LATO_BOLD_TTF: &[u8] =
+        include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Bold.ttf");
 
     thread_local! {
         /// Test/debug introspection only (#277, `webgpu-smoke.mjs`) — holds
@@ -446,6 +461,12 @@ mod canvas_demo {
                 0,
             )
             .expect("Lato registers");
+        let lato_bold_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(LATO_BOLD_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Lato-Bold registers");
 
         let initial_theme = theme_for(query_param("theme").as_deref());
         let handle = mikui_web::canvas::mount(
@@ -455,6 +476,7 @@ mod canvas_demo {
             initial_theme,
             Box::new(text_system),
             Some(lato_font_id),
+            Some(lato_bold_font_id),
         )
         .await
         .map_err(JsValue::from)?;
@@ -702,17 +724,28 @@ mod tests {
         // (non-test) code outside the `canvas_demo` module's own copy.
         const LATO: &[u8] =
             include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        // #434: the bold counterpart `canvas_demo::canvas_start` also
+        // registers now.
+        const LATO_BOLD: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Bold.ttf");
 
         let mut text_system = CompositeTextSystem::new();
         let font_id = text_system
             .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
             .expect("Lato registers");
+        let bold_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(LATO_BOLD.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Lato-Bold registers");
 
         // Helper: a fresh `fixture()`, walked at `viewport_height` with
         // `scroll_offsets` (empty for an unscrolled walk).
         fn walk_at(
             text_system: &CompositeTextSystem,
             font_id: FontId,
+            bold_font_id: FontId,
             viewport_height: f32,
             scroll_offsets: &HashMap<NodeId, f32>,
         ) -> (Mikui, WalkOutput) {
@@ -723,6 +756,7 @@ mod tests {
                 theme: WgpuTheme::default(),
                 text_system,
                 slug_font_id: Some(font_id),
+                slug_font_id_bold: Some(bold_font_id),
                 caret_visible: true,
                 scroll_offsets,
                 hovered_node: None,
@@ -779,7 +813,8 @@ mod tests {
         // is actually necessary here (the natural content height really
         // does exceed this viewport), not a no-op.
         {
-            let (app, output) = walk_at(&text_system, font_id, 413.0, &HashMap::new());
+            let (app, output) =
+                walk_at(&text_system, font_id, bold_font_id, 413.0, &HashMap::new());
             let (_, too_short_rect, _) = scroll_rect(&app, &output);
             assert!(
                 (too_short_rect.size.height - 192.0).abs() < 0.5,
@@ -830,7 +865,8 @@ mod tests {
         // time (post-growth), so it still lands inside the box either
         // way; that small extra growth doesn't change what it's asserting.
         {
-            let (app, output) = walk_at(&text_system, font_id, 603.0, &HashMap::new());
+            let (app, output) =
+                walk_at(&text_system, font_id, bold_font_id, 603.0, &HashMap::new());
             let (node, rect, content_len) = scroll_rect(&app, &output);
             assert!(
                 rect.size.height > 0.0,
@@ -862,7 +898,7 @@ mod tests {
         // default `--window-size=1280,800` headless Chrome run reports for
         // this fixture — keeps this test's numbers checkable against a real
         // browser run rather than an arbitrary viewport.
-        let (app, output) = walk_at(&text_system, font_id, 713.0, &HashMap::new());
+        let (app, output) = walk_at(&text_system, font_id, bold_font_id, 713.0, &HashMap::new());
 
         let rect_for_button = |label: &str| -> Rect {
             output
@@ -957,10 +993,33 @@ mod tests {
         // `crates/wgpu/src/walker.rs`'s own #311 guard — a fallback to
         // bitmap here would mean `slug_font_id` is being ignored somewhere
         // in the canvas path, exactly the bug this issue reports.
+        // #434: the Card title (`font-semibold` added to `card()`'s class
+        // string above) must resolve to the bold weight by the time
+        // `render_text` builds its `Text` primitive — the structural gap
+        // this issue reports is exactly a Card title whose resolved
+        // `font_semibold` never reached the primitive the renderer actually
+        // draws.
+        let card_title_weight = output
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) if t.content == "Team members" => Some(t.style.weight),
+                _ => None,
+            })
+            .expect("the Card title's Text primitive must be present");
+        assert_eq!(
+            card_title_weight,
+            mikui_wgpu::FontWeight::Bold,
+            "the Card title's `font-semibold` class must resolve to \
+             FontWeight::Bold on its Text primitive"
+        );
+
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
         let expanded = mikui_wgpu::slug_text::expand_slug_text(
             &output.scene.primitives,
             font_id,
+            Some(bold_font_id),
             &text_system,
             &mut cache,
         );
@@ -1030,6 +1089,7 @@ mod tests {
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
             caret_visible: true,
             scroll_offsets: &scroll_offsets,
             hovered_node: None,

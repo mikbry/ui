@@ -804,6 +804,11 @@ impl WgpuApp {
                 slug_font_id: self.slug_font_id,
                 #[cfg(not(feature = "slug"))]
                 slug_font_id: None,
+                // #434: `WgpuApp` has no bold-face API yet — native callers
+                // (`host-embed-wgpu`, `native-showcase`, `component-gallery`)
+                // stay on the single-weight path; only the web canvas pane
+                // (`mikui_web::canvas::mount`) wires a bold face through.
+                slug_font_id_bold: None,
                 scroll_offsets: &self.scroll_offsets,
                 hovered_node: self.hovered_node,
                 armed_node: self.armed_node,
@@ -5273,6 +5278,7 @@ mod tests {
         let expanded = crate::slug_text::expand_slug_text(
             &app.scene().primitives,
             app.slug_font_id().expect("font id set above"),
+            None,
             app.text_system().as_ref(),
             &mut cache,
         );

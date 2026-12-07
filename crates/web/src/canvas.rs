@@ -176,6 +176,12 @@ struct CanvasApp {
     /// on `text_system` — [`mount`]'s caller is responsible for that, same
     /// contract as the native bridge.
     slug_font_id: Option<FontId>,
+    /// #434: the bold counterpart of `slug_font_id` — mirrors
+    /// [`mikui_wgpu::EmbeddedRenderer::set_slug_font_bold`]'s doc. `None`
+    /// means no bold face is registered; `font-semibold`/`font-bold` text
+    /// then falls back to `slug_font_id`'s own (regular) face, same
+    /// no-op-when-absent contract `slug_font_id` itself has.
+    slug_font_id_bold: Option<FontId>,
     theme: WgpuTheme,
     pointer: PointerState,
     hit_tests: Vec<HitTestEntry>,
@@ -280,6 +286,7 @@ impl CanvasApp {
             // otherwise a wider/narrower Slug face can silently truncate or
             // re-wrap text the walker measured against bitmap metrics.
             slug_font_id: self.slug_font_id,
+            slug_font_id_bold: self.slug_font_id_bold,
             caret_visible: true,
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
@@ -1245,6 +1252,13 @@ impl CanvasHandle {
 /// `text_system` — this function does not validate that pairing itself,
 /// same contract as `WgpuApp::set_slug_font_id`'s own doc.
 ///
+/// `slug_font_id_bold` (#434) is the optional bold-weight counterpart:
+/// `Some(bold_id)` routes any component text whose class resolved to
+/// `font-semibold`/`font-bold` through that registered face instead of
+/// `slug_font_id`'s own (regular) one; `None` keeps every weight on the
+/// regular face (the pre-#434 behavior). Same already-registered-on-
+/// `text_system` contract as `slug_font_id`.
+///
 /// Returns [`CanvasError`] when no WebGPU adapter/device is available —
 /// the Rust-side half of ADR 0013's unsupported-WebGPU contract. The
 /// caller is expected to have already checked `navigator.gpu` in JS before
@@ -1258,6 +1272,7 @@ pub async fn mount(
     theme: WgpuTheme,
     text_system: Box<dyn TextSystem>,
     slug_font_id: Option<FontId>,
+    slug_font_id_bold: Option<FontId>,
 ) -> Result<CanvasHandle, CanvasError> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU,
@@ -1338,6 +1353,9 @@ pub async fn mount(
     // through. `None` keeps `EmbeddedRenderer`'s pre-#374 bitmap-only
     // default.
     renderer.set_slug_font(slug_font_id);
+    // #434: the bold-weight counterpart — a no-op when the caller passes
+    // `None`, same as `slug_font_id` itself above.
+    renderer.set_slug_font_bold(slug_font_id_bold);
 
     let app = CanvasApp {
         canvas: canvas.clone(),
@@ -1350,6 +1368,7 @@ pub async fn mount(
         registry,
         text_system,
         slug_font_id,
+        slug_font_id_bold,
         theme,
         pointer: PointerState::new(),
         hit_tests: Vec::new(),

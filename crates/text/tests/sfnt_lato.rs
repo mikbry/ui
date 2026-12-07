@@ -19,9 +19,18 @@ use std::sync::Arc;
 use mikui_text::{OutlineCommand, SfntFace};
 
 const LATO: &[u8] = include_bytes!("fixtures/lato/Lato-Regular.ttf");
+/// #434: the second registered weight the wgpu canvas pane's
+/// `font-semibold`/`font-bold` rendering picks for. Same upstream family
+/// and build shape as `LATO` (see `fixtures/lato/PROVENANCE.md`), so it
+/// gets the identical simple-outline guarantee below.
+const LATO_BOLD: &[u8] = include_bytes!("fixtures/lato/Lato-Bold.ttf");
 
 fn face() -> SfntFace {
     SfntFace::parse(Arc::from(LATO.to_vec().into_boxed_slice()), 0).expect("Lato decodes")
+}
+
+fn bold_face() -> SfntFace {
+    SfntFace::parse(Arc::from(LATO_BOLD.to_vec().into_boxed_slice()), 0).expect("Lato-Bold decodes")
 }
 
 /// The exact character set `examples/shadcn-parity`'s `card()`/`buttons()`/
@@ -69,4 +78,34 @@ fn maps_canvas_pane_showcase_set_to_simple_glyf_outlines() {
 fn rejects_unmapped_character() {
     let face = face();
     assert_eq!(face.glyph_index('中'), None);
+}
+
+#[test]
+fn bold_decodes_face_header_and_metrics() {
+    let face = bold_face();
+    assert_eq!(face.units_per_em(), 2000);
+    assert_eq!(face.family_name(), Some("Lato"));
+}
+
+#[test]
+fn bold_maps_canvas_pane_showcase_set_to_simple_glyf_outlines() {
+    let face = bold_face();
+    for ch in canvas_pane_showcase_set() {
+        let gid = face
+            .glyph_index(ch)
+            .unwrap_or_else(|| panic!("Lato-Bold should map {ch:?}"));
+        let outline = face
+            .glyph_outline(gid)
+            .unwrap_or_else(|e| panic!("Lato-Bold glyph {ch:?} (id {gid}) must decode, got {e}"));
+        if ch != ' ' {
+            let has_contour = outline
+                .commands
+                .iter()
+                .any(|c| matches!(c, OutlineCommand::MoveTo { .. }));
+            assert!(
+                has_contour,
+                "Lato-Bold glyph {ch:?} (id {gid}) has no contour"
+            );
+        }
+    }
 }

@@ -2019,8 +2019,13 @@ mod tests {
                 );
             }
 
-            let expanded =
-                expand_slug_text(&scene.primitives, abel_font_id, &text_system, &mut cache);
+            let expanded = expand_slug_text(
+                &scene.primitives,
+                abel_font_id,
+                None,
+                &text_system,
+                &mut cache,
+            );
             let slug_glyphs = expanded
                 .iter()
                 .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
