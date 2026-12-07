@@ -26,6 +26,11 @@ that path does and doesn't cover yet.
 - `capture.mjs` — the screenshot workflow (below). Covers the DOM/shadcn
   panes only — the canvas pane's own browser smoke test is
   `webgpu-smoke.mjs`.
+- `compare-computed-styles.mjs` (#406) — the automated computed-style diff
+  workflow (below), covering the same DOM/shadcn panes as `capture.mjs`.
+  `parity-targets.mjs` (the per-page selector/property definitions) and
+  `compare-lib.mjs` (the pure normalize/diff logic, `node --test`-covered
+  in `compare-lib.test.mjs`) are its two supporting modules.
 
 ## Pinned reference
 
@@ -153,6 +158,165 @@ somewhere. A real, trusted `Tab` keypress is a manual check — open
 click into the page, then `Tab`; `.focus()` is this fixture's reproducible
 stand-in for CI/headless use, consistent with how `.click()` stands in for
 a trusted click in `web-recipe-smoke`.
+
+## Computed-style diff workflow (#406)
+
+```sh
+node examples/shadcn-parity/compare-computed-styles.mjs
+```
+
+Every gap in the comparison table below was found by hand: eyeballing
+`screenshots/`, pixel-measuring PNGs, and grepping the minified compiled
+`dist/shadcn.css` — the last part fragile enough to have produced wrong
+guesses mid-session (Tailwind v3→v4's shadow-scale shift, rem-vs-computed-px
+confusion) before #406. This workflow automates that comparison instead:
+it reuses `capture.mjs`'s own serve-the-directory-over-HTTP-and-drive-
+headless-Chrome-with-`--dump-dom` pattern, but rather than reading the
+page's `data-smoke` self-check it reads back a JSON report of
+`getComputedStyle()` values — computed in-browser by `parity-targets.mjs`'s
+`captureReport`, gated behind each page's own `?computed=1` param so a
+normal `capture.mjs`/`index.html` load never pays for it — at every
+{light, dark} x {1280, 500} x {button, input} combination (the same matrix
+`capture.mjs` screenshots), and diffs mikui's values against shadcn's per
+pinned element per property.
+
+**What's pinned** (`parity-targets.mjs`'s `TARGETS`): the card and its
+header/title/description/content/footer slots, all six buttons (the card
+footer's two plus the button row's four), all four input variants, the
+scroll area's root, and one representative scroll row — eighteen targets,
+each an *explicit* `{ mikui: "...", shadcn: "..." }` selector pair, never a
+shared `.parity-*` class matched by document order: three of these targets
+have no `.parity-*` counterpart on one side at all (the card's title/
+description/content slots are `data-slot`-only on the shadcn side), and an
+order-based match would silently pair the wrong two elements if a target
+were ever added or removed on just one side. `captureReport` hard-fails if
+a selector matches zero or more than one element, for the same reason.
+
+**What's captured** (`parity-targets.mjs`'s `PROPERTIES`): `font-size`,
+`line-height`, padding/border-width/border-radius per side or corner (never
+the shorthand — Chrome's shorthand serialization isn't reliable when the
+four sides/corners differ), `height`, `box-shadow`, `background-color`, and
+`color` — the same fully-resolved-px values #406's own proposal asked for,
+sidestepping the `rem`/`calc()`/unit-confusion class of bug that produced
+wrong manual conclusions pre-#406. The button/input focus-target's
+`:focus-visible` recipe is captured for free: `capture.mjs`'s own
+`?focus=button`/`?focus=input` convention already gives exactly one element
+real keyboard focus per page load, so that element's computed style already
+reflects its focus-visible state, no pseudo-class simulation needed.
+`captureReport` hard-fails instead if that element doesn't actually match
+`:focus-visible` when it's supposed to — asserting its *unfocused* values
+under a mismatched focus mode would otherwise silently report a false
+"match" instead of no data at all.
+
+**No transition in flight, not guessed-finished** (review round 5,
+PR #412): the focus target's `box-shadow`/`border-color` (or `outline`,
+for the input/scroll-area recipe) are mid-`transition` for a little while
+after `.focus()` fires, and reading them back too early would capture a
+value neither side's settled recipe ever actually renders. Rounds 3-4
+guessed a fixed delay was long enough, then replaced that with
+`waitForStyleSettle`: polling the focus target's own computed style every
+20ms until five consecutive reads came back byte-identical. Round 4 found
+that comparison vacuous on its own (a shape mismatch let "changed from
+baseline" pass regardless of whether the ring actually changed — fixed by
+comparing via `focusRingSignature` on both sides), and round 5 found a
+deeper problem with the poll itself: instrumenting it with
+`document.timeline.currentTime` showed this sandbox's headless Chrome,
+under `--dump-dom --virtual-time-budget`, can freeze the animation/
+transition clock at an arbitrary intermediate frame for the whole poll
+window — repeated-identical reads can't tell "finished" from "frozen"
+(measured on shadcn.html's button-focus-target at desktop width: roughly
+1 in 13 runs). No amount of extra polling time fixes this, since the
+clock itself might not be advancing at all.
+
+Round 5's fix removes the thing being guessed about instead of guessing
+harder: `?computed=1`'s capture path (only — not the plain screenshot
+path) injects a `*, *::before, *::after { transition: none !important;
+animation: none !important; }` override and forces a style flush
+*before* `.focus()` runs (`parity-targets.mjs`'s
+`disableTransitionsForCapture`), so there is no transition left to
+finish — the computed value read immediately after `.focus()` already is
+the final one, under any clock behavior.
+`document.getAnimations().length === 0` is asserted right after focus as
+direct proof nothing is mid-flight that could freeze. The override only
+affects this capture step's own measurement reliability, not what #406
+actually compares: `PROPERTIES` never reads a `transition-*` property, so
+it can't mask the real gap #427 tracks (mikui-web's text-field/
+scroll-area CSS having no transitions at all).
+
+A second, independent check closes a gap every round since round 1 left
+open: comparing the settled value against its *unfocused* baseline only
+proves it changed, not that it changed to the *correct* value — exactly
+the kind of bug a shape mismatch could hide for two rounds.
+`captureExpectedFocusRingSignature` builds an independently-authored probe
+per side (mikui: a literal copy of the `.btn.parity-btn:focus-visible`/
+`.text-field:focus-visible` declaration text, applied with no focus
+needed at all; shadcn: a fresh element carrying only the focus-ring-
+relevant utility classes copied from button.tsx's/input.tsx's own class
+strings, given its own real keyboard focus since Tailwind's ring
+composite needs a real `:focus-visible` match to resolve) and reads that
+probe's own `focusRingSignature` back as the known-correct value, derived
+live from the same theme-scoped CSS cascade rather than a hardcoded
+color/spread that would need its own copy per theme. The shadcn probe is
+focused only *after* `captureReport` has already read the real target —
+focusing it earlier would steal `document.activeElement` away from the
+target `captureReport` itself still needs to match `:focus-visible`.
+mikui.html/shadcn.html's own self-check asserts the real target's value
+both differs from its pre-focus baseline and equals this probe-derived
+expected value. `waitForStyleSettle` and its `SETTLE_POLL_INTERVAL_MS`/
+`SETTLE_STABLE_READS`/`SETTLE_MAX_WAIT_MS` tuning (rounds 3-4) are removed
+entirely — the two approaches don't coexist.
+
+**Normalization** (`compare-lib.mjs`, `node --test`-covered in
+`compare-lib.test.mjs`): two corrections keep "any difference is a finding"
+from drowning in noise that isn't actually a visual gap —
+- `box-shadow`: Tailwind 4's `shadow-*`/`ring-*` utilities always emit the
+  *full* multi-layer composite (inset-shadow, inset-ring, ring, shadow-color,
+  shadow) with every unused slot zeroed out (`rgba(0, 0, 0, 0) 0px 0px 0px
+  0px`), while mikui's hand-matched recipes only ever write the layer(s)
+  actually in use. `normalizeBoxShadow` strips every zero-geometry layer
+  (all four lengths `0px`, any color) before comparing, since such a layer
+  paints nothing on either side regardless of its stated color.
+- `border-*-color`: invisible whenever the matching `border-*-width` is
+  `0px` on *both* sides — comparing it anyway would flag nearly every
+  borderless element, since an element with no border still resolves to
+  *some* `border-color`, just never a painted one.
+- Everything else is compared as Chrome resolved it: both pages share the
+  exact same `tokens.css` custom properties, so a color or length pulled
+  from `var(--x)` already serializes byte-identically between the two pages
+  when both sides use the same token — a reported mismatch means one side
+  used a different token, a hardcoded fallback, or (as several of this
+  run's own findings below show) a different color space (`oklch`/`oklab`
+  vs `rgb`/`rgba`) for what's meant to be the same color, not a
+  serialization artifact.
+
+**Not comparable** (`parity-targets.mjs`'s `NOT_COMPARABLE`, printed, not
+silently skipped): the scroll area's scrollbar/thumb. mikui-web's
+`ScrollArea` is a single native-scrollbar `<div>` (see the comparison table
+below) — there is no mikui DOM node to pair with shadcn's custom
+`scroll-area-scrollbar`/`scroll-area-thumb` divs, a structural difference
+rather than a CSS gap `getComputedStyle` could meaningfully diff either way.
+
+**Verified against a real regression**: deliberately reintroducing #399's
+input-height bug (`height: 2.25rem` → `1.75rem` in `mikui.css`) makes every
+input variant's `height` finding read `"28px" vs "36px"` across all eight
+combinations; restoring the fix makes that finding disappear again.
+
+Reports, not a pass/fail gate: per #406's own proposal, this prints every
+mismatch found (component, property, mikui value, shadcn value) rather than
+a boolean, the same level of detail a manual investigation would produce.
+It exits non-zero when it finds any — useful for a future CI job (see
+"Deferred" below) — but today's run against this fixture's own `main`
+already finds real, previously-undocumented gaps worth filing as follow-ups
+rather than this run being "clean": every button's `line-height`/vertical
+`padding` versus button.tsx's own recipe; every input's `line-height`,
+vertical `padding`, `box-shadow`, and `background-color` versus input.tsx's
+own recipe; and the already-documented Card corner-radius gap (see the
+comparison table below) confirmed computationally rather than by eye. (An
+earlier draft of this list also named the input focus-target's
+`border-color` mismatching its own ring color — review round 5, PR #412
+found that finding no longer reproduces under the round 5 capture fix,
+likely an artifact of the settle-poll mechanism that fix replaced, not a
+real gap; removed from this list accordingly.)
 
 ## Host-side contract test
 
@@ -578,3 +742,18 @@ Out of scope for #277, unrelated to this pane specifically:
 - `Primitive::Backdrop`/`Primitive::Image` support in
   `EmbeddedRenderer::render_into` — already tracked by #250.
 - Wiring `webgpu-smoke.mjs` into CI, same status as `capture.mjs` above.
+
+Out of scope for #406, same "ship the load-bearing minimum" reason as
+`capture.mjs`'s own CI-wiring deferral above, filed as #411:
+
+- Wiring `compare-computed-styles.mjs` into CI so a future PR reintroducing
+  any of these gaps fails loudly instead of waiting for another manual
+  review. Today: a local, documented, reproducible command, same status
+  `capture.mjs` and `webgpu-smoke.mjs` have had since #278/#277 — no `.mjs`
+  workflow in this directory runs in CI yet, headless Chrome isn't
+  installed in any job, and `build.sh` isn't either; #411 wires all three
+  together rather than bolting one more special case onto `ci.yml`.
+- A baseline/allowlist file so a wired-in CI job can gate on *new*
+  mismatches rather than the real, pre-existing gaps this run already
+  found (see "Computed-style diff workflow" above) — needed before #411
+  can gate CI, not before this tool is useful stand-alone as a report.
