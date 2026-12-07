@@ -45,9 +45,19 @@ fn card() -> Card {
             // `padding-inline: 1.5rem`.
             View::new()
                 .class("parity-card-header flex flex-col gap-2 px-6")
-                .child(Text::new("Team members").class("parity-card-title"))
+                // #431: `parity-card-title`/`parity-card-description` were
+                // marker-only classes with no real typography tokens, so
+                // the canvas pane rendered both at the same weight/size/
+                // color — `font-semibold` and `text-sm text-muted-
+                // foreground` below are `mikui.css`'s own `font-weight:
+                // 600` and `font-size: 0.875rem; color: var(--muted-
+                // foreground)` for these same two selectors, both already
+                // supported by the style parser (`crates/runtime/src/
+                // style.rs`).
+                .child(Text::new("Team members").class("parity-card-title font-semibold"))
                 .child(
-                    Text::new("Invite teammates to collaborate.").class("parity-card-description"),
+                    Text::new("Invite teammates to collaborate.")
+                        .class("parity-card-description text-sm text-muted-foreground"),
                 ),
         )
         // #374 known gap: `.parity-card-content`'s own `padding-inline:
@@ -205,7 +215,11 @@ fn scroll_area() -> ScrollArea {
     let mut area =
         ScrollArea::new().class("parity-scroll h-48 w-80 mt-6 flex flex-col gap-4 shrink-0");
     for n in 1..=10 {
-        area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item"));
+        // #431 audit: `parity-scroll-item` had the same marker-only-class
+        // gap as the card title/description above — `mikui.css`'s rule
+        // sets `font-size: 0.875rem` with no canvas-side equivalent; `text-
+        // sm` restores it.
+        area = area.child(Text::new(format!("Item {n:02}")).class("parity-scroll-item text-sm"));
     }
     area
 }
@@ -569,6 +583,59 @@ mod tests {
         assert!(
             fields.contains(&("", "Keyboard focus", false, false)),
             "focus-target field is empty, enabled, and valid"
+        );
+    }
+
+    /// #431 regression: `parity-card-title`/`parity-card-description` were
+    /// marker-only classes with no real typography utility tokens, so the
+    /// canvas-pane walker (which resolves `font-semibold`/`text-sm`/
+    /// `text-muted-foreground` via `mikui_runtime::style::StyleClass::
+    /// parse`, unlike `mikui-web`'s DOM pane, which only ever needs the
+    /// marker class plus its matching `mikui.css` selector) had nothing to
+    /// style the title bold or the description small/muted with.
+    #[test]
+    fn card_title_and_description_carry_real_typography_utility_classes() {
+        let app = fixture();
+        let text_class = |content: &str| -> String {
+            app.tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content == content))
+                .map(|node| node.class.raw().to_string())
+                .unwrap_or_else(|| panic!("no Text node with content {content:?}"))
+        };
+
+        let title_class = text_class("Team members");
+        assert!(
+            title_class.split_whitespace().any(|c| c == "font-semibold"),
+            "card title must carry `font-semibold`, got {title_class:?}"
+        );
+
+        let description_class = text_class("Invite teammates to collaborate.");
+        let description_tokens: Vec<&str> = description_class.split_whitespace().collect();
+        assert!(
+            description_tokens.contains(&"text-sm"),
+            "card description must carry `text-sm`, got {description_class:?}"
+        );
+        assert!(
+            description_tokens.contains(&"text-muted-foreground"),
+            "card description must carry `text-muted-foreground`, got {description_class:?}"
+        );
+    }
+
+    /// #431 audit: `parity-scroll-item` had the same marker-only-class gap
+    /// as the card title/description above.
+    #[test]
+    fn scroll_item_text_carries_the_small_text_size_utility_class() {
+        let app = fixture();
+        let item_class = app
+            .tree()
+            .nodes()
+            .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content == "Item 01"))
+            .map(|node| node.class.raw().to_string())
+            .expect("no Text node for 'Item 01'");
+        assert!(
+            item_class.split_whitespace().any(|c| c == "text-sm"),
+            "scroll item text must carry `text-sm`, got {item_class:?}"
         );
     }
 
