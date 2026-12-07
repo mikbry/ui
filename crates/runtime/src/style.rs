@@ -14,9 +14,10 @@
 //! and any typo, with a hard panic at `Mikui::child`. #269 replaces that with:
 //!
 //! - **Scale-based matching** — a numeric utility (`gap-*`, `p-*`, `px-*`,
-//!   `py-*`, `mb-*`, `mt-*`, `h-*`, `space-x-*`, `space-y-*`) is valid for
-//!   *any* non-negative integer suffix, not just the handful of literals the
-//!   showcase happened to use. `justify-*` is valid for any value in a
+//!   `py-*`, `mb-*`, `mt-*`, `h-*`, `w-*`, `max-w-*` (#380), `space-x-*`,
+//!   `space-y-*`) is valid for *any* non-negative integer suffix, not just
+//!   the handful of literals the showcase happened to use. `justify-*` is
+//!   valid for any value in a
 //!   defined set (`start`/`center`/`between`/`end`/`around`/`evenly`), not
 //!   just the two the showcase used.
 //! - **State variants** — `hover:`/`focus:`/`disabled:`/`active:` prefix a
@@ -245,7 +246,16 @@ pub struct ResolvedStyle {
     /// `height_auto = true` distinguishes `h-auto` from "not set".
     pub height: Option<u32>,
     pub height_auto: bool,
-    /// max-w-4xl etc — only `max_w_4xl` is in T1 today.
+    /// w-* — explicit width in tailwind quarter-rem units (#380), same
+    /// scale/convention as `gap-*`/`h-*`. `None` means content-driven
+    /// (no explicit width class present).
+    pub width: Option<u32>,
+    /// max-w-* — numeric max-width scale (#380), same units as `width`
+    /// above. Generalizes beyond the single named `max_w_4xl` literal
+    /// below; a container with both set is clamped to whichever is
+    /// smaller (`flex::max_width_px`).
+    pub max_width: Option<u32>,
+    /// max-w-4xl — the one named (non-numeric) max-width literal.
     pub max_w_4xl: bool,
     /// Text size + weight + alignment.
     pub text_size: Option<TextSize>,
@@ -577,6 +587,14 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
         out.height = Some(n);
         return true;
     }
+    if let Some(n) = scale_suffix(token, "max-w-") {
+        out.max_width = Some(n);
+        return true;
+    }
+    if let Some(n) = scale_suffix(token, "w-") {
+        out.width = Some(n);
+        return true;
+    }
 
     false
 }
@@ -725,6 +743,20 @@ mod tests {
         assert_eq!(r.height, Some(42));
         assert_eq!(r.space_x, Some(9));
         assert_eq!(r.space_y, Some(3));
+        assert_eq!(r.unknown_count, 0);
+    }
+
+    #[test]
+    fn width_and_max_width_scales_accept_any_integer() {
+        // #380: `w-*`/`max-w-*` follow the same quarter-rem scale convention
+        // as `gap-*`/`h-*` — any non-negative integer, not a fixed literal
+        // set — and `max-w-4xl` keeps resolving as its own named literal
+        // alongside the new numeric scale.
+        let s = StyleClass::from_str("w-80 max-w-96 max-w-4xl");
+        let r = s.parse().unwrap();
+        assert_eq!(r.width, Some(80));
+        assert_eq!(r.max_width, Some(96));
+        assert!(r.max_w_4xl);
         assert_eq!(r.unknown_count, 0);
     }
 

@@ -208,13 +208,15 @@ state machines (`PointerState`, `ScrollState`) the native `InputRouter`
 (#176) is itself built from — see `crates/web/src/canvas.rs`'s module docs
 for exactly what is and isn't reused, and why.
 
-**Layout + fonts (#374, #381).** The shared `card()`/`buttons()`/
-`inputs()`/`scroll_area()` fixture's `parity-*` classes carry
-`mikui-layout`-native utility tokens (`flex`, `gap-*`, `items-center`,
-`h-48`) alongside the semantic names `mikui.css` styles the DOM pane with
-— pixel-matched to that file's own rules — so the canvas pane's card
-header/content/footer, button rows, and `ScrollArea` actually lay out
-(side-by-side rows, real gaps, a bounded/clipped scroll box) instead of
+**Layout + fonts (#374, #381, width/max-width #380).** The shared
+`card()`/`buttons()`/`inputs()`/`scroll_area()` fixture's `parity-*`
+classes carry `mikui-layout`-native utility tokens (`flex`, `gap-*`,
+`items-center`, `h-48`, and now `w-80`/`max-w-80`/`max-w-96`) alongside the
+semantic names `mikui.css` styles the DOM pane with — pixel-matched to that
+file's own rules — so the canvas pane's card header/content/footer,
+button rows, and `ScrollArea` actually lay out (side-by-side rows, real
+gaps, a bounded/clipped scroll box, and now the card/input-row/scroll-area
+width constraints #374 explicitly left out of scope) instead of
 block-stacking every node full-width top to bottom in raw tree order.
 `canvas_start` also registers a real SFNT face, routed through
 `mikui_web::canvas::mount`'s `CompositeTextSystem` + `FontId` parameters —
