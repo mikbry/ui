@@ -1096,6 +1096,19 @@ impl CanvasApp {
         );
         if handled {
             event.prevent_default();
+            // #425/#458 review: restart the blink phase on every applied
+            // edit, mirroring native `WgpuApp::apply_focused_text_field_key`'s
+            // own identical reset exactly — the caret must be visible right
+            // at the insertion point instead of silently invisible for up
+            // to half a blink period purely because of when the key
+            // happened to land, and continuous typing must stay visible
+            // throughout rather than keep blinking on an unrelated cadence.
+            // `apply_focused_text_field_key` (the free function just above)
+            // only has `&mut AppTree`, not `&mut CanvasApp`, so this can't
+            // live there the way native's does — it has to happen here,
+            // its sole caller.
+            self.caret_blink_anchor_ms = now_ms();
+            self.caret_blink_last_visible = None;
             self.rebuild_and_render();
         }
         false
@@ -2975,6 +2988,43 @@ mod tests {
         assert!(
             caret_blink_phase_at(anchor, anchor + 1000.0),
             "and back on a full period later"
+        );
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn restarting_the_blink_anchor_during_the_hidden_phase_makes_the_caret_visible_again() {
+        // Regression (#458 review): native's `apply_focused_text_field_key`
+        // restarts the blink anchor on every applied edit, so typing (or an
+        // arrow key, Backspace, …) during the hidden half-period doesn't
+        // leave the caret invisible until the next natural transition, and
+        // continuous editing keeps it visible throughout rather than
+        // blinking on an unrelated cadence. `CanvasApp::on_key_down` ported
+        // this by resetting `caret_blink_anchor_ms` to `now_ms()` whenever
+        // the free-function `apply_focused_text_field_key` just above
+        // reports `handled == true` (that function only has `&mut AppTree`,
+        // not `&mut CanvasApp`, so the reset can't live there the way
+        // native's does). No `CanvasApp`/DOM `KeyboardEvent` to construct
+        // in this module's test harness (see its header comment) — this
+        // proves the restart's actual effect in math form instead: setting
+        // the anchor to the current instant must read as visible
+        // immediately, even though the *previous* anchor was well into its
+        // hidden half-period at that same instant.
+        let half_period_ms = mikui_runtime::animation::CARET_BLINK_HALF_PERIOD_MS as f64;
+        let stale_anchor = 0.0;
+        let edit_instant = half_period_ms + 10.0;
+        assert!(
+            !caret_blink_phase_at(stale_anchor, edit_instant),
+            "sanity: the un-reset anchor must actually be in the hidden \
+             phase at the moment of the edit"
+        );
+
+        // `on_key_down`'s own reset: `self.caret_blink_anchor_ms =
+        // now_ms()` — the new anchor *is* the edit instant.
+        let reset_anchor = edit_instant;
+        assert!(
+            caret_blink_phase_at(reset_anchor, edit_instant),
+            "restarting the anchor at the moment of the edit must read as \
+             visible immediately, not silently inherit the stale hidden phase"
         );
     }
 
