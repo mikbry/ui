@@ -47,19 +47,27 @@ pub fn card(scene: &mut Scene, rect: Rect, style: CardStyle) {
     // (list rows, inspector rows) — only `WgpuTheme::card_elevated`'s
     // shadcn-equivalent "real card" sets it, so this is additive and never
     // changes those callers' output.
-    if let Some(shadow) = style.shadow {
-        emit_shadow(
-            scene,
-            Shadow {
-                rect,
-                blur_radius: shadow.blur_radius,
-                spread: shadow.spread,
-                color: shadow.color,
-                corner_radii: CornerRadii::all(style.corner_radius),
-                offset_x: shadow.offset_x,
-                offset_y: shadow.offset_y,
-            },
-        );
+    //
+    // #516: `Some` now carries two layers, matching shadcn's real two-layer
+    // `shadow-sm` (one `Shadow` push per element, front-to-back order
+    // doesn't matter here — both layers share the same derived RGB hue,
+    // only alpha differs, and same-color `src-over` alpha blending
+    // composites to the same result regardless of which is drawn first).
+    if let Some(layers) = style.shadow {
+        for shadow in layers {
+            emit_shadow(
+                scene,
+                Shadow {
+                    rect,
+                    blur_radius: shadow.blur_radius,
+                    spread: shadow.spread,
+                    color: shadow.color,
+                    corner_radii: CornerRadii::all(style.corner_radius),
+                    offset_x: shadow.offset_x,
+                    offset_y: shadow.offset_y,
+                },
+            );
+        }
     }
     #[cfg(feature = "slug")]
     {
@@ -561,14 +569,16 @@ mod tests {
     }
 
     /// #415: `theme.card_elevated()` — the semantic shadcn `Card` resolver
-    /// — must push the shadow chrome ahead of its own fill/border, the same
+    /// — must push its shadow chrome ahead of its own fill/border, the same
     /// paint order `panel` already uses. #481 round 8 collapsed the old
     /// `slug`-forked pair of tests this replaces (a `Primitive::Shadow` off
-    /// `slug`, a stack of `VectorPath` layers on it) into this one: every
-    /// shadow is always exactly one `Primitive::Shadow`, regardless of the
-    /// feature, so there's no second shape to assert about.
+    /// `slug`, a stack of `VectorPath` layers on it) into this one.
+    ///
+    /// #516: `card_elevated()` now carries two `ShadowStyle` layers
+    /// (shadcn's real two-layer `shadow-sm`), so this asserts exactly two
+    /// `Primitive::Shadow`s, both ahead of the fill/border — not one.
     #[test]
-    fn card_with_shadow_style_emits_a_shadow_primitive_before_the_fill() {
+    fn card_with_shadow_style_emits_two_shadow_primitives_before_the_fill() {
         let mut scene = Scene::new(Size::new(200.0, 80.0));
         let theme = WgpuTheme::default();
         card(
@@ -578,13 +588,17 @@ mod tests {
         );
         assert!(
             matches!(scene.primitives.first(), Some(Primitive::Shadow(_))),
-            "the Shadow primitive must paint first, ahead of the card's own fill/border"
+            "the first Shadow primitive must paint first, ahead of the card's own fill/border"
         );
         assert!(
-            scene.primitives[1..]
+            matches!(scene.primitives.get(1), Some(Primitive::Shadow(_))),
+            "the second shadow-sm layer must also paint before the fill/border"
+        );
+        assert!(
+            scene.primitives[2..]
                 .iter()
                 .all(|p| !matches!(p, Primitive::Shadow(_))),
-            "an elevated card must push exactly one Shadow primitive"
+            "an elevated card must push exactly two Shadow primitives (#516)"
         );
     }
 

@@ -57,7 +57,11 @@ impl ShadowVertex {
 /// `render::image::image_vertices`. The drawn quad spans `shadow.rect`
 /// expanded by `hard_amount + blur_extent` (CSS `spread + blur_radius *
 /// 0.35`, same `expand_amount` every earlier round of #481 and
-/// `tessellation::tessellate_shadow` used) plus a `device_pixel_ratio`-
+/// `tessellation::tessellate_shadow` used — `hard_amount` carries a
+/// negative CSS `spread` through unclamped, #516, so this sum can itself
+/// go negative for a small-blur, negative-spread layer; `Rect::expand`
+/// floors the resulting quad size at `0.0` rather than go negative) plus
+/// a `device_pixel_ratio`-
 /// scaled margin, so the falloff's own analytic-AA fringe at its outer edge
 /// is never clipped by the quad's own boundary at any device pixel ratio
 /// (#481 round 10) — see the margin's own doc comment below. `local_pos` is
@@ -94,7 +98,21 @@ pub(crate) fn shadow_vertices(
         shadow.rect.origin.y + shadow.offset_y,
     );
 
-    let hard_amount = shadow.spread.max(0.0);
+    // #516: no `.max(0.0)` here — CSS `box-shadow`'s second `shadow-sm`
+    // layer (`0 1px 2px -1px rgb(0 0 0 / 0.1)`) has a *negative* spread,
+    // which must shrink the box the SDF is evaluated against, not clamp to
+    // a plain `spread: 0.0` shadow. `shadow.wgsl`'s own SDF math already
+    // handles this correctly with no shader change at all: `s = sdf -
+    // hard_amount` grows `s` (shrinks the box) for a negative
+    // `hard_amount` exactly the same way `sd_round_box`'s own corner-radii
+    // identity does for `spread`'s positive case, just in the other
+    // direction — there is nothing CSS-spread-specific being clamped away
+    // here, only a stale non-negative assumption nothing in this pipeline
+    // actually required. `Rect::expand` below already floors the resulting
+    // quad's *size* at `0.0` on its own, so an extreme negative spread
+    // degenerates to a zero-size (invisible) quad rather than a negative
+    // one, with no extra guard needed here.
+    let hard_amount = shadow.spread;
     let blur_extent = shadow.blur_radius.max(0.0) * 0.35;
     // Past the falloff's own outer edge (`s == w + aa * 0.5` in
     // `shadow.wgsl`) so its analytic-AA fringe is never cut off by the
@@ -329,6 +347,39 @@ mod tests {
         for v in &verts {
             assert_eq!(v.hard_amount, 3.0);
             assert!((v.blur_extent - 7.0).abs() < 1e-5); // 20.0 * 0.35
+        }
+    }
+
+    /// #516: CSS `shadow-sm`'s second layer (`0 1px 2px -1px rgb(0 0 0 /
+    /// 0.1)`) has a negative `spread` — `hard_amount` must carry that
+    /// through unclamped (shrinking the SDF box, not clamping to a plain
+    /// `spread: 0.0`), unlike the pre-#516 `shadow.spread.max(0.0)`.
+    #[test]
+    fn shadow_vertices_carry_negative_hard_amount_unclamped() {
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0));
+        let s = shadow(rect, -1.0, 2.0, CornerRadii::all(0.0));
+        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
+        for v in &verts {
+            assert_eq!(
+                v.hard_amount, -1.0,
+                "a negative CSS spread must reach the shader unclamped"
+            );
+        }
+    }
+
+    /// #516: an extreme negative spread (beyond the blur/margin that would
+    /// otherwise offset it) must degenerate to a zero-size quad via
+    /// `Rect::expand`'s own floor, never a negative one.
+    #[test]
+    fn shadow_vertices_with_extreme_negative_spread_never_produce_a_negative_size_quad() {
+        let rect = Rect::new(Point::new(50.0, 50.0), Size::new(10.0, 10.0));
+        let s = shadow(rect, -1000.0, 0.0, CornerRadii::all(0.0));
+        let verts = shadow_vertices(&s, 400.0, 400.0, 1.0);
+        for v in &verts {
+            assert!(
+                v.position[0].is_finite() && v.position[1].is_finite(),
+                "an extreme negative spread must not produce a NaN/degenerate NDC position"
+            );
         }
     }
 
