@@ -490,6 +490,12 @@ pub struct WgpuLeafMeasure<'a> {
     /// Mirrors [`WalkOptions::slug_font_id_medium`] (#434) the same way
     /// `slug_font_id` mirrors [`WalkOptions::slug_font_id`].
     pub slug_font_id_medium: Option<FontId>,
+    /// Mirrors [`WalkOptions::viewport`]'s width (#437): the same
+    /// logical-pixel width `measure_text_field` resolves
+    /// [`WgpuTheme::input_for_viewport`] against, so the box it reserves
+    /// never disagrees with the font size `render_text_field` actually
+    /// paints at for the same frame.
+    pub viewport_width: f32,
 }
 
 impl WgpuLeafMeasure<'_> {
@@ -530,6 +536,29 @@ impl WgpuLeafMeasure<'_> {
         } else {
             TextAlign::Start
         };
+        self.measure_sized_text(content, font_size, line_height, align, max_width_px, weight)
+    }
+
+    /// [`Self::measure_text_inner`]'s glyph-layout core, factored out (#437)
+    /// so a caller with an explicit `font_size_px`/`line_height_px` already
+    /// in hand — [`Self::measure_text_field`], against
+    /// [`WgpuTheme::input_for_viewport`]'s resolved [`TextStyle`] — doesn't
+    /// have to round-trip through a [`TextVariant`] it doesn't have (and
+    /// `measure_text_field` calling `measure_text_inner(.., TextVariant::Body,
+    /// ..)` pre-#437 was exactly the bug: `text_font_size_px(Body, style)`
+    /// resolves a flat 16px unrelated to [`WgpuTheme::input`]'s own
+    /// 14px/16px — so a content-driven field's reserved width disagreed
+    /// with the font size `render_text_field` actually painted at,
+    /// regardless of viewport).
+    fn measure_sized_text(
+        &self,
+        content: &str,
+        font_size_px: f32,
+        line_height_px: f32,
+        align: TextAlign,
+        max_width_px: Option<f32>,
+        weight: FontWeight,
+    ) -> Measured {
         // #434: measure against the same face `expand_text_primitive` will
         // actually paint this weight with — a bold/medium-resolving
         // `FontId` falling back to `slug_font_id` (not `FontId::BITMAP`)
@@ -544,8 +573,8 @@ impl WgpuLeafMeasure<'_> {
         let spec = LayoutSpec {
             font_id,
             font_generation: 0,
-            font_size_px: font_size,
-            line_height_px: line_height,
+            font_size_px,
+            line_height_px,
             align: map_align(align),
             max_lines: None,
             hinting: HintingMode::None,
@@ -592,7 +621,7 @@ impl WgpuLeafMeasure<'_> {
             }
         }
         let width = max_width_px.map(|w| w.max(0.0)).unwrap_or(natural_width);
-        let height = line_height * (line_baselines.len().max(1) as f32);
+        let height = line_height_px * (line_baselines.len().max(1) as f32);
         Measured::new(width, height)
     }
 }
@@ -656,39 +685,58 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     /// width is normally container-driven (`max_width_px: Some`, a real
     /// `<input>` stretches to fill its row) — only a `None` max-content
     /// query (a Row's flex-basis measurement) falls back to content-driven
-    /// sizing, against whichever of `value`/`placeholder` is wider.
+    /// sizing, against whichever of `value`/`placeholder` is wider. Resolves
+    /// `input_style` via [`WgpuTheme::input_for_viewport`] against
+    /// `viewport_width` (#437), not the desktop-only [`WgpuTheme::input`] —
+    /// so a content-driven field's reserved width is measured against the
+    /// same `text_style.font_size_px`/`line_height_px`
+    /// `render_text_field` actually paints with this frame, whichever
+    /// breakpoint branch that is (see `measure_sized_text`'s own
+    /// doc for the bug this closes).
     fn measure_text_field(
         &self,
         value: &str,
         placeholder: &str,
-        style: &ResolvedStyle,
+        _style: &ResolvedStyle,
         max_width_px: Option<f32>,
     ) -> Measured {
-        let input_style = self.theme.input(false);
+        let input_style = self.theme.input_for_viewport(false, self.viewport_width);
         let height = self.theme.tokens.spacing.input_height;
         match max_width_px {
             Some(width) => Measured::new(width, height),
             None => {
-                // #434: `render_text_field` always paints at the input's
-                // own `body_style`-derived (regular) weight — never reads
-                // `style`'s resolved weight at all — so this measures
-                // against a fixed `Regular`, same reasoning as
-                // `measure_button`'s fixed `Medium` above.
+                // #437: measure against `input_style.text_style`'s own
+                // font size/line-height, not a `TextVariant`-derived one —
+                // `render_text_field` never reads `_style`'s resolved
+                // weight *or* `TextVariant::Body`'s flat (viewport-
+                // independent) 16px at all, it always paints at
+                // `WgpuTheme::input_for_viewport`'s own resolved
+                // `text_style`, so measuring against anything else is
+                // exactly the "measured box disagrees with painted font
+                // size" bug this issue exists to close (pre-#437, this
+                // measured a fixed `TextVariant::Body` size — 16px,
+                // unrelated to `WgpuTheme::input`'s 14px `md:text-sm` —
+                // regardless of viewport). Regular weight, same reasoning
+                // as `measure_button`'s fixed `Medium` above: the paint
+                // path never resolves a weight from `_style` either.
+                let text_style = input_style.text_style;
                 let value_width = self
-                    .measure_text_inner(
+                    .measure_sized_text(
                         value,
-                        TextVariant::Body,
-                        style,
+                        text_style.font_size_px,
+                        text_style.line_height_px,
+                        TextAlign::Start,
                         None,
                         crate::types::FontWeight::Regular,
                     )
                     .size
                     .width;
                 let placeholder_width = self
-                    .measure_text_inner(
+                    .measure_sized_text(
                         placeholder,
-                        TextVariant::Body,
-                        style,
+                        text_style.font_size_px,
+                        text_style.line_height_px,
+                        TextAlign::Start,
                         None,
                         crate::types::FontWeight::Regular,
                     )
@@ -988,6 +1036,7 @@ fn walk_app_tree_inner(
         slug_font_id: options.slug_font_id,
         slug_font_id_bold: options.slug_font_id_bold,
         slug_font_id_medium: options.slug_font_id_medium,
+        viewport_width: options.viewport.width,
     };
     let mut layout_result = mikui_layout::compute_layout(
         tree,
@@ -2064,10 +2113,20 @@ fn render_text_field(
 ) {
     let theme = ctx.theme;
     let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
+    // #437: resolved against the real viewport width this frame is laying
+    // out against, not always the desktop (`md:text-sm`) branch — matching
+    // whatever width `WgpuLeafMeasure::measure_text_field` reserved this
+    // node's box against.
     let (idle_style, active_style) = if field.invalid {
-        (theme.input_invalid(false), theme.input_invalid(true))
+        (
+            theme.input_invalid_for_viewport(false, ctx.viewport_width),
+            theme.input_invalid_for_viewport(true, ctx.viewport_width),
+        )
     } else {
-        (theme.input(false), theme.input(true))
+        (
+            theme.input_for_viewport(false, ctx.viewport_width),
+            theme.input_for_viewport(true, ctx.viewport_width),
+        )
     };
     // #457: fade the ring/stroke color from idle to focused chrome over
     // the shared text-field focus-ring fade — the second, oneshot,
@@ -2428,10 +2487,18 @@ mod tests {
     const BUTTON_HEIGHT_PX: f32 = 36.0;
 
     fn walk(core: &CoreMikui) -> WalkOutput {
+        walk_with_viewport(core, Size::new(800.0, 600.0))
+    }
+
+    /// [`walk`], but against a caller-chosen viewport (#437) instead of the
+    /// fixed 800×600 every other test uses — for tests that specifically
+    /// exercise viewport-width-dependent resolution (`WgpuTheme::
+    /// input_for_viewport`).
+    fn walk_with_viewport(core: &CoreMikui, viewport: Size) -> WalkOutput {
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = BitmapTextSystem::new();
         let options = WalkOptions {
-            viewport: Size::new(800.0, 600.0),
+            viewport,
             theme: WgpuTheme::default(),
             text_system: &text_system,
             slug_font_id: None,
@@ -3215,6 +3282,7 @@ mod tests {
             slug_font_id: None,
             slug_font_id_bold: None,
             slug_font_id_medium: None,
+            viewport_width: 1024.0,
         };
         let bitmap_width = bitmap_measure
             .measure_text(title, TextVariant::Heading2, &bold_style, None)
@@ -3229,6 +3297,7 @@ mod tests {
             slug_font_id: None,
             slug_font_id_bold: Some(bold_font_id),
             slug_font_id_medium: None,
+            viewport_width: 1024.0,
         };
         let bold_only_width = bold_only_measure
             .measure_text(title, TextVariant::Heading2, &bold_style, None)
@@ -3343,6 +3412,7 @@ mod tests {
             slug_font_id: Some(font_id),
             slug_font_id_bold: None,
             slug_font_id_medium: None,
+            viewport_width: 1024.0,
         };
 
         // U+1F642 (🙂) has no Slug outline in Abel, so it falls back to the
@@ -4445,6 +4515,126 @@ mod tests {
             rect.size.height,
             WgpuTheme::default().tokens.spacing.input_height
         );
+    }
+
+    /// #437: `WgpuLeafMeasure::measure_text_field`'s content-driven
+    /// (`max_width_px: None`) branch must measure `value`/`placeholder`
+    /// against the real resolved input font size for the measurer's own
+    /// `viewport_width` — not the pre-#437 bug of always measuring against
+    /// `TextVariant::Body`'s flat 16px (`text_font_size_px`'s lookup,
+    /// unrelated to `WgpuTheme::input`'s 14px `md:text-sm`), which stayed
+    /// wrong even at desktop widths. A wider resolved font (narrow
+    /// viewport's 16px `text-base`) must measure a wider box than the
+    /// narrower one (desktop's 14px `md:text-sm`) for the same content.
+    #[test]
+    fn measure_text_field_content_driven_width_tracks_the_viewport_resolved_font_size() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let narrow_measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 320.0,
+        };
+        let desktop_measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+        let narrow_width = narrow_measure
+            .measure_text_field("hello world", "", &style, None)
+            .size
+            .width;
+        let desktop_width = desktop_measure
+            .measure_text_field("hello world", "", &style, None)
+            .size
+            .width;
+
+        assert!(
+            narrow_width > desktop_width,
+            "narrow viewport's larger (16px) font must measure a wider box \
+             than desktop's smaller (14px) one for identical content \
+             (narrow={narrow_width}, desktop={desktop_width})"
+        );
+
+        // Pre-#437, both would have measured identically — a flat
+        // `TextVariant::Body` 16px regardless of `viewport_width` — so
+        // this specifically pins the *desktop* leg to the real `md:text-sm`
+        // font, not the bug's accidental-16px-everywhere value.
+        let expected_desktop_text_width = desktop_measure
+            .measure_sized_text(
+                "hello world",
+                14.0,
+                20.0,
+                TextAlign::Start,
+                None,
+                crate::types::FontWeight::Regular,
+            )
+            .size
+            .width;
+        let input_style = theme.input_for_viewport(false, 1024.0);
+        assert_eq!(
+            desktop_width,
+            expected_desktop_text_width + input_style.padding.left + input_style.padding.right
+        );
+    }
+
+    /// #437: `render_text_field` must paint its value text at
+    /// [`WgpuTheme::input_for_viewport`]'s real resolution for the walk's
+    /// own `WalkOptions::viewport` — shadcn's `text-base` (16px/24px)
+    /// below the `md:` breakpoint, `md:text-sm` (14px/20px) at/above it —
+    /// not always the pre-#437 desktop-only branch.
+    #[test]
+    fn text_field_value_text_resolves_the_viewport_aware_font_size() {
+        let core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+
+        let narrow = walk_with_viewport(&core, Size::new(320.0, 600.0));
+        let narrow_text = &text_primitives(&narrow.scene)[0];
+        assert_eq!(narrow_text.style.font_size_px, 16.0);
+        assert_eq!(narrow_text.style.line_height_px, 24.0);
+
+        let desktop = walk_with_viewport(&core, Size::new(1024.0, 600.0));
+        let desktop_text = &text_primitives(&desktop.scene)[0];
+        assert_eq!(desktop_text.style.font_size_px, 14.0);
+        assert_eq!(desktop_text.style.line_height_px, 20.0);
+    }
+
+    /// #437: the placeholder text (a separate `ctx.scene.text` call from
+    /// the value text — see `render_text_field`) must resolve the same
+    /// viewport-aware font size, since both are the same `InputStyle::
+    /// text_style`.
+    #[test]
+    fn text_field_placeholder_text_resolves_the_viewport_aware_font_size() {
+        let core =
+            CoreMikui::new().child(mikui_core::components::TextField::new("").placeholder("hi"));
+
+        let narrow = walk_with_viewport(&core, Size::new(320.0, 600.0));
+        let narrow_text = &text_primitives(&narrow.scene)[0];
+        assert_eq!(narrow_text.style.font_size_px, 16.0);
+
+        let desktop = walk_with_viewport(&core, Size::new(1024.0, 600.0));
+        let desktop_text = &text_primitives(&desktop.scene)[0];
+        assert_eq!(desktop_text.style.font_size_px, 14.0);
+    }
+
+    /// #437: an invalid field's value text must resolve the same
+    /// viewport-aware font size as a valid one — [`WgpuTheme::
+    /// input_invalid_for_viewport`] tracks [`WgpuTheme::input_for_viewport`]'s
+    /// own breakpoint, it doesn't pin the desktop branch.
+    #[test]
+    fn invalid_text_field_value_text_resolves_the_viewport_aware_font_size() {
+        let core =
+            CoreMikui::new().child(mikui_core::components::TextField::new("hi").invalid(true));
+
+        let narrow = walk_with_viewport(&core, Size::new(320.0, 600.0));
+        let narrow_text = &text_primitives(&narrow.scene)[0];
+        assert_eq!(narrow_text.style.font_size_px, 16.0);
     }
 
     /// Disabled chrome dims fill/stroke and registers a non-firing,

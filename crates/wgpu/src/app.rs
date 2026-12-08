@@ -2280,6 +2280,7 @@ impl WgpuApp {
                 self.text_system.as_ref(),
                 font_id,
                 &self.theme,
+                self.scene.viewport.width,
                 armed,
                 x,
             )
@@ -2318,6 +2319,7 @@ impl WgpuApp {
                 self.text_system.as_ref(),
                 font_id,
                 &self.theme,
+                self.scene.viewport.width,
                 Some(node_id),
                 x,
             )

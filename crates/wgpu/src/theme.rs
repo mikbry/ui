@@ -1132,29 +1132,59 @@ impl WgpuTheme {
         }
     }
 
+    /// Tailwind's default `md:` breakpoint (`48rem` at the 16px root shadcn
+    /// pins) — the exact cutoff its `Input` recipe's `text-base md:text-sm`
+    /// class pair switches on (#437). `mikui-wgpu` has no general `sm:`/`md:`
+    /// class-prefix implementation (`mikui-runtime`'s class-string parser
+    /// still documents those as a no-op — see `crates/runtime/src/style.rs`)
+    /// — this constant is Input-specific infra, not a step toward that
+    /// broader parser change, deferred to #473.
+    const INPUT_MD_BREAKPOINT_PX: f32 = 768.0;
+
     /// [`InputStyle`]'s own font-size resolution (#433), distinct from the
     /// generic [`Self::body_style`]: shadcn's real `Input` recipe sets
-    /// `text-base md:text-sm` (16px below Tailwind's `md:` breakpoint,
-    /// 14px at/above it), not a flat body-copy size unrelated to the
-    /// Input recipe. `mikui-wgpu`'s theme resolvers have no viewport-
-    /// width-aware breakpoint plumbing yet — `mikui-runtime`'s class-string
-    /// parser documents `sm:`/`md:` prefixes as a no-op (see
-    /// `crates/runtime/src/style.rs`) — so this always resolves to the
-    /// desktop (`md:text-sm`) value; the narrow-viewport `text-base`
-    /// branch is deferred (see the #433 PR description).
-    fn input_text_style(&self) -> TextStyle {
-        TextStyle {
+    /// `text-base md:text-sm` — 16px/24px line-height below
+    /// [`Self::INPUT_MD_BREAKPOINT_PX`], 14px/20px at/above it — not a flat
+    /// body-copy size unrelated to the Input recipe. `viewport_width` is the
+    /// same logical-pixel width [`WalkOptions::viewport`](crate::walker::WalkOptions::viewport)
+    /// carries; pass `f32::INFINITY` to force the desktop branch regardless
+    /// of width, which is what [`Self::input_text_style`] does for the ~15
+    /// pre-#437 call sites that have no viewport to hand.
+    fn input_text_style_for_width(&self, viewport_width: f32) -> TextStyle {
+        if viewport_width < Self::INPUT_MD_BREAKPOINT_PX {
+            // shadcn's `--text-base`/`--text-base--line-height`: 1rem
+            // (16px) with a `calc(1.5 / 1)` unitless line-height.
+            TextStyle {
+                font_size_px: 16.0,
+                line_height_px: 24.0,
+                ..self.body_style()
+            }
+        } else {
             // shadcn's `--text-sm`/`--text-sm--line-height`: 0.875rem
             // (14px) with a `calc(1.25 / 0.875)` unitless line-height.
-            font_size_px: 14.0,
-            line_height_px: 20.0,
-            ..self.body_style()
+            TextStyle {
+                font_size_px: 14.0,
+                line_height_px: 20.0,
+                ..self.body_style()
+            }
         }
     }
 
-    /// Text input chrome. `active` means focused for keyboard editing.
-    pub fn input(&self, active: bool) -> InputStyle {
-        let text_style = self.input_text_style();
+    /// [`Self::input_text_style_for_width`], forced to the desktop
+    /// (`md:text-sm`) branch (#433) — the resolution every pre-#437
+    /// `theme.input(active)`/`theme.input_invalid(active)` call site still
+    /// gets, since none of them has a real viewport width to hand. Callers
+    /// that do (today: `crate::walker`'s real paint/measure/hit-test paths)
+    /// use [`Self::input_for_viewport`]/[`Self::input_invalid_for_viewport`]
+    /// instead.
+    fn input_text_style(&self) -> TextStyle {
+        self.input_text_style_for_width(f32::INFINITY)
+    }
+
+    /// Shared [`InputStyle`] resolution for [`Self::input`] and
+    /// [`Self::input_for_viewport`] — identical except for which
+    /// `text_style` (and thus which centering `padding`) gets baked in.
+    fn input_resolve(&self, active: bool, text_style: TextStyle) -> InputStyle {
         // Vertical padding centers one line of `text_style` inside the
         // fixed `input_height` box (#433 review follow-up): a flat 1px
         // padding left most of a 36px-tall box above the text/caret, and
@@ -1227,6 +1257,32 @@ impl WgpuTheme {
         }
     }
 
+    /// Text input chrome. `active` means focused for keyboard editing.
+    /// Always resolves [`InputStyle::text_style`] to the desktop
+    /// (`md:text-sm`) branch (#433) — this method has no viewport width to
+    /// consult, so it can't do otherwise. The ~15 call sites across
+    /// `crate::builder`/`crate::components::text_field`/`crate::pointer`
+    /// that predate #437's viewport plumbing keep calling this unchanged;
+    /// [`Self::input_for_viewport`] is the #437 twin for callers (today:
+    /// `crate::walker`'s real paint/measure/hit-test paths) that do have one
+    /// — same "new method, not a changed signature" shape as
+    /// [`Self::input_invalid`] below.
+    pub fn input(&self, active: bool) -> InputStyle {
+        self.input_resolve(active, self.input_text_style())
+    }
+
+    /// [`Self::input`], but resolving [`InputStyle::text_style`] (and the
+    /// `padding` that centers it) against a real viewport width (#437)
+    /// instead of always assuming the desktop (`md:text-sm`) branch — see
+    /// `input_text_style_for_width`. `viewport_width` should be the
+    /// same logical-pixel width the caller laid out / is painting against
+    /// this frame (`WalkOptions::viewport.width` for `crate::walker`'s own
+    /// callers), so the font size this resolves never disagrees with the
+    /// one `WgpuLeafMeasure::measure_text_field` reserved layout space for.
+    pub fn input_for_viewport(&self, active: bool, viewport_width: f32) -> InputStyle {
+        self.input_resolve(active, self.input_text_style_for_width(viewport_width))
+    }
+
     /// Invalid-state text input chrome (#312 — the shadcn `aria-invalid`
     /// convention's wgpu visual treatment): [`Self::input`]'s chrome with
     /// the stroke swapped to `destructive` so an invalid field reads as
@@ -1237,6 +1293,17 @@ impl WgpuTheme {
     /// the pre-#312 `UiBuilder::number_row`) keep compiling unchanged.
     pub fn input_invalid(&self, active: bool) -> InputStyle {
         let mut style = self.input(active);
+        style.stroke = self.tokens.destructive;
+        style.stroke_width = style
+            .stroke_width
+            .max(self.tokens.spacing.stroke_width_hairline * 1.5);
+        style
+    }
+
+    /// [`Self::input_invalid`]'s #437 viewport-aware twin, mirroring how
+    /// [`Self::input_for_viewport`] relates to [`Self::input`].
+    pub fn input_invalid_for_viewport(&self, active: bool, viewport_width: f32) -> InputStyle {
+        let mut style = self.input_for_viewport(active, viewport_width);
         style.stroke = self.tokens.destructive;
         style.stroke_width = style
             .stroke_width
@@ -2369,6 +2436,97 @@ mod tests {
                 style.padding.top, style.padding.bottom,
                 "active={active}: vertical padding must be symmetric to center the line"
             );
+        }
+    }
+
+    /// #437: at/above the `md:` breakpoint, `input_for_viewport` must
+    /// resolve to exactly the same (desktop) [`InputStyle`] as the
+    /// pre-#437 [`WgpuTheme::input`] — no behavior change for the ~15
+    /// existing call sites that keep calling `input` directly.
+    #[test]
+    fn input_for_viewport_matches_input_at_and_above_the_md_breakpoint() {
+        let theme = WgpuTheme::default();
+        for active in [false, true] {
+            assert_eq!(
+                theme.input_for_viewport(active, 768.0),
+                theme.input(active),
+                "active={active}: exactly at the breakpoint must take the desktop branch"
+            );
+            assert_eq!(
+                theme.input_for_viewport(active, 1024.0),
+                theme.input(active),
+                "active={active}: comfortably above the breakpoint must match too"
+            );
+        }
+    }
+
+    /// #437: below the `md:` breakpoint, `input_for_viewport` must switch
+    /// to shadcn's `text-base` branch (16px/24px) instead of `input`'s
+    /// always-desktop `md:text-sm` (14px/20px) — the load-bearing behavior
+    /// this issue adds. `padding` must re-center on the new line height too,
+    /// not just the font size.
+    #[test]
+    fn input_for_viewport_resolves_text_base_below_the_md_breakpoint() {
+        let theme = WgpuTheme::default();
+        for active in [false, true] {
+            let narrow = theme.input_for_viewport(active, 767.99);
+            assert_eq!(narrow.text_style.font_size_px, 16.0, "active={active}");
+            assert_eq!(narrow.text_style.line_height_px, 24.0, "active={active}");
+            assert_ne!(
+                narrow.text_style.font_size_px,
+                theme.input(active).text_style.font_size_px,
+                "active={active}: must differ from the desktop-only `input` resolution"
+            );
+            let text_rect_height =
+                theme.tokens.spacing.input_height - narrow.padding.top - narrow.padding.bottom;
+            assert!(
+                (text_rect_height - narrow.text_style.line_height_px).abs() < 0.01,
+                "active={active}: narrow padding must still center the (taller) line"
+            );
+        }
+    }
+
+    /// #437: `input_for_viewport`'s viewport-width axis changes only
+    /// `text_style`/`padding` — every color/geometry field it shares with
+    /// `input` (fill, stroke, corner radius, …) must stay byte-for-byte
+    /// identical regardless of width, for both focus states.
+    #[test]
+    fn input_for_viewport_leaves_every_non_text_field_unchanged() {
+        let theme = WgpuTheme::default();
+        for active in [false, true] {
+            let desktop = theme.input(active);
+            let narrow = theme.input_for_viewport(active, 320.0);
+            assert_eq!(narrow.fill, desktop.fill, "active={active}");
+            assert_eq!(narrow.stroke, desktop.stroke, "active={active}");
+            assert_eq!(narrow.stroke_width, desktop.stroke_width, "active={active}");
+            assert_eq!(
+                narrow.corner_radius, desktop.corner_radius,
+                "active={active}"
+            );
+            assert_eq!(narrow.text_color, desktop.text_color, "active={active}");
+            assert_eq!(
+                narrow.selection_fill, desktop.selection_fill,
+                "active={active}"
+            );
+            assert_eq!(narrow.caret_color, desktop.caret_color, "active={active}");
+        }
+    }
+
+    /// #437: `input_invalid_for_viewport` must track `input_for_viewport`'s
+    /// own font-size switch exactly (an invalid field's text doesn't get a
+    /// different breakpoint than a valid one), while keeping the
+    /// destructive-stroke treatment [`WgpuTheme::input_invalid`] applies.
+    #[test]
+    fn input_invalid_for_viewport_tracks_the_same_breakpoint_with_a_destructive_stroke() {
+        let theme = WgpuTheme::default();
+        for active in [false, true] {
+            let narrow = theme.input_invalid_for_viewport(active, 320.0);
+            assert_eq!(
+                narrow.text_style,
+                theme.input_for_viewport(active, 320.0).text_style,
+                "active={active}"
+            );
+            assert_eq!(narrow.stroke, theme.tokens.destructive, "active={active}");
         }
     }
 }
