@@ -999,6 +999,19 @@ impl Default for WgpuTheme {
             // the live fixture; flagged on the issue itself and in this
             // PR's own description.
             //
+            // The issue's own Fix #2 also asked to verify the `blur_radius
+            // * 0.35` translation factor empirically rather than trust it
+            // by construction at this new, much smaller magnitude. Done:
+            // a real headless-Chrome render of the literal CSS (`0 1px 2px
+            // 0 rgb(0 0 0 / 0.05)` on a plain div, no Tailwind involved)
+            // was compared byte-for-byte against this renderer's own
+            // output at the same probe column, both one row at a time
+            // through the shifted edge. They agree to within ~1/255 at
+            // every row — the existing `* 0.35` conversion (already used
+            // by every other `blur_radius` in this crate) needed no
+            // retune at this magnitude. See this PR's own description for
+            // the full byte table and methodology.
+            //
             // #442: the `color` literal below is therefore only ever
             // consumed for its alpha — `WgpuTheme::card_elevated` re-derives
             // the actual hue from `surface`'s own luma
@@ -2072,7 +2085,7 @@ mod tests {
     /// same values' real on-screen effect, but only run under `gpu-tests
     /// + slug` on CI's Lavapipe runner.
     #[test]
-    fn card_shadow_token_is_pinned_to_shadcn_shadow_sms_literal_css_numbers() {
+    fn card_shadow_token_is_pinned_to_the_issues_literal_css_numbers() {
         let theme = WgpuTheme::default();
         assert_eq!(
             theme.tokens.card_shadow,
@@ -2111,8 +2124,8 @@ mod tests {
         // unavoidable at any stronger alpha).
         //
         // #507 dropped `card_shadow.color.a`'s shipped default from
-        // `0.35` to `0.05` (shadcn `shadow-sm`'s own alpha, undoing #430's
-        // compensating overtune) — purely mechanically, through
+        // `0.35` to `0.05` (the issue's cited `shadow-sm` alpha, undoing
+        // #430's compensating overtune) — purely mechanically, through
         // `elevation_shadow_color`'s existing `alpha / CALIBRATION_ALPHA`
         // scale, this moves the derived target from ≈`0.002852` to
         // ≈`0.000362` (see that function's own doc for the derivation).

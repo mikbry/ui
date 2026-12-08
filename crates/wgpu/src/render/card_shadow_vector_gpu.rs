@@ -82,15 +82,22 @@
 //! #507's updated/added tests below were authored on a host with no
 //! Vulkan ICD, so none of this file's own `#[test]`s (locked to
 //! `wgpu::Backend::Vulkan` by [`harness`], matching CI's Lavapipe runner)
-//! could run there. Every byte value and assertion was instead confirmed
-//! against a real GPU readback by temporarily swapping `harness`'s
-//! backend for `wgpu::Backends::METAL` (macOS's native backend) in a
-//! scratch, never-committed test exercising the exact same scene
-//! construction as the real assertions below. Metal and Lavapipe are
-//! different renderers — this doesn't guarantee byte-for-byte agreement
-//! with CI's own readback — but it replaces "derived by hand from the
-//! shader's own formula" with "measured on a real GPU, same shader, same
-//! scene", for every assertion that follows.
+//! could run there. The three rewritten/added tests'
+//! (`card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_
+//! symmetric_halo`, `card_shadow_never_ties_or_exceeds_the_card_on_the_
+//! dark_default_surface`, `card_shadow_falloff_is_a_real_gradient_not_a_
+//! second_flat_band`) specific byte assertions were spot-checked against
+//! a real GPU readback, by temporarily swapping `harness`'s backend for
+//! `wgpu::Backends::METAL` (macOS's native backend) in a scratch, never-
+//! committed test exercising the exact same scene construction each
+//! assertion reads. Metal and Lavapipe are different renderers — this
+//! doesn't guarantee byte-for-byte agreement with CI's own readback — but
+//! it replaced two genuinely wrong hand-derived predictions (a pixel-
+//! center rounding error, and this module's doc elsewhere on the real
+//! card's own border contaminating a probe row) with real measured
+//! values before they shipped. The falloff-sweep test and the device-
+//! pixel-ratio test below were not independently re-verified this way —
+//! their own logic doesn't depend on `card_shadow`'s specific magnitude.
 
 use super::offscreen::OffscreenRenderer;
 use super::shadow::{
@@ -282,8 +289,10 @@ fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
 /// band), and #481 already fixed that shape bug without retuning the
 /// token — so by the time #507 was filed, `card_shadow` was painting a
 /// large, diffuse, symmetric halo roughly an order of magnitude stronger
-/// than shadcn's own reference `shadow-sm` (`0 1px 2px 0 rgb(0 0 0 /
-/// 0.05)`). #507 retunes to that literal reference and adds the
+/// than the issue's cited `shadow-sm` reference (`0 1px 2px 0 rgb(0 0 0 /
+/// 0.05)` — see `theme.rs`'s `card_shadow` doc for a naming note: this is
+/// `shadow-xs` in this repo's own pinned Tailwind v4 fixture). #507
+/// retunes to that literal reference and adds the
 /// directional `offset_y` #481's real falloff finally makes legible, so
 /// this test's job inverts: prove the magnitude is back down near
 /// shadcn's own near-invisible numbers (the #430 floor, read backwards,
@@ -308,9 +317,11 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
     // The ceiling itself: #430's overtune (`spread: 2.0, blur_radius: 10.0`
     // => `expand_amount` 5.5px, `effective_alpha` 0.21) must not creep back
     // in now that #481's real falloff makes even a tiny token legible —
-    // shadcn's own `shadow-sm` blur-radius is `2px`, giving `expand_amount
-    // = 0.7px` at this renderer's existing `blur_radius * 0.35` falloff
-    // conversion.
+    // the issue's cited blur-radius is `2px`, giving `expand_amount =
+    // 0.7px` at this renderer's existing `blur_radius * 0.35` falloff
+    // conversion — confirmed against a real headless-Chrome render of
+    // the same CSS literal (see this PR's own description for the
+    // byte-level comparison).
     assert!(
         expand_amount < 2.0,
         "card_shadow's expand_amount regressed back toward #430's \
@@ -501,8 +512,8 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
     // everywhere, near or far from the card's edge — see above), but
     // kept for when a stronger, backend-safe alpha becomes available
     // (#464): still must never tie or exceed `card_interior`. `#507:
-    // card_shadow`'s own `expand_amount` is now sub-pixel (shadcn
-    // `shadow-sm`'s `blur_radius: 2.0` gives `0.7px`, down from
+    // card_shadow`'s own `expand_amount` is now sub-pixel (the issue's
+    // cited `blur_radius: 2.0` gives `0.7px`, down from
     // pre-#507's `5.5px`), so `expand_amount.floor() as u32` is `0` and a
     // plain `- 1` would underflow. `.max(1)` (not just `saturating_sub`)
     // floors `far_edge` at `1` — the same column `halo_near` already
@@ -1084,8 +1095,8 @@ fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surfa
 /// `offset` *shape*, to prove the falloff is still a real gradient, not a
 /// second flat band.
 ///
-/// #507 shrank `card_shadow` to shadcn's own `shadow-sm` (`spread: 0.0,
-/// blur_radius: 2.0` — `expand_amount` 0.7px, down from pre-#507's
+/// #507 shrank `card_shadow` to the issue's cited `shadow-sm` reference
+/// (`spread: 0.0, blur_radius: 2.0` — `expand_amount` 0.7px, down from pre-#507's
 /// `spread: 2.0, blur_radius: 10.0` / 5.5px), which pulls the entire
 /// falloff inside a single logical pixel — real, but with margins (a
 /// couple of 8-bit bytes) too thin at the token's own `alpha: 0.05` to
