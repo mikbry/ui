@@ -56,7 +56,7 @@
 use super::offscreen::OffscreenRenderer;
 use super::{scene_vector_paths, vector_path_paints, INTERMEDIATE_FORMAT};
 use crate::components;
-use crate::theme::WgpuTheme;
+use crate::theme::{ShadowStyle, WgpuTheme};
 use crate::types::{Color, CornerRadii, Point, Rect, Scene, Shadow, Size};
 use mikui_vector2d_wgpu::SlugAdapter;
 
@@ -398,6 +398,58 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
     );
 }
 
+/// Renders exactly one `Shadow` (no card/panel fill or border on top of
+/// it) into a `W`x`H` target cleared to `clear`, via `components::shadow::
+/// emit_shadow` directly — isolates the shadow's own composited output
+/// from any fill that would otherwise paint over (and swamp) a probe
+/// pixel. Shared by every test below that reads back a shadow-only pixel.
+fn render_shadow_only(shadow: Shadow, clear: wgpu::Color) -> Vec<u8> {
+    let mut scene = Scene::new(Size::new(W as f32, H as f32));
+    crate::components::shadow::emit_shadow(&mut scene, shadow);
+    let paths = scene_vector_paths(&scene.primitives);
+    let paints = vector_path_paints(&paths);
+
+    let renderer = harness();
+    let mut encoder = renderer
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("shadow-only test encoder"),
+        });
+    {
+        let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+        let prepared = adapter
+            .prepare_path_paints(
+                renderer.device(),
+                renderer.queue(),
+                [W as f32, H as f32],
+                1.0,
+                &paints,
+            )
+            .expect("a shadow must produce drawable geometry");
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shadow-only test pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: renderer.view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        adapter.draw(&mut pass, &prepared);
+    }
+    renderer.queue().submit(Some(encoder.finish()));
+    renderer
+        .read_rgba()
+        .expect("offscreen readback must succeed")
+}
+
 /// #481 round 3 (PR #490 review): splitting one visible `effective_alpha`
 /// across `BLUR_LAYERS` identically-sized layers can round *every single
 /// one* of them away to nothing on this renderer's 8-bit intermediate
@@ -453,51 +505,7 @@ fn faint_shadow_stays_visible_across_the_blur_radius_zero_to_positive_transition
             corner_radii: CornerRadii::all(0.0),
         };
 
-        let mut scene = Scene::new(Size::new(W as f32, H as f32));
-        crate::components::shadow::emit_shadow(&mut scene, shadow);
-        let paths = scene_vector_paths(&scene.primitives);
-        let paints = vector_path_paints(&paths);
-
-        let renderer = harness();
-        let mut encoder =
-            renderer
-                .device()
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("faint-shadow-visibility test encoder"),
-                });
-        {
-            let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
-            let prepared = adapter
-                .prepare_path_paints(
-                    renderer.device(),
-                    renderer.queue(),
-                    [W as f32, H as f32],
-                    1.0,
-                    &paints,
-                )
-                .expect("a faint shadow must still produce drawable geometry");
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("faint-shadow-visibility test pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: renderer.view(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            adapter.draw(&mut pass, &prepared);
-        }
-        renderer.queue().submit(Some(encoder.finish()));
-        let pixels = renderer
-            .read_rgba()
-            .expect("offscreen readback must succeed");
+        let pixels = render_shadow_only(shadow, wgpu::Color::WHITE);
 
         let halo = texel(&pixels, probe_x, probe_y);
         assert!(
@@ -517,4 +525,180 @@ fn faint_shadow_stays_visible_across_the_blur_radius_zero_to_positive_transition
              clear color"
         );
     }
+}
+
+/// #481 round 4 (PR #490 review): a fourth review round found yet another
+/// 8-bit-quantization variant in this same family — this one specific to
+/// a near-background (not necessarily low-`alpha`) shadow color, e.g. a
+/// black shadow over a near-black surface, where each 8-bit blend step
+/// moves a pixel by roughly `alpha * |shadow_color - background|`, not
+/// `alpha` alone — so a loud-`alpha` token can *still* round away per
+/// layer if the color/background pair is low-contrast. Rounds 1-3 each
+/// fixed one reviewer-found configuration (loud spread vs. blur tapering,
+/// then low alpha on white) without a general guarantee; rather than
+/// speculatively tune thresholds again for this new configuration, this
+/// pins the one invariant that must hold for every token this project
+/// actually ships: on both the light and dark default theme surfaces, a
+/// point deep inside `card_shadow`'s and `panel`/`glass_panel`/
+/// `toast_stack`'s shared `shadow` token's (#463) own `spread` core must
+/// never read *fainter* (closer to the background) than main's pre-#481
+/// single-flat-layer behavior did at that same point, against that same
+/// background. #481's whole premise is a *softer falloff beyond* the
+/// hard core, never a weaker core — if this holds for every shipped
+/// token, rounds 3/4's reviewer-found configurations are real but
+/// *unshipped* precision-loss cases (#464's family), not regressions this
+/// PR needs to chase further.
+/// One case of `layered_shadow_never_reads_fainter_...`'s invariant: runs
+/// `token`'s shadow through `render_shadow_only` against `clear`, and
+/// through the pre-#481 single-flat-layer equivalent against the same
+/// `clear`, then asserts the new (layered) render is never closer to the
+/// real (also GPU-read-back) background byte than the old one was, on any
+/// channel, at a point deep inside the shadow's own `spread` core.
+/// Strict `>=` — no tolerance — per the invariant as specified: a layered
+/// render tying the old byte is fine, one byte fainter is not.
+fn assert_spread_core_not_fainter_than_pre_481(
+    label: &str,
+    token: ShadowStyle,
+    clear: wgpu::Color,
+) {
+    let rect = test_rect();
+    let probe_x = rect.origin.x as u32 + (rect.size.width as u32) / 2;
+    let probe_y = rect.origin.y as u32 + (rect.size.height as u32) / 2;
+
+    let shadow = Shadow {
+        rect,
+        blur_radius: token.blur_radius,
+        spread: token.spread,
+        color: token.color,
+        corner_radii: CornerRadii::all(0.0),
+    };
+    let new_pixels = render_shadow_only(shadow, clear);
+    let new_byte = texel(&new_pixels, probe_x, probe_y);
+
+    // The pre-#481 shape: one flat layer at the *full* `expand_amount`
+    // (not just `spread`) and the full, un-split `effective_alpha` —
+    // `emit_shadow`'s own `blur_radius <= 0.0` fast path reconstructs this
+    // exactly when fed a synthetic `Shadow` whose `spread` is already the
+    // combined amount (same duplicated formula `shadow.rs` and
+    // `tessellation.rs` each already carry their own copy of, and this
+    // file's own `card_shadow_never_ties_or_exceeds_...` test above
+    // duplicates too).
+    let old_equivalent = Shadow {
+        spread: shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35,
+        blur_radius: 0.0,
+        ..shadow
+    };
+    let old_pixels = render_shadow_only(old_equivalent, clear);
+    let old_byte = texel(&old_pixels, probe_x, probe_y);
+
+    // No shadow at all, same clear — the real background byte this
+    // format/pipeline actually produces, rather than hand-converting
+    // `clear`'s own f64s (avoids assuming this renderer's exact
+    // sRGB/linear rounding instead of reading it back for real).
+    let background_only = Shadow {
+        color: token.color.with_alpha(0.0),
+        ..shadow
+    };
+    let background_pixels = render_shadow_only(background_only, clear);
+    let background = texel(&background_pixels, probe_x, probe_y);
+
+    for ch in 0..3 {
+        let bg = background[ch] as i32;
+        let new_dist = (new_byte[ch] as i32 - bg).abs();
+        let old_dist = (old_byte[ch] as i32 - bg).abs();
+        assert!(
+            new_dist >= old_dist,
+            "{label}: layered shadow regressed inside the spread core on \
+             channel {ch} — pre-#481 single layer read {old_byte:?} \
+             ({old_dist} from background {background:?}), #481's layered \
+             version reads {new_byte:?} ({new_dist} from background) — \
+             fainter than main's own shipped behavior"
+        );
+    }
+}
+
+/// #481 round 4 (PR #490 review): a fourth review round found yet another
+/// 8-bit-quantization variant in this same family — this one specific to
+/// a near-background (not necessarily low-`alpha`) shadow color, e.g. a
+/// black shadow over a near-black surface, where each 8-bit blend step
+/// moves a pixel by roughly `alpha * |shadow_color - background|`, not
+/// `alpha` alone — so a loud-`alpha` token can *still* round away per
+/// layer if the color/background pair is low-contrast. Rounds 1-3 each
+/// fixed one reviewer-found configuration (loud spread vs. blur tapering,
+/// then low alpha on white) without a general guarantee; rather than
+/// speculatively tune thresholds again for this new configuration, these
+/// four tests pin the one invariant that must hold for every token this
+/// project actually ships: on both the light and dark default theme
+/// surfaces, a point deep inside `card_shadow`'s and `panel`/
+/// `glass_panel`/`toast_stack`'s shared `shadow` token's (#463 — all three
+/// resolve `self.tokens.shadow` unmodified, so `panel`'s own case stands
+/// in for all three) own `spread` core must never read *fainter* (closer
+/// to the background) than main's pre-#481 single-flat-layer behavior did
+/// at that same point, against that same background. #481's whole premise
+/// is a *softer falloff beyond* the hard core, never a weaker core — if
+/// this holds for every shipped token, rounds 3/4's reviewer-found
+/// configurations are real but *unshipped* precision-loss cases (#464's
+/// family), not regressions this PR needs to chase further. Four separate
+/// `#[test]`s, not a loop over cases, so a failure in one case doesn't
+/// hide whether the other three pass or fail.
+#[test]
+fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surface() {
+    let theme = light_surface_theme();
+    let token = theme
+        .card_elevated()
+        .shadow
+        .expect("card_elevated always sets a shadow");
+    let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
+    let clear = wgpu::Color {
+        r: r as f64,
+        g: g as f64,
+        b: b as f64,
+        a: 1.0,
+    };
+    assert_spread_core_not_fainter_than_pre_481("card_shadow, light surface", token, clear);
+}
+
+#[test]
+fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surface() {
+    let theme = WgpuTheme::default();
+    let token = theme
+        .card_elevated()
+        .shadow
+        .expect("card_elevated always sets a shadow");
+    let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
+    let clear = wgpu::Color {
+        r: r as f64,
+        g: g as f64,
+        b: b as f64,
+        a: 1.0,
+    };
+    assert_spread_core_not_fainter_than_pre_481("card_shadow, dark surface", token, clear);
+}
+
+#[test]
+fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surface() {
+    let theme = light_surface_theme();
+    let token = theme.tokens.shadow;
+    let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
+    let clear = wgpu::Color {
+        r: r as f64,
+        g: g as f64,
+        b: b as f64,
+        a: 1.0,
+    };
+    assert_spread_core_not_fainter_than_pre_481("panel shadow, light surface", token, clear);
+}
+
+#[test]
+fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surface() {
+    let theme = WgpuTheme::default();
+    let token = theme.tokens.shadow;
+    let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
+    let clear = wgpu::Color {
+        r: r as f64,
+        g: g as f64,
+        b: b as f64,
+        a: 1.0,
+    };
+    assert_spread_core_not_fainter_than_pre_481("panel shadow, dark surface", token, clear);
 }
