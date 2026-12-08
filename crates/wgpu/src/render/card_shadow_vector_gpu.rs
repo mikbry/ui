@@ -65,6 +65,16 @@
 //! other. This file's own helpers were rewritten to drive that pipeline
 //! directly instead of `mikui_vector2d_wgpu::SlugAdapter`.
 //!
+//! #481 round 9 found a narrower bug in the round 8 shader itself (not a
+//! compositing-seam bug — a sign the layering-vs-analytic architecture
+//! change was itself sound): the analytic-AA fringe's width was a fixed
+//! logical-pixel constant, feathering a hard edge across more than one
+//! *physical* pixel on any host rendering at a device pixel ratio above
+//! `1.0`. Fixed in `shadow.wgsl` by deriving the fringe from `fwidth`
+//! instead; [`render_shadow_at_scale`] and
+//! `analytic_aa_fringe_stays_pixel_sharp_at_2x_and_3x_device_scale` below
+//! are this round's own regression coverage.
+//!
 //! Dual-gated like [`super::card_vector_gpu`] (`gpu-tests` + `slug`) —
 //! `card()`'s own fill/border is still slug-only `VectorPath` geometry;
 //! only the shadow half of what this file renders is feature-independent.
@@ -521,6 +531,147 @@ fn render_shadow_only_with(
     renderer
         .read_rgba()
         .expect("offscreen readback must succeed")
+}
+
+/// Renders exactly one `Shadow` at a simulated device pixel ratio of
+/// `scale`: `shadow_vertices` is fed `logical_w`/`logical_h` (the scene's
+/// own *logical* viewport, exactly as every real renderer path calls it —
+/// `render::mod.rs`'s own `device_pixel_ratio` is `physical / logical`),
+/// but the actual offscreen target is `logical_w * scale` ×
+/// `logical_h * scale` *physical* pixels — the same split a real `scale`-
+/// above-`1.0` host (`mikui-web`'s `webgpu-canvas`, #481 round 9 review)
+/// puts between its CSS size and its actual surface size. Returns the
+/// tightly-packed RGBA8 readback plus the physical width/height to index
+/// it with — unlike every other helper in this file, which always renders
+/// into the fixed `W`×`H` physical target `W`/`H` apply to.
+fn render_shadow_at_scale(
+    shadow: Shadow,
+    logical_w: f32,
+    logical_h: f32,
+    scale: f32,
+    clear: wgpu::Color,
+) -> (Vec<u8>, u32, u32) {
+    let physical_w = (logical_w * scale).round() as u32;
+    let physical_h = (logical_h * scale).round() as u32;
+    let renderer = OffscreenRenderer::new(physical_w, physical_h)
+        .expect("offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner");
+
+    let pipeline = build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
+    let vertices = shadow_vertices(&shadow, logical_w, logical_h);
+    let buffer = shadow_vertex_buffer(renderer.device(), &vertices)
+        .expect("a shadow always produces 6 vertices");
+
+    let mut encoder = renderer
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("shadow-at-scale test encoder"),
+        });
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shadow-at-scale test pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: renderer.view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..vertices.len() as u32, 0..1);
+    }
+    renderer.queue().submit(Some(encoder.finish()));
+    let pixels = renderer
+        .read_rgba()
+        .expect("offscreen readback must succeed");
+    (pixels, physical_w, physical_h)
+}
+
+/// #481 round 9 review: `shadow.wgsl`'s analytic-AA fringe was a fixed
+/// `0.5`/`1.0`-logical-pixel constant, not device-scale-aware — on a host
+/// rendering at a device pixel ratio above `1.0` (one logical pixel
+/// spanning more than one physical pixel), that fixed-width ramp feathers
+/// a hard (`blur_radius: 0.0`) edge across `scale` physical pixels instead
+/// of one. Fixed by deriving the fringe width from `fwidth(s)` (the GPU's
+/// own screen-space derivative) instead of a constant — this proves that
+/// fix holds at `scale` values above `1.0`, not just the `1.0` every other
+/// test in this file renders at.
+///
+/// A hard vertical edge (zero corner radii, mid-height probe row, well
+/// away from any corner) with no blur at all: at the *bug*'s shape, the
+/// transition band from full black to full white would span roughly
+/// `scale` physical pixels; at the *fix*'s shape, it spans at most two
+/// (one for the ramp itself, one more only if the true edge happens to
+/// land exactly between two physical pixel centers) — a count that must
+/// not grow with `scale`. Counting "partial" pixels (strictly between
+/// near-black and near-white, with a tolerance wide enough to not count
+/// genuine antialiasing as background/foreground, but narrow enough that
+/// the pre-fix bug's feathering — ~25% coverage a full pixel away from
+/// the edge, the reviewer's own repro number — still counts as partial)
+/// is a scale-independent way to assert that.
+#[test]
+fn analytic_aa_fringe_stays_pixel_sharp_at_2x_and_3x_device_scale() {
+    let logical_w = 64.0_f32;
+    let logical_h = 64.0_f32;
+    // A straight vertical edge at a deliberately non-pixel-aligned logical
+    // x (`40.25`) so the edge never lands exactly on a physical pixel
+    // boundary at any of the scales below — the worst case for a
+    // scale-aware ramp, and the case most likely to expose a scale-
+    // dependent feathering regression.
+    let rect = Rect::new(Point::new(8.0, 8.0), Size::new(32.25, 32.0));
+    let shadow = Shadow {
+        rect,
+        blur_radius: 0.0,
+        spread: 0.0,
+        color: Color::rgba(0.0, 0.0, 0.0, 1.0),
+        corner_radii: CornerRadii::all(0.0),
+    };
+    let edge_logical_x = rect.origin.x + rect.size.width; // 40.25
+    let probe_logical_y = rect.origin.y + rect.size.height / 2.0; // mid-height, no corners nearby
+
+    for scale in [1.0_f32, 2.0, 3.0] {
+        let (pixels, physical_w, _physical_h) =
+            render_shadow_at_scale(shadow, logical_w, logical_h, scale, wgpu::Color::WHITE);
+        let y = (probe_logical_y * scale) as u32;
+        let edge_x = (edge_logical_x * scale) as u32;
+
+        let texel_at = |x: u32| -> u8 {
+            let idx = ((y * physical_w + x) * 4) as usize;
+            pixels[idx]
+        };
+
+        // A window comfortably spanning the worst pre-fix feather width
+        // (`scale` physical pixels) on either side of the edge.
+        let span = scale.ceil() as i64 + 2;
+        let mut partial_count = 0;
+        let mut samples = Vec::new();
+        for d in -span..=span {
+            let x = edge_x as i64 + d;
+            if x < 0 || x as u32 >= physical_w {
+                continue;
+            }
+            let byte = texel_at(x as u32);
+            samples.push((d, byte));
+            if byte > 15 && byte < 240 {
+                partial_count += 1;
+            }
+        }
+
+        eprintln!("aa fringe @ scale {scale}: edge_x={edge_x} samples={samples:?}");
+        assert!(
+            partial_count <= 2,
+            "scale {scale}: expected the AA fringe to span at most 2 \
+             physical pixels, found {partial_count} partial-coverage \
+             pixels near the edge — samples (offset, byte): {samples:?}"
+        );
+    }
 }
 
 /// A faint shadow must stay visible across the `blur_radius` zero-to-

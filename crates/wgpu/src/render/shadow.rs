@@ -70,9 +70,13 @@ pub(crate) fn shadow_vertices(shadow: &Shadow, width: f32, height: f32) -> [Shad
 
     let hard_amount = shadow.spread.max(0.0);
     let blur_extent = shadow.blur_radius.max(0.0) * 0.35;
-    // One extra pixel past the falloff's own outer edge (`s == w + 0.5` in
-    // `shadow.wgsl`) so its analytic-AA fringe is never cut off by the
-    // drawn quad's own boundary.
+    // One extra logical pixel past the falloff's own outer edge
+    // (`s == w + aa * 0.5` in `shadow.wgsl`) so its analytic-AA fringe is
+    // never cut off by the drawn quad's own boundary — `aa` there is at
+    // most ~1 logical pixel for any device pixel ratio >= 1 (the only
+    // ratio a real host ever uses), the same bound this fixed 1.0 margin
+    // already assumed before `aa` became device-scale-aware (#481 round
+    // 9).
     let margin = 1.0;
     let quad = shadow.rect.expand(hard_amount + blur_extent + margin);
 

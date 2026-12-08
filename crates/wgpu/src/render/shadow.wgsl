@@ -94,15 +94,36 @@ fn shadow_color(input: VertexOutput) -> vec4<f32> {
     // `s`: distance to the *spread*-expanded boundary (negative inside).
     // `w`: the blur falloff's own width — `0.0` for a pure `spread` with no
     // blur at all, in which case the clamp below degenerates to exactly a
-    // 1px analytic-AA edge at `s == 0`, identical in shape to every other
-    // coverage mask in this crate (`image.wgsl`'s own `clamp(0.5 - sdf, 0,
-    // 1)`) and to what a single flat `blur_radius: 0.0` layer already
-    // painted pre-#481 — so `blur_radius` going from exactly `0.0` to a
-    // tiny positive value changes this denominator by a negligible
-    // fraction, not a whole extra composited layer (#481 round 7's bug).
+    // one-physical-pixel analytic-AA edge at `s == 0`, identical in shape
+    // to every other coverage mask in this crate (`image.wgsl`'s own
+    // `clamp(0.5 - sdf, 0, 1)`) and to what a single flat `blur_radius:
+    // 0.0` layer already painted pre-#481 — so `blur_radius` going from
+    // exactly `0.0` to a tiny positive value changes this denominator by a
+    // negligible fraction, not a whole extra composited layer (#481 round
+    // 7's bug).
     let s = sdf - input.hard_amount;
     let w = max(input.blur_extent, 0.0);
-    let coverage = 1.0 - clamp((s + 0.5) / (w + 1.0), 0.0, 1.0);
+    // `s`, `w`, and `hard_amount` are all authored in the shadow's own
+    // *logical*-pixel space (`render::shadow::shadow_vertices`'s own
+    // `local_pos`/`rect_size`), not the framebuffer's physical-pixel grid
+    // — on a host that renders at a device pixel ratio above 1 (`mikui-
+    // web`'s `webgpu-canvas`, #481 round 9 review), one logical pixel
+    // spans more than one physical pixel, so a *fixed* `0.5`/`1.0`
+    // fringe-width constant here would feather a hard edge across that
+    // many physical pixels instead of one. `fwidth(s)` reads the GPU's own
+    // screen-space derivative of `s` — how much `s` actually changes
+    // across one physical pixel step, at whatever the real device pixel
+    // ratio is — so scaling the fringe by it keeps the ramp exactly one
+    // physical pixel wide at any scale, with no device-pixel-ratio value
+    // threaded in from the CPU side at all. Already proven to work on
+    // this crate's CI Lavapipe/Vulkan backend by `mikui-vector2d-wgpu`'s
+    // `slug.wgsl`, which derives its own glyph-coverage AA the same way.
+    // `max(..., 1e-4)` only guards the division below against a
+    // theoretical zero-gradient fragment; `sd_round_box`'s gradient
+    // magnitude is 1 almost everywhere, so `fwidth(s)` is never actually
+    // near zero in practice.
+    let aa = max(fwidth(s), 0.0001);
+    let coverage = 1.0 - clamp((s + aa * 0.5) / (w + aa), 0.0, 1.0);
 
     let alpha = input.color.a * coverage;
     return vec4<f32>(input.color.rgb, alpha);

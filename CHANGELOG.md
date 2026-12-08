@@ -992,6 +992,28 @@ breaking changes can land on minor bumps).
   fourth, synthetic "stress" token in its own sweep — a seam at the old
   core/ring boundary would show up as a monotonicity violation at that
   exact distance, so this is a direct, not incidental, regression guard.
+  A further review round (round 9) found a narrower bug in the analytic
+  shader itself rather than the layering-vs-analytic architecture change —
+  a sign the architecture change was sound: `shadow.wgsl`'s antialiasing
+  fringe width was a fixed `0.5`/`1.0`-logical-pixel constant, not aware
+  of device pixel ratio — on a host rendering at a ratio above `1.0`
+  (`mikui-web`'s `webgpu-canvas`, the same path `examples/shadcn-parity`'s
+  browser screenshot drives, on any Retina/HiDPI display), one logical
+  pixel spans more than one physical pixel, so that fixed-width ramp
+  feathered a hard (`blur_radius: 0.0`) edge across that many physical
+  pixels instead of one. Fixed by deriving the fringe width from
+  `fwidth(s)` — the GPU's own per-fragment screen-space derivative of the
+  signed distance — instead of a constant, so the ramp stays exactly one
+  physical pixel wide at any device pixel ratio with no ratio value
+  threaded in from the CPU side at all (the same technique
+  `mikui-vector2d-wgpu`'s `slug.wgsl` already uses for glyph-coverage AA,
+  and already proven to run correctly on this crate's CI Lavapipe/Vulkan
+  backend). A new GPU test renders the same hard edge at simulated device
+  pixel ratios of `1.0`/`2.0`/`3.0` (a physical target larger than the
+  logical dimensions fed into `shadow_vertices`, mirroring the real
+  CSS-size-vs-surface-size split a browser canvas makes) and asserts the
+  antialiased transition band never grows past two physical pixels
+  regardless of scale.
 
 ### Fixed
 - **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/
