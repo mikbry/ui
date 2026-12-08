@@ -3212,13 +3212,17 @@ mod tests {
             "leading-none must make line-height exactly the font-size, got {}",
             texts[0].style.line_height_px
         );
-        // Without `leading-none`, the generic ratio still applies — this
-        // guards against a future refactor accidentally making `leading_none`
-        // the unconditional default.
+        // Without `leading-none`, the generic (#513 `text_line_height_px`)
+        // ratio still applies — this guards against a future refactor
+        // accidentally making `leading_none` the unconditional default. A
+        // bare `text-sm` leaf's generic ratio is `text_line_height_px`'s own
+        // 14px special case (21.0, shadcn's unitless `body { line-height:
+        // 1.5 }` baseline), not the flat `1.25x` catch-all (17.5) — see
+        // that function's own doc comment for why.
         assert_eq!(
-            texts[1].style.line_height_px, 17.5,
+            texts[1].style.line_height_px, 21.0,
             "a text-sm node without leading-none should keep the generic \
-             1.25x ratio, got {}",
+             ratio (#513's 14px special case), got {}",
             texts[1].style.line_height_px
         );
     }
