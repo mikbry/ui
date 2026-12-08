@@ -188,14 +188,23 @@ pub struct TextSelection {
     /// `text_field_editable` paints for this selection — the *actual*,
     /// already-clamped-to-the-field's-own-right-edge pixel span, not
     /// something `Text::glyph_is_selected` re-derives from `range` alone
-    /// (fourth follow-up review). Needed only for a synthesized ellipsis
-    /// glyph, whose own real pixel width (one SFNT glyph, or a bitmap
-    /// lane's own built-in glyph) has no fixed relationship to how far
-    /// `range` extends in char-index terms — see
-    /// `Text::glyph_is_selected`'s own doc for why comparing `range`
-    /// against `truncation_boundary` alone isn't enough to answer "is this
-    /// glyph's own full advance behind the highlight". An ordinary glyph
-    /// never consults this field at all.
+    /// (fourth follow-up review). Consulted by a synthesized ellipsis
+    /// glyph placed through the Slug lane (`Text::glyph_is_selected`'s own
+    /// `pixel_cell` parameter — an all-or-nothing containment check,
+    /// since the Slug shader has no per-output-pixel path to clip
+    /// against) and, independently, by `tessellation::tessellate_text`'s
+    /// per-*output-pixel* clipping (fifth follow-up review) for every
+    /// selected glyph the bitmap lane renders, synthesized or not — a
+    /// bitmap-rendered glyph's own painted cell can be wider than one
+    /// `range`-char-index-unit's worth of advance (e.g. an ordinary glyph
+    /// whose per-glyph Slug extraction failed, degrading it to the bitmap
+    /// lane's own fixed advance metric), so clipping per pixel rather than
+    /// per whole glyph is both more precise and avoids an all-or-nothing
+    /// bitmap glyph becoming permanently unselectable when its own cell
+    /// is wider than any selection's highlight can ever reach (e.g. the
+    /// last character in a field). A Slug-placed *ordinary* glyph never
+    /// consults this field: see `Text::glyph_is_selected`'s own doc for
+    /// why its leading-edge char-index check alone is already exact there.
     pub highlight_x: std::ops::Range<f32>,
 }
 
@@ -233,18 +242,23 @@ pub(crate) fn run_truncation_boundary<'a>(
 }
 
 /// This glyph's own absolute-pixel advance cell `(left, right)`, for
-/// [`Text::glyph_is_selected`]'s `synthesized_cell` parameter (fourth
-/// follow-up review) — `None` for an ordinary (non-synthesized) glyph,
-/// which never consults it. `rect_origin_x`/`run_origin_x_px` are
-/// `text.rect.origin.x`/`run.origin_x_px`, the same two terms every
-/// placement call site (`place_slug_run_with`'s own pen math,
-/// `tessellate_text`'s `base_x`) already adds to a glyph's own `x_px`
-/// to get its absolute screen position — `left` is exactly that, and
-/// `right` is one `x_advance_px` past it, the glyph's own full advance
-/// width (not its ink/bounding-box width, which `x_advance_px` can
-/// over- or under-shoot for a hinted/kerned glyph — advance is what
-/// `TextSelection::highlight_x`, built from the same `x_for` advance-
-/// sum math, is comparable against).
+/// [`Text::glyph_is_selected`]'s `pixel_cell` parameter when this glyph is
+/// synthesized (fourth follow-up review) — `None` for an ordinary
+/// (non-synthesized) glyph. Only used by the Slug lane's own
+/// successfully-*placed* glyphs today (fifth follow-up review moved the
+/// per-glyph bitmap-fallback case to a different mechanism — a deferred,
+/// per-output-pixel check in `tessellation::tessellate_text`, since a
+/// bitmap-rendered glyph's own cell isn't this SFNT one at all — see
+/// `TextSelection::highlight_x`'s own doc). `rect_origin_x`/
+/// `run_origin_x_px` are `text.rect.origin.x`/`run.origin_x_px`, the same
+/// two terms `place_slug_run_with`'s own pen math already adds to a
+/// glyph's own `x_px` to get its absolute screen position — `left` is
+/// exactly that, and `right` is one `x_advance_px` past it, the glyph's
+/// own full advance width (not its ink/bounding-box width, which
+/// `x_advance_px` can over- or under-shoot for a hinted/kerned glyph —
+/// advance is what `TextSelection::highlight_x`, built from the same
+/// `x_for` advance-sum math, is comparable against).
+#[cfg(feature = "slug")]
 pub(crate) fn synthesized_cell(
     is_synthesized: bool,
     rect_origin_x: f32,
@@ -265,69 +279,112 @@ impl Text {
     /// across every run, not just this glyph's own — see that function's
     /// own doc for why), already translated into this same cluster space.
     ///
-    /// `synthesized_cell` is `None` for an ordinary glyph — its `cluster`
-    /// names a real position in `Text::content`, so it compares directly
-    /// against `range`. For a layout-synthesized glyph (an ellipsis
-    /// dot/character, whose own `cluster` is an out-of-range sentinel
-    /// `range.contains` would almost never match), it instead carries that
-    /// glyph's own absolute-pixel advance cell `(left, right)` —
-    /// `text.rect.origin.x + run.origin_x_px + glyph.x_px` and `left +
-    /// glyph.x_advance_px`.
+    /// `is_synthesized` picks which char-index test applies: an ordinary
+    /// glyph's own `cluster` names a real position in `Text::content`, so
+    /// it compares directly against `range`; a layout-synthesized glyph
+    /// (an ellipsis dot/character, whose own `cluster` is an out-of-range
+    /// sentinel `range.contains` would almost never match) compares
+    /// `range` against `truncation_boundary` instead.
     ///
-    /// Fourth follow-up review: a synthesized glyph recolors only when
-    /// *both* hold: `range` straddles `truncation_boundary` (same
-    /// `range.contains(&truncation_boundary)` check an ordinary glyph's
-    /// own `cluster` gets, i.e. this glyph sits at or after wherever
-    /// truncation started), **and** `selection.highlight_x` — the real
-    /// highlight quad `text_field_editable` actually painted, not
-    /// something re-derived from `range` here — fully contains this
-    /// glyph's own `(left, right)` cell. The first condition alone (this
-    /// function's pre-fourth-round behavior) is not sufficient: an
-    /// ellipsis's own real pixel width has no fixed relationship to how
-    /// many char-index positions `range` extends past the boundary — one
-    /// SFNT `…` glyph, or a bitmap-lane fallback glyph, can be wider than
-    /// the advance of whatever real (truncated-away) character `range`'s
-    /// own extra char-index units would otherwise correspond to.
-    /// Reproduced: Abel in a 35px field, `"  "` + 27 `i`s — selecting just
-    /// the first (stripped-then-truncated) `i` produces a real quad only
-    /// ~3px wide, far short of the single `…` glyph's own ~10px advance,
-    /// but the boundary-only check alone already recolored the whole
-    /// glyph. One glyph can't be half-recolored: a highlight quad that
-    /// only partially overlaps this glyph's own cell (on either edge)
-    /// leaves it plain — including a trailing-edge-only partial overlap,
-    /// which the pre-fourth-round, boundary-only check used to recolor.
+    /// `pixel_cell` is independent of `is_synthesized` (fifth follow-up
+    /// review split these two axes apart, which used to be the same
+    /// `Option`): it is `Some(left, right)` — this glyph's own
+    /// absolute-pixel cell — exactly when the geometry this glyph is
+    /// actually *painted* with isn't guaranteed to match the advance
+    /// `TextSelection::highlight_x` was measured against. This method is
+    /// now `#[cfg(feature = "slug")]`-gated and called only from
+    /// `place_slug_run_with`'s own `color_for` closure, i.e. only for a
+    /// glyph the Slug lane itself places (its shader has no per-pixel
+    /// path to clip against, so recoloring is all-or-nothing by
+    /// necessity) — a synthesized ellipsis glyph that *does* extract into
+    /// a real Slug blob is the one remaining case where `pixel_cell` is
+    /// `Some` (one SFNT `…` glyph can be wider than the advance of
+    /// whatever real character it stands in for). The bitmap lane's own
+    /// *per-output-pixel* clip (fifth follow-up review,
+    /// `tessellation::pixel_falls_in_highlight`) now handles every other
+    /// case this doc used to describe here — an ordinary glyph whose
+    /// per-glyph Slug extraction failed, a synthesized glyph that also
+    /// fails extraction, and a whole-run bitmap classification — since
+    /// unlike this function's single all-or-nothing check, that path can
+    /// clip a glyph's rendered geometry down to the exact overlap with
+    /// `highlight_x`, pixel by pixel, rather than only ever keeping or
+    /// discarding the glyph's full cell.
+    ///
+    /// A glyph recolors only when *both* checks that apply hold: the
+    /// char-index test above, **and** — only when `pixel_cell` is `Some`
+    /// — `selection.highlight_x` (the real highlight quad
+    /// `text_field_editable` actually painted, not something re-derived
+    /// from `range` here) fully contains `(left, right)`. Reproduced
+    /// (fourth follow-up review): Abel in a 35px field, `"  "` + 27 `i`s —
+    /// selecting just the first (stripped-then-truncated) `i` produces a
+    /// real quad only ~3px wide, far short of the single `…` glyph's own
+    /// ~10px advance, but the boundary-only check alone already recolored
+    /// the whole glyph. One glyph can't be half-recolored: a highlight
+    /// quad that only partially overlaps a pixel-checked glyph's own cell
+    /// (on either edge) leaves it plain.
+    #[cfg(feature = "slug")]
     pub(crate) fn glyph_is_selected(
         &self,
         cluster: u32,
-        synthesized_cell: Option<(f32, f32)>,
+        is_synthesized: bool,
+        pixel_cell: Option<(f32, f32)>,
+        truncation_boundary: u32,
+    ) -> bool {
+        if !self.selection_position_matches(cluster, is_synthesized, truncation_boundary) {
+            return false;
+        }
+        let Some((left, right)) = pixel_cell else {
+            return true;
+        };
+        // `selection_position_matches` already returned `true`, so
+        // `self.selection` is `Some`.
+        let selection = self.selection.as_ref().unwrap();
+        const EPSILON: f32 = 0.01;
+        selection.highlight_x.start <= left + EPSILON
+            && right <= selection.highlight_x.end + EPSILON
+    }
+
+    /// The char-index half of [`Self::glyph_is_selected`] alone, with no
+    /// pixel-geometry check — for a caller that must defer the pixel
+    /// question to a *later* rendering pass against that pass's own real
+    /// glyph geometry, rather than this call site's (fifth follow-up
+    /// review: `slug_text`'s per-glyph bitmap-fallback path resolves
+    /// *whether* a glyph is logically selected here, before it even knows
+    /// its real painted cell, and lets the narrowed bitmap primitive's own
+    /// recursive `tessellation::tessellate_text` pass resolve the pixel
+    /// question per output pixel once that geometry is known).
+    pub(crate) fn selection_position_matches(
+        &self,
+        cluster: u32,
+        is_synthesized: bool,
         truncation_boundary: u32,
     ) -> bool {
         let Some(selection) = &self.selection else {
             return false;
         };
-        match synthesized_cell {
-            None => selection.range.contains(&cluster),
-            Some((left, right)) => {
-                const EPSILON: f32 = 0.01;
-                selection.range.contains(&truncation_boundary)
-                    && selection.highlight_x.start <= left + EPSILON
-                    && right <= selection.highlight_x.end + EPSILON
-            }
+        if is_synthesized {
+            selection.range.contains(&truncation_boundary)
+        } else {
+            selection.range.contains(&cluster)
         }
     }
 
-    /// Per-glyph fill color for `tessellation::tessellate_text` and
-    /// the Slug lane's own [`crate::slug_text::expand_slug_text`] — the one
-    /// place both lanes resolve [`Self::selection`] against a glyph's
-    /// `cluster`, so they can never disagree on which glyphs recolor. See
-    /// [`Self::glyph_is_selected`] for what each parameter means.
+    /// Per-glyph fill color for the Slug lane's own successfully-*placed*
+    /// glyphs (`place_slug_run_with`'s own `color_for` closure) — the
+    /// bitmap lane resolves its own per-*pixel* color directly in
+    /// `tessellation::tessellate_text` instead (fifth follow-up review),
+    /// since a bitmap glyph's selected/plain split can vary within one
+    /// glyph's own cell. See [`Self::glyph_is_selected`] for what each
+    /// parameter means.
+    #[cfg(feature = "slug")]
     pub(crate) fn glyph_color(
         &self,
         cluster: u32,
-        synthesized_cell: Option<(f32, f32)>,
+        is_synthesized: bool,
+        pixel_cell: Option<(f32, f32)>,
         truncation_boundary: u32,
     ) -> Color {
-        if self.glyph_is_selected(cluster, synthesized_cell, truncation_boundary) {
+        if self.glyph_is_selected(cluster, is_synthesized, pixel_cell, truncation_boundary) {
             // `glyph_is_selected` only returns `true` when `self.selection`
             // is `Some`.
             self.selection.as_ref().unwrap().color

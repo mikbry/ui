@@ -62,17 +62,20 @@ pub struct BitmapFallbackGlyph {
     /// Pen x-position of the glyph cell, already offset by the caller's
     /// `box_origin_px` and the run's origin — the same absolute coordinate
     /// frame as [`PlacedSlugGlyph::origin_px`].
+    ///
+    /// Fifth follow-up review: this struct no longer carries a
+    /// pre-resolved `color` — the caller (`expand_text_primitive`) only
+    /// resolves whether this glyph's *logical* position is selected at
+    /// all (`Text::selection_position_matches`), attaching a translated
+    /// `TextSelection` to the narrowed primitive rather than a flat
+    /// color. The actual per-pixel color is resolved later, downstream,
+    /// by `tessellation::tessellate_text`'s own per-output-pixel clip
+    /// against this glyph's *actual* bitmap-rendered cell (`pen_x_px`
+    /// plus the bitmap lane's own fixed advance, not the SFNT advance
+    /// `place_slug_run_with` tried to place it at) — resolving a flat
+    /// color here, against the wrong cell, was the root cause this round
+    /// fixed.
     pub pen_x_px: f32,
-    /// This glyph's own already-resolved fill color, from the same
-    /// `color_for` call `place_slug_run_with` made while still trying to
-    /// place this glyph as a real [`PlacedSlugGlyph`] (fourth follow-up
-    /// review) — the caller reads this back instead of resolving color a
-    /// *second* time for the same glyph. Threading it through here rather
-    /// than recomputing matters for a synthesized (ellipsis) glyph
-    /// specifically: `Text::glyph_color` resolves it against this glyph's
-    /// own absolute pixel position, and that resolution must happen
-    /// exactly once per physical glyph to stay correct.
-    pub color: Color,
 }
 
 /// Output of [`place_slug_run`]: successfully placed Slug glyphs, plus any
@@ -203,7 +206,6 @@ fn place_slug_run_with(
                     cluster: glyph.cluster,
                     fallback_char: glyph.fallback_char,
                     pen_x_px: pen_x,
-                    color,
                 });
             }
             None => {}
@@ -418,10 +420,12 @@ fn expand_text_primitive(
                 run,
                 [text.rect.origin.x, text.rect.origin.y],
                 |glyph| {
+                    let is_synthesized = glyph.fallback_char.is_some();
                     text.glyph_color(
                         glyph.cluster,
+                        is_synthesized,
                         crate::types::synthesized_cell(
-                            glyph.fallback_char.is_some(),
+                            is_synthesized,
                             text.rect.origin.x,
                             run.origin_x_px,
                             glyph,
@@ -442,25 +446,47 @@ fn expand_text_primitive(
                     .fallback_char
                     .or_else(|| chars.get(fallback.cluster as usize).copied());
                 if let Some(ch) = ch {
-                    // #504 follow-up review: this glyph has exactly one
-                    // real character, so its own resolved color (rather
-                    // than a `TextSelection` range) is enough — unlike the
-                    // `else` branch's whole-run span below, there's no
-                    // "which part of several chars" question here.
-                    //
-                    // Fourth follow-up review: `fallback.color` was already
-                    // resolved once by `place_slug_run_with`'s own call into
-                    // `color_for`, against this same glyph's own absolute
-                    // pixel cell — reused as-is rather than resolved a
-                    // second time here.
+                    // Fifth follow-up review: this glyph's own real
+                    // painted cell comes from the bitmap lane's own fixed
+                    // advance, not the SFNT one `place_slug_run_with`
+                    // measured it against — extraction failed precisely
+                    // because the SFNT outline couldn't become a Slug
+                    // blob, so a flat color resolved against that SFNT
+                    // cell can recolor past the real highlight (reported:
+                    // Lato "í" inside "íx", selecting only "í" produces a
+                    // highlight quad narrower than "í"'s own bitmap cell).
+                    // Only the char-index question is resolved here; a
+                    // narrowed, translated `TextSelection` (carrying the
+                    // same real `highlight_x`) is attached instead of a
+                    // flat color, deferring the pixel question to this
+                    // primitive's own recursive `tessellate_text` pass,
+                    // which clips per output pixel against its own real
+                    // painted geometry (see `TextSelection::highlight_x`'s
+                    // own doc).
+                    let is_synthesized = fallback.fallback_char.is_some();
+                    let selected = text.selection_position_matches(
+                        fallback.cluster,
+                        is_synthesized,
+                        truncation_boundary,
+                    );
+                    let selection = selected.then(|| {
+                        let parent = text.selection.as_ref().expect(
+                            "selection_position_matches only returns true when selection is Some",
+                        );
+                        TextSelection {
+                            range: 0..1,
+                            color: parent.color,
+                            highlight_x: parent.highlight_x.clone(),
+                        }
+                    });
                     out.push(bitmap_text_primitive(
                         text,
                         fallback.pen_x_px,
                         origin_y,
                         bmp_height,
                         ch.to_string(),
-                        fallback.color,
-                        None,
+                        text.style.color,
+                        selection,
                     ));
                 }
             }
@@ -489,12 +515,8 @@ fn expand_text_primitive(
             // ellipsis, never for a genuine unmapped character — see that
             // method's own doc), and without this it always painted
             // `text.style.color` flat, regardless of selection.
-            let (span, selection) = bitmap_fallback_span_with_selection(
-                text,
-                &run.glyphs,
-                run.origin_x_px,
-                truncation_boundary,
-            );
+            let (span, selection) =
+                bitmap_fallback_span_with_selection(text, &run.glyphs, truncation_boundary);
             if !span.is_empty() {
                 out.push(bitmap_text_primitive(
                     text,
@@ -550,7 +572,7 @@ fn bitmap_fallback_span(glyphs: &[mikui_text::LayoutGlyph]) -> String {
 
 /// [`bitmap_fallback_span`], plus translating `text.selection` into this
 /// fresh span's own local char-index space (#504 follow-up review) via
-/// [`Text::glyph_is_selected`] — `glyphs`' own left-to-right order is
+/// [`Text::selection_position_matches`] — `glyphs`' own left-to-right order is
 /// preserved 1:1 into `span`'s own char positions, so the selected subset
 /// (if any) is still exactly one contiguous sub-range: `range` itself is
 /// contiguous, and this run's glyphs appear in the same left-to-right
@@ -560,7 +582,6 @@ fn bitmap_fallback_span(glyphs: &[mikui_text::LayoutGlyph]) -> String {
 fn bitmap_fallback_span_with_selection(
     text: &Text,
     glyphs: &[mikui_text::LayoutGlyph],
-    run_origin_x_px: f32,
     truncation_boundary: u32,
 ) -> (String, Option<TextSelection>) {
     let mut span = String::new();
@@ -568,13 +589,16 @@ fn bitmap_fallback_span_with_selection(
     let mut selected_end: u32 = 0;
     for (local_index, ch, glyph) in bitmap_fallback_chars(glyphs) {
         span.push(ch);
-        let synthesized_cell = crate::types::synthesized_cell(
-            glyph.fallback_char.is_some(),
-            text.rect.origin.x,
-            run_origin_x_px,
-            glyph,
-        );
-        if text.glyph_is_selected(glyph.cluster, synthesized_cell, truncation_boundary) {
+        let is_synthesized = glyph.fallback_char.is_some();
+        // Fifth follow-up review: only the char-index half is resolved
+        // here — the pixel question is deferred to this narrowed
+        // primitive's own recursive `tessellation::tessellate_text` pass,
+        // which clips per output pixel against `TextSelection::
+        // highlight_x` rather than per whole glyph (see that field's own
+        // doc for why: a bitmap-rendered glyph's own cell can be wider
+        // than this run's own glyph advance, the same class of mismatch
+        // the per-glyph Slug-fallback path has).
+        if text.selection_position_matches(glyph.cluster, is_synthesized, truncation_boundary) {
             selected_start.get_or_insert(local_index);
             selected_end = local_index + 1;
         }

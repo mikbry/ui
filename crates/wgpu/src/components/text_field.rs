@@ -1895,4 +1895,581 @@ mod tests {
              recolor it"
         );
     }
+
+    /// Fifth follow-up review: same bug family as the ellipsis fix above,
+    /// in the bitmap-fallback path instead of the synthesized-glyph path.
+    /// Reproduced with bundled Lato (whose 'í' SFNT outline fails Slug
+    /// extraction — a per-glyph fallback, not a whole-run `Bitmap` class:
+    /// confirmed via a disposable probe earlier this round, since the
+    /// fallback char rides through the Slug branch's own
+    /// `Text(bitmap fallback)` content, not the whole-run span), a
+    /// 150×36 field, and `theme.input_for_viewport(true, 600.0)`'s
+    /// resolved style — 600px is below the `md:` breakpoint, so this
+    /// resolves `text-base` (16px), `bitmap_scale(16.0) == 2`, and "í"'s
+    /// own bitmap-lane advance cell is `GLYPH_ADVANCE_PX * 2 == 11.6px`,
+    /// wider than the real highlight quad a selection covering only "í"
+    /// alone produces (`x_for`'s own SFNT-advance measurement of one
+    /// character, `22.0..25.84` — 3.84px).
+    ///
+    /// Unlike the Slug lane's ellipsis (round 4), this lane clips **per
+    /// output pixel** rather than all-or-nothing (`tessellate_text`'s own
+    /// per-pixel check against `highlight_x`) — an all-or-nothing rule
+    /// here would make a trailing bitmap-fallback glyph permanently
+    /// unselectable whenever its own cell is wider than any selection can
+    /// ever make the highlight reach (the highlight never extends past
+    /// the field's own real text end) — caught in review *before*
+    /// shipping an all-or-nothing design: the first value tried, "íx",
+    /// happened to still pass it, since "x" stretches the highlight past
+    /// "í"'s own cell on a full selection; "í" *alone* (nothing after it)
+    /// would not have. So this sweeps every `(start, end)` selection pair
+    /// over four values — "í" alone, "íx", "xí", "íi" — asserting the
+    /// actual invariant: every selected-color triangle's own x-extent
+    /// lies inside the real highlight quad (±0.5px device-pixel-snap
+    /// tolerance, matching `tessellate_text`'s own per-pixel epsilon),
+    /// and that selecting the *entire* value always recolors a
+    /// non-trivial width of "í" specifically — the case that justified
+    /// per-pixel clipping over all-or-nothing in the first place.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn text_field_editable_bitmap_fallback_glyph_clips_to_the_real_highlight_quad_per_pixel() {
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
+        const SNAP_TOLERANCE_PX: f32 = 0.5;
+
+        let theme = WgpuTheme::default();
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(150.0, 36.0));
+        let style = theme.input_for_viewport(true, 600.0);
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+
+        // (selected triangles' own x-extent, highlight_x)
+        let probe =
+            |value: &str, start: usize, end: usize| -> (Option<(f32, f32)>, std::ops::Range<f32>) {
+                let mut state = TextEditState::new(value);
+                state.move_home(false);
+                for _ in 0..start {
+                    state.move_right(false);
+                }
+                for _ in start..end {
+                    state.move_right(true);
+                }
+                let mut scene = Scene::new(Size::new(240.0, 80.0));
+                text_field_editable(
+                    &mut scene,
+                    rect,
+                    &state,
+                    style,
+                    &text_system,
+                    font_id,
+                    false,
+                );
+                let text = scene
+                    .primitives
+                    .iter()
+                    .find_map(|p| match p {
+                        Primitive::Text(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .expect("label text primitive present");
+                let highlight_x = text
+                    .selection
+                    .as_ref()
+                    .expect("a selection must be present")
+                    .highlight_x
+                    .clone();
+                let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+                let expanded = crate::slug_text::expand_slug_text(
+                    &[Primitive::Text(text)],
+                    Some(font_id),
+                    None,
+                    None,
+                    &text_system,
+                    &mut cache,
+                );
+                assert!(
+                    expanded
+                        .iter()
+                        .any(|p| matches!(p, Primitive::Text(t) if t.content == "í")),
+                    "'í' must still degrade to a bitmap-fallback Text primitive \
+                 in value {value:?}"
+                );
+                let triangles =
+                    crate::tessellation::tessellate_primitives(&expanded, &text_system, 1.0);
+                let mut extent: Option<(f32, f32)> = None;
+                for t in &triangles {
+                    if t.color != style.selected_text_color {
+                        continue;
+                    }
+                    for p in &t.points {
+                        extent = Some(match extent {
+                            None => (p.x, p.x),
+                            Some((min_x, max_x)) => (min_x.min(p.x), max_x.max(p.x)),
+                        });
+                    }
+                }
+                (extent, highlight_x)
+            };
+
+        for value in ["í", "íx", "xí", "íi"] {
+            let len = value.chars().count();
+            for start in 0..=len {
+                for end in (start + 1)..=len {
+                    let (extent, highlight) = probe(value, start, end);
+                    if let Some((min_x, max_x)) = extent {
+                        assert!(
+                            min_x >= highlight.start - SNAP_TOLERANCE_PX
+                                && max_x <= highlight.end + SNAP_TOLERANCE_PX,
+                            "value {value:?}, selecting {start}..{end}: \
+                             selected pixels [{min_x}, {max_x}] must stay \
+                             inside the real highlight quad {highlight:?} — \
+                             'í's own bitmap cell can be wider than the \
+                             quad, so it must clip, not cover, the glyph"
+                        );
+                    }
+                }
+            }
+
+            // The case that justified per-pixel clipping over
+            // round 4's all-or-nothing rule: selecting the entire value
+            // must still recolor a non-trivial width of "í", even when
+            // "í" is the trailing character with nothing after it to
+            // stretch the highlight past its own (wider) bitmap cell.
+            let (full_extent, full_highlight) = probe(value, 0, len);
+            assert!(
+                full_extent.is_some(),
+                "value {value:?}: selecting the whole value (highlight \
+                 {full_highlight:?}) must still recolor at least one pixel \
+                 of 'í' — an all-or-nothing rule would leave a trailing \
+                 'í' permanently unselectable whenever its own bitmap cell \
+                 is wider than the highlight can ever reach"
+            );
+        }
+    }
+
+    /// Fifth follow-up review's sweep, positive case: a whole-run
+    /// `TextRenderClass::Bitmap` run (Abel has no CJK coverage, so "中"
+    /// routes there — unlike "í"'s per-glyph *extraction failure* above,
+    /// this is a layout-time classification, decided identically by the
+    /// unbounded measuring pass (`glyph_offsets`, behind
+    /// `TextSelection::highlight_x`) and this bounded rendering pass,
+    /// since both go through the same `CompositeTextSystem::classify`
+    /// using the same fixed `GLYPH_ADVANCE_PX * bitmap_scale` advance —
+    /// so, unlike the bitmap-fallback case, there is no metric mismatch
+    /// for the per-pixel clip in `tessellate_text` to find anything to
+    /// clip against here; it's a safe no-op on self-consistent geometry.
+    /// This test exists as the sweep's affirmative evidence for that
+    /// through the real `text_field_editable` pipeline with a real,
+    /// finite `highlight_x` — every other "M中" test in `slug_text` uses
+    /// `-inf..inf`, which proves nothing about real quad geometry.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn text_field_editable_whole_run_bitmap_glyph_recolors_exactly_with_a_real_highlight_quad() {
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let theme = WgpuTheme::default();
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        assert!(
+            text_system
+                .sfnt_face(font_id)
+                .unwrap()
+                .glyph_index('中')
+                .is_none(),
+            "fixture assumes Abel has no CJK coverage, so \"中\" falls \
+             back to the whole-run bitmap lane"
+        );
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(150.0, 36.0));
+        let style = theme.input(true);
+        let value = "M中";
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+
+        let probe = |start: usize, end: usize| -> (crate::types::Color, crate::types::Color) {
+            let mut state = TextEditState::new(value);
+            state.move_home(false);
+            for _ in 0..start {
+                state.move_right(false);
+            }
+            for _ in start..end {
+                state.move_right(true);
+            }
+            let mut scene = Scene::new(Size::new(240.0, 80.0));
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                style,
+                &text_system,
+                font_id,
+                false,
+            );
+            let text = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .expect("label text primitive present");
+            let highlight_x = text
+                .selection
+                .as_ref()
+                .expect("a selection must be present")
+                .highlight_x
+                .clone();
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let expanded = crate::slug_text::expand_slug_text(
+                &[Primitive::Text(text)],
+                Some(font_id),
+                None,
+                None,
+                &text_system,
+                &mut cache,
+            );
+            let m_color = expanded
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::SlugGlyph(g) => Some(crate::types::Color {
+                        r: g.color[0],
+                        g: g.color[1],
+                        b: g.color[2],
+                        a: g.color[3],
+                    }),
+                    _ => None,
+                })
+                .expect("\"M\" is a real Slug glyph");
+            assert!(
+                expanded
+                    .iter()
+                    .any(|p| matches!(p, Primitive::Text(t) if t.content == "中")),
+                "\"中\" must still degrade to a whole-run bitmap Text primitive"
+            );
+            // The whole-run bitmap path resolves color per glyph only once
+            // tessellated (via the narrowed primitive's own translated
+            // `selection`, now clipped per output pixel against the real
+            // `highlight_x` — fifth follow-up review), not as a flat
+            // `style.color` on the intermediate `Text` primitive itself —
+            // so, unlike reading `style.color` directly, this reads the
+            // tessellated triangles' own colors and positions, same as
+            // `slug_text`'s
+            // `selection_recolors_a_bitmap_fallback_character_end_to_end_through_tessellation`.
+            let triangles =
+                crate::tessellation::tessellate_primitives(&expanded, &text_system, 1.0);
+            let mut selected_extent: Option<(f32, f32)> = None;
+            for t in &triangles {
+                if t.color != style.selected_text_color {
+                    continue;
+                }
+                for p in &t.points {
+                    selected_extent = Some(match selected_extent {
+                        None => (p.x, p.x),
+                        Some((min_x, max_x)) => (min_x.min(p.x), max_x.max(p.x)),
+                    });
+                }
+            }
+            if let Some((min_x, max_x)) = selected_extent {
+                const SNAP_TOLERANCE_PX: f32 = 0.5;
+                assert!(
+                    min_x >= highlight_x.start - SNAP_TOLERANCE_PX
+                        && max_x <= highlight_x.end + SNAP_TOLERANCE_PX,
+                    "\"中\"'s own selected pixels [{min_x}, {max_x}] must \
+                     stay inside the real highlight quad {highlight_x:?} — \
+                     this case is self-consistent (same fixed advance \
+                     formula in both the measuring and rendering pass), so \
+                     this should hold with room to spare, not just barely"
+                );
+            }
+            let zhong_color = if selected_extent.is_some() {
+                style.selected_text_color
+            } else {
+                style.text_color
+            };
+            (m_color, zhong_color)
+        };
+
+        assert_eq!(
+            probe(1, 2),
+            (style.text_color, style.selected_text_color),
+            "selecting just \"中\" — a real quad exactly its own advance \
+             wide — must recolor only it, leaving \"M\" plain"
+        );
+        assert_eq!(
+            probe(0, 1),
+            (style.selected_text_color, style.text_color),
+            "selecting just \"M\" must leave \"中\" plain"
+        );
+    }
+
+    /// Fifth follow-up review's sweep, third distinct case: a
+    /// *synthesized* ellipsis glyph that also fails per-glyph Slug
+    /// extraction (unlike round 4's Abel repro, where '…' places fine as
+    /// a real Slug glyph). Confirmed via a disposable probe earlier this
+    /// round: bundled Lato's SFNT face maps '…' (so the composite router
+    /// classifies it `Slug`), but extracting its outline into a Slug blob
+    /// fails for all three bundled Lato weights — landing in
+    /// `SlugRunResult::bitmap_fallback` with `fallback_char: Some('…')`,
+    /// the exact combination (`is_synthesized` *and* bitmap-fallback) the
+    /// per-glyph fallback call site's own `selection_position_matches`
+    /// branch (boundary, not cluster) has to get right. Asserts the same
+    /// per-pixel invariant as the "í" test above, through the real
+    /// `text_field_editable` pipeline with Lato and a field narrow enough
+    /// to force truncation.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn text_field_editable_bitmap_fallback_ellipsis_clips_to_the_real_highlight_quad_per_pixel() {
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
+
+        let theme = WgpuTheme::default();
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(40.0, 36.0));
+        let style = theme.input(true);
+        let value = "abcdefghijklmnopqrstuvwxyz";
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+
+        let probe = |start: usize, end: usize| -> (Option<(f32, f32)>, std::ops::Range<f32>) {
+            let mut state = TextEditState::new(value);
+            state.move_home(false);
+            for _ in 0..start {
+                state.move_right(false);
+            }
+            for _ in start..end {
+                state.move_right(true);
+            }
+            let mut scene = Scene::new(Size::new(240.0, 80.0));
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                style,
+                &text_system,
+                font_id,
+                false,
+            );
+            let text = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .expect("label text primitive present");
+            let highlight_x = text
+                .selection
+                .as_ref()
+                .expect("a selection must be present")
+                .highlight_x
+                .clone();
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let expanded = crate::slug_text::expand_slug_text(
+                &[Primitive::Text(text)],
+                Some(font_id),
+                None,
+                None,
+                &text_system,
+                &mut cache,
+            );
+            assert!(
+                expanded
+                    .iter()
+                    .any(|p| matches!(p, Primitive::Text(t) if t.content == "…")),
+                "the fixture must actually truncate with a bitmap-fallback \
+                 ellipsis (confirmed via a disposable probe: Lato's '…' \
+                 fails Slug extraction for all three bundled weights) — \
+                 if this ever fails, Lato started placing '…' as a real \
+                 Slug glyph and this test needs a different fixture"
+            );
+            let triangles =
+                crate::tessellation::tessellate_primitives(&expanded, &text_system, 1.0);
+            let mut extent: Option<(f32, f32)> = None;
+            for t in &triangles {
+                if t.color != style.selected_text_color {
+                    continue;
+                }
+                for p in &t.points {
+                    extent = Some(match extent {
+                        None => (p.x, p.x),
+                        Some((min_x, max_x)) => (min_x.min(p.x), max_x.max(p.x)),
+                    });
+                }
+            }
+            (extent, highlight_x)
+        };
+
+        const SNAP_TOLERANCE_PX: f32 = 0.5;
+        for start in 0..value.len() {
+            for end in (start + 1)..=value.len() {
+                let (extent, highlight) = probe(start, end);
+                if let Some((min_x, max_x)) = extent {
+                    assert!(
+                        min_x >= highlight.start - SNAP_TOLERANCE_PX
+                            && max_x <= highlight.end + SNAP_TOLERANCE_PX,
+                        "selecting {start}..{end}: selected pixels \
+                         [{min_x}, {max_x}] must stay inside the real \
+                         highlight quad {highlight:?}"
+                    );
+                }
+            }
+        }
+
+        let (full_extent, full_highlight) = probe(0, value.len());
+        assert!(
+            full_extent.is_some(),
+            "selecting the whole value (highlight {full_highlight:?}) must \
+             recolor at least one pixel of the ellipsis — an \
+             all-or-nothing rule would leave a trailing synthesized glyph \
+             permanently unselectable whenever its own bitmap cell is \
+             wider than the highlight can ever reach"
+        );
+    }
+
+    /// Fifth follow-up review's sweep: the per-pixel mechanism
+    /// (`pixel_falls_in_highlight`) now runs on *every* selected
+    /// bitmap-lane glyph, not just extraction-failure fallbacks — so it
+    /// has to stay correct for a field with no Slug font registered at
+    /// all, where every glyph routes through `TextRenderClass::Bitmap`
+    /// directly (this case was already self-consistent before this round,
+    /// see the "M中" test above; this sweeps it more broadly and at two
+    /// device-pixel ratios, since `snap_to_physical_pixel` moves the exact
+    /// pixel grid `pixel_falls_in_highlight` checks against). Asserts the
+    /// usual per-pixel-stays-inside-the-quad invariant across every
+    /// `(start, end)` pair, plus that selecting the *entire* value leaves
+    /// no plain-colored ink pixel behind — a fully-selected glyph's own
+    /// bitmap cell is self-consistent with `highlight_x` here, so nothing
+    /// should clip at all.
+    #[test]
+    fn text_field_editable_pure_bitmap_field_clips_to_the_real_highlight_quad_per_pixel() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = editable_rect();
+        let style = theme.input(true);
+        let value = "mikui";
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+
+        // (selected-color extent, plain-color extent, highlight_x)
+        type ProbeResult = (Option<(f32, f32)>, Option<(f32, f32)>, std::ops::Range<f32>);
+        let probe = |start: usize, end: usize, device_pixel_ratio: f32| -> ProbeResult {
+            let mut state = TextEditState::new(value);
+            state.move_home(false);
+            for _ in 0..start {
+                state.move_right(false);
+            }
+            for _ in start..end {
+                state.move_right(true);
+            }
+            let mut scene = Scene::new(Size::new(240.0, 80.0));
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                style,
+                &text_system,
+                FontId::BITMAP,
+                false,
+            );
+            let text = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .expect("label text primitive present");
+            let highlight_x = text
+                .selection
+                .as_ref()
+                .expect("a selection must be present")
+                .highlight_x
+                .clone();
+            let triangles = crate::tessellation::tessellate_primitives(
+                &[Primitive::Text(text)],
+                &text_system,
+                device_pixel_ratio,
+            );
+            let mut selected_extent: Option<(f32, f32)> = None;
+            let mut plain_extent: Option<(f32, f32)> = None;
+            for t in &triangles {
+                let extent = if t.color == style.selected_text_color {
+                    &mut selected_extent
+                } else if t.color == style.text_color {
+                    &mut plain_extent
+                } else {
+                    continue;
+                };
+                for p in &t.points {
+                    *extent = Some(match *extent {
+                        None => (p.x, p.x),
+                        Some((min_x, max_x)) => (min_x.min(p.x), max_x.max(p.x)),
+                    });
+                }
+            }
+            (selected_extent, plain_extent, highlight_x)
+        };
+
+        const SNAP_TOLERANCE_PX: f32 = 0.5;
+        for device_pixel_ratio in [1.0, 2.0] {
+            for start in 0..value.len() {
+                for end in (start + 1)..value.len() {
+                    let (selected_extent, _, highlight) = probe(start, end, device_pixel_ratio);
+                    if let Some((min_x, max_x)) = selected_extent {
+                        assert!(
+                            min_x >= highlight.start - SNAP_TOLERANCE_PX
+                                && max_x <= highlight.end + SNAP_TOLERANCE_PX,
+                            "dpr {device_pixel_ratio}, selecting {start}..{end}: \
+                             selected pixels [{min_x}, {max_x}] must stay \
+                             inside the real highlight quad {highlight:?}"
+                        );
+                    }
+                }
+            }
+
+            // Selecting the whole value: self-consistent geometry means
+            // every ink pixel should recolor, with none left plain.
+            let (selected_extent, plain_extent, highlight) =
+                probe(0, value.len(), device_pixel_ratio);
+            assert!(
+                selected_extent.is_some(),
+                "dpr {device_pixel_ratio}: selecting the whole value \
+                 (highlight {highlight:?}) must recolor at least one pixel"
+            );
+            assert!(
+                plain_extent.is_none(),
+                "dpr {device_pixel_ratio}: selecting the whole value \
+                 (highlight {highlight:?}) left plain-colored ink pixels \
+                 {plain_extent:?} behind — a pure-bitmap field's glyph \
+                 geometry is self-consistent between measuring and \
+                 rendering, so nothing should clip here at all"
+            );
+        }
+    }
 }

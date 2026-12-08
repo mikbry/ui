@@ -48,6 +48,28 @@ fn snap_to_physical_pixel(value_px: f32, device_pixel_ratio: f32) -> f32 {
     (value_px * device_pixel_ratio).round() / device_pixel_ratio.max(f32::EPSILON)
 }
 
+/// Whether one bitmap-lane output pixel column, at absolute x `pixel_x_px`
+/// (its left edge — the pixel occupies `[pixel_x_px, pixel_x_px + 1)`), sits
+/// under `text.selection`'s own real highlight quad (fifth follow-up
+/// review) — the per-pixel half of `tessellate_text`'s selection check, see
+/// that call site's own doc for why this is resolved per pixel rather than
+/// once per whole glyph. Checks the pixel's *center* against a half-open
+/// `[start, end)` range, with a small epsilon that only absorbs float
+/// rounding from `start`/`center`/`end` all being computed in the same
+/// space — not a half-pixel epsilon, which would let a pixel centered at
+/// `end + 0.5` (a column `[end, end + 1)` sitting entirely *outside* the
+/// real highlight) pass as selected: the same class of off-by-a-whole-pixel
+/// overshoot this round's fix exists to close, just shrunk to 1px instead
+/// of a whole glyph.
+fn pixel_falls_in_highlight(text: &Text, pixel_x_px: f32) -> bool {
+    let Some(selection) = &text.selection else {
+        return false;
+    };
+    const EPSILON: f32 = 0.01;
+    let center = pixel_x_px + 0.5;
+    selection.highlight_x.start - EPSILON <= center && center < selection.highlight_x.end + EPSILON
+}
+
 pub fn tessellate_scene(scene: &Scene) -> Vec<GuiTriangle> {
     let system = BitmapTextSystem::new();
     tessellate_scene_with_text(scene, &system)
@@ -494,24 +516,36 @@ fn tessellate_text(
             let base_y = snap_to_physical_pixel(base_y, device_pixel_ratio);
             // #504 review: resolved per glyph (not once for the whole run)
             // so `text.selection` can recolor just the glyphs whose own
-            // `cluster` falls in its range — see `Text::glyph_color`'s doc.
-            let synthesized_cell = crate::types::synthesized_cell(
-                glyph.fallback_char.is_some(),
-                text.rect.origin.x,
-                run.origin_x_px,
-                glyph,
-            );
-            let color = text.glyph_color(
+            // `cluster` falls in its range — see
+            // `Text::selection_position_matches`'s own doc. Fifth follow-up
+            // review: *only* the char-index half is resolved per glyph —
+            // whether a selected glyph's own painted cell is covered is
+            // resolved per output *pixel* below instead of per whole
+            // glyph, since a bitmap-rendered glyph's cell can be wider
+            // than the advance `TextSelection::highlight_x` was measured
+            // against (see that field's own doc).
+            let is_synthesized = glyph.fallback_char.is_some();
+            let position_matches = text.selection_position_matches(
                 glyph.cluster + leading_ws_chars,
-                synthesized_cell,
+                is_synthesized,
                 truncation_boundary,
             );
+            let selected_color = position_matches
+                .then_some(text.selection.as_ref())
+                .flatten()
+                .map(|selection| selection.color);
             for oy in 0..image.height_px {
                 for ox in 0..image.width_px {
                     let alpha = image.data[(oy * image.width_px + ox) as usize];
                     if alpha == 0 {
                         continue;
                     }
+                    let color = match selected_color {
+                        Some(selected) if pixel_falls_in_highlight(text, base_x + ox as f32) => {
+                            selected
+                        }
+                        _ => text.style.color,
+                    };
                     push_text_cell(
                         triangles,
                         Point::new(base_x + ox as f32, base_y + oy as f32),
