@@ -565,6 +565,78 @@
             String(!reentryTabNotPrevented);
         }
 
+        // `?testScrollAreaKeyboardScroll=1` (webgpu-smoke.mjs only, #495
+        // review): once Tab can land directly on the fixture's
+        // `ScrollArea` itself (#495), Arrow/Page Up/Down/Home/End must
+        // actually page it — `CanvasApp::apply_key_to_scroll_area` (#335,
+        // ported to web by this same review round) — or that Tab stop
+        // would be a `<div tabindex="0">` that paints a focus ring and
+        // does nothing, with the key event instead falling through
+        // unconsumed to the browser's own native page scroll (actively
+        // wrong — this page has no scroll chrome of its own, see this
+        // file's wheel-consumption checks above). Three forward Tabs from
+        // `canvas.focus()` land on the fourth stop (the `ScrollArea`
+        // itself, same as `?testTabEscape=1` above). `debug_scroll_offset_
+        // sum()` (test-only, see that function's own doc) is this
+        // fixture's only live `ScrollArea`'s offset, so it stands in for
+        // the pixel-unreliable WebGPU canvas the same way `?testWheel=…`'s
+        // own check already relies on it. Exercises every key
+        // `apply_key_to_scroll_area` handles, each from a point where it
+        // must actually move the offset (never from an already-pinned
+        // end, which would correctly be a consumption-declining no-op
+        // instead — a separate, narrower case this check doesn't cover):
+        // ArrowDown/PageDown step down from 0, ArrowUp/PageUp step back up
+        // from there (not from 0, where either would already be pinned),
+        // End jumps to the max, Home jumps back to 0.
+        if (params.get('testScrollAreaKeyboardScroll') === '1') {
+          canvas.focus();
+          const tab = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Tab', bubbles: true, cancelable: true,
+          }));
+          tab();
+          tab();
+          tab();
+          const key = (k) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            key: k, bubbles: true, cancelable: true,
+          }));
+
+          const beforeArrowDown = debug_scroll_offset_sum();
+          const arrowDownNotPrevented = key('ArrowDown');
+          const afterArrowDown = debug_scroll_offset_sum();
+
+          const pageDownNotPrevented = key('PageDown');
+          const afterPageDown = debug_scroll_offset_sum();
+
+          const arrowUpNotPrevented = key('ArrowUp');
+          const afterArrowUp = debug_scroll_offset_sum();
+
+          const pageUpNotPrevented = key('PageUp');
+          const afterPageUp = debug_scroll_offset_sum();
+
+          const endNotPrevented = key('End');
+          const afterEnd = debug_scroll_offset_sum();
+
+          const homeNotPrevented = key('Home');
+          const afterHome = debug_scroll_offset_sum();
+
+          document.documentElement.dataset.scrollAreaKeyboardAllConsumed = String(
+            !arrowDownNotPrevented && !pageDownNotPrevented && !arrowUpNotPrevented &&
+            !pageUpNotPrevented && !endNotPrevented && !homeNotPrevented,
+          );
+          document.documentElement.dataset.scrollAreaArrowDownIncreased =
+            String(afterArrowDown > beforeArrowDown);
+          document.documentElement.dataset.scrollAreaPageDownIncreased =
+            String(afterPageDown > afterArrowDown);
+          document.documentElement.dataset.scrollAreaArrowUpDecreased =
+            String(afterArrowUp < afterPageDown);
+          document.documentElement.dataset.scrollAreaPageUpDecreased =
+            String(afterPageUp < afterArrowUp);
+          document.documentElement.dataset.scrollAreaEndReachedMax =
+            String(afterEnd > afterPageUp);
+          document.documentElement.dataset.scrollAreaHomeReachedZero =
+            String(afterHome === 0);
+        }
+
         // `?testTabInAcrossFrameBoundary=1` (webgpu-smoke.mjs only, #423
         // review round 4, trimmed round 6): a `FocusEvent` with no
         // `related_target` at all and no preceding real Tab navigation —

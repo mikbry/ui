@@ -789,6 +789,52 @@ try {
     console.log('PASS: a theme toggle still in flight at the exact moment canvas_start() resolves is not clobbered by the post-mount reconciliation');
   }
 
+  // 21. Arrow/Page Up/Down/Home/End actually page a Tab-focused
+  // `ScrollArea` (`?testScrollAreaKeyboardScroll=1`, #495 review): once
+  // #495 made the fixture's `ScrollArea` itself a Tab stop, these keys
+  // must do something once Tab lands on it, or it's a `<div
+  // tabindex="0">` that paints a focus ring and does nothing -- the key
+  // event would otherwise fall through unconsumed to the browser's own
+  // native page scroll (see webgpu.html's own comment for why that's
+  // actively wrong on this page). `debug_scroll_offset_sum()` stands in
+  // for the pixel-unreliable WebGPU canvas, same as check 6's own
+  // `?testWheel=…` already relies on it for the identical reason.
+  {
+    const dom = await dumpDom(chrome, `${base}?testScrollAreaKeyboardScroll=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testScrollAreaKeyboardScroll=1 run did not mount cleanly\n${dom}`);
+    }
+    const allConsumed = dataAttr(dom, 'scroll-area-keyboard-all-consumed');
+    if (allConsumed !== 'true') {
+      throw new Error(`expected every one of ArrowDown/PageDown/ArrowUp/PageUp/End/Home to be consumed (preventDefault called) while focused on the ScrollArea, got data-scroll-area-keyboard-all-consumed="${allConsumed}" -- apply_key_to_scroll_area likely isn't wired into on_key_down, so the browser's own native page scroll would fire instead\n${dom}`);
+    }
+    const arrowDownIncreased = dataAttr(dom, 'scroll-area-arrow-down-increased');
+    if (arrowDownIncreased !== 'true') {
+      throw new Error(`expected ArrowDown to increase the ScrollArea's offset, got data-scroll-area-arrow-down-increased="${arrowDownIncreased}"\n${dom}`);
+    }
+    const pageDownIncreased = dataAttr(dom, 'scroll-area-page-down-increased');
+    if (pageDownIncreased !== 'true') {
+      throw new Error(`expected PageDown to increase the ScrollArea's offset further, got data-scroll-area-page-down-increased="${pageDownIncreased}"\n${dom}`);
+    }
+    const arrowUpDecreased = dataAttr(dom, 'scroll-area-arrow-up-decreased');
+    if (arrowUpDecreased !== 'true') {
+      throw new Error(`expected ArrowUp to decrease the ScrollArea's offset, got data-scroll-area-arrow-up-decreased="${arrowUpDecreased}"\n${dom}`);
+    }
+    const pageUpDecreased = dataAttr(dom, 'scroll-area-page-up-decreased');
+    if (pageUpDecreased !== 'true') {
+      throw new Error(`expected PageUp to decrease the ScrollArea's offset further than ArrowUp alone, got data-scroll-area-page-up-decreased="${pageUpDecreased}"\n${dom}`);
+    }
+    const endReachedMax = dataAttr(dom, 'scroll-area-end-reached-max');
+    if (endReachedMax !== 'true') {
+      throw new Error(`expected End to jump the ScrollArea's offset to its max, got data-scroll-area-end-reached-max="${endReachedMax}"\n${dom}`);
+    }
+    const homeReachedZero = dataAttr(dom, 'scroll-area-home-reached-zero');
+    if (homeReachedZero !== 'true') {
+      throw new Error(`expected Home to jump the ScrollArea's offset back to zero, got data-scroll-area-home-reached-zero="${homeReachedZero}"\n${dom}`);
+    }
+    console.log('PASS: Arrow/Page Up/Down/Home/End actually page a Tab-focused ScrollArea, consuming the event instead of falling through to page scroll');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();
