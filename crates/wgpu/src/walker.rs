@@ -1753,6 +1753,7 @@ fn render_scroll_area(
     // `rect` already, so the clip would be a no-op for it anyway.
     ctx.scene.push_clip(rect);
     let hits_start = ctx.hits.len();
+    let primitives_start = ctx.scene.primitives.len();
     walk_children(
         tree,
         &node.children,
@@ -1763,6 +1764,19 @@ fn render_scroll_area(
         cache,
         stats,
     )?;
+    // #513 review follow-up: this subtree's own hard rectangular clip
+    // (above) lets a full-width divider hairline — `render_text_borders`'s
+    // `border-b`/`border-t` chrome on a row that fills this box edge to
+    // edge — paint straight through a scrolled-near corner's rounded
+    // chamfer, visibly bleeding past the #505 border this function now
+    // paints. Re-inset just those hairlines (not a general rounded clip —
+    // #511 tracks that) before they're composited.
+    reinset_hairline_dividers_to_rounded_corners(
+        &mut ctx.scene.primitives[primitives_start..],
+        rect,
+        ctx.theme.scroll_area_container().corner_radius,
+        ctx.theme.tokens.spacing.stroke_width_hairline,
+    );
     ctx.scene.pop_clip();
 
     // #349 (review follow-up): hit-test entries get the same scissoring as
@@ -1889,6 +1903,81 @@ fn render_scroll_area(
     });
 
     Ok(())
+}
+
+/// #513 review follow-up: re-insets any full-width hairline divider among
+/// `primitives` that lands inside `rect`'s own top/bottom rounded-corner
+/// band, by the same analytic rounded-rect boundary a true per-pixel clip
+/// would have cut it to — see [`render_scroll_area`]'s own call site doc
+/// comment for why this exists and why it's a narrow, divider-shaped fix
+/// rather than #511's general rounded-clip pipeline change.
+///
+/// Matches `render_text_borders`'s own hairline signature exactly — no
+/// stroke, square corners, thinner than two hairlines, and spanning
+/// `rect`'s full width flush with both its edges — so a content quad that
+/// merely *overlaps* that footprint (rather than matching it exactly) is
+/// left untouched; this is deliberately narrower than "any quad near a
+/// corner" to avoid clipping something this fix was never meant to touch.
+fn reinset_hairline_dividers_to_rounded_corners(
+    primitives: &mut [Primitive],
+    rect: Rect,
+    corner_radius: f32,
+    hairline_px: f32,
+) {
+    if corner_radius <= 0.0 {
+        return;
+    }
+    let max_radius = corner_radius
+        .min(rect.size.width * 0.5)
+        .min(rect.size.height * 0.5);
+    for primitive in primitives.iter_mut() {
+        let Primitive::Quad(quad) = primitive else {
+            continue;
+        };
+        let spans_full_width = (quad.rect.origin.x - rect.origin.x).abs() < 0.5
+            && (quad.rect.width_end() - rect.width_end()).abs() < 0.5;
+        if quad.stroke.is_some()
+            || quad.corner_radii != CornerRadii::all(0.0)
+            || quad.rect.size.height > hairline_px * 1.5
+            || !spans_full_width
+        {
+            continue;
+        }
+
+        // The divider's own edge closer to the nearer straight edge sets
+        // the conservative (largest) inset its full thin height needs —
+        // `rounded_corner_inset` only shrinks as the distance from the
+        // straight edge grows, so the closer edge always needs at least
+        // as much inset as the farther one.
+        let dist_from_top = quad.rect.origin.y - rect.origin.y;
+        let dist_from_bottom = rect.height_end() - quad.rect.height_end();
+        let inset = if dist_from_top < max_radius {
+            rounded_corner_inset(dist_from_top.max(0.0), max_radius)
+        } else if dist_from_bottom < max_radius {
+            rounded_corner_inset(dist_from_bottom.max(0.0), max_radius)
+        } else {
+            continue;
+        };
+        if inset <= 0.0 {
+            continue;
+        }
+        quad.rect.origin.x += inset;
+        quad.rect.size.width = (quad.rect.size.width - inset * 2.0).max(0.0);
+    }
+}
+
+/// The horizontal distance a rounded rect's own quarter-circle boundary
+/// cuts in from a straight edge, at vertical distance `edge_dist` from
+/// that same edge (clamped to `[0, corner_radius]`) — the standard
+/// circle-corner formula: a quarter circle of `corner_radius` centered
+/// `corner_radius` in from both the straight edge and the corner, so at
+/// height `y` above the edge its boundary sits `r - sqrt(r^2 - (r - y)^2)`
+/// in from that edge (`0` at `y == corner_radius`, `corner_radius` itself
+/// at `y == 0`, the corner's very tip).
+fn rounded_corner_inset(edge_dist: f32, corner_radius: f32) -> f32 {
+    let r = corner_radius;
+    let y = edge_dist.clamp(0.0, r);
+    r - (r * r - (r - y) * (r - y)).max(0.0).sqrt()
 }
 
 fn render_text(
@@ -3128,6 +3217,27 @@ mod tests {
         );
     }
 
+    /// #513 review follow-up: `rounded_corner_inset` must reproduce the
+    /// standard circle-corner formula exactly at its boundary cases
+    /// (`0` at the straight-edge tip, `0` once `edge_dist` reaches the
+    /// radius — no cut needed past the corner) and land at a specific,
+    /// hand-computed value at the reviewer's own 35px-offset repro: a
+    /// radius-8 corner, 2px down from the straight edge, insets by
+    /// `8 - sqrt(64 - 36) = 8 - sqrt(28) ≈ 2.7085`.
+    #[test]
+    fn rounded_corner_inset_matches_the_circle_formula() {
+        assert_eq!(rounded_corner_inset(0.0, 8.0), 8.0);
+        assert_eq!(rounded_corner_inset(8.0, 8.0), 0.0);
+        assert!(
+            (rounded_corner_inset(2.0, 8.0) - 2.7085).abs() < 0.001,
+            "got {}",
+            rounded_corner_inset(2.0, 8.0)
+        );
+        // Past the radius, the straight edge has already taken over —
+        // clamped flat to the same `0.0` as exactly at the radius.
+        assert_eq!(rounded_corner_inset(100.0, 8.0), 0.0);
+    }
+
     fn texts_first_node(core: &CoreMikui) -> NodeId {
         let root = core.tree().get(core.tree().root()).expect("root");
         root.children[0]
@@ -4048,6 +4158,77 @@ mod tests {
                 2,
                 "the container chrome must paint a fill path and a separate \
                  border annulus path (see components::card's own vector lane)"
+            );
+        }
+    }
+
+    /// #513 review follow-up: a row's `border-b` divider spans this box's
+    /// full width, flush with both its rounded corners, so a hard
+    /// rectangular clip (#336) alone lets a divider that scrolls near a
+    /// corner paint straight through the #505 rounding there. Mirrors
+    /// `examples/shadcn-parity`'s own 10-row fixture (9 `border-b` rows +
+    /// 1 bare last row, 38px/37px tall respectively) and the reviewer's
+    /// own repro: a 35px offset puts row 1's divider (unscrolled content
+    /// y 37..38) at screen y 2..3 inside this box — squarely inside the
+    /// 8px corner radius.
+    #[test]
+    fn scroll_area_divider_near_a_scrolled_corner_no_longer_spans_the_full_rounded_width() {
+        let mut area = ScrollArea::new().class("h-48 w-80");
+        for n in 1..=10 {
+            let class = if n < 10 {
+                "text-sm py-2 px-3 border-b"
+            } else {
+                "text-sm py-2 px-3"
+            };
+            area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
+        }
+        let core = CoreMikui::new().child(area);
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        let mut offsets = HashMap::new();
+        offsets.insert(scroll_id, 35.0);
+        let out = walk_with_scroll_offsets(&core, &offsets);
+
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea has a layout rect")
+            .rect;
+        let theme = WgpuTheme::default();
+        let border_color = theme.tokens.border;
+
+        let dividers: Vec<_> = out
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.fill == border_color && q.stroke.is_none() => Some(*q),
+                _ => None,
+            })
+            .collect();
+
+        let near_top_corner: Vec<_> = dividers
+            .iter()
+            .filter(|q| q.rect.origin.y - scroll_rect.origin.y < 8.0)
+            .collect();
+        assert!(
+            !near_top_corner.is_empty(),
+            "precondition: at this 35px offset at least one row divider \
+             must land inside the top 8px corner band, or this test isn't \
+             exercising the #513 bug at all — dividers={dividers:?}, \
+             box={scroll_rect:?}"
+        );
+        for divider in near_top_corner {
+            assert!(
+                divider.rect.origin.x > scroll_rect.origin.x + 0.01,
+                "a divider inside the top corner band must no longer touch \
+                 the box's left edge: {divider:?} vs box {scroll_rect:?}"
+            );
+            assert!(
+                divider.rect.width_end() < scroll_rect.width_end() - 0.01,
+                "a divider inside the top corner band must no longer touch \
+                 the box's right edge: {divider:?} vs box {scroll_rect:?}"
             );
         }
     }
