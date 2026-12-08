@@ -411,12 +411,31 @@ mod canvas_demo {
         // tinted (now from this light `t.input`, itself meant for the
         // stroke) even in light mode (#433 review follow-up).
         t.input_idle_fill_opacity = 0.0;
+        // #480: shadcn's light-mode `aria-invalid:ring-destructive/20` —
+        // `WgpuTheme::default()`'s dark-mode `0.4` would be too strong
+        // against this light palette's near-white surfaces, mirroring
+        // `input_idle_fill_opacity`'s own light/dark split just above.
+        t.input_invalid_focus_ring_alpha = 0.2;
         t.body_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
         t.muted = Color::rgba(0.93, 0.93, 0.92, 1.0);
         t.muted_foreground = Color::rgba(0.40, 0.40, 0.42, 1.0);
         t.button_secondary_idle_fill = Color::rgba(0.93, 0.93, 0.92, 1.0);
         t.button_ghost_idle_fill = Color::rgba(0.93, 0.93, 0.92, 0.0);
         t.button_ghost_active_fill = Color::rgba(0.88, 0.88, 0.87, 1.0);
+        // #480: `WgpuTheme::default()`'s `button_default_active_fill`/
+        // `_active_label` mirror `primary`/`primary_foreground` (a
+        // near-white light gray, fine as the Default button's hover look
+        // against the default dark palette's own near-black `idle_fill`,
+        // since shadcn's real dark-mode `--primary` genuinely is that
+        // near-white). Against this light palette, that same near-white
+        // fill reads as a jarring swap away from `button_default_idle_fill`
+        // (left unoverridden, still dark) instead of shadcn's real
+        // `hover:bg-primary/90` recipe — the *same* color as the idle fill,
+        // just more translucent. `button_default_idle_label` is reused
+        // unchanged for the active label so hover text stays legible
+        // against this now-dark active fill.
+        t.button_default_active_fill = t.button_default_idle_fill.multiply_alpha(0.9);
+        t.button_default_active_label = t.button_default_idle_label;
         t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
         // #424: `WgpuTheme::default()`'s `input_focus_stroke` mirrors
         // `primary` (a near-white light-gray, fine against the default

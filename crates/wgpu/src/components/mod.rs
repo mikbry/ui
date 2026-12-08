@@ -82,6 +82,10 @@ pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
 // factor `components::button` applies, instead of a second magic constant
 // (#245/#270).
 pub(crate) use button::DISABLED_ALPHA_FACTOR;
+// Crate-private: `walker::render_text_field` paints its own additive
+// focus-ring halo with the exact same shape/alpha convention
+// `walker::render_button` already uses via `emit_focus_ring` (#480).
+pub(crate) use button::FOCUS_RING_HALO_ALPHA;
 pub(crate) use button::{emit_focus_ring, emit_inset_focus_ring};
 pub use card::card;
 pub use chip_group::chip_group;
