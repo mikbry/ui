@@ -438,14 +438,15 @@ fn light_theme() -> WgpuTheme {
     t.button_default_active_fill = t.button_default_idle_fill.multiply_alpha(0.9);
     t.button_default_active_label = t.button_default_idle_label;
     t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
-    // #424: `WgpuTheme::default()`'s `input_focus_stroke` mirrors
-    // `primary` (a near-white light-gray, fine against the default
-    // dark palette's dark surfaces) — against this light palette's
-    // near-white `surface`/`card_fill`, that same near-white stroke is
-    // almost invisible, making a focused `TextField`'s border a WCAG
-    // 1.4.11 non-text-contrast failure. `primary_ring` is this
-    // palette's existing focus-ring color everywhere else (`Button`'s
-    // `focus_ring_color`, `InputStyle::caret_color`) and already reads
+    // #424/#520: `WgpuTheme::default()`'s own `input_focus_stroke` is now
+    // `primary_ring` too (#520), but this light palette still needs its
+    // own override here — this function sets `primary_ring` (just above,
+    // #517) to a *lighter* gray than the dark default's, and this field
+    // doesn't re-derive from `primary_ring` automatically, so without this
+    // line the focused Input would inherit the dark default's literal
+    // `primary_ring` value instead of this palette's own. `primary_ring`
+    // is this palette's existing focus-ring color everywhere else
+    // (`Button`'s `focus_ring_color`, `InputStyle::caret_color`) and reads
     // with real contrast here, so reuse it rather than hand-picking a
     // third gray.
     t.input_focus_stroke = t.primary_ring;
@@ -865,13 +866,16 @@ mod tests {
     /// #517 sanity check: `dark_theme()` is `WgpuTheme::default()` verbatim
     /// (see its own one-line body) — the light-mode fix above must never
     /// touch the dark palette's own, already-correct `--ring`/
-    /// `--destructive` resolutions.
+    /// `--destructive` resolutions. #520 extends this: `dark_theme()`'s
+    /// focused-input border must also track `WgpuTheme::default()`'s own
+    /// (now shadcn-matching) `input_focus_stroke`.
     #[test]
     fn dark_theme_ring_and_destructive_are_unaffected_by_the_light_mode_fix() {
         let dark = dark_theme();
         let default = WgpuTheme::default();
         assert_eq!(dark.tokens.primary_ring, default.tokens.primary_ring);
         assert_eq!(dark.tokens.destructive, default.tokens.destructive);
+        assert_eq!(dark.tokens.input_focus_stroke, default.tokens.primary_ring);
     }
 
     /// #506 review round 7/8/10: real-Chrome-measured ground truth for a
