@@ -21,6 +21,8 @@
 use crate::types::{Scene, Shadow};
 
 #[cfg(feature = "slug")]
+use super::card::reverse_contour;
+#[cfg(feature = "slug")]
 use crate::tessellation::clamp_corner_radii;
 #[cfg(feature = "slug")]
 use crate::types::{Color, CornerRadii, PlacedVectorPath};
@@ -453,77 +455,6 @@ fn rounded_rect_path(width: f32, height: f32, radii: CornerRadii) -> VectorPath 
     )
 }
 
-/// Reverses a single closed contour's winding direction — the exact
-/// `MoveTo`, then a run of `LineTo`/`CubicTo` segments, then `Close`
-/// shape every contour [`rounded_rect_commands`] builds. Walks the
-/// contour's own vertices (`MoveTo`'s point, then every segment's own
-/// endpoint) in reverse order, re-emitting each segment with its
-/// direction flipped — a straight `LineTo` reverses trivially, and a
-/// `CubicTo`'s own two control points swap places (reversing a Bézier's
-/// parameterization swaps which control point is "first").
-///
-/// [`ring_rect_path`] needs this (#481 round 7, PR #490 review): the
-/// renderer's antialiased coverage accumulates each contour's own
-/// *signed* winding contribution, so two same-winding contours whose
-/// edges land within a pixel of each other (a thin ring, near
-/// `blur_radius: 0.0`) *sum* their partial coverage toward full instead
-/// of *canceling* it toward the hole a thin ring's edges should produce.
-/// Reversing the hole contour relative to its outer one fixes this the
-/// same way a TrueType glyph's own counter contour is conventionally
-/// wound opposite its outline — [`FillRule::EvenOdd`] only changes how a
-/// *binary*, non-antialiased crossing count's parity is read; it says
-/// nothing about which way adjacent antialiased edges should combine,
-/// and #304's own same-winding convention (`crates/vector2d/src/path.rs`'s
-/// own doc, `encode.rs`'s module doc) is correct for contours far enough
-/// apart that no single pixel's coverage kernel ever straddles both —
-/// this function exists for the caller whose contours can get closer
-/// than that.
-#[cfg(feature = "slug")]
-fn reverse_contour(commands: &[PathCommand]) -> Vec<PathCommand> {
-    enum Seg {
-        Line,
-        Cubic(Vec2, Vec2),
-    }
-    let PathCommand::MoveTo(start) = commands[0] else {
-        panic!("reverse_contour's first command must be MoveTo");
-    };
-    let mut vertices = vec![start];
-    let mut segs = Vec::new();
-    for cmd in &commands[1..] {
-        match cmd {
-            PathCommand::LineTo(to) => {
-                segs.push(Seg::Line);
-                vertices.push(*to);
-            }
-            PathCommand::CubicTo {
-                control1,
-                control2,
-                to,
-            } => {
-                segs.push(Seg::Cubic(*control1, *control2));
-                vertices.push(*to);
-            }
-            PathCommand::Close => {}
-            other => panic!("reverse_contour can't reverse {other:?}"),
-        }
-    }
-    let n = segs.len();
-    let mut out = vec![PathCommand::MoveTo(vertices[n])];
-    for i in (0..n).rev() {
-        let to = vertices[i];
-        out.push(match segs[i] {
-            Seg::Line => PathCommand::LineTo(to),
-            Seg::Cubic(c1, c2) => PathCommand::CubicTo {
-                control1: c2,
-                control2: c1,
-                to,
-            },
-        });
-    }
-    out.push(PathCommand::Close);
-    out
-}
-
 /// A rounded-rect *ring*: `outer_radii`'s own contour (local origin `(0,
 /// 0)`, same convention as [`rounded_rect_path`]) with a second,
 /// *oppositely*-wound `inner_radii` contour (see [`reverse_contour`])
@@ -889,75 +820,6 @@ mod tests {
             signed_area(outer_commands),
             signed_area(inner_commands)
         );
-    }
-
-    /// #481 round 7 (PR #490 review): [`reverse_contour`] must actually
-    /// flip a contour's winding (its own purpose), and reversing twice
-    /// must return to the original — both the point sequence (walked in
-    /// the opposite order) and each cubic's own two control points
-    /// (swapped back).
-    #[cfg(feature = "slug")]
-    #[test]
-    fn reverse_contour_flips_winding_and_is_its_own_inverse() {
-        let original =
-            rounded_rect_commands(60.0, 40.0, CornerRadii::all(8.0), Vec2::new(3.0, -5.0));
-        let reversed = reverse_contour(&original);
-        let twice = reverse_contour(&reversed);
-
-        let original_sign = signed_area(&original).signum();
-        let reversed_sign = signed_area(&reversed).signum();
-        assert_ne!(
-            original_sign,
-            reversed_sign,
-            "reversing a contour must flip its winding sign — original \
-             area {}, reversed area {}",
-            signed_area(&original),
-            signed_area(&reversed)
-        );
-
-        let eps = 1e-4;
-        assert_eq!(
-            twice.len(),
-            original.len(),
-            "reversing twice must produce the same number of commands"
-        );
-        for (a, b) in twice.iter().zip(original.iter()) {
-            match (a, b) {
-                (PathCommand::MoveTo(pa), PathCommand::MoveTo(pb))
-                | (PathCommand::LineTo(pa), PathCommand::LineTo(pb)) => {
-                    assert!(
-                        (pa.x - pb.x).abs() < eps && (pa.y - pb.y).abs() < eps,
-                        "reversing twice must return to the original point — \
-                         got {pa:?}, expected {pb:?}"
-                    );
-                }
-                (
-                    PathCommand::CubicTo {
-                        control1: c1a,
-                        control2: c2a,
-                        to: ta,
-                    },
-                    PathCommand::CubicTo {
-                        control1: c1b,
-                        control2: c2b,
-                        to: tb,
-                    },
-                ) => {
-                    assert!(
-                        (c1a.x - c1b.x).abs() < eps
-                            && (c1a.y - c1b.y).abs() < eps
-                            && (c2a.x - c2b.x).abs() < eps
-                            && (c2a.y - c2b.y).abs() < eps
-                            && (ta.x - tb.x).abs() < eps
-                            && (ta.y - tb.y).abs() < eps,
-                        "reversing twice must return to the original cubic — \
-                         got {a:?}, expected {b:?}"
-                    );
-                }
-                (PathCommand::Close, PathCommand::Close) => {}
-                _ => panic!("reversing twice changed a command's own kind: {a:?} vs {b:?}"),
-            }
-        }
     }
 
     /// #481 round 3 (PR #490 review): `safe_layer_count` must fall back

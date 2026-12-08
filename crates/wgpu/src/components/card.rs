@@ -304,8 +304,17 @@ fn build_rounded_rect_path(width: f32, height: f32, radius: f32) -> VectorPath {
 /// documents (e.g. the letter "O": an outer contour one way, an inner
 /// contour the other) — [`build_rounded_rect_border_path`] uses it to punch
 /// the fill-shaped hole out of the border's outer silhouette.
+///
+/// `pub(crate)`, not private: `components::shadow`'s own ring layers
+/// (#481 round 7, PR #490 review) need the identical operation — this
+/// renderer's antialiased coverage accumulates each contour's own
+/// *signed* winding contribution, so even under [`FillRule::EvenOdd`]
+/// (not `NonZero`, this function doesn't care which) two same-winding
+/// contours whose edges land within a pixel of each other *sum* their
+/// partial coverage instead of *canceling* it — the same reversal this
+/// function already exists for.
 #[cfg(feature = "slug")]
-fn reverse_contour(commands: &[PathCommand]) -> Vec<PathCommand> {
+pub(crate) fn reverse_contour(commands: &[PathCommand]) -> Vec<PathCommand> {
     enum Seg {
         Line,
         Quad(Vec2),
