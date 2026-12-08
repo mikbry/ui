@@ -6,10 +6,12 @@
 //! they should:
 //!
 //! - the vector lane's corners are genuinely rounded with per-fragment AA;
-//!   since #212, `tessellate_quad` also facets `Quad::corner_radii` into a
-//!   many-sided polygon (hard, non-anti-aliased edges) rather than ignoring
-//!   it — the pre-#141/#212 "rounded" card was in fact a square-corner
-//!   approximation, but the triangulated lane is no longer that;
+//!   since #212, `tessellate_quad` also rounds `Quad::corner_radii` instead
+//!   of ignoring it — the pre-#141/#212 "rounded" card was in fact a
+//!   square-corner approximation, but the triangulated lane is no longer
+//!   that — and since #496 that rounded corner is itself analytically
+//!   anti-aliased (`ui_triangles.wgsl`'s SDF coverage test), not the #212
+//!   faceted polygon's hard edge;
 //! - the vector lane's border stays inset within the card's own rect, same
 //!   as the triangulated lane's border rects — a regression Codex round-1
 //!   review of #141 caught (a stroke centered on the fill's outer boundary
@@ -235,9 +237,11 @@ fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
 /// the border band is `16..20` (top/left) and `44..48` (bottom/right) on
 /// each axis, and the radius-8 corners clip a multi-pixel region at each
 /// corner. Every point below is checked on *both* lanes: the triangulated
-/// lane (rounded since #212, hard-edged — see `tessellate_quad`) is the
-/// independent reference the vector lane must match everywhere, including
-/// now at the corners, modulo the vector lane's anti-aliasing.
+/// lane (rounded since #212, analytically anti-aliased since #496 — see
+/// `tessellate_quad`) is the independent reference the vector lane must
+/// match everywhere, including now at the corners. Every probe point here
+/// sits comfortably outside either lane's ~1px AA feather, so both still
+/// read as the exact flat color asserted below.
 #[test]
 fn card_vector_vs_triangulated() {
     let triangulated = render_triangulated(test_rect(), &test_style());
@@ -385,4 +389,37 @@ fn card_border_preserves_the_outer_radius_when_stroke_width_is_large() {
     );
     // Just inside the rounded corner's radius, in the border band: covered.
     assert_eq!(texel(&vector, 15, 15), GREEN);
+}
+
+/// #502 review round 2's own fix had a round-3 regression (advisor-caught,
+/// not shipped): `quad_color` compared the outer SDF directly against
+/// `stroke_width` with no floor, so when `stroke_width` consumes the whole
+/// shorter dimension (the "collapsed hole" case #141 Codex round 2 already
+/// fixed once for the then-separate stroke ring), the exact center line of
+/// an *even*-sized rect sits precisely on the level set where that compare
+/// crosses zero — blending fill and stroke 50/50 across the whole center
+/// row instead of reading as solid stroke color. This rect's height is
+/// *odd* (9, not 32/40 like the other tests here) specifically so a real
+/// pixel center lands exactly on that level set; an even height would let
+/// this test pass even unfixed (the level set falls between two pixel
+/// centers, missing it entirely).
+#[test]
+fn card_border_does_not_blend_fill_into_stroke_at_a_collapsed_hole() {
+    let rect = Rect::new(Point::new(16.0, 28.0), Size::new(32.0, 9.0));
+    let style = CardStyle {
+        fill: RED_COLOR,
+        stroke: GREEN_COLOR,
+        stroke_width: 100.0, // clamped to half the shorter side (4.5), collapsing the hole
+        corner_radius: 2.0,
+        shadow: None,
+    };
+
+    let triangulated = render_triangulated(rect, &style);
+
+    assert_eq!(
+        texel(&triangulated, 32, 32),
+        GREEN,
+        "a stroke_width wide enough to collapse the inner hole must leave the \
+         whole interior solid stroke color, not a 50/50 fill/stroke blend"
+    );
 }

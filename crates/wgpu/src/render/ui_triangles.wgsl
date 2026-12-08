@@ -9,11 +9,35 @@
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) color: vec4<f32>,
+    // #496: the fields below feed `quad_color`'s per-fragment rounded-rect
+    // SDF test. `local_pos` is the vertex's own pixel position relative to
+    // the SDF reference box's origin (`gui_vertices`' convention — see that
+    // function's doc comment); `rect_size`/`corner_radii`/`stroke_width`/
+    // `stroke_color` are constant across a shape's own vertices. `aa_mode`
+    // selects the test: `0.0` disables it (every triangle that isn't a
+    // rounded `Quad` fill/stroke edge — text, icons, shadows, straight/
+    // zero-radius quad edges, all always fully covered), `1.0` is fill-only,
+    // `2.0` is fill *and* stroke combined into one shape (#502 review round
+    // 2 — see `quad_color`'s own doc comment for why these can't be two
+    // separate draws). `color` is always the fill color; `stroke_color` is
+    // the border's own color, only meaningful at `aa_mode == 2.0`.
+    @location(2) local_pos: vec2<f32>,
+    @location(3) rect_size: vec2<f32>,
+    @location(4) corner_radii: vec4<f32>,
+    @location(5) stroke_width: f32,
+    @location(6) stroke_color: vec4<f32>,
+    @location(7) aa_mode: f32,
 };
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) color: vec4<f32>,
+    @location(1) local_pos: vec2<f32>,
+    @location(2) rect_size: vec2<f32>,
+    @location(3) corner_radii: vec4<f32>,
+    @location(4) stroke_width: f32,
+    @location(5) stroke_color: vec4<f32>,
+    @location(6) aa_mode: f32,
 };
 
 @vertex
@@ -21,12 +45,117 @@ fn vs_ui_triangles(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
     output.clip_position = vec4<f32>(input.position, 1.0);
     output.color = input.color;
+    output.local_pos = input.local_pos;
+    output.rect_size = input.rect_size;
+    output.corner_radii = input.corner_radii;
+    output.stroke_width = input.stroke_width;
+    output.stroke_color = input.stroke_color;
+    output.aa_mode = input.aa_mode;
     return output;
+}
+
+// The corner radius quadrant `p` (relative to the box's own center) falls
+// into — `radii` holds (top_left, top_right, bottom_right, bottom_left), the
+// same field order `CornerRadii` uses CPU-side. Screen space is y-down, so
+// `p.y < 0.0` is the *top* half, matching `gui_vertices`' local-pixel
+// convention.
+fn corner_radius_for(p: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let top = select(radii.x, radii.y, p.x > 0.0);
+    let bottom = select(radii.w, radii.z, p.x > 0.0);
+    return select(top, bottom, p.y > 0.0);
+}
+
+// Signed distance from `p` (relative to the box's own center) to a rounded
+// rect of half-size `half_size`, one radius per corner (`radii`) — the
+// independent-per-corner generalization of `image.wgsl`'s `rounded_box_sdf`
+// (needed here since real `Quad`/`Shadow`/`Backdrop` callers, unlike
+// `Image`, do use independent corner radii). Negative inside, positive
+// outside, zero on the boundary. `r` is clamped to `half_size`'s shorter
+// axis, same defense-in-depth `image.wgsl` applies (the CPU side already
+// clamps via `clamp_corner_radii`).
+fn rounded_box_sdf_corners(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let r = clamp(corner_radius_for(p, radii), 0.0, min(half_size.x, half_size.y));
+    let d = abs(p) - half_size + vec2<f32>(r, r);
+    return length(max(d, vec2<f32>(0.0, 0.0))) - r + min(max(d.x, d.y), 0.0);
+}
+
+// Analytic coverage-based anti-aliasing for a rounded-rect `Quad`'s fill and
+// (if present) stroke (#496, and #502 review round 2 for the combined
+// fill+stroke case below). `px` is the feather width, in `local_pos` units,
+// each fragment entry point measures via `fwidth` before calling in — at
+// device pixel ratio 1 that's ~1 (matching `image.wgsl`'s fixed one-unit
+// feather for `Primitive::Image`), but it shrinks at a higher ratio the
+// same way `fwidth`-driven AA elsewhere in this crate (the Slug coverage
+// lane) does, so a straight 1px border stays crisp on a Retina/HiDPI target
+// instead of softening into multiple partial-coverage rows. `aa_mode < 0.5`
+// (every triangle that isn't a rounded `Quad` fill/stroke edge) skips the
+// SDF test entirely, returning `input.color` untouched — the fast, common
+// case (plain triangulated text/icon/shadow triangles, and straight/
+// zero-radius quad edges, none of which have a curved boundary to alias).
+//
+// A fill-plus-stroke `Quad` is deliberately ONE shape here, not a fill draw
+// with a stroke draw on top: drawing them separately would each run their
+// own outer-edge coverage test against the exact same contour (the
+// border's outer edge always sits flush with the fill's own contour), so a
+// pixel with (say) 50% coverage would get blended twice — once per draw —
+// compounding to ~75% coverage instead of 50%, even when fill and stroke
+// are the same color. So `aa_mode == 2.0` computes ONE outer-edge coverage
+// value (`coverage` below, identical to the fill-only case) and only
+// chooses *which* color — fill or stroke — contributes at each fragment,
+// by comparing the same outer SDF against `stroke_width`: since
+// `rounded_box_sdf_corners` is a true signed distance function, offsetting
+// its own level set inward by `stroke_width` (`d + stroke_width`) is
+// exactly the stroke's inner boundary — no separate inner-SDF call needed
+// to locate it. A `stroke_width` big enough to swallow the whole shape
+// still needs an explicit floor, though (`min_half - input.stroke_width`
+// below): along an even-sized axis, the exact center line sits precisely
+// on that inner level set (`d + stroke_width == 0`, i.e. `t == 0.5`), which
+// would otherwise blend fill and stroke 50/50 edge-to-edge there instead of
+// degenerating to solid stroke color — the same collapsed-hole seam #141
+// Codex round 2 already fixed once for the (then-separate) stroke ring.
+// The fill/stroke color choice is blended in premultiplied-alpha space
+// (`*_pm`) so a transparent fill (a border-only `Quad`) or a
+// semi-transparent stroke still composites correctly across the
+// transition, rather than leaking an invisible layer's own RGB.
+fn quad_color(input: VertexOutput, px: f32) -> vec4<f32> {
+    if (input.aa_mode < 0.5) {
+        return input.color;
+    }
+    let half_size = input.rect_size * 0.5;
+    let p = input.local_pos - half_size;
+    let d = rounded_box_sdf_corners(p, half_size, input.corner_radii);
+    let coverage = clamp(0.5 - d / px, 0.0, 1.0);
+
+    let fill = input.color;
+    if (input.aa_mode < 1.5) {
+        return vec4<f32>(fill.rgb, fill.a * coverage);
+    }
+
+    let stroke = input.stroke_color;
+    var t = clamp(0.5 + (d + input.stroke_width) / px, 0.0, 1.0);
+    let min_half = min(half_size.x, half_size.y);
+    if (input.stroke_width >= min_half - 1e-4) {
+        t = 1.0;
+    }
+    let fill_pm = vec4<f32>(fill.rgb * fill.a, fill.a);
+    let stroke_pm = vec4<f32>(stroke.rgb * stroke.a, stroke.a);
+    // Stroke-over-fill, in premultiplied space: `top_pm + bottom_pm * (1 -
+    // top.a)`.
+    let composed_pm = stroke_pm + fill_pm * (1.0 - stroke.a);
+    let mixed_pm = mix(fill_pm, composed_pm, t);
+    let out_a = mixed_pm.a;
+    let out_rgb = mixed_pm.rgb / max(out_a, 1e-4);
+    return vec4<f32>(out_rgb, out_a * coverage);
 }
 
 @fragment
 fn fs_ui_triangles(input: VertexOutput) -> @location(0) vec4<f32> {
-    return input.color;
+    // `fwidth` must run unconditionally, before any branch on its result —
+    // naga's uniformity analysis rejects a derivative call that isn't on
+    // every invocation's control-flow path.
+    let fw = fwidth(input.local_pos);
+    let px = max(0.5 * (fw.x + fw.y), 1e-4);
+    return quad_color(input, px);
 }
 
 // linear -> sRGB OETF, matching `present.wgsl`'s `linear_to_srgb` and
@@ -50,5 +179,8 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 // instead and blending stays linear).
 @fragment
 fn fs_ui_triangles_encode_srgb(input: VertexOutput) -> @location(0) vec4<f32> {
-    return vec4<f32>(linear_to_srgb(input.color.rgb), input.color.a);
+    let fw = fwidth(input.local_pos);
+    let px = max(0.5 * (fw.x + fw.y), 1e-4);
+    let c = quad_color(input, px);
+    return vec4<f32>(linear_to_srgb(c.rgb), c.a);
 }

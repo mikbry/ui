@@ -208,8 +208,9 @@ pub fn button(
 /// edge — shadcn's `focus-visible:ring-[3px]` convention (#480): a plain
 /// `box-shadow` ring has zero offset, unlike an `outline-offset`-style
 /// gap. A `Quad` stroke draws *inside* its own `rect` — from `rect`'s edge
-/// inward by `width`, never centred on it (see `push_rounded_rect_stroke`'s
-/// inset-boundary construction, the same convention [`emit_chrome`]'s
+/// inward by `width`, never centred on it (see
+/// `push_rounded_rect_fill_and_stroke`'s inset-boundary construction, the
+/// same convention [`emit_chrome`]'s
 /// triangulated border relies on) — so the ring's own `rect` is outset by
 /// exactly [`FOCUS_RING_HALO_WIDTH_PX`] (no added gap): that outer boundary
 /// becomes the ring's *outer* edge, and the inset-by-`width` inner boundary

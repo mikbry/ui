@@ -53,22 +53,22 @@ fn render_center_pixel(clear: wgpu::Color, fill: Color) -> [u8; 4] {
 
     // Two triangles covering the whole 32×32 target, authored in logical pixels.
     let quad = [
-        GuiTriangle {
-            points: [
+        GuiTriangle::solid(
+            [
                 Point::new(0.0, 0.0),
                 Point::new(W as f32, 0.0),
                 Point::new(0.0, H as f32),
             ],
-            color: fill,
-        },
-        GuiTriangle {
-            points: [
+            fill,
+        ),
+        GuiTriangle::solid(
+            [
                 Point::new(W as f32, 0.0),
                 Point::new(W as f32, H as f32),
                 Point::new(0.0, H as f32),
             ],
-            color: fill,
-        },
+            fill,
+        ),
     ];
     let vertices = gui_vertices(&quad, W as f32, H as f32);
     let buffer = renderer
