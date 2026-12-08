@@ -89,6 +89,30 @@ pub fn tessellate_primitives(
     let mut triangles = Vec::new();
     for primitive in primitives {
         match primitive {
+            // `Shadow` (#481 round 8) draws on its own analytic
+            // signed-distance pipeline (`render::shadow`) when routed
+            // through the ordered `RenderCommand` dispatch
+            // (`render::mod.rs`/`render::embedded.rs`) — `classify_primitive`
+            // gives every `Shadow` its own lane there, so `tessellate_quad`'s
+            // sibling below is never reached by that path (confirmed: both
+            // call `tessellate_primitives` only on the triangle-lane's own
+            // sub-ranges, which never contain a `Shadow` primitive).
+            //
+            // But `tessellate_scene`/`tessellate_scene_with_text`/
+            // `tessellate_primitives`/`WgpuRenderer::tessellate` are also
+            // documented low-level public API (ADR 0006's "retained escape
+            // hatch") that a caller can invoke directly, with no
+            // `RenderCommand` dispatch involved at all — #481 round 10
+            // review found that for exactly those callers, this arm being a
+            // no-op since round 8 means a visible shadow silently produces
+            // zero triangles where main always produced real (if flat,
+            // `corner_radii`-blind #488) geometry. Restored verbatim per
+            // round 10's explicit instruction ("no regression vs. main,
+            // nothing more") — not reworked to use the newer analytic/
+            // `QuadAA`-based rounded-rect fill, since that would mean
+            // rebuilding blur as CPU geometry for a plain triangle-returning
+            // tessellator, the same category of approach rounds 1-8 already
+            // found compositing bugs in.
             Primitive::Shadow(shadow) => tessellate_shadow(&mut triangles, *shadow),
             Primitive::Quad(quad) => tessellate_quad(&mut triangles, *quad),
             Primitive::Text(text) => {
@@ -129,6 +153,11 @@ pub fn tessellate_primitives(
     triangles
 }
 
+/// Pre-#481 fallback for direct callers of the public `tessellate_*` API
+/// surface (#481 round 10 review) — restored verbatim from main, including
+/// its `corner_radii`-blind flat-rect shape (#488 stays open for this path;
+/// `render::shadow`'s analytic pipeline, used by every ordered-render-path
+/// caller, already fixed it there).
 fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
     let spread = shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35;
     push_rect(
@@ -791,6 +820,59 @@ mod tests {
             tint: Color::rgba(0.0, 0.0, 0.0, 0.4),
         });
         assert!(tessellate_scene(&scene).is_empty());
+    }
+
+    /// #481 round 10 review: a direct caller of the public `tessellate_*`
+    /// API surface (`tessellate_scene`/`WgpuRenderer::tessellate` — ADR
+    /// 0006's documented low-level escape hatch, never routed through
+    /// `RenderCommand` dispatch) must still get real shadow geometry, not
+    /// the silent zero-triangle no-op round 8's rewrite left behind for
+    /// this one path. Pins main's exact pre-#481 shape (one expanded flat
+    /// rect, `effective_alpha = color.a * 0.6`) — not the newer analytic
+    /// blur, which only the ordered `render::shadow` GPU pipeline gets.
+    #[test]
+    fn shadow_primitive_tessellates_to_real_geometry_via_public_api() {
+        let mut scene = Scene::new(Size::new(240.0, 80.0));
+        let rect = Rect::new(Point::new(20.0, 20.0), Size::new(100.0, 40.0));
+        scene.shadow(Shadow {
+            rect,
+            blur_radius: 10.0,
+            spread: 2.0,
+            color: Color::rgba(0.0, 0.0, 0.0, 1.0),
+            corner_radii: CornerRadii::all(8.0),
+        });
+
+        let triangles = tessellate_scene(&scene);
+        assert_eq!(
+            triangles.len(),
+            2,
+            "one Shadow primitive must tessellate to one expanded rect (two \
+             triangles), matching main's pre-#481 tessellate_shadow — got \
+             {triangles:?}"
+        );
+
+        let expand_amount = 2.0_f32 + 10.0 * 0.35; // spread + blur_radius * 0.35
+        let expanded = rect.expand(expand_amount);
+        let min_x = triangles
+            .iter()
+            .flat_map(|t| t.points)
+            .map(|p| p.x)
+            .fold(f32::INFINITY, f32::min);
+        let max_x = triangles
+            .iter()
+            .flat_map(|t| t.points)
+            .map(|p| p.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert_eq!(min_x, expanded.origin.x);
+        assert_eq!(max_x, expanded.origin.x + expanded.size.width);
+
+        for triangle in &triangles {
+            assert_eq!(
+                triangle.color.a, 0.6,
+                "effective_alpha must stay color.a * 0.6, main's own \
+                 pre-existing blur-opacity fudge"
+            );
+        }
     }
 
     #[test]

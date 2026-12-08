@@ -117,23 +117,14 @@ mod tests {
     use crate::theme::WgpuTheme;
     use crate::types::{Primitive, Size};
 
-    /// Whether `scene` carries the shadow's chrome primitive — a
-    /// `Primitive::Shadow` off `slug` (`emit_shadow`'s unchanged path) or a
-    /// `Primitive::VectorPath` on `slug` (#279's fill-only rounded rect).
-    #[cfg(not(feature = "slug"))]
+    /// Whether `scene` carries the shadow's chrome primitive — always a
+    /// `Primitive::Shadow` (#481 round 8 made the shadow lane
+    /// feature-independent).
     fn shadow_emitted(scene: &Scene) -> bool {
         scene
             .primitives
             .iter()
             .any(|p| matches!(p, Primitive::Shadow(_)))
-    }
-
-    #[cfg(feature = "slug")]
-    fn shadow_emitted(scene: &Scene) -> bool {
-        scene
-            .primitives
-            .iter()
-            .any(|p| matches!(p, Primitive::VectorPath(_)))
     }
 
     #[test]
