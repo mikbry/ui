@@ -2215,9 +2215,13 @@ fn render_text_field(
     // instead (shadcn's `aria-invalid:ring-destructive/20`/`dark:…/40`,
     // #394's own DOM analogue in `crates/web/styles.css`), not the
     // ordinary `--ring` color, so a focused invalid field never paints the
-    // ordinary ring on top of its destructive border. Scaled by
-    // `ctx.focus_ring_fade_delta` so the halo fades in alongside the
-    // border-color switch (#457) rather than snapping in a step the
+    // ordinary ring on top of its destructive border. `multiply_alpha` (not
+    // `with_alpha`, #489 review) scales the token's own alpha rather than
+    // replacing it outright — `destructive`'s default `0.92` would
+    // otherwise be silently discarded, the same convention `render_button`
+    // already uses for its own ring via `FOCUS_RING_HALO_ALPHA`. Further
+    // scaled by `ctx.focus_ring_fade_delta` so the halo fades in alongside
+    // the border-color switch (#457) rather than snapping in a step the
     // border itself doesn't.
     if focused {
         let (ring_color, ring_alpha) = if field.invalid {
@@ -2233,7 +2237,7 @@ fn render_text_field(
             rect,
             style.corner_radius,
             ring_color
-                .with_alpha(ring_alpha)
+                .multiply_alpha(ring_alpha)
                 .multiply_alpha(ctx.focus_ring_fade_delta),
         );
     }
@@ -5024,7 +5028,10 @@ mod tests {
         let theme = WgpuTheme::default();
         assert_eq!(
             valid_ring.color,
-            theme.tokens.primary_ring.with_alpha(FOCUS_RING_HALO_ALPHA),
+            theme
+                .tokens
+                .primary_ring
+                .multiply_alpha(FOCUS_RING_HALO_ALPHA),
             "a valid focused field's ring must tint the ordinary --ring color"
         );
         assert_eq!(
@@ -5032,9 +5039,80 @@ mod tests {
             theme
                 .tokens
                 .destructive
-                .with_alpha(theme.tokens.input_invalid_focus_ring_alpha),
+                .multiply_alpha(theme.tokens.input_invalid_focus_ring_alpha),
             "an invalid focused field's ring must tint destructive instead, \
-             matching shadcn's aria-invalid:ring-destructive/20"
+             matching shadcn's aria-invalid:ring-destructive/20, scaling \
+             destructive's own alpha rather than replacing it outright"
+        );
+    }
+
+    /// #489 review: the invalid ring must *scale* `destructive`'s own
+    /// alpha (`multiply_alpha`), not replace it outright (`with_alpha`) —
+    /// a regression the reviewer caught by setting a token's alpha to
+    /// `0.0`: a `with_alpha`-based halo still painted at roughly half
+    /// opacity (`FOCUS_RING_HALO_ALPHA`/`input_invalid_focus_ring_alpha`),
+    /// as if the token's own transparency didn't exist, instead of a
+    /// fully transparent (invisible) ring. Covers both the valid (`--ring`)
+    /// and invalid (`destructive`) tint paths, since both read through the
+    /// same `emit_focus_ring` call.
+    #[test]
+    fn text_field_focus_ring_respects_a_fully_transparent_ring_token() {
+        fn focused_ring_alpha(core: &mut CoreMikui, theme: WgpuTheme) -> f32 {
+            let field = texts_first_node(core);
+            core.tree_mut().focus_text_field(field);
+            let box_rect = walk(core).hit_tests[0].rect;
+
+            let registry = WgpuRendererRegistry::with_defaults();
+            let text_system = BitmapTextSystem::new();
+            let options = WalkOptions {
+                viewport: Size::new(800.0, 600.0),
+                theme,
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: 1.0,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+            };
+            let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.rect != box_rect && q.fill == Color::TRANSPARENT => {
+                        q.stroke
+                    }
+                    _ => None,
+                })
+                .expect("focused field must emit a ring")
+                .color
+                .a
+        }
+
+        let mut valid_theme = WgpuTheme::default();
+        valid_theme.tokens.primary_ring = valid_theme.tokens.primary_ring.with_alpha(0.0);
+        let mut valid_core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        assert_eq!(
+            focused_ring_alpha(&mut valid_core, valid_theme),
+            0.0,
+            "a fully transparent primary_ring must still produce a fully \
+             transparent ring, not ~50% opaque"
+        );
+
+        let mut invalid_theme = WgpuTheme::default();
+        invalid_theme.tokens.destructive = invalid_theme.tokens.destructive.with_alpha(0.0);
+        let mut invalid_core =
+            CoreMikui::new().child(mikui_core::components::TextField::new("hi").invalid(true));
+        assert_eq!(
+            focused_ring_alpha(&mut invalid_core, invalid_theme),
+            0.0,
+            "a fully transparent destructive token must still produce a \
+             fully transparent invalid ring, not ~{}% opaque",
+            invalid_theme.tokens.input_invalid_focus_ring_alpha * 100.0
         );
     }
 

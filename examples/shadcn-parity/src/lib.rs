@@ -411,6 +411,11 @@ mod canvas_demo {
         // tinted (now from this light `t.input`, itself meant for the
         // stroke) even in light mode (#433 review follow-up).
         t.input_idle_fill_opacity = 0.0;
+        // #480: shadcn's light-mode `aria-invalid:ring-destructive/20` —
+        // `WgpuTheme::default()`'s dark-mode `0.4` would be too strong
+        // against this light palette's near-white surfaces, mirroring
+        // `input_idle_fill_opacity`'s own light/dark split just above.
+        t.input_invalid_focus_ring_alpha = 0.2;
         t.body_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
         t.muted = Color::rgba(0.93, 0.93, 0.92, 1.0);
         t.muted_foreground = Color::rgba(0.40, 0.40, 0.42, 1.0);

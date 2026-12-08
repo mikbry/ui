@@ -218,7 +218,11 @@ breaking changes can land on minor bumps).
   `ThemeTokens::input_invalid_focus_ring_alpha` token carries this,
   mirroring `input_idle_fill_opacity`'s own per-theme seam
   (`WgpuTheme::default()`'s dark palette gets `0.4`;
-  `examples/shadcn-parity`'s `light_theme()` overrides it to `0.2`).
+  `examples/shadcn-parity`'s `light_theme()` overrides it to `0.2`); the
+  halo color is composited with `multiply_alpha` (scaling the ring
+  token's own alpha) rather than `with_alpha` (which would silently
+  discard it — caught in review, since `destructive`'s own default alpha
+  is `0.92`, not `1.0`).
   Separately: real-browser verification of this issue found the "Keyboard
   focus" `Button`'s fill swapping from its own dark idle look to a
   near-white fill on hover/press — root-caused to
