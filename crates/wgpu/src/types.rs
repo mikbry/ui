@@ -147,6 +147,60 @@ pub struct Text {
     pub rect: Rect,
     pub content: String,
     pub style: TextStyle,
+    /// Recolors the glyphs this run's own layout places within
+    /// `selection.range`, leaving every glyph's position and this run's own
+    /// wrap/truncation/ellipsis decisions untouched (#504 review) — unlike
+    /// painting a second, independently-laid-out `Text` for just the
+    /// selected substring, which can never be guaranteed to agree with this
+    /// run's own layout on either axis: a selection past the visible/
+    /// scrolled text would hand that second run a zero-width rect, which
+    /// this crate's `TextSystem` providers' `max_width_px` treats as
+    /// *unbounded* rather than zero (`Some(0.0)` fails their `width > 0.0`
+    /// guard the same way `None` does), painting selected glyphs straight
+    /// through the field's own edge; and a shorter substring on its own can
+    /// fit within a width the full run already had to ellipsize against,
+    /// diverging from what the full run actually painted at that position.
+    /// `None` (the overwhelming common case) paints every glyph
+    /// `style.color`, unchanged from pre-#504 behavior.
+    pub selection: Option<TextSelection>,
+}
+
+/// See [`Text::selection`]. `range` is a **char** index into [`Text::content`]
+/// itself (not a byte range, and — important — not raw
+/// [`mikui_text::LayoutGlyph::cluster`] space either, which differs by
+/// rendering lane): the Slug/composite lane's own `cluster` already indexes
+/// the untouched source text one-to-one, but the bitmap lane's own `cluster`
+/// is renumbered per line after that line-breaker's unconditional
+/// leading-whitespace strip. Each lane's own expansion
+/// ([`crate::tessellation::tessellate_text`] for bitmap,
+/// [`crate::slug_text::expand_text_primitive`] for Slug) is responsible for
+/// translating its own glyphs' `cluster` back into this shared
+/// `text.content`-char-index space before comparing against `range` — a
+/// cluster `c`, once translated, repaints `color` when `range.contains(&c)`.
+/// Every layout-synthesized glyph with no real source-text position (an
+/// ellipsis dot, #182) keeps `style.color` regardless of `range`, since it
+/// has no real position to translate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextSelection {
+    pub range: std::ops::Range<u32>,
+    pub color: Color,
+}
+
+impl Text {
+    /// Per-glyph fill color for [`crate::tessellation::tessellate_text`] and
+    /// the Slug lane's own [`crate::slug_text::expand_slug_text`] — the one
+    /// place both lanes resolve [`Self::selection`] against a glyph's
+    /// `cluster`, so they can never disagree on which glyphs recolor.
+    /// `is_synthesized` is a layout-synthesized glyph's own
+    /// `fallback_char.is_some()` (see [`Self::selection`]'s doc).
+    pub(crate) fn glyph_color(&self, cluster: u32, is_synthesized: bool) -> Color {
+        match &self.selection {
+            Some(selection) if !is_synthesized && selection.range.contains(&cluster) => {
+                selection.color
+            }
+            _ => self.style.color,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

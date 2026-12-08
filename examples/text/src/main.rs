@@ -102,6 +102,7 @@ fn build_scene() -> mikui_wgpu::Scene {
             align: TextAlign::Start,
             weight: FontWeight::Regular,
         },
+        selection: None,
     });
     scene
 }

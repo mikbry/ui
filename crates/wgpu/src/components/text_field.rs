@@ -28,7 +28,9 @@
 use crate::tessellation::map_align;
 use crate::text_edit::TextEditState;
 use crate::theme::InputStyle;
-use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
+use crate::types::{
+    CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextSelection, TextStyle,
+};
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
@@ -336,52 +338,37 @@ pub fn text_field_editable(
         });
     }
 
-    label(scene, text_rect, text, text_style);
-
-    // #504: shadcn's real `::selection` recipe recolors the selected glyphs
-    // themselves (`selection:text-primary-foreground`), not just the fill
-    // behind them — paint the selected run a second time, in
-    // `selected_text_color`, directly on top of the plain-colored label
-    // above. `x0` (not `text_rect.origin.x`) anchors this second run so its
-    // own `TextAlign::Start` layout starts exactly where the selection
-    // highlight (and the first run's own glyphs) already does; the
-    // available width is clamped to `max_x` the same way `x1` above is, so
-    // this run's layout never wraps/ellipsizes against a narrower box than
-    // the one `text` was just measured/painted against.
-    if let Some((start, end)) = state.selection() {
-        // Both shipped `TextSystem` providers' line-breakers strip a run's
-        // own *leading* whitespace unconditionally (see `glyph_offsets`'
-        // own doc above, and `wrap_paragraph`/`wrap_paragraph_by_width`) —
-        // feeding this second `label` call a selection that starts with
-        // whitespace (e.g. selecting `" world"` out of `"hello world"`)
-        // would have it silently drop that leading space from *this* run
-        // only, shifting its "w" one space-width left of the base run's
-        // own "w" underneath. Skip past the selection's own leading
-        // whitespace (mirroring `glyph_offsets`' own trim) so this run's
-        // start lines up with where its first real glyph already sits.
-        let leading_ws_bytes: usize = text[start..end]
-            .chars()
-            .take_while(|c| c.is_whitespace())
-            .map(char::len_utf8)
-            .sum();
-        let selected_start = start + leading_ws_bytes;
-        if selected_start < end {
-            let x0 = x_for(selected_start);
-            let selected_style = TextStyle {
-                color: style.selected_text_color,
-                ..text_style
-            };
-            label(
-                scene,
-                Rect::new(
-                    Point::new(x0, text_rect.origin.y),
-                    Size::new((max_x - x0).max(0.0), text_rect.size.height),
-                ),
-                &text[selected_start..end],
-                selected_style,
-            );
-        }
-    }
+    // #504 review: recolors selected glyphs in place on this *one* real
+    // label run, instead of painting a second, independently-laid-out
+    // `Text` for just the selected substring — that approach (this
+    // function's own pre-review shape) could never be guaranteed to agree
+    // with this run's own layout: a selection scrolled past the visible
+    // text handed that second run a zero-width rect, which this crate's
+    // `TextSystem` providers treat as *unbounded* width rather than zero
+    // (`Some(0.0)` fails their `width > 0.0` guard the same way `None`
+    // does — see `Text::selection`'s own doc), painting selected glyphs
+    // straight through the field's own edge; and a shorter substring on
+    // its own could fit within a width the full value already had to
+    // ellipsize against, diverging from what the full run actually
+    // painted there. `Text::selection`'s `range` is char-indexed into
+    // `text.content` itself — not raw `LayoutGlyph::cluster` space, which
+    // differs by rendering lane (the Slug/composite lane's own `cluster`
+    // already indexes the untouched source text; the bitmap lane's own
+    // `cluster` is renumbered per *line* after that line-breaker's
+    // unconditional leading-whitespace strip — see `glyph_offsets`'s own
+    // doc comment above). Each lane's own expansion is responsible for
+    // translating its glyphs' `cluster` back into this shared space (see
+    // `tessellate_text`'s own doc for the bitmap lane's translation), so
+    // this call site stays lane-agnostic: a plain char index into `text`.
+    scene.text(Text {
+        rect: text_rect,
+        content: text.to_string(),
+        style: text_style,
+        selection: state.selection().map(|(start, end)| TextSelection {
+            range: char_index(text, start) as u32..char_index(text, end) as u32,
+            color: style.selected_text_color,
+        }),
+    });
 
     if let Some((start, end)) = state.composing() {
         let x0 = x_for(start);
@@ -538,11 +525,13 @@ mod tests {
         assert!(selection_quad.rect.size.width > 0.0);
     }
 
-    /// #504 regression: selected text must repaint in `selected_text_color`
-    /// (a second `Text` primitive over the selected run), not just sit under
-    /// an unchanged-color label with a highlight quad behind it.
+    /// #504 regression: a selection attaches a [`crate::types::TextSelection`]
+    /// to the field's *one* real label `Text` primitive — recoloring glyphs
+    /// in place rather than painting a second, independently-laid-out run
+    /// (see that field's own doc, and the two regression tests below for
+    /// the concrete bugs that second-run approach had).
     #[test]
-    fn text_field_editable_recolors_selected_text() {
+    fn text_field_editable_attaches_selection_to_the_one_label_primitive() {
         let mut scene = Scene::new(Size::new(240.0, 80.0));
         let theme = WgpuTheme::default();
         let text_system = BitmapTextSystem::new();
@@ -566,113 +555,364 @@ mod tests {
             true,
         );
 
-        let recolored_run = scene
+        let label_primitives: Vec<&Text> = scene
             .primitives
             .iter()
             .filter_map(|p| match p {
-                Primitive::Text(t)
-                    if t.content == "he" && t.style.color == style.selected_text_color =>
-                {
-                    Some(t)
-                }
+                Primitive::Text(t) if t.content == "hello" => Some(t),
                 _ => None,
             })
-            .next()
-            .expect("selected substring repainted in selected_text_color");
-        assert_eq!(recolored_run.style.color, style.selected_text_color);
-
-        // The full, unselected label underneath must still be present and
-        // still carry the plain `text_color` — the base run is not itself
-        // recolored, only overlaid.
-        assert!(scene.primitives.iter().any(|p| matches!(
-            p,
-            Primitive::Text(t) if t.content == "hello" && t.style.color == style.text_color
-        )));
+            .collect();
+        assert_eq!(
+            label_primitives.len(),
+            1,
+            "exactly one Text primitive for the field's value — no second, \
+             independently-laid-out overlay run"
+        );
+        let selection = label_primitives[0]
+            .selection
+            .as_ref()
+            .expect("label primitive carries a TextSelection");
+        assert_eq!(selection.range, 0..2, "\"he\" is chars 0..2");
+        assert_eq!(selection.color, style.selected_text_color);
+        // The base run's own `style.color` stays the plain, unselected
+        // `text_color` — `TextSelection` recolors specific glyphs at paint
+        // time, it doesn't change what color the primitive itself declares.
+        assert_eq!(label_primitives[0].style.color, style.text_color);
     }
 
-    /// #504 review regression: a selection that starts on whitespace (e.g.
-    /// `" cd"` out of `"ab cd"`) must position the recolored overlay run at
-    /// the *trimmed* selection start, not the raw one — both shipped
-    /// `TextSystem` providers' line-breakers strip a run's own leading
-    /// whitespace unconditionally (see `glyph_offsets`' doc comment), so
-    /// handing `" cd"` straight to `label` would have placed its "c" one
-    /// space-width left of where the base run's own "c" actually sits.
+    /// #504 review regression (bug 1 of 2 the pre-fix "second overlay `Text`
+    /// primitive" design had): a selection that starts beyond a narrow
+    /// field's own visible/already-truncated text used to hand that second
+    /// run a zero-or-negative-width rect (`(max_x - x0).max(0.0)`), which
+    /// this crate's `TextSystem` providers treat as *unbounded* rather than
+    /// zero (`Some(0.0)` fails their own `width > 0.0` guard the same way
+    /// `None` does) — so the recolored run painted clean through the
+    /// field's own right edge instead of clipping there. The field-driven
+    /// `TextSelection` design has no second rect to mismeasure at all: every
+    /// glyph this test's scene paints, selected or not, comes from the same
+    /// one bounded layout pass.
+    /// A field value long enough, in a box narrow enough, that
+    /// `BitmapTextSystem` must truncate+ellipsize it — a 72px-wide outer
+    /// box (matching the review's own "72px-wide field" repro) at the
+    /// fixture theme's default input text style, which renders the value
+    /// below as exactly `"abcdefg..."` (confirmed empirically against the
+    /// real layout) — the same string the review's own report named.
+    fn truncating_rect() -> Rect {
+        Rect::new(Point::new(10.0, 10.0), Size::new(72.0, 20.0))
+    }
+    const TRUNCATING_VALUE: &str = "abcdefghijklmnopqrstuvwxyz";
+
+    /// Renders [`TRUNCATING_VALUE`] in [`truncating_rect`] and returns the
+    /// label's own tessellated glyph triangles, with an optional selection
+    /// (char range, into [`TRUNCATING_VALUE`]).
+    fn render_truncating_label(
+        selection: Option<(usize, usize)>,
+    ) -> Vec<crate::types::GuiTriangle> {
+        render_truncating_label_with_value(TRUNCATING_VALUE, selection)
+    }
+
+    /// #504 review regression (bug 1 of 2 the pre-fix "second overlay `Text`
+    /// primitive" design had): a selection that starts beyond a narrow
+    /// field's own visible/already-truncated text used to hand that second
+    /// run a zero-or-negative-width rect (`(max_x - x0).max(0.0)`), which
+    /// this crate's `TextSystem` providers treat as *unbounded* rather than
+    /// zero (`Some(0.0)` fails their own `width > 0.0` guard the same way
+    /// `None` does) — so the recolored run painted clean through the
+    /// field's own right edge instead of clipping there. The field-driven
+    /// `TextSelection` design has no second rect to mismeasure at all: every
+    /// glyph this test's scene paints, selected or not, comes from the same
+    /// one bounded layout pass.
     #[test]
-    fn text_field_editable_recolored_run_skips_selections_leading_whitespace() {
+    fn text_field_editable_selection_past_the_visible_text_never_paints_outside_the_box() {
+        // Every one of these starts (`20`, `23`) sits well past where this
+        // box's own ellipsis already cuts the value off (confirmed by
+        // `text_field_editable_selection_does_not_change_the_rendered_truncation`
+        // below, which shows only ~9 real chars + "..." survive at all).
+        for selection in [Some((20, 26)), Some((23, 26)), None] {
+            let triangles = render_truncating_label(selection);
+            assert!(
+                !triangles.is_empty(),
+                "the narrow field must still paint *some* glyphs (selection={selection:?})"
+            );
+            // Check against the *inset* text rect `text_field_editable`
+            // itself paints glyphs into (its own return value), not the
+            // outer, unpadded `rect` — a glyph could sit inside the outer
+            // rect's padding and still have escaped the actual text box.
+            let text_rect = truncating_rect().inset(WgpuTheme::default().input(true).padding);
+            let max_x = text_rect.origin.x + text_rect.size.width;
+            for triangle in &triangles {
+                for point in &triangle.points {
+                    assert!(
+                        point.x <= max_x + 0.01,
+                        "a glyph triangle at x={} painted past the field's \
+                         own right edge ({max_x}) with selection={selection:?}",
+                        point.x
+                    );
+                }
+            }
+        }
+    }
+
+    /// #504 review regression (bug 2 of 2 the pre-fix design had): laying
+    /// out just the selected substring independently of the full value
+    /// could reach a different wrap/ellipsis decision than the full value's
+    /// own layout — e.g. a shorter selected tail fitting without
+    /// ellipsizing where the full run had to (the review's own repro: the
+    /// label truncates to `"abcdefg..."`; the old overlay, laying out a
+    /// shorter selected substring on its own, could paint past where that
+    /// ellipsis belonged). The field-driven `TextSelection` design can't
+    /// diverge: it recolors glyphs the full run's own single layout pass
+    /// already placed, so the exact same glyphs render whether or not any
+    /// of them happen to be selected.
+    #[test]
+    fn text_field_editable_selection_does_not_change_the_rendered_truncation() {
+        let unselected = render_truncating_label(None);
+        assert!(!unselected.is_empty());
+        // Sanity: this fixture really does truncate/ellipsize in
+        // `truncating_rect`'s narrow box — the same value rendered in a
+        // box wide enough to show all 26 chars with room to spare must
+        // produce *more* triangles, proving some of it got cut off (rather
+        // than just comparing against a shorter string, which would have
+        // fewer triangles whether or not truncation ever happened).
+        let wide_rect = Rect::new(Point::new(10.0, 10.0), Size::new(400.0, 20.0));
+        let fits_easily = render_label(TRUNCATING_VALUE, wide_rect, None);
+        assert!(
+            fits_easily.len() > unselected.len(),
+            "fixture must actually be long enough to truncate/ellipsize in \
+             the narrow box for this test to mean anything"
+        );
+
+        let positions = |triangles: &[crate::types::GuiTriangle]| -> Vec<(f32, f32)> {
+            triangles
+                .iter()
+                .flat_map(|t| t.points.iter().map(|p| (p.x, p.y)))
+                .collect()
+        };
+        // The review's own repro (`0..9` reaches 2 chars into the
+        // ellipsized tail past the "abcdefg" that actually survives),
+        // plus a selection that starts mid-visible and runs into the
+        // ellipsized tail, the trailing-only case from the bounds test
+        // above, and the whole value.
+        for selection in [(0, 9), (5, 26), (23, 26), (0, 26)] {
+            let selected = render_truncating_label(Some(selection));
+            assert_eq!(
+                unselected.len(),
+                selected.len(),
+                "selection={selection:?} must not change how many glyph \
+                 triangles render — same truncation/ellipsis decision \
+                 either way"
+            );
+            assert_eq!(
+                positions(&unselected),
+                positions(&selected),
+                "selection={selection:?}: every glyph must render at the \
+                 exact same position regardless of selection"
+            );
+        }
+    }
+
+    /// Like [`render_truncating_label`], but with an arbitrary value
+    /// (still rendered in [`truncating_rect`]) instead of
+    /// [`TRUNCATING_VALUE`].
+    fn render_truncating_label_with_value(
+        value: &str,
+        selection: Option<(usize, usize)>,
+    ) -> Vec<crate::types::GuiTriangle> {
+        render_label(value, truncating_rect(), selection)
+    }
+
+    /// Renders `value` in `rect` and returns the label's own tessellated
+    /// glyph triangles, with an optional selection (char range, into
+    /// `value`).
+    fn render_label(
+        value: &str,
+        rect: Rect,
+        selection: Option<(usize, usize)>,
+    ) -> Vec<crate::types::GuiTriangle> {
         let theme = WgpuTheme::default();
         let text_system = BitmapTextSystem::new();
-        let rect = editable_rect();
         let style = theme.input(true);
-
-        let mut scene_with_leading_space = Scene::new(Size::new(240.0, 80.0));
-        let mut state_with_leading_space = TextEditState::new("ab cd");
-        state_with_leading_space.move_home(false);
-        state_with_leading_space.move_right(false);
-        state_with_leading_space.move_right(false);
-        state_with_leading_space.move_right(true);
-        state_with_leading_space.move_right(true);
-        state_with_leading_space.move_right(true);
-        assert_eq!(
-            state_with_leading_space.selection(),
-            Some((2, 5)),
-            "fixture must select \" cd\" (byte range 2..5) for this test to \
-             mean anything"
-        );
+        let mut state = TextEditState::new(value);
+        if let Some((start, end)) = selection {
+            state.move_home(false);
+            for _ in 0..start {
+                state.move_right(false);
+            }
+            for _ in start..end {
+                state.move_right(true);
+            }
+        }
+        let mut scene = Scene::new(Size::new(240.0, 80.0));
         text_field_editable(
-            &mut scene_with_leading_space,
+            &mut scene,
             rect,
-            &state_with_leading_space,
+            &state,
             style,
             &text_system,
             FontId::BITMAP,
-            true,
+            false,
         );
+        let label_only: Vec<_> = scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Text(_)))
+            .cloned()
+            .collect();
+        crate::tessellation::tessellate_primitives(&label_only, &text_system, 1.0)
+    }
 
-        let mut scene_trimmed = Scene::new(Size::new(240.0, 80.0));
-        let mut state_trimmed = TextEditState::new("ab cd");
-        state_trimmed.move_home(false);
-        state_trimmed.move_right(false);
-        state_trimmed.move_right(false);
-        state_trimmed.move_right(false);
-        state_trimmed.move_right(true);
-        state_trimmed.move_right(true);
-        assert_eq!(
-            state_trimmed.selection(),
-            Some((3, 5)),
-            "fixture must select \"cd\" (byte range 3..5) for this test to \
-             mean anything"
-        );
-        text_field_editable(
-            &mut scene_trimmed,
-            rect,
-            &state_trimmed,
-            style,
-            &text_system,
-            FontId::BITMAP,
-            true,
-        );
-
-        let recolored_x = |scene: &Scene| -> f32 {
-            scene
-                .primitives
+    /// Asserts that every `selected_color` triangle in `triangles` sits
+    /// strictly left of every `plain_color` triangle — a stronger check
+    /// than "some triangle has the selected color somewhere": with a
+    /// left-to-right, `TextAlign::Start` run, that positional ordering can
+    /// only hold if the *correct* (leading) glyphs recolored, not merely
+    /// *some* glyph anywhere in the run (which an off-by-one cluster
+    /// mapping could satisfy by accident).
+    fn assert_selected_region_is_left_of_plain_region(
+        triangles: &[crate::types::GuiTriangle],
+        selected_color: crate::types::Color,
+        plain_color: crate::types::Color,
+    ) {
+        let rgb = |c: crate::types::Color| (c.r, c.g, c.b);
+        let max_x = |color: (f32, f32, f32)| -> Option<f32> {
+            triangles
                 .iter()
-                .filter_map(|p| match p {
-                    Primitive::Text(t)
-                        if t.content == "cd" && t.style.color == style.selected_text_color =>
-                    {
-                        Some(t.rect.origin.x)
-                    }
-                    _ => None,
-                })
-                .next()
-                .expect("recolored \"cd\" run present")
+                .filter(|t| rgb(t.color) == color)
+                .flat_map(|t| t.points.iter().map(|p| p.x))
+                .fold(None, |acc, x| Some(acc.map_or(x, |a: f32| a.max(x))))
         };
+        let min_x = |color: (f32, f32, f32)| -> Option<f32> {
+            triangles
+                .iter()
+                .filter(|t| rgb(t.color) == color)
+                .flat_map(|t| t.points.iter().map(|p| p.x))
+                .fold(None, |acc, x| Some(acc.map_or(x, |a: f32| a.min(x))))
+        };
+        let selected_max = max_x(rgb(selected_color)).expect("some triangle in selected_color");
+        let plain_min = min_x(rgb(plain_color)).expect("some triangle in plain_color");
+        assert!(
+            selected_max < plain_min,
+            "every selected-color triangle (max x={selected_max}) must sit \
+             left of every plain-color triangle (min x={plain_min}) — the \
+             correct (leading) glyphs must be the ones that recolored"
+        );
+    }
 
-        assert_eq!(
-            recolored_x(&scene_with_leading_space),
-            recolored_x(&scene_trimmed),
-            "the recolored run must start at the same x whether the raw \
-             selection included a leading space or not"
+    /// #504 regression: selected glyphs actually repaint in
+    /// `selected_text_color` — not just carry a `TextSelection` the paint
+    /// path happens to ignore — and specifically the *leading* ("he")
+    /// glyphs, not some other glyph an off-by-one cluster mapping could
+    /// have recolored instead.
+    #[test]
+    fn text_field_editable_selected_glyphs_tessellate_in_selected_text_color() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let style = theme.input(true);
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+        let mut state = TextEditState::new("hello");
+        state.move_home(false);
+        state.move_right(true);
+        state.move_right(true);
+        let mut scene = Scene::new(Size::new(240.0, 80.0));
+        text_field_editable(
+            &mut scene,
+            editable_rect(),
+            &state,
+            style,
+            &text_system,
+            FontId::BITMAP,
+            false,
+        );
+        let selection_quad = scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                _ => None,
+            })
+            .expect("selection highlight quad present");
+        let label_only: Vec<_> = scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, Primitive::Text(_)))
+            .cloned()
+            .collect();
+        let triangles = crate::tessellation::tessellate_primitives(&label_only, &text_system, 1.0);
+
+        // The invariant the user actually sees: a selected-color glyph sits
+        // under the selection highlight; a plain-color one doesn't —
+        // checked against the real quad `text_field_editable` itself
+        // paints, not just "selected is left of plain" (which an
+        // off-by-one in the *other* direction, e.g. recoloring "el"
+        // instead of "he", would still have satisfied).
+        // A bitmap glyph cell can bleed a fraction of a pixel left of its
+        // own measured pen origin (rasterization, not selection logic) —
+        // give the *inside* check that slack; the *outside* check stays
+        // exact against the quad's own edges, since a plain glyph's pen
+        // origin never starts before `x1` to begin with.
+        const TOLERANCE_PX: f32 = 2.0;
+        let rgb = |c: crate::types::Color| (c.r, c.g, c.b);
+        let x0 = selection_quad.origin.x;
+        let x1 = selection_quad.origin.x + selection_quad.size.width;
+        let mut saw_selected = false;
+        let mut saw_plain = false;
+        for triangle in &triangles {
+            for point in &triangle.points {
+                if rgb(triangle.color) == rgb(style.selected_text_color) {
+                    saw_selected = true;
+                    assert!(
+                        point.x >= x0 - TOLERANCE_PX && point.x <= x1 + TOLERANCE_PX,
+                        "a selected-color triangle at x={} must sit inside \
+                         the selection highlight [{x0}, {x1}]",
+                        point.x
+                    );
+                } else if rgb(triangle.color) == rgb(style.text_color) {
+                    saw_plain = true;
+                    assert!(
+                        point.x < x0 || point.x > x1,
+                        "a plain-color triangle at x={} must sit outside \
+                         the selection highlight [{x0}, {x1}]",
+                        point.x
+                    );
+                }
+            }
+        }
+        assert!(
+            saw_selected,
+            "some triangle must tessellate in selected_text_color"
+        );
+        assert!(
+            saw_plain,
+            "some triangle must tessellate in plain text_color"
+        );
+    }
+
+    /// #504 review regression: a field value that itself starts with
+    /// whitespace (not just a selection that does) must still recolor the
+    /// right glyph. Both shipped `TextSystem` providers' line-breakers
+    /// strip a line's own leading whitespace unconditionally (see
+    /// `glyph_offsets`'s own doc comment), so the bitmap lane's own real
+    /// glyph `cluster` — translated back to a `text.content`-char index
+    /// by `tessellate_text` before comparing against `TextSelection::range`
+    /// (see that function's own doc) — would, without that translation,
+    /// compare `"a"`'s char index (`1`) against its *actual* rendered
+    /// cluster (`0`, since the leading space never becomes a glyph at
+    /// all), recoloring nothing visible instead of `"a"`.
+    #[test]
+    fn text_field_editable_selection_survives_the_values_own_leading_whitespace() {
+        let theme = WgpuTheme::default();
+        let style = theme.input(true);
+        // Select "a" — byte/char range (1, 2) — out of " ab".
+        let triangles = render_label(" ab", editable_rect(), Some((1, 2)));
+        assert_selected_region_is_left_of_plain_region(
+            &triangles,
+            style.selected_text_color,
+            style.text_color,
         );
     }
 

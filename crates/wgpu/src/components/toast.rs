@@ -138,6 +138,7 @@ pub fn toast_stack<T>(
             ),
             content: toast.message.clone(),
             style: style.label_style,
+            selection: None,
         });
 
         let button_style = TextStyle {

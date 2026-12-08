@@ -1956,6 +1956,7 @@ fn render_text(
         rect: content_rect,
         content: text.content.clone(),
         style: text_style,
+        selection: None,
     });
 
     layouts.push(NodeLayout {
@@ -2189,6 +2190,7 @@ fn render_button(
         rect: label_rect,
         content: button.label.clone(),
         style: label_style,
+        selection: None,
     });
 
     // The touch target (#186) is widened to the platform's minimum
@@ -2418,6 +2420,7 @@ fn render_text_field(
             rect: text_rect,
             content: field.placeholder.clone(),
             style: placeholder_style,
+            selection: None,
         });
     }
 
@@ -3647,6 +3650,7 @@ mod tests {
                 align: crate::types::TextAlign::Start,
                 weight: FontWeight::Bold,
             },
+            selection: None,
         });
 
         // Mirror exactly what `EmbeddedRenderer::render_into` now does:

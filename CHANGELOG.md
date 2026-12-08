@@ -229,6 +229,56 @@ breaking changes can land on minor bumps).
   every channel, so the non-regression invariant that value's own pixel
   test guards (never tying or exceeding `card_fill`'s own composited
   byte) only gains margin.
+- **`mikui-wgpu`'s selection highlight used the wrong/gray color in both
+  themes instead of shadcn's solid black/white blocks, and selected text
+  itself never recolored (#504).** `light_theme()` never overrode
+  `primary`/`primary_foreground`, so the canvas pane's light palette
+  silently inherited `WgpuTheme::default()`'s dark-mode pair; `theme.rs`
+  resolved the selection fill via `input_selection_fill.multiply_alpha
+  (0.4)` on that wrong token and never recolored the selected run at all.
+  `light_theme()` now sets the real shadcn light-mode pair (near-black
+  `primary`/near-white `primary_foreground`, inverted from dark mode);
+  `InputStyle::selection_fill` resolves solid (no alpha dampening), and a
+  new `InputStyle::selected_text_color` (`primary_foreground`) recolors
+  the selected glyphs. A first pass painted that recolored run as a
+  second, independently-laid-out `Text` primitive over the selected
+  substring; review caught two real bugs this could never avoid: a
+  selection past the visible/scrolled text handed that second run a
+  zero-width rect, which both `TextSystem` providers' `max_width_px`
+  treats as *unbounded* rather than zero, painting selected glyphs
+  straight through the field's own edge; and a shorter selected substring
+  laid out on its own could reach a different wrap/ellipsis decision than
+  the full value's own layout (the full value truncates to `"abcdefg..."`;
+  the second run painted `"abcdefghi"` over where the ellipsis belonged).
+  The shipped fix instead recolors glyphs the base label's own single
+  layout pass already placed: `Text` gains an `Option<TextSelection>`
+  field (a `range: Range<u32>` char-indexed into `Text::content`, plus a
+  `color`), and both rendering lanes — `tessellation::tessellate_text`
+  (bitmap) and `slug_text::expand_text_primitive`/`place_slug_run_with`
+  (Slug/composite) — resolve it per glyph against that glyph's own
+  `cluster`, so the overlay can never diverge from what the run actually
+  paints. The two lanes number `cluster` differently for the *same* text
+  (composite's own `cluster` indexes the untouched source text one-to-one;
+  the bitmap lane's own line-breaker strips a line's leading whitespace
+  before numbering, shifting its `cluster` behind the source index by
+  however many leading whitespace chars that line had) — `tessellate_text`
+  carries the one translation needed to keep both lanes agreeing on a
+  single, source-text-char-indexed contract; `text_field_editable` itself
+  stays lane-agnostic. Breaking: `mikui_wgpu::Text` gains a required
+  `selection: Option<TextSelection>` field, so any external `Text { .. }`
+  struct-literal construction (e.g. `examples/text`'s own Slug demo,
+  updated here) needs a matching `selection: None`. Known, deliberately
+  out-of-scope gaps: the Slug
+  lane's own synthesized ellipsis glyph (and the bitmap lane's narrow
+  per-glyph SFNT-extraction-failure fallback span) always paint the plain,
+  unselected color, so a selection reaching into an ellipsized tail can
+  render that `"..."` in a low-contrast color against the new solid fill;
+  the bitmap lane's own literal `"..."` dots (which carry ordinary,
+  unmarked glyph clusters, unlike the Slug lane's) recolor based on
+  whatever cluster position they land at, so a selection reaching the
+  truncation boundary can recolor some but not all of them; and selection
+  recoloring on multi-line bitmap text only accounts for the first line's
+  own leading-whitespace strip.
 - **`mikui-wgpu`'s keyboard-focus ring didn't match shadcn's additive
   `box-shadow` convention, a focused `TextField` painted no ring at all,
   and `ButtonVariant::Default`'s hover/press fill swapped to an unrelated

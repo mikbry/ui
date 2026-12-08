@@ -18,6 +18,7 @@ pub fn label(scene: &mut Scene, rect: Rect, text: impl Into<String>, style: Text
         rect,
         content: text.into(),
         style,
+        selection: None,
     });
 }
 

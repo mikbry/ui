@@ -432,6 +432,23 @@ fn tessellate_text(
     };
 
     let runs = system.layout(&text.content, &spec, Some(text.rect.size.width));
+    // #504 review: `text.selection`'s `range` is char-indexed into
+    // `text.content` itself (the space every *caller* can cheaply compute,
+    // and the one the Slug lane's own `cluster` already indexes natively —
+    // see `expand_slug_text`'s doc). This bitmap provider's own `cluster`
+    // is *not* in that space: `wrap`/`wrap_paragraph` strip a line's own
+    // leading whitespace before numbering glyphs (see `glyph_offsets`'s
+    // own doc comment in `components::text_field`), so a real glyph's
+    // `cluster` sits `leading_ws_chars` behind its index into
+    // `text.content`. Only the *first* line's own leading run of
+    // whitespace is accounted for here — correct for every current
+    // `selection` caller (`text_field_editable`'s single-line value), not
+    // a general multi-line fix.
+    let leading_ws_chars = text
+        .content
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .count() as u32;
     for run in &runs {
         for glyph in &run.glyphs {
             // Space (0x20) has an all-zero bitmap; skip the rasterize call
@@ -460,6 +477,13 @@ fn tessellate_text(
             // 16px label unsnapped).
             let base_x = snap_to_physical_pixel(base_x, device_pixel_ratio);
             let base_y = snap_to_physical_pixel(base_y, device_pixel_ratio);
+            // #504 review: resolved per glyph (not once for the whole run)
+            // so `text.selection` can recolor just the glyphs whose own
+            // `cluster` falls in its range — see `Text::glyph_color`'s doc.
+            let color = text.glyph_color(
+                glyph.cluster + leading_ws_chars,
+                glyph.fallback_char.is_some(),
+            );
             for oy in 0..image.height_px {
                 for ox in 0..image.width_px {
                     let alpha = image.data[(oy * image.width_px + ox) as usize];
@@ -470,7 +494,7 @@ fn tessellate_text(
                         triangles,
                         Point::new(base_x + ox as f32, base_y + oy as f32),
                         1.0,
-                        text.style.color.multiply_alpha(alpha as f32 / 255.0),
+                        color.multiply_alpha(alpha as f32 / 255.0),
                     );
                 }
             }
@@ -557,6 +581,7 @@ fn tessellate_icon(
             align: TextAlign::Center,
             weight: FontWeight::Regular,
         },
+        selection: None,
     };
     tessellate_text(triangles, &text, text_system, device_pixel_ratio);
 }
@@ -808,6 +833,7 @@ mod tests {
             rect: Rect::new(Point::new(8.0, 8.0), Size::new(220.0, 24.0)),
             content: "Undo Ctrl/Cmd+Z".to_string(),
             style: WgpuTheme::default().body_style(),
+            selection: None,
         });
 
         let triangles = tessellate_scene(&scene);
@@ -894,6 +920,7 @@ mod tests {
             rect: Rect::new(Point::new(8.0, 8.0), Size::new(220.0, 24.0)),
             content: String::new(),
             style: WgpuTheme::default().body_style(),
+            selection: None,
         });
         assert!(tessellate_scene(&scene).is_empty());
     }
@@ -969,6 +996,7 @@ mod tests {
             rect: Rect::new(Point::new(8.0, rect_origin_y), Size::new(220.0, 40.0)),
             content: "#".to_string(),
             style,
+            selection: None,
         });
         let triangles = tessellate_primitives(&scene.primitives, &system, device_pixel_ratio);
         assert!(

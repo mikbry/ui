@@ -113,14 +113,32 @@ pub fn place_slug_run(
     box_origin_px: [f32; 2],
     color: Color,
 ) -> SlugRunResult {
+    place_slug_run_with(text_system, cache, run, box_origin_px, |_glyph| color)
+}
+
+/// [`place_slug_run`], generalized to a per-glyph `color_for` (#504 review)
+/// instead of one flat [`Color`] for the whole run — [`expand_text_primitive`]
+/// is the one caller that needs this, to recolor just the glyphs a
+/// [`Text::selection`] range covers without a second, independently-laid-out
+/// run (see that field's own doc for why). [`place_slug_run`] itself stays a
+/// thin, signature-unchanged wrapper so the one other direct caller of this
+/// public API (`examples/text`) keeps compiling unchanged.
+fn place_slug_run_with(
+    text_system: &dyn TextSystem,
+    cache: &mut SlugBlobCache,
+    run: &LayoutRun,
+    box_origin_px: [f32; 2],
+    color_for: impl Fn(&mikui_text::LayoutGlyph) -> Color,
+) -> SlugRunResult {
     if run.render_class != TextRenderClass::Slug {
         return SlugRunResult::default();
     }
-    let rgba = [color.r, color.g, color.b, color.a];
     let mut result = SlugRunResult::default();
     let sfnt_face = text_system.sfnt_face(run.font_id);
 
     for glyph in &run.glyphs {
+        let color = color_for(glyph);
+        let rgba = [color.r, color.g, color.b, color.a];
         let blob_key = SlugGlyphKey::from_run(run, glyph.glyph_id, Affine2Fixed::IDENTITY);
         // Pen origin in screen space: the glyph's font-unit (0, 0) maps to the
         // baseline point at the glyph's advance position. The adapter applies
@@ -340,12 +358,20 @@ fn expand_text_primitive(
         // placement within the same line whenever that triggers.
         let origin_y = text.rect.origin.y + (run.line_y_baseline_px - bmp_height);
         if run.render_class == TextRenderClass::Slug {
-            let result = place_slug_run(
+            // #504 review: per-glyph, not `text.style.color` flat for the
+            // whole run — resolves `text.selection` against each glyph's
+            // own `cluster`. Unlike the bitmap lane's own `tessellate_text`
+            // (which must translate its line-local `cluster` back to a
+            // `text.content`-char index first — see that function's own
+            // doc), this composite/Slug provider's `cluster` already *is*
+            // that index (see `TextSelection::range`'s own doc), so no
+            // translation is needed here.
+            let result = place_slug_run_with(
                 text_system,
                 cache,
                 run,
                 [text.rect.origin.x, text.rect.origin.y],
-                text.style.color,
+                |glyph| text.glyph_color(glyph.cluster, glyph.fallback_char.is_some()),
             );
             out.extend(result.glyphs.into_iter().map(Primitive::SlugGlyph));
             for fallback in result.bitmap_fallback {
@@ -439,12 +465,24 @@ fn bitmap_text_primitive(
             line_height_px,
             ..text.style
         },
+        // #504 review: this narrows a Slug run's own bitmap-fallback span
+        // (a per-glyph SFNT-extraction failure, or #182's synthesized
+        // ellipsis dots) into a brand-new, independent `content` string
+        // that no longer shares `text`'s own cluster numbering — there is
+        // no sound way to re-express `text.selection`'s range against it,
+        // so this always paints the plain `text.style.color` it already
+        // inherits via `..text.style`. Narrow in practice: it only fires
+        // on an SFNT face that can't extract a specific glyph's outline,
+        // or an ellipsized tail, neither of which `text_field_editable`'s
+        // typical plain-glyph selected text hits.
+        selection: None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::TextSelection;
     use mikui_text::{
         normalize_bitmap_char, CompositeTextSystem, FontQuery, GlyphCacheKey, GlyphFormat,
         GlyphImage, LayoutGlyph, LayoutSpec, SfntFace, TextError,
@@ -614,6 +652,7 @@ mod tests {
                 align: TextAlign::Start,
                 weight: crate::types::FontWeight::Regular,
             },
+            selection: None,
         };
         let primitives = vec![Primitive::Text(text.clone())];
         (text, primitives)
@@ -644,6 +683,132 @@ mod tests {
         );
     }
 
+    /// #504 review regression: `Text::selection` must recolor the right
+    /// glyph on the Slug lane too — the lane shadcn-parity's canvas pane
+    /// actually ships through (a registered SFNT face), not just the
+    /// bitmap-lane coverage in `components::text_field`'s own tests.
+    #[test]
+    fn selection_recolors_only_the_glyph_whose_cluster_is_in_range() {
+        let mut sys = CompositeTextSystem::new();
+        let font_id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .unwrap();
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let (mut text, _) = text_primitive("Mag", 16.0);
+        let selected_color = Color::rgb(1.0, 0.0, 0.0);
+        assert_ne!(
+            text.style.color, selected_color,
+            "fixture must actually distinguish the two colors for this \
+             test to mean anything"
+        );
+        // "M" is cluster 0; "a" and "g" (clusters 1, 2) stay plain.
+        text.selection = Some(TextSelection {
+            range: 0..1,
+            color: selected_color,
+        });
+        let primitives = vec![Primitive::Text(text.clone())];
+
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let glyphs: Vec<&PlacedSlugGlyph> = expanded
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::SlugGlyph(g) => Some(g),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(glyphs.len(), 3, "M, a, g are each one drawable Slug glyph");
+
+        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
+        assert_eq!(
+            glyphs[0].color,
+            rgba(selected_color),
+            "\"M\" (cluster 0, in range) must recolor"
+        );
+        assert_eq!(
+            glyphs[1].color,
+            rgba(text.style.color),
+            "\"a\" (cluster 1, outside range) must stay plain"
+        );
+        assert_eq!(
+            glyphs[2].color,
+            rgba(text.style.color),
+            "\"g\" (cluster 2, outside range) must stay plain"
+        );
+    }
+
+    /// #504 review regression, end-to-end through the real call site:
+    /// `components::text_field_editable` builds `TextSelection::range` as a
+    /// plain char index into the field's own value (see that function's
+    /// own doc) — correct as-is for this (Slug/composite) lane, whose own
+    /// `cluster` already indexes the untouched source text, *unlike* the
+    /// bitmap lane, which needs its own translation (see
+    /// `tessellation::tessellate_text`'s doc). A value with its own
+    /// leading whitespace (`" ab"`) is the sharpest check: if this call
+    /// site ever grew a bitmap-lane-style compensation for leading
+    /// whitespace, it would silently break this lane instead.
+    #[test]
+    fn text_field_editable_selection_recolors_the_right_glyph_through_the_slug_lane() {
+        let mut sys = CompositeTextSystem::new();
+        let font_id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .unwrap();
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.input(true);
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+        let mut state = crate::text_edit::TextEditState::new(" ab");
+        state.move_home(false);
+        state.move_right(false); // past the leading space
+        state.move_right(true); // select "a" — byte/char range (1, 2)
+        assert_eq!(state.selection(), Some((1, 2)));
+
+        let mut scene = crate::types::Scene::new(Size::new(240.0, 80.0));
+        crate::components::text_field_editable(
+            &mut scene,
+            Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 20.0)),
+            &state,
+            style,
+            &sys,
+            font_id,
+            false,
+        );
+
+        let expanded = expand_slug_text(
+            &scene.primitives,
+            Some(font_id),
+            None,
+            None,
+            &sys,
+            &mut cache,
+        );
+        let mut glyphs: Vec<&PlacedSlugGlyph> = expanded
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::SlugGlyph(g) => Some(g),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(glyphs.len(), 2, "\"a\" and \"b\" are each one Slug glyph");
+        glyphs.sort_by(|a, b| a.origin_px[0].partial_cmp(&b.origin_px[0]).unwrap());
+
+        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
+        assert_eq!(
+            glyphs[0].color,
+            rgba(style.selected_text_color),
+            "\"a\" (the leftmost glyph) must recolor to selected_text_color"
+        );
+        assert_eq!(
+            glyphs[1].color,
+            rgba(style.text_color),
+            "\"b\" must stay in the plain text_color"
+        );
+    }
+
     /// Build a bold-weight `Text` primitive — same shape as [`text_primitive`]
     /// but with `weight: FontWeight::Bold`, so #434's routing can be tested
     /// independently of the regular-weight helper's fixed `Regular`.
@@ -660,6 +825,7 @@ mod tests {
                 align: TextAlign::Start,
                 weight: crate::types::FontWeight::Bold,
             },
+            selection: None,
         };
         vec![Primitive::Text(text)]
     }
@@ -1178,6 +1344,7 @@ mod tests {
             rect: text.rect,
             content: "中".to_string(),
             style: text.style,
+            selection: None,
         }));
         let reference_triangles = tessellate_scene_with_text(&reference_scene, &sys);
         let reference_min_y = reference_triangles

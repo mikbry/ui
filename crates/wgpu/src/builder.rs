@@ -232,6 +232,7 @@ impl<'a, T> UiBuilder<'a, T> {
             rect,
             content: text.into(),
             style: self.theme.body_style(),
+            selection: None,
         });
         self
     }
@@ -253,6 +254,7 @@ impl<'a, T> UiBuilder<'a, T> {
             rect: value_text_rect(row_rect),
             content: value.to_string(),
             style: value_style,
+            selection: None,
         });
         self.gap(6.0)
     }
@@ -482,6 +484,7 @@ fn draw_list_row(
         ),
         content: detail.to_string(),
         style: detail_style,
+        selection: None,
     });
 }
 

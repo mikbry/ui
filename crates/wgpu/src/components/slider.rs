@@ -134,6 +134,7 @@ pub fn slider_with_label(
                 align: TextAlign::Center,
                 ..label_style
             },
+            selection: None,
         });
     }
 
