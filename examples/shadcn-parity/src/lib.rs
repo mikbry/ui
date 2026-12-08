@@ -61,7 +61,25 @@ fn card() -> Card {
                 // the title still painted at the same (regular) weight as
                 // the body text. This is the fixture that now exercises the
                 // Slug-lane Bold face registered below.
-                .child(Text::new("Team members").class("parity-card-title font-semibold"))
+                // #528: shadcn's real CardTitle carries no explicit text-size
+                // utility class — in the DOM it inherits the page's `body {
+                // font-size: 14px }` (tokens.css) via ordinary CSS cascade.
+                // The canvas pane has no such inheritance fallback, so
+                // `text-sm` is added here to match the *effective* 14px
+                // shadcn actually renders, rather than changing
+                // `text_font_size_px`'s shared `TextVariant::Body` default
+                // (16px), which other non-parity-fixture consumers may rely
+                // on. `leading-none` (shadcn's real CardTitle *does* carry
+                // this one explicitly, not via inheritance) is added too —
+                // without it the canvas's generic `font_size * 1.25`
+                // line-height ratio makes the title row taller than
+                // shadcn's exact 1:1 `leading-none`, shifting the
+                // description/footer rows below it down relative to
+                // shadcn's layout even once the glyph size itself matches.
+                .child(
+                    Text::new("Team members")
+                        .class("parity-card-title font-semibold text-sm leading-none"),
+                )
                 .child(
                     Text::new("Invite teammates to collaborate.")
                         .class("parity-card-description text-sm text-muted-foreground"),
@@ -74,7 +92,11 @@ fn card() -> Card {
         // inset like the header/footer rows either side of it. `Text` now
         // resolves its own `px-*`/`py-*` directly (`leaf_padding_px`),
         // closing that gap without wrapping this leaf in an extra `View`.
-        .child(Text::new("3 members · 2 pending invites").class("parity-card-content px-6"))
+        // #528: same inherited-size gap as the title above — shadcn's
+        // CardContent also carries no explicit text-size utility, so it
+        // inherits the page's 14px body size rather than falling back to
+        // `TextVariant::Body`'s 16px default.
+        .child(Text::new("3 members · 2 pending invites").class("parity-card-content px-6 text-sm"))
         .child(
             // `px-6` = `.parity-card-footer`'s `padding-inline: 1.5rem`.
             View::new()
@@ -954,6 +976,48 @@ mod tests {
         assert!(
             description_tokens.contains(&"text-muted-foreground"),
             "card description must carry `text-muted-foreground`, got {description_class:?}"
+        );
+    }
+
+    /// #528 regression: the title/content rows had no explicit `text-sm`,
+    /// so `mikui-wgpu::walker::text_font_size_px` fell back to
+    /// `TextVariant::Body`'s 16px default instead of the 14px shadcn's real
+    /// `CardTitle`/`CardContent` actually render (inherited from the page's
+    /// `body { font-size: 14px }`, which the canvas has no equivalent of).
+    /// The title also needs `leading-none` — shadcn's real `CardTitle`
+    /// carries that one explicitly (not via inheritance) — or the canvas's
+    /// generic line-height ratio grows the title row and shifts the
+    /// description/footer below it down relative to shadcn's layout even
+    /// once the font-size itself matches (see `walker.rs`'s
+    /// `leading_none_class_resolves_line_height_to_exactly_the_font_size`
+    /// for the line-height-specific coverage this fixture-level test can't
+    /// reach, since it never runs the wgpu walker).
+    #[test]
+    fn card_title_and_content_carry_the_small_text_size_utility_class() {
+        let app = fixture();
+        let text_class = |content: &str| -> String {
+            app.tree()
+                .nodes()
+                .find(|node| matches!(&node.kind, NodeKind::Text(t) if t.content == content))
+                .map(|node| node.class.raw().to_string())
+                .unwrap_or_else(|| panic!("no Text node with content {content:?}"))
+        };
+
+        let title_class = text_class("Team members");
+        let title_tokens: Vec<&str> = title_class.split_whitespace().collect();
+        assert!(
+            title_tokens.contains(&"text-sm"),
+            "card title must carry `text-sm`, got {title_class:?}"
+        );
+        assert!(
+            title_tokens.contains(&"leading-none"),
+            "card title must carry `leading-none`, got {title_class:?}"
+        );
+
+        let content_class = text_class("3 members · 2 pending invites");
+        assert!(
+            content_class.split_whitespace().any(|c| c == "text-sm"),
+            "card content must carry `text-sm`, got {content_class:?}"
         );
     }
 
