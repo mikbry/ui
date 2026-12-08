@@ -931,7 +931,25 @@ breaking changes can land on minor bumps).
   regress by construction — and only the falloff *beyond* `spread` is
   still split across `BLUR_LAYERS`-many rings (`FillRule::EvenOdd` holes
   punched at exactly `spread`'s own edge, #304's nested-contour
-  mechanism), never overlapping the core at all.
+  mechanism), never overlapping the core at all. A further review round
+  found that every ring's own hole shared its outer contour's winding
+  direction — geometrically correct (#304's own documented mechanism is
+  about *where* a hole sits, not which way it winds), but this
+  renderer's antialiased coverage accumulates each contour's own
+  *signed* winding contribution (`mikui-vector2d-wgpu`'s `slug.wgsl`,
+  `fill_rule_fold`), so two same-winding contours whose edges land
+  within a pixel of each other — exactly a thin ring, near
+  `blur_radius: 0.0` — *summed* their partial coverage toward a full
+  extra layer instead of *canceling* it toward nothing, producing a
+  visible dark discontinuity the instant `blur_radius` left `0.0`.
+  Invisible to every prior round's pixel-aligned, single-point probe —
+  it only shows up at a *fractional* rect position, where antialiasing
+  genuinely blends both contours' edges in the same pixel. Fixed by
+  winding the hole contour opposite its outer one (`reverse_contour`),
+  the same convention a glyph's own counter contour already uses, and
+  pinned by a GPU sweep across `blur_radius`, sub-pixel offset, theme
+  surface, and token (continuity and monotonicity, not a single probe)
+  plus a CPU-only shoelace check on the two contours' own signed areas.
 
 ### Fixed
 - **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/
