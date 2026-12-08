@@ -1026,11 +1026,7 @@ impl Default for WgpuTheme {
             // threads a negative `spread` through unclamped (needed for
             // the second layer's literal `-1px`) — `card_elevated` loops
             // both through `elevation_shadow_color` (one `Shadow` push
-            // each, via `components::card::card`), and the existing
-            // `blur_radius * 0.35` / `color.a * 0.6` shader-side
-            // conversions (`render::shadow::shadow_vertices` — shared by
-            // every `ShadowStyle` token, not just this one) are left
-            // untouched.
+            // each, via `components::card::card`).
             //
             // Measured fresh against this PR (real headless Chrome,
             // `examples/shadcn-parity`'s `webgpu.html` vs. `shadcn.html`,
@@ -1048,20 +1044,38 @@ impl Default for WgpuTheme {
             // shadow-only contribution — by that measure, the pre-#516
             // single layer carried only about a third of Chrome's real
             // shadow-sm density (too faint, matching this issue's original
-            // report), and this literal two-layer shape brings it to
-            // roughly 80-85%. Trying to *also* remove those two shader-side
-            // conversions (as this issue's own filing comment first
-            // proposed) was checked empirically — via the Metal-backed
-            // offscreen harness used for local GPU-test development, not
-            // this exact DOM-vs-canvas fixture — and makes the match
-            // substantially worse, not better: doubling the falloff width
-            // and the alpha both independently overshoot the real Chrome
-            // target by a wide margin at the same probe point — so they
-            // stay. On dark theme, before and after are byte-identical
-            // at this probe (the derived white-overlay alpha against a
-            // near-black `surface` rounds to the same 8-bit value either
-            // way) — the pre-existing #442/#464 near-black readback floor,
-            // out of this issue's scope either way.
+            // report), and this literal two-layer shape brought it to
+            // roughly 80-85%, but the falloff still decayed to background
+            // measurably sooner than shadcn's own reference (full by y+3
+            // below the border vs. shadcn's still-visible y+4) — a
+            // falloff-*extent* gap, not a density one, left open by this
+            // issue's first fix and re-measured in its reopened comments.
+            //
+            // The first round here also tried removing the shader-side
+            // `blur_radius * 0.35` / `color.a * 0.6` conversions
+            // (`render::shadow::shadow_vertices` — shared by every
+            // `ShadowStyle` token, not just this one) entirely, checked
+            // empirically via the Metal-backed offscreen harness used for
+            // local GPU-test development rather than this exact
+            // DOM-vs-canvas browser fixture, and concluded removing them
+            // made the match substantially worse — that harness renders in
+            // this crate's documented *linear* blend space, not the real
+            // browser canvas's sRGB one (the same mismatch #442's own doc
+            // already flagged for the dark-theme calibration), so a
+            // conclusion drawn there doesn't transfer to what a user
+            // actually screenshots. Re-measured on the real browser canvas
+            // instead: the `color.a * 0.6` density fudge needs no change
+            // (the near-edge density already tracked shadcn's closely), but
+            // `blur_radius * 0.35` does — it undersizes the falloff's own
+            // *width*, not its strength, so retuning `0.35` to `0.7`
+            // (`render::shadow::shadow_vertices`'s own `blur_extent` doc has
+            // the derivation) closes the remaining y+2-through-y+6 gap
+            // directly, confirmed against the same real screenshot. On dark
+            // theme, before and after are byte-identical at this probe (the
+            // derived white-overlay alpha against a near-black `surface`
+            // rounds to the same 8-bit value either way) — the
+            // pre-existing #442/#464 near-black readback floor, out of this
+            // issue's scope either way.
             //
             // #442: `color`'s RGB channels (identical on both layers) are
             // therefore only ever consumed for their alpha —
@@ -1256,6 +1270,48 @@ impl WgpuTheme {
     /// instead) — a pre-existing, documented #442/#464 architectural
     /// divergence and 8-bit floor, not something #516 touches or should
     /// fix.
+    ///
+    /// #516's reopened-comment follow-up (falloff *depth*, not magnitude):
+    /// a fresh real-Chrome measurement on the *browser canvas specifically*
+    /// (`examples/shadcn-parity/webgpu.html`, headless Chrome's own
+    /// `--screenshot`, 1280-wide light-theme viewport, device-pixel-ratio
+    /// 1 — not the native offscreen Lavapipe harness this crate's own
+    /// `card_shadow_vector_gpu` GPU tests run on, which blends in this
+    /// renderer's documented *linear* space rather than the real canvas's
+    /// sRGB one) confirmed the reopened report: at the card's bottom edge,
+    /// `Δ = background − sample` for the border row (`y+0`) and the five
+    /// rows below it —
+    ///
+    /// | offset | shadcn (Chrome) | wgpu, `blur_extent = blur_radius * 0.35` | wgpu, `* 0.7` |
+    /// |-----|-----|-----|-----|
+    /// | y+0 (border row) | 26 | 31 | 31 |
+    /// | y+1 | 24 | 21 | 23 |
+    /// | y+2 | 12 | 8 | 12 |
+    /// | y+3 | 4 | 0 | 5 |
+    /// | y+4 | 1 | 0 | 1 |
+    /// | y+5 | 0 | 0 | 0 |
+    ///
+    /// — reproduced at three separate probe columns (card center and both
+    /// edges, all away from any corner arc), agreeing to the byte. `y+0`/
+    /// `y+1` are the border's own row (per the table above, the border's
+    /// AA fringe splits across two rows here but not in Chrome's crisp
+    /// one), not part of the shadow's own falloff, so they're expected to
+    /// differ regardless of `blur_extent`. From `y+2` on, `* 0.35` fully
+    /// decays to background by `y+3` while shadcn's own reference is still
+    /// measurably non-zero through `y+4` — the shadow doesn't reach as
+    /// *far*, reading flatter/harder-edged than Chrome's; the gap widens
+    /// with distance (`y+1` is only a few bytes off, `y+3`/`y+4` are a
+    /// full zero where shadcn's own reference still isn't), the signature
+    /// of a falloff *extent* bug rather than a uniform density one.
+    /// `* 0.7` (not CSS's own blur-to-sigma rule
+    /// of thumb, `blur_radius / 2`, which was tried first and undershot at
+    /// `y+3`/`y+4`) is the value that closes this gap on the real canvas:
+    /// `y+2` through `y+5` all land within a byte of shadcn's own reference.
+    /// `color.a * 0.6` (the density fudge) needed no change — the near-edge
+    /// density already tracked shadcn's closely at every factor tried, so
+    /// retuning it alongside `blur_extent` would have overshot. See
+    /// `render::shadow::shadow_vertices`'s own `blur_extent` doc for where
+    /// this conversion actually lives.
     pub fn card_elevated(&self) -> CardStyle {
         let card_shadow = self.tokens.card_shadow.map(|layer| ShadowStyle {
             color: elevation_shadow_color(self.tokens.surface, layer.color.a),

@@ -2,7 +2,7 @@
 // (#481 round 8). One continuous per-fragment signed-distance evaluation
 // against the shadow's own (un-expanded) rect/corner radii, offset by
 // `hard_amount` (CSS `spread`) and fed through a falloff of width
-// `blur_extent` (CSS `blur_radius * 0.35`) — no discrete layers, no
+// `blur_extent` (CSS `blur_radius * 0.7`, #516) — no discrete layers, no
 // separate core/ring draws, nothing for two independently-antialiased
 // shapes to disagree about at a shared boundary, because there is only one
 // shape and one draw.
