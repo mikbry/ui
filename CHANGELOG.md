@@ -867,6 +867,188 @@ breaking changes can land on minor bumps).
   matches an uncached walk after each. `mkui-web` and `mkui-console` have
   no live re-render loop to make incremental yet (tracked separately in
   #296) — out of scope here.
+- **`mikui-wgpu`'s Card elevation shadow (and every other `Shadow`-consuming
+  chrome — `panel`/`glass_panel`/`toast_stack`) rendered as a hard-edged flat
+  rectangle, not a blurred halo, once `blur_radius` was positive (#481).**
+  `components::shadow::emit_shadow`'s `slug` lane painted a single
+  flat-alpha rounded rect at the full `spread + blur_radius * 0.35`
+  expansion — the same `expand_amount` #279's own docs already named, with
+  no actual falloff between the shadow's own rect and that outer edge; the
+  same bug class #430/#442 worked around by tuning the token's width/alpha
+  rather than fixing the shape. Once `blur_radius` is positive, `emit_shadow`
+  now stacks `BLUR_LAYERS` (8) concentric, fully-overlapping rounded-rect
+  fills instead of one, spanning *only* the `blur_radius` contribution
+  (`spread` up to `spread + blur_radius * 0.35`) — not the combined amount
+  from zero, which an earlier cut of this fix got wrong (caught in review):
+  spreading every layer across the full combined amount turned `spread`
+  itself into part of the gradient, so a point deep inside the solid
+  `spread` core read a different alpha depending on whether `blur_radius`
+  was exactly `0.0` or merely small, even though CSS spread has nothing to
+  do with blur. Each layer's alpha is solved so independently stacked
+  `src-over` compositing reconstructs exactly the pre-#481 `effective_alpha`
+  nearest the shadow's own rect (not retuning `theme.rs`'s `card_shadow`/
+  `shadow` tokens, including #442's three-real-CI-run dark-theme
+  calibration), fading toward fully transparent at the same outer edge as
+  before — and staying exactly that `effective_alpha`, un-faded, for every
+  point still inside `spread`'s own radius, regardless of `blur_radius`. A
+  pure CSS `spread` (`blur_radius: 0.0`) has nothing to blur and is
+  unchanged — still the single flat rect it always was. The triangulated
+  (non-`slug`) lane's `tessellate_shadow` keeps the same flat-rect shape,
+  deferred to #488 per #279's own precedent of leaving that lane's geometry
+  bugs to the vector lane's fix alone. A second review round caught a
+  further bug in this same fix: splitting one visible `effective_alpha`
+  across all `BLUR_LAYERS` equal layers can round *every single one* of
+  them away to nothing on this renderer's 8-bit intermediate target, even
+  though the identical alpha blended in one step stays visible — for
+  `color.a: 0.02` (`effective_alpha ≈ 0.012`), each of 8 equal layers gets
+  alpha `≈ 0.0015`, under the roughly `0.5/255` an 8-bit blend step needs
+  to move a destination pixel at all, so a shadow that visibly darkened
+  the background at `blur_radius: 0.0` could vanish completely the moment
+  `blur_radius` went positive. `components::shadow::safe_layer_count`
+  fixes this by picking the largest layer count (down to a guaranteed-safe
+  `1`) whose own per-layer alpha still clears a full `1/255` floor, rather
+  than always splitting into the full `BLUR_LAYERS` regardless of how
+  faint the shadow is — a narrower, PR-scoped sibling of #464's broader
+  `INTERMEDIATE_FORMAT` 8-bit precision wall, not a fix for that wider
+  issue. A third review round then found a *different* quantization
+  variant of the same family: even a comfortably loud `effective_alpha`
+  (well above that floor) could still land one byte fainter than a single
+  blend would have, for some shipped light-theme token/background pairs
+  — splitting the *core* itself (the solid region within `spread`, not
+  just the falloff beyond it) across multiple layers reconstructs the
+  same alpha in ideal float math, but this renderer's real sequential
+  8-bit blending doesn't always reconstruct what one step would have. A
+  pinned invariant added for that round (every shipped `card_shadow`/
+  `shadow` — #463 — token, on both default theme surfaces, must never
+  read fainter inside `spread` than `main`'s pre-#481 single layer did)
+  confirmed this on real CI Lavapipe hardware for the light-theme
+  `card_shadow` and `shadow` tokens specifically (dark theme passed both
+  times, but vacuously — its own byte is already at this renderer's `1`
+  floor and can't move further regardless of layer count). The fix: the
+  core is now `emit_shadow`'s own separate, single,
+  un-split layer at the full `effective_alpha` — bit-identical in
+  mechanism to the pre-#481 `blur_radius: 0.0` shape, so it can no longer
+  regress by construction — and only the falloff *beyond* `spread` is
+  still split across `BLUR_LAYERS`-many rings (`FillRule::EvenOdd` holes
+  punched at exactly `spread`'s own edge, #304's nested-contour
+  mechanism), never overlapping the core at all. A further review round
+  found that every ring's own hole shared its outer contour's winding
+  direction — geometrically correct (#304's own documented mechanism is
+  about *where* a hole sits, not which way it winds), but this
+  renderer's antialiased coverage accumulates each contour's own
+  *signed* winding contribution (`mikui-vector2d-wgpu`'s `slug.wgsl`,
+  `fill_rule_fold`), so two same-winding contours whose edges land
+  within a pixel of each other — exactly a thin ring, near
+  `blur_radius: 0.0` — *summed* their partial coverage toward a full
+  extra layer instead of *canceling* it toward nothing, producing a
+  visible dark discontinuity the instant `blur_radius` left `0.0`.
+  Invisible to every prior round's pixel-aligned, single-point probe —
+  it only shows up at a *fractional* rect position, where antialiasing
+  genuinely blends both contours' edges in the same pixel. Fixed by
+  winding the hole contour opposite its outer one (`reverse_contour`),
+  the same convention a glyph's own counter contour already uses, and
+  pinned by a GPU sweep across `blur_radius`, sub-pixel offset, theme
+  surface, and token (continuity and monotonicity, not a single probe)
+  plus a CPU-only shoelace check on the two contours' own signed areas.
+  A further, structurally distinct review round (round 8) found the
+  layered design's second bug in as many rounds: a visible seam right at
+  the core/ring boundary itself, from compositing two *separately*
+  antialiased draws (the core's own single flat layer, the falloff's
+  stack of rings) via `src-over` rather than evaluating one continuous
+  function — the reviewer's repro (`color.a: 1.0`, `spread: 2.0`,
+  `blur_radius: 64.0`, a half-pixel-offset core edge) read byte ~114 at
+  the boundary against ~102 on either side, over white. Rather than
+  patch a second compositing-seam class onto the same discrete-layers
+  design, this retired layering altogether: `emit_shadow` now pushes a
+  single `Primitive::Shadow` unconditionally (the `slug`-feature fork
+  that made it a `VectorPath` stack is gone), rendered by one new,
+  analytic GPU pipeline (`render::shadow`, wired into both the native
+  `Renderer` and `EmbeddedRenderer` — unlike `Image`/`Backdrop`, since the
+  `mikui-web` `webgpu-canvas` path this crate's own visual regression
+  relies on goes through the embedded renderer, not the native one). Per
+  fragment: one signed-distance-to-rounded-rect calculation
+  (`sd_round_box`, offset by `spread` so CSS spread grows every corner's
+  radius along with the shape — the same "for free" arc-center invariant
+  the old design had to derive by hand per layer), one smoothstep-style
+  falloff over `blur_radius` (`coverage = 1 - clamp((s + 0.5) / (w + 1),
+  0, 1)`), one alpha, one write — no discrete rings, no second draw to
+  seam against. At `blur_radius: 0.0` this degenerates to exactly the
+  same 1px analytic-AA edge every other coverage mask in this renderer
+  already uses, so the `blur_radius` zero-to-positive transition (round
+  2's own bug class) and the core/ring boundary (round 8's) are both
+  continuous by construction rather than by per-case tuning. The old
+  per-layer machinery (`BLUR_LAYERS`, `layer_count_for`/
+  `safe_layer_count`, the ring/hole path builders, `card.rs`'s
+  `reverse_contour` made `pub(crate)` for round 7's fix) is deleted
+  along with it — `reverse_contour` is private again, used only by its
+  original border-hole caller. Every `Shadow` primitive now renders
+  through the one analytic lane regardless of the `slug` feature when
+  drawn through the ordered `RenderCommand` dispatch
+  (`render::mod.rs`/`render::embedded.rs`), closing #488 for that path
+  (the triangulated lane's old `tessellate_shadow` fallback was
+  `corner_radii`-blind). Round 10 review found that the public, documented
+  `tessellate_scene`/`tessellate_primitives`/`WgpuRenderer::tessellate`
+  API surface (ADR 0006's low-level escape hatch) never goes through that
+  dispatch at all, so removing the fallback there made a direct caller's
+  shadow silently vanish; `tessellate_shadow` is restored verbatim for
+  that one surface, `corner_radii`-blindness and all — #488 stays open
+  for it specifically, not closed by this round's fix. The round 7 GPU
+  sweep (continuity + monotonicity across
+  `blur_radius`, sub-pixel offset, theme surface, and token) is
+  rewritten against the new pipeline with the round 8 repro added as a
+  fourth, synthetic "stress" token in its own sweep — a seam at the old
+  core/ring boundary would show up as a monotonicity violation at that
+  exact distance, so this is a direct, not incidental, regression guard.
+  A further review round (round 9) found a narrower bug in the analytic
+  shader itself rather than the layering-vs-analytic architecture change —
+  a sign the architecture change was sound: `shadow.wgsl`'s antialiasing
+  fringe width was a fixed `0.5`/`1.0`-logical-pixel constant, not aware
+  of device pixel ratio — on a host rendering at a ratio above `1.0`
+  (`mikui-web`'s `webgpu-canvas`, the same path `examples/shadcn-parity`'s
+  browser screenshot drives, on any Retina/HiDPI display), one logical
+  pixel spans more than one physical pixel, so that fixed-width ramp
+  feathered a hard (`blur_radius: 0.0`) edge across that many physical
+  pixels instead of one. Fixed by deriving the fringe width from
+  `fwidth(s)` — the GPU's own per-fragment screen-space derivative of the
+  signed distance — instead of a constant, so the ramp stays exactly one
+  physical pixel wide at any device pixel ratio with no ratio value
+  threaded in from the CPU side at all (the same technique
+  `mikui-vector2d-wgpu`'s `slug.wgsl` already uses for glyph-coverage AA,
+  and already proven to run correctly on this crate's CI Lavapipe/Vulkan
+  backend). A new GPU test renders the same hard edge at simulated device
+  pixel ratios of `1.0`/`2.0`/`3.0` (a physical target larger than the
+  logical dimensions fed into `shadow_vertices`, mirroring the real
+  CSS-size-vs-surface-size split a browser canvas makes) and asserts the
+  antialiased transition band never grows past two physical pixels
+  regardless of scale. A follow-up strict regression pins the same claim
+  with no tolerance at all: for a pixel-aligned, `blur_radius: 0.0` edge,
+  the first physical pixel fully outside the shape must read the *exact*
+  background byte at device pixel ratios `0.25`/`1.0`/`2.0`/`3.0`, not a
+  value merely classified as "not partial" relative to a measured plateau.
+  A round 10 review found two further, narrower bugs: first, the public
+  `tessellate_scene`/`tessellate_primitives`/`WgpuRenderer::tessellate` API
+  surface (ADR 0006's documented low-level escape hatch) never goes
+  through the ordered `RenderCommand` dispatch the analytic Shadow lane
+  lives on, so round 8 turning `tessellate_primitives`'s `Shadow` arm into
+  a no-op made a direct caller's shadow silently vanish — fixed by
+  restoring main's exact pre-#481 `tessellate_shadow` (flat rect,
+  `corner_radii`-blind #488 and all) for that one surface specifically,
+  not reworked into the newer analytic shape, since that would mean
+  rebuilding blur as CPU geometry for a plain triangle-returning
+  tessellator, the same approach rounds 1-8 already found compositing bugs
+  in. Second, `shadow_vertices`'s quad-expansion margin was a fixed `1.0`
+  logical pixel, but `shadow.wgsl`'s `fwidth`-based AA fringe
+  (`aa = 1 / device_pixel_ratio`) grows past that at any device pixel
+  ratio below `1.0` (`crates/web/src/canvas.rs`'s own `resize` floors the
+  ratio at `0.0001`, not `1.0` — a zoomed-out browser tab reaches this in
+  practice) — clipping the ramp's own outer half before it finished
+  falling to zero, an incorrect hard cutoff instead of the shadow's
+  intended soft coverage. Fixed by scaling the margin with
+  `device_pixel_ratio` (`max(1.0 / device_pixel_ratio, 1.0)`, exactly
+  `1.0` and unchanged for every ratio the renderer already shipped and
+  tested against) and threading the ratio through
+  `shadow_vertices`/`shadow_vertices_for_range` from the same value
+  `render::mod.rs`/`render::embedded.rs` already compute per frame.
 
 ### Fixed
 - **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/

@@ -486,6 +486,9 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
                 RenderCommand::Image(_) => {
                     panic!("test scene has no Image primitives; Image command unexpected");
                 }
+                RenderCommand::Shadow(_) => {
+                    panic!("test scene has no Shadow primitives; Shadow command unexpected");
+                }
                 RenderCommand::Clip(_) => {
                     panic!("test scene has no Clip primitives; Clip command unexpected");
                 }

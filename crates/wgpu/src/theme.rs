@@ -919,11 +919,16 @@ impl Default for WgpuTheme {
             // spread + blur_radius * 0.35` only grew the shadow rect by
             // 2.1px, at an effective alpha of `0.3 * 0.6 = 0.18` (the
             // `tessellate_shadow`/`emit_shadow` 0.6 blur-opacity fudge
-            // factor). Neither primitive lane paints an actual soft
-            // falloff (a flat, hard-edged expanded rect either way — see
-            // those functions' docs), so the *only* lever available here
-            // is making that flat band wide/opaque enough to read as a
-            // shadow rather than disappear into rounding error. Raised to
+            // factor). At the time, neither primitive lane painted an
+            // actual soft falloff (a flat, hard-edged expanded rect either
+            // way — see those functions' docs), so the *only* lever
+            // available here was making that flat band wide/opaque enough
+            // to read as a shadow rather than disappear into rounding
+            // error — the actual shape bug (the flat band itself) is
+            // `emit_shadow`'s own fix, #481, which left these token values
+            // (and their "shallow lift" sizing rationale below) untouched
+            // on purpose: #481 only changes how this `blur_radius`/`alpha`
+            // pair is *painted*, not what they're tuned to. Raised to
             // `spread: 2.0, blur_radius: 10.0` (expand 5.5px, +~2.6x) and
             // `alpha: 0.35` (effective 0.21, +~17%) — bigger than before,
             // still deliberately short of `shadow` above (expand 8.4px,
