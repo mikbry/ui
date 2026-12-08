@@ -56,8 +56,8 @@ impl ShadowVertex {
 /// fragment stage needs — the analytic-shadow analogue of
 /// `render::image::image_vertices`. The drawn quad spans `shadow.rect`
 /// expanded by `hard_amount + blur_extent` (CSS `spread + blur_radius *
-/// 0.35`, same `expand_amount` every earlier round of #481 and
-/// `tessellation::tessellate_shadow` used — `hard_amount` carries a
+/// 0.7`, #516's retune of the `expand_amount` every earlier round of #481
+/// and `tessellation::tessellate_shadow` used — `hard_amount` carries a
 /// negative CSS `spread` through unclamped, #516, so this sum can itself
 /// go negative for a small-blur, negative-spread layer; `Rect::expand`
 /// floors the resulting quad size at `0.0` rather than go negative) plus
@@ -113,7 +113,20 @@ pub(crate) fn shadow_vertices(
     // degenerates to a zero-size (invisible) quad rather than a negative
     // one, with no extra guard needed here.
     let hard_amount = shadow.spread;
-    let blur_extent = shadow.blur_radius.max(0.0) * 0.35;
+    // #516: retuned from `0.35` to `0.7` — #524 shipped the real two-layer
+    // `shadow-sm` magnitude but left this falloff-width fudge untouched,
+    // and a real-Chrome pixel measurement on the `webgpu-canvas` fixture
+    // (`examples/shadcn-parity/webgpu.html`, not the native offscreen
+    // Lavapipe harness this crate's own GPU tests run on — the two differ
+    // in blend space, sRGB vs. this renderer's documented linear
+    // contract) showed why: at the card's bottom edge, `0.35` made the
+    // shadow fully decay to background by y+3 below the border, while
+    // shadcn's own reference was still measurably non-zero through y+4.
+    // `0.7` (not CSS's own blur-to-sigma rule of thumb, `blur_radius /
+    // 2`) is the value that actually reproduces shadcn's falloff *depth*
+    // on that real screenshot; the three per-corner-safe probe columns
+    // sampled (card center and both edges) agreed to within a byte.
+    let blur_extent = shadow.blur_radius.max(0.0) * 0.7;
     // Past the falloff's own outer edge (`s == w + aa * 0.5` in
     // `shadow.wgsl`) so its analytic-AA fringe is never cut off by the
     // drawn quad's own boundary. `aa` there is `shadow.wgsl`'s own
@@ -311,8 +324,8 @@ mod tests {
         let rect = Rect::new(Point::new(50.0, 50.0), Size::new(100.0, 100.0));
         let s = shadow(rect, 2.0, 10.0, CornerRadii::all(0.0));
         let verts = shadow_vertices(&s, 400.0, 400.0, 1.0);
-        // expand = spread (2.0) + blur_radius * 0.35 (3.5) + margin (1.0) = 6.5
-        let expand = 6.5_f32;
+        // expand = spread (2.0) + blur_radius * 0.7 (7.0) + margin (1.0) = 10.0
+        let expand = 10.0_f32;
         let expected_origin = rect.origin.x - expand;
         // local_pos at vertex 0 (quad's own top-left) is relative to
         // `rect.origin`, so it must read exactly `-expand` on both axes.
@@ -346,7 +359,7 @@ mod tests {
         let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
         for v in &verts {
             assert_eq!(v.hard_amount, 3.0);
-            assert!((v.blur_extent - 7.0).abs() < 1e-5); // 20.0 * 0.35
+            assert!((v.blur_extent - 14.0).abs() < 1e-5); // 20.0 * 0.7
         }
     }
 
