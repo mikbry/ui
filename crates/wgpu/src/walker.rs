@@ -2091,17 +2091,6 @@ fn render_button(
     });
 }
 
-/// Alpha shadcn's own invalid-and-focused `Input`/`TextField` ring is
-/// composited at (`aria-invalid:ring-destructive/20`, #394/#480) —
-/// distinct from [`FOCUS_RING_HALO_ALPHA`]'s plain `ring/50`: an invalid
-/// field's ring tints `destructive`, not `--ring`, and at a lower alpha.
-/// shadcn brightens this to 40% under `.dark`
-/// (`dark:aria-invalid:ring-destructive/40`, see `crates/web/styles.css`'s
-/// DOM twin) — `WgpuTheme` has no light/dark flag to pick between the two
-/// (see `ThemeTokens::input_idle_fill_opacity`'s doc comment), so
-/// [`render_text_field`] always uses this lower, light-mode value.
-const INPUT_INVALID_FOCUS_RING_ALPHA: f32 = 0.2;
-
 /// Renders [`mikui_runtime::NodeKind::TextField`] (#312): `mikui-wgpu` as a
 /// *renderer of the contract's representation*, reusing the exact
 /// caret/selection/placeholder chrome [`crate::components::text_field_editable`]
@@ -2222,16 +2211,20 @@ fn render_text_field(
     // convention (the *field's own* border-color switch, above in
     // `style.stroke`, plus a separate outer ring — not a single flat
     // border-color swap with no additive ring at all). An invalid field
-    // tints the ring `destructive` at `INPUT_INVALID_FOCUS_RING_ALPHA`
-    // instead (shadcn's `aria-invalid:ring-destructive/20`, #394's own
-    // DOM analogue in `crates/web/styles.css`), not the ordinary `--ring`
-    // color, so a focused invalid field never paints the ordinary ring on
-    // top of its destructive border. Scaled by `ctx.focus_ring_fade_delta`
-    // so the halo fades in alongside the border-color switch (#457)
-    // rather than snapping in a step the border itself doesn't.
+    // tints the ring `destructive` at `tokens.input_invalid_focus_ring_alpha`
+    // instead (shadcn's `aria-invalid:ring-destructive/20`/`dark:…/40`,
+    // #394's own DOM analogue in `crates/web/styles.css`), not the
+    // ordinary `--ring` color, so a focused invalid field never paints the
+    // ordinary ring on top of its destructive border. Scaled by
+    // `ctx.focus_ring_fade_delta` so the halo fades in alongside the
+    // border-color switch (#457) rather than snapping in a step the
+    // border itself doesn't.
     if focused {
         let (ring_color, ring_alpha) = if field.invalid {
-            (theme.tokens.destructive, INPUT_INVALID_FOCUS_RING_ALPHA)
+            (
+                theme.tokens.destructive,
+                theme.tokens.input_invalid_focus_ring_alpha,
+            )
         } else {
             (theme.tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
         };
@@ -4996,12 +4989,12 @@ mod tests {
     }
 
     /// #480/#394: a focused *invalid* field's ring tints `destructive` at
-    /// [`INPUT_INVALID_FOCUS_RING_ALPHA`], not the ordinary `--ring` color
-    /// a valid focused field's ring uses — shadcn's
-    /// `aria-invalid:ring-destructive/20` convention, distinct from the
-    /// destructive *border* `invalid_text_field_uses_the_destructive_
-    /// stroke_color` already covers (that one applies regardless of
-    /// focus; this is the additive ring, focus-only).
+    /// [`crate::theme::ThemeTokens::input_invalid_focus_ring_alpha`], not
+    /// the ordinary `--ring` color a valid focused field's ring uses —
+    /// shadcn's `aria-invalid:ring-destructive/20` convention, distinct
+    /// from the destructive *border* `invalid_text_field_uses_the_
+    /// destructive_stroke_color` already covers (that one applies
+    /// regardless of focus; this is the additive ring, focus-only).
     #[test]
     fn text_field_focus_ring_tints_destructive_when_invalid() {
         fn focused_ring_stroke(core: &mut CoreMikui) -> Stroke {
@@ -5039,7 +5032,7 @@ mod tests {
             theme
                 .tokens
                 .destructive
-                .with_alpha(INPUT_INVALID_FOCUS_RING_ALPHA),
+                .with_alpha(theme.tokens.input_invalid_focus_ring_alpha),
             "an invalid focused field's ring must tint destructive instead, \
              matching shadcn's aria-invalid:ring-destructive/20"
         );
@@ -5764,6 +5757,26 @@ mod tests {
         );
         assert_eq!(ring.fill, Color::TRANSPARENT, "the ring must not fill");
         assert!(ring.stroke.is_some(), "the ring must stroke");
+
+        // #480's own acceptance: keyboard focus with nothing hovered or
+        // armed must leave the button's own chrome fill unchanged — an
+        // additive ring alongside it, never a swap to a different fill.
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ThemeButtonVariant::Default, ButtonSize::Default);
+        let chrome_fill = focused
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect == button_rect => Some(q.fill),
+                _ => None,
+            })
+            .expect("focused button must still paint its own chrome quad");
+        assert_eq!(
+            chrome_fill, style.idle_fill,
+            "keyboard focus alone (no hover/armed) must leave the button's \
+             own fill at its plain idle look (#480)"
+        );
     }
 
     /// A disabled button must never show a focus ring even if

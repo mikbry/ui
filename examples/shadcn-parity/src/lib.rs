@@ -417,6 +417,20 @@ mod canvas_demo {
         t.button_secondary_idle_fill = Color::rgba(0.93, 0.93, 0.92, 1.0);
         t.button_ghost_idle_fill = Color::rgba(0.93, 0.93, 0.92, 0.0);
         t.button_ghost_active_fill = Color::rgba(0.88, 0.88, 0.87, 1.0);
+        // #480: `WgpuTheme::default()`'s `button_default_active_fill`/
+        // `_active_label` mirror `primary`/`primary_foreground` (a
+        // near-white light gray, fine as the Default button's hover look
+        // against the default dark palette's own near-black `idle_fill`,
+        // since shadcn's real dark-mode `--primary` genuinely is that
+        // near-white). Against this light palette, that same near-white
+        // fill reads as a jarring swap away from `button_default_idle_fill`
+        // (left unoverridden, still dark) instead of shadcn's real
+        // `hover:bg-primary/90` recipe — the *same* color as the idle fill,
+        // just more translucent. `button_default_idle_label` is reused
+        // unchanged for the active label so hover text stays legible
+        // against this now-dark active fill.
+        t.button_default_active_fill = t.button_default_idle_fill.multiply_alpha(0.9);
+        t.button_default_active_label = t.button_default_idle_label;
         t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
         // #424: `WgpuTheme::default()`'s `input_focus_stroke` mirrors
         // `primary` (a near-white light-gray, fine against the default

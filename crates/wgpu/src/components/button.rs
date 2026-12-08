@@ -17,7 +17,7 @@
 //! `hit_rect.map(...)`/`if let Some(hit_rect) = ...` into its hit-test layout
 //! structurally cannot fire a disabled button's action. `focused` draws an
 //! outer ring ([`ButtonStyle::focus_ring_color`]) flush against the
-//! button's own edge, [`FOCUS_RING_WIDTH_PX`] wide — matching shadcn's own
+//! button's own edge, [`FOCUS_RING_HALO_WIDTH_PX`] wide — matching shadcn's own
 //! `focus-visible:ring-[3px]` box-shadow convention (zero offset, not an
 //! `outline-offset`-style gap, #480) — driven only by this explicit flag,
 //! never by mouse position, so a mouse hover alone never produces a ring.

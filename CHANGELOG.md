@@ -192,38 +192,55 @@ breaking changes can land on minor bumps).
 
 ### Fixed
 - **`mikui-wgpu`'s keyboard-focus ring didn't match shadcn's additive
-  `box-shadow` convention, and a focused `TextField` painted no ring at
-  all (#480).** `Button`'s own `emit_focus_ring` already drew a
-  decorative ring, not a fill swap, but with the wrong shape: an
-  `outline-offset`-style 2px gap plus a 2px stroke, rather than shadcn's
-  `focus-visible:ring-[3px]` convention — a flush, zero-offset 3px ring
-  composited at `ring/50` (`color-mix(in oklab, var(--ring) 50%,
-  transparent)`). `emit_focus_ring` now paints that flush, 3px,
-  half-alpha halo instead (new `FOCUS_RING_HALO_WIDTH_PX`/
-  `FOCUS_RING_HALO_ALPHA` constants in `components::button`;
-  `emit_inset_focus_ring`'s separate `ScrollArea` geometry (#390) is
-  untouched). A focused `TextField` previously only swapped its border
-  color (`InputStyle::stroke`, #424's `input_focus_stroke`) with no
-  additive ring to go with it — visibly flatter than shadcn's two-tone
-  halo-around-a-border look; `render_text_field` now also emits the same
-  halo shape outside the field's own box, scaled by the existing
-  `focus_ring_fade_delta` (#457) so it fades in alongside the border-color
-  switch rather than snapping in a step the border doesn't. An invalid,
-  focused field tints that ring `destructive` at a lower alpha instead
-  (`aria-invalid:ring-destructive/20`, mirroring #394's DOM analogue in
-  `crates/web/styles.css`) rather than painting the ordinary `--ring`
-  color on top of its destructive border. `WgpuTheme` has no light/dark
-  flag (see `ThemeTokens::input_idle_fill_opacity`'s doc comment), so this
-  always uses the lower, light-mode destructive-ring alpha; shadcn's own
-  `dark:aria-invalid:ring-destructive/40` brighten is deferred. Separately
-  noted, but explicitly out of scope here: `examples/shadcn-parity`'s own
-  WebGPU-canvas "Keyboard focus" `Button` has no `on_press`, so it's
-  structurally excluded from the real Tab/focus order (`WgpuApp::
-  focus_order`'s `is_focusable` requires one) and can't demonstrate this
-  fix in that fixture without first renumbering every `#423`-series
-  Tab-order smoke test in `examples/shadcn-parity/webgpu.html` — a
-  separate, wider-blast-radius change tracked as a follow-up rather than
-  folded into this fix.
+  `box-shadow` convention, a focused `TextField` painted no ring at all,
+  and `ButtonVariant::Default`'s hover/press fill swapped to an unrelated
+  color instead of a darkened version of its own fill (#480).**
+  `Button`'s own `emit_focus_ring` already drew a decorative ring, not a
+  fill swap, but with the wrong shape: an `outline-offset`-style 2px gap
+  plus a 2px stroke, rather than shadcn's `focus-visible:ring-[3px]`
+  convention — a flush, zero-offset 3px ring composited at `ring/50`
+  (`color-mix(in oklab, var(--ring) 50%, transparent)`). `emit_focus_ring`
+  now paints that flush, 3px, half-alpha halo instead (new
+  `FOCUS_RING_HALO_WIDTH_PX`/`FOCUS_RING_HALO_ALPHA` constants in
+  `components::button`; `emit_inset_focus_ring`'s separate `ScrollArea`
+  geometry (#390) is untouched). A focused `TextField` previously only
+  swapped its border color (`InputStyle::stroke`, #424's
+  `input_focus_stroke`) with no additive ring to go with it — visibly
+  flatter than shadcn's two-tone halo-around-a-border look;
+  `render_text_field` now also emits the same halo shape outside the
+  field's own box, scaled by the existing `focus_ring_fade_delta` (#457)
+  so it fades in alongside the border-color switch rather than snapping
+  in a step the border doesn't. An invalid, focused field tints that ring
+  `destructive` at a lower alpha instead
+  (`aria-invalid:ring-destructive/20`/`dark:…/40`, mirroring #394's DOM
+  analogue in `crates/web/styles.css`) rather than painting the ordinary
+  `--ring` color on top of its destructive border — a new
+  `ThemeTokens::input_invalid_focus_ring_alpha` token carries this,
+  mirroring `input_idle_fill_opacity`'s own per-theme seam
+  (`WgpuTheme::default()`'s dark palette gets `0.4`;
+  `examples/shadcn-parity`'s `light_theme()` overrides it to `0.2`).
+  Separately: real-browser verification of this issue found the "Keyboard
+  focus" `Button`'s fill swapping from its own dark idle look to a
+  near-white fill on hover/press — root-caused to
+  `ButtonVariant::Default`'s `active_fill`/`active_label` resolving
+  straight from `primary`/`primary_foreground` (#366), rather than a
+  darkened version of its own `idle_fill`/`idle_label` the way shadcn's
+  `hover:bg-primary/90` convention actually works. New
+  `ThemeTokens::button_default_active_fill`/`_active_label` tokens split
+  these off `primary`/`primary_foreground` (defaulting to their values, so
+  `WgpuTheme::default()`'s dark palette, golden PNGs, and `ButtonState::
+  Active` consumers render unchanged); `examples/shadcn-parity`'s
+  `light_theme()` overrides both to a darkened `button_default_idle_fill`/
+  the unchanged `button_default_idle_label`, keeping the hover look dark
+  like shadcn's light-mode recipe instead of swapping to the near-white
+  dark-mode `primary`. Separately noted, but explicitly out of scope
+  here: `examples/shadcn-parity`'s own WebGPU-canvas "Keyboard focus"
+  `Button` has no `on_press`, so it's structurally excluded from the real
+  Tab/focus order (`WgpuApp::focus_order`'s `is_focusable` requires one)
+  and can't demonstrate the ring fix in that fixture without first
+  renumbering every `#423`-series Tab-order smoke test in
+  `examples/shadcn-parity/webgpu.html` — tracked as a follow-up (#487)
+  rather than folded into this fix.
 - **`shadcn-parity`'s light-theme canvas pane left a focused `TextField`'s
   border almost invisible (#424), a likely WCAG 1.4.11 non-text-contrast
   issue.** `WgpuTheme::input(active)` drew the focus `stroke` from
