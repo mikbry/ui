@@ -442,16 +442,18 @@ try {
   }
 
   // 10. No keyboard trap at the Tab cycle's boundary (`?testTabEscape=1`,
-  // #423 review, see webgpu.html's own comment): this fixture's canvas
-  // pane has exactly three real Tab stops. A fresh `canvas.focus()` lands
-  // on the first (per check 9); three more forward Tabs then move to the
-  // second, to the third (the cycle's end), and the third Tab must not
-  // wrap back to the first — `apply_tab_press` must decline to consume
-  // that third Tab (no `event.prevent_default()`), so a real browser's own
-  // default Tab action can move focus off the canvas instead of cycling
-  // forever. `dispatchEvent`'s own return value (`true` unless
-  // `preventDefault()` was called) is the synchronous signal for this,
-  // same technique check 7 already uses for wheel-event consumption.
+  // #423 review, stop count updated by #495, see webgpu.html's own
+  // comment): this fixture's canvas pane has exactly four real Tab stops
+  // (the three `TextField`s plus the trailing `ScrollArea` itself). A
+  // fresh `canvas.focus()` lands on the first (per check 9); four more
+  // forward Tabs then move to the second, third, and fourth (the cycle's
+  // end), and the fourth Tab must not wrap back to the first —
+  // `apply_tab_press` must decline to consume that fourth Tab (no
+  // `event.prevent_default()`), so a real browser's own default Tab
+  // action can move focus off the canvas instead of cycling forever.
+  // `dispatchEvent`'s own return value (`true` unless `preventDefault()`
+  // was called) is the synchronous signal for this, same technique
+  // check 7 already uses for wheel-event consumption.
   {
     const dom = await dumpDom(chrome, `${base}?testTabEscape=1`);
     if (smokeState(dom) !== 'pass') {
@@ -459,11 +461,11 @@ try {
     }
     const consumedWithinCycle = dataAttr(dom, 'tab-escape-consumed-within-cycle');
     if (consumedWithinCycle !== 'true') {
-      throw new Error(`expected the second and third Tab (still within the 3-stop cycle) to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
+      throw new Error(`expected the second, third, and fourth Tab (still within the 4-stop cycle) to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
     }
     const notConsumedPastLastStop = dataAttr(dom, 'tab-escape-not-consumed-past-last-stop');
     if (notConsumedPastLastStop !== 'true') {
-      throw new Error(`expected the third Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
+      throw new Error(`expected the fourth Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
     }
     console.log('PASS: Tab past the last focusable stop is left alone instead of wrapping -- no keyboard trap');
   }
@@ -475,7 +477,8 @@ try {
   // backward Shift+Tab-in — a `FocusEvent` carries no Shift-key state of
   // its own. A single Shift+Tab after that arrival being *consumed*
   // (`dispatchEvent` returning `false`) is only possible if it actually
-  // landed on the last of this fixture's three Tab stops, not the first.
+  // landed on the last of this fixture's four Tab stops (#495: the
+  // trailing `ScrollArea`, not a `TextField`), not the first.
   {
     const dom = await dumpDom(chrome, `${base}?testTabInBackward=1`);
     if (smokeState(dom) !== 'pass') {
@@ -555,7 +558,7 @@ try {
   // sentinel itself) -- no cross-frame introspection needed at all. Both
   // assertions run off the same arrival: a Shift+Tab immediately after
   // must re-escape (boundary, proving this landed on the *first* of this
-  // fixture's three stops, not some middle one), and a plain Tab right
+  // fixture's four stops, not some middle one), and a plain Tab right
   // after that must still be consumed (still mid-cycle) -- a dispatched
   // `keydown` that isn't consumed never actually moves real DOM focus for
   // a synthetic event, so the first assertion doesn't disturb the second.
@@ -784,6 +787,52 @@ try {
       throw new Error(`expected a theme toggle still in flight at the exact moment canvas_start() resolves to end up applied to the canvas too, not silently reverted by a stale reconciliation value (#484 review round 4), got data-canvas-background-color="${dataAttr(dom, 'canvas-background-color')}"\n${dom}`);
     }
     console.log('PASS: a theme toggle still in flight at the exact moment canvas_start() resolves is not clobbered by the post-mount reconciliation');
+  }
+
+  // 21. Arrow/Page Up/Down/Home/End actually page a Tab-focused
+  // `ScrollArea` (`?testScrollAreaKeyboardScroll=1`, #495 review): once
+  // #495 made the fixture's `ScrollArea` itself a Tab stop, these keys
+  // must do something once Tab lands on it, or it's a `<div
+  // tabindex="0">` that paints a focus ring and does nothing -- the key
+  // event would otherwise fall through unconsumed to the browser's own
+  // native page scroll (see webgpu.html's own comment for why that's
+  // actively wrong on this page). `debug_scroll_offset_sum()` stands in
+  // for the pixel-unreliable WebGPU canvas, same as check 6's own
+  // `?testWheel=…` already relies on it for the identical reason.
+  {
+    const dom = await dumpDom(chrome, `${base}?testScrollAreaKeyboardScroll=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testScrollAreaKeyboardScroll=1 run did not mount cleanly\n${dom}`);
+    }
+    const allConsumed = dataAttr(dom, 'scroll-area-keyboard-all-consumed');
+    if (allConsumed !== 'true') {
+      throw new Error(`expected every one of ArrowDown/PageDown/ArrowUp/PageUp/End/Home to be consumed (preventDefault called) while focused on the ScrollArea, got data-scroll-area-keyboard-all-consumed="${allConsumed}" -- apply_key_to_scroll_area likely isn't wired into on_key_down, so the browser's own native page scroll would fire instead\n${dom}`);
+    }
+    const arrowDownIncreased = dataAttr(dom, 'scroll-area-arrow-down-increased');
+    if (arrowDownIncreased !== 'true') {
+      throw new Error(`expected ArrowDown to increase the ScrollArea's offset, got data-scroll-area-arrow-down-increased="${arrowDownIncreased}"\n${dom}`);
+    }
+    const pageDownIncreased = dataAttr(dom, 'scroll-area-page-down-increased');
+    if (pageDownIncreased !== 'true') {
+      throw new Error(`expected PageDown to increase the ScrollArea's offset further, got data-scroll-area-page-down-increased="${pageDownIncreased}"\n${dom}`);
+    }
+    const arrowUpDecreased = dataAttr(dom, 'scroll-area-arrow-up-decreased');
+    if (arrowUpDecreased !== 'true') {
+      throw new Error(`expected ArrowUp to decrease the ScrollArea's offset, got data-scroll-area-arrow-up-decreased="${arrowUpDecreased}"\n${dom}`);
+    }
+    const pageUpDecreased = dataAttr(dom, 'scroll-area-page-up-decreased');
+    if (pageUpDecreased !== 'true') {
+      throw new Error(`expected PageUp to decrease the ScrollArea's offset further than ArrowUp alone, got data-scroll-area-page-up-decreased="${pageUpDecreased}"\n${dom}`);
+    }
+    const endReachedMax = dataAttr(dom, 'scroll-area-end-reached-max');
+    if (endReachedMax !== 'true') {
+      throw new Error(`expected End to jump the ScrollArea's offset to its max, got data-scroll-area-end-reached-max="${endReachedMax}"\n${dom}`);
+    }
+    const homeReachedZero = dataAttr(dom, 'scroll-area-home-reached-zero');
+    if (homeReachedZero !== 'true') {
+      throw new Error(`expected Home to jump the ScrollArea's offset back to zero, got data-scroll-area-home-reached-zero="${homeReachedZero}"\n${dom}`);
+    }
+    console.log('PASS: Arrow/Page Up/Down/Home/End actually page a Tab-focused ScrollArea, consuming the event instead of falling through to page scroll');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');
