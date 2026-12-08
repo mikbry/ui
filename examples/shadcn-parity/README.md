@@ -401,11 +401,12 @@ instances render their `i`, `j`, and `·` (U+00B7, used in this fixture's
 decoding each one with this exact decoder. Lato's static build decodes
 entirely through that decoder for every glyph this fixture renders (see
 `crates/text/tests/fixtures/lato/PROVENANCE.md` and
-`sfnt_lato.rs`). It's still not pixel-identical to shadcn/ui's own
-system-font stack (`tokens.css`'s `--font-sans`) — no open-license static
-TrueType face can be, since that stack resolves to whatever sans-serif
-font the visiting OS/browser supplies — but it's a representative,
-narrow-decoder-compatible general sans rather than a display face.
+`sfnt_lato.rs`). `tokens.css`'s `--font-sans` now self-hosts these same
+Lato files for the DOM and `shadcn.html` reference panes too (not the
+system-font stack originally pinned from shadcn/ui's own registry
+source), so all three panes render identical glyphs while other parity
+gaps are diagnosed — see `fonts/lato/PROVENANCE.md` for why, and revisit
+once those are settled.
 
 **`ScrollArea` scrollbar mis-sizing (#414).** Before #380/#419 landed the
 `w-*` width scale above, a flex-column child with no explicit width
