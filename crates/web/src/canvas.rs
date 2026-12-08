@@ -4595,6 +4595,152 @@ mod tests {
         );
     }
 
+    /// #479: regression lock-in, not a bug fix — this exact scenario was
+    /// reported as "repeated forward Tab presses get stuck oscillating
+    /// between 2 of 3 enabled `TextField`s, never reaching the button row
+    /// or the `ScrollArea`'s list" against `examples/shadcn-parity/
+    /// webgpu.html`'s real fixture shape (a `View` of decorative buttons —
+    /// every one here has no `on_press`, so none is a Tab stop by design,
+    /// matching that example's own `buttons()` doc — then a `View` of
+    /// `TextField`s: enabled "Email", disabled "disabled@example.com",
+    /// enabled "not-an-email" (itself carrying the *same* "Email"
+    /// placeholder as the first field — the detail that actually explains
+    /// the report, see below), enabled "Keyboard focus").
+    ///
+    /// A real-browser repro (`canvas.focus()` + repeated synthetic
+    /// `KeyboardEvent('keydown', { key: 'Tab' })`, matching the issue's own
+    /// described mechanism, both with and without a real ~600ms gap
+    /// between presses for every RAF/timer callback — caret blink #425/
+    /// #444, focus-ring fade #457/#462 — to run in between, and both
+    /// entering via `canvas.focus()` and via a real synthetic click)
+    /// against this exact unmodified fixture found **no oscillation**.
+    /// A placeholder-only readout of that correct cycle prints `["Email",
+    /// "Email", "Keyboard focus"]` — because the invalid "not-an-email"
+    /// field reuses the *same* "Email" placeholder as the first field —
+    /// which is exactly "2 of 3" if misread by value/placeholder instead
+    /// of node identity. That misreading, not a real defect in
+    /// `focus_order`/`next_tab_focus`/`at_tab_cycle_boundary`, is what this
+    /// test rules out going forward.
+    ///
+    /// Review round 2's own finding on a prior version of this test: a
+    /// version that computed `order` once and then only looped
+    /// [`next_tab_focus`] over that same static list could never catch a
+    /// bug where [`focus_order`]'s *result* changes between presses —
+    /// e.g. because [`sync_text_field_focus_for_tab`]'s real tree
+    /// mutation, or some other between-presses side effect, changes which
+    /// nodes are enabled/visible/included the next time `focus_order` is
+    /// recomputed. This version closes that gap: each loop iteration
+    /// re-walks the tree fresh (mirroring `CanvasApp::rebuild_and_render`,
+    /// including threading the real, just-updated `focused_node` through
+    /// `WalkOptions` the same way) and recomputes `focus_order` fresh from
+    /// that new walk — never reusing a prior iteration's `order` — then
+    /// actually mutates the tree via `sync_text_field_focus_for_tab`
+    /// before the next iteration, exactly the composition
+    /// [`CanvasApp::apply_tab_press`] runs on every real keydown. This is
+    /// the first version of this test that would fail if recomputing
+    /// `focus_order` after a real mutation ever changed its result
+    /// unexpectedly. (A real `CanvasApp` still can't be constructed here —
+    /// no GPU device — see this module's own test-suite header comment
+    /// and [`CanvasApp::scroll_into_view`]'s doc for that pre-existing,
+    /// documented constraint; this drives every free function
+    /// `apply_tab_press` itself calls, in the same order, instead.)
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn apply_tab_press_cycle_over_the_479_fixture_shape_recomputes_focus_order_fresh_after_each_real_tree_mutation(
+    ) {
+        use mikui_core::components::{Button, Mikui as CoreMikui, TextField, View};
+
+        let mut core = CoreMikui::new()
+            .child(
+                View::new()
+                    .child(Button::new("Default"))
+                    .child(Button::new("Outline"))
+                    .child(Button::new("Disabled").disabled(true))
+                    .child(Button::new("Keyboard focus")),
+            )
+            .child(
+                View::new()
+                    .child(TextField::new("").placeholder("Email"))
+                    .child(TextField::new("disabled@example.com").disabled(true))
+                    .child(TextField::new("not-an-email").placeholder("Email"))
+                    .child(TextField::new("").placeholder("Keyboard focus")),
+            );
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let inputs_row = core.tree().get(root.children[1]).unwrap();
+        let email_id = inputs_row.children[0];
+        let not_an_email_id = inputs_row.children[2];
+        let keyboard_focus_id = inputs_row.children[3];
+
+        let mut scroll_offsets: HashMap<NodeId, f32> = HashMap::new();
+        let mut current: Option<NodeId> = None;
+        let mut visited: Vec<NodeId> = Vec::new();
+
+        // 6 iterations: comfortably more than the 3 real stops, so a
+        // regression that fails to hit the boundary (an actual keyboard
+        // trap, or an oscillation that never terminates) would still show
+        // up in `visited` rather than silently looping forever.
+        for _ in 0..6 {
+            // (1) Fresh walk + fresh `focus_order`, from the tree's
+            // *current* state — never reused from a prior iteration.
+            let output = walk_output_for_with_focus(&core, &scroll_offsets, current);
+            let order = focus_order(core.tree(), &output.layouts);
+            // (2)
+            if at_tab_cycle_boundary(&order, current, false) {
+                break;
+            }
+            // (3)
+            let Some(new_focus) = next_tab_focus(&order, current, false) else {
+                break;
+            };
+            if Some(new_focus) == current {
+                // The single-focusable-entry wrap-around no-op case
+                // `CanvasApp::apply_tab_press`'s own doc describes — not
+                // reachable with this fixture's 3 real stops, kept for
+                // parity with that method's exact branching.
+                continue;
+            }
+            current = Some(new_focus);
+            visited.push(new_focus);
+
+            let scroll_areas = scroll_areas_from(&core, &output.layouts);
+            let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, new_focus);
+            let target_rect = output
+                .layouts
+                .iter()
+                .find(|l| l.node == new_focus)
+                .map(|l| l.rect)
+                .expect("a freshly Tab-focused node must have a layout entry");
+            scroll_areas_into_view(
+                &areas,
+                target_rect,
+                &mut scroll_offsets,
+                &output.scroll_content_lens,
+            );
+            // (4) The real mutation `apply_tab_press` performs between
+            // presses — focuses/blurs the tree's own text-editing focus
+            // exactly like a click would, same as a live keydown.
+            sync_text_field_focus_for_tab(core.tree_mut(), new_focus);
+        }
+
+        // (5)
+        assert_eq!(
+            visited,
+            vec![email_id, not_an_email_id, keyboard_focus_id],
+            "a full forward Tab cycle, recomputing focus_order fresh from \
+             the real, just-mutated tree before every press, must visit \
+             \"Email\", then \"not-an-email\", then \"Keyboard focus\" — \
+             exactly once each, never oscillating or getting skipped: \
+             {visited:?}"
+        );
+
+        let output = walk_output_for_with_focus(&core, &scroll_offsets, current);
+        let order = focus_order(core.tree(), &output.layouts);
+        assert!(
+            at_tab_cycle_boundary(&order, current, false),
+            "the cycle must correctly decline to wrap past the last stop, \
+             even recomputed fresh after every real mutation above"
+        );
+    }
+
     /// #391: Tab moves forward through [`next_tab_focus`]'s order one
     /// entry at a time, wrapping from the last entry back to the first;
     /// Shift+Tab reverses, wrapping from `None` to the last entry and
@@ -4719,6 +4865,25 @@ mod tests {
         core: &mikui_core::components::Mikui,
         scroll_offsets: &HashMap<NodeId, f32>,
     ) -> mikui_wgpu::WalkOutput {
+        walk_output_for_with_focus(core, scroll_offsets, None)
+    }
+
+    /// Same as [`walk_output_for`], but also threading a real
+    /// `focused_node` through to `WalkOptions` — the field
+    /// [`CanvasApp::rebuild_and_render`] always fills from `self.focused_node`
+    /// on every real rebuild (see that method's own doc). `walk_output_for`
+    /// above hardcodes `None` there, which every one of its own existing
+    /// call sites is fine with since none of them depend on focus-ring
+    /// rendering affecting layout — but a test that simulates a real
+    /// repeated-Tab-press sequence (#479 review round 2) needs each
+    /// re-walk to see the actual current focus, the same way a real
+    /// `on_key_down` -> `apply_tab_press` -> caller's own
+    /// `rebuild_and_render` sequence would.
+    fn walk_output_for_with_focus(
+        core: &mikui_core::components::Mikui,
+        scroll_offsets: &HashMap<NodeId, f32>,
+        focused_node: Option<NodeId>,
+    ) -> mikui_wgpu::WalkOutput {
         let registry = WgpuRendererRegistry::with_defaults();
         let text_system = mikui_text::BitmapTextSystem::new();
         let options = WalkOptions {
@@ -4733,7 +4898,7 @@ mod tests {
             scroll_offsets,
             hovered_node: None,
             armed_node: None,
-            focused_node: None,
+            focused_node,
         };
         walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/ScrollArea/Button tree must always walk")
