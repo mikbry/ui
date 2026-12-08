@@ -303,6 +303,27 @@ pub struct ThemeTokens {
     /// near-white surfaces leave `primary`'s near-white default almost
     /// invisible.
     pub input_focus_stroke: Color,
+    /// [`InputStyle::selection_fill`]'s base color, pre-alpha (#471) — split
+    /// off `primary` the same way #424 split `input_focus_stroke` off it,
+    /// and for the same reason: `primary` drives several unrelated
+    /// non-focus consumers (progress/slider fill, switch/toggle "on" state,
+    /// checkbox fill, segmented-control active label), so recoloring it
+    /// directly to fix one resolver's contrast would be a much wider design
+    /// call than this field needs. Defaults to `primary`'s own value so
+    /// `WgpuTheme::default()`'s dark palette (already high-contrast against
+    /// its dark surfaces) renders unchanged; unlike #424's focus-stroke
+    /// fix, `examples/shadcn-parity`'s `light_theme()` does *not* override
+    /// this to `primary_ring` — real shadcn's light-mode selection recipe
+    /// (`selection:bg-primary`) is light mode's own `--primary`, a
+    /// near-black `oklch(0.205 0 0)`, not a mid-gray ring color. The
+    /// resolver that reads this (`WgpuTheme::input`) still applies the same
+    /// `multiply_alpha(0.4)` on top, same as before the split, so selected
+    /// text painted in the existing (unchanged) text color stays legible —
+    /// adopting real shadcn's full-opacity fill plus its
+    /// `selection:text-primary-foreground` inverted text color is deferred
+    /// to #476, which needs a new selected-text-color field and a
+    /// `text_field.rs` render change, not just a `ThemeTokens` value.
+    pub input_selection_fill: Color,
     /// Recessed-surface tone shared by the slider and progress-bar track.
     pub surface_sunken: Color,
     pub scrollbar_track: Color,
@@ -819,6 +840,10 @@ impl Default for WgpuTheme {
             // palette's focused-input border pixel-identical to its
             // pre-#424 appearance.
             input_focus_stroke: Color::rgba(0.898, 0.898, 0.898, 1.0),
+            // #471: matches `primary`'s own value, keeping this dark
+            // palette's selection-highlight pixel-identical to its
+            // pre-#471 appearance.
+            input_selection_fill: Color::rgba(0.898, 0.898, 0.898, 1.0),
             surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
             // #426: real shadcn's track wrapper carries no background class
             // at all (fully transparent) — mkui-web's DOM pane agrees in
@@ -1204,7 +1229,7 @@ impl WgpuTheme {
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
                 padding,
-                selection_fill: self.tokens.primary.multiply_alpha(0.4),
+                selection_fill: self.tokens.input_selection_fill.multiply_alpha(0.4),
                 caret_color: self.tokens.primary_ring,
             }
         } else {
@@ -1250,7 +1275,7 @@ impl WgpuTheme {
                 text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
-                selection_fill: self.tokens.primary.multiply_alpha(0.4),
+                selection_fill: self.tokens.input_selection_fill.multiply_alpha(0.4),
                 caret_color: self.tokens.primary_ring,
                 padding,
             }
@@ -1671,6 +1696,7 @@ mod tests {
             ("primary_foreground", tokens.primary_foreground),
             ("primary_ring", tokens.primary_ring),
             ("input_focus_stroke", tokens.input_focus_stroke),
+            ("input_selection_fill", tokens.input_selection_fill),
             ("muted", tokens.muted),
             ("muted_foreground", tokens.muted_foreground),
             ("secondary", tokens.secondary),
@@ -2019,6 +2045,7 @@ mod tests {
             input: Color::rgba(0.70, 0.73, 0.85, 1.0),
             input_idle_fill_opacity: 0.5,
             input_focus_stroke: Color::rgba(0.20, 0.60, 1.0, 1.0),
+            input_selection_fill: Color::rgba(0.10, 0.50, 0.90, 1.0),
             surface_sunken: Color::rgba(0.80, 0.82, 0.90, 1.0),
             scrollbar_track: Color::rgba(0.75, 0.75, 0.80, 1.0),
             swatch_stroke: Color::rgba(0.30, 0.30, 0.35, 1.0),
@@ -2339,6 +2366,40 @@ mod tests {
             "overriding input_focus_stroke alone must change the focused \
              stroke even though primary is untouched"
         );
+    }
+
+    /// #471: `input_selection_fill` must default to `primary`'s own value
+    /// so splitting it off doesn't change `WgpuTheme::default()`'s
+    /// (already high-contrast) dark-palette appearance.
+    #[test]
+    fn default_theme_input_selection_fill_matches_primary() {
+        let tokens = WgpuTheme::default().tokens;
+        assert_eq!(tokens.input_selection_fill, tokens.primary);
+    }
+
+    /// #471: both focus states' `selection_fill` must track
+    /// `tokens.input_selection_fill`, not `tokens.primary` directly — the
+    /// whole point of the split is that a theme (e.g.
+    /// `examples/shadcn-parity`'s `light_theme()`) can override just the
+    /// selection-highlight color without recoloring `primary`'s many
+    /// other, non-selection consumers (progress/slider fill, switch "on"
+    /// state, checkbox fill, segmented-control active label).
+    #[test]
+    fn input_selection_fill_tracks_input_selection_fill_token_not_primary() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.input_selection_fill = Color::rgba(0.1, 0.2, 0.3, 1.0);
+        let expected = theme.tokens.input_selection_fill.multiply_alpha(0.4);
+        for active in [false, true] {
+            let style = theme.input(active);
+            assert_eq!(style.selection_fill, expected, "active={active}");
+            assert_ne!(
+                style.selection_fill,
+                theme.tokens.primary.multiply_alpha(0.4),
+                "active={active}: overriding input_selection_fill alone must \
+                 change the resolved selection fill even though primary is \
+                 untouched"
+            );
+        }
     }
 
     /// #433 review (rendered-pixel check, not just an alpha-value

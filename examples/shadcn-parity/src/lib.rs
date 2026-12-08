@@ -429,6 +429,20 @@ mod canvas_demo {
         // with real contrast here, so reuse it rather than hand-picking a
         // third gray.
         t.input_focus_stroke = t.primary_ring;
+        // #471: `WgpuTheme::default()`'s `input_selection_fill` mirrors
+        // `primary` (a near-white light-gray, fine as a 0.4-alpha highlight
+        // against the dark palette's own dark `card_fill`); against this
+        // light palette's near-white `input_active_fill`, that same
+        // near-white tint stays invisible even mid-selection — the same
+        // symptom #424 fixed for the focus-stroke border. Unlike #424's
+        // fix, this does *not* reuse `primary_ring`: real shadcn's
+        // light-mode selection recipe (`selection:bg-primary`, see
+        // shadcn.html's pinned `Input`/`TextField` class list) is light
+        // mode's own `--primary`, a near-black `oklch(0.205 0 0)` — not a
+        // mid-gray ring color. `WgpuTheme::input`'s existing
+        // `multiply_alpha(0.4)` still applies on top of this, so the
+        // (unchanged) selected-text color stays legible.
+        t.input_selection_fill = Color::rgba(0.0905, 0.0905, 0.0905, 1.0);
         t.surface_sunken = Color::rgba(0.95, 0.95, 0.94, 1.0);
         t.scrollbar_track = Color::rgba(0.0, 0.0, 0.0, 0.08);
         t.card_selected_fill = Color::rgba(0.90, 0.90, 0.89, 1.0);

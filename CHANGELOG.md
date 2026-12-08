@@ -207,6 +207,27 @@ breaking changes can land on minor bumps).
   `crates/wgpu/src/theme.rs` already uses (`Button`/`ScrollArea`'s `focus_ring_color`,
   `InputStyle::caret_color`), and already proven to read with real
   contrast against this light palette.
+- **`shadcn-parity`'s light theme left a focused `TextField`'s text
+  selection highlight almost invisible (#471), the same root cause as
+  #424 for a different element.** `WgpuTheme::input(active)`'s
+  `selection_fill` drew from `tokens.primary.multiply_alpha(0.4)`, and
+  `light_theme()` never overrode `primary`, leaving the dark palette's
+  near-white default at 0.4 alpha over the light palette's near-white
+  `input_active_fill`. Unlike #424's drop-in `primary_ring` reuse, real
+  shadcn's light-mode selection recipe (`selection:bg-primary`) is light
+  mode's own `--primary` — a near-black `oklch(0.205 0 0)`, not a
+  mid-gray ring color — so this needed its own split token rather than
+  reusing an existing one. `ThemeTokens` gains a dedicated
+  `input_selection_fill` token, split off `primary` for just this path
+  and defaulting to `primary`'s own value (no change to
+  `WgpuTheme::default()`'s dark palette); `light_theme()` overrides it to
+  a near-black literal matching real shadcn's light-mode `--primary`.
+  `WgpuTheme::input`'s existing `multiply_alpha(0.4)` still applies on
+  top, so the (unchanged) selected-text color stays legible; adopting
+  real shadcn's full-opacity fill plus its inverted
+  `selection:text-primary-foreground` text color is deferred to #476,
+  which needs a new selected-text-color field and a `text_field.rs`
+  render change, not just a `ThemeTokens` value.
 - **`shadcn-parity`'s WebGPU canvas scrollbar thumb/track was sized to the
   whole canvas instead of the `ScrollArea`'s own box (#414).** Before #380
   landed a `w-*` width scale, `mikui-layout` had no width scale at all —
