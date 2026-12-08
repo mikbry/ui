@@ -203,8 +203,8 @@ breaking changes can land on minor bumps).
   dedicated `input_focus_stroke` token, split off `primary` for just this
   path and defaulting to `primary`'s own value (no change to
   `WgpuTheme::default()`'s dark palette); `light_theme()` overrides it to
-  `primary_ring` — the token every other focus-visible resolver in this
-  file already uses (`Button`/`ScrollArea`'s `focus_ring_color`,
+  `primary_ring` — the token every other focus-visible resolver in
+  `crates/wgpu/src/theme.rs` already uses (`Button`/`ScrollArea`'s `focus_ring_color`,
   `InputStyle::caret_color`), and already proven to read with real
   contrast against this light palette.
 - **`shadcn-parity`'s WebGPU canvas scrollbar thumb/track was sized to the
