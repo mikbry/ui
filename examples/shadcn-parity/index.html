@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>mikui-web vs. shadcn/ui vs. mikui-wgpu canvas — Card, Button, Input &amp; Scroll Area parity (#277, #278, #353)</title>
+<title>Mik/ui (DOM) vs. shadcn/ui vs. Mik/ui (WebGPU) canvas — Card, Button, Input &amp; Scroll Area parity (#277, #278, #353)</title>
 <link rel="stylesheet" href="./tokens.css">
 <style>
   body { padding: 16px 24px 32px; }
@@ -24,7 +24,7 @@
   .pane iframe { display: block; border: none; height: 760px; }
 </style>
 <body>
-  <h1>mikui-web vs. shadcn/ui vs. mikui-wgpu canvas — Card, Button, Input &amp; Scroll Area parity (#277, #278, #353)</h1>
+  <h1>Mik/ui (DOM) vs. shadcn/ui vs. Mik/ui (WebGPU) canvas — Card, Button, Input &amp; Scroll Area parity (#277, #278, #353)</h1>
   <p class="lede">
     Left: the production <code>mikui-web</code> DOM renderer. Middle: a pinned
     shadcn/ui reference (new-york-v4, neutral). Right: the opt-in
@@ -46,7 +46,7 @@
   </div>
   <div class="panes">
     <div class="pane">
-      <h2>mikui-web (DOM renderer)</h2>
+      <h2>Mik/ui (DOM renderer)</h2>
       <iframe id="mikui-frame" src="./mikui.html?theme=light" width="1280"></iframe>
     </div>
     <div class="pane">
@@ -54,7 +54,7 @@
       <iframe id="shadcn-frame" src="./shadcn.html?theme=light" width="1280"></iframe>
     </div>
     <div class="pane">
-      <h2>mikui-wgpu (WebGPU canvas, opt-in — #277)</h2>
+      <h2>Mik/ui (WebGPU canvas, opt-in — #277)</h2>
       <iframe id="webgpu-frame" src="./webgpu.html?theme=light" width="1280"></iframe>
     </div>
   </div>
