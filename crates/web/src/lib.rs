@@ -207,6 +207,30 @@ mod tests {
         );
     }
 
+    // #427: `.text-field`/`.scroll-area` had no `transition` at all, so the
+    // focus-ring appearance, the invalid-state border-color switch, and the
+    // disabled-state opacity change all snapped in instantly — unlike real
+    // shadcn/ui, which fades every one of these over its global
+    // `--default-transition-duration` (.15s), and unlike `.btn.parity-btn`
+    // (examples/shadcn-parity/mikui.css), which already carries its own
+    // `.15s` transition recipe.
+    #[test]
+    fn text_field_has_a_state_transition() {
+        assert!(
+            DEFAULT_COMPONENT_CSS
+                .contains("transition: color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s;"),
+            "`.text-field` is missing a `transition` covering focus-ring, aria-invalid border-color, and disabled opacity changes"
+        );
+    }
+
+    #[test]
+    fn scroll_area_has_a_state_transition() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains("transition: border-color 0.15s, box-shadow 0.15s;"),
+            "`.scroll-area` is missing a `transition` covering its `:focus-visible` border-color/box-shadow switch"
+        );
+    }
+
     #[test]
     fn text_field_padding_and_radius_match_shadcn_input() {
         // shadcn/ui's input.tsx: `px-3 py-1` (0.75rem/0.25rem) and
