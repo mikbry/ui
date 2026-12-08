@@ -426,7 +426,14 @@ mod canvas_demo {
     fn light_theme() -> WgpuTheme {
         let mut theme = WgpuTheme::default();
         let t = &mut theme.tokens;
-        t.surface = Color::rgba(0.98, 0.98, 0.97, 1.0);
+        // Pure white, matching both `tokens.css`'s `--background: oklch(1 0
+        // 0)` (the DOM/shadcn panes' own page background) and this theme's
+        // own `card_fill` just below — the original near-white approximation
+        // here created a visible two-tone seam between the canvas's page
+        // background and its card that the other two panes don't have, even
+        // though full pixel parity with shadcn's tokens was never this
+        // pane's goal (see this function's own doc comment).
+        t.surface = Color::rgba(1.0, 1.0, 1.0, 1.0);
         t.surface_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
         t.card_fill = Color::rgba(1.0, 1.0, 1.0, 1.0);
         t.card_border = Color::rgba(0.0, 0.0, 0.0, 0.12);
