@@ -242,6 +242,40 @@ fn scroll_area() -> ScrollArea {
     area
 }
 
+/// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
+/// margin for free from `body { padding: 24px }` in each page's own CSS —
+/// it applies identically to the Card and to every sibling below it since
+/// they're all direct children of the same padded `<body>`. The canvas
+/// pane has no DOM box of its own to inherit that rule from: without this
+/// wrapper, `mikui-wgpu`'s walker lays every root sibling out flush
+/// against the canvas's own (0, 0) origin, which happens to *look*
+/// consistent in isolation but gives the whole pane none of the reference
+/// page's margin, not just the Card. `p-6` = 1.5rem = 24px on every edge,
+/// matching `body`'s own `padding: 24px` exactly. Only the canvas path
+/// (`canvas_demo::canvas_start` below and the host-side tests that mirror
+/// its exact tree) wraps the fixture this way — the DOM pane keeps mounting
+/// `card()`/`buttons()`/`inputs()`/`scroll_area()` directly, since it
+/// already has its own equivalent inset from CSS and `mikui.css` has no
+/// `.flex`/`.p-*` selectors for this wrapper's utility classes to collide
+/// with (see `card()`'s own doc comment above on these tokens being inert
+/// on the DOM side). Gated on `webgpu-canvas` (not bare `target_arch =
+/// "wasm32"`, unlike `card()`/`buttons()`/`inputs()`/`scroll_area()`
+/// above): its only production caller is `canvas_demo::canvas_start`,
+/// itself behind that same feature, so the plain DOM wasm build (no
+/// `webgpu-canvas`) would otherwise compile this with no caller and fail
+/// `cargo clippy --target wasm32-unknown-unknown -p shadcn-parity --lib
+/// --locked -- -D warnings`'s `-D warnings` on "never used" (review round
+/// 1).
+#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
+fn canvas_root() -> View {
+    View::new()
+        .class("flex flex-col p-6")
+        .child(card())
+        .child(buttons())
+        .child(inputs())
+        .child(scroll_area())
+}
+
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
 // below: `#[wasm_bindgen(start)]` runs unconditionally on module init, so
 // building this crate with `webgpu-canvas` must not also compile this DOM
@@ -272,11 +306,12 @@ mod web {
 /// above, built into its own `pkg-canvas/` artifact (`build.sh`) so the DOM
 /// pane's own `pkg/` stays free of `mikui-wgpu`/`wgpu`. Renders the *same*
 /// `card()`/`buttons()`/`inputs()`/`scroll_area()` fixture the DOM and
-/// shadcn/ui reference panes show, through `mikui-wgpu`'s pipeline via
-/// `mikui_web::canvas::mount` (ADR 0012's host-owned-GPU path).
+/// shadcn/ui reference panes show (wrapped in `canvas_root()`'s #483 page
+/// margin — see that function's doc comment), through `mikui-wgpu`'s
+/// pipeline via `mikui_web::canvas::mount` (ADR 0012's host-owned-GPU path).
 #[cfg(all(target_arch = "wasm32", feature = "webgpu-canvas"))]
 mod canvas_demo {
-    use super::{buttons, card, inputs, scroll_area};
+    use super::canvas_root;
     use mikui_text::CompositeTextSystem;
     use mikui_wgpu::{Color, WgpuRendererRegistry, WgpuTheme};
     use std::cell::RefCell;
@@ -512,17 +547,15 @@ mod canvas_demo {
             .ok_or_else(|| JsValue::from_str("missing #mikui-canvas"))?
             .dyn_into()?;
 
-        // #374 review round 5: the same `card()`/`buttons()`/`inputs()`/
-        // `scroll_area()` chain `web::start` above builds for the DOM pane
-        // — no extra wrapper. `mikui_web::canvas::CanvasApp::rebuild_and_
+        // #374 review round 5: `mikui_web::canvas::CanvasApp::rebuild_and_
         // render` grows this element's own height to match this tree's
-        // natural content height instead, so this pane needs no page-level
-        // scroll chrome of its own any more than the DOM pane does.
-        let core = mikui_core::components::Mikui::new()
-            .child(card())
-            .child(buttons())
-            .child(inputs())
-            .child(scroll_area());
+        // natural content height, so this pane needs no page-level scroll
+        // chrome of its own any more than the DOM pane does. #483:
+        // `canvas_root()` is the one real difference from `web::start`'s
+        // own `card()`/`buttons()`/`inputs()`/`scroll_area()` chain — see
+        // its doc comment for why the canvas pane alone needs an explicit
+        // page-margin wrapper.
+        let core = mikui_core::components::Mikui::new().child(canvas_root());
         let registry = WgpuRendererRegistry::with_defaults();
 
         // #374: real anti-aliased glyphs via the Slug lane instead of
@@ -593,18 +626,16 @@ mod tests {
     use super::*;
     use mikui_runtime::{NodeId, NodeKind};
 
-    /// #374 review round 5: also the exact shape `canvas_demo::canvas_start`
-    /// mounts — the canvas pane needs no outer wrapper of its own any more
-    /// than this DOM/shadcn shape does, now that `mikui_web::canvas::
-    /// CanvasApp::rebuild_and_render` grows the `<canvas>` element itself
-    /// to match this tree's natural content height instead of emulating
-    /// page scroll inside it.
+    /// #374 review round 5 / #483: also the exact shape `canvas_demo::
+    /// canvas_start` mounts — `canvas_root()`'s `p-6` page-margin wrapper
+    /// included, so this host-side harness walks the same tree the real
+    /// canvas pane does. `mikui_web::canvas::CanvasApp::rebuild_and_render`
+    /// still grows the `<canvas>` element itself to match this tree's
+    /// natural content height, so this pane needs no page-level *scroll*
+    /// chrome of its own any more than the DOM pane does — #483's wrapper
+    /// is a margin, not a scroll container.
     fn fixture() -> Mikui {
-        Mikui::new()
-            .child(card())
-            .child(buttons())
-            .child(inputs())
-            .child(scroll_area())
+        Mikui::new().child(canvas_root())
     }
 
     #[test]
@@ -935,18 +966,21 @@ mod tests {
             );
             // The ScrollArea is this fixture's bottommost top-level
             // sibling, and nothing clips *it* — so the correct natural
-            // content height is exactly its own box's bottom edge, not
-            // anything past it. A natural height noticeably taller than
-            // this (as opposed to merely "> 413") is exactly the symptom
-            // of accidentally counting the ScrollArea's own unclamped
-            // children instead of stopping at its clipped box.
-            let scroll_area_bottom = too_short_rect.origin.y + too_short_rect.size.height;
+            // content height is exactly its own box's bottom edge plus
+            // `canvas_root()`'s own #483 `p-6` bottom padding (24px), not
+            // anything past *that*. A natural height noticeably taller
+            // than this (as opposed to merely "> 413") is exactly the
+            // symptom of accidentally counting the ScrollArea's own
+            // unclamped children instead of stopping at its clipped box.
+            const PAGE_MARGIN_PX: f32 = 24.0;
+            let scroll_area_bottom =
+                too_short_rect.origin.y + too_short_rect.size.height + PAGE_MARGIN_PX;
             assert!(
                 (natural_height - scroll_area_bottom).abs() < 0.5,
                 "natural content height ({natural_height}) must equal the \
-                 ScrollArea's own box's bottom edge ({scroll_area_bottom}), \
-                 not reach past it into its clipped, independently- \
-                 scrollable children"
+                 ScrollArea's own box's bottom edge plus the #483 page \
+                 margin ({scroll_area_bottom}), not reach past it into its \
+                 clipped, independently-scrollable children"
             );
         }
 
@@ -1050,7 +1084,7 @@ mod tests {
         // this assertion ever fails, update both: the point here (to
         // whatever Cancel's new rect calls for) and the matching constant
         // in `webgpu.html`.
-        const SMOKE_TEST_CLICK: Point = Point { x: 40.0, y: 155.0 };
+        const SMOKE_TEST_CLICK: Point = Point { x: 64.0, y: 179.0 };
         assert!(
             rect_contains(cancel, SMOKE_TEST_CLICK),
             "webgpu-smoke.mjs's hardcoded ?testInput=1 click point {SMOKE_TEST_CLICK:?} \

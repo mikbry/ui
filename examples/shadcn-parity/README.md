@@ -436,6 +436,25 @@ field clicked into focus with `?theme=light`): the before shot shows no
 perceptible border change on focus, the after shot shows a clear gray
 ring.
 
+**Card not left-aligned with its siblings (#483).** The DOM pane
+(`mikui.html`/`shadcn.html`) gets a uniform page margin for every root
+element — Card included — for free from `body { padding: 24px }` in each
+page's own CSS. The canvas pane has no DOM box to inherit that from: the
+`card()`/`buttons()`/`inputs()`/`scroll_area()` fixture used to mount
+directly, so `mikui-wgpu`'s walker laid every root sibling out flush
+against the canvas's own `(0, 0)` origin — consistent with each other, but
+missing the whole pane's page margin, not just the Card's (the Card's
+strong border/shadow made the missing margin visually obvious there; the
+other rows' fainter strokes and inset text made theirs easy to miss by
+eye). `canvas_root()` now wraps the fixture in a `flex flex-col p-6` `View`
+(`p-6` = 1.5rem = 24px, matching `body`'s own padding) for the canvas path
+only — the DOM pane keeps mounting the fixture directly, since it already
+has its own CSS inset and `mikui.css` has no `.flex`/`.p-*` selectors for
+this wrapper's utility classes to collide with. Confirmed via the
+host-side `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_
+bounded_scroll_area` test (re-pinned to the new, `+24`-shifted coordinates)
+and a manual screenshot comparison against `shadcn_reference.png`.
+
 **`ScrollArea.shrink-0` (#374 review round 2).** Real CSS-pixel-matched
 spacing on the card/button-row/input-row above the `ScrollArea` means that
 column's unshrinkable content (`layout_container`'s doc: a plain `View`/
