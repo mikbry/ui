@@ -606,16 +606,17 @@ fn render_shadow_at_scale(
 ///
 /// A hard vertical edge (zero corner radii, mid-height probe row, well
 /// away from any corner) with no blur at all: at the *bug*'s shape, the
-/// transition band from full black to full white would span roughly
-/// `scale` physical pixels; at the *fix*'s shape, it spans at most two
-/// (one for the ramp itself, one more only if the true edge happens to
-/// land exactly between two physical pixel centers) — a count that must
-/// not grow with `scale`. Counting "partial" pixels (strictly between
-/// near-black and near-white, with a tolerance wide enough to not count
-/// genuine antialiasing as background/foreground, but narrow enough that
-/// the pre-fix bug's feathering — ~25% coverage a full pixel away from
-/// the edge, the reviewer's own repro number — still counts as partial)
-/// is a scale-independent way to assert that.
+/// transition band from the core's own plateau byte to the background
+/// byte would span roughly `scale` physical pixels; at the *fix*'s shape,
+/// it spans at most two (one for the ramp itself, one more only if the
+/// true edge happens to land exactly between two physical pixel centers)
+/// — a count that must not grow with `scale`. "Partial" is relative to
+/// this shadow's own measured plateau/background bytes (the deepest
+/// inside/outside samples in each scale's own window), not a fixed
+/// absolute threshold — `shadow_vertices`' pre-existing `effective_alpha
+/// = color.a * 0.6` fudge means even `color.a: 1.0` never actually
+/// reaches a plateau byte of `0`, so a fixed near-black/near-white
+/// threshold would misclassify the stable plateau itself as "partial".
 #[test]
 fn analytic_aa_fringe_stays_pixel_sharp_at_2x_and_3x_device_scale() {
     let logical_w = 64.0_f32;
@@ -650,26 +651,43 @@ fn analytic_aa_fringe_stays_pixel_sharp_at_2x_and_3x_device_scale() {
         // A window comfortably spanning the worst pre-fix feather width
         // (`scale` physical pixels) on either side of the edge.
         let span = scale.ceil() as i64 + 2;
-        let mut partial_count = 0;
         let mut samples = Vec::new();
         for d in -span..=span {
             let x = edge_x as i64 + d;
             if x < 0 || x as u32 >= physical_w {
                 continue;
             }
-            let byte = texel_at(x as u32);
-            samples.push((d, byte));
-            if byte > 15 && byte < 240 {
-                partial_count += 1;
-            }
+            samples.push((d, texel_at(x as u32)));
         }
-
         eprintln!("aa fringe @ scale {scale}: edge_x={edge_x} samples={samples:?}");
+
+        // The deepest inside/outside samples in this window are this
+        // shadow's own real plateau/background bytes — whatever
+        // `effective_alpha` actually produces, not an assumed `0`/`255`.
+        let plateau = samples.first().expect("window is non-empty").1 as i32;
+        let background = samples.last().expect("window is non-empty").1 as i32;
+        // A pixel straddling genuine quad-derivative noise (not the
+        // primary AA ramp) can land a few bytes off either extreme —
+        // narrow enough to not swallow the ramp's own ~50%-coverage
+        // midpoint, wide enough to not misclassify that noise as a
+        // second ramp pixel.
+        const NOISE_TOLERANCE: i32 = 8;
+        let lo = plateau.min(background) + NOISE_TOLERANCE;
+        let hi = plateau.max(background) - NOISE_TOLERANCE;
+        let partial_count = samples
+            .iter()
+            .filter(|(_, byte)| {
+                let byte = *byte as i32;
+                byte > lo && byte < hi
+            })
+            .count();
+
         assert!(
             partial_count <= 2,
             "scale {scale}: expected the AA fringe to span at most 2 \
              physical pixels, found {partial_count} partial-coverage \
-             pixels near the edge — samples (offset, byte): {samples:?}"
+             pixels near the edge (plateau {plateau}, background \
+             {background}) — samples (offset, byte): {samples:?}"
         );
     }
 }
