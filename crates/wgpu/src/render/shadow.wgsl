@@ -16,6 +16,15 @@
 // rather than one continuous function. Rounds 1, 3, 4, and 7 already each
 // found a distinct bug in discrete layering; this shader has no layers
 // left to disagree with each other.
+//
+// #507 adds a directional cast offset (`Shadow::offset_x`/`offset_y`) with
+// no change to this file at all: `render::shadow::shadow_vertices` shifts
+// the reference origin `local_pos` is built from (and the drawn quad) by
+// the offset before this shader ever runs, so every fragment's `local_pos`
+// already reads as if the shape itself sat at the offset position — the
+// SDF below only ever sees a position relative to that (already-shifted)
+// origin and `rect_size`'s own center, never an absolute coordinate, so it
+// has nothing offset-specific left to do.
 
 struct VertexInput {
     @location(0) position: vec3<f32>,

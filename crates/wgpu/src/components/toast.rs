@@ -111,6 +111,8 @@ pub fn toast_stack<T>(
                 spread: style.shadow.spread,
                 color: style.shadow.color,
                 corner_radii: CornerRadii::all(style.corner_radius),
+                offset_x: style.shadow.offset_x,
+                offset_y: style.shadow.offset_y,
             },
         );
         scene.quad(Quad {

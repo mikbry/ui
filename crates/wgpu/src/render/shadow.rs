@@ -18,7 +18,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::tessellation::clamp_corner_radii;
-use crate::types::{Primitive, Shadow};
+use crate::types::{Point, Primitive, Rect, Shadow};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -66,6 +66,20 @@ impl ShadowVertex {
 /// negative on the quad's outer corners; `shadow.wgsl`'s SDF math only
 /// cares about position relative to `rect_size`'s own center, which is
 /// unaffected by that offset.
+///
+/// #507: `shadow.offset_x`/`offset_y` shift the box the SDF is evaluated
+/// against — the shape `shadow.rect`/`corner_radii` describes, cast
+/// `offset_x, offset_y` away from where it's cast from — by translating
+/// the reference origin both the quad and `local_pos` are built from
+/// (`origin` below) before anything else runs. `shadow.wgsl`'s own SDF math
+/// never sees an absolute position, only `local_pos` relative to that
+/// origin and `rect_size`'s own center, so shifting the origin shifts the
+/// rendered box with no shader change, no new vertex attribute, and no
+/// change to `corner_radii`'s own clamping (still computed against the
+/// un-shifted `shadow.rect`, which is the shape's own size/footprint, not
+/// its paint position). `0.0, 0.0` (every pre-#507 call site) makes
+/// `origin == shadow.rect.origin` exactly, reproducing the old
+/// symmetric-expansion-only behavior bit-for-bit.
 pub(crate) fn shadow_vertices(
     shadow: &Shadow,
     width: f32,
@@ -74,6 +88,11 @@ pub(crate) fn shadow_vertices(
 ) -> [ShadowVertex; 6] {
     let width = width.max(1.0);
     let height = height.max(1.0);
+
+    let origin = Point::new(
+        shadow.rect.origin.x + shadow.offset_x,
+        shadow.rect.origin.y + shadow.offset_y,
+    );
 
     let hard_amount = shadow.spread.max(0.0);
     let blur_extent = shadow.blur_radius.max(0.0) * 0.35;
@@ -94,7 +113,7 @@ pub(crate) fn shadow_vertices(
     // original fixed margin this crate has always shipped and tested
     // against.
     let margin = (1.0 / device_pixel_ratio.max(0.0001)).max(1.0);
-    let quad = shadow.rect.expand(hard_amount + blur_extent + margin);
+    let quad = Rect::new(origin, shadow.rect.size).expand(hard_amount + blur_extent + margin);
 
     let px = [
         (quad.origin.x, quad.origin.y),
@@ -110,6 +129,10 @@ pub(crate) fn shadow_vertices(
     // clamps against its own *un-expanded* rect (`components::card`'s
     // `rounded_rect_path`, `tessellation::clamp_corner_radii`'s own
     // callers) — `shadow.wgsl`'s SDF is only valid up to that bound.
+    // Clamped against `shadow.rect` itself (the shape's own footprint),
+    // not `origin` — an offset shifts where the shape paints, never its
+    // own size, so the radius clamp must stay keyed to the un-shifted
+    // rect exactly as before #507.
     let clamped = clamp_corner_radii(shadow.rect, shadow.corner_radii);
     let corner_radii = [
         clamped.top_left,
@@ -130,10 +153,7 @@ pub(crate) fn shadow_vertices(
             1.0 - (px[i].1 / height) * 2.0,
             0.0,
         ],
-        local_pos: [
-            px[i].0 - shadow.rect.origin.x,
-            px[i].1 - shadow.rect.origin.y,
-        ],
+        local_pos: [px[i].0 - origin.x, px[i].1 - origin.y],
         rect_size,
         corner_radii,
         hard_amount,
@@ -263,6 +283,8 @@ mod tests {
             spread,
             color: Color::rgba(0.0, 0.0, 0.0, 0.5),
             corner_radii: radii,
+            offset_x: 0.0,
+            offset_y: 0.0,
         }
     }
 
@@ -322,6 +344,64 @@ mod tests {
             assert_eq!(v.color[1], expected[1]);
             assert_eq!(v.color[2], expected[2]);
             assert!((v.color[3] - 0.3 * 0.6).abs() < 1e-5);
+        }
+    }
+
+    /// #507: a directional offset shifts the box the SDF is evaluated
+    /// against — translating the reference origin both the quad and
+    /// `local_pos` are built from — without touching `rect_size`/
+    /// `corner_radii` (the shape's own un-shifted footprint) at all.
+    /// Comparing an offset shadow against the same shadow at
+    /// `offset_x/y: 0.0` isolates exactly that: every vertex's `local_pos`
+    /// is *unchanged* (each vertex index is still "this corner of the
+    /// quad, relative to its own — now-shifted — origin", so the shader
+    /// sees the identical SDF input either way), `rect_size`/
+    /// `corner_radii` stay unchanged, and only the NDC `position` moves —
+    /// by exactly `offset` in framebuffer space — carrying the whole
+    /// (shape + sample frame) to its new screen position.
+    #[test]
+    fn shadow_vertices_offset_shifts_ndc_only_leaving_local_pos_rect_size_and_radii_unchanged() {
+        let rect = Rect::new(Point::new(50.0, 50.0), Size::new(100.0, 60.0));
+        let radii = CornerRadii {
+            top_left: 4.0,
+            top_right: 3.0,
+            bottom_right: 2.0,
+            bottom_left: 1.0,
+        };
+        let plain = shadow(rect, 2.0, 10.0, radii);
+        let mut offset = plain;
+        offset.offset_x = 5.0;
+        offset.offset_y = -3.0;
+
+        let width = 400.0;
+        let height = 400.0;
+        let plain_verts = shadow_vertices(&plain, width, height, 1.0);
+        let offset_verts = shadow_vertices(&offset, width, height, 1.0);
+
+        for (p, o) in plain_verts.iter().zip(offset_verts.iter()) {
+            assert_eq!(o.rect_size, p.rect_size, "offset must not resize the shape");
+            assert_eq!(
+                o.corner_radii, p.corner_radii,
+                "offset must not reshape the corner radii"
+            );
+            assert_eq!(o.hard_amount, p.hard_amount);
+            assert_eq!(o.blur_extent, p.blur_extent);
+            assert_eq!(
+                o.local_pos, p.local_pos,
+                "local_pos is relative to the (already-shifted) origin, so \
+                 it must read identically with or without an offset — the \
+                 shape's own SDF input never changes, only where it ends \
+                 up on screen"
+            );
+
+            // NDC `position` moves the opposite way on y (screen y grows
+            // down, `position.y` grows *up*, per the `1.0 - ...` flip
+            // below) — in framebuffer pixels, the drawn quad must have
+            // moved by exactly `+offset`.
+            let expected_dx_ndc = offset.offset_x / width * 2.0;
+            let expected_dy_ndc = -offset.offset_y / height * 2.0;
+            assert!((o.position[0] - p.position[0] - expected_dx_ndc).abs() < 1e-4);
+            assert!((o.position[1] - p.position[1] - expected_dy_ndc).abs() < 1e-4);
         }
     }
 
@@ -440,6 +520,8 @@ mod tests {
                 spread: 4.0,
                 color: Color::rgba(1.0, 0.0, 0.0, 1.0),
                 corner_radii: CornerRadii::all(8.0),
+                offset_x: 0.0,
+                offset_y: 0.0,
             };
             let pixels = render(shadow, wgpu::Color::BLACK);
 
@@ -475,6 +557,8 @@ mod tests {
                 spread: 2.0,
                 color,
                 corner_radii: CornerRadii::all(0.0),
+                offset_x: 0.0,
+                offset_y: 0.0,
             };
             let flat = Shadow {
                 blur_radius: 0.0,

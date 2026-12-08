@@ -24,6 +24,8 @@ pub fn panel(scene: &mut Scene, rect: Rect, style: PanelStyle) -> Rect {
             spread: style.shadow.spread,
             color: style.shadow.color,
             corner_radii: CornerRadii::all(style.corner_radius),
+            offset_x: style.shadow.offset_x,
+            offset_y: style.shadow.offset_y,
         },
     );
     scene.quad(Quad {
@@ -82,6 +84,8 @@ pub fn glass_panel(scene: &mut Scene, rect: Rect, style: GlassStyle, mode: Glass
             spread: style.shadow.spread,
             color: style.shadow.color,
             corner_radii,
+            offset_x: style.shadow.offset_x,
+            offset_y: style.shadow.offset_y,
         },
     );
     match mode {
