@@ -1685,29 +1685,61 @@ impl CanvasApp {
     }
 }
 
-/// Keyboard Tab order for the canvas's current frame (#391), mirroring
-/// `mikui_wgpu::app::WgpuApp::focus_order`'s exact filter: every enabled,
-/// actionable `Button` (one with a live `on_press`) plus every enabled
-/// `TextField`, in document order. Sourced from `layouts` (the walker's
-/// per-node layout snapshot), not a hit-test list, for the same reason
-/// the native method is: a `ScrollArea`'s clipped-out-of-view descendants
-/// still get a `NodeLayout` entry (so a scrolled-out-of-view control
-/// stays a real Tab stop) but no hit-test entry. Split out from
+/// Keyboard Tab order for the canvas's current frame (#391, extended by
+/// #495), mirroring `mikui_wgpu::app::WgpuApp::focus_order`'s exact
+/// filter: every enabled, actionable `Button` (one with a live
+/// `on_press`), every enabled `TextField`, and every non-empty
+/// `ScrollArea` (#495 — the `<div tabindex="0">`-style scroll-container
+/// stop, matching native's own #390 rule), in document order.
+///
+/// A pre-order walk of `tree`'s own `Node::children` from the root, not a
+/// plain filter over `layouts` in its own iteration order (#495 — the
+/// pre-#495 implementation, when it only ever listed leaf `Button`/
+/// `TextField` nodes): `render_scroll_area` pushes a container's own
+/// `NodeLayout` entry *after* walking its children (see that function's
+/// own doc), so once `ScrollArea` itself can be a Tab stop, reusing
+/// `layouts`' iteration order would land it *after* every control nested
+/// inside it — the opposite of a real `<div tabindex="0">`, whose own Tab
+/// stop comes at its position in the document, before its children.
+/// `layouts` is still consulted, but only as a `HashSet` filter
+/// (`walked` below) for "did the walker actually visit this node this
+/// frame" — same role it plays in the native method's own doc: a
+/// `ScrollArea`'s clipped-out-of-view descendants still get a
+/// `NodeLayout` entry (so a scrolled-out-of-view control stays a real Tab
+/// stop) but no hit-test entry, which is why this is sourced from
+/// `layouts`, not a hit-test list. Split out from
 /// [`CanvasApp::apply_tab_press`] as a free function — same testability
 /// rationale as [`focus_or_blur_text_field`] below — taking `tree`/
 /// `layouts` directly instead of reading `&self`.
 fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
-    layouts
-        .iter()
-        .filter_map(|layout| {
-            let focusable = tree.get(layout.node).is_some_and(|node| match &node.kind {
-                NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
-                NodeKind::TextField(f) => !f.disabled,
-                _ => false,
-            });
-            focusable.then_some(layout.node)
-        })
-        .collect()
+    use std::collections::HashSet;
+
+    let walked: HashSet<NodeId> = layouts.iter().map(|layout| layout.node).collect();
+
+    fn is_focusable(node: &mikui_runtime::Node) -> bool {
+        match &node.kind {
+            NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
+            NodeKind::TextField(f) => !f.disabled,
+            NodeKind::ScrollArea(_) => !node.children.is_empty(),
+            _ => false,
+        }
+    }
+
+    fn visit(tree: &AppTree, id: NodeId, walked: &HashSet<NodeId>, out: &mut Vec<NodeId>) {
+        let Some(node) = tree.get(id) else {
+            return;
+        };
+        if walked.contains(&id) && is_focusable(node) {
+            out.push(id);
+        }
+        for &child in &node.children {
+            visit(tree, child, walked, out);
+        }
+    }
+
+    let mut order = Vec::new();
+    visit(tree, tree.root(), &walked, &mut order);
+    order
 }
 
 /// Pure next-in-cycle computation for Tab (`shift == false`) / Shift+Tab
@@ -4610,6 +4642,60 @@ mod tests {
         );
     }
 
+    /// #495: a non-empty `ScrollArea` is itself a Tab stop now, positioned
+    /// *before* its own children in document order — the `<div
+    /// tabindex="0">` convention, not the order `layouts` itself would
+    /// give (`render_scroll_area` pushes a container's own `NodeLayout`
+    /// entry only after walking its children) — an empty `ScrollArea` (no
+    /// children at all) is skipped, same as a disabled `Button`/
+    /// `TextField`. Mirrors the native
+    /// `focus_order_lists_a_non_empty_scroll_area_before_its_children_and_skips_an_empty_one`
+    /// test exactly.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_order_lists_a_non_empty_scroll_area_before_its_children_and_skips_an_empty_one() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, TextField};
+
+        let core = CoreMikui::new()
+            .child(
+                ScrollArea::new()
+                    .class("h-16")
+                    .child(Button::new("Inside").on_press(|| {}))
+                    .child(TextField::new("hi")),
+            )
+            .child(ScrollArea::new().class("h-16"));
+
+        let scroll_area_ids: Vec<NodeId> = core
+            .tree()
+            .nodes()
+            .filter(|n| matches!(&n.kind, NodeKind::ScrollArea(_)))
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(
+            scroll_area_ids.len(),
+            2,
+            "fixture must produce two ScrollAreas"
+        );
+        let non_empty_id = scroll_area_ids[0];
+        let empty_id = scroll_area_ids[1];
+
+        let layouts = layouts_for(&core);
+        let order = focus_order(core.tree(), &layouts);
+        assert_eq!(
+            order.len(),
+            3,
+            "the non-empty ScrollArea plus its button and text field; the \
+             empty ScrollArea contributes nothing: {order:?}"
+        );
+        assert_eq!(
+            order[0], non_empty_id,
+            "the non-empty ScrollArea must come before its own children"
+        );
+        assert!(
+            !order.contains(&empty_id),
+            "a ScrollArea with no children is not a Tab stop"
+        );
+    }
+
     /// #479: regression lock-in, not a bug fix — this exact scenario was
     /// reported as "repeated forward Tab presses get stuck oscillating
     /// between 2 of 3 enabled `TextField`s, never reaching the button row
@@ -5207,9 +5293,20 @@ mod tests {
     /// [`scroll_areas_into_view`] — the same testability split as every
     /// other `CanvasApp`-method test in this module (see this module's
     /// test-suite header comment for why no real `CanvasApp` can be
-    /// built here). Covers the forward Tab-in direction: nothing arrived
-    /// from after the canvas, so [`tab_in_entry`] lands on the first
-    /// (here, only) entry.
+    /// built here).
+    ///
+    /// #495 update: `scroll_area_with_offscreen_button`'s `ScrollArea` is
+    /// now a Tab stop in its own right (ahead of its button in document
+    /// order, same as the native `tab_reaches_and_scrolls_into_view_a_
+    /// button_scrolled_out_of_its_scroll_area` test this mirrors), so a
+    /// forward Tab-in (nothing arrived from after the canvas, so
+    /// [`tab_in_entry`] lands on the *first* entry) now lands on the
+    /// `ScrollArea` itself — already fully on screen, nothing to scroll
+    /// toward — not the button. The off-screen-scroll assertion this test
+    /// originally covered now exercises the *second* stop instead, via a
+    /// plain [`next_tab_focus`] forward step from the `ScrollArea`,
+    /// mirroring an ordinary in-canvas Tab press after Tab-in landed on
+    /// the container.
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn tab_in_forward_scrolls_the_first_off_screen_entry_into_view() {
         let (core, button_id) = scroll_area_with_offscreen_button();
@@ -5218,8 +5315,42 @@ mod tests {
         let (scroll_id, viewport) = scroll_areas[0];
 
         let order = focus_order(core.tree(), &output.layouts);
-        let entry = tab_in_entry(&order, false).expect("fixture has one focusable entry");
-        assert_eq!(entry, button_id, "the lone entry is the off-screen button");
+        let entry = tab_in_entry(&order, false).expect("fixture has focusable entries");
+        assert_eq!(
+            entry, scroll_id,
+            "the ScrollArea itself is now the first Tab stop, ahead of its button"
+        );
+
+        // `ancestor_scroll_areas` walks starting at `entry` itself, so a
+        // `ScrollArea` is its own (sole) ancestor here — but its own
+        // layout rect already equals its own viewport, so scrolling
+        // toward it is a no-op: Tab-in onto an already-on-screen
+        // container has nothing to scroll.
+        let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
+        let own_rect = output
+            .layouts
+            .iter()
+            .find(|l| l.node == entry)
+            .map(|l| l.rect)
+            .expect("the ScrollArea must have its own layout entry");
+        let mut scroll_offsets = HashMap::new();
+        let changed = scroll_areas_into_view(
+            &areas,
+            own_rect,
+            &mut scroll_offsets,
+            &output.scroll_content_lens,
+        );
+        assert!(
+            !changed,
+            "Tab-in onto the already-on-screen ScrollArea itself must not scroll anything"
+        );
+
+        // An ordinary in-canvas forward Tab press from here reaches the
+        // button next — the entry the original off-screen-scroll
+        // assertion below covers.
+        let entry = next_tab_focus(&order, Some(entry), false)
+            .expect("fixture has a second focusable entry");
+        assert_eq!(entry, button_id, "the button is the second Tab stop");
 
         let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
         let target_rect = output
@@ -5238,7 +5369,7 @@ mod tests {
         );
         assert!(
             changed,
-            "a forward Tab-in landing on an off-screen entry must scroll it into view"
+            "Tab landing on an off-screen entry must scroll it into view"
         );
         assert!(scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0);
 
