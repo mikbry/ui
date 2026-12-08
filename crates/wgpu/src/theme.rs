@@ -1587,24 +1587,38 @@ impl WgpuTheme {
     /// Resolve `(variant, size)` to a concrete [`ButtonStyle`]. The two axes
     /// are combined cva-style: the variant picks the color palette, the size
     /// picks corner radius / stroke width / label text style.
+    ///
+    /// `label_size`'s font comes from `Self::input_text_style` (#506,
+    /// crate-private — not an intra-doc link here since it's less visible
+    /// than this public method), not the generic [`Self::body_style`] (a
+    /// flat 13px pre-#506): shadcn
+    /// renders every Button label at the same `text-sm` (14px/20px) size as
+    /// `Input`'s desktop resolution, not body copy's smaller size, and
+    /// `WgpuLeafMeasure::measure_button` (`text_font_size_px`'s
+    /// `TextVariant::Label` branch) already measured against 14px — the
+    /// pre-#506 13px paint size disagreed with that reserved width.
     pub fn button_style(&self, variant: ButtonVariant, size: ButtonSize) -> ButtonStyle {
         let hairline = self.tokens.spacing.stroke_width_hairline;
         let (corner_radius, stroke_width, label_size) = match size {
-            ButtonSize::Default => (self.tokens.spacing.radius_card, hairline, self.body_style()),
+            ButtonSize::Default => (
+                self.tokens.spacing.radius_card,
+                hairline,
+                self.input_text_style(),
+            ),
             ButtonSize::Sm => (
                 self.tokens.spacing.radius_compact,
                 hairline,
-                self.body_style(),
+                self.input_text_style(),
             ),
             ButtonSize::Lg => (
                 self.tokens.spacing.radius_relaxed,
                 hairline,
-                self.body_style(),
+                self.input_text_style(),
             ),
             ButtonSize::Icon => (
                 self.tokens.spacing.radius_tight,
                 hairline,
-                self.body_style(),
+                self.input_text_style(),
             ),
         };
         // #434: shadcn renders every Button label at `font-weight: 500`
@@ -2148,6 +2162,50 @@ mod tests {
                     style.label_style.weight,
                     FontWeight::Medium,
                     "button_style({variant:?}, {size:?})'s label must be FontWeight::Medium"
+                );
+            }
+        }
+    }
+
+    /// #506: `Button`'s label must paint at the same 14px/20px `text-sm`
+    /// size [`WgpuTheme::input_text_style`] already resolves — not the
+    /// smaller, unrelated 13px [`WgpuTheme::body_style`] flat default
+    /// (pre-#506), which read visibly smaller than shadcn's 14px reference
+    /// and disagreed with `WgpuLeafMeasure::measure_button`'s own 14px
+    /// (`text_font_size_px`'s `TextVariant::Label` branch) measurement.
+    #[test]
+    fn button_style_label_font_size_matches_the_shared_text_sm_style() {
+        let theme = WgpuTheme::default();
+        for variant in [
+            ButtonVariant::Default,
+            ButtonVariant::Destructive,
+            ButtonVariant::Outline,
+            ButtonVariant::Secondary,
+            ButtonVariant::Ghost,
+            ButtonVariant::Link,
+        ] {
+            for size in [
+                ButtonSize::Default,
+                ButtonSize::Sm,
+                ButtonSize::Lg,
+                ButtonSize::Icon,
+            ] {
+                let style = theme.button_style(variant, size);
+                assert_eq!(
+                    style.label_style.font_size_px,
+                    theme.input_text_style().font_size_px,
+                    "button_style({variant:?}, {size:?})'s label must match the shared \
+                     14px text-sm style, not its own hardcoded size"
+                );
+                assert_eq!(
+                    style.label_style.font_size_px, 14.0,
+                    "button_style({variant:?}, {size:?})'s label must be 14px"
+                );
+                assert_ne!(
+                    style.label_style.font_size_px,
+                    theme.body_style().font_size_px,
+                    "button_style({variant:?}, {size:?})'s label must not fall back to \
+                     the generic body_style()'s smaller 13px"
                 );
             }
         }
