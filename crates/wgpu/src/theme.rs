@@ -1266,12 +1266,19 @@ impl WgpuTheme {
         // focus states — the box never resizes when focus changes.
         let vertical_padding =
             ((self.tokens.spacing.input_height - text_style.line_height_px) / 2.0).max(0.0);
-        let padding = Insets::symmetric(6.0, vertical_padding);
+        let padding = Insets::symmetric(12.0, vertical_padding);
         if active {
             InputStyle {
                 fill: self.tokens.input_active_fill,
                 stroke: self.tokens.input_focus_stroke,
-                text_color: self.tokens.muted_foreground.with_alpha(1.0),
+                // #503: typed text must read as distinct from placeholder
+                // text (`muted_foreground`, `walker.rs`'s placeholder
+                // paint) — shadcn's reference uses the near-black
+                // `--foreground` for entered values, not the muted tone.
+                // `surface_foreground` is this renderer's own resolution of
+                // `--foreground` (`color_role_foreground`'s
+                // `ColorRole::Foreground` arm in `walker.rs`).
+                text_color: self.tokens.surface_foreground.with_alpha(1.0),
                 text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
@@ -1318,7 +1325,8 @@ impl WgpuTheme {
                 // stronger) token from the generic `border`, at full
                 // opacity rather than a further-dampened hairline.
                 stroke: self.tokens.input,
-                text_color: self.tokens.muted_foreground.with_alpha(1.0),
+                // #503: see the `active` branch's comment above.
+                text_color: self.tokens.surface_foreground.with_alpha(1.0),
                 text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
@@ -2553,6 +2561,39 @@ mod tests {
             "overriding input_focus_stroke alone must change the focused \
              stroke even though primary is untouched"
         );
+    }
+
+    /// #503: typed text must resolve to a different color than the
+    /// placeholder (`muted_foreground`, the token `walker.rs`'s
+    /// placeholder paint uses) in both focus states — otherwise a user
+    /// can't tell entered text from placeholder text by color alone.
+    #[test]
+    fn input_text_color_differs_from_placeholder_color_in_both_focus_states() {
+        let theme = WgpuTheme::default();
+        assert_ne!(theme.input(true).text_color, theme.tokens.muted_foreground);
+        assert_ne!(theme.input(false).text_color, theme.tokens.muted_foreground);
+        assert_eq!(
+            theme.input(true).text_color,
+            theme.tokens.surface_foreground
+        );
+        assert_eq!(
+            theme.input(false).text_color,
+            theme.tokens.surface_foreground
+        );
+    }
+
+    /// #503: shadcn's reference `Input` uses `padding-left: 12px` (and the
+    /// same value on the right, via `Insets::symmetric`) — half that value
+    /// sat the typed/placeholder text visibly closer to the field's left
+    /// edge than the reference.
+    #[test]
+    fn input_horizontal_padding_matches_shadcn_reference() {
+        let theme = WgpuTheme::default();
+        for active in [true, false] {
+            let padding = theme.input(active).padding;
+            assert_eq!(padding.left, 12.0, "active={active}");
+            assert_eq!(padding.right, 12.0, "active={active}");
+        }
     }
 
     /// #471: `input_selection_fill` must default to `primary`'s own value
