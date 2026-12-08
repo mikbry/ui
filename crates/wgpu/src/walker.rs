@@ -2355,13 +2355,17 @@ fn color_role_foreground(role: ColorRole, theme: &WgpuTheme) -> Color {
 
 /// #434: `font-semibold`/`font-bold` (`ResolvedStyle::font_semibold`/
 /// `font_bold`, `mikui_runtime::style`) both map to [`FontWeight::Bold`] —
-/// the renderer has exactly one non-regular face registered (see
+/// the renderer has exactly one non-regular bold face registered (see
 /// `slug_text::expand_text_primitive`), so there is no distinct "semibold"
-/// slot to route to separately. `font-medium` is not a case this maps:
-/// the parser does not recognize that token yet (tracked as a follow-up).
+/// slot to route to separately. #440: `font-medium`
+/// (`ResolvedStyle::font_medium`) now routes to [`FontWeight::Medium`],
+/// which `measure_text_inner`/`expand_text_primitive` already resolve to
+/// the registered `slug_font_id_medium` face.
 fn resolved_font_weight(style: &ResolvedStyle) -> FontWeight {
     if style.font_semibold || style.font_bold {
         FontWeight::Bold
+    } else if style.font_medium {
+        FontWeight::Medium
     } else {
         FontWeight::Regular
     }
@@ -2495,6 +2499,24 @@ mod tests {
         let texts = text_primitives(&out.scene);
         assert_eq!(texts.len(), 2);
         assert_eq!(texts[0].style.weight, FontWeight::Bold);
+        assert_eq!(texts[1].style.weight, FontWeight::Regular);
+    }
+
+    /// #440: `font-medium` must resolve to [`FontWeight::Medium`] on the
+    /// painted `Text` primitive for a generic `Text` node — distinct from
+    /// `font-semibold`/`font-bold` (resolve to `Bold`, see
+    /// `font_weight_class_resolves_to_bold_text_style` above) and from the
+    /// themed `Button` label (already `Medium` unconditionally, #434; no
+    /// class needed there).
+    #[test]
+    fn font_medium_class_resolves_to_medium_text_style() {
+        let core = CoreMikui::new()
+            .child(CoreText::new("Section label").class("font-medium"))
+            .child(CoreText::new("Body copy."));
+        let out = walk(&core);
+        let texts = text_primitives(&out.scene);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(texts[0].style.weight, FontWeight::Medium);
         assert_eq!(texts[1].style.weight, FontWeight::Regular);
     }
 

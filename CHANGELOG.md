@@ -8,6 +8,15 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **`font-medium` is now parsed for generic `Text` nodes (#440).**
+  `mikui_runtime::style::StyleClass::parse` gained a `font-medium` arm,
+  setting a new `ResolvedStyle::font_medium: bool` field (mirroring
+  `font_semibold`/`font_bold`). `mikui-wgpu`'s `resolved_font_weight`
+  (used by both `render_text` and `measure_text`) now resolves it to
+  `FontWeight::Medium`, routing to the `slug_font_id_medium` face #434
+  already registered — that PR shipped `Medium` unconditionally for
+  themed `Button` labels but left this class-driven generic-`Text` case
+  as a follow-up, which this closes.
 - **`TextEditState` moved from `mikui-wgpu` into `mikui-core`'s shared
   `headless` module (#449), matching `headless::slider`/`headless::
   toggle`/`headless::menu_list`'s pattern.** The caret/selection/IME-
