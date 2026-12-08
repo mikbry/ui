@@ -21,6 +21,38 @@ use crate::types::{Insets, Point, Rect, Scene, Size};
 
 use super::scrollbar;
 
+/// The border-inset content viewport for a `ScrollArea`'s outer (border)
+/// box, plus that viewport's own corner radius — concentric with the
+/// outer box's, reduced by the border width. #513 review round 8: this is
+/// the *one* computation every consumer of "the ScrollArea's real content
+/// space" must read, never separately re-derive from the outer rect,
+/// corner radius, and border width at its own call site — rounds 3-7 each
+/// independently re-derived this (the content clip, the divider
+/// corner-clearance, the scrollbar track margin, the focus-ring radius)
+/// and drifted from each other release after release; this round's bug
+/// (child layout and scroll limits still reading the *outer* rect while
+/// the clip reads the inset one) is the same pattern recurring yet again
+/// at a new call site. One computation, used everywhere, can't drift from
+/// itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollAreaViewport {
+    pub rect: Rect,
+    pub corner_radius: f32,
+}
+
+impl ScrollAreaViewport {
+    /// `outer_corner_radius` is the outer (border) box's own, un-reduced
+    /// corner radius; pass `0.0` when only `rect`'s position/size matters
+    /// and `corner_radius`'s value is never read (e.g. a pure scroll-limit
+    /// calculation).
+    pub fn new(outer_rect: Rect, outer_corner_radius: f32, border_width: f32) -> Self {
+        Self {
+            rect: outer_rect.inset(Insets::all(border_width)),
+            corner_radius: (outer_corner_radius - border_width).max(0.0),
+        }
+    }
+}
+
 /// Hit-testable regions returned by [`scroll_area`], modeled on
 /// [`super::slider::SliderRegions`]. `track_rect` additionally serves as the
 /// wheel-hit region some callers may want the whole `viewport_rect` for
@@ -59,7 +91,20 @@ pub fn scroll_area_regions(
     state: &ScrollState,
     min_thumb_len: f32,
 ) -> ScrollAreaRegions {
-    let margined_viewport = viewport_rect.inset(Insets::symmetric(0.0, corner_radius.max(0.0)));
+    // #513 review round 8: subtracting the *full* `corner_radius` from
+    // both ends can collapse (or, clamped by `Rect::inset`, zero out) the
+    // track on a short viewport / large-radius combination, eliminating
+    // the scrollbar — and drag — entirely even though content genuinely
+    // overflows. Cap the margin so at least `min_thumb_len` of track
+    // height always survives whenever the viewport itself is at least
+    // that tall; below that, the margin shrinks toward `0.0` rather than
+    // the track going negative, same trade-off `ScrollState::thumb_len`'s
+    // own `min_len` cap already makes (round 5): a thumb/track smaller
+    // than the usual minimum beats a scrollbar that can't exist at all.
+    let margin = corner_radius
+        .max(0.0)
+        .min(((viewport_rect.size.height - min_thumb_len).max(0.0) * 0.5).max(0.0));
+    let margined_viewport = viewport_rect.inset(Insets::symmetric(0.0, margin));
     let track_rect = Rect::new(
         Point::new(
             margined_viewport.width_end() - track_width,
@@ -208,5 +253,40 @@ mod tests {
 
         assert_eq!(regions.track_rect.origin.y, 8.0);
         assert_eq!(regions.track_rect.size.height, 400.0 - 16.0);
+    }
+
+    /// #513 review round 8: a short viewport combined with a corner
+    /// radius that's large relative to it used to subtract the *full*
+    /// radius from both ends unconditionally — on a 12px-tall viewport
+    /// with an 8px radius that's `12 - 16 = -4`, clamped by `Rect::inset`
+    /// to a `0`-height track, eliminating the scrollbar (and drag)
+    /// entirely even though content genuinely overflows it.
+    #[test]
+    fn short_viewport_with_a_large_corner_radius_still_leaves_a_positive_track_and_travel() {
+        let mut scene = Scene::new(TypesSize::new(300.0, 12.0));
+        let theme = WgpuTheme::default();
+        let short_viewport = Rect::new(Point::new(0.0, 0.0), Size::new(300.0, 12.0));
+        let state = ScrollState::new(500.0, 12.0);
+        let regions = scroll_area(
+            &mut scene,
+            short_viewport,
+            8.0,
+            8.0,
+            &state,
+            &theme.scrollbar(),
+        );
+
+        assert!(
+            regions.track_rect.size.height > 0.0,
+            "the track must never collapse to zero height: {:?}",
+            regions.track_rect
+        );
+        assert!(
+            regions.thumb_rect.size.height < regions.track_rect.size.height - 0.5,
+            "the thumb must leave genuine drag travel on a short, \
+             large-radius viewport: thumb {:?}, track {:?}",
+            regions.thumb_rect,
+            regions.track_rect
+        );
     }
 }

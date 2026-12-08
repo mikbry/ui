@@ -183,6 +183,18 @@ pub struct WgpuRenderCtx<'a> {
     /// able to undo *this* `ScrollArea`'s own shift, not an inner one's,
     /// silently undercounting the outer `ScrollArea`'s real content.
     pub scroll_content_lens: &'a HashMap<NodeId, f32>,
+    /// Each `ScrollArea`'s unified border-inset geometry (#513 review round
+    /// 8), computed exactly once per walk by `walker::apply_scroll_offsets`
+    /// (after every `ScrollArea`'s content shift has already been applied,
+    /// so a nested one's position here is already final) — the single
+    /// source `render_scroll_area`'s own content clip/divider-clearance/
+    /// scrollbar/focus-ring, plus app.rs's drag/keyboard-paging/
+    /// scroll-into-view, all read instead of each separately re-deriving
+    /// "the rect" from `rect`, the container's corner radius, and the
+    /// border width at its own call site — the bug pattern that recurred
+    /// at a new call site every round from 3 through 8. See
+    /// [`crate::components::ScrollAreaViewport`]'s own doc comment.
+    pub scroll_viewports: &'a HashMap<NodeId, crate::components::ScrollAreaViewport>,
     /// The real pointer's currently-hovered `NodeId`, if any (#294) —
     /// threaded straight through from [`crate::walker::WalkOptions::hovered_node`],
     /// see that field's doc for the full contract. `render_button` is the
@@ -714,6 +726,7 @@ mod tests {
             text_system: &text_system,
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
+            scroll_viewports: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
             focused_node: None,
@@ -792,6 +805,7 @@ mod tests {
             text_system: &text_system,
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
+            scroll_viewports: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
             focused_node: None,
@@ -823,6 +837,13 @@ mod tests {
         EMPTY.get_or_init(HashMap::new)
     }
 
+    /// Same rationale as [`empty_scroll_offsets`], for `scroll_viewports`.
+    fn empty_scroll_viewports() -> &'static HashMap<NodeId, crate::components::ScrollAreaViewport> {
+        static EMPTY: std::sync::OnceLock<HashMap<NodeId, crate::components::ScrollAreaViewport>> =
+            std::sync::OnceLock::new();
+        EMPTY.get_or_init(HashMap::new)
+    }
+
     fn render_ctx<'a>(
         tree: &'a AppTree,
         registry: &'a WgpuRendererRegistry,
@@ -848,6 +869,7 @@ mod tests {
             text_system,
             scroll_offsets: empty_scroll_offsets(),
             scroll_content_lens: empty_scroll_offsets(),
+            scroll_viewports: empty_scroll_viewports(),
             hovered_node: None,
             armed_node: None,
             focused_node: None,

@@ -248,6 +248,17 @@ pub struct WgpuApp {
     /// `ScrollArea`, written back wholesale on every rebuild.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_content_lens: HashMap<NodeId, f32>,
+    /// Each live `ScrollArea`'s unified border-inset geometry as of the
+    /// last rebuild (#513 review round 8), from
+    /// [`crate::walker::WalkOutput::scroll_viewports`] — the single
+    /// computation `walker::apply_scroll_offsets` makes per `ScrollArea`,
+    /// read here instead of drag/keyboard-paging/scroll-into-view each
+    /// separately re-deriving it from the outer rect, the container's
+    /// corner radius, and the border width at its own call site. Same
+    /// population rule as `scroll_content_lens`: one entry per live
+    /// `ScrollArea`, written back wholesale on every rebuild.
+    #[cfg(not(target_arch = "wasm32"))]
+    scroll_viewports: HashMap<NodeId, crate::components::ScrollAreaViewport>,
     /// In-progress scrollbar-thumb drag (#335): the dragged `ScrollArea`'s
     /// id and a live [`crate::scroll::ScrollState`] seeded from its
     /// content/viewport length and offset at the moment the drag began,
@@ -574,6 +585,8 @@ impl WgpuApp {
             scroll_areas: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_content_lens: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            scroll_viewports: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1105,6 +1118,7 @@ impl WgpuApp {
             // id for a `ScrollArea` that no longer exists in the tree.
             self.scroll_offsets = output.scroll_offsets;
             self.scroll_content_lens = output.scroll_content_lens;
+            self.scroll_viewports = output.scroll_viewports;
             // #335: a `ScrollArea` being dragged can disappear from the
             // tree mid-gesture (e.g. an action fired by something else
             // rebuilds a different shape) — drop the drag rather than let
@@ -1652,20 +1666,39 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_scroll_thumb_drag(&mut self, cursor: crate::types::Point) -> bool {
         for &(scroll_id, rect) in self.scroll_areas.iter().rev() {
+            // #513 review round 8: `viewport` is the walk's *one*
+            // computation of the border-inset content space
+            // (`walker::apply_scroll_offsets`), published through
+            // `WalkOutput::scroll_viewports` — `ScrollState`'s own extent
+            // and `scroll_area_regions`'s track/thumb geometry both read
+            // from it, never separately re-deriving it from the outer
+            // `rect` the way this function and `render_scroll_area` used
+            // to disagree (round 4's paint-vs-hit-test drift, recurring).
+            let viewport = self
+                .scroll_viewports
+                .get(&scroll_id)
+                .copied()
+                .unwrap_or_else(|| {
+                    crate::components::ScrollAreaViewport::new(
+                        rect,
+                        self.theme.scroll_area_container().corner_radius,
+                        self.theme.tokens.spacing.stroke_width_hairline,
+                    )
+                });
             let content_len = self
                 .scroll_content_lens
                 .get(&scroll_id)
                 .copied()
-                .unwrap_or(rect.size.height);
-            let mut state = crate::scroll::ScrollState::new(content_len, rect.size.height);
+                .unwrap_or(viewport.rect.size.height);
+            let mut state = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
             state.scroll_to(self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0));
             if !state.is_scrollable() {
                 continue;
             }
             let regions = crate::components::scroll_area_regions(
-                rect,
+                viewport.rect,
                 crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-                self.theme.scroll_area_container().corner_radius,
+                viewport.corner_radius,
                 &state,
                 self.theme.scrollbar().min_thumb_len,
             );
@@ -1707,16 +1740,27 @@ impl WgpuApp {
             self.scroll_drag = None;
             return false;
         };
+        let viewport = self
+            .scroll_viewports
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or_else(|| {
+                crate::components::ScrollAreaViewport::new(
+                    rect,
+                    self.theme.scroll_area_container().corner_radius,
+                    self.theme.tokens.spacing.stroke_width_hairline,
+                )
+            });
         let content_len = self
             .scroll_content_lens
             .get(&scroll_id)
             .copied()
-            .unwrap_or(rect.size.height);
-        state.set_extent(content_len, rect.size.height);
+            .unwrap_or(viewport.rect.size.height);
+        state.set_extent(content_len, viewport.rect.size.height);
         let regions = crate::components::scroll_area_regions(
-            rect,
+            viewport.rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            self.theme.scroll_area_container().corner_radius,
+            viewport.corner_radius,
             state,
             self.theme.scrollbar().min_thumb_len,
         );
@@ -2081,7 +2125,28 @@ impl WgpuApp {
             return false;
         };
         let mut changed = false;
-        for (scroll_id, viewport) in areas {
+        for (scroll_id, outer_rect) in areas {
+            // #513 review round 8: `outer_rect` (from `self.scroll_areas`)
+            // is the box's own border box — `target_rect` (from
+            // `self.layouts`) is a *descendant*'s rect, laid out relative
+            // to the border-inset content viewport (`render_scroll_area`'s
+            // own shift), not the outer box. Comparing it against the
+            // outer box's bounds directly disagreed with where the
+            // content clip (and so real visibility) actually falls,
+            // reporting a freshly Tab-focused control as still landing
+            // past the box's own bottom edge by exactly the border width.
+            let viewport = self
+                .scroll_viewports
+                .get(&scroll_id)
+                .copied()
+                .unwrap_or_else(|| {
+                    crate::components::ScrollAreaViewport::new(
+                        outer_rect,
+                        self.theme.scroll_area_container().corner_radius,
+                        self.theme.tokens.spacing.stroke_width_hairline,
+                    )
+                })
+                .rect;
             let viewport_top = viewport.origin.y;
             let viewport_bottom = viewport_top + viewport.size.height;
             let target_top = target_rect.origin.y;
@@ -2229,13 +2294,32 @@ impl WgpuApp {
         let Some((scroll_id, rect)) = self.scroll_area_for_key() else {
             return false;
         };
+        // #513 review round 8: clamps against the border-inset viewport
+        // height, matching `apply_scroll_offsets`'s own authoritative
+        // scroll limit — `rect` alone (the outer box) used to let Page/
+        // Home/End/arrow-key scrolling stop short of (or past) the real
+        // max offset the next rebuild would then clamp to anyway.
+        let viewport_height = self
+            .scroll_viewports
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or_else(|| {
+                crate::components::ScrollAreaViewport::new(
+                    rect,
+                    self.theme.scroll_area_container().corner_radius,
+                    self.theme.tokens.spacing.stroke_width_hairline,
+                )
+            })
+            .rect
+            .size
+            .height;
         let content_len = self
             .scroll_content_lens
             .get(&scroll_id)
             .copied()
-            .unwrap_or(rect.size.height);
+            .unwrap_or(viewport_height);
         let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        let mut state = crate::scroll::ScrollState::new(content_len, rect.size.height);
+        let mut state = crate::scroll::ScrollState::new(content_len, viewport_height);
         state.scroll_to(current);
         match physical_key {
             PhysicalKey::Code(KeyCode::ArrowDown) => state.scroll_lines(1, WHEEL_LINE_HEIGHT_PX),
@@ -5630,6 +5714,28 @@ mod tests {
         app
     }
 
+    /// #513 review round 8: every test below that builds an "expected"
+    /// `ScrollState`/`scroll_area_regions` geometry to simulate a click or
+    /// drag against the real `begin_scroll_thumb_drag`/
+    /// `update_scroll_thumb_drag` must derive it the exact same way those
+    /// methods do — through `ScrollAreaViewport`, not the outer
+    /// `scroll_rect`/theme radius directly — or a one-border-width drift
+    /// between "what the test expects" and "what production actually
+    /// painted" could silently mask a real regression (it happened to
+    /// stay within a synthetic click's tolerance here, but that's luck,
+    /// not a guarantee).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn test_viewport(
+        app: &WgpuApp,
+        outer_rect: crate::types::Rect,
+    ) -> crate::components::ScrollAreaViewport {
+        crate::components::ScrollAreaViewport::new(
+            outer_rect,
+            app.theme.scroll_area_container().corner_radius,
+            app.theme.tokens.spacing.stroke_width_hairline,
+        )
+    }
+
     /// Finds the first `TextField` anywhere in the tree (depth-irrelevant —
     /// used by tests that nest one inside a `ScrollArea`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -5671,16 +5777,17 @@ mod tests {
             .get(&scroll_id)
             .copied()
             .expect("a live ScrollArea must report its content length");
-        let state = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        let viewport = test_viewport(&app, scroll_rect);
+        let state = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
         assert!(
             state.is_scrollable(),
             "fixture must overflow its 16-unit box for this test to mean anything"
         );
 
         let regions = crate::components::scroll_area_regions(
-            scroll_rect,
+            viewport.rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            app.theme.scroll_area_container().corner_radius,
+            viewport.corner_radius,
             &state,
             app.theme.scrollbar().min_thumb_len,
         );
@@ -5747,12 +5854,13 @@ mod tests {
              content_len={content_len}, box={scroll_rect:?}"
         );
 
-        let state = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        let viewport = test_viewport(&app, scroll_rect);
+        let state = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
         assert!(state.is_scrollable());
         let regions = crate::components::scroll_area_regions(
-            scroll_rect,
+            viewport.rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            app.theme.scroll_area_container().corner_radius,
+            viewport.corner_radius,
             &state,
             app.theme.scrollbar().min_thumb_len,
         );
@@ -5811,16 +5919,17 @@ mod tests {
             .copied()
             .expect("a live ScrollArea must report its content length");
         let min_thumb_len = app.theme.scrollbar().min_thumb_len;
+        let viewport = test_viewport(&app, scroll_rect);
 
-        let state_at_top = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        let state_at_top = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
         assert!(
             state_at_top.is_scrollable(),
             "fixture must overflow its 16-unit box for this test to mean anything"
         );
         let regions = crate::components::scroll_area_regions(
-            scroll_rect,
+            viewport.rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            app.theme.scroll_area_container().corner_radius,
+            viewport.corner_radius,
             &state_at_top,
             min_thumb_len,
         );
@@ -5852,12 +5961,13 @@ mod tests {
         assert!(app.update_scroll_thumb_drag(cursor));
 
         let new_offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
-        let mut state_after = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        let mut state_after =
+            crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
         state_after.scroll_to(new_offset);
         let regions_after = crate::components::scroll_area_regions(
-            scroll_rect,
+            viewport.rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            app.theme.scroll_area_container().corner_radius,
+            viewport.corner_radius,
             &state_after,
             min_thumb_len,
         );
@@ -5904,11 +6014,12 @@ mod tests {
             .values()
             .next()
             .expect("the ScrollArea must report a content length");
-        let state = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        let viewport = test_viewport(&app, scroll_rect);
+        let state = crate::scroll::ScrollState::new(content_len, viewport.rect.size.height);
         let regions = crate::components::scroll_area_regions(
-            scroll_rect,
+            viewport.rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            app.theme.scroll_area_container().corner_radius,
+            viewport.corner_radius,
             &state,
             min_thumb_len,
         );
@@ -6020,21 +6131,23 @@ mod tests {
         );
 
         let min_thumb_len = app.theme.scrollbar().min_thumb_len;
+        let outer_viewport = test_viewport(&app, outer_rect);
+        let inner_viewport = test_viewport(&app, inner_rect);
         let outer_state =
-            crate::scroll::ScrollState::new(outer_content_len, outer_rect.size.height);
+            crate::scroll::ScrollState::new(outer_content_len, outer_viewport.rect.size.height);
         let outer_regions = crate::components::scroll_area_regions(
-            outer_rect,
+            outer_viewport.rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            app.theme.scroll_area_container().corner_radius,
+            outer_viewport.corner_radius,
             &outer_state,
             min_thumb_len,
         );
         let inner_state =
-            crate::scroll::ScrollState::new(inner_content_len, inner_rect.size.height);
+            crate::scroll::ScrollState::new(inner_content_len, inner_viewport.rect.size.height);
         let inner_regions = crate::components::scroll_area_regions(
-            inner_rect,
+            inner_viewport.rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
-            app.theme.scroll_area_container().corner_radius,
+            inner_viewport.corner_radius,
             &inner_state,
             min_thumb_len,
         );
@@ -6170,7 +6283,17 @@ mod tests {
             .scroll_areas
             .first()
             .expect("the ScrollArea must produce a scroll_areas entry");
-        let viewport_len = scroll_rect.size.height;
+        // #513 review round 8: the real paging/scroll-limit viewport is
+        // the border-inset content space, not the outer box — see
+        // `apply_scroll_offsets`'s own doc comment.
+        let viewport_len = crate::components::ScrollAreaViewport::new(
+            scroll_rect,
+            0.0,
+            app.theme.tokens.spacing.stroke_width_hairline,
+        )
+        .rect
+        .size
+        .height;
         let content_len = app
             .scroll_content_lens
             .get(&scroll_id)

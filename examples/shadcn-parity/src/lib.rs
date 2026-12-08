@@ -1938,13 +1938,18 @@ mod tests {
             })
             .next()
             .expect("scrollbar track quad painted");
+        // #513 review round 8: the track is now derived from the
+        // border-inset content viewport (`ScrollAreaViewport`), not the
+        // outer box directly, so its right edge sits one border width in
+        // from the box's own — not flush with it.
+        let hairline = WgpuTheme::default().tokens.spacing.stroke_width_hairline;
         let track_right_edge = track.origin.x + track.size.width;
-        let box_right_edge = scroll_rect.origin.x + scroll_rect.size.width;
+        let box_right_edge = scroll_rect.origin.x + scroll_rect.size.width - hairline;
         assert!(
             (track_right_edge - box_right_edge).abs() < 0.5,
-            "scrollbar track must sit at the ScrollArea box's own right \
-             edge ({box_right_edge}), not the full canvas's — got track \
-             {track:?}"
+            "scrollbar track must sit at the ScrollArea box's own \
+             border-inset right edge ({box_right_edge}), not the full \
+             canvas's — got track {track:?}"
         );
     }
 }
