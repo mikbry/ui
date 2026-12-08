@@ -55,11 +55,11 @@
 //!
 //! No `Primitive::Backdrop` blur and no `Primitive::Image` lane yet (both
 //! are native-`Renderer`-only today, tracked by #250). Tab-focus
-//! traversal (#391) does not scroll a newly-focused node that sits
-//! scrolled out of view inside a `ScrollArea` back into view — the native
-//! `WgpuApp::scroll_into_view` counterpart (#388 review follow-up) is a
-//! tracked follow-up here, out of this issue's stated scope (Shift+Tab +
-//! wraparound parity, not scroll positioning); tracked as #416.
+//! traversal (#391) scrolls a newly-focused node that sits scrolled out
+//! of view inside a `ScrollArea` back into view (#416), porting the
+//! native `WgpuApp::scroll_into_view`/`ancestor_scroll_areas` pair onto
+//! [`CanvasApp::scroll_into_view`]/[`CanvasApp::ancestor_scroll_areas`] —
+//! see [`CanvasApp::apply_tab_press`]'s own doc for how it wires in.
 //!
 //! Two more, web-specific (no native counterpart), were filed as #423 (a
 //! WCAG 2.1.2 keyboard trap, plus a missing-ring nuance) and fixed for
@@ -222,6 +222,12 @@ struct CanvasApp {
     hit_tests: Vec<HitTestEntry>,
     scroll_offsets: HashMap<NodeId, f32>,
     scroll_areas: Vec<(NodeId, Rect)>,
+    /// Each live `ScrollArea`'s last-rebuild content length (#416), from
+    /// `WalkOutput::scroll_content_lens` — mirrors `WgpuApp::
+    /// scroll_content_lens`'s own role natively: [`CanvasApp::
+    /// scroll_into_view`] needs it to build a [`ScrollState`] that clamps
+    /// correctly, same reason the native method does.
+    scroll_content_lens: HashMap<NodeId, f32>,
     /// The last rebuild's per-node layout snapshot (#391), same shape and
     /// source `WgpuApp::focus_order` reads from natively — see
     /// [`focus_order`]'s own doc comment for why this is sourced from here
@@ -732,6 +738,10 @@ impl CanvasApp {
         // (see that method's own comment): otherwise an over-scroll only
         // ever grows.
         self.scroll_offsets = output.scroll_offsets;
+        // #416: same write-back-every-rebuild contract as `scroll_offsets`
+        // above — [`CanvasApp::scroll_into_view`] always reads this frame's
+        // fresh value, never a stale one from a resized/removed `ScrollArea`.
+        self.scroll_content_lens = output.scroll_content_lens;
 
         // #374 review round 5: grow the canvas element itself to its
         // content's natural (unclamped) height instead of emulating page
@@ -1050,10 +1060,10 @@ impl CanvasApp {
     /// into the pure [`next_tab_focus`] below) and same click-equivalent
     /// `TextField` focus sync (split into the pure
     /// [`sync_text_field_focus_for_tab`] below) as a click applies via
-    /// [`CanvasApp::handle_text_field_focus_click`]. Unlike the native
-    /// method, does **not** scroll a newly-focused node that sits
-    /// outside a `ScrollArea`'s current viewport back into view — see
-    /// this module's "Known gaps" doc.
+    /// [`CanvasApp::handle_text_field_focus_click`]. As of #416, also
+    /// re-scrolls the newly-focused node's ancestor `ScrollArea`(s) back
+    /// into view via [`CanvasApp::scroll_into_view`], same as the native
+    /// method's own #388 review follow-up.
     ///
     /// **Deliberately does not wrap at the cycle's boundary (#423
     /// review), unlike the native method.** Native `WgpuApp` always wraps
@@ -1066,17 +1076,32 @@ impl CanvasApp {
     /// *out* of the canvas at all — a WCAG 2.1.2 keyboard trap. See
     /// [`at_tab_cycle_boundary`] for the boundary check this uses instead.
     ///
+    /// One consequence of that boundary check (#416 scope decision): the
+    /// native method's own "single-focusable-entry wrap-around" case
+    /// (Tab recomputes the very same node already in `focused_node`,
+    /// still worth a [`CanvasApp::scroll_into_view`] call even though
+    /// tree-level focus doesn't change) can't actually occur here via a
+    /// live keyboard press — with exactly one focusable entry,
+    /// [`at_tab_cycle_boundary`] already matches (`index == 0` for both
+    /// `index == 0` and `index + 1 == order.len() == 1`) and returns
+    /// `false` first, handing Tab to the browser's own default action
+    /// instead of ever reaching [`next_tab_focus`]. The `new_focus ==
+    /// focused_node` branch below is kept anyway, calling
+    /// [`CanvasApp::scroll_into_view`] and reporting its own result
+    /// instead of unconditionally `false` — matching the native method's
+    /// handling exactly, and correct defense-in-depth should `order`
+    /// or `focused_node` ever desync (e.g. a stale `focused_node` that
+    /// happens to coincide with a freshly recomputed `order`'s only
+    /// entry) in a way that lets this branch run after all.
+    ///
     /// Returns `false` (and leaves `focused_node` untouched) when nothing
-    /// in the current frame is focusable, Tab would land back on the
-    /// already-focused node (the single-focusable-entry case — with no
-    /// scroll-into-view to still act on, that really is a complete no-op
-    /// here, unlike natively), or the current focus is already at the
-    /// end of the cycle in the pressed direction. In every `false` case,
-    /// the caller ([`CanvasApp::on_key_down`]) must not call
-    /// `event.prevent_default()`, so the browser's own default Tab action
-    /// runs instead — moving real DOM focus off the canvas entirely, at
-    /// which point [`CanvasApp::on_canvas_blur`] clears `focused_node`
-    /// once that focus change actually lands.
+    /// in the current frame is focusable, or the current focus is
+    /// already at the end of the cycle in the pressed direction. In
+    /// every `false` case, the caller ([`CanvasApp::on_key_down`]) must
+    /// not call `event.prevent_default()`, so the browser's own default
+    /// Tab action runs instead — moving real DOM focus off the canvas
+    /// entirely, at which point [`CanvasApp::on_canvas_blur`] clears
+    /// `focused_node` once that focus change actually lands.
     fn apply_tab_press(&mut self, shift: bool) -> bool {
         let order = focus_order(self.core.tree(), &self.layouts);
         if at_tab_cycle_boundary(&order, self.focused_node, shift) {
@@ -1086,13 +1111,63 @@ impl CanvasApp {
             return false;
         };
         if Some(new_focus) == self.focused_node {
-            return false;
+            return self.scroll_into_view(new_focus);
         }
         self.focused_node = Some(new_focus);
+        // #416: `new_focus` may be a real, focusable node `focus_order`
+        // found in `self.layouts`, but which currently sits scrolled out
+        // of its ancestor `ScrollArea`'s own viewport — bring it on
+        // screen the same way a browser scrolls a newly-Tabbed-to control
+        // into a scrolled container's view, same as the native
+        // `WgpuApp::apply_tab_press`'s own call.
+        self.scroll_into_view(new_focus);
         let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), new_focus);
         self.restart_caret_blink_if_newly_focused(focus_changed);
         self.sync_focus_ring_fade_anchor(focus_changed);
         true
+    }
+
+    /// Every enclosing `ScrollArea` ancestor of `target`, innermost first,
+    /// each paired with its last-rebuild viewport rect from
+    /// `self.scroll_areas` — thin `&self`-reading wrapper around
+    /// [`ancestor_scroll_areas`] below, same split-for-testability
+    /// rationale as [`focus_order`].
+    fn ancestor_scroll_areas(&self, target: NodeId) -> Vec<(NodeId, Rect)> {
+        ancestor_scroll_areas(self.core.tree(), &self.scroll_areas, target)
+    }
+
+    /// Scroll every ancestor `ScrollArea` of `target`, innermost first,
+    /// just far enough that `target`'s own rect — as of the last rebuild,
+    /// in `self.layouts` — lands fully inside each one's viewport. Ported
+    /// from the native `WgpuApp::scroll_into_view` (#416, #388 review
+    /// follow-up): resolves `target`'s ancestors + its current rect from
+    /// `self`, then hands the actual scroll-offset math off to
+    /// [`scroll_areas_into_view`] below (split out the same way
+    /// [`next_tab_focus`] is) — this module's test suite can construct
+    /// neither a real `CanvasApp` nor an `AppTree` fixture with a GPU
+    /// device (see this module's test-suite header comment), so the pure
+    /// math is what's actually covered. A no-op (returns `false`) when
+    /// `target` has no `ScrollArea` ancestor, or its rect isn't known yet
+    /// (no rebuild has run).
+    fn scroll_into_view(&mut self, target: NodeId) -> bool {
+        let areas = self.ancestor_scroll_areas(target);
+        if areas.is_empty() {
+            return false;
+        }
+        let Some(target_rect) = self
+            .layouts
+            .iter()
+            .find(|l| l.node == target)
+            .map(|l| l.rect)
+        else {
+            return false;
+        };
+        scroll_areas_into_view(
+            &areas,
+            target_rect,
+            &mut self.scroll_offsets,
+            &self.scroll_content_lens,
+        )
     }
 
     /// Click-to-focus/blur a canvas `TextField` (#372): applies
@@ -1666,6 +1741,85 @@ fn at_tab_cycle_boundary(order: &[NodeId], current: Option<NodeId>, shift: bool)
     } else {
         index + 1 == order.len()
     }
+}
+
+/// Every enclosing `ScrollArea` ancestor of `id` — innermost first, via
+/// repeated `Node::parent` walks — each paired with its last-rebuild
+/// viewport rect from `scroll_areas`. Ported from the native
+/// `WgpuApp::ancestor_scroll_areas` (#416, #388 review follow-up) — see
+/// that method's own doc for why every ancestor is needed, not just the
+/// innermost one. Split out from [`CanvasApp::ancestor_scroll_areas`] as
+/// a free function — same testability rationale as [`focus_order`] —
+/// taking `tree`/`scroll_areas` directly instead of reading `&self`.
+fn ancestor_scroll_areas(
+    tree: &AppTree,
+    scroll_areas: &[(NodeId, Rect)],
+    id: NodeId,
+) -> Vec<(NodeId, Rect)> {
+    let mut areas = Vec::new();
+    let mut id = id;
+    while let Some(node) = tree.get(id) {
+        if matches!(node.kind, NodeKind::ScrollArea(_)) {
+            if let Some(&entry) = scroll_areas.iter().find(|&&(sid, _)| sid == id) {
+                areas.push(entry);
+            }
+        }
+        let Some(parent) = node.parent else {
+            break;
+        };
+        id = parent;
+    }
+    areas
+}
+
+/// Scroll every `(scroll_id, viewport)` ancestor in `areas` — innermost
+/// first, same order [`ancestor_scroll_areas`] returns them in — just far
+/// enough that `target_rect` lands fully inside each one's viewport,
+/// mutating `scroll_offsets` in place. Ported from the native
+/// `WgpuApp::scroll_into_view` (#416, #388 review follow-up) — see that
+/// method's own doc for the full rationale, including why `target_rect`
+/// is shifted in place between ancestors rather than re-read from a
+/// layout snapshot each time (there's no such snapshot here to re-read:
+/// the caller, [`CanvasApp::scroll_into_view`], resolves `target_rect`
+/// from `self.layouts` once up front). Returns `false` when every
+/// ancestor in `areas` is already fully visible — including when `areas`
+/// itself is empty.
+fn scroll_areas_into_view(
+    areas: &[(NodeId, Rect)],
+    mut target_rect: Rect,
+    scroll_offsets: &mut HashMap<NodeId, f32>,
+    scroll_content_lens: &HashMap<NodeId, f32>,
+) -> bool {
+    let mut changed = false;
+    for &(scroll_id, viewport) in areas {
+        let viewport_top = viewport.origin.y;
+        let viewport_bottom = viewport_top + viewport.size.height;
+        let target_top = target_rect.origin.y;
+        let target_bottom = target_top + target_rect.size.height;
+        let current = scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let desired = if target_top < viewport_top {
+            current - (viewport_top - target_top)
+        } else if target_bottom > viewport_bottom {
+            current + (target_bottom - viewport_bottom)
+        } else {
+            continue;
+        };
+        let content_len = scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or(viewport.size.height);
+        let mut state = ScrollState::new(content_len, viewport.size.height);
+        state.scroll_to(desired);
+        let new_offset = state.offset();
+        let applied = new_offset - current;
+        if applied.abs() < f32::EPSILON {
+            continue;
+        }
+        scroll_offsets.insert(scroll_id, new_offset);
+        target_rect.origin.y -= applied;
+        changed = true;
+    }
+    changed
 }
 
 /// Which end of `order` a DOM Tab-in should land on (#423 review round 2:
@@ -2625,6 +2779,7 @@ pub async fn mount(
         hit_tests: Vec::new(),
         scroll_offsets: HashMap::new(),
         scroll_areas: Vec::new(),
+        scroll_content_lens: HashMap::new(),
         layouts: Vec::new(),
         focused_node: None,
         pointer_press_active: false,
@@ -4458,6 +4613,309 @@ mod tests {
     fn tab_in_entry_is_none_with_nothing_focusable() {
         assert_eq!(tab_in_entry(&[], false), None);
         assert_eq!(tab_in_entry(&[], true), None);
+    }
+
+    // ---- #416: scroll-into-view on Tab ----
+
+    /// Real [`walk_app_tree`] output for `core`'s current tree, same
+    /// pure-walk construction as [`layouts_for`] above but keeping the
+    /// full [`mikui_wgpu::WalkOutput`] rather than just `layouts` —
+    /// [`scroll_areas_into_view`]'s own tests need `scroll_content_lens`
+    /// too, and derive their `scroll_areas` fixture argument from the
+    /// `layouts` the same way [`CanvasApp::rebuild_and_render`] does
+    /// (every node whose `NodeKind` is `ScrollArea`).
+    fn walk_output_for(
+        core: &mikui_core::components::Mikui,
+        scroll_offsets: &HashMap<NodeId, f32>,
+    ) -> mikui_wgpu::WalkOutput {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(640.0, 480.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+        };
+        walk_app_tree(core.tree(), &registry, &options)
+            .expect("a plain View/ScrollArea/Button tree must always walk")
+    }
+
+    /// Same `ScrollArea`-entries-from-`layouts` derivation
+    /// [`CanvasApp::rebuild_and_render`] does for `self.scroll_areas`.
+    fn scroll_areas_from(
+        core: &mikui_core::components::Mikui,
+        layouts: &[NodeLayout],
+    ) -> Vec<(NodeId, Rect)> {
+        layouts
+            .iter()
+            .filter(|l| {
+                matches!(
+                    core.tree().get(l.node).map(|n| &n.kind),
+                    Some(NodeKind::ScrollArea(_))
+                )
+            })
+            .map(|l| (l.node, l.rect))
+            .collect()
+    }
+
+    /// A `ScrollArea` (`h-16`, clipping to a short viewport) wrapping a
+    /// tall `View` of several text lines plus a trailing, initially
+    /// off-screen `Button` — the same fixture shape as the native
+    /// `tab_reaches_and_scrolls_into_view_a_button_scrolled_out_of_its_scroll_area`
+    /// test (mirrors `WgpuApp::scroll_into_view`'s own regression
+    /// coverage). Returns the tree plus the button's `NodeId`.
+    fn scroll_area_with_offscreen_button() -> (mikui_core::components::Mikui, NodeId) {
+        use mikui_core::components::{
+            Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
+        };
+
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(CoreText::new("line one"))
+                    .child(CoreText::new("line two"))
+                    .child(CoreText::new("line three"))
+                    .child(CoreText::new("line four"))
+                    .child(Button::new("Scrolled").on_press(|| {})),
+            ),
+        );
+        let button_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == "Scrolled"))
+            .expect("fixture must contain the button")
+            .id;
+        (core, button_id)
+    }
+
+    /// #416: [`ancestor_scroll_areas`] must find the button's one
+    /// `ScrollArea` ancestor, paired with that `ScrollArea`'s own
+    /// viewport rect from the `scroll_areas` argument.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn ancestor_scroll_areas_finds_the_one_enclosing_scroll_area() {
+        let (core, button_id) = scroll_area_with_offscreen_button();
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        assert_eq!(scroll_areas.len(), 1, "fixture has exactly one ScrollArea");
+        let (scroll_id, _) = scroll_areas[0];
+
+        let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, button_id);
+        assert_eq!(areas.len(), 1);
+        assert_eq!(areas[0].0, scroll_id);
+    }
+
+    /// #416: a button with no `ScrollArea` ancestor at all must report no
+    /// ancestors — the no-op case [`CanvasApp::scroll_into_view`] relies
+    /// on to skip straight to `false` with no further work.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn ancestor_scroll_areas_is_empty_with_no_enclosing_scroll_area() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+
+        let core = CoreMikui::new().child(Button::new("Plain").on_press(|| {}));
+        let button_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == "Plain"))
+            .expect("fixture must contain the button")
+            .id;
+        assert!(ancestor_scroll_areas(core.tree(), &[], button_id).is_empty());
+    }
+
+    /// #416, #388 review follow-up parity: Tab landing on a control
+    /// scrolled out of its `ScrollArea`'s own viewport must scroll that
+    /// `ScrollArea` far enough to bring the control's whole rect back
+    /// inside the viewport — the actual browser-Tab-into-a-scrolled-
+    /// container behavior this issue ports onto the canvas pane.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn scroll_areas_into_view_scrolls_an_off_screen_target_fully_into_the_viewport() {
+        let (core, button_id) = scroll_area_with_offscreen_button();
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, viewport) = scroll_areas[0];
+        let target_rect = output
+            .layouts
+            .iter()
+            .find(|l| l.node == button_id)
+            .map(|l| l.rect)
+            .expect("the button must still get a layout entry while scrolled out of view");
+        assert!(
+            target_rect.origin.y + target_rect.size.height
+                > viewport.origin.y + viewport.size.height,
+            "fixture precondition: the button must start below the ScrollArea's own viewport"
+        );
+
+        let mut scroll_offsets = HashMap::new();
+        let changed = scroll_areas_into_view(
+            &scroll_areas,
+            target_rect,
+            &mut scroll_offsets,
+            &output.scroll_content_lens,
+        );
+        assert!(changed, "an off-screen target must scroll its ScrollArea");
+        let new_offset = scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        assert!(new_offset > 0.0);
+
+        // Re-walk with the newly-applied offset and confirm the button's
+        // rect really does land fully inside the viewport now — the same
+        // rebuild-then-recheck pattern the native regression test uses.
+        let rewalked = walk_output_for(&core, &scroll_offsets);
+        let new_target_rect = rewalked
+            .layouts
+            .iter()
+            .find(|l| l.node == button_id)
+            .map(|l| l.rect)
+            .expect("the button must still have a layout entry");
+        assert!(
+            new_target_rect.origin.y >= viewport.origin.y - 0.01
+                && new_target_rect.origin.y + new_target_rect.size.height
+                    <= viewport.origin.y + viewport.size.height + 0.01,
+            "the scrolled-to button must land fully inside the ScrollArea's own box: \
+             {new_target_rect:?} vs viewport {viewport:?}"
+        );
+    }
+
+    /// #416: once a target is already fully visible, scrolling toward it
+    /// again must be a no-op — no offset change, and `false` reported so
+    /// a caller like [`CanvasApp::apply_tab_press`] knows not to redraw.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn scroll_areas_into_view_is_a_no_op_once_already_visible() {
+        let (core, button_id) = scroll_area_with_offscreen_button();
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let target_rect = output
+            .layouts
+            .iter()
+            .find(|l| l.node == button_id)
+            .map(|l| l.rect)
+            .unwrap();
+
+        let mut scroll_offsets = HashMap::new();
+        assert!(scroll_areas_into_view(
+            &scroll_areas,
+            target_rect,
+            &mut scroll_offsets,
+            &output.scroll_content_lens,
+        ));
+
+        // Re-walk with the now-applied offset so `target_rect` reflects
+        // the control's real, scrolled-into-view position, then try
+        // again — nothing left to do.
+        let rewalked = walk_output_for(&core, &scroll_offsets);
+        let target_rect = rewalked
+            .layouts
+            .iter()
+            .find(|l| l.node == button_id)
+            .map(|l| l.rect)
+            .unwrap();
+        let before = scroll_offsets.clone();
+        let changed = scroll_areas_into_view(
+            &scroll_areas,
+            target_rect,
+            &mut scroll_offsets,
+            &rewalked.scroll_content_lens,
+        );
+        assert!(!changed, "an already-visible target must not be rescrolled");
+        assert_eq!(scroll_offsets, before);
+    }
+
+    /// #416, mirrors the native `tab_scrolls_every_ancestor_scroll_area_
+    /// for_a_doubly_nested_button` regression: a control nested two
+    /// `ScrollArea`s deep must have *both* ancestors scrolled toward it,
+    /// innermost first, not just the innermost one — otherwise the inner
+    /// `ScrollArea`'s own box (itself still scrolled out of the outer
+    /// one's viewport) would never come on screen for the newly revealed
+    /// button inside it to be visible.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn scroll_areas_into_view_scrolls_every_ancestor_for_a_doubly_nested_target() {
+        use mikui_core::components::{
+            Button, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
+        };
+
+        let inner = ScrollArea::new().class("h-16").child(
+            View::new()
+                .child(CoreText::new("inner line one"))
+                .child(CoreText::new("inner line two"))
+                .child(CoreText::new("inner line three"))
+                .child(CoreText::new("inner line four"))
+                .child(Button::new("Nested").on_press(|| {})),
+        );
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-16").child(
+                View::new()
+                    .child(CoreText::new("outer line one"))
+                    .child(CoreText::new("outer line two"))
+                    .child(CoreText::new("outer line three"))
+                    .child(CoreText::new("outer line four"))
+                    .child(inner),
+            ),
+        );
+        let button_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Button(b) if b.label == "Nested"))
+            .expect("fixture must contain the nested button")
+            .id;
+
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        assert_eq!(
+            scroll_areas.len(),
+            2,
+            "fixture must produce two nested ScrollAreas"
+        );
+
+        let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, button_id);
+        assert_eq!(areas.len(), 2, "button must have two ScrollArea ancestors");
+        let (inner_id, _) = areas[0];
+        let (outer_id, outer_viewport) = areas[1];
+
+        let target_rect = output
+            .layouts
+            .iter()
+            .find(|l| l.node == button_id)
+            .map(|l| l.rect)
+            .expect("the doubly-nested button must still get a layout entry");
+
+        let mut scroll_offsets = HashMap::new();
+        let changed = scroll_areas_into_view(
+            &areas,
+            target_rect,
+            &mut scroll_offsets,
+            &output.scroll_content_lens,
+        );
+        assert!(changed);
+        assert!(
+            scroll_offsets.get(&inner_id).copied().unwrap_or(0.0) > 0.0,
+            "the inner ScrollArea must scroll toward the button"
+        );
+        assert!(
+            scroll_offsets.get(&outer_id).copied().unwrap_or(0.0) > 0.0,
+            "the outer ScrollArea must also scroll, to bring the inner \
+             ScrollArea's own box on screen in the first place"
+        );
+
+        let rewalked = walk_output_for(&core, &scroll_offsets);
+        let new_target_rect = rewalked
+            .layouts
+            .iter()
+            .find(|l| l.node == button_id)
+            .map(|l| l.rect)
+            .expect("the doubly-nested button must still have a layout entry");
+        assert!(
+            new_target_rect.origin.y >= outer_viewport.origin.y - 0.01
+                && new_target_rect.origin.y + new_target_rect.size.height
+                    <= outer_viewport.origin.y + outer_viewport.size.height + 0.01,
+            "the Tab-focused button must land fully inside the outer ScrollArea's \
+             own box: {new_target_rect:?} vs box {outer_viewport:?}"
+        );
     }
 
     /// #391: landing Tab on an enabled `TextField` must focus it for
