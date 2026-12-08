@@ -5473,12 +5473,20 @@ mod tests {
             .primitives
             .iter()
             .find_map(|p| match p {
-                Primitive::Quad(q) if q.rect != scroll_rect && q.fill == Color::TRANSPARENT => {
+                // #426: the scrollbar track now also paints a
+                // transparent-fill Quad (by design — see `WgpuTheme::scrollbar`),
+                // so `fill == Color::TRANSPARENT` alone no longer singles out
+                // the ring; `stroke.is_some()` does (the track has none).
+                Primitive::Quad(q)
+                    if q.rect != scroll_rect
+                        && q.fill == Color::TRANSPARENT
+                        && q.stroke.is_some() =>
+                {
                     Some(q)
                 }
                 _ => None,
             })
-            .expect("focused ScrollArea must emit a transparent-fill ring Quad");
+            .expect("focused ScrollArea must emit a transparent-fill, stroked ring Quad");
         assert!(
             ring.rect.origin.x > scroll_rect.origin.x
                 && ring.rect.origin.y > scroll_rect.origin.y
@@ -5596,7 +5604,14 @@ mod tests {
                 Primitive::PopClip => {
                     clip_stack.pop();
                 }
-                Primitive::Quad(q) if q.rect != inner_rect && q.fill == Color::TRANSPARENT => {
+                // #426: the scrollbar track also paints a transparent-fill
+                // Quad now (by design), so `stroke.is_some()` (the track
+                // has none) is needed to single out the ring here too.
+                Primitive::Quad(q)
+                    if q.rect != inner_rect
+                        && q.fill == Color::TRANSPARENT
+                        && q.stroke.is_some() =>
+                {
                     ring = Some(*q);
                     active_clip_at_ring = clip_stack.last().copied();
                 }
