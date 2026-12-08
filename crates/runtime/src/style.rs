@@ -259,6 +259,7 @@ pub struct ResolvedStyle {
     pub max_w_4xl: bool,
     /// Text size + weight + alignment.
     pub text_size: Option<TextSize>,
+    pub font_medium: bool,
     pub font_semibold: bool,
     pub font_bold: bool,
     pub text_center: bool,
@@ -449,6 +450,7 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         "text-xl" => out.text_size = Some(TextSize::Xl),
         "text-2xl" => out.text_size = Some(TextSize::Xl2),
         "text-4xl" => out.text_size = Some(TextSize::Xl4),
+        "font-medium" => out.font_medium = true,
         "font-semibold" => out.font_semibold = true,
         "font-bold" => out.font_bold = true,
         "text-center" => out.text_center = true,
@@ -717,6 +719,16 @@ mod tests {
         assert_eq!(r.text_size, Some(TextSize::Xl4));
         assert!(r.font_bold);
         assert_eq!(r.foreground, Some(ColorRole::Foreground));
+
+        // #440: `font-medium` must parse distinctly from `font-semibold`/
+        // `font-bold` — it previously fell into `unknown_count` instead of
+        // setting a dedicated field.
+        let s = StyleClass::from_str("font-medium");
+        let r = s.parse().unwrap();
+        assert!(r.font_medium);
+        assert!(!r.font_semibold);
+        assert!(!r.font_bold);
+        assert_eq!(r.unknown_count, 0);
     }
 
     #[test]

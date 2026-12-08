@@ -249,13 +249,14 @@ fn expand_text_primitive(
         return vec![Primitive::Text(text.clone())];
     }
 
-    // #434: a run that resolved to `FontWeight::Bold`/`Medium` (Bold via a
-    // `font-semibold`/`font-bold` class; Medium via a themed `Button`
-    // label's own fixed weight) routes to the renderer's registered face
-    // for that weight, falling back to the regular `slug_font_id` when
-    // that weight's face isn't registered — the same no-op-when-absent
-    // contract `slug_font_id` itself already has against an unregistered
-    // font.
+    // #434/#440: a run that resolved to `FontWeight::Bold`/`Medium` (Bold
+    // via a `font-semibold`/`font-bold` class; Medium via a themed
+    // `Button` label's own fixed weight, or — since #440 — a generic
+    // `Text` node's own `font-medium` class) routes to the renderer's
+    // registered face for that weight, falling back to the regular
+    // `slug_font_id` when that weight's face isn't registered — the same
+    // no-op-when-absent contract `slug_font_id` itself already has against
+    // an unregistered font.
     //
     // #441 review follow-up: this must mirror `WgpuLeafMeasure::
     // measure_text_inner`'s own resolution exactly, including the case
