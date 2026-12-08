@@ -1134,12 +1134,17 @@ impl WgpuTheme {
 
     /// Tailwind's default `md:` breakpoint (`48rem` at the 16px root shadcn
     /// pins) — the exact cutoff its `Input` recipe's `text-base md:text-sm`
-    /// class pair switches on (#437). `mikui-wgpu` has no general `sm:`/`md:`
-    /// class-prefix implementation (`mikui-runtime`'s class-string parser
-    /// still documents those as a no-op — see `crates/runtime/src/style.rs`)
-    /// — this constant is Input-specific infra, not a step toward that
-    /// broader parser change, deferred to #473.
-    const INPUT_MD_BREAKPOINT_PX: f32 = 768.0;
+    /// class pair switches on (#437). Mirrors (and, since #473, is defined
+    /// in terms of) `mikui_runtime::BREAKPOINT_MD_PX` — the general
+    /// `sm:`/`md:` class-prefix mechanism #473 added to `mikui-runtime`'s
+    /// class-string parser, which this Input-specific constant predates.
+    /// `input_for_viewport`/`input_invalid_for_viewport` stay their own
+    /// targeted resolution rather than folding into `ResolvedStyle::
+    /// at_viewport` — #473's own scope note leaves that reconciliation as a
+    /// "design call for whoever picks this up", and `Input`'s font-size
+    /// swap is a `TextStyle` concern `ResponsiveOverride`'s small
+    /// hidden/flex_column field set doesn't cover anyway.
+    const INPUT_MD_BREAKPOINT_PX: f32 = mikui_runtime::BREAKPOINT_MD_PX;
 
     /// [`InputStyle`]'s own font-size resolution (#433), distinct from the
     /// generic [`Self::body_style`]: shadcn's real `Input` recipe sets
