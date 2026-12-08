@@ -302,9 +302,9 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
     // regression rather than only the original #430 value itself.
     let mut max_expand_amount = 0.0_f32;
     for shadow in &shadows {
-        let expand_amount = shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35;
+        let expand_amount = shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.7;
         assert!(
-            expand_amount < 2.0,
+            expand_amount < 3.0,
             "card_shadow's expand_amount regressed back toward #430's \
              pre-#507 overtune (now {expand_amount}px) — see theme.rs's \
              card_shadow doc comment"
@@ -430,7 +430,7 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
             shadow.color
         );
         expand_amount =
-            expand_amount.max(shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35);
+            expand_amount.max(shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.7);
     }
 
     // Clear to `surface`'s own *linear* value, not its authored
@@ -982,7 +982,7 @@ fn assert_spread_core_not_fainter_than_pre_481(
     // this exactly when fed a synthetic `Shadow` whose `spread` is already
     // the combined amount.
     let old_equivalent = Shadow {
-        spread: shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35,
+        spread: shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.7,
         blur_radius: 0.0,
         ..shadow
     };
@@ -1185,7 +1185,7 @@ fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
     let new_pixels = render_shadow_only(shadow, clear);
 
     let old_equivalent = Shadow {
-        spread: shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35,
+        spread: shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.7,
         blur_radius: 0.0,
         ..shadow
     };
@@ -1198,40 +1198,43 @@ fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
     let new0 = new_at(0);
     let new1 = new_at(1);
     let new2 = new_at(2);
+    let new3 = new_at(3);
     let old0 = old_at(0);
 
     eprintln!(
-        "falloff gradient: new@0={new0} new@1={new1} new@2={new2} old@0={old0} \
+        "falloff gradient: new@0={new0} new@1={new1} new@2={new2} new@3={new3} old@0={old0} \
          background={background}"
     );
 
     assert!(
-        new0 < new1 && new1 < new2,
+        new0 < new1 && new1 < new2 && new2 < new3,
         "distance must read monotonically lighter moving outward through \
-         the falloff — got new@0={new0}, new@1={new1}, new@2={new2}"
+         the falloff — got new@0={new0}, new@1={new1}, new@2={new2}, new@3={new3}"
     );
-    // #516 widened layer 0's `blur_radius` from 2.0 to 3.0 (the real CSS
-    // `shadow-sm` value, not the old single-layer `shadow-xs`
-    // approximation), so `blur_extent` (now `3.0 * 0.35 = 1.05px`) plus
-    // the shader's own `aa` fringe no longer both fit inside the first
-    // pixel past the edge the way the old `2.0`/`0.7px` shape did —
-    // distance 1's pixel center (`1.5px` out) now sits just inside the
-    // falloff's own zero point (`~1.55px` out), so it reads measurably
-    // lighter than the core but not yet full background (confirmed: real
-    // GPU readback 251, not 255). Distance 2 (center `2.5px` out) is
-    // comfortably past that zero point instead — this is the real shape
-    // change #516 made, not a regression, so this test now asserts
-    // against distance 2 rather than distance 1. `assert_eq!`, not `<=`:
-    // `background` is a `u8` channel value that's always `255` here
-    // (pure-white `clear`, distance 10 is far past the shadow's own
-    // influence), against which `<=` can never fail regardless of `new2`
-    // — it would silently pass even if a regression made the shadow bleed
-    // wide enough to darken this pixel. Equality is the real claim:
-    // distance 2 must read as untouched background, not merely "no
-    // darker than" a ceiling no value can exceed.
+    // #516 retuned `blur_extent`'s own conversion from `blur_radius * 0.35`
+    // to `* 0.7` (a real-Chrome pixel measurement against shadcn's actual
+    // card shadow showed the old factor made the falloff decay to
+    // background measurably sooner than shadcn's own reference — see
+    // `render::shadow::shadow_vertices`'s own doc comment on `blur_extent`
+    // for the full derivation), so `blur_extent` for this token's `3.0`
+    // `blur_radius` roughly doubles (`1.05px` -> `2.1px`), pushing the
+    // falloff's own zero point out by about the same amount. Distance 2
+    // (center `2.5px` out), which #516's own prior retune (`2.0` ->
+    // `3.0` blur_radius at the old `0.35` factor) had just pushed past the
+    // zero point, no longer clears it at the new, wider factor — distance
+    // 3 (center `3.5px` out) is comfortably past it instead, mirroring
+    // exactly the same kind of probe-distance bump #516 made the last
+    // time this conversion changed. `assert_eq!`, not `<=`: `background`
+    // is a `u8` channel value that's always `255` here (pure-white
+    // `clear`, distance 10 is far past the shadow's own influence),
+    // against which `<=` can never fail regardless of `new3` — it would
+    // silently pass even if a regression made the shadow bleed wide
+    // enough to darken this pixel. Equality is the real claim: distance 3
+    // must read as untouched background, not merely "no darker than" a
+    // ceiling no value can exceed.
     assert_eq!(
-        new2, background,
-        "distance 2 must read as untouched background — got new@2={new2}, \
+        new3, background,
+        "distance 3 must read as untouched background — got new@3={new3}, \
          background={background}"
     );
     assert!(
@@ -1286,8 +1289,8 @@ fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
 /// evidence this readback can't move any further in either direction.
 #[test]
 fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and_token() {
-    // Derivation: a correct `blur_radius: 0.01` sliver (`0.01 * 0.35 ≈
-    // 0.0035px` wide) contributes on the order of hundredths of a byte —
+    // Derivation: a correct `blur_radius: 0.01` sliver (`0.01 * 0.7 ≈
+    // 0.007px` wide) contributes on the order of hundredths of a byte —
     // round 7's own bug added up to a whole extra composited layer (tens
     // of bytes), and round 8's own seam was a double-digit-byte jump right
     // at the core/ring boundary. `1` is the reviewer's own "within ~1
@@ -1393,7 +1396,7 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
 
                 // Comfortably past every blur's own expand_amount,
                 // including the widest (the shipped value).
-                let max_expand = hard_amount + token.shipped_blur.max(0.0) * 0.35;
+                let max_expand = hard_amount + token.shipped_blur.max(0.0) * 0.7;
                 let background_x = (right_edge + max_expand + 4.0) as u32;
                 let background = texel(&frames[0], background_x.min(W - 1), probe_y)[0] as i32;
                 // A few pixels inside the rect — deep in the solid core
@@ -1446,7 +1449,7 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
                 // boundary at `d == hard_amount`, so round 8's seam (an
                 // isolated jump right there) fails this directly.
                 for (&blur, frame) in blurs.iter().zip(frames.iter()) {
-                    let expand_amount = hard_amount + blur.max(0.0) * 0.35;
+                    let expand_amount = hard_amount + blur.max(0.0) * 0.7;
                     let start = -3_i32;
                     let end = expand_amount.ceil() as i32 + 3;
                     let mut prev: Option<i32> = None;
