@@ -1552,4 +1552,145 @@ mod tests {
              whitespace drop for this provider too"
         );
     }
+
+    /// Third follow-up review: the reviewer's own reported repro —
+    /// `run_truncation_boundary` defaulting to `0` ignored stripped
+    /// leading whitespace when truncation strips every real glyph (not
+    /// just the "lone ellipsis run" case the sibling test above covers).
+    /// Reuses that test's exact exhaustive-sweep methodology (every
+    /// `start < end <= value.len()` pair, checked against the real
+    /// highlight quad's own geometry, not a hand-derived boundary
+    /// number), but with a value that *starts* with whitespace and a
+    /// field narrow enough (35px, through the real `theme.input(true)`
+    /// padded rect — confirmed via a disposable probe to keep exactly
+    /// one Slug glyph, the ellipsis itself, no real glyph at all) that
+    /// `run_truncation_boundary` hits its `None` branch for every run.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn text_field_editable_ellipsis_recolors_exactly_when_truncation_strips_every_real_glyph_after_leading_whitespace(
+    ) {
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector2d_wgpu::PlacedSlugGlyph;
+
+        const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let theme = WgpuTheme::default();
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(35.0, 20.0));
+        let style = theme.input(true);
+        let value = "  abcdefghijklmnopqrstuvwxyz";
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+
+        let probe = |start: usize, end: usize| -> ([f32; 4], f32, Rect) {
+            let mut state = TextEditState::new(value);
+            state.move_home(false);
+            for _ in 0..start {
+                state.move_right(false);
+            }
+            for _ in start..end {
+                state.move_right(true);
+            }
+            let mut scene = Scene::new(Size::new(240.0, 80.0));
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                style,
+                &text_system,
+                font_id,
+                false,
+            );
+            let quad = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                    _ => None,
+                })
+                .expect("selection highlight quad present");
+            let text = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .expect("label text primitive present");
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let expanded = crate::slug_text::expand_slug_text(
+                &[Primitive::Text(text)],
+                Some(font_id),
+                None,
+                None,
+                &text_system,
+                &mut cache,
+            );
+            let glyphs: Vec<&PlacedSlugGlyph> = expanded
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::SlugGlyph(g) => Some(g),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                glyphs.len(),
+                1,
+                "this fixture must keep no real glyph at all (just the \
+                 ellipsis), confirming the no-real-glyph code path this \
+                 test targets"
+            );
+            let ellipsis = &glyphs[0];
+            (ellipsis.color, ellipsis.origin_px[0], quad)
+        };
+
+        let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
+        let selected_color = rgba(style.selected_text_color);
+        let plain_color = rgba(style.text_color);
+        const EPSILON: f32 = 0.01;
+
+        let mut saw_covered = false;
+        let mut saw_uncovered = false;
+        for start in 0..value.len() {
+            for end in (start + 1)..=value.len() {
+                let (color, ellipsis_x, quad) = probe(start, end);
+                let quad_x0 = quad.origin.x;
+                let quad_x1 = quad.origin.x + quad.size.width;
+                let geometrically_covered =
+                    quad_x0 <= ellipsis_x + EPSILON && quad_x1 > ellipsis_x + EPSILON;
+                if geometrically_covered {
+                    saw_covered = true;
+                    assert_eq!(
+                        color, selected_color,
+                        "selection {start}..{end}: the real highlight quad \
+                         {quad:?} covers the ellipsis's own left edge at \
+                         x={ellipsis_x}, so it must be painted in \
+                         selected_text_color"
+                    );
+                } else {
+                    saw_uncovered = true;
+                    assert_eq!(
+                        color, plain_color,
+                        "selection {start}..{end}: the real highlight quad \
+                         {quad:?} does not cover the ellipsis's own left \
+                         edge at x={ellipsis_x}, so it must stay in the \
+                         plain text_color"
+                    );
+                }
+            }
+        }
+        assert!(
+            saw_covered && saw_uncovered,
+            "fixture must actually exercise both outcomes across this \
+             sweep for the test to mean anything (covered={saw_covered}, \
+             uncovered={saw_uncovered})"
+        );
+    }
 }

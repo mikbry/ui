@@ -462,6 +462,7 @@ fn tessellate_text(
     // than relying on that provider detail here.
     let truncation_boundary =
         crate::types::run_truncation_boundary(runs.iter().flat_map(|run| run.glyphs.iter()))
+            .unwrap_or(0)
             + leading_ws_chars;
     for run in &runs {
         for glyph in &run.glyphs {

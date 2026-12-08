@@ -189,24 +189,34 @@ pub struct TextSelection {
 /// One past the last **real** (non-synthesized) glyph's own `cluster`
 /// among every run's `glyphs` for one `Text` — the boundary
 /// [`Text::glyph_is_selected`] compares a synthesized ellipsis glyph's own
-/// selection coverage against. `0` if no run has a real glyph at all.
+/// selection coverage against. `None` if no run has a real glyph at all —
+/// deliberately returned rather than defaulted to `0` here: `0` is only
+/// the right fallback when nothing precedes the ellipsis at all, but a
+/// line can lose every real glyph to truncation while still having a
+/// non-zero amount of *stripped leading whitespace* ahead of it (both
+/// shipped layout providers' word-wrap helpers drop a line's own leading
+/// whitespace before numbering glyphs — see `tessellation::tessellate_text`'s
+/// own `leading_ws_chars` doc). Caller supplies that case's own correct
+/// default — see each call site's own doc for why their defaults differ
+/// (bitmap-lane `cluster` is line-local and needs translating either way;
+/// Slug-lane `cluster` already indexes `Text::content` directly).
 ///
 /// Must be computed across *all* of a text's runs together, not one run
 /// at a time: a layout-synthesized ellipsis can land in its own run,
 /// separate from the real glyphs it follows (e.g. the last kept character
 /// before truncation is itself bitmap-class, so the Slug lane's `…`
 /// starts a new run) — computed per-run, that run would have no real
-/// glyph of its own and wrongly default to `0`, recoloring the ellipsis
-/// for nearly any selection.
+/// glyph of its own and wrongly return `None`, falling back to each call
+/// site's own default as if *no* run in the whole text had a real glyph,
+/// recoloring the ellipsis for nearly any selection.
 pub(crate) fn run_truncation_boundary<'a>(
     glyphs: impl IntoIterator<Item = &'a mikui_text::LayoutGlyph>,
-) -> u32 {
+) -> Option<u32> {
     glyphs
         .into_iter()
         .filter(|g| g.fallback_char.is_none())
         .map(|g| g.cluster + 1)
         .max()
-        .unwrap_or(0)
 }
 
 impl Text {

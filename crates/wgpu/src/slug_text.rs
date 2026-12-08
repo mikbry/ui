@@ -358,8 +358,26 @@ fn expand_text_primitive(
     // `Text::glyph_is_selected`'s own doc for what this means and why a
     // synthesized glyph's `cluster` can't be compared against `range`
     // directly.
+    //
+    // Third follow-up review: when truncation leaves *no* real glyph at
+    // all (the field is narrow enough that even the first kept character
+    // after the ellipsis doesn't fit), `run_truncation_boundary` returns
+    // `None` rather than a wrong line-local `0` — this lane's own
+    // `glyph.cluster` already indexes `text.content` directly (unlike the
+    // bitmap lane's, which is line-local and translates via its own
+    // `leading_ws_chars` — see `tessellation::tessellate_text`), so `0`
+    // would ignore any leading whitespace `wrap_paragraph_by_width`
+    // stripped before laying out the line at all, wrongly recoloring the
+    // ellipsis for a selection covering only that stripped whitespace and
+    // wrongly leaving it plain for a selection that starts right after it.
+    let leading_ws_chars = text
+        .content
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .count() as u32;
     let truncation_boundary =
-        crate::types::run_truncation_boundary(runs.iter().flat_map(|run| run.glyphs.iter()));
+        crate::types::run_truncation_boundary(runs.iter().flat_map(|run| run.glyphs.iter()))
+            .unwrap_or(leading_ws_chars);
 
     let chars: Vec<char> = text.content.chars().collect();
     let mut out = Vec::new();
@@ -1872,6 +1890,79 @@ mod tests {
             rgba(selected_color),
             "a selection straddling the real whole-text boundary (3) \
              must recolor the ellipsis"
+        );
+    }
+
+    /// Third follow-up review: when truncation strips *every* real glyph
+    /// (the field is too narrow even for the first kept character after
+    /// the stripped leading whitespace — confirmed via a disposable probe
+    /// that this 18px-wide box keeps nothing but the ellipsis, cluster 28,
+    /// `fallback_char: Some('…')`, no real-cluster glyph in any run),
+    /// `run_truncation_boundary` returns `None` — this test pins the
+    /// correct non-`0` default `expand_text_primitive` must supply for
+    /// that case: `leading_ws_chars` (2, for this fixture's two leading
+    /// spaces), not `0`. `0` would wrongly recolor the ellipsis for a
+    /// selection that covers only the stripped leading whitespace itself
+    /// (`0..1` below) and wrongly leave it plain for a selection that
+    /// starts right after it (`2..28` below) — the exact inverse of each
+    /// case's correct answer.
+    #[test]
+    fn selection_recolors_the_ellipsis_using_leading_ws_chars_as_the_boundary_when_truncation_strips_every_real_glyph(
+    ) {
+        let mut sys = CompositeTextSystem::new();
+        let font_id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .unwrap();
+        let selected_color = Color::rgb(1.0, 0.0, 0.0);
+        let plain_color = text_primitive("  abcdefghijklmnopqrstuvwxyz", 16.0)
+            .0
+            .style
+            .color;
+        assert_ne!(plain_color, selected_color);
+
+        let ellipsis_color = |range: std::ops::Range<u32>| -> [f32; 4] {
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let (mut text, _) = text_primitive("  abcdefghijklmnopqrstuvwxyz", 16.0);
+            text.rect = Rect::new(Point::new(10.0, 10.0), Size::new(18.0, 20.0));
+            text.selection = Some(TextSelection {
+                range,
+                color: selected_color,
+            });
+            let primitives = vec![Primitive::Text(text)];
+            let expanded =
+                expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+            let glyphs: Vec<&PlacedSlugGlyph> = expanded
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::SlugGlyph(g) => Some(g),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                glyphs.len(),
+                1,
+                "this fixture must keep no real glyph at all, confirming \
+                 the no-real-glyph code path this test targets"
+            );
+            glyphs[0].color
+        };
+
+        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
+        assert_eq!(
+            ellipsis_color(0..1),
+            rgba(plain_color),
+            "selecting only the first stripped leading-whitespace \
+             character must leave the ellipsis plain — the real \
+             boundary (2, past both stripped spaces) sits outside this \
+             selection"
+        );
+        assert_eq!(
+            ellipsis_color(2..28),
+            rgba(selected_color),
+            "selecting from right after the stripped leading whitespace \
+             through the rest of the (truncated-away) content must \
+             recolor the ellipsis — the real boundary (2) sits inside \
+             this selection"
         );
     }
 }

@@ -322,6 +322,31 @@ breaking changes can land on minor bumps).
   alike), so this isn't a new inconsistency introduced here, just not
   fixed here either; it would need `button_style` to know which theme
   it's resolving for, which it currently doesn't.
+- **`mikui-wgpu`'s selection-recoloring fix above still mis-resolved a
+  truncated field's ellipsis when stripped leading whitespace left the
+  line with *no* real glyph at all (#504 follow-up review).** Both
+  shipped layout providers' word-wrap helpers drop a line's own leading
+  whitespace before numbering glyphs; when truncation then also strips
+  every real character that follows (a field narrow enough that even the
+  first kept character after the ellipsis doesn't fit), `run_
+  truncation_boundary` had no real glyph to derive a boundary from and
+  defaulted to `0` — ignoring that stripped whitespace entirely. With
+  `"  abcdefghijklmnopqrstuvwxyz"` in a 35px field (Abel), that wrongly
+  recolored the ellipsis for a selection covering only the two stripped
+  leading spaces, and wrongly left it plain for a selection starting
+  right after them, covering the rest of the (truncated-away) value —
+  the exact inverse of each case's correct answer. `run_truncation_
+  boundary` now returns `Option<u32>`, `None` when no run has a real
+  glyph, rather than defaulting to `0` itself — each call site supplies
+  its own correct default instead: the bitmap lane's `cluster` is line-
+  local and already translates by `leading_ws_chars` either way, so its
+  `None` case is unchanged (`0 + leading_ws_chars`); the Slug lane's
+  `cluster` already indexes `Text::content` directly when a real glyph
+  survives, but now falls back to `leading_ws_chars` (not `0`) when none
+  does. New regression tests in `slug_text.rs` and `text_field.rs`
+  exercise this via the real `theme.input(true)` padded field and the
+  existing exhaustive-sweep methodology (every selection pair checked
+  against the real highlight quad's own geometry).
 - **`mikui-wgpu`'s selection highlight used the wrong/gray color in both
   themes instead of shadcn's solid black/white blocks, and selected text
   itself never recolored (#504).** `light_theme()` never overrode
