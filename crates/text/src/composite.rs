@@ -843,8 +843,15 @@ impl FontProvider for SfntProvider {
                 // exact because every line's baseline was built as
                 // `line_top + half_leading + sfnt_ascent` above.
                 let line_top = (pending.line_y_baseline_px - half_leading - sfnt_ascent).max(0.0);
-                let bitmap_top_origin =
-                    (pending.line_y_baseline_px - pending.line_ascent_px).max(0.0);
+                // No `.max(0.0)` here, mirroring `half_leading` above: at a
+                // tight `line_height` the shared baseline sits *above* a
+                // flat-ascent placement (negative half-leading), and the
+                // bitmap-fallback cell's top must follow it by the same
+                // signed amount the Slug lane's `line_y_baseline_px` already
+                // does — clamping only this one would re-decouple the two
+                // render classes' vertical placement within the same line,
+                // which is exactly the #532 bug class this guards against.
+                let bitmap_top_origin = pending.line_y_baseline_px - pending.line_ascent_px;
                 RoutedLayoutRun {
                     routing: pending.routing,
                     run: LayoutRun {
