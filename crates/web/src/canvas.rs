@@ -130,7 +130,7 @@ use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::{
     clamped_physical_size, growth_target, rect_contains, text_field_caret_hit, walk_app_tree,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, PointerCursor,
+    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
     PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
     WheelDelta,
 };
@@ -1390,14 +1390,14 @@ impl CanvasApp {
             }
         }
 
-        let handled = apply_focused_text_field_key(
+        let text_field_handled = apply_focused_text_field_key(
             self.core.tree_mut(),
             &key,
             event.shift_key(),
             event.ctrl_key(),
             event.meta_key(),
         );
-        if handled {
+        if text_field_handled {
             event.prevent_default();
             // #425/#458 review: restart the blink phase on every applied
             // edit, mirroring native `WgpuApp::apply_focused_text_field_key`'s
@@ -1412,6 +1412,25 @@ impl CanvasApp {
             // its sole caller.
             self.caret_blink_anchor_ms = now_ms();
             self.caret_blink_last_visible = None;
+            self.rebuild_and_render();
+            return false;
+        }
+
+        // #335, ported to web by #495 review: Arrow/Page Up/Down/Home/End
+        // page whichever `ScrollArea` `CanvasApp::scroll_area_for_key`
+        // resolves, once the focused-`TextField` path above has already
+        // declined this key — Home/End stay the field's own caret-move
+        // keys while one is focused, same precedence native `WgpuApp`'s
+        // own `WindowEvent::KeyboardInput` handling applies (see that
+        // call site's own "#335: only try scroll-area keys once the
+        // focused `TextField` path (if any) has already declined this
+        // key" comment). Without this, a `ScrollArea` that #390/#495 made
+        // a real Tab stop would paint a focus ring but do nothing under
+        // arrow/Page keys — a `<div tabindex="0">` with no keyboard
+        // behavior behind it, and the event would otherwise fall through
+        // unconsumed to the browser's own native page-scroll default.
+        if self.apply_key_to_scroll_area(&key) {
+            event.prevent_default();
             self.rebuild_and_render();
         }
         false
@@ -1683,31 +1702,203 @@ impl CanvasApp {
         self.theme = theme;
         self.rebuild_and_render();
     }
+
+    /// `&self`-reading wrapper around [`scroll_area_for_key`] — same
+    /// testability split as [`CanvasApp::ancestor_scroll_areas`]. Reads
+    /// the pointer's last-known logical position (not updated here —
+    /// a keydown event carries no coordinates of its own, same as the
+    /// native `WgpuApp::scroll_area_for_key`'s own `self.pointer.
+    /// cursor_logical(...)` read) only as the lowest-priority fallback
+    /// [`scroll_area_for_key`] itself applies.
+    fn scroll_area_for_key(&self) -> Option<(NodeId, Rect)> {
+        let cursor = self.pointer.cursor_logical(self.device_pixel_ratio);
+        scroll_area_for_key(
+            self.core.tree(),
+            &self.scroll_areas,
+            self.focused_node,
+            cursor,
+        )
+    }
+
+    /// `&mut self` wrapper around [`apply_key_to_scroll_area`], resolving
+    /// the target via [`CanvasApp::scroll_area_for_key`] first — mirrors
+    /// `WgpuApp::apply_key_to_scroll_area`'s own identical split (#335,
+    /// ported to web by #495 review).
+    fn apply_key_to_scroll_area(&mut self, key: &Key) -> bool {
+        let Some((scroll_id, rect)) = self.scroll_area_for_key() else {
+            return false;
+        };
+        apply_key_to_scroll_area(
+            key,
+            scroll_id,
+            rect,
+            &self.scroll_content_lens,
+            &mut self.scroll_offsets,
+        )
+    }
 }
 
-/// Keyboard Tab order for the canvas's current frame (#391), mirroring
-/// `mikui_wgpu::app::WgpuApp::focus_order`'s exact filter: every enabled,
-/// actionable `Button` (one with a live `on_press`) plus every enabled
-/// `TextField`, in document order. Sourced from `layouts` (the walker's
-/// per-node layout snapshot), not a hit-test list, for the same reason
-/// the native method is: a `ScrollArea`'s clipped-out-of-view descendants
-/// still get a `NodeLayout` entry (so a scrolled-out-of-view control
-/// stays a real Tab stop) but no hit-test entry. Split out from
+/// Keyboard Tab order for the canvas's current frame (#391, extended by
+/// #495), mirroring `mikui_wgpu::app::WgpuApp::focus_order`'s exact
+/// filter: every enabled, actionable `Button` (one with a live
+/// `on_press`), every enabled `TextField`, and every non-empty
+/// `ScrollArea` (#495 — the `<div tabindex="0">`-style scroll-container
+/// stop, matching native's own #390 rule), in document order.
+///
+/// A pre-order walk of `tree`'s own `Node::children` from the root, not a
+/// plain filter over `layouts` in its own iteration order (#495 — the
+/// pre-#495 implementation, when it only ever listed leaf `Button`/
+/// `TextField` nodes): `render_scroll_area` pushes a container's own
+/// `NodeLayout` entry *after* walking its children (see that function's
+/// own doc), so once `ScrollArea` itself can be a Tab stop, reusing
+/// `layouts`' iteration order would land it *after* every control nested
+/// inside it — the opposite of a real `<div tabindex="0">`, whose own Tab
+/// stop comes at its position in the document, before its children.
+/// `layouts` is still consulted, but only as a `HashSet` filter
+/// (`walked` below) for "did the walker actually visit this node this
+/// frame" — same role it plays in the native method's own doc: a
+/// `ScrollArea`'s clipped-out-of-view descendants still get a
+/// `NodeLayout` entry (so a scrolled-out-of-view control stays a real Tab
+/// stop) but no hit-test entry, which is why this is sourced from
+/// `layouts`, not a hit-test list. Split out from
 /// [`CanvasApp::apply_tab_press`] as a free function — same testability
 /// rationale as [`focus_or_blur_text_field`] below — taking `tree`/
 /// `layouts` directly instead of reading `&self`.
 fn focus_order(tree: &AppTree, layouts: &[NodeLayout]) -> Vec<NodeId> {
-    layouts
+    use std::collections::HashSet;
+
+    let walked: HashSet<NodeId> = layouts.iter().map(|layout| layout.node).collect();
+
+    fn is_focusable(node: &mikui_runtime::Node) -> bool {
+        match &node.kind {
+            NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
+            NodeKind::TextField(f) => !f.disabled,
+            NodeKind::ScrollArea(_) => !node.children.is_empty(),
+            _ => false,
+        }
+    }
+
+    fn visit(tree: &AppTree, id: NodeId, walked: &HashSet<NodeId>, out: &mut Vec<NodeId>) {
+        let Some(node) = tree.get(id) else {
+            return;
+        };
+        if walked.contains(&id) && is_focusable(node) {
+            out.push(id);
+        }
+        for &child in &node.children {
+            visit(tree, child, walked, out);
+        }
+    }
+
+    let mut order = Vec::new();
+    visit(tree, tree.root(), &walked, &mut order);
+    order
+}
+
+/// Resolves which `ScrollArea` an arrow/Page Up/Down/Home/End key event
+/// targets, mirroring `mikui_wgpu::app::WgpuApp::scroll_area_for_key`'s
+/// exact precedence (#335, ported to web by #495 review — a `ScrollArea`
+/// Tab stop #495 added with no keyboard-scroll behavior behind it would
+/// be a `<div tabindex="0">` that does nothing), highest-priority match
+/// first:
+///
+/// 1. (#390) `focused_node` itself, when Tab last focused a `ScrollArea`
+///    directly — the real scroll-area focus model this fixture's own
+///    non-empty `ScrollArea` now participates in since #495.
+/// 2. (#335) The nearest `ScrollArea` ancestor of the currently-focused
+///    `TextField`, if any — so paging a long form scrolls it the same
+///    way a native page would — walked via [`mikui_runtime::Node::parent`].
+/// 3. (#328) Whichever `ScrollArea` `cursor` falls inside, mirroring
+///    [`CanvasApp::on_wheel`]'s own hover-routing rule (innermost —
+///    smallest viewport — tie-break) — the fallback once neither of the
+///    above applies.
+///
+/// Split out from [`CanvasApp::scroll_area_for_key`] as a free function —
+/// same testability rationale as [`focus_order`] — taking `tree`/
+/// `scroll_areas`/`focused_node`/`cursor` directly instead of reading
+/// `&self`.
+fn scroll_area_for_key(
+    tree: &AppTree,
+    scroll_areas: &[(NodeId, Rect)],
+    focused_node: Option<NodeId>,
+    cursor: Option<Point>,
+) -> Option<(NodeId, Rect)> {
+    if let Some(focused) = focused_node {
+        if matches!(
+            tree.get(focused).map(|node| &node.kind),
+            Some(NodeKind::ScrollArea(_))
+        ) {
+            if let Some(&entry) = scroll_areas.iter().find(|&&(sid, _)| sid == focused) {
+                return Some(entry);
+            }
+        }
+    }
+
+    if let Some(mut id) = tree.focused_text_field() {
+        while let Some(node) = tree.get(id) {
+            if matches!(node.kind, NodeKind::ScrollArea(_)) {
+                if let Some(&entry) = scroll_areas.iter().find(|&&(sid, _)| sid == id) {
+                    return Some(entry);
+                }
+                break;
+            }
+            let Some(parent) = node.parent else { break };
+            id = parent;
+        }
+    }
+
+    let cursor = cursor?;
+    scroll_areas
         .iter()
-        .filter_map(|layout| {
-            let focusable = tree.get(layout.node).is_some_and(|node| match &node.kind {
-                NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
-                NodeKind::TextField(f) => !f.disabled,
-                _ => false,
-            });
-            focusable.then_some(layout.node)
+        .copied()
+        .filter(|(_, rect)| rect_contains(*rect, cursor))
+        .min_by(|(_, a), (_, b)| {
+            (a.size.width * a.size.height).total_cmp(&(b.size.width * b.size.height))
         })
-        .collect()
+}
+
+/// Applies one arrow/Page Up/Down/Home/End key press as scroll input to
+/// `scroll_id`'s offset, mirroring `mikui_wgpu::app::WgpuApp::
+/// apply_key_to_scroll_area`'s exact step sizes (#335, ported to web by
+/// #495 review) — line steps via [`ScrollState::scroll_lines`] at the
+/// same [`CanvasApp::WHEEL_LINE_HEIGHT_PX`] notch size `on_wheel` already
+/// uses, whole-viewport steps via [`ScrollState::scroll_pages`], and
+/// Home/End jumping straight to either end. Returns whether the stored
+/// offset actually changed — `false` for a key this function doesn't
+/// handle, or one that would move the offset by less than `f32::EPSILON`
+/// (already pinned at that end). Split out from [`CanvasApp::
+/// apply_key_to_scroll_area`] as a free function — same testability
+/// rationale as [`scroll_areas_into_view`] — taking `scroll_content_lens`/
+/// `scroll_offsets` directly instead of reading `&self`.
+fn apply_key_to_scroll_area(
+    key: &Key,
+    scroll_id: NodeId,
+    rect: Rect,
+    scroll_content_lens: &HashMap<NodeId, f32>,
+    scroll_offsets: &mut HashMap<NodeId, f32>,
+) -> bool {
+    let content_len = scroll_content_lens
+        .get(&scroll_id)
+        .copied()
+        .unwrap_or(rect.size.height);
+    let current = scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+    let mut state = ScrollState::new(content_len, rect.size.height);
+    state.scroll_to(current);
+    match key {
+        Key::Down => state.scroll_lines(1, CanvasApp::WHEEL_LINE_HEIGHT_PX),
+        Key::Up => state.scroll_lines(-1, CanvasApp::WHEEL_LINE_HEIGHT_PX),
+        Key::PageDown => state.scroll_pages(1),
+        Key::PageUp => state.scroll_pages(-1),
+        Key::Home => state.scroll_to_start(),
+        Key::End => state.scroll_to_end(),
+        _ => return false,
+    }
+    let new_offset = state.offset();
+    if (new_offset - current).abs() < f32::EPSILON {
+        return false;
+    }
+    scroll_offsets.insert(scroll_id, new_offset);
+    true
 }
 
 /// Pure next-in-cycle computation for Tab (`shift == false`) / Shift+Tab
@@ -4610,6 +4801,240 @@ mod tests {
         );
     }
 
+    /// #495: a non-empty `ScrollArea` is itself a Tab stop now, positioned
+    /// *before* its own children in document order — the `<div
+    /// tabindex="0">` convention, not the order `layouts` itself would
+    /// give (`render_scroll_area` pushes a container's own `NodeLayout`
+    /// entry only after walking its children) — an empty `ScrollArea` (no
+    /// children at all) is skipped, same as a disabled `Button`/
+    /// `TextField`. Mirrors the native
+    /// `focus_order_lists_a_non_empty_scroll_area_before_its_children_and_skips_an_empty_one`
+    /// test exactly.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn focus_order_lists_a_non_empty_scroll_area_before_its_children_and_skips_an_empty_one() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, TextField};
+
+        let core = CoreMikui::new()
+            .child(
+                ScrollArea::new()
+                    .class("h-16")
+                    .child(Button::new("Inside").on_press(|| {}))
+                    .child(TextField::new("hi")),
+            )
+            .child(ScrollArea::new().class("h-16"));
+
+        let scroll_area_ids: Vec<NodeId> = core
+            .tree()
+            .nodes()
+            .filter(|n| matches!(&n.kind, NodeKind::ScrollArea(_)))
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(
+            scroll_area_ids.len(),
+            2,
+            "fixture must produce two ScrollAreas"
+        );
+        let non_empty_id = scroll_area_ids[0];
+        let empty_id = scroll_area_ids[1];
+
+        let layouts = layouts_for(&core);
+        let order = focus_order(core.tree(), &layouts);
+        assert_eq!(
+            order.len(),
+            3,
+            "the non-empty ScrollArea plus its button and text field; the \
+             empty ScrollArea contributes nothing: {order:?}"
+        );
+        assert_eq!(
+            order[0], non_empty_id,
+            "the non-empty ScrollArea must come before its own children"
+        );
+        assert!(
+            !order.contains(&empty_id),
+            "a ScrollArea with no children is not a Tab stop"
+        );
+    }
+
+    /// #495 review: [`scroll_area_for_key`] must resolve `focused_node`
+    /// itself as the key target whenever Tab last landed directly on a
+    /// `ScrollArea` (#390/#495's own Tab-stop rule) — its highest-priority
+    /// match, ahead of the focused-`TextField`-ancestor and cursor-hover
+    /// fallbacks (mirroring `WgpuApp::scroll_area_for_key`'s exact
+    /// precedence). With no `focused_node` and no focused `TextField` at
+    /// all, and `cursor: None`, it must resolve nothing.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn scroll_area_for_key_prefers_the_focused_scroll_area_itself() {
+        let (core, _button_id) = scroll_area_with_offscreen_button();
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, rect) = scroll_areas[0];
+
+        let resolved = scroll_area_for_key(core.tree(), &scroll_areas, Some(scroll_id), None);
+        assert_eq!(
+            resolved,
+            Some((scroll_id, rect)),
+            "a ScrollArea that is itself the focused node must resolve as the key target"
+        );
+
+        assert_eq!(
+            scroll_area_for_key(core.tree(), &scroll_areas, None, None),
+            None,
+            "with nothing focused, no focused TextField, and no cursor, there is no target"
+        );
+    }
+
+    /// #335 (ported to web by #495 review): with no `ScrollArea` directly
+    /// focused, [`scroll_area_for_key`] must still find the nearest
+    /// `ScrollArea` ancestor of the currently-focused `TextField` — so
+    /// paging a long form scrolls it the same way a native page would —
+    /// mirroring `WgpuApp::scroll_area_for_key`'s own second-priority
+    /// match.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn scroll_area_for_key_falls_back_to_the_focused_text_fields_scroll_area_ancestor() {
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, TextField};
+
+        let mut core =
+            CoreMikui::new().child(ScrollArea::new().class("h-16").child(TextField::new("hi")));
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, rect) = scroll_areas[0];
+
+        let field_id = core
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::TextField(_)))
+            .expect("fixture must contain the TextField")
+            .id;
+        core.tree_mut().focus_text_field(field_id);
+
+        let resolved = scroll_area_for_key(core.tree(), &scroll_areas, None, None);
+        assert_eq!(
+            resolved,
+            Some((scroll_id, rect)),
+            "the focused TextField's enclosing ScrollArea must resolve as the key target"
+        );
+    }
+
+    /// #335 (ported to web by #495 review): [`apply_key_to_scroll_area`]
+    /// must page the resolved `ScrollArea` exactly like
+    /// `WgpuApp::apply_key_to_scroll_area`'s own step sizes — ArrowDown/
+    /// ArrowUp by one wheel-line notch, PageDown/PageUp by one whole
+    /// viewport, Home/End straight to either end — and decline (return
+    /// `false`, leaving the offset untouched) once an end is already
+    /// reached or for a key it doesn't handle at all. This is the
+    /// regression #495 review actually asked for: before this, Tab could
+    /// land on a `ScrollArea` (#390/#495) and paint its focus ring, but
+    /// none of these keys did anything, so the event fell through
+    /// unconsumed to the browser's own native page scroll instead of
+    /// paging the box — [`CanvasApp::on_key_down`] is what gives the
+    /// caller (`event.prevent_default()`) the signal this return value
+    /// drives.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn apply_key_to_scroll_area_pages_through_every_key_and_declines_an_unhandled_one() {
+        let (core, _button_id) = scroll_area_with_offscreen_button();
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, rect) = scroll_areas[0];
+        let mut scroll_offsets: HashMap<NodeId, f32> = HashMap::new();
+
+        assert!(
+            apply_key_to_scroll_area(
+                &Key::Down,
+                scroll_id,
+                rect,
+                &output.scroll_content_lens,
+                &mut scroll_offsets,
+            ),
+            "ArrowDown must scroll the ScrollArea"
+        );
+        let after_down = scroll_offsets[&scroll_id];
+        assert!(after_down > 0.0);
+
+        assert!(
+            apply_key_to_scroll_area(
+                &Key::PageDown,
+                scroll_id,
+                rect,
+                &output.scroll_content_lens,
+                &mut scroll_offsets,
+            ),
+            "PageDown must scroll further than ArrowDown alone"
+        );
+        let after_page_down = scroll_offsets[&scroll_id];
+        assert!(after_page_down > after_down);
+
+        assert!(
+            apply_key_to_scroll_area(
+                &Key::Up,
+                scroll_id,
+                rect,
+                &output.scroll_content_lens,
+                &mut scroll_offsets,
+            ),
+            "ArrowUp must scroll back up by one line"
+        );
+        let after_up = scroll_offsets[&scroll_id];
+        assert!(after_up < after_page_down);
+
+        assert!(
+            apply_key_to_scroll_area(
+                &Key::PageUp,
+                scroll_id,
+                rect,
+                &output.scroll_content_lens,
+                &mut scroll_offsets,
+            ),
+            "PageUp must scroll back up further than ArrowUp alone"
+        );
+        assert!(scroll_offsets[&scroll_id] < after_up);
+
+        assert!(
+            apply_key_to_scroll_area(
+                &Key::End,
+                scroll_id,
+                rect,
+                &output.scroll_content_lens,
+                &mut scroll_offsets,
+            ),
+            "End must jump to the max offset"
+        );
+        let max_offset = scroll_offsets[&scroll_id];
+        assert!(max_offset > 0.0);
+
+        assert!(
+            apply_key_to_scroll_area(
+                &Key::Home,
+                scroll_id,
+                rect,
+                &output.scroll_content_lens,
+                &mut scroll_offsets,
+            ),
+            "Home must jump back to zero"
+        );
+        assert_eq!(scroll_offsets[&scroll_id], 0.0);
+
+        assert!(
+            !apply_key_to_scroll_area(
+                &Key::Home,
+                scroll_id,
+                rect,
+                &output.scroll_content_lens,
+                &mut scroll_offsets,
+            ),
+            "Home again, already at the start, must decline — nothing to consume"
+        );
+        assert!(
+            !apply_key_to_scroll_area(
+                &Key::Char('a'),
+                scroll_id,
+                rect,
+                &output.scroll_content_lens,
+                &mut scroll_offsets,
+            ),
+            "a key this function doesn't handle must decline, not panic or no-op-consume"
+        );
+    }
+
     /// #479: regression lock-in, not a bug fix — this exact scenario was
     /// reported as "repeated forward Tab presses get stuck oscillating
     /// between 2 of 3 enabled `TextField`s, never reaching the button row
@@ -5207,9 +5632,20 @@ mod tests {
     /// [`scroll_areas_into_view`] — the same testability split as every
     /// other `CanvasApp`-method test in this module (see this module's
     /// test-suite header comment for why no real `CanvasApp` can be
-    /// built here). Covers the forward Tab-in direction: nothing arrived
-    /// from after the canvas, so [`tab_in_entry`] lands on the first
-    /// (here, only) entry.
+    /// built here).
+    ///
+    /// #495 update: `scroll_area_with_offscreen_button`'s `ScrollArea` is
+    /// now a Tab stop in its own right (ahead of its button in document
+    /// order, same as the native `tab_reaches_and_scrolls_into_view_a_
+    /// button_scrolled_out_of_its_scroll_area` test this mirrors), so a
+    /// forward Tab-in (nothing arrived from after the canvas, so
+    /// [`tab_in_entry`] lands on the *first* entry) now lands on the
+    /// `ScrollArea` itself — already fully on screen, nothing to scroll
+    /// toward — not the button. The off-screen-scroll assertion this test
+    /// originally covered now exercises the *second* stop instead, via a
+    /// plain [`next_tab_focus`] forward step from the `ScrollArea`,
+    /// mirroring an ordinary in-canvas Tab press after Tab-in landed on
+    /// the container.
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn tab_in_forward_scrolls_the_first_off_screen_entry_into_view() {
         let (core, button_id) = scroll_area_with_offscreen_button();
@@ -5218,8 +5654,42 @@ mod tests {
         let (scroll_id, viewport) = scroll_areas[0];
 
         let order = focus_order(core.tree(), &output.layouts);
-        let entry = tab_in_entry(&order, false).expect("fixture has one focusable entry");
-        assert_eq!(entry, button_id, "the lone entry is the off-screen button");
+        let entry = tab_in_entry(&order, false).expect("fixture has focusable entries");
+        assert_eq!(
+            entry, scroll_id,
+            "the ScrollArea itself is now the first Tab stop, ahead of its button"
+        );
+
+        // `ancestor_scroll_areas` walks starting at `entry` itself, so a
+        // `ScrollArea` is its own (sole) ancestor here — but its own
+        // layout rect already equals its own viewport, so scrolling
+        // toward it is a no-op: Tab-in onto an already-on-screen
+        // container has nothing to scroll.
+        let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
+        let own_rect = output
+            .layouts
+            .iter()
+            .find(|l| l.node == entry)
+            .map(|l| l.rect)
+            .expect("the ScrollArea must have its own layout entry");
+        let mut scroll_offsets = HashMap::new();
+        let changed = scroll_areas_into_view(
+            &areas,
+            own_rect,
+            &mut scroll_offsets,
+            &output.scroll_content_lens,
+        );
+        assert!(
+            !changed,
+            "Tab-in onto the already-on-screen ScrollArea itself must not scroll anything"
+        );
+
+        // An ordinary in-canvas forward Tab press from here reaches the
+        // button next — the entry the original off-screen-scroll
+        // assertion below covers.
+        let entry = next_tab_focus(&order, Some(entry), false)
+            .expect("fixture has a second focusable entry");
+        assert_eq!(entry, button_id, "the button is the second Tab stop");
 
         let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
         let target_rect = output
@@ -5238,7 +5708,7 @@ mod tests {
         );
         assert!(
             changed,
-            "a forward Tab-in landing on an off-screen entry must scroll it into view"
+            "Tab landing on an off-screen entry must scroll it into view"
         );
         assert!(scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0);
 
