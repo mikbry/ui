@@ -120,8 +120,7 @@ mod tests {
     #[test]
     fn scroll_area_has_themed_scrollbar_rules() {
         assert!(
-            DEFAULT_COMPONENT_CSS
-                .contains("scrollbar-color: var(--border, #e4e4e7) var(--muted, #f4f4f5);"),
+            DEFAULT_COMPONENT_CSS.contains("scrollbar-color: var(--border, #e4e4e7) transparent;"),
             "DEFAULT_COMPONENT_CSS is missing a themed `scrollbar-color` rule on `.scroll-area`"
         );
         // `scrollbar-width: thin` must stay gated behind an `@supports
@@ -145,6 +144,32 @@ mod tests {
         assert!(
             DEFAULT_COMPONENT_CSS.contains(":where(.scroll-area)::-webkit-scrollbar-thumb"),
             "DEFAULT_COMPONENT_CSS is missing a `::-webkit-scrollbar-thumb` fallback for `.scroll-area`"
+        );
+    }
+
+    // #413: real shadcn/ui's `ScrollArea` scrollbar track is fully
+    // transparent — only the thumb carries a background color. mikui-web's
+    // track painted a visible `var(--muted)` gray band instead (both in the
+    // standard `scrollbar-color` track slot and the `::-webkit-scrollbar-
+    // track` fallback), confirmed by pixel-measuring shadcn-parity
+    // screenshots against shadcn's reference. Pins both track declarations
+    // to `transparent` so they can't silently regress back to a filled
+    // track.
+    #[test]
+    fn scroll_area_scrollbar_track_is_transparent() {
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains("scrollbar-color: var(--border, #e4e4e7) transparent;"),
+            "`.scroll-area`'s `scrollbar-color` track value must be `transparent`, matching shadcn/ui's reference ScrollArea"
+        );
+        assert!(
+            !DEFAULT_COMPONENT_CSS.contains("scrollbar-color: var(--border, #e4e4e7) var(--muted"),
+            "`.scroll-area`'s `scrollbar-color` track value regressed back to a `var(--muted)` fill"
+        );
+        let webkit_track_rule =
+            ":where(.scroll-area)::-webkit-scrollbar-track {\n    background-color: transparent;\n  }";
+        assert!(
+            DEFAULT_COMPONENT_CSS.contains(webkit_track_rule),
+            "`::-webkit-scrollbar-track`'s `background-color` must be `transparent`, matching shadcn/ui's reference ScrollArea"
         );
     }
 
