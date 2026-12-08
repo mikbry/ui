@@ -1473,18 +1473,59 @@ impl WgpuTheme {
                 label_style,
                 focus_ring_color: self.tokens.primary_ring,
             },
-            ButtonVariant::Outline => ButtonStyle {
-                idle_fill: self.tokens.muted,
-                idle_stroke: self.tokens.border.with_alpha(0.22),
-                idle_label: self.tokens.muted_foreground,
-                active_fill: self.tokens.primary.multiply_alpha(0.96),
-                active_stroke: self.tokens.surface,
-                active_label: self.tokens.primary_foreground,
-                corner_radius: corner_radius.max(self.tokens.spacing.radius_relaxed),
-                stroke_width,
-                label_style,
-                focus_ring_color: self.tokens.primary_ring,
-            },
+            // #482: real shadcn's outline recipe (`examples/shadcn-parity/
+            // shadcn.html`'s `data-variant="outline"` button, mirrored by
+            // `examples/shadcn-parity/mikui.css`'s `.btn-outline.parity-btn`
+            // rule) is `border bg-background ... text-foreground
+            // dark:border-input dark:bg-input/30` — a fill matching the page
+            // background (fully transparent in light mode) with a visible
+            // border, not the distinct `muted` gray swatch `idle_fill`
+            // resolved to pre-#482 (the same tone `Secondary`/`Ghost` use
+            // for their own idle fills, which read Outline as a solid
+            // filled button rather than an outlined one). The dark-mode-only
+            // `dark:bg-input/30` tint (`mikui.css`'s own `.dark .btn-outline`
+            // comment, #376) is the *same* light/dark split
+            // `WgpuTheme::input`'s own idle fill already resolves (#433) —
+            // this reuses that exact derivation (`input`'s own alpha *
+            // 0.30, corrected for this renderer's linear blend via
+            // `linear_alpha_for_srgb_blend`, then scaled by
+            // `input_idle_fill_opacity` so a light theme's `0.0` collapses
+            // it to fully transparent) rather than a flat `tokens.surface`
+            // literal, which would paint as a visible mismatched swatch
+            // wherever Outline sits on something other than the bare page
+            // background. `card_fill` is the backdrop
+            // `linear_alpha_for_srgb_blend` corrects against for the same
+            // reason `WgpuTheme::input`'s own idle fill uses it
+            // (`input_resolve`'s own doc comment): `examples/shadcn-parity`'s
+            // fixture renders its own Outline ("Cancel") button inside a
+            // Card footer, the same compositing backdrop as that module's
+            // `TextField`s.
+            // `idle_stroke: self.tokens.input` mirrors shadcn's own
+            // `border-input` in dark mode; light mode's `--input` already
+            // equals its `--border` (`examples/shadcn-parity`'s
+            // `light_theme()` sets both to the same value, matching
+            // `tokens.css`'s pinned `--input`/`--border` light values), so
+            // this needs no light/dark branch of its own.
+            ButtonVariant::Outline => {
+                let idle_fill_css_alpha = self.tokens.input.a * 0.30;
+                let idle_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
+                    self.tokens.input,
+                    self.tokens.card_fill,
+                    idle_fill_css_alpha,
+                ) * self.tokens.input_idle_fill_opacity;
+                ButtonStyle {
+                    idle_fill: self.tokens.input.with_alpha(idle_fill_alpha),
+                    idle_stroke: self.tokens.input,
+                    idle_label: self.tokens.surface_foreground,
+                    active_fill: self.tokens.primary.multiply_alpha(0.96),
+                    active_stroke: self.tokens.surface,
+                    active_label: self.tokens.primary_foreground,
+                    corner_radius: corner_radius.max(self.tokens.spacing.radius_relaxed),
+                    stroke_width,
+                    label_style,
+                    focus_ring_color: self.tokens.primary_ring,
+                }
+            }
             ButtonVariant::Secondary => ButtonStyle {
                 idle_fill: self.tokens.button_secondary_idle_fill,
                 idle_stroke: self.tokens.border.with_alpha(0.24),
@@ -1825,6 +1866,70 @@ mod tests {
             tokens.destructive.r > 0.9,
             "destructive's red channel must be near-saturated like shadcn's, got {}",
             tokens.destructive.r
+        );
+    }
+
+    /// #482: Outline's idle fill must stay a faint, near-transparent tint
+    /// derived from `input` (mirroring shadcn's `dark:bg-input/30`), not a
+    /// distinct gray swatch — pre-#482 this resolved to `tokens.muted`, the
+    /// same tone `Secondary`/`Ghost` use for their own idle fills, which
+    /// painted Outline as a solid filled button rather than a
+    /// transparent/white one with a visible border.
+    #[test]
+    fn button_style_outline_idle_fill_is_a_faint_input_tint_not_muted() {
+        let theme = WgpuTheme::default();
+        let outline = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+        assert_ne!(
+            outline.idle_fill, theme.tokens.muted,
+            "Outline's idle fill must not reuse the distinct `muted` gray swatch"
+        );
+        assert_eq!(
+            (
+                outline.idle_fill.r,
+                outline.idle_fill.g,
+                outline.idle_fill.b
+            ),
+            (
+                theme.tokens.input.r,
+                theme.tokens.input.g,
+                theme.tokens.input.b
+            ),
+            "Outline's idle fill must tint from `input`'s own hue, matching \
+             shadcn's `dark:bg-input/30` recipe"
+        );
+        assert!(
+            outline.idle_fill.a < 0.1,
+            "Outline's idle fill must stay a faint tint (shadcn's `/30` \
+             modifier is low-alpha, not a solid swatch), got alpha {}",
+            outline.idle_fill.a
+        );
+        assert_eq!(
+            outline.idle_stroke, theme.tokens.input,
+            "Outline's idle border must be the unmodified `input` token, matching \
+             shadcn's `dark:border-input` recipe"
+        );
+        assert_eq!(
+            outline.idle_label, theme.tokens.surface_foreground,
+            "Outline's idle label must match shadcn's `text-foreground` recipe"
+        );
+    }
+
+    /// #482 follow-up: a light theme's `input_idle_fill_opacity = 0.0`
+    /// (`examples/shadcn-parity`'s own `light_theme()`, mirroring
+    /// `WgpuTheme::input`'s own idle-fill seam, #433) must collapse
+    /// Outline's idle fill to fully transparent — shadcn's light-mode
+    /// recipe is `bg-background` with no tint at all, unlike dark mode's
+    /// `dark:bg-input/30`.
+    #[test]
+    fn button_style_outline_idle_fill_is_transparent_when_input_tint_is_disabled() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.input_idle_fill_opacity = 0.0;
+        let outline = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+        assert_eq!(
+            outline.idle_fill.a, 0.0,
+            "a light theme's disabled input tint must make Outline's idle fill \
+             fully transparent, got alpha {}",
+            outline.idle_fill.a
         );
     }
 
