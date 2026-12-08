@@ -1739,6 +1739,26 @@ mod tests {
              margin, not just barely — box height={}, content length={content_len}",
             scroll_area_rect.size.height,
         );
+        // #505: each row's own spec is `.parity-scroll-item`'s `py-2 px-3`
+        // (0.5rem = 8px top/bottom padding) around `text-sm` (14px) content
+        // — whose real shadcn line-height is 20px (`--text-sm--line-
+        // height: calc(1.25 / 0.875)`, the same ratio `WgpuTheme::
+        // input_text_style_for_width`'s own desktop branch already
+        // documents), not a flat `font_size * 1.25` (17.5px). Each row's
+        // rect height is therefore `20.0 + 8.0 * 2.0` = 36px — content_len
+        // is ten of these back to back (border-bottom hairlines paint
+        // *inset* within a row's own rect, per `render_text_borders`, so
+        // they add no extra height of their own). #505's own regression
+        // was this row pitch landing at a too-tight 33.5px (17.5 + 16),
+        // visibly squeezing an extra row into the same 192px box.
+        const EXPECTED_ROW_HEIGHT_PX: f32 = 36.0;
+        let row_height = content_len / 10.0;
+        assert!(
+            (row_height - EXPECTED_ROW_HEIGHT_PX).abs() < 0.5,
+            "row pitch must match the fixture's own `text-sm`/`py-2` spec \
+             ({EXPECTED_ROW_HEIGHT_PX}px/row), got {row_height}px/row \
+             (content_len={content_len})"
+        );
 
         // Font (#374 root cause #2): every button label must survive as a
         // real Slug glyph once a font is registered, mirroring

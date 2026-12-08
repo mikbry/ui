@@ -1649,6 +1649,13 @@ pub(crate) const SCROLLBAR_TRACK_WIDTH_PX: f32 = 8.0;
 /// retained offset yet) at the box's right edge, then walks children
 /// through the ordinary flow unmodified.
 ///
+/// (#505) Also paints a `rounded-md` bordered container — fill/stroke/
+/// corner radius from [`WgpuTheme::scroll_area_container`] — before the
+/// clip/children, matching shadcn's reference `ScrollArea` chrome (a
+/// `rounded-[inherit]` border, previously missing entirely: this
+/// function used to push only a hard rectangular [`Scene::push_clip`]
+/// scope and never painted any box of its own).
+///
 /// Scope decision (#328): the offset is always `0.0` here — wheel/drag/
 /// keyboard/gamepad input *on the promoted component* (the underlying
 /// `ScrollState` already supports all four per #194) is not wired into
@@ -1718,6 +1725,13 @@ fn render_scroll_area(
         .unwrap_or(rect.size.height);
     let mut state = ScrollState::new(content_len, rect.size.height);
     state.scroll_to(offset);
+
+    // #505: shadcn's reference `ScrollArea` is a `rounded-md` (8px)
+    // bordered container — painted before children/clip, the same
+    // paint-before-children order `render_card` uses for its own chrome,
+    // so a transparent-fill box never covers anything this box's own
+    // children paint on top of it.
+    card(ctx.scene, rect, ctx.theme.scroll_area_container());
 
     // #336: scissor every primitive this subtree emits to the ScrollArea's
     // own box — without this, a scrolled-past child simply paints past the
@@ -2627,6 +2641,26 @@ fn resolved_font_weight(style: &ResolvedStyle) -> FontWeight {
     }
 }
 
+/// Resolves a generic `Text` leaf's line height from its font size (#505).
+/// `font_size * 1.25` is a reasonable catch-all, but shadcn's own
+/// `--text-sm--line-height: calc(1.25 / 0.875)` (`WgpuTheme::
+/// input_text_style_for_width`'s own documented desktop branch, 14px /
+/// 20px, carries the same ratio) is *not* a flat 1.25 — it lands at
+/// `20.0`, not `17.5`. Every `Text` leaf sized `text-sm` (`TextSize::Sm`)
+/// or `TextVariant::Caption`/`Label` resolves to this same 14px, so this
+/// special-cases exactly that font size rather than changing the
+/// catch-all ratio for every other size too (#505's own regression was a
+/// list row's `text-sm` line pitch, not headings/body copy, which stay on
+/// the pre-existing approximation).
+fn text_line_height_px(font_size_px: f32) -> f32 {
+    const TEXT_SM_PX: f32 = 14.0;
+    const TEXT_SM_LINE_HEIGHT_PX: f32 = 20.0;
+    if (font_size_px - TEXT_SM_PX).abs() < f32::EPSILON {
+        return TEXT_SM_LINE_HEIGHT_PX;
+    }
+    (font_size_px * 1.25).max(font_size_px + 2.0)
+}
+
 fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
@@ -2652,26 +2686,20 @@ fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
 /// #528: `ResolvedStyle::leading_none` (`leading-none`, Tailwind's
 /// `line-height: 1`) was parsed by `mikui_runtime::style::StyleClass` but
 /// had no consumer here — every `Text` line-height fell back to the generic
-/// `font_size * 1.25` ratio regardless. shadcn's real `CardTitle` recipe
-/// carries `leading-none` explicitly (not inherited, unlike its missing
-/// text-size utility), so a font-size-only fix left the canvas pane's title
-/// row taller than shadcn's (17.5px vs. an exact 14px at `text-sm`),
-/// shifting the description/footer rows below it down relative to shadcn's
-/// layout even once the glyph size itself matched.
-///
-/// Deliberately *not* factored into a shared `text_line_height_px(font_size)`
-/// helper here: #513 (open, unmerged) independently introduces a
-/// same-named, same-purpose free function with a different signature (a
-/// 14px-special-case lookup, no `style` parameter) at these same two call
-/// sites. Keeping this `leading_none` branch inlined avoids a hard
-/// same-identifier collision regardless of merge order — whichever PR lands
-/// second only has to fold this `if` around its own generic-ratio call, not
-/// pick between two conflicting definitions of one name.
+/// ratio regardless. shadcn's real `CardTitle` recipe carries `leading-none`
+/// explicitly (not inherited, unlike its missing text-size utility), so a
+/// font-size-only fix left the canvas pane's title row taller than shadcn's
+/// (17.5px vs. an exact 14px at `text-sm`), shifting the description/footer
+/// rows below it down relative to shadcn's layout even once the glyph size
+/// itself matched. #513's `text_line_height_px` is the pre-existing generic
+/// ratio call (its own 14px special-case included) — folded in here as the
+/// `else` branch rather than duplicated, per that function's own doc for
+/// why it isn't just `font_size * 1.25` outright.
 fn leading_none_line_height_px(font_size: f32, style: &ResolvedStyle) -> f32 {
     if style.leading_none {
         font_size
     } else {
-        (font_size * 1.25).max(font_size + 2.0)
+        text_line_height_px(font_size)
     }
 }
 
@@ -3860,6 +3888,68 @@ mod tests {
         );
     }
 
+    /// #505: `render_scroll_area` must paint a rounded border/background
+    /// container — previously it painted no box of its own at all, just a
+    /// hard rectangular clip scope. Checks both lanes `components::card`
+    /// can resolve through (mirroring `card.rs`'s own
+    /// `card_emits_a_fill_path_and_a_border_annulus_path` /
+    /// `card_emits_a_single_filled_quad` split): a stroked `Quad` with a
+    /// nonzero `corner_radii` off `slug`, or a fill + border `VectorPath`
+    /// pair under the default `slug` feature — and that whichever one it
+    /// is, it paints *before* the `PushClip` scope (same paint-before-
+    /// children order [`render_card`] uses for its own chrome), not after.
+    #[test]
+    fn scroll_area_paints_a_rounded_border_container_before_its_clip_scope() {
+        let core =
+            CoreMikui::new().child(ScrollArea::new().class("h-16").child(CoreText::new("row")));
+        let out = walk(&core);
+
+        let clip_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushClip(_)))
+            .expect("a ScrollArea must open a PushClip scope");
+        let expected_radius = WgpuTheme::default().scroll_area_container().corner_radius;
+        assert!(
+            expected_radius > 0.0,
+            "precondition: the container style itself must carry a nonzero radius"
+        );
+
+        #[cfg(not(feature = "slug"))]
+        {
+            let border = out.scene.primitives[..clip_index]
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q),
+                    _ => None,
+                })
+                .expect("a border Quad must paint before the clip scope");
+            assert!(
+                border.stroke.is_some(),
+                "the container chrome must stroke a border"
+            );
+            assert_eq!(
+                border.corner_radii,
+                CornerRadii::all(expected_radius),
+                "the container's corner radius must match scroll_area_container()"
+            );
+        }
+        #[cfg(feature = "slug")]
+        {
+            let paths: Vec<_> = out.scene.primitives[..clip_index]
+                .iter()
+                .filter(|p| matches!(p, Primitive::VectorPath(_)))
+                .collect();
+            assert_eq!(
+                paths.len(),
+                2,
+                "the container chrome must paint a fill path and a separate \
+                 border annulus path (see components::card's own vector lane)"
+            );
+        }
+    }
+
     /// #328: `NodeKind::ScrollArea` paints the promoted scrollbar chrome
     /// (via `components::scroll_area`/`scrollbar`, #194) and clamps its
     /// own box to an explicit `h-16`, while every child still renders in
@@ -3888,7 +3978,21 @@ mod tests {
             .iter()
             .filter(|p| matches!(p, Primitive::Quad(_)))
             .count();
-        assert_eq!(quads, 2, "scroll area must paint a track + thumb quad");
+        // #505: every `ScrollArea` now also paints its own rounded
+        // border/background container chrome before the clip/children —
+        // a `Quad` under the triangulated (non-`slug`) lane `card()` uses,
+        // same as the track + thumb below; under the default `slug`
+        // feature it paints as a `VectorPath` pair instead (see
+        // `components::card`'s own lane split), so this count only grows
+        // off `slug`.
+        #[cfg(feature = "slug")]
+        let expected_quads = 2;
+        #[cfg(not(feature = "slug"))]
+        let expected_quads = 3;
+        assert_eq!(
+            quads, expected_quads,
+            "scroll area must paint its #505 container chrome (off `slug`) plus a track + thumb quad"
+        );
 
         let texts = text_primitives(&out.scene);
         assert_eq!(texts.len(), 5, "every child must still render");
@@ -6554,10 +6658,22 @@ mod tests {
             .iter()
             .filter(|p| matches!(p, Primitive::Quad(_)))
             .count();
+        // #505: an empty `ScrollArea` still paints its own static border/
+        // background container chrome (unconditional, like `render_card`'s
+        // own background — see `render_scroll_area`'s doc comment) even
+        // though it never paints scrollbar chrome or (this test's real
+        // assertion) a focus ring. Off `slug`, that container chrome is a
+        // `Quad`; under the default `slug` feature it's a `VectorPath`
+        // pair instead, so only the non-`slug` lane's expected count grows.
+        #[cfg(feature = "slug")]
+        let expected_quads = 0;
+        #[cfg(not(feature = "slug"))]
+        let expected_quads = 1;
         assert_eq!(
-            quads, 0,
+            quads, expected_quads,
             "an empty ScrollArea paints no scrollbar chrome and, even with \
-             `ctx.focused_node` naming it, no focus ring either"
+             `ctx.focused_node` naming it, no focus ring either (only its \
+             own #505 container chrome, off `slug`)"
         );
     }
 
