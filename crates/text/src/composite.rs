@@ -725,7 +725,18 @@ impl FontProvider for SfntProvider {
         // (within anti-aliasing/pixel-snap noise) the ~2px vertical gap
         // #532's own pixel measurement found between `shadcn.html` and
         // `webgpu.html`'s canvas pane.
-        let half_leading = ((line_height - (sfnt_ascent + sfnt_descent)) / 2.0).max(0.0);
+        //
+        // CSS 2's half-leading is explicitly signed, not a non-negative
+        // slack: https://www.w3.org/TR/CSS2/visudet.html#leading. A
+        // `line-height` at or below `ascent + descent` (e.g. `leading-none`
+        // on a bold face, where the bold's hhea ascent/descent run wider
+        // than the regular weight the `text-*` utility was sized against)
+        // produces *negative* half-leading, and a browser pulls the
+        // baseline up to match. Clamping to zero here (the original #532
+        // revision) silently fell back to the pre-fix "top of ascent"
+        // placement for exactly this case — right where #532 says the bug
+        // lives — so no `.max(0.0)`.
+        let half_leading = (line_height - (sfnt_ascent + sfnt_descent)) / 2.0;
 
         let bmp_scale = bitmap_scale(spec.font_size_px);
         let bmp_advance = GLYPH_ADVANCE_PX * bmp_scale;
@@ -2215,5 +2226,67 @@ mod tests {
             runs[1].origin_x_px + runs[1].glyphs[0].x_advance_px,
             "no kerning carried across the fallback run"
         );
+    }
+
+    // ---- #532: half-leading is signed, not clamped to non-negative --------
+
+    /// Register the shared synthetic fixture and build a [`LayoutSpec`] with
+    /// `font_size_px == units_per_em` (font-unit scale exactly 1.0, so the
+    /// fixture's `hhea` ascender/descender of 800/-200 read directly as
+    /// pixels) and the given `line_height_px`.
+    fn half_leading_fixture(line_height_px: f32) -> (CompositeTextSystem, LayoutSpec) {
+        use crate::sfnt::test_support::{synth_font_with_extra, triangle_glyf, windows_name_table};
+
+        let bytes = synth_font_with_extra(
+            &triangle_glyf(),
+            vec![(*b"name", windows_name_table(&[(1, "HalfLeading")]))],
+        );
+        let mut sys = CompositeTextSystem::new();
+        let id = sys.register_sfnt_face(bytes, 0).unwrap();
+        let face = sys.sfnt_face(id).unwrap().clone();
+        let spec = LayoutSpec {
+            font_id: id,
+            font_size_px: face.units_per_em() as f32,
+            line_height_px,
+            ..Default::default()
+        };
+        (sys, spec)
+    }
+
+    #[test]
+    fn half_leading_is_zero_when_line_height_equals_ascent_plus_descent() {
+        // Fixture: ascender 800 + descender 200 == 1000 == units_per_em, so
+        // `line_height_px` at the same 1000 makes half-leading exactly 0 —
+        // the baseline sits at a flat `ascent` below the line top, same as
+        // before #532.
+        let (sys, spec) = half_leading_fixture(1000.0);
+        let runs = sys.layout("A", &spec, None);
+        assert_eq!(runs[0].line_y_baseline_px, 800.0);
+    }
+
+    #[test]
+    fn half_leading_is_positive_when_line_height_exceeds_ascent_plus_descent() {
+        // 1400 line-height leaves 400 of slack, split 200 above / 200 below
+        // per CSS 2's half-leading — this is #532's main fix, already
+        // covered implicitly by the shadcn-parity measurement, asserted
+        // here directly against the fixture's exact integer metrics.
+        let (sys, spec) = half_leading_fixture(1400.0);
+        let runs = sys.layout("A", &spec, None);
+        assert_eq!(runs[0].line_y_baseline_px, 1000.0);
+    }
+
+    #[test]
+    fn half_leading_is_negative_when_line_height_is_tighter_than_ascent_plus_descent() {
+        // CSS 2 (https://www.w3.org/TR/CSS2/visudet.html#leading) defines
+        // half-leading as `(line_height - (ascent + descent)) / 2` with no
+        // floor at zero: a `line-height` tighter than the face's own
+        // ascent+descent (e.g. `leading-none` on a face whose hhea metrics
+        // run wider than the size it was styled at) pulls the baseline
+        // *up* past a flat `ascent` offset, not just down to it. Clamping
+        // this to 0.0 (the original #532 revision) silently re-introduced
+        // the pre-#532 "pin to the ascent" placement for exactly this case.
+        let (sys, spec) = half_leading_fixture(700.0);
+        let runs = sys.layout("A", &spec, None);
+        assert_eq!(runs[0].line_y_baseline_px, 650.0);
     }
 }
