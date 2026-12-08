@@ -1738,8 +1738,28 @@ impl CanvasApp {
         // `viewport_len`), so this placeholder is correct here regardless.
         let mut state = ScrollState::new(f32::MAX / 4.0, 0.0);
         state.scroll_to(before);
+        // #513 review round 11: `DOM_DELTA_PAGE`'s "one page" must be the
+        // real border-inset content viewport's height, not `scroll_rect`'s
+        // outer box height — same border-exclusion bug this round's other
+        // findings close for scroll extent/content clip/etc., just at the
+        // one wheel-delta call site that still read the outer rect
+        // directly instead of resolving `self.scroll_viewports`.
+        let viewport_height = self
+            .scroll_viewports
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or_else(|| {
+                ScrollAreaViewport::new(
+                    scroll_rect,
+                    self.theme.scroll_area_container().corner_radius,
+                    self.theme.tokens.spacing.stroke_width_hairline,
+                )
+            })
+            .rect
+            .size
+            .height;
         state.apply_wheel(
-            Self::wheel_delta(delta_y, delta_mode, scroll_rect.size.height),
+            Self::wheel_delta(delta_y, delta_mode, viewport_height),
             Self::WHEEL_LINE_HEIGHT_PX,
         );
         self.scroll_offsets.insert(scroll_id, state.offset());

@@ -5587,6 +5587,52 @@ mod tests {
         );
     }
 
+    /// #513 review round 11: an auto-width (no explicit `w-*`) `ScrollArea`
+    /// used to size its own box to its content's natural width alone —
+    /// `natural_width`'s container arm didn't add `scroll_area_inset`,
+    /// unlike `layout_container`'s own box_width (round 9) — so a `w-80`
+    /// child stayed 320px wide while its viewport shrank to 318px by the
+    /// border, clipping its side edges despite ample room in the 800px-wide
+    /// flex row around it. `natural_width`/`min_content_width`'s own
+    /// ScrollArea arms now add the same inset `layout_container` does.
+    #[test]
+    fn auto_width_scroll_area_in_a_flex_row_grows_to_fit_its_child_plus_the_border() {
+        let core = CoreMikui::new().child(
+            View::new().class("flex").child(
+                ScrollArea::new()
+                    .class("h-16")
+                    .child(View::new().class("w-80 h-8")),
+            ),
+        );
+        let flex_row_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let scroll_id = core.tree().get(flex_row_id).unwrap().children[0];
+        let row_id = core.tree().get(scroll_id).unwrap().children[0];
+        let out = walk(&core);
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("scroll layout")
+            .rect;
+        let row_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == row_id)
+            .expect("row layout")
+            .rect;
+        let theme = WgpuTheme::default();
+        let border_width = theme.tokens.spacing.stroke_width_hairline;
+
+        assert_eq!(
+            scroll_rect.size.width,
+            row_rect.size.width + border_width * 2.0,
+            "an auto-width ScrollArea's own box must grow to fit its \
+             content plus the border on both sides, not the content \
+             alone — otherwise its viewport ends up narrower than the \
+             content it was sized from"
+        );
+    }
+
     /// The `origin`/`size`-carrying rect of any primitive that has one, or
     /// `None` for `PushClip`/`PopClip` and other geometry-free primitives.
     /// Local to this test module — used to find the subtree's own
