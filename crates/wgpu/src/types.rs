@@ -172,8 +172,8 @@ pub struct Text {
 /// the untouched source text one-to-one, but the bitmap lane's own `cluster`
 /// is renumbered per line after that line-breaker's unconditional
 /// leading-whitespace strip. Each lane's own expansion
-/// ([`crate::tessellation::tessellate_text`] for bitmap,
-/// [`crate::slug_text::expand_text_primitive`] for Slug) is responsible for
+/// (`tessellation::tessellate_text` for bitmap,
+/// `slug_text::expand_text_primitive` for Slug) is responsible for
 /// translating its own glyphs' `cluster` back into this shared
 /// `text.content`-char-index space before comparing against `range` — a
 /// cluster `c`, once translated, repaints `color` when `range.contains(&c)`.
@@ -187,7 +187,7 @@ pub struct TextSelection {
 }
 
 impl Text {
-    /// Per-glyph fill color for [`crate::tessellation::tessellate_text`] and
+    /// Per-glyph fill color for `tessellation::tessellate_text` and
     /// the Slug lane's own [`crate::slug_text::expand_slug_text`] — the one
     /// place both lanes resolve [`Self::selection`] against a glyph's
     /// `cluster`, so they can never disagree on which glyphs recolor.

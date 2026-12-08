@@ -117,7 +117,7 @@ pub fn place_slug_run(
 }
 
 /// [`place_slug_run`], generalized to a per-glyph `color_for` (#504 review)
-/// instead of one flat [`Color`] for the whole run — [`expand_text_primitive`]
+/// instead of one flat [`Color`] for the whole run — `expand_text_primitive`
 /// is the one caller that needs this, to recolor just the glyphs a
 /// [`Text::selection`] range covers without a second, independently-laid-out
 /// run (see that field's own doc for why). [`place_slug_run`] itself stays a
