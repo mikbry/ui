@@ -2227,8 +2227,17 @@ mod tests {
     /// `SlugRunResult::bitmap_fallback` with `fallback_char: Some('…')`,
     /// the exact combination (`is_synthesized` *and* bitmap-fallback) the
     /// per-glyph fallback call site's own `selection_position_matches`
-    /// branch (boundary, not cluster) has to get right. Asserts the same
-    /// per-pixel invariant as the "í" test above, through the real
+    /// branch (boundary, not cluster) has to get right — confirmed via
+    /// break-and-confirm-fail against forcing `is_synthesized = false` at
+    /// that call site, not against the per-pixel clip itself: in this
+    /// particular 40px fixture, every selection pair that reaches the
+    /// ellipsis at all already produces a highlight wide enough to cover
+    /// its whole bitmap cell, so (unlike the "í" sweep above) this test
+    /// can't by itself distinguish per-pixel clipping from an
+    /// all-or-nothing rule here — it guards the boundary-routing branch,
+    /// and the per-pixel mechanism is covered generally by the "í" sweep
+    /// and the direct `pixel_falls_in_highlight` unit test instead.
+    /// Asserts the same invariant as the "í" test above, through the real
     /// `text_field_editable` pipeline with Lato and a field narrow enough
     /// to force truncation.
     #[cfg(feature = "slug")]
@@ -2342,10 +2351,7 @@ mod tests {
         assert!(
             full_extent.is_some(),
             "selecting the whole value (highlight {full_highlight:?}) must \
-             recolor at least one pixel of the ellipsis — an \
-             all-or-nothing rule would leave a trailing synthesized glyph \
-             permanently unselectable whenever its own bitmap cell is \
-             wider than the highlight can ever reach"
+             recolor at least one pixel of the ellipsis"
         );
     }
 
@@ -2439,7 +2445,7 @@ mod tests {
         const SNAP_TOLERANCE_PX: f32 = 0.5;
         for device_pixel_ratio in [1.0, 2.0] {
             for start in 0..value.len() {
-                for end in (start + 1)..value.len() {
+                for end in (start + 1)..=value.len() {
                     let (selected_extent, _, highlight) = probe(start, end, device_pixel_ratio);
                     if let Some((min_x, max_x)) = selected_extent {
                         assert!(

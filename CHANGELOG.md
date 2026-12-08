@@ -373,20 +373,13 @@ breaking changes can land on minor bumps).
   (`text.rect.origin.x + run.origin_x_px + glyph.x_px` through one
   `x_advance_px` past it) before recoloring it; the boundary-straddle
   check from the second/third follow-up reviews above still gates it
-  too. Each rendering lane's own per-glyph color resolution (the Slug
-  branch's `color_for` closure, the whole-run
-  `bitmap_fallback_span_with_selection`, and the bitmap lane's
-  `tessellate_text`, where this is inert today since `BitmapTextSystem`
-  never marks a glyph synthesized) now computes this cell from the
-  glyph's own run origin before resolving color. New regression tests
-  cover the reviewer's own exact repro (`text_field.rs`) and update the
-  two existing ellipsis-selection sweeps' own predicate from leading-edge
-  to full-advance containment. **Superseded by the fifth follow-up
-  review below**: `bitmap_fallback_span_with_selection` and
-  `tessellate_text` no longer compute this synthesized cell at all —
-  both lanes' color resolution for the bitmap path was replaced by
-  per-output-pixel clipping; only the Slug branch's `color_for` closure
-  still works this way.
+  too. The Slug lane's own `color_for` closure (the only call site that
+  still resolves color this way after the fifth follow-up review below
+  replaced the bitmap path's own resolution with per-output-pixel
+  clipping) computes this cell from the glyph's own run origin before
+  resolving color. New regression tests cover the reviewer's own exact
+  repro (`text_field.rs`) and update the two existing ellipsis-selection
+  sweeps' own predicate from leading-edge to full-advance containment.
 - **`mikui-wgpu`'s bitmap-fallback glyphs inherited a color resolved
   against the wrong geometry, recoloring past the real selection highlight
   (#504 fifth follow-up review — same bug family as the fourth round's
@@ -426,8 +419,6 @@ breaking changes can land on minor bumps).
   shader with no per-output-pixel path) is unchanged — `Text::
   glyph_is_selected`/`glyph_color` still exist for it, now `#[cfg(feature
   = "slug")]`-gated since the bitmap lane no longer calls either.
-  `BitmapFallbackGlyph`'s `color` field (added, then never shipped, by
-  the fourth follow-up review above) is removed as dead weight.
 
   Swept every other glyph-recoloring site in `slug_text.rs`/`types.rs`
   for the same class of bug and found two more distinct cases, both now
@@ -447,15 +438,29 @@ breaking changes can land on minor bumps).
   `TextRenderClass::Bitmap` directly) was also swept, now that the
   per-pixel clip runs on every selected bitmap-lane glyph rather than
   only extraction-failure fallbacks — already self-consistent before
-  this round, confirmed to stay so at two `device_pixel_ratio`s. New
-  regression tests cover all four cases, each verified to fail against a
-  reverted (no per-pixel clipping, or no `is_synthesized` distinction)
-  version of this fix before it landed, and each sweeps every selection
-  pair over several fixture values rather than checking only two fixed
-  points — in particular, a *solo trailing* "í"/"…" with nothing after
-  it to stretch the highlight past its own wider bitmap cell, the exact
-  scenario an all-or-nothing design (the first one tried, before this
-  per-pixel redesign) would have left permanently unselectable.
+  this round, confirmed to stay so at two `device_pixel_ratio`s.
+
+  New regression tests cover all four cases, each sweeping every
+  selection pair over several fixture values rather than checking only
+  two fixed points. The "í" sweep (ordinary extraction failure) is
+  verified to fail against *both* a reverted flat-color resolution (the
+  original bug) and a reverted all-or-nothing containment check —
+  including a *solo trailing* "í" with nothing after it to stretch the
+  highlight past its own wider bitmap cell, the exact scenario an
+  all-or-nothing design (the first one tried, before this per-pixel
+  redesign) would have left permanently unselectable. The "…" sweep
+  (synthesized extraction failure) is narrower than that: in its
+  specific 40px fixture, every selection pair that reaches the ellipsis
+  at all already produces a highlight wide enough to cover its whole
+  bitmap cell, so it can't by itself distinguish per-pixel clipping from
+  all-or-nothing there — it is instead verified to fail against forcing
+  `is_synthesized = false` at the per-glyph fallback call site, guarding
+  that this case is routed through the boundary (not cluster) char-index
+  test; the per-pixel mechanism itself is covered by the "í" sweep and a
+  new direct unit test on `tessellation::pixel_falls_in_highlight`. The
+  "M中" and pure-bitmap tests are affirmative-only (both already pass on
+  pre-round-5 code, since this case needed no code change), not
+  break-and-confirm-fail regressions.
 - **`mikui-wgpu`'s selection highlight used the wrong/gray color in both
   themes instead of shadcn's solid black/white blocks, and selected text
   itself never recolored (#504).** `light_theme()` never overrode

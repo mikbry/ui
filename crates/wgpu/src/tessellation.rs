@@ -710,6 +710,62 @@ mod tests {
         assert!(tessellate_primitives(&prims, &system, 1.0).is_empty());
     }
 
+    /// Fifth follow-up review: a half-pixel epsilon on `pixel_falls_in_
+    /// highlight`'s inclusive upper bound would let a pixel centered at
+    /// `highlight_x.end + 0.5` — a column `[end, end + 1)` sitting
+    /// entirely outside the real highlight — pass as selected, the same
+    /// class of off-by-a-whole-pixel overshoot this round's fix exists to
+    /// close, just shrunk to 1px. None of the end-to-end sweeps elsewhere
+    /// in this round can pin this directly: they only exercise glyphs
+    /// whose own ink happens to land away from this exact sub-pixel
+    /// boundary, so this tests the helper itself, in isolation, at the
+    /// exact boundary a half-pixel epsilon gets wrong.
+    #[test]
+    fn pixel_falls_in_highlight_treats_the_range_as_half_open() {
+        let text = |highlight_x: std::ops::Range<f32>| Text {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 20.0)),
+            content: "x".into(),
+            style: WgpuTheme::default().body_style(),
+            selection: Some(crate::types::TextSelection {
+                range: 0..1,
+                color: Color::rgb(1.0, 0.0, 0.0),
+                highlight_x,
+            }),
+        };
+
+        // Upper bound: a pixel's column [11, 12) sits fully inside
+        // 10.0..12.3, but [12, 13) sits fully outside it even though its
+        // center (12.5) is within half a pixel of 12.3.
+        let near_end = text(10.0..12.3);
+        assert!(
+            pixel_falls_in_highlight(&near_end, 11.0),
+            "pixel column [11, 12), entirely inside 10.0..12.3, must count \
+             as selected"
+        );
+        assert!(
+            !pixel_falls_in_highlight(&near_end, 12.0),
+            "pixel column [12, 13) sits entirely outside highlight \
+             10.0..12.3 — a half-pixel epsilon on the upper bound would \
+             wrongly pass this"
+        );
+
+        // Lower bound, mirrored: a pixel's column [10, 11) sits fully
+        // outside 10.6..20.0 even though its center (10.5) is within half
+        // a pixel of 10.6, but [11, 12) sits fully inside it.
+        let near_start = text(10.6..20.0);
+        assert!(
+            !pixel_falls_in_highlight(&near_start, 10.0),
+            "pixel column [10, 11) sits entirely outside highlight \
+             10.6..20.0 — a half-pixel epsilon on the lower bound would \
+             wrongly pass this"
+        );
+        assert!(
+            pixel_falls_in_highlight(&near_start, 11.0),
+            "pixel column [11, 12), entirely inside 10.6..20.0, must count \
+             as selected"
+        );
+    }
+
     #[test]
     fn different_icon_ids_render_genuinely_different_silhouettes() {
         // Regression (#191 review): `tessellate_icon` used to ignore

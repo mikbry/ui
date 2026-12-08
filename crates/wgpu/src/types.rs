@@ -308,7 +308,12 @@ impl Text {
     /// unlike this function's single all-or-nothing check, that path can
     /// clip a glyph's rendered geometry down to the exact overlap with
     /// `highlight_x`, pixel by pixel, rather than only ever keeping or
-    /// discarding the glyph's full cell.
+    /// discarding the glyph's full cell. `pixel_cell` is `None` for an
+    /// ordinary, successfully-extracted Slug glyph: its painted position
+    /// provably matches `highlight_x`'s own measurement (same SFNT
+    /// metrics in both the measuring and this rendering pass), so the
+    /// char-index test alone is already exact for it, and skipping the
+    /// pixel check isn't a shortcut, it's a no-op.
     ///
     /// A glyph recolors only when *both* checks that apply hold: the
     /// char-index test above, **and** — only when `pixel_cell` is `Some`
