@@ -884,6 +884,38 @@ try {
     console.log(`PASS: #result's vertical position (top: ${resultTop}px) tracks the mounted content's actual height (${contentHeight}px), not the viewport/canvas.height (${size.height}px), at a 900x1000 window with shorter-than-viewport content`);
   }
 
+  // 23. `#result` must stay reachable by scroll once its `top` became a
+  // content-relative coordinate (check 22, #518 review): at a viewport
+  // *shorter* than the content (1280x500 -- the same short window check 5
+  // already uses to exercise the canvas's own grow-to-content write,
+  // #374 review round 5), `#result`'s `top` lands below the fold. A
+  // `position: fixed` `#result` would stay stuck there regardless of
+  // scrolling (fixed elements never move with page scroll) -- the exact
+  // regression a prior round of this fix introduced by making `top` a
+  // content coordinate while leaving `position: fixed` in place.
+  // `?testResultScrollReachable=1` (webgpu.html) scrolls the document to
+  // its own bottom and reports whether `#result`'s post-scroll
+  // `getBoundingClientRect()` actually intersects the viewport.
+  {
+    const dom = await dumpDom(chrome, `${base}?testResultScrollReachable=1`, { windowSize: '1280,500' });
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`short-window scroll-reachability run did not mount cleanly\n${dom}`);
+    }
+    const styleHeight = canvasStyleHeightPx(dom);
+    if (styleHeight === null || styleHeight <= 500) {
+      throw new Error(`expected the canvas to have grown past the 500px viewport (#374 review round 5) so this check actually exercises scrolling past the fold, got canvas style height ${styleHeight}\n${dom}`);
+    }
+    const resultTop = resultTopPx(dom);
+    if (resultTop === null || resultTop <= 500) {
+      throw new Error(`expected #result's top (${resultTop}) to land below the 500px viewport -- otherwise this check isn't exercising the below-the-fold case at all\n${dom}`);
+    }
+    const visibleAfterScroll = dataAttr(dom, 'result-visible-after-scroll');
+    if (visibleAfterScroll !== 'true') {
+      throw new Error(`expected #result (top: ${resultTop}px) to be reachable by scrolling the document to its own bottom -- got data-result-visible-after-scroll="${visibleAfterScroll}" (a 'position: fixed' #result would never move with page scroll and would fail this permanently)\n${dom}`);
+    }
+    console.log(`PASS: #result (top: ${resultTop}px, below the 500px viewport) scrolls into view when the document scrolls to its own bottom, instead of staying fixed in place`);
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();

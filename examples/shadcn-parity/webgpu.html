@@ -98,9 +98,26 @@
      rebuild_and_render's write, see that method's doc for why
      `canvas.height` itself can't be read for this instead), landing at
      the mounted content's own bottom edge the way shadcn.html's in-flow
-     `#result` does — not the viewport's. */
+     `#result` does — not the viewport's.
+
+     #518 review: `position: absolute`, not `#429`'s original `fixed` —
+     `top` is now a *content*-relative coordinate (distance from
+     `#mikui-canvas`'s own top, which sits flush with the document's own
+     top: `body { margin: 0; padding: 0 }` above, and the canvas is the
+     first element in flow), not a viewport-relative one. A `fixed`
+     element never scrolls with the document, so whenever the mounted
+     content is *taller* than the viewport (the existing 1280x500
+     smoke-test window, for one) that `top` value lands below the visible
+     window permanently, with no way to scroll it into view. `absolute`
+     keeps this element out of flow the same way `fixed` did — still no
+     in-flow sibling, so `#429`'s original no-spurious-scrollbar concern
+     doesn't reapply — but resolves `top`/`left` against the document
+     (the initial containing block, since nothing above this element is
+     itself `position`ed) instead of the viewport, so it scrolls into
+     view with the rest of the page precisely when the content is taller
+     than the viewport, i.e. exactly the case this needs to handle. */
   #result {
-    position: fixed; left: 24px; bottom: 0;
+    position: absolute; left: 24px; bottom: 0;
     font-size: 1em;
     pointer-events: none;
   }
@@ -122,10 +139,11 @@
     const result = document.querySelector('#result');
     const params = new URLSearchParams(location.search);
 
-    // #518: `#result` is `position: fixed` (see the `#429` comment above)
-    // so it has no normal in-flow way to land at the mounted content's own
-    // bottom edge the way shadcn.html's in-flow `#result` does — it must be
-    // positioned explicitly instead. `canvas.height` (the HTML attribute)
+    // #518: `#result` is out of flow (`position: absolute`, see the
+    // `#429`/`#518` comments above) so it has no normal in-flow way to
+    // land at the mounted content's own bottom edge the way shadcn.html's
+    // in-flow `#result` does — it must be positioned explicitly instead.
+    // `canvas.height` (the HTML attribute)
     // can't be read for this: `#mikui-canvas` is `height: 100vh;
     // min-height: 100vh` (`#374`'s own comment above), and
     // `CanvasApp::rebuild_and_render`'s write to it is grow-only and never
@@ -360,6 +378,26 @@
         // in this frame, not just that `mount` was told to use one.
         document.documentElement.dataset.hasSlugFont = String(debug_has_slug_font());
         document.documentElement.dataset.lastFrameSlugBytes = String(debug_last_frame_slug_bytes());
+
+        // `?testResultScrollReachable=1` (webgpu-smoke.mjs only, #518 review):
+        // regression coverage for `#result`'s `position: absolute` (see the
+        // `#518` comment on that rule above) — scrolls the document to its
+        // own bottom and reads `#result`'s post-scroll
+        // `getBoundingClientRect()`. A `fixed` element never moves with
+        // page scroll, so whenever the mounted content is taller than the
+        // viewport (this test's own short `--window-size`, chosen so the
+        // canvas's content-driven grow-to-height write, #374 review round
+        // 5, actually pushes the document past the window) it would stay
+        // stuck below the fold permanently, with no amount of scrolling
+        // ever bringing it into `rect`'s positive-height intersection with
+        // the viewport; `absolute` scrolls into view with the rest of the
+        // page's content, same as shadcn.html's own in-flow `#result`.
+        if (params.get('testResultScrollReachable') === '1') {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          const rect = result.getBoundingClientRect();
+          document.documentElement.dataset.resultVisibleAfterScroll =
+            String(rect.bottom > 0 && rect.top < window.innerHeight);
+        }
 
         // `?testInput=1` (webgpu-smoke.mjs only): exercises two pointer-input
         // edge cases that need no prior page state and leave no visible
