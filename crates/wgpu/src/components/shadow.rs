@@ -141,26 +141,47 @@ fn push_shadow_layer(
 /// pure `spread` (`blur_radius: 0.0`) is itself a hard-edged expansion with
 /// no blur, so that case still emits exactly the one rect it always did —
 /// unchanged, and still what `shadow_vector_gpu.rs`'s `blur_radius: 0.0`
-/// fixture pins. Once `blur_radius` is positive, [`BLUR_LAYERS`] concentric
-/// layers are stacked instead, from the full `expand_amount` (outermost,
-/// widest) down to `expand_amount / BLUR_LAYERS` (innermost, right against
-/// the shadow's own rect) — see [`layer_alpha`] for how each layer's own
-/// alpha is chosen so the near-edge intensity doesn't change, only the
-/// falloff beyond it.
+/// fixture pins.
+///
+/// Once `blur_radius` is positive, [`BLUR_LAYERS`] concentric layers are
+/// stacked instead — but **only across the `blur_radius` contribution**,
+/// `hard_amount` (`spread` alone) up to `expand_amount` (`spread +
+/// blur_radius * 0.35`), never across the full `expand_amount` from zero.
+/// Spreading every layer across the *combined* amount (an earlier, buggy
+/// cut of this fix did exactly that) would turn `spread` itself into part
+/// of the gradient: with a large `spread` and a tiny `blur_radius`, a point
+/// deep inside the solid `spread` core — which must read identically
+/// whether `blur_radius` is `0.0` or `0.01`, since CSS spread has nothing
+/// to do with blur — would suddenly see far *fewer* than `BLUR_LAYERS`
+/// layers covering it once blur went from exactly zero to merely small,
+/// because every layer's own radius had been diluted down toward
+/// `expand_amount / BLUR_LAYERS` regardless of how big `hard_amount` was.
+/// Anchoring every layer's radius at `hard_amount` instead keeps every
+/// layer's radius `>= hard_amount` for *any* `blur_radius > 0.0`, so a
+/// point inside the spread core is covered by all `BLUR_LAYERS` layers
+/// (reading the same [`layer_alpha`]-derived composite, continuous with the
+/// `blur_radius: 0.0` case above) no matter how small the blur is — only
+/// points *beyond* `hard_amount` see the layer count (and so the
+/// composited alpha) actually vary, which is the gradient CSS says
+/// `blur_radius` alone is responsible for.
 #[cfg(feature = "slug")]
 pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
     let base = clamp_corner_radii(shadow.rect, shadow.corner_radii);
     let effective_alpha = shadow.color.a * 0.6;
+    let hard_amount = shadow.spread.max(0.0);
 
     if shadow.blur_radius <= 0.0 {
-        push_shadow_layer(scene, shadow, base, shadow.spread.max(0.0), effective_alpha);
+        push_shadow_layer(scene, shadow, base, hard_amount, effective_alpha);
         return;
     }
 
-    let total = expand_amount(&shadow);
+    // `expand_amount` is `hard_amount + blur_extent`; subtracting
+    // `hard_amount` back out (rather than inlining `blur_radius * 0.35`
+    // again here) keeps this the one place that formula is spelled out.
+    let blur_extent = expand_amount(&shadow) - hard_amount;
     let alpha = layer_alpha(effective_alpha, BLUR_LAYERS);
     for step in 0..BLUR_LAYERS {
-        let amount = total * (BLUR_LAYERS - step) as f32 / BLUR_LAYERS as f32;
+        let amount = hard_amount + blur_extent * (BLUR_LAYERS - step) as f32 / BLUR_LAYERS as f32;
         push_shadow_layer(scene, shadow, base, amount, alpha);
     }
 }
@@ -354,6 +375,92 @@ mod tests {
         }
     }
 
+    /// Reconstructs the composited `src-over` alpha at `distance` pixels
+    /// outside `emit_shadow`'s own (unexpanded) rect, from the real emitted
+    /// layer geometry/alpha — not a hand-rolled duplicate of `emit_shadow`'s
+    /// own math, so a test using this can't pass by sharing a bug with the
+    /// function under test. Only the x-axis offset is used to recover each
+    /// layer's own `amount` (`Rect::expand`'s origin shift is identical on
+    /// both axes), which is exact for every `Shadow` this module's tests
+    /// build.
+    #[cfg(feature = "slug")]
+    fn composite_alpha_at(primitives: &[Primitive], rect_origin_x: f32, distance: f32) -> f32 {
+        let mut uncovered = 1.0_f32;
+        for primitive in primitives {
+            let Primitive::VectorPath(placed) = primitive else {
+                continue;
+            };
+            let amount = rect_origin_x - placed.origin_px[0];
+            // `amount >= distance` with a little slack for float error —
+            // `distance` is chosen comfortably inside or outside each
+            // layer's own `amount` in every test using this, never right on
+            // the boundary.
+            if amount + 1e-4 >= distance {
+                let alpha = placed.fill_color.map(|c| c.a).unwrap_or(0.0);
+                uncovered *= 1.0 - alpha;
+            }
+        }
+        1.0 - uncovered
+    }
+
+    /// #481 round 2 (PR #490 review): an earlier cut of this fix spread
+    /// *every* layer across the full combined `spread + blur_radius * 0.35`
+    /// amount, which incorrectly turned `spread` itself into part of the
+    /// gradient — a point deep inside the solid `spread` core read a
+    /// *different* composite alpha depending on whether `blur_radius` was
+    /// exactly `0.0` or merely small, even though CSS spread has nothing to
+    /// do with blur (concretely: `spread: 20.0`'s own `effective_alpha` at
+    /// 12px in dropped from `0.21` to `0.111` the moment `blur_radius` went
+    /// from `0.0` to `0.01`). This pins the fix: composite alpha at a point
+    /// well inside `spread`'s own radius must read the same
+    /// `effective_alpha` whether `blur_radius` is `0.0` or a small positive
+    /// value.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn composite_alpha_inside_the_spread_core_is_unaffected_by_a_small_blur_radius() {
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 200.0));
+        let spread = 20.0;
+        let color = Color::rgba(0.0, 0.0, 0.0, 0.35);
+        let effective_alpha = color.a * 0.6;
+        // Comfortably inside `spread` (20px) on both sides of this
+        // comparison — this is the solid core CSS says blur has no business
+        // touching.
+        let probe_distance = 12.0;
+
+        let zero_blur = Shadow {
+            rect,
+            blur_radius: 0.0,
+            spread,
+            color,
+            corner_radii: CornerRadii::all(0.0),
+        };
+        let mut s_zero = scene();
+        emit_shadow(&mut s_zero, zero_blur);
+        let alpha_zero_blur = composite_alpha_at(&s_zero.primitives, rect.origin.x, probe_distance);
+
+        let tiny_blur = Shadow {
+            blur_radius: 0.01,
+            ..zero_blur
+        };
+        let mut s_tiny = scene();
+        emit_shadow(&mut s_tiny, tiny_blur);
+        let alpha_tiny_blur = composite_alpha_at(&s_tiny.primitives, rect.origin.x, probe_distance);
+
+        let eps = 1e-3;
+        assert!(
+            (alpha_zero_blur - effective_alpha).abs() < eps,
+            "blur_radius: 0.0 must read the full effective_alpha this deep \
+             inside spread, got {alpha_zero_blur}, expected ~{effective_alpha}"
+        );
+        assert!(
+            (alpha_tiny_blur - effective_alpha).abs() < eps,
+            "a tiny positive blur_radius must not change the composite alpha \
+             this deep inside spread's own hard-edged core — got \
+             {alpha_tiny_blur}, expected ~{effective_alpha} (same as \
+             blur_radius: 0.0)"
+        );
+    }
+
     /// The acceptance criterion at the structural level: a `Shadow`'s vector
     /// corner arc must share its paired `Quad`'s own arc *center*, with a
     /// radius larger by exactly each layer's own expansion — proven here by
@@ -378,7 +485,8 @@ mod tests {
         };
         let blur_radius = 10.0;
         let spread = 3.0;
-        let total = spread + blur_radius * 0.35;
+        let hard_amount = spread;
+        let blur_extent = blur_radius * 0.35;
 
         let shadow = Shadow {
             rect,
@@ -402,7 +510,8 @@ mod tests {
                 Primitive::VectorPath(v) => v,
                 other => panic!("expected a VectorPath primitive, got {other:?}"),
             };
-            let amount = total * (BLUR_LAYERS - step as u32) as f32 / BLUR_LAYERS as f32;
+            let amount =
+                hard_amount + blur_extent * (BLUR_LAYERS - step as u32) as f32 / BLUR_LAYERS as f32;
 
             // The vector shadow's placed top-left arc center, in screen
             // space: local (0, 0) is screen top-left (`origin_px`), so the

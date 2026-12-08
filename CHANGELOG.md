@@ -877,13 +877,22 @@ breaking changes can land on minor bumps).
   same bug class #430/#442 worked around by tuning the token's width/alpha
   rather than fixing the shape. Once `blur_radius` is positive, `emit_shadow`
   now stacks `BLUR_LAYERS` (8) concentric, fully-overlapping rounded-rect
-  fills instead of one — each layer's alpha solved so independently stacked
+  fills instead of one, spanning *only* the `blur_radius` contribution
+  (`spread` up to `spread + blur_radius * 0.35`) — not the combined amount
+  from zero, which an earlier cut of this fix got wrong (caught in review):
+  spreading every layer across the full combined amount turned `spread`
+  itself into part of the gradient, so a point deep inside the solid
+  `spread` core read a different alpha depending on whether `blur_radius`
+  was exactly `0.0` or merely small, even though CSS spread has nothing to
+  do with blur. Each layer's alpha is solved so independently stacked
   `src-over` compositing reconstructs exactly the pre-#481 `effective_alpha`
   nearest the shadow's own rect (not retuning `theme.rs`'s `card_shadow`/
   `shadow` tokens, including #442's three-real-CI-run dark-theme
   calibration), fading toward fully transparent at the same outer edge as
-  before. A pure CSS `spread` (`blur_radius: 0.0`) has nothing to blur and
-  is unchanged — still the single flat rect it always was. The triangulated
+  before — and staying exactly that `effective_alpha`, un-faded, for every
+  point still inside `spread`'s own radius, regardless of `blur_radius`. A
+  pure CSS `spread` (`blur_radius: 0.0`) has nothing to blur and is
+  unchanged — still the single flat rect it always was. The triangulated
   (non-`slug`) lane's `tessellate_shadow` keeps the same flat-rect shape,
   deferred to #488 per #279's own precedent of leaving that lane's geometry
   bugs to the vector lane's fix alone.
