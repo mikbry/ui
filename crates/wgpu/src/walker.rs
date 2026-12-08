@@ -1723,8 +1723,23 @@ fn render_scroll_area(
     // see this function's own doc comment for why an outset ring — the
     // convention `render_button` uses — would get scissored away entirely
     // here once a `ScrollArea` fills its parent's clip region.
+    //
+    // #517: `#390` predates `#480`'s `FOCUS_RING_HALO_ALPHA` halo-alpha
+    // convention and was never retrofitted to it — this ring rendered at
+    // `focus_ring_color`'s raw (opaque) alpha, not shadcn's
+    // `focus-visible:ring-ring/50` 50%-alpha halo `render_button`'s own
+    // `emit_focus_ring` call and `render_text_field`'s `emit_focus_ring`
+    // call both already apply, which is why the focused list's ring read
+    // as "wrong" (too solid/heavy) regardless of theme.
     if !node.children.is_empty() && ctx.focused_node == Some(node.id) {
-        emit_inset_focus_ring(ctx.scene, rect, 0.0, scrollbar_style.focus_ring_color);
+        emit_inset_focus_ring(
+            ctx.scene,
+            rect,
+            0.0,
+            scrollbar_style
+                .focus_ring_color
+                .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+        );
     }
 
     layouts.push(NodeLayout {
@@ -6011,6 +6026,75 @@ mod tests {
              ScrollArea itself fills it edge to edge: ring {:?}, viewport {:?}",
             ring.rect,
             viewport
+        );
+    }
+
+    /// #517: `#390` (above) only ever asserted the ring's *geometry* (inset,
+    /// stroked, never past the box/viewport) — never its color's alpha. The
+    /// `emit_inset_focus_ring` call site predates `#480`'s
+    /// `FOCUS_RING_HALO_ALPHA` halo convention `render_button`'s
+    /// `emit_focus_ring` call and `render_text_field`'s own
+    /// `text_field_focus_ring_only_renders_when_focused` both already pin,
+    /// and was never retrofitted to it, so this ring rendered at
+    /// `focus_ring_color`'s raw (opaque) alpha instead of shadcn's
+    /// `focus-visible:ring-ring/50` 50%-alpha halo.
+    #[test]
+    fn focused_scroll_areas_ring_color_is_scaled_by_the_shadcn_ring_slash_50_halo_alpha() {
+        let core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("h-16")
+                .child(View::new().child(CoreText::new("line one"))),
+        );
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: Some(scroll_id),
+        };
+        let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+        let scroll_rect = focused
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea must have its own layout entry")
+            .rect;
+
+        let ring = focused
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q)
+                    if q.rect != scroll_rect
+                        && q.fill == Color::TRANSPARENT
+                        && q.stroke.is_some() =>
+                {
+                    q.stroke
+                }
+                _ => None,
+            })
+            .expect("focused ScrollArea must emit a stroked ring Quad");
+        assert_eq!(
+            ring.color,
+            theme
+                .tokens
+                .primary_ring
+                .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            "the list's focus ring must tint --ring at the same ring/50 halo \
+             alpha Button/TextField already use, not the token's raw alpha"
         );
     }
 
