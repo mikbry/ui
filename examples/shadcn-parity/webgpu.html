@@ -102,6 +102,36 @@
     const canvas = document.querySelector('#mikui-canvas');
     const fallback = document.querySelector('#fallback');
     const result = document.querySelector('#result');
+    const params = new URLSearchParams(location.search);
+
+    // #484 review: `canvas_start` (Rust, below) reads this page's own
+    // `?theme=` for its *own* initial GPU-canvas palette and installs its
+    // *own* 'message' listener for index.html's runtime theme-toggle —
+    // neither ever touches the DOM. `#result`'s text color, though, comes
+    // from tokens.css's `.dark`-class-keyed `--foreground`/`--background`
+    // (`body { color: var(--foreground) }` above) — a plain CSS variable,
+    // not a GPU-drawn pixel — so without this it silently stayed pinned to
+    // the light-theme foreground color regardless of which theme the
+    // canvas itself was drawing: unreadable (near-black-on-dark) once
+    // #484's fix dropped the background pill that had accidentally been
+    // giving it contrast either way. Same `classList.toggle('dark', …)`
+    // convention mikui.html's own `setTheme` already uses for the DOM pane.
+    function setTheme(value) {
+      document.body.classList.toggle('dark', value === 'dark');
+    }
+    setTheme(params.get('theme'));
+
+    // `?testThemeToggle=<theme>` (webgpu-smoke.mjs only, #484 review):
+    // dispatches the exact `postMessage` index.html's real runtime
+    // theme-toggle sends, through the same 'message' listener below a real
+    // toggle fires — proving the DOM `.dark` class (and so `#result`'s
+    // CSS-driven color) actually tracks a *mid-session* toggle, not just
+    // this page's own initial `?theme=` load above. Independent of WebGPU
+    // support (the branch below) since it only exercises DOM/CSS wiring.
+    const themeToggleTarget = params.get('testThemeToggle');
+    if (themeToggleTarget) {
+      window.postMessage({ type: 'theme', value: themeToggleTarget }, '*');
+    }
 
     // Test-observability only (#423 review round 2): an uncaught panic
     // inside a Rust-side DOM event *listener* (as opposed to one inside
@@ -122,15 +152,18 @@
       windowErrors.push(event.message || String(event.error ?? 'unknown error'));
     });
 
-    // Test-observability only: `canvas_start` (Rust) is what actually reacts
-    // to this message and redraws the canvas — this listener just mirrors
-    // which theme was last requested onto the DOM, since pixel readback from
-    // a WebGPU canvas is unreliable (`toDataURL` often reports blank) and
-    // `webgpu-smoke.mjs` needs *something* synchronous to assert against to
-    // confirm the real-time toggle actually reached this pane.
+    // `canvas_start` (Rust) is what actually reacts to this message and
+    // redraws the canvas; this listener additionally (#484 review) applies
+    // the same theme to the DOM via `setTheme` above, and mirrors which
+    // theme was last requested into a dataset attribute purely for test
+    // observability, since pixel readback from a WebGPU canvas is
+    // unreliable (`toDataURL` often reports blank) and `webgpu-smoke.mjs`
+    // needs *something* synchronous to assert against to confirm the
+    // real-time toggle actually reached this pane.
     window.addEventListener('message', (event) => {
       if (event.data?.type === 'theme') {
         document.documentElement.dataset.appliedTheme = event.data.value;
+        setTheme(event.data.value);
       }
     });
 
@@ -154,7 +187,6 @@
     // avoid CDP/`Page.addScriptToEvaluateOnNewDocument`-style setup in favor
     // of a plain `?` param, same as `?focus=`/`?theme=` elsewhere in this
     // fixture.
-    const params = new URLSearchParams(location.search);
     const simulateUnsupported = params.get('simulateUnsupportedWebgpu') === '1';
 
     if (simulateUnsupported || !('gpu' in navigator)) {

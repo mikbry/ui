@@ -648,6 +648,53 @@ try {
     console.log('PASS: clicking a TextField does not panic via the focus listener\'s reentrant canvas.focus() call, and still toggles both sentinels to tabindex -1');
   }
 
+  // 18. Theme sync, both triggers (#484 review): the status-text color fix
+  // in #484 made `#result` inherit its color from `body`'s regular
+  // CSS-variable-driven `color` instead of a hardcoded override — but that
+  // color only ever tracks the real theme if the DOM actually carries the
+  // `.dark` class tokens.css's variables key off. `canvas_start` (Rust)
+  // reads `?theme=` for its own GPU-canvas palette and reacts to index.html's
+  // runtime theme-toggle postMessage on its own, but neither ever touched
+  // the DOM — so `#result`'s text silently stayed pinned to the light-theme
+  // foreground color regardless of the canvas's actual theme, unreadable
+  // against a dark canvas. Checks both ways this can diverge: the initial
+  // `?theme=dark` page load, and a runtime toggle arriving after mount via
+  // the same postMessage index.html's real toggle sends.
+  {
+    const darkLoadDom = await dumpDom(chrome, `${base}?theme=dark`);
+    if (smokeState(darkLoadDom) !== 'pass') {
+      throw new Error(`?theme=dark run did not mount cleanly\n${darkLoadDom}`);
+    }
+    if (!/<body[^>]*\bclass="[^"]*\bdark\b[^"]*"/.test(darkLoadDom)) {
+      throw new Error(`expected <body> to carry the "dark" class on initial ?theme=dark load (tokens.css's --foreground/--background key off it, and so does #result's color) -- got no dark class in the dumped DOM\n${darkLoadDom}`);
+    }
+    console.log('PASS: initial ?theme=dark load applies the DOM .dark class, not just the GPU canvas palette');
+
+    const lightLoadDom = await dumpDom(chrome, base);
+    if (/<body[^>]*\bclass="[^"]*\bdark\b[^"]*"/.test(lightLoadDom)) {
+      throw new Error(`expected no "dark" class on <body> with no ?theme= param (default light), got one in the dumped DOM\n${lightLoadDom}`);
+    }
+    console.log('PASS: default (no ?theme=) load leaves the DOM .dark class off');
+
+    const toggleToDarkDom = await dumpDom(chrome, `${base}?testThemeToggle=dark`);
+    if (smokeState(toggleToDarkDom) !== 'pass') {
+      throw new Error(`?testThemeToggle=dark run did not mount cleanly\n${toggleToDarkDom}`);
+    }
+    if (!/<body[^>]*\bclass="[^"]*\bdark\b[^"]*"/.test(toggleToDarkDom)) {
+      throw new Error(`expected a runtime theme-toggle postMessage (the same message index.html's toggle sends) to apply the DOM .dark class, got none in the dumped DOM\n${toggleToDarkDom}`);
+    }
+    console.log('PASS: a runtime theme-toggle postMessage to dark applies the DOM .dark class, not just the GPU canvas palette');
+
+    const toggleToLightDom = await dumpDom(chrome, `${base}?theme=dark&testThemeToggle=light`);
+    if (smokeState(toggleToLightDom) !== 'pass') {
+      throw new Error(`?theme=dark&testThemeToggle=light run did not mount cleanly\n${toggleToLightDom}`);
+    }
+    if (/<body[^>]*\bclass="[^"]*\bdark\b[^"]*"/.test(toggleToLightDom)) {
+      throw new Error(`expected a runtime theme-toggle postMessage back to light to remove the DOM .dark class set by the initial ?theme=dark load, got it still present in the dumped DOM\n${toggleToLightDom}`);
+    }
+    console.log('PASS: a runtime theme-toggle postMessage back to light removes the DOM .dark class');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();
