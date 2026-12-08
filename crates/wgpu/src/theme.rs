@@ -109,15 +109,41 @@ pub struct ShadowStyle {
 /// `halo < card_interior`
 /// (never allowed to tie or exceed — that's the real regression) to
 /// match this.
+///
+/// `DARK_OVERLAY_NOMINAL_ALPHA` was derived at `CALIBRATION_ALPHA`
+/// (`0.35`, `card_shadow.color.a`'s own default — see `WgpuTheme::default`)
+/// — a literal `0.02` would silently ignore `alpha` entirely, so the
+/// *nominal* alpha fed to `linear_alpha_for_srgb_blend` is scaled
+/// proportionally against `alpha / CALIBRATION_ALPHA` instead:
+/// `alpha == CALIBRATION_ALPHA` reproduces today's byte-exact
+/// CI-confirmed value exactly (a no-op scale), and `alpha == 0.0` fully
+/// disables the shadow (not just shrinks it to the near-invisible
+/// default). Every other `alpha` moves the derived overlay in the same
+/// direction, but *not* linearly — `linear_alpha_for_srgb_blend`'s own
+/// sRGB/linear conversion is a gamma curve, not a straight line, so e.g.
+/// halving `alpha` does not exactly halve the final `color.a`.
+///
+/// This also means `alpha` is **not** safe to raise arbitrarily on a dark
+/// surface: past roughly `0.396` (confirmed analytically against the same
+/// Lavapipe-matching blend equation above), the scaled nominal alpha
+/// crosses back over the exact threshold this function was tuned to stay
+/// under, and the halo ties `card_fill`'s own composited byte again — the
+/// same regression `card_shadow_vector_gpu.rs`'s dark-theme pixel test
+/// guards against. No shipped theme crosses this today (the only
+/// dark-surface theme, `WgpuTheme::default`, uses the `0.35` calibration
+/// value itself), but a future dark theme author raising `card_shadow`'s
+/// alpha well past its default should know this ceiling exists.
 fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
     let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
     if luma < 0.5 {
-        // See this function's own doc for the analytic derivation of
-        // this value from CI's real Lavapipe readback.
+        // See this function's own doc for the analytic derivation of this
+        // value from CI's real Lavapipe readback, and for why it's scaled
+        // by `alpha` instead of used verbatim.
         const DARK_OVERLAY_NOMINAL_ALPHA: f32 = 0.02;
+        const CALIBRATION_ALPHA: f32 = 0.35;
+        let scaled_nominal_alpha = DARK_OVERLAY_NOMINAL_ALPHA * (alpha / CALIBRATION_ALPHA);
         let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
-        let target_linear_alpha =
-            linear_alpha_for_srgb_blend(white, surface, DARK_OVERLAY_NOMINAL_ALPHA);
+        let target_linear_alpha = linear_alpha_for_srgb_blend(white, surface, scaled_nominal_alpha);
         // Undo the `* 0.6` blur-opacity fudge `components::shadow::emit_shadow`
         // applies to `color.a` before the actual blend, so the *post-fudge*
         // alpha lands on `target_linear_alpha`.
@@ -1730,6 +1756,63 @@ mod tests {
         assert_eq!(
             shadow.color,
             Color::rgba(0.0, 0.0, 0.0, theme.tokens.card_shadow.color.a)
+        );
+    }
+
+    /// Post-#465 regression (independent review, fast-follow): the dark
+    /// branch of `elevation_shadow_color` ignored `alpha` entirely, always
+    /// deriving from a hardcoded nominal value — a theme could never
+    /// disable the dark-theme shadow via `alpha == 0.0`, unlike the light
+    /// branch (`card_elevated_shadow_flips_to_black_on_a_light_surface`
+    /// above), which already respects it directly.
+    #[test]
+    fn card_elevated_shadow_is_fully_transparent_when_alpha_is_zero_on_a_dark_surface() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.card_shadow.color.a = 0.0;
+        let shadow = theme
+            .card_elevated()
+            .shadow
+            .expect("card_elevated always sets a shadow");
+        assert_eq!(
+            shadow.color.a, 0.0,
+            "alpha=0 must fully disable the dark-theme shadow overlay, not \
+             just shrink it to the near-invisible default — got {}",
+            shadow.color.a
+        );
+    }
+
+    /// Same regression: a non-default `alpha` must actually move the
+    /// dark-branch overlay's strength, monotonically with `alpha`, instead
+    /// of pinning it to the value calibrated at the default theme's own
+    /// `card_shadow.color.a` (`0.35`) regardless of what's passed in.
+    #[test]
+    fn card_elevated_shadow_alpha_moves_the_overlay_strength_on_a_dark_surface() {
+        let alpha_at = |alpha: f32| {
+            let mut theme = WgpuTheme::default();
+            theme.tokens.card_shadow.color.a = alpha;
+            theme
+                .card_elevated()
+                .shadow
+                .expect("card_elevated always sets a shadow")
+                .color
+                .a
+        };
+
+        let default_alpha = alpha_at(0.35);
+        let halved = alpha_at(0.175);
+        let doubled = alpha_at(0.7);
+
+        assert!(
+            halved > 0.0 && halved < default_alpha,
+            "halving card_shadow's alpha token must weaken (but not zero \
+             out) the derived dark-theme overlay too — default \
+             {default_alpha}, halved-input {halved}"
+        );
+        assert!(
+            doubled > default_alpha,
+            "doubling card_shadow's alpha token must strengthen the \
+             derived dark-theme overlay too — default {default_alpha}, \
+             doubled-input {doubled}"
         );
     }
 
