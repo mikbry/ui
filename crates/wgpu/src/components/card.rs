@@ -304,17 +304,8 @@ fn build_rounded_rect_path(width: f32, height: f32, radius: f32) -> VectorPath {
 /// documents (e.g. the letter "O": an outer contour one way, an inner
 /// contour the other) — [`build_rounded_rect_border_path`] uses it to punch
 /// the fill-shaped hole out of the border's outer silhouette.
-///
-/// `pub(crate)`, not private: `components::shadow`'s own ring layers
-/// (#481 round 7, PR #490 review) need the identical operation — this
-/// renderer's antialiased coverage accumulates each contour's own
-/// *signed* winding contribution, so even under [`FillRule::EvenOdd`]
-/// (not `NonZero`, this function doesn't care which) two same-winding
-/// contours whose edges land within a pixel of each other *sum* their
-/// partial coverage instead of *canceling* it — the same reversal this
-/// function already exists for.
 #[cfg(feature = "slug")]
-pub(crate) fn reverse_contour(commands: &[PathCommand]) -> Vec<PathCommand> {
+fn reverse_contour(commands: &[PathCommand]) -> Vec<PathCommand> {
     enum Seg {
         Line,
         Quad(Vec2),
@@ -568,11 +559,14 @@ mod tests {
     }
 
     /// #415: `theme.card_elevated()` — the semantic shadcn `Card` resolver
-    /// — must push the shadow chrome ahead of its own `Quad`, the same
-    /// paint order `panel` already uses.
-    #[cfg(not(feature = "slug"))]
+    /// — must push the shadow chrome ahead of its own fill/border, the same
+    /// paint order `panel` already uses. #481 round 8 collapsed the old
+    /// `slug`-forked pair of tests this replaces (a `Primitive::Shadow` off
+    /// `slug`, a stack of `VectorPath` layers on it) into this one: every
+    /// shadow is always exactly one `Primitive::Shadow`, regardless of the
+    /// feature, so there's no second shape to assert about.
     #[test]
-    fn card_with_shadow_style_emits_shadow_chrome_before_the_quad() {
+    fn card_with_shadow_style_emits_a_shadow_primitive_before_the_fill() {
         let mut scene = Scene::new(Size::new(200.0, 80.0));
         let theme = WgpuTheme::default();
         card(
@@ -582,57 +576,13 @@ mod tests {
         );
         assert!(
             matches!(scene.primitives.first(), Some(Primitive::Shadow(_))),
-            "the Shadow primitive must paint first, ahead of the card's own Quad"
+            "the Shadow primitive must paint first, ahead of the card's own fill/border"
         );
         assert!(
-            matches!(scene.primitives.get(1), Some(Primitive::Quad(_))),
-            "the card's own Quad must still follow the shadow"
-        );
-    }
-
-    /// Slug-lane counterpart: the shadow's own rounded-rect `VectorPath`(s)
-    /// (#279; #481 made it one-or-more of them, per
-    /// `shadow::layer_count_for` — see that function's doc for why it's not
-    /// always `BLUR_LAYERS`) must land before the card's fill/border
-    /// `VectorPath`s, not just be present among them.
-    #[cfg(feature = "slug")]
-    #[test]
-    fn card_with_shadow_style_emits_extra_vector_paths_before_the_fill() {
-        let mut scene = Scene::new(Size::new(200.0, 80.0));
-        let theme = WgpuTheme::default();
-        let style = theme.card_elevated();
-        let shadow = style.shadow.expect("card_elevated always sets a shadow");
-        card(
-            &mut scene,
-            Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0)),
-            style,
-        );
-        let paths: Vec<_> = scene
-            .primitives
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::VectorPath(placed) => Some(placed),
-                _ => None,
-            })
-            .collect();
-        let shadow_layers =
-            crate::components::shadow::layer_count_for(shadow.color.a, shadow.blur_radius) as usize;
-        assert_eq!(
-            paths.len(),
-            shadow_layers + 2,
-            "an elevated card must push the shadow's layers plus its own fill and border paths"
-        );
-        for shadow_path in &paths[..shadow_layers] {
-            assert_ne!(
-                shadow_path.fill_color,
-                Some(style.fill),
-                "every shadow layer must come before the card's own fill, not be it"
-            );
-        }
-        assert_eq!(
-            paths[shadow_layers].fill_color,
-            Some(style.fill),
-            "the card's own fill path must still come right after the shadow layers, unchanged"
+            scene.primitives[1..]
+                .iter()
+                .all(|p| !matches!(p, Primitive::Shadow(_))),
+            "an elevated card must push exactly one Shadow primitive"
         );
     }
 

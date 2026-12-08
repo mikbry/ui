@@ -16,7 +16,7 @@ use mikui_text::{
 
 use crate::types::{
     Color, CornerRadii, FontFaceId, FontWeight, GuiTriangle, Icon, Point, Primitive, Quad, QuadAA,
-    Rect, Scene, Shadow, Size, Text, TextAlign, TextStyle,
+    Rect, Scene, Size, Text, TextAlign, TextStyle,
 };
 
 /// Number of straight-line segments approximating each 90° corner arc of a
@@ -89,7 +89,15 @@ pub fn tessellate_primitives(
     let mut triangles = Vec::new();
     for primitive in primitives {
         match primitive {
-            Primitive::Shadow(shadow) => tessellate_shadow(&mut triangles, *shadow),
+            // `Shadow` (#481 round 8) draws on its own analytic
+            // signed-distance pipeline (`render::shadow`), not tessellated
+            // to triangles — the pre-#481-round-8 `tessellate_shadow` was
+            // the only consumer of this arm, and was itself
+            // `corner_radii`-blind (#488); every `Shadow` now renders
+            // through the one dedicated lane, so there is no fallback
+            // tessellation left to keep here, same "own dedicated GPU
+            // pass" shape as `Backdrop`/`Image` below.
+            Primitive::Shadow(_) => {}
             Primitive::Quad(quad) => tessellate_quad(&mut triangles, *quad),
             Primitive::Text(text) => {
                 tessellate_text(&mut triangles, text, text_system, device_pixel_ratio)
@@ -127,15 +135,6 @@ pub fn tessellate_primitives(
         }
     }
     triangles
-}
-
-fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
-    let spread = shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35;
-    push_rect(
-        triangles,
-        shadow.rect.expand(spread),
-        shadow.color.multiply_alpha(0.6),
-    );
 }
 
 fn tessellate_quad(triangles: &mut Vec<GuiTriangle>, quad: Quad) {

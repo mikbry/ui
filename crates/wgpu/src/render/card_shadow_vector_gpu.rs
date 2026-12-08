@@ -1,16 +1,16 @@
 //! Pixel-level regression test for `NodeKind::Card`'s elevation shadow
 //! (#430).
 //!
-//! #417 (issue #415) proved `card_elevated()` pushes a `Shadow`/`VectorPath`
-//! primitive into the scene (`theme.rs`'s `card_elevated_adds_the_card_
-//! shadow_token_and_nothing_else`, `walker.rs`'s `card_node_paints_the_
-//! elevation_shadow`) — but neither test reads back a single rasterized
-//! pixel, so a shadow that reaches the GPU command stream but paints too
-//! thin or too transparent a band to read as a shadow would still pass
-//! both. #430 found exactly that: walking the real `examples/shadcn-parity`
-//! fixture and reading back actual canvas pixels (native `OffscreenRenderer`
-//! here; a real headless-Chrome screenshot of the `webgpu-canvas` pane
-//! during that investigation) showed `card_shadow`'s pre-#430 tokens
+//! #417 (issue #415) proved `card_elevated()` pushes a `Shadow` primitive
+//! into the scene (`theme.rs`'s `card_elevated_adds_the_card_shadow_token_
+//! and_nothing_else`, `walker.rs`'s `card_node_paints_the_elevation_
+//! shadow`) — but neither test reads back a single rasterized pixel, so a
+//! shadow that reaches the GPU command stream but paints too thin or too
+//! transparent a band to read as a shadow would still pass both. #430
+//! found exactly that: walking the real `examples/shadcn-parity` fixture
+//! and reading back actual canvas pixels (native `OffscreenRenderer` here;
+//! a real headless-Chrome screenshot of the `webgpu-canvas` pane during
+//! that investigation) showed `card_shadow`'s pre-#430 tokens
 //! (`blur_radius: 6.0, spread: 0.0, alpha: 0.3`) painting a real, if
 //! near-invisible, 2.1px-wide band — present in the scene and on the GPU
 //! command stream (ruling out a lane-specific "never reaches the render
@@ -20,14 +20,14 @@
 //! so a future edit can't silently shrink it back down.
 //!
 //! Renders the real `components::card` entry point (not a hand-built
-//! `Shadow`/`PlacedVectorPath`) with `WgpuTheme::default().card_elevated()`
-//! — the same style `walker.rs`'s `render_card` resolves for a real `Card`
-//! node — through #106's offscreen Lavapipe harness, over a white clear (the
-//! light-theme contrast case `examples/shadcn-parity`'s own
-//! `canvas_demo::light_theme` paints, and the one where #430's fix is
-//! actually measurable — see `card_shadow`'s own doc comment for why the
-//! dark default's near-black `surface` makes a *black* shadow a much weaker
-//! signal no matter the alpha).
+//! `Shadow`) with `WgpuTheme::default().card_elevated()` — the same style
+//! `walker.rs`'s `render_card` resolves for a real `Card` node — through
+//! #106's offscreen Lavapipe harness, over a white clear (the light-theme
+//! contrast case `examples/shadcn-parity`'s own `canvas_demo::light_theme`
+//! paints, and the one where #430's fix is actually measurable — see
+//! `card_shadow`'s own doc comment for why the dark default's near-black
+//! `surface` makes a *black* shadow a much weaker signal no matter the
+//! alpha).
 //!
 //! #442 adds the dark-theme counterpart: `WgpuTheme::card_elevated` now
 //! re-derives the shadow's color from `surface`'s own luma
@@ -51,11 +51,31 @@
 //! gets a real visible dark-theme shadow out of this value, are both
 //! still open — tracked in #464.
 //!
-//! Dual-gated like [`super::card_vector_gpu`] (`gpu-tests` + `slug`).
+//! #481 round 8 replaced the shadow's own rendering entirely: rounds 1-7
+//! stacked discrete `VectorPath` layers (a solid core plus concentric
+//! falloff rings) to approximate a soft blur, and round 7 fixed a
+//! winding-rule bug in that approach's ring geometry — but round 8 found a
+//! *second*, structurally distinct bug in the same layered design (a
+//! visible seam at the core/ring boundary itself, from compositing two
+//! separately-antialiased draws via `src-over` rather than evaluating one
+//! continuous function). Per the review's own decision rule, this
+//! retired layering altogether: `emit_shadow` now pushes a single
+//! `Primitive::Shadow`, rendered by one analytic signed-distance GPU
+//! pipeline (`render::shadow`) with no layers left to disagree with each
+//! other. This file's own helpers were rewritten to drive that pipeline
+//! directly instead of `mikui_vector2d_wgpu::SlugAdapter`.
+//!
+//! Dual-gated like [`super::card_vector_gpu`] (`gpu-tests` + `slug`) —
+//! `card()`'s own fill/border is still slug-only `VectorPath` geometry;
+//! only the shadow half of what this file renders is feature-independent.
 
 use super::offscreen::OffscreenRenderer;
+use super::shadow::{
+    build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices, shadow_vertices_for_range,
+};
 use super::{scene_vector_paths, vector_path_paints, INTERMEDIATE_FORMAT};
 use crate::components;
+use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::theme::{ShadowStyle, WgpuTheme};
 use crate::types::{Color, CornerRadii, Point, Rect, Scene, Shadow, Size};
 use mikui_vector2d_wgpu::SlugAdapter;
@@ -91,51 +111,27 @@ fn test_rect() -> Rect {
     Rect::new(Point::new(32.0, 32.0), Size::new(48.0, 48.0))
 }
 
-/// Renders the real `components::card` entry point with `theme.card_elevated()`
-/// over `clear`. Shared by the light-theme (#430) and dark-theme (#442)
-/// pixel tests below — only the background clear color differs between the
+/// Draw every primitive in `scene` (Shadow and/or VectorPath — the only two
+/// lanes any scene this file builds ever carries) into one pass against
+/// `renderer`, in scene paint order, cleared to `clear`. The shared
+/// multi-lane-in-one-pass helper every test below renders through —
+/// dispatches `RenderCommand::Shadow` to `render::shadow`'s analytic
+/// pipeline and `RenderCommand::VectorPath` to `SlugAdapter`, mirroring
+/// (in miniature, with no clip/batching machinery this file's scenes never
+/// need) how `Renderer::render`'s own ordered `lane_draws` interleave the
 /// two.
-fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) -> Vec<u8> {
-    let style = theme.card_elevated();
-    let shadow = style
-        .shadow
-        .expect("card_elevated() must always set a shadow (#415) — this test's whole premise");
+fn render_scene_with(renderer: &OffscreenRenderer, scene: &Scene, clear: wgpu::Color) -> Vec<u8> {
+    let commands = build_render_commands(&scene.primitives, classify_primitive);
+    let shadow_pipeline =
+        build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
+    let slug_adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
 
-    let mut scene = Scene::new(Size::new(W as f32, H as f32));
-    components::card(&mut scene, rect, style);
-    let paths = scene_vector_paths(&scene.primitives);
-    // #481's layer count isn't always `BLUR_LAYERS` — see
-    // `components::shadow::layer_count_for`'s own doc: the dark-theme
-    // (#442) call of this helper carries a far fainter `color.a` than the
-    // light-theme one, and #481 round 3 steps the layer count down for
-    // exactly that case to avoid the faint shadow quietly rounding away to
-    // nothing on this renderer's 8-bit target.
-    let shadow_layers =
-        crate::components::shadow::layer_count_for(shadow.color.a, shadow.blur_radius) as usize;
-    assert_eq!(
-        paths.len(),
-        shadow_layers + 2,
-        "an elevated card must emit the shadow's layers plus its own fill + border paths (#415, #481)"
-    );
-    let paints = vector_path_paints(&paths);
-
-    let renderer = harness();
     let mut encoder = renderer
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("card-shadow-vector test encoder"),
         });
     {
-        let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
-        let prepared = adapter
-            .prepare_path_paints(
-                renderer.device(),
-                renderer.queue(),
-                [W as f32, H as f32],
-                1.0,
-                &paints,
-            )
-            .expect("an elevated card's shadow + fill + border must produce drawable geometry");
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("card-shadow-vector test pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -152,12 +148,77 @@ fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) 
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        adapter.draw(&mut pass, &prepared);
+        for command in &commands {
+            let range = command.primitives();
+            match command {
+                RenderCommand::Shadow(_) => {
+                    let vertices =
+                        shadow_vertices_for_range(&scene.primitives[range], W as f32, H as f32);
+                    if let Some(buffer) = shadow_vertex_buffer(renderer.device(), &vertices) {
+                        pass.set_pipeline(&shadow_pipeline);
+                        pass.set_vertex_buffer(0, buffer.slice(..));
+                        pass.draw(0..vertices.len() as u32, 0..1);
+                    }
+                }
+                RenderCommand::VectorPath(_) => {
+                    let paths = scene_vector_paths(&scene.primitives[range]);
+                    let paints = vector_path_paints(&paths);
+                    if let Some(prepared) = slug_adapter.prepare_path_paints(
+                        renderer.device(),
+                        renderer.queue(),
+                        [W as f32, H as f32],
+                        1.0,
+                        &paints,
+                    ) {
+                        slug_adapter.draw(&mut pass, &prepared);
+                    }
+                }
+                other => panic!(
+                    "this file's scenes only ever emit Shadow/VectorPath primitives, got {other:?}"
+                ),
+            }
+        }
     }
     renderer.queue().submit(Some(encoder.finish()));
     renderer
         .read_rgba()
         .expect("offscreen readback must succeed")
+}
+
+fn render_scene(scene: &Scene, clear: wgpu::Color) -> Vec<u8> {
+    render_scene_with(&harness(), scene, clear)
+}
+
+/// Renders the real `components::card` entry point with `theme.card_elevated()`
+/// over `clear`. Shared by the light-theme (#430) and dark-theme (#442)
+/// pixel tests below — only the background clear color differs between the
+/// two.
+fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) -> Vec<u8> {
+    let style = theme.card_elevated();
+    style
+        .shadow
+        .expect("card_elevated() must always set a shadow (#415) — this test's whole premise");
+
+    let mut scene = Scene::new(Size::new(W as f32, H as f32));
+    components::card(&mut scene, rect, style);
+    let shadow_count = scene
+        .primitives
+        .iter()
+        .filter(|p| matches!(p, crate::types::Primitive::Shadow(_)))
+        .count();
+    let path_count = scene
+        .primitives
+        .iter()
+        .filter(|p| matches!(p, crate::types::Primitive::VectorPath(_)))
+        .count();
+    assert_eq!(
+        (shadow_count, path_count),
+        (1, 2),
+        "an elevated card must emit exactly one Shadow primitive plus its \
+         own fill + border VectorPaths (#415, #481 round 8)"
+    );
+
+    render_scene(&scene, clear)
 }
 
 /// `WgpuTheme::default()` is the *dark* palette (`surface` near-black) —
@@ -198,10 +259,9 @@ fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
 /// single antialiased fringe pixel would already satisfy "nonzero" and is
 /// exactly the near-invisible pre-#430 shape) — and that darkened band must
 /// span a real, multi-pixel width matching `card_shadow`'s own
-/// `expand_amount = spread + blur_radius * 0.35` (`tessellate_shadow`'s
-/// formula, which `components::shadow::emit_shadow`'s `slug` arm reuses
-/// verbatim), not just the 1-2px a corner-arc's own anti-aliasing would
-/// produce on its own with no shadow at all.
+/// `expand_amount = spread + blur_radius * 0.35`, not just the 1-2px a
+/// corner-arc's own anti-aliasing would produce on its own with no shadow
+/// at all.
 #[test]
 fn card_shadow_paints_a_measurable_multi_pixel_halo() {
     let rect = test_rect();
@@ -404,31 +464,32 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
 }
 
 /// Renders exactly one `Shadow` (no card/panel fill or border on top of
-/// it) into a `W`x`H` target cleared to `clear`, via `components::shadow::
-/// emit_shadow` directly — isolates the shadow's own composited output
-/// from any fill that would otherwise paint over (and swamp) a probe
-/// pixel. Shared by every test below that reads back a shadow-only pixel.
-/// A fresh [`harness`] per call — a new adapter/device isn't free, but
-/// isolates each test's own readback from every other. [`render_shadow_only_with`]
-/// is the same render against a *shared* renderer, for a test that renders
-/// many shadows and doesn't need that isolation.
+/// it) into a `W`x`H` target cleared to `clear`, through
+/// `render::shadow`'s own analytic pipeline directly — isolates the
+/// shadow's own composited output from any fill that would otherwise paint
+/// over (and swamp) a probe pixel. Shared by every test below that reads
+/// back a shadow-only pixel. A fresh [`harness`] per call — a new
+/// adapter/device isn't free, but isolates each test's own readback from
+/// every other. [`render_shadow_only_with`] is the same render against a
+/// *shared* renderer, for a test that renders many shadows and doesn't
+/// need that isolation.
 fn render_shadow_only(shadow: Shadow, clear: wgpu::Color) -> Vec<u8> {
     render_shadow_only_with(&harness(), shadow, clear)
 }
 
 /// [`render_shadow_only`]'s own render, against a caller-supplied
 /// `renderer` instead of a fresh [`harness`] — avoids paying a new
-/// adapter/device's own setup cost on every one of a sweep's many
-/// renders (#481 round 7's `shadow_falloff_sweep_...` test).
+/// adapter/device's own setup cost on every one of a sweep's many renders
+/// (`shadow_falloff_sweep_...` below).
 fn render_shadow_only_with(
     renderer: &OffscreenRenderer,
     shadow: Shadow,
     clear: wgpu::Color,
 ) -> Vec<u8> {
-    let mut scene = Scene::new(Size::new(W as f32, H as f32));
-    crate::components::shadow::emit_shadow(&mut scene, shadow);
-    let paths = scene_vector_paths(&scene.primitives);
-    let paints = vector_path_paints(&paths);
+    let pipeline = build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
+    let vertices = shadow_vertices(&shadow, W as f32, H as f32);
+    let buffer = shadow_vertex_buffer(renderer.device(), &vertices)
+        .expect("a shadow always produces 6 vertices");
 
     let mut encoder = renderer
         .device()
@@ -436,16 +497,6 @@ fn render_shadow_only_with(
             label: Some("shadow-only test encoder"),
         });
     {
-        let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
-        let prepared = adapter
-            .prepare_path_paints(
-                renderer.device(),
-                renderer.queue(),
-                [W as f32, H as f32],
-                1.0,
-                &paints,
-            )
-            .expect("a shadow must produce drawable geometry");
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shadow-only test pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -462,7 +513,9 @@ fn render_shadow_only_with(
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        adapter.draw(&mut pass, &prepared);
+        pass.set_pipeline(&pipeline);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..vertices.len() as u32, 0..1);
     }
     renderer.queue().submit(Some(encoder.finish()));
     renderer
@@ -470,56 +523,26 @@ fn render_shadow_only_with(
         .expect("offscreen readback must succeed")
 }
 
-/// #481 round 3 (PR #490 review): splitting one visible `effective_alpha`
-/// across `BLUR_LAYERS` identically-sized falloff rings can round *every
-/// single one* of them away to nothing on this renderer's 8-bit
-/// intermediate target, even though the same total alpha blended in one
-/// step would have stayed visible — reproduced by the review's own
-/// simulated 8-bit blend model for `color.a: 0.02` (`effective_alpha ≈
-/// 0.012`): splitting across all 8 `BLUR_LAYERS` rounds the composited
-/// pixel back to the untouched white background on *every single step*,
-/// while the identical alpha applied in one step (the pre-#481
-/// `blur_radius: 0.0` shape) still visibly darkens it.
-/// `components::shadow::safe_layer_count` is the fix — it picks the
-/// largest ring count whose own per-ring alpha still clears an
-/// 8-bit-precision floor (3, for this exact `effective_alpha`, not the
-/// full 8), falling back to as few as one ring once more would each be
-/// too faint.
-///
-/// This is the actual GPU render + readback the review asked for, not
-/// just a reconstruction from emitted geometry — `shadow.rs`'s own
-/// CPU-only `composite_alpha_inside_the_spread_core_is_unaffected_by_a_
-/// small_blur_radius` test already covers round 1's "spread shouldn't
-/// taper with blur" regression at the geometry level.
-///
-/// **#481 round 4 note**: both probe points below (`probe_x`/`probe_y`
-/// and `spread_edge_x`) sit at or inside `spread` (`2.0`), which after
-/// round 4's core/ring restructure is always covered by the core's own
-/// unconditional single, un-split layer — never by a ring, regardless of
-/// what `safe_layer_count` returns. So on real GPU hardware this test
-/// now only proves the *core* stays visible (true unconditionally, by
-/// construction, independent of this fix entirely) — it no longer
-/// exercises `safe_layer_count`'s own ring-floor logic at all. The actual
-/// evidence for that floor is `shadow.rs`'s CPU-only
-/// `safe_layer_count_falls_back_for_a_faint_shadow_but_not_a_loud_one`,
-/// which asserts the chosen ring count and per-ring alpha directly
-/// rather than reading back a point this renderer can no longer place
-/// outside the core.
+/// A faint shadow must stay visible across the `blur_radius` zero-to-
+/// positive transition. Pre-#481-round-8, this guarded against the
+/// layered approach's own 8-bit-quantization floor (splitting one visible
+/// `effective_alpha` across many falloff rings could round every one of
+/// them away to nothing even though the same alpha in one blend step
+/// stayed visible). The analytic shader has no layers to split across at
+/// all — one blend, one alpha — so this is now a much simpler plateau
+/// check, kept as a regression pin against any future reintroduction of
+/// per-layer splitting.
 #[test]
 fn faint_shadow_stays_visible_across_the_blur_radius_zero_to_positive_transition() {
     let rect = test_rect();
-    // Deep inside the shadow's own (unexpanded) rect — every layer at
-    // every `blur_radius` below covers this point regardless of its own
-    // `amount` (even the smallest possible expansion still reaches the
-    // rect's own interior), so this probes the composited alpha directly
-    // without depending on exactly where the falloff band itself lands.
+    // Deep inside the shadow's own (unexpanded) rect — covered by the
+    // plateau at every `blur_radius` below regardless of the falloff.
     let probe_x = rect.origin.x as u32 + (rect.size.width as u32) / 2;
     let probe_y = rect.origin.y as u32 + (rect.size.height as u32) / 2;
     // Just outside the rect's own right edge, but still inside `spread`
-    // (2.0px) — every layer covers this too, regardless of `blur_radius`,
-    // since round 2 anchors every layer's radius at `>= hard_amount`. This
-    // is the actual boundary round 1's fix cares about (round 3's own
-    // `probe_x`/`probe_y` above never leaves the un-expanded rect at all).
+    // (2.0px) — still on the plateau for every `blur_radius`, since the
+    // plateau's own boundary is anchored at `hard_amount` (`spread`)
+    // regardless of the falloff width beyond it.
     let spread_edge_x = rect.origin.x as u32 + rect.size.width as u32 + 1;
 
     for blur_radius in [0.0_f32, 0.01, 0.1, 1.0] {
@@ -527,11 +550,6 @@ fn faint_shadow_stays_visible_across_the_blur_radius_zero_to_positive_transition
             rect,
             blur_radius,
             spread: 2.0,
-            // The review's own reproduction value: `effective_alpha =
-            // 0.02 * 0.6 = 0.012`. Without `safe_layer_count`'s floor,
-            // splitting this across `BLUR_LAYERS` would give each layer
-            // `1 - 0.988^(1/8) ≈ 0.0015`, too faint for this 8-bit target
-            // to register even once, let alone 8 times independently.
             color: Color::rgba(0.0, 0.0, 0.0, 0.02),
             corner_radii: CornerRadii::all(0.0),
         };
@@ -558,35 +576,22 @@ fn faint_shadow_stays_visible_across_the_blur_radius_zero_to_positive_transition
     }
 }
 
-/// #481 round 4 (PR #490 review): a fourth review round found yet another
-/// 8-bit-quantization variant in this same family — this one specific to
-/// a near-background (not necessarily low-`alpha`) shadow color, e.g. a
-/// black shadow over a near-black surface, where each 8-bit blend step
-/// moves a pixel by roughly `alpha * |shadow_color - background|`, not
-/// `alpha` alone — so a loud-`alpha` token can *still* round away per
-/// layer if the color/background pair is low-contrast. Rounds 1-3 each
-/// fixed one reviewer-found configuration (loud spread vs. blur tapering,
-/// then low alpha on white) without a general guarantee; rather than
-/// speculatively tune thresholds again for this new configuration, this
-/// pins the one invariant that must hold for every token this project
+/// One case of the invariant that must hold for every token this project
 /// actually ships: on both the light and dark default theme surfaces, a
 /// point deep inside `card_shadow`'s and `panel`/`glass_panel`/
 /// `toast_stack`'s shared `shadow` token's (#463) own `spread` core must
 /// never read *fainter* (closer to the background) than main's pre-#481
 /// single-flat-layer behavior did at that same point, against that same
-/// background. #481's whole premise is a *softer falloff beyond* the
-/// hard core, never a weaker core — if this holds for every shipped
-/// token, rounds 3/4's reviewer-found configurations are real but
-/// *unshipped* precision-loss cases (#464's family), not regressions this
-/// PR needs to chase further.
-/// One case of `layered_shadow_never_reads_fainter_...`'s invariant: runs
-/// `token`'s shadow through `render_shadow_only` against `clear`, and
-/// through the pre-#481 single-flat-layer equivalent against the same
-/// `clear`, then asserts the new (layered) render is never closer to the
-/// real (also GPU-read-back) background byte than the old one was, on any
-/// channel, at a point deep inside the shadow's own `spread` core.
-/// Strict `>=` — no tolerance — per the invariant as specified: a layered
-/// render tying the old byte is fine, one byte fainter is not.
+/// background. Originally written to catch an 8-bit rounding loss
+/// specific to #481's now-retired layered approach (round 4); kept as a
+/// general non-regression pin against the analytic shader's own plateau —
+/// runs `token`'s shadow through [`render_shadow_only`] against `clear`,
+/// and through the pre-#481 single-flat-rect equivalent (`blur_radius:
+/// 0.0` at the combined `expand_amount`) against the same `clear`, then
+/// asserts the new render is never closer to the real (also GPU-read-back)
+/// background byte than the old one was, on any channel, at a point deep
+/// inside the shadow's own `spread` core. Strict `>=` — no tolerance — a
+/// tying byte is fine, one fainter is not.
 fn assert_spread_core_not_fainter_than_pre_481(
     label: &str,
     token: ShadowStyle,
@@ -606,14 +611,11 @@ fn assert_spread_core_not_fainter_than_pre_481(
     let new_pixels = render_shadow_only(shadow, clear);
     let new_byte = texel(&new_pixels, probe_x, probe_y);
 
-    // The pre-#481 shape: one flat layer at the *full* `expand_amount`
-    // (not just `spread`) and the full, un-split `effective_alpha` —
-    // `emit_shadow`'s own `blur_radius <= 0.0` fast path reconstructs this
-    // exactly when fed a synthetic `Shadow` whose `spread` is already the
-    // combined amount (same duplicated formula `shadow.rs` and
-    // `tessellation.rs` each already carry their own copy of, and this
-    // file's own `card_shadow_never_ties_or_exceeds_...` test above
-    // duplicates too).
+    // The pre-#481 shape: one flat rect at the *full* `expand_amount` (not
+    // just `spread`) and the full, un-split `effective_alpha` —
+    // `render::shadow`'s own `blur_radius <= 0.0` behavior reconstructs
+    // this exactly when fed a synthetic `Shadow` whose `spread` is already
+    // the combined amount.
     let old_equivalent = Shadow {
         spread: shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35,
         blur_radius: 0.0,
@@ -634,7 +636,7 @@ fn assert_spread_core_not_fainter_than_pre_481(
     let background = texel(&background_pixels, probe_x, probe_y);
 
     eprintln!(
-        "{label}: pre-#481 single layer {old_byte:?}, #481 layered {new_byte:?}, \
+        "{label}: pre-#481 single layer {old_byte:?}, analytic {new_byte:?}, \
          background {background:?}"
     );
 
@@ -644,39 +646,15 @@ fn assert_spread_core_not_fainter_than_pre_481(
         let old_dist = (old_byte[ch] as i32 - bg).abs();
         assert!(
             new_dist >= old_dist,
-            "{label}: layered shadow regressed inside the spread core on \
-             channel {ch} — pre-#481 single layer read {old_byte:?} \
-             ({old_dist} from background {background:?}), #481's layered \
+            "{label}: the analytic shadow regressed inside the spread core \
+             on channel {ch} — pre-#481 single layer read {old_byte:?} \
+             ({old_dist} from background {background:?}), the analytic \
              version reads {new_byte:?} ({new_dist} from background) — \
              fainter than main's own shipped behavior"
         );
     }
 }
 
-/// #481 round 4 (PR #490 review): a fourth review round found yet another
-/// 8-bit-quantization variant in this same family — this one specific to
-/// a near-background (not necessarily low-`alpha`) shadow color, e.g. a
-/// black shadow over a near-black surface, where each 8-bit blend step
-/// moves a pixel by roughly `alpha * |shadow_color - background|`, not
-/// `alpha` alone — so a loud-`alpha` token can *still* round away per
-/// layer if the color/background pair is low-contrast. Rounds 1-3 each
-/// fixed one reviewer-found configuration (loud spread vs. blur tapering,
-/// then low alpha on white) without a general guarantee; rather than
-/// speculatively tune thresholds again for this new configuration, these
-/// four tests pin the one invariant that must hold for every token this
-/// project actually ships: on both the light and dark default theme
-/// surfaces, a point deep inside `card_shadow`'s and `panel`/
-/// `glass_panel`/`toast_stack`'s shared `shadow` token's (#463 — all three
-/// resolve `self.tokens.shadow` unmodified, so `panel`'s own case stands
-/// in for all three) own `spread` core must never read *fainter* (closer
-/// to the background) than main's pre-#481 single-flat-layer behavior did
-/// at that same point, against that same background. #481's whole premise
-/// is a *softer falloff beyond* the hard core, never a weaker core — if
-/// this holds for every shipped token, rounds 3/4's reviewer-found
-/// configurations are real but *unshipped* precision-loss cases (#464's
-/// family), not regressions this PR needs to chase further. Four separate
-/// `#[test]`s, not a loop over cases, so a failure in one case doesn't
-/// hide whether the other three pass or fail.
 #[test]
 fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surface() {
     let theme = light_surface_theme();
@@ -739,41 +717,25 @@ fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surfa
     assert_spread_core_not_fainter_than_pre_481("panel shadow, dark surface", token, clear);
 }
 
-/// #481 round 4: the core/ring restructure must not resurrect the
-/// *original* bug this whole issue exists to fix — a hard-edged flat
-/// band with no gradient at all beyond `spread`. The four
-/// `layered_*_never_reads_fainter_...` tests above only probe points at
-/// or inside the core (they exist to pin the core, not the falloff); this
-/// one probes points strictly beyond it, on the real light-theme
-/// `card_shadow` token (`spread: 2.0, blur_radius: 10.0,
-/// effective_alpha: 0.21`, `layers: 8` — well above `safe_layer_count`'s
-/// floor, so every ring is active), to prove the falloff is still a real
-/// gradient, not a second flat band.
-///
-/// `texel(..., right_edge + distance, ...)` samples the *pixel* at that
-/// integer offset, whose own sampling center sits at `distance + 0.5`
-/// from the rect's own edge (`right_edge` itself lands exactly on a pixel
-/// boundary, per `test_rect`). The 8 rings' own outer radii — `2 + 3.5 *
-/// (8-step)/8` for `step` 0..8 — are `[2.4375, 2.875, 3.3125, 3.75,
-/// 4.1875, 4.625, 5.0625, 5.5]`, so:
-///
-/// - `distance: 3` → center `3.5`, under 5 of the 8 rings (`>= 3.5`).
-/// - `distance: 4` → center `4.5`, under only 3 of them (`>= 4.5`).
-/// - `distance: 6` → center `6.5`, beyond all 8 (`5.5` is the widest) —
-///   background, untouched. (`distance: 5`'s own center, `5.5`, lands
-///   exactly on the outermost ring's own edge — a half-covered,
-///   antialiased pixel — so it's deliberately not probed here.)
-///
-/// A real gradient must read strictly darker at `distance: 3` than at
-/// `distance: 4` (more overlapping rings), strictly darker there than
-/// `distance: 6` (background) — and, the direct falloff-vs-flat-band
-/// comparison, strictly *lighter* at `distance: 4` than the pre-#481
-/// single flat rect at the same point (that old shape's `expand_amount`,
-/// `5.5`, fully covers `distance: 4`'s own center at `4.5` too, at the
-/// *same* full `effective_alpha` it painted everywhere out to its own
-/// edge — nothing lighter near its edge than at its center).
+/// The core/analytic falloff must not resurrect the *original* bug this
+/// whole issue exists to fix — a hard-edged flat band with no gradient at
+/// all beyond `spread`. The four `layered_*_never_reads_fainter_...` tests
+/// above only probe points at or inside the core (they exist to pin the
+/// core, not the falloff); this one probes points strictly beyond it, on
+/// the real light-theme `card_shadow` token (`spread: 2.0, blur_radius:
+/// 10.0, effective_alpha: 0.21`), to prove the falloff is still a real
+/// gradient, not a second flat band. Unlike the pre-round-8 layered
+/// version of this test, this makes no claim about *which* pixel distance
+/// sits under how many discrete rings — the analytic shader has no rings
+/// at all, just a continuous function of distance — so this only asserts
+/// the shape every continuous falloff must have: strictly monotonic
+/// decrease moving outward, down to the real background, and strictly
+/// lighter than the pre-#481 flat rect at a point partway through the
+/// falloff (that old shape painted the same full `effective_alpha`
+/// everywhere out to its own edge — nothing lighter near its edge than at
+/// its center).
 #[test]
-fn layered_card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
+fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
     let theme = light_surface_theme();
     let token = theme
         .card_elevated()
@@ -781,11 +743,11 @@ fn layered_card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
         .expect("card_elevated always sets a shadow");
     assert_eq!(
         token.spread, 2.0,
-        "this test's own radii math assumes card_shadow's current spread"
+        "this test's own probe distances assume card_shadow's current spread"
     );
     assert_eq!(
         token.blur_radius, 10.0,
-        "this test's own radii math assumes card_shadow's current blur_radius"
+        "this test's own probe distances assume card_shadow's current blur_radius"
     );
 
     let rect = test_rect();
@@ -831,81 +793,77 @@ fn layered_card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
 
     assert!(
         new3 < new4,
-        "distance 3 (center 3.5, under 5 rings) must read darker than \
-         distance 4 (center 4.5, under only 3) — got new@3={new3}, \
-         new@4={new4}"
+        "distance 3 (closer to the core) must read darker than distance 4 \
+         (farther into the falloff) — got new@3={new3}, new@4={new4}"
     );
     assert!(
         new4 < new6,
-        "distance 4 (under 3 rings) must read darker than distance 6 \
-         (under none, background) — got new@4={new4}, new@6={new6}"
-    );
-    assert_eq!(
-        new6, background,
-        "distance 6 is already past every ring's own outer radius — must \
-         read as plain background, got {new6}, background {background}"
+        "distance 4 must read darker than distance 6 (further into the \
+         falloff, closer to background) — got new@4={new4}, new@6={new6}"
     );
     assert!(
         new4 > old4,
         "the falloff at distance 4 must read *lighter* than the pre-#481 \
          flat rect did at the same point — a flat band has no falloff, so \
-         this is the direct proof #481's own shape fix still holds — got \
+         this is the direct proof the shape fix still holds — got \
          new@4={new4}, old (flat) @4={old4}"
     );
 }
 
-/// #481 round 7 (PR #490 review): continuity and monotonicity across a
-/// sweep of `blur_radius`, sub-pixel rect offset, theme surface, and
-/// token — not another single-point probe, which every one of this
-/// bug's own prior rounds could sneak past. Round 7's own bug needed a
-/// *fractional* rect position to even manifest, since it's an
-/// antialiasing artifact between two edges only sub-pixel apart at a
-/// tiny `blur_radius`:
+/// #481 round 7/8's own continuity-and-monotonicity sweep, across
+/// `blur_radius`, sub-pixel rect offset, theme surface, and token:
 ///
 /// - **Continuity.** A shadow at `blur_radius: 0.01` must read within
 ///   `CONTINUITY_TOLERANCE_BYTES` of the *identical* shadow at
-///   `blur_radius: 0.0`, at every pixel in the frame — not just one
-///   probe point, which would miss a corner (where the ring's own arc
-///   curves) or an interior pixel the edge doesn't cross at `offset:
-///   0.0`. The two shapes genuinely differ only by a sliver far thinner
-///   than a pixel (`spread.max(0.0) .. spread.max(0.0) + 0.01 * 0.35`),
-///   so a real difference this large can only be the round 7 bug: the
-///   ring's inner (hole) contour shared its outer contour's own winding
-///   direction, so the renderer's signed-coverage antialiasing
-///   (`slug.wgsl`'s `fill_rule_fold`) summed two nearly-coincident
-///   edges' partial coverage toward a full extra layer instead of
-///   canceling it toward nothing — the reviewer's own repro predicted a
-///   jump from ~228 to ~180 at the core's own edge, on this renderer's
-///   post-#499 pure-white light surface.
+///   `blur_radius: 0.0`, at every pixel in the frame — round 7's own bug
+///   (a ring's hole contour sharing its outer contour's winding, summing
+///   nearly-coincident edges' coverage instead of canceling it) only
+///   showed up at a *fractional* rect position, which a single-point probe
+///   could miss entirely.
 /// - **Monotonicity.** At every `blur_radius`, the distance from
-///   background must never increase moving outward from the shadow's
-///   own rect — a single-point probe can't see a *banding* regression
-///   (darker, then lighter, then darker again a pixel further out),
-///   since `BLUR_LAYERS`' own rings are each only a fraction of a pixel
-///   wide over just a few px of blur.
+///   background must never increase moving outward from the shadow's own
+///   rect — round 7's own 8-ring falloff could band (darker, lighter,
+///   darker again a pixel further out); round 8's own bug (a seam at the
+///   old design's core/ring boundary, from compositing two separately-
+///   antialiased draws) is really a specific, structural case of exactly
+///   this: an isolated jump in distance-from-background right at the
+///   `hard_amount` boundary — this sweep's own `start..end` probe range
+///   always scans straight through that boundary, for every `blur_radius`
+///   including the synthetic "round 8 stress" token below, so a seam
+///   there fails here directly.
 ///
-/// Swept across `blur_radius ∈ {0.0, 0.01, 0.25, <token's own shipped
-/// value>}`, rect-edge offset `∈ {0.0, 0.25, 0.5}` px, both default
-/// theme surfaces, and both `card_shadow`/`shadow` (#463) tokens.
-/// Collects every failure across all 24 (surface × token × offset)
-/// combinations rather than stopping at the first, and separately
-/// tracks which combinations are even capable of catching a regression:
-/// the dark surface's own near-black `1`-byte floor (#442/#463/#464)
-/// means several combinations there pass *vacuously* — not evidence of
-/// safety, just evidence this readback can't move any further in either
-/// direction.
+/// The analytic shader (round 8) has no layers and no boundary between a
+/// "core" draw and a "ring" draw at all — one continuous signed-distance
+/// calculation, one alpha value, one write per pixel — so both properties
+/// hold by construction rather than needing per-case tuning; this sweep is
+/// the GPU-side proof that construction argument actually holds on real
+/// hardware, not just in the shader source's own math.
+///
+/// Swept across `blur_radius ∈ {0.0, 0.01, 0.25, <token's own blur>}`,
+/// rect-edge offset `∈ {0.0, 0.25, 0.5}` px, both default theme surfaces,
+/// and three tokens: `card_shadow`, `shadow` (#463), and a synthetic
+/// "round 8 stress" token (`color.a: 1.0, spread: 2.0, blur_radius: 64.0`
+/// — the review's own round 8 repro: a loud, heavily-blurred shadow whose
+/// core/ring boundary in the old layered design produced the largest,
+/// easiest-to-see seam). Collects every failure across all combinations
+/// rather than stopping at the first, and separately tracks which
+/// combinations are even capable of catching a regression: the dark
+/// surface's own near-black `1`-byte floor (#442/#463/#464) means several
+/// combinations there pass *vacuously* — not evidence of safety, just
+/// evidence this readback can't move any further in either direction.
 #[test]
 fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and_token() {
     // Derivation: a correct `blur_radius: 0.01` sliver (`0.01 * 0.35 ≈
     // 0.0035px` wide) contributes on the order of hundredths of a byte —
     // round 7's own bug added up to a whole extra composited layer (tens
-    // of bytes). `1` is the reviewer's own "within ~1 byte" ask; widening
-    // this after seeing a real CI failure would be tuning a threshold
-    // instead of fixing the bug it's meant to catch.
+    // of bytes), and round 8's own seam was a double-digit-byte jump right
+    // at the core/ring boundary. `1` is the reviewer's own "within ~1
+    // byte" ask; widening this after seeing a real CI failure would be
+    // tuning a threshold instead of fixing the bug it's meant to catch.
     const CONTINUITY_TOLERANCE_BYTES: i32 = 1;
     // A single pixel's own legitimate AA/rounding noise between two
-    // *adjacent* probe distances — not a budget for real banding, which
-    // this sweep exists to catch.
+    // *adjacent* probe distances — not a budget for real banding or a
+    // boundary seam, which this sweep exists to catch.
     const MONOTONICITY_TOLERANCE_BYTES: i32 = 1;
     // A combination whose deepest probe (comfortably inside the solid
     // core) reads this close to its own background can't discriminate a
@@ -956,6 +914,16 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
                 shipped_blur: panel_token.blur_radius,
                 color: panel_token.color,
             },
+            // #481 round 8's own review repro: a loud (alpha: 1.0),
+            // heavily-blurred shadow — the old layered design's core/ring
+            // boundary seam was most visible here (byte ~114 at the
+            // boundary vs. ~102 on either side, over white).
+            TokenCase {
+                label: "round 8 stress (alpha=1, spread=2, blur=64)",
+                spread: 2.0,
+                shipped_blur: 64.0,
+                color: Color::rgba(0.0, 0.0, 0.0, 1.0),
+            },
         ];
 
         for token in &tokens {
@@ -982,7 +950,9 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
 
                 // Comfortably past every blur's own expand_amount,
                 // including the widest (the shipped value).
-                let background = texel(&frames[0], (right_edge + 20.0) as u32, probe_y)[0] as i32;
+                let max_expand = hard_amount + token.shipped_blur.max(0.0) * 0.35;
+                let background_x = (right_edge + max_expand + 4.0) as u32;
+                let background = texel(&frames[0], background_x.min(W - 1), probe_y)[0] as i32;
                 // A few pixels inside the rect — deep in the solid core
                 // regardless of `hard_amount`, since the rect itself is
                 // always a subset of its own `hard_amount` expansion.
@@ -1027,8 +997,11 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
                     ));
                 }
 
-                // Monotonicity: every blur value, a run of distances from
-                // a few px inside the rect out past expand_amount.
+                // Monotonicity: every blur value, a run of distances from a
+                // few px inside the rect out past expand_amount — scanned
+                // continuously through the old design's own core/ring
+                // boundary at `d == hard_amount`, so round 8's seam (an
+                // isolated jump right there) fails this directly.
                 for (&blur, frame) in blurs.iter().zip(frames.iter()) {
                     let expand_amount = hard_amount + blur.max(0.0) * 0.35;
                     let start = -3_i32;
@@ -1036,6 +1009,9 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
                     let mut prev: Option<i32> = None;
                     for d in start..=end {
                         let x = (right_edge + d as f32).floor().max(0.0) as u32;
+                        if x >= W {
+                            continue;
+                        }
                         let byte = texel(frame, x, probe_y)[0] as i32;
                         let dist = (byte - background).abs();
                         eprintln!(

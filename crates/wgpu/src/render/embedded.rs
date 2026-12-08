@@ -42,7 +42,10 @@
 //! Follow-up: extending the embedded path to the backdrop-blur lane is
 //! #187's own follow-up, so this stays scoped to render lanes that compose
 //! into the host's own view directly, with no sampling-the-frame-so-far
-//! step.
+//! step. `Primitive::Shadow` (#481 round 8) *is* wired in here, unlike
+//! `Backdrop`/`Image` — its analytic pipeline (`render::shadow`) composes
+//! into the host's own view directly too, with no frame-sampling step, so
+//! there was no reason to leave it native-only the way those two still are.
 //!
 //! ## Color space
 //!
@@ -103,6 +106,7 @@ use mikui_vector2d::{SlugBlobCache, SlugConfig};
 #[cfg(feature = "slug")]
 use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 
+use super::shadow::{build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices_for_range};
 use super::{build_ui_pipeline, gui_vertices, scissor_rect_px};
 #[cfg(feature = "slug")]
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
@@ -149,6 +153,16 @@ impl EmbeddedColorSpace {
             EmbeddedColorSpace::EncodedUnorm => "fs_slug_encode_srgb",
         }
     }
+
+    /// Picks the `Shadow`-lane fragment entry point for this color space
+    /// (#481 round 8), mirroring [`Self::fragment_entry_point`] exactly —
+    /// see `shadow.wgsl`'s own two entry points.
+    fn shadow_fragment_entry_point(self) -> &'static str {
+        match self {
+            EmbeddedColorSpace::Linear => "fs_shadow",
+            EmbeddedColorSpace::EncodedUnorm => "fs_shadow_encode_srgb",
+        }
+    }
 }
 
 /// Host-owned GPU and frame entry point (#175). Owns only the UI render
@@ -159,6 +173,12 @@ impl EmbeddedColorSpace {
 #[derive(Debug)]
 pub struct EmbeddedRenderer {
     ui_pipeline: wgpu::RenderPipeline,
+    /// Analytic signed-distance pipeline for `Primitive::Shadow` (#481
+    /// round 8) — present unconditionally, unlike `render::image`/
+    /// `render::backdrop`'s still-native-only lanes (see `render::shadow`'s
+    /// own module doc), so a shadow renders the same way through this
+    /// host-owned path as it does in the standalone [`super::Renderer`].
+    shadow_pipeline: wgpu::RenderPipeline,
     target_format: wgpu::TextureFormat,
     /// Native Slug glyph + vector-path lane adapter (#234), present only
     /// under the `slug` feature. Built once against the host's borrowed
@@ -239,6 +259,12 @@ impl EmbeddedRenderer {
     ) -> Self {
         let ui_pipeline =
             build_ui_pipeline(device, target_format, 1, color_space.fragment_entry_point());
+        let shadow_pipeline = build_shadow_pipeline(
+            device,
+            target_format,
+            1,
+            color_space.shadow_fragment_entry_point(),
+        );
         #[cfg(feature = "slug")]
         let slug_adapter = SlugAdapter::with_fragment_entry_point(
             device,
@@ -248,6 +274,7 @@ impl EmbeddedRenderer {
         );
         Self {
             ui_pipeline,
+            shadow_pipeline,
             target_format,
             #[cfg(feature = "slug")]
             slug_adapter,
@@ -603,6 +630,27 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                 }
+                RenderCommand::Shadow(_) => {
+                    // Unlike `Image`/`Backdrop` just above, `Shadow` (#481
+                    // round 8) *is* wired into the embedded path — same
+                    // lane-flush invariant as the `SlugGlyphs`/`VectorPath`
+                    // arms above.
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                    }
+                    let vertices = shadow_vertices_for_range(
+                        &primitives[range.clone()],
+                        scene.viewport.width,
+                        scene.viewport.height,
+                    );
+                    if let Some(buffer) = shadow_vertex_buffer(device, &vertices) {
+                        lane_draws.push(LaneDraw::Shadow {
+                            buffer,
+                            vertex_count: vertices.len() as u32,
+                            clip: clip_stack.last().copied(),
+                        });
+                    }
+                }
             }
         }
         if let Some(open) = pending_triangles.take() {
@@ -614,7 +662,7 @@ impl EmbeddedRenderer {
             self.last_frame_slug_bytes = lane_draws
                 .iter()
                 .map(|draw| match draw {
-                    LaneDraw::Triangles { .. } => 0,
+                    LaneDraw::Triangles { .. } | LaneDraw::Shadow { .. } => 0,
                     LaneDraw::Slug(prepared, _) => prepared.memory_bytes() as usize,
                 })
                 .sum();
@@ -674,6 +722,15 @@ impl EmbeddedRenderer {
                 LaneDraw::Slug(prepared, _) => {
                     self.slug_adapter.draw(&mut pass, prepared);
                 }
+                LaneDraw::Shadow {
+                    buffer,
+                    vertex_count,
+                    ..
+                } => {
+                    pass.set_pipeline(&self.shadow_pipeline);
+                    pass.set_vertex_buffer(0, buffer.slice(..));
+                    pass.draw(0..*vertex_count, 0..1);
+                }
             }
         }
     }
@@ -695,6 +752,13 @@ enum LaneDraw {
     },
     #[cfg(feature = "slug")]
     Slug(PreparedSlug, Option<Rect>),
+    /// One `RenderCommand::Shadow` run's draw resources (#481 round 8) —
+    /// mirrors `super::LaneDraw::Shadow`.
+    Shadow {
+        buffer: wgpu::Buffer,
+        vertex_count: u32,
+        clip: Option<Rect>,
+    },
 }
 
 impl LaneDraw {
@@ -702,7 +766,7 @@ impl LaneDraw {
     /// `super::LaneDraw::clip`.
     fn clip(&self) -> Option<Rect> {
         match self {
-            LaneDraw::Triangles { clip, .. } => *clip,
+            LaneDraw::Triangles { clip, .. } | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip) => *clip,
         }

@@ -950,6 +950,48 @@ breaking changes can land on minor bumps).
   pinned by a GPU sweep across `blur_radius`, sub-pixel offset, theme
   surface, and token (continuity and monotonicity, not a single probe)
   plus a CPU-only shoelace check on the two contours' own signed areas.
+  A further, structurally distinct review round (round 8) found the
+  layered design's second bug in as many rounds: a visible seam right at
+  the core/ring boundary itself, from compositing two *separately*
+  antialiased draws (the core's own single flat layer, the falloff's
+  stack of rings) via `src-over` rather than evaluating one continuous
+  function — the reviewer's repro (`color.a: 1.0`, `spread: 2.0`,
+  `blur_radius: 64.0`, a half-pixel-offset core edge) read byte ~114 at
+  the boundary against ~102 on either side, over white. Rather than
+  patch a second compositing-seam class onto the same discrete-layers
+  design, this retired layering altogether: `emit_shadow` now pushes a
+  single `Primitive::Shadow` unconditionally (the `slug`-feature fork
+  that made it a `VectorPath` stack is gone), rendered by one new,
+  analytic GPU pipeline (`render::shadow`, wired into both the native
+  `Renderer` and `EmbeddedRenderer` — unlike `Image`/`Backdrop`, since the
+  `mikui-web` `webgpu-canvas` path this crate's own visual regression
+  relies on goes through the embedded renderer, not the native one). Per
+  fragment: one signed-distance-to-rounded-rect calculation
+  (`sd_round_box`, offset by `spread` so CSS spread grows every corner's
+  radius along with the shape — the same "for free" arc-center invariant
+  the old design had to derive by hand per layer), one smoothstep-style
+  falloff over `blur_radius` (`coverage = 1 - clamp((s + 0.5) / (w + 1),
+  0, 1)`), one alpha, one write — no discrete rings, no second draw to
+  seam against. At `blur_radius: 0.0` this degenerates to exactly the
+  same 1px analytic-AA edge every other coverage mask in this renderer
+  already uses, so the `blur_radius` zero-to-positive transition (round
+  2's own bug class) and the core/ring boundary (round 8's) are both
+  continuous by construction rather than by per-case tuning. The old
+  per-layer machinery (`BLUR_LAYERS`, `layer_count_for`/
+  `safe_layer_count`, the ring/hole path builders, `card.rs`'s
+  `reverse_contour` made `pub(crate)` for round 7's fix) is deleted
+  along with it — `reverse_contour` is private again, used only by its
+  original border-hole caller. The triangulated (non-`slug`) lane's old
+  `tessellate_shadow` flat-rect fallback is deleted too, not just
+  deferred: every `Shadow` primitive now renders through the one
+  analytic lane regardless of the `slug` feature, closing #488 (that
+  fallback was `corner_radii`-blind) as a side effect rather than a
+  separate fix. The round 7 GPU sweep (continuity + monotonicity across
+  `blur_radius`, sub-pixel offset, theme surface, and token) is
+  rewritten against the new pipeline with the round 8 repro added as a
+  fourth, synthetic "stress" token in its own sweep — a seam at the old
+  core/ring boundary would show up as a monotonicity violation at that
+  exact distance, so this is a direct, not incidental, regression guard.
 
 ### Fixed
 - **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/

@@ -55,6 +55,18 @@ pub enum RenderLane {
     /// feature-gated: texture sampling has no vector-pipeline dependency,
     /// just a dedicated pipeline/shader.
     Image,
+    /// `Primitive::Shadow` (#481 round 8) on its own analytic signed-
+    /// distance pipeline (`render::shadow::build_shadow_pipeline`) — one
+    /// continuous per-fragment blurred-rounded-rect coverage calculation,
+    /// no vector-path tessellation or compositing of multiple layers. Not
+    /// feature-gated, and wired into both `render::Renderer` and
+    /// `render::embedded::EmbeddedRenderer` (unlike `Image`/`Backdrop`,
+    /// still native-only): a shadow is drawn the same way regardless of
+    /// the `slug` feature or host, which also closes #488 (the
+    /// triangulated lane's old `tessellate_shadow` was `corner_radii`-
+    /// blind; this lane never was, since every shadow always goes through
+    /// it now).
+    Shadow,
     /// `Primitive::PushClip`/`Primitive::PopClip` markers (#336). Carries no
     /// geometry of its own — the renderer updates its active clip-rect
     /// stack from these instead of drawing anything, then scissors every
@@ -79,6 +91,8 @@ pub enum RenderCommand {
     Backdrop(Range<usize>),
     /// Image primitives (#196) for `primitives[range]`.
     Image(Range<usize>),
+    /// Shadow primitives (#481 round 8) for `primitives[range]`.
+    Shadow(Range<usize>),
     /// Clip markers (#336) for `primitives[range]`.
     Clip(Range<usize>),
 }
@@ -93,6 +107,7 @@ impl RenderCommand {
             RenderCommand::VectorPath(_) => RenderLane::VectorPath,
             RenderCommand::Backdrop(_) => RenderLane::Backdrop,
             RenderCommand::Image(_) => RenderLane::Image,
+            RenderCommand::Shadow(_) => RenderLane::Shadow,
             RenderCommand::Clip(_) => RenderLane::Clip,
         }
     }
@@ -106,6 +121,7 @@ impl RenderCommand {
             | RenderCommand::VectorPath(r)
             | RenderCommand::Backdrop(r)
             | RenderCommand::Image(r)
+            | RenderCommand::Shadow(r)
             | RenderCommand::Clip(r) => r.clone(),
         }
     }
@@ -118,6 +134,7 @@ impl RenderCommand {
             RenderLane::VectorPath => RenderCommand::VectorPath(range),
             RenderLane::Backdrop => RenderCommand::Backdrop(range),
             RenderLane::Image => RenderCommand::Image(range),
+            RenderLane::Shadow => RenderCommand::Shadow(range),
             RenderLane::Clip => RenderCommand::Clip(range),
         }
     }
@@ -142,7 +159,7 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // compile instead of silently tessellating as a triangle (the #119
         // stubbed-seam bug class this issue's exhaustive-match discipline
         // guards against).
-        Primitive::Shadow(_) | Primitive::Quad(_) | Primitive::Icon(_) => RenderLane::UiTriangles,
+        Primitive::Quad(_) | Primitive::Icon(_) => RenderLane::UiTriangles,
         // Real backdrop blur (#187) always gets its own lane — unlike
         // Slug/VectorPath this is not feature-gated, since it has no
         // vector-pipeline dependency, just a dedicated GPU pass.
@@ -151,6 +168,10 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // Backdrop: a dedicated textured-quad pipeline, no vector-pipeline
         // dependency.
         Primitive::Image(_) => RenderLane::Image,
+        // Shadow (#481 round 8) always gets its own lane too: a dedicated
+        // analytic signed-distance pipeline, no vector-pipeline dependency
+        // and no triangulation — see `RenderLane::Shadow`'s own doc.
+        Primitive::Shadow(_) => RenderLane::Shadow,
         // Clip markers (#336) are never tessellated or drawn — they only
         // drive the renderer's active scissor rect — so they get their own
         // lane rather than silently riding along with `UiTriangles`.
@@ -313,6 +334,44 @@ mod tests {
     #[test]
     fn classify_routes_backdrop_to_its_own_lane() {
         assert_eq!(classify_primitive(&backdrop()), RenderLane::Backdrop);
+    }
+
+    fn shadow() -> Primitive {
+        Primitive::Shadow(crate::types::Shadow {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0)),
+            blur_radius: 8.0,
+            spread: 2.0,
+            color: Color::rgba(0.0, 0.0, 0.0, 0.3),
+            corner_radii: CornerRadii::all(8.0),
+        })
+    }
+
+    #[test]
+    fn classify_routes_shadow_to_its_own_lane() {
+        assert_eq!(classify_primitive(&shadow()), RenderLane::Shadow);
+    }
+
+    #[test]
+    fn shadow_primitive_routes_to_its_own_lane_preserving_paint_order() {
+        // UI, Shadow, UI — same no-global-regroup invariant as every other
+        // lane above, and not feature-gated (#481 round 8).
+        let prims = vec![quad(), shadow(), quad()];
+        let cmds = build_render_commands(&prims, classify_primitive);
+        assert_eq!(
+            cmds,
+            vec![
+                RenderCommand::UiTriangles(0..1),
+                RenderCommand::Shadow(1..2),
+                RenderCommand::UiTriangles(2..3),
+            ]
+        );
+    }
+
+    #[test]
+    fn shadow_lane_and_primitives_accessors_agree_with_variant() {
+        let cmd = RenderCommand::Shadow(5..7);
+        assert_eq!(cmd.lane(), RenderLane::Shadow);
+        assert_eq!(cmd.primitives(), 5..7);
     }
 
     fn push_clip() -> Primitive {

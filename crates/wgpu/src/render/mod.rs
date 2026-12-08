@@ -70,6 +70,8 @@ use winit::window::Window;
 use backdrop::{BackdropBlur, BackdropCompositeTarget};
 #[cfg(not(target_arch = "wasm32"))]
 use image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
+#[cfg(not(target_arch = "wasm32"))]
+use shadow::{build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices_for_range};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
@@ -146,6 +148,15 @@ enum LaneDraw {
         bind_group: wgpu::BindGroup,
         clip: Option<Rect>,
     },
+    /// One `RenderCommand::Shadow` run's draw resources (#481 round 8): a
+    /// batched vertex buffer covering every `Primitive::Shadow` in that
+    /// run (see `shadow::shadow_vertices_for_range`), drawn through
+    /// [`Renderer::shadow_pipeline`] — no bind group, unlike `Image`.
+    Shadow {
+        buffer: wgpu::Buffer,
+        vertex_count: u32,
+        clip: Option<Rect>,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -156,7 +167,9 @@ impl LaneDraw {
     /// its own clip instead — so this panics if it's ever asked.
     fn clip(&self) -> Option<Rect> {
         match self {
-            LaneDraw::Triangles { clip, .. } | LaneDraw::Image { clip, .. } => *clip,
+            LaneDraw::Triangles { clip, .. }
+            | LaneDraw::Image { clip, .. }
+            | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
             LaneDraw::Slug(_, clip) => *clip,
             LaneDraw::Backdrop(_, _) => {
@@ -190,6 +203,15 @@ mod backdrop;
 /// see [`backdrop`]'s doc above.
 #[cfg(not(target_arch = "wasm32"))]
 mod image;
+
+/// Analytic signed-distance pipeline behind `Primitive::Shadow` (#481
+/// round 8): the pipeline/shader builders and the per-fragment blurred-
+/// rounded-rect vertex-mapping math. Unlike [`backdrop`]/[`image`] above,
+/// **cross-platform, not native-only**: both [`Renderer`] and
+/// [`embedded::EmbeddedRenderer`] (the wasm32 `mikui-web` `webgpu-canvas`
+/// host) wire it in, so a shadow renders identically everywhere rather
+/// than only in the standalone winit-owned renderer.
+mod shadow;
 
 /// Surfaceless offscreen renderer + readback harness (#106). Gated behind the
 /// `offscreen` feature (implied by `gpu-tests`, see that feature's own doc in
@@ -274,14 +296,6 @@ mod image_gpu;
 /// `VectorPath` lane + `SlugAdapter`).
 #[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
 mod card_vector_gpu;
-
-/// Cross-consumer GPU acceptance test for `Shadow` (#279): renders
-/// `panel()`'s real shadow chrome on both lanes through #106's Lavapipe
-/// harness and reads back pixels, proving the vector lane's corner actually
-/// rounds — unlike the triangulated lane, whose `tessellate_shadow` stays
-/// unfixed by design (#279's scope). Same dual gate as [`card_vector_gpu`].
-#[cfg(all(test, feature = "gpu-tests", feature = "slug"))]
-mod shadow_vector_gpu;
 
 /// Pixel-level regression test for `NodeKind::Card`'s elevation shadow
 /// (#430): renders the real `components::card` entry point with
@@ -407,6 +421,12 @@ pub struct Renderer {
     /// across frames and resizes — resolution has no bearing on a
     /// texture's own pixels.
     image_textures: ImageTextures,
+    /// Analytic signed-distance pipeline for `Primitive::Shadow` (#481
+    /// round 8), built against the linear intermediate's format — same
+    /// reasoning as [`Self::ui_pipeline`]/[`Self::image_pipeline`]. Unlike
+    /// those two, also present on [`embedded::EmbeddedRenderer`] — see
+    /// [`shadow`]'s own module doc.
+    shadow_pipeline: wgpu::RenderPipeline,
     /// Native Slug glyph adapter (#66), present only when the `slug` feature is
     /// enabled. Built once against the swapchain format; invoked inside the UI
     /// render pass so Slug glyphs composite in scene paint order. Off-feature
@@ -537,6 +557,8 @@ impl Renderer {
             sample_count,
             image_textures.bind_group_layout(),
         );
+        let shadow_pipeline =
+            build_shadow_pipeline(&device, INTERMEDIATE_FORMAT, sample_count, "fs_shadow");
 
         let (present_pipeline, present_bind_group_layout) = build_present_pipeline(&device, format);
         let present_sampler = create_present_sampler(&device);
@@ -570,6 +592,7 @@ impl Renderer {
             backdrop_blur,
             image_pipeline,
             image_textures,
+            shadow_pipeline,
             #[cfg(feature = "slug")]
             slug_adapter,
             #[cfg(feature = "slug")]
@@ -938,6 +961,26 @@ impl Renderer {
                         });
                     }
                 }
+                RenderCommand::Shadow(_) => {
+                    // Flush any open triangle run so every shadow composites
+                    // over exactly the primitives that preceded it — same
+                    // invariant as every other non-triangle lane above.
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                    }
+                    let vertices = shadow_vertices_for_range(
+                        &primitives[range.clone()],
+                        scene.viewport.width,
+                        scene.viewport.height,
+                    );
+                    if let Some(buffer) = shadow_vertex_buffer(&self.device, &vertices) {
+                        lane_draws.push(LaneDraw::Shadow {
+                            buffer,
+                            vertex_count: vertices.len() as u32,
+                            clip: clip_stack.last().copied(),
+                        });
+                    }
+                }
             }
         }
         if let Some(open) = pending_triangles.take() {
@@ -982,6 +1025,7 @@ impl Renderer {
                     &mut cleared,
                     &self.ui_pipeline,
                     &self.image_pipeline,
+                    &self.shadow_pipeline,
                     #[cfg(feature = "slug")]
                     &self.slug_adapter,
                     &lane_draws[segment_start..i],
@@ -1035,6 +1079,7 @@ impl Renderer {
                 &mut cleared,
                 &self.ui_pipeline,
                 &self.image_pipeline,
+                &self.shadow_pipeline,
                 #[cfg(feature = "slug")]
                 &self.slug_adapter,
                 &lane_draws[segment_start..],
@@ -1106,13 +1151,14 @@ struct UiPassTarget<'a> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::too_many_arguments)] // `image_pipeline` (#196) joins the existing load-bearing lane pipelines; see this function's own clippy escape hatch note above.
+#[allow(clippy::too_many_arguments)] // `image_pipeline` (#196) and `shadow_pipeline` (#481 round 8) join the existing load-bearing lane pipelines; see this function's own clippy escape hatch note above.
 fn draw_pass_segment(
     encoder: &mut wgpu::CommandEncoder,
     target: &UiPassTarget<'_>,
     cleared: &mut bool,
     ui_pipeline: &wgpu::RenderPipeline,
     image_pipeline: &wgpu::RenderPipeline,
+    shadow_pipeline: &wgpu::RenderPipeline,
     #[cfg(feature = "slug")] slug_adapter: &SlugAdapter,
     draws: &[LaneDraw],
     device_pixel_ratio: f32,
@@ -1194,6 +1240,15 @@ fn draw_pass_segment(
                 pass.set_bind_group(0, bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..6, 0..1);
+            }
+            LaneDraw::Shadow {
+                buffer,
+                vertex_count,
+                ..
+            } => {
+                pass.set_pipeline(shadow_pipeline);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*vertex_count, 0..1);
             }
         }
     }

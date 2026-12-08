@@ -3576,8 +3576,10 @@ mod tests {
     /// #415: unlike `bg-card` (a `View`'s opt-in chrome, which stays flat)
     /// and `components::card`'s list-row/inspector-row callers, a `Card`
     /// node always resolves `theme.card_elevated()` — so it must always
-    /// paint the `shadow-sm`-equivalent elevation shadow too.
-    #[cfg(not(feature = "slug"))]
+    /// paint the `shadow-sm`-equivalent elevation shadow too. #481 round 8
+    /// collapsed the old `slug`-forked pair of tests this replaces into
+    /// this one: every shadow is always exactly one `Primitive::Shadow`,
+    /// regardless of the feature.
     #[test]
     fn card_node_paints_the_elevation_shadow() {
         let core = CoreMikui::new().child(Card::new().child(CoreText::new("inside")));
@@ -3588,39 +3590,6 @@ mod tests {
                 .iter()
                 .any(|p| matches!(p, Primitive::Shadow(_))),
             "a Card node must paint a Shadow primitive (#415)"
-        );
-    }
-
-    /// Slug-lane counterpart: the shadow's own rounded-rect `VectorPath`(s)
-    /// (#279; #481 made it one-or-more of them, per
-    /// `components::shadow::layer_count_for` — see that function's doc for
-    /// why it's not always `BLUR_LAYERS`) plus the card's own fill + border
-    /// `VectorPath`s. `walk` resolves against `WgpuTheme::default()` (the
-    /// *dark* palette), so this is the dark-theme-derived, re-tuned-tiny
-    /// `card_elevated()` shadow alpha (#442), not the light-theme literal —
-    /// which is exactly the low-alpha case `layer_count_for` steps the
-    /// layer count down for.
-    #[cfg(feature = "slug")]
-    #[test]
-    fn card_node_paints_the_elevation_shadow() {
-        let core = CoreMikui::new().child(Card::new().child(CoreText::new("inside")));
-        let out = walk(&core);
-        let path_count = out
-            .scene
-            .primitives
-            .iter()
-            .filter(|p| matches!(p, Primitive::VectorPath(_)))
-            .count();
-        let shadow = WgpuTheme::default()
-            .card_elevated()
-            .shadow
-            .expect("card_elevated always sets a shadow");
-        let shadow_layers =
-            crate::components::shadow::layer_count_for(shadow.color.a, shadow.blur_radius) as usize;
-        assert_eq!(
-            path_count,
-            shadow_layers + 2,
-            "a Card node must paint the shadow's layers plus its own fill + border paths (#415)"
         );
     }
 
