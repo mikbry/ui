@@ -357,12 +357,15 @@ pub struct ThemeTokens {
     /// ring from [`Self::primary_ring`] (`ButtonStyle::focus_ring_color`,
     /// `ScrollAreaStyle::focus_ring_color`, `InputStyle::caret_color`) —
     /// `WgpuTheme::input`'s focused `stroke` was the one holdout still
-    /// reusing `primary` directly. Defaults to `primary`'s own value so
-    /// `WgpuTheme::default()`'s dark palette (already high-contrast against
-    /// its dark surfaces) renders unchanged; `examples/shadcn-parity`'s
-    /// `light_theme()` overrides this to `primary_ring` instead, since its
-    /// near-white surfaces leave `primary`'s near-white default almost
-    /// invisible.
+    /// reusing `primary` directly. #424 initially defaulted this to
+    /// `primary`'s own value so splitting it off wouldn't change
+    /// `WgpuTheme::default()`'s then-current appearance; #520 removed that
+    /// divergence by switching the default to `primary_ring` too, matching
+    /// real shadcn's `focus-visible:border-ring` recipe (the same `--ring`
+    /// token every other resolver above already reads) instead of the
+    /// higher-contrast, non-shadcn gray #424 pinned. `examples/shadcn-parity`'s
+    /// `light_theme()` also overrides this to its own (lighter)
+    /// `primary_ring`, for the same reason.
     pub input_focus_stroke: Color,
     /// [`InputStyle::selection_fill`]'s base color, pre-alpha (#471) — split
     /// off `primary` the same way #424 split `input_focus_stroke` off it,
@@ -974,10 +977,13 @@ impl Default for WgpuTheme {
             input_active_fill: Color::rgba(0.1733, 0.1733, 0.1733, 0.98),
             input: Color::rgba(1.0, 1.0, 1.0, 0.15), // --input: oklch(1 0 0 / 15%)
             input_idle_fill_opacity: 1.0, // dark mode: shadcn's `dark:bg-input/30` applies
-            // #424: matches `primary`'s own value, keeping this dark
-            // palette's focused-input border pixel-identical to its
-            // pre-#424 appearance.
-            input_focus_stroke: Color::rgba(0.898, 0.898, 0.898, 1.0),
+            // #520: equals `primary_ring`'s own literal above —
+            // real shadcn dark-mode `focus-visible:border-ring`, not
+            // #424's pre-#520 `primary` reuse (that pairing left this
+            // dark palette's focused-input border as its own
+            // higher-contrast, non-shadcn gray; see that field's own doc
+            // comment).
+            input_focus_stroke: Color::rgba(0.4515, 0.4515, 0.4515, 1.0), // --ring: oklch(0.556 0 0)
             // #471: matches `primary`'s own value, keeping this dark
             // palette's selection-highlight pixel-identical to its
             // pre-#471 appearance.
@@ -2916,13 +2922,20 @@ mod tests {
         assert_eq!(WgpuTheme::default().tokens.input_idle_fill_opacity, 1.0);
     }
 
-    /// #424: `input_focus_stroke` must default to `primary`'s own value so
-    /// splitting it off doesn't change `WgpuTheme::default()`'s (already
-    /// high-contrast) dark-palette appearance.
+    /// #520: `input_focus_stroke` must default to `primary_ring`'s value,
+    /// matching real shadcn's dark-mode `focus-visible:border-ring` recipe
+    /// and every other focus-visible resolver in this file — not `primary`
+    /// directly, the pre-#520 default #424 pinned (that pairing was a
+    /// higher-contrast, non-shadcn gray, documented as a known divergence).
     #[test]
-    fn default_theme_input_focus_stroke_matches_primary() {
+    fn default_theme_input_focus_stroke_matches_primary_ring() {
         let tokens = WgpuTheme::default().tokens;
-        assert_eq!(tokens.input_focus_stroke, tokens.primary);
+        assert_eq!(tokens.input_focus_stroke, tokens.primary_ring);
+        assert_ne!(
+            tokens.input_focus_stroke, tokens.primary,
+            "the dark default must no longer reuse primary directly (#424's \
+             pre-#520 divergence from shadcn's --ring)"
+        );
     }
 
     /// #424: a focused `TextField`'s `stroke` must track
