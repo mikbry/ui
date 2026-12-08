@@ -3405,6 +3405,29 @@ mod tests {
         );
     }
 
+    /// #513 review round 10: `leading_none_line_height_px` must check
+    /// `style.leading_none` *before* falling into `text_line_height_px`'s
+    /// own 14px special case, not after — otherwise a node carrying both
+    /// `text-sm` and `leading-none` (shadcn's real `CardTitle` recipe, #528/
+    /// #530) would resolve to `text_line_height_px(14.0)`'s `21.0` instead
+    /// of `leading-none`'s exact-font-size `14.0`, regressing #530's title
+    /// back to a too-tall line box.
+    #[test]
+    fn leading_none_wins_over_the_text_sm_line_height_special_case() {
+        let text_sm_and_leading_none = ResolvedStyle {
+            text_size: Some(mikui_runtime::style::TextSize::Sm),
+            leading_none: true,
+            ..ResolvedStyle::default()
+        };
+        let font_size = text_font_size_px(TextVariant::Body, &text_sm_and_leading_none);
+        assert_eq!(font_size, 14.0, "text-sm must resolve to 14px");
+        assert_eq!(
+            leading_none_line_height_px(font_size, &text_sm_and_leading_none),
+            14.0,
+            "leading-none must win over text_line_height_px's 14px -> 21px special case"
+        );
+    }
+
     /// #505 review follow-up: `text_border_insets_px` must add the
     /// hairline to exactly the edges a `Text` leaf's own `border-t`/
     /// `border-b` name (and both, for the all-sides `border` flag), never
