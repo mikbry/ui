@@ -1479,6 +1479,15 @@ impl CanvasApp {
             return;
         };
         self.focused_node = Some(entry);
+        // #416 review follow-up: `entry` may sit scrolled out of its
+        // ancestor `ScrollArea`'s own viewport — bring it on screen the
+        // same way [`CanvasApp::apply_tab_press`]'s own within-canvas Tab
+        // path already does for every subsequent Tab press. Without this,
+        // Tab-ing *into* the canvas when the very first (or, for a
+        // backward Shift+Tab-in, the last) focusable control is off-screen
+        // left it focused but invisible — with only one control, the next
+        // Tab then just exits the canvas having never revealed it at all.
+        self.scroll_into_view(entry);
         let focus_changed = sync_text_field_focus_for_tab(self.core.tree_mut(), entry);
         self.restart_caret_blink_if_newly_focused(focus_changed);
         self.sync_focus_ring_fade_anchor(focus_changed);
@@ -4915,6 +4924,130 @@ mod tests {
                     <= outer_viewport.origin.y + outer_viewport.size.height + 0.01,
             "the Tab-focused button must land fully inside the outer ScrollArea's \
              own box: {new_target_rect:?} vs box {outer_viewport:?}"
+        );
+    }
+
+    /// #416 review follow-up: [`CanvasApp::on_canvas_focus`] — a Tab/
+    /// Shift+Tab *into* the canvas from elsewhere on the page — must
+    /// scroll-into-view the entry it lands on, exactly like
+    /// [`CanvasApp::apply_tab_press`]'s own within-canvas Tab path
+    /// already does for every subsequent Tab press. Before this fix,
+    /// `on_canvas_focus` only set `focused_node`, never calling
+    /// `scroll_into_view`: Tab-ing onto the canvas when the very first
+    /// focusable control sat off-screen inside a `ScrollArea` left it
+    /// focused but invisible, and — with only the one control, as here —
+    /// the very next Tab press would then just exit the canvas again
+    /// (`at_tab_cycle_boundary` with a single entry always matches)
+    /// having never revealed it at all.
+    ///
+    /// This exercises the exact composition `on_canvas_focus` runs —
+    /// [`focus_order`] → [`tab_in_entry`] → [`ancestor_scroll_areas`] →
+    /// [`scroll_areas_into_view`] — the same testability split as every
+    /// other `CanvasApp`-method test in this module (see this module's
+    /// test-suite header comment for why no real `CanvasApp` can be
+    /// built here). Covers the forward Tab-in direction: nothing arrived
+    /// from after the canvas, so [`tab_in_entry`] lands on the first
+    /// (here, only) entry.
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_in_forward_scrolls_the_first_off_screen_entry_into_view() {
+        let (core, button_id) = scroll_area_with_offscreen_button();
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, viewport) = scroll_areas[0];
+
+        let order = focus_order(core.tree(), &output.layouts);
+        let entry = tab_in_entry(&order, false).expect("fixture has one focusable entry");
+        assert_eq!(entry, button_id, "the lone entry is the off-screen button");
+
+        let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
+        let target_rect = output
+            .layouts
+            .iter()
+            .find(|l| l.node == entry)
+            .map(|l| l.rect)
+            .expect("the button must still get a layout entry while scrolled out of view");
+
+        let mut scroll_offsets = HashMap::new();
+        let changed = scroll_areas_into_view(
+            &areas,
+            target_rect,
+            &mut scroll_offsets,
+            &output.scroll_content_lens,
+        );
+        assert!(
+            changed,
+            "a forward Tab-in landing on an off-screen entry must scroll it into view"
+        );
+        assert!(scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0);
+
+        let rewalked = walk_output_for(&core, &scroll_offsets);
+        let new_target_rect = rewalked
+            .layouts
+            .iter()
+            .find(|l| l.node == entry)
+            .map(|l| l.rect)
+            .unwrap();
+        assert!(
+            new_target_rect.origin.y >= viewport.origin.y - 0.01
+                && new_target_rect.origin.y + new_target_rect.size.height
+                    <= viewport.origin.y + viewport.size.height + 0.01,
+            "the Tab-in entry must land fully inside the ScrollArea's own box: \
+             {new_target_rect:?} vs viewport {viewport:?}"
+        );
+    }
+
+    /// #416 review follow-up, same regression as the forward case above
+    /// but for the backward direction: a Shift+Tab-in (the element that
+    /// lost focus sits *after* the canvas) has [`tab_in_entry`] land on
+    /// the *last* entry instead — in this single-entry fixture, the same
+    /// off-screen button, exactly the reviewer's own repro shape ("with
+    /// only one control, the next Tab just exits the canvas without ever
+    /// revealing it").
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn tab_in_backward_scrolls_the_last_off_screen_entry_into_view() {
+        let (core, button_id) = scroll_area_with_offscreen_button();
+        let output = walk_output_for(&core, &HashMap::new());
+        let scroll_areas = scroll_areas_from(&core, &output.layouts);
+        let (scroll_id, viewport) = scroll_areas[0];
+
+        let order = focus_order(core.tree(), &output.layouts);
+        let entry = tab_in_entry(&order, true).expect("fixture has one focusable entry");
+        assert_eq!(entry, button_id, "the lone entry is the off-screen button");
+
+        let areas = ancestor_scroll_areas(core.tree(), &scroll_areas, entry);
+        let target_rect = output
+            .layouts
+            .iter()
+            .find(|l| l.node == entry)
+            .map(|l| l.rect)
+            .expect("the button must still get a layout entry while scrolled out of view");
+
+        let mut scroll_offsets = HashMap::new();
+        let changed = scroll_areas_into_view(
+            &areas,
+            target_rect,
+            &mut scroll_offsets,
+            &output.scroll_content_lens,
+        );
+        assert!(
+            changed,
+            "a backward Shift+Tab-in landing on an off-screen entry must scroll it into view"
+        );
+        assert!(scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0);
+
+        let rewalked = walk_output_for(&core, &scroll_offsets);
+        let new_target_rect = rewalked
+            .layouts
+            .iter()
+            .find(|l| l.node == entry)
+            .map(|l| l.rect)
+            .unwrap();
+        assert!(
+            new_target_rect.origin.y >= viewport.origin.y - 0.01
+                && new_target_rect.origin.y + new_target_rect.size.height
+                    <= viewport.origin.y + viewport.size.height + 0.01,
+            "the Tab-in entry must land fully inside the ScrollArea's own box: \
+             {new_target_rect:?} vs viewport {viewport:?}"
         );
     }
 
