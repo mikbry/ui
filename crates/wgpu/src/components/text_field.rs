@@ -892,6 +892,166 @@ mod tests {
         );
     }
 
+    /// #504 follow-up review (second round, caught in review: an off-by-one):
+    /// `slug_text`'s own unit test derives `glyph_is_selected`'s straddle
+    /// condition from the production `x_for` math by hand; this is the
+    /// promised end-to-end check through the real component — real
+    /// `TextEditState` selections driven through `text_field_editable`
+    /// itself, with the real `theme.input` padded rect, checked against
+    /// the real highlight quad geometry rather than a hand-derived
+    /// truncation-boundary number, swept across every `start < end <= 26`
+    /// pair rather than a hand-picked list (so this doesn't depend on
+    /// first probing this exact fixture's own truncation boundary `K`).
+    ///
+    /// The geometric predicate below — "covered" = the quad's own left
+    /// edge sits at or before the ellipsis's own left edge, *and* its
+    /// right edge sits strictly past it (`x0 <= ellipsis_x && x1 >
+    /// ellipsis_x`, not just the right-edge half of that) — is exactly
+    /// what `glyph_is_selected`'s straddle rule tracks: since `x_for` is
+    /// monotonic and `x_for(truncation_boundary) == ellipsis_x`, this is
+    /// equivalent to `range.contains(&truncation_boundary)` for every
+    /// selection, including a selection that starts *inside* the
+    /// ellipsis's own painted width (which partially overlaps it
+    /// pixel-wise but can't partially recolor one glyph, so production
+    /// correctly leaves it plain — a predicate checking only the right
+    /// edge would wrongly call that "covered" too). This test fails if
+    /// the geometric predicate and the production color ever disagree,
+    /// independent of either side's own arithmetic being right in
+    /// isolation.
+    ///
+    /// `#[cfg(feature = "slug")]`: unlike this file's other
+    /// `CompositeTextSystem` tests (which only exercise its *shaping*,
+    /// gated by `mikui-text`'s own `slug` feature, always on here), this
+    /// one reaches into `crate::slug_text`/`Primitive::SlugGlyph`/
+    /// `mikui_vector2d` — this crate's own `slug` feature, which
+    /// `--no-default-features` disables.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn text_field_editable_ellipsis_recolors_exactly_when_the_real_highlight_quad_covers_it() {
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector2d_wgpu::PlacedSlugGlyph;
+
+        // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
+        // fixture, never bundled into this crate's shipped (non-test) code.
+        const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let theme = WgpuTheme::default();
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(72.0, 20.0));
+        let style = theme.input(true);
+        let value = "abcdefghijklmnopqrstuvwxyz";
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+
+        // Returns the Slug lane's own placed ellipsis glyph's color and
+        // origin x, plus the real selection highlight quad
+        // `text_field_editable` itself paints for this selection.
+        let probe = |start: usize, end: usize| -> ([f32; 4], f32, Rect) {
+            let mut state = TextEditState::new(value);
+            state.move_home(false);
+            for _ in 0..start {
+                state.move_right(false);
+            }
+            for _ in start..end {
+                state.move_right(true);
+            }
+            let mut scene = Scene::new(Size::new(240.0, 80.0));
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                style,
+                &text_system,
+                font_id,
+                false,
+            );
+            let quad = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                    _ => None,
+                })
+                .expect("selection highlight quad present");
+            let text = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .expect("label text primitive present");
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let expanded = crate::slug_text::expand_slug_text(
+                &[Primitive::Text(text)],
+                Some(font_id),
+                None,
+                None,
+                &text_system,
+                &mut cache,
+            );
+            let mut glyphs: Vec<&PlacedSlugGlyph> = expanded
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::SlugGlyph(g) => Some(g),
+                    _ => None,
+                })
+                .collect();
+            glyphs.sort_by(|a, b| a.origin_px[0].partial_cmp(&b.origin_px[0]).unwrap());
+            let ellipsis = glyphs.last().expect("at least the ellipsis glyph placed");
+            (ellipsis.color, ellipsis.origin_px[0], quad)
+        };
+
+        let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
+        let selected_color = rgba(style.selected_text_color);
+        let plain_color = rgba(style.text_color);
+        const EPSILON: f32 = 0.01;
+
+        let mut saw_covered = false;
+        let mut saw_uncovered = false;
+        for start in 0..value.len() {
+            for end in (start + 1)..=value.len() {
+                let (color, ellipsis_x, quad) = probe(start, end);
+                let quad_x0 = quad.origin.x;
+                let quad_x1 = quad.origin.x + quad.size.width;
+                let geometrically_covered =
+                    quad_x0 <= ellipsis_x + EPSILON && quad_x1 > ellipsis_x + EPSILON;
+                if geometrically_covered {
+                    saw_covered = true;
+                    assert_eq!(
+                        color, selected_color,
+                        "selection {start}..{end}: the real highlight quad \
+                         {quad:?} covers the ellipsis's own left edge at \
+                         x={ellipsis_x}, so it must be painted in \
+                         selected_text_color"
+                    );
+                } else {
+                    saw_uncovered = true;
+                    assert_eq!(
+                        color, plain_color,
+                        "selection {start}..{end}: the real highlight quad \
+                         {quad:?} does not cover the ellipsis's own left \
+                         edge at x={ellipsis_x}, so it must stay in the \
+                         plain text_color"
+                    );
+                }
+            }
+        }
+        assert!(
+            saw_covered && saw_uncovered,
+            "fixture must actually exercise both outcomes across this \
+             sweep for the test to mean anything (covered={saw_covered}, \
+             uncovered={saw_uncovered})"
+        );
+    }
+
     /// #504 review regression: a field value that itself starts with
     /// whitespace (not just a selection that does) must still recolor the
     /// right glyph. Both shipped `TextSystem` providers' line-breakers

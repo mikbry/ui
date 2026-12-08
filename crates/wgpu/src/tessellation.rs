@@ -449,6 +449,20 @@ fn tessellate_text(
         .chars()
         .take_while(|c| c.is_whitespace())
         .count() as u32;
+    // #504 follow-up review: computed once across every run in this line
+    // (not per run — see `slug_text::expand_text_primitive`'s matching
+    // call for why), then translated the same way `glyph.cluster` itself
+    // is below — see `Text::glyph_is_selected`'s own doc for why a
+    // synthesized glyph needs this instead of comparing its own
+    // (sentinel) `cluster` against `range` directly. Unused in practice
+    // for this lane today: `BitmapTextSystem` never marks a glyph
+    // `fallback_char.is_some()` (its own `"..."` dots are ordinary,
+    // unmarked glyphs — see `Text::selection`'s own doc), but computing
+    // it uniformly keeps this call site matching the Slug lane's, rather
+    // than relying on that provider detail here.
+    let truncation_boundary =
+        crate::types::run_truncation_boundary(runs.iter().flat_map(|run| run.glyphs.iter()))
+            + leading_ws_chars;
     for run in &runs {
         for glyph in &run.glyphs {
             // Space (0x20) has an all-zero bitmap; skip the rasterize call
@@ -483,6 +497,7 @@ fn tessellate_text(
             let color = text.glyph_color(
                 glyph.cluster + leading_ws_chars,
                 glyph.fallback_char.is_some(),
+                truncation_boundary,
             );
             for oy in 0..image.height_px {
                 for ox in 0..image.width_px {

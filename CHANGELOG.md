@@ -229,6 +229,99 @@ breaking changes can land on minor bumps).
   every channel, so the non-regression invariant that value's own pixel
   test guards (never tying or exceeding `card_fill`'s own composited
   byte) only gains margin.
+- **`mikui-wgpu`'s selected text lost its recolor when a character fell
+  back to the bitmap lane, and a selection reaching a truncated field's
+  own ellipsis left it unselected (#504 follow-up review); Outline/
+  Secondary buttons' hover fill read the wrong token family, compounded
+  by #504's own light-theme gap (#509).** Selecting "M中" (Abel maps "M"
+  but not "中") recolored "M" through the Slug lane but left "中" — a
+  character degrading to the bitmap lane, whether via a per-glyph
+  SFNT-extraction failure or the composite router's own layout-time
+  classification — always painting `text.style.color` flat, regardless
+  of `text.selection`. `slug_text::expand_text_primitive`'s bitmap
+  fallback paths now resolve each fallback glyph's own color (a single
+  resolved `Color` for a one-glyph fallback; a translated, local-index
+  `TextSelection` for a whole bitmap-class run's span,
+  `bitmap_fallback_span_with_selection`) instead of always inheriting
+  the plain color. Separately, `Text::glyph_color` excluded every
+  layout-synthesized glyph (an ellipsis) from `text.selection`
+  unconditionally, since its sentinel `cluster` (the full source text's
+  own char count) almost never falls inside a real `range` — so
+  selecting all the way to a field's own truncation point left the
+  ellipsis plain even though the highlight quad visually covered it.
+  `Text::glyph_is_selected` now treats the ellipsis as an ordinary glyph
+  sitting exactly at a new `run_truncation_boundary` (one past the last
+  real glyph a run actually painted before truncating, computed across
+  *every* run of a text together — an ellipsis can land in its own run
+  apart from the real glyphs it follows, e.g. when the last kept
+  character is itself bitmap-class, so a per-run boundary would see no
+  real glyph at all and wrongly default to zero) and runs the same
+  `range.contains` check against it — recoloring when `range` straddles
+  that boundary (`range.contains(&boundary)`), tracking whether
+  `components::text_field`'s own highlight quad
+  (`[x_for(range.start), x_for(range.end)]`, clamped to the field's own
+  right edge) covers the ellipsis's own *leading* edge: a selection
+  whose `start` is itself past the boundary clamps *both* quad edges to
+  the same max-x (zero width, covering nothing), and a selection whose
+  `end` lands exactly on the boundary touches the ellipsis's own left
+  edge with zero overlap — neither is "some glyph in this run is
+  selected" (the old, wrong exclusion), "the selection reaches the
+  source text's own full length", nor merely "`range.end` reaches the
+  boundary". One glyph can't be half-recolored, so a selection starting
+  partway *into* the ellipsis's own painted width still leaves it plain
+  despite the partial pixel overlap — the same all-or-nothing limit an
+  ordinary glyph already has at its own edges. Separately, #509:
+  `ButtonVariant::Outline`'s
+  hover fill/label resolved to `tokens.primary`/`primary_foreground` —
+  real shadcn's own recipe for this variant, verified directly against
+  the pinned SHA's source
+  (`shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4`,
+  `apps/v4/registry/new-york-v4/ui/button.tsx`), is `border bg-background
+  shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input
+  dark:bg-input/30 dark:hover:bg-input/50` — a different token family
+  entirely for light mode's hover, not just #504's wrong-value
+  light-theme inheritance on top of the right one. New
+  `ThemeTokens::accent`/`accent_foreground` fields (shadcn's
+  `--accent`/`--accent-foreground`) back the light-mode hover,
+  defaulted/overridden the same way `primary`/`primary_foreground` are.
+  `ButtonVariant::Secondary` also resolved to
+  `primary`/`primary_ring`/`primary_foreground`, but real shadcn's own
+  `Secondary` recipe (verified the same way: `bg-secondary
+  text-secondary-foreground hover:bg-secondary/80`) uses neither
+  `primary` nor `accent` — it dims `secondary`'s own fill and leaves the
+  label color unchanged on hover; resolved that way now, dimming
+  `button_secondary_idle_fill` (the token `idle_fill` itself paints, and
+  the one `light_theme()` overrides) rather than the raw `tokens.secondary`
+  token directly — `light_theme()` never overrides `tokens.secondary` at
+  all, so dimming it directly would have silently repainted this hover
+  in the *dark* theme's own `--secondary` gray even in light theme, the
+  same shape of bug #504 fixed for `primary` one token family over
+  (`active_label` reusing `idle_label` verbatim), deliberately diverging
+  from issue #509's own text (which named `accent` for both variants)
+  once the real, verified recipe for `Secondary` specifically turned out
+  not to match. A full
+  `tokens.primary`/`primary_foreground` consumer audit across every
+  crate and example in this workspace (not just `mikui-wgpu`) found no
+  other production call site needing a token-family change — every other
+  consumer (`slider`, `toggle`, `segmented_select`, `progress_bar`,
+  `ButtonVariant::Link`/`BadgeVariant::Default`/`BadgeVariant::Link`,
+  `WgpuTheme::input`'s `selected_text_color`) already reads the
+  *correct* token for its own recipe; #504's light-theme fix already
+  corrected their shared *value* bug. `text_style_active`'s own
+  `primary_foreground` use has no real caller yet (checked via the same
+  whole-workspace grep), so it's unaffected in practice either way.
+  Known, deliberately out-of-scope gaps found along the way: `Outline`'s
+  `active_stroke`/`idle_stroke` already diverged from each other
+  (`surface` vs `input`) before this fix; `Secondary`'s `idle_label`
+  reads `surface_foreground` rather than real shadcn's own
+  `secondary_foreground`; and `Outline`'s real *dark*-mode hover
+  (`dark:hover:bg-input/50`) is a third recipe this one `accent` token
+  can't represent — this codebase's own `idle_fill` for the same variant
+  has the mirror-image version of this gap (it always applies the
+  *dark*-only `dark:bg-input/30` recipe, light or dark theme instance
+  alike), so this isn't a new inconsistency introduced here, just not
+  fixed here either; it would need `button_style` to know which theme
+  it's resolving for, which it currently doesn't.
 - **`mikui-wgpu`'s selection highlight used the wrong/gray color in both
   themes instead of shadcn's solid black/white blocks, and selected text
   itself never recolored (#504).** `light_theme()` never overrode
@@ -268,15 +361,7 @@ breaking changes can land on minor bumps).
   `selection: Option<TextSelection>` field, so any external `Text { .. }`
   struct-literal construction (e.g. `examples/text`'s own Slug demo,
   updated here) needs a matching `selection: None`. Known, deliberately
-  out-of-scope gaps: the Slug
-  lane's own synthesized ellipsis glyph (and the bitmap lane's narrow
-  per-glyph SFNT-extraction-failure fallback span) always paint the plain,
-  unselected color, so a selection reaching into an ellipsized tail can
-  render that `"..."` in a low-contrast color against the new solid fill;
-  the bitmap lane's own literal `"..."` dots (which carry ordinary,
-  unmarked glyph clusters, unlike the Slug lane's) recolor based on
-  whatever cluster position they land at, so a selection reaching the
-  truncation boundary can recolor some but not all of them; and selection
+  out-of-scope gap: selection
   recoloring on multi-line bitmap text only accounts for the first line's
   own leading-whitespace strip.
 - **`mikui-wgpu`'s keyboard-focus ring didn't match shadcn's additive

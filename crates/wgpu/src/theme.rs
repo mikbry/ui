@@ -264,6 +264,20 @@ pub struct ThemeTokens {
     pub destructive_foreground: Color,
     pub secondary: Color,
     pub secondary_foreground: Color,
+    /// shadcn's `--accent`/`--accent-foreground` (#509) — the hover/
+    /// highlight fill real shadcn's `Outline` button (and menu/command
+    /// item hover, not yet implemented here) resolves to, distinct from
+    /// `primary` even though `WgpuTheme::default()`'s own dark palette
+    /// happens to pin it to the exact same numbers `secondary`/
+    /// `secondary_foreground` already carry (`examples/shadcn-parity/
+    /// tokens.css`'s pinned `.dark` block: `--accent`/`--secondary` are
+    /// both `oklch(0.269 0 0)`, `--accent-foreground`/
+    /// `--secondary-foreground` both `oklch(0.985 0 0)` — true in the
+    /// pinned light block too). Not derived from `secondary` at
+    /// resolve time (a `WgpuTheme` can retheme one without the other),
+    /// just defaulted to equal values here and in `light_theme()`.
+    pub accent: Color,
+    pub accent_foreground: Color,
     pub success: Color,
     pub success_foreground: Color,
     pub warning: Color,
@@ -954,6 +968,13 @@ impl Default for WgpuTheme {
             destructive_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
             secondary: Color::rgba(0.1494, 0.1494, 0.1494, 0.96), // --secondary: oklch(0.269 0 0)
             secondary_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 0.96), // --secondary-foreground: oklch(0.985 0 0)
+            // #509: pinned dark `--accent`/`--accent-foreground` happen to
+            // be the exact same numbers as `--secondary`/
+            // `--secondary-foreground` just above (tokens.css's `.dark`
+            // block) — not a coincidence to derive from at resolve time,
+            // just the same literal values written twice.
+            accent: Color::rgba(0.1494, 0.1494, 0.1494, 0.96), // --accent: oklch(0.269 0 0)
+            accent_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 0.96), // --accent-foreground: oklch(0.985 0 0)
             success: Color::rgba(0.36, 0.74, 0.45, 0.96),
             success_foreground: Color::rgba(0.05, 0.18, 0.09, 1.0),
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
@@ -1830,9 +1851,33 @@ impl WgpuTheme {
                     idle_fill: self.tokens.input.with_alpha(idle_fill_alpha),
                     idle_stroke: self.tokens.input,
                     idle_label: self.tokens.surface_foreground,
-                    active_fill: self.tokens.primary.multiply_alpha(0.96),
+                    // #509: real shadcn's own class list for this variant,
+                    // verified directly against the pinned SHA's source
+                    // (`shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4`,
+                    // `apps/v4/registry/new-york-v4/ui/button.tsx`), is
+                    // `border bg-background shadow-xs hover:bg-accent
+                    // hover:text-accent-foreground dark:border-input
+                    // dark:bg-input/30 dark:hover:bg-input/50` — `primary`/
+                    // `primary_foreground` here pre-#509 shared #504's root
+                    // cause (this light theme's own, now-fixed silent
+                    // dark-palette inheritance) *and* were architecturally
+                    // the wrong token family regardless: `primary` never
+                    // appears in this variant's real class list at all.
+                    // `accent` matches the *light*-mode hover (`hover:bg-
+                    // accent`) exactly; real shadcn's *dark*-mode hover is a
+                    // different recipe entirely (`dark:hover:bg-input/50`,
+                    // not `accent`), which this one token can't represent —
+                    // `idle_fill` just above has the same pre-existing gap
+                    // (it already always applies the *dark*-only `dark:bg-
+                    // input/30` recipe, light or dark theme instance alike;
+                    // `active_fill` here instead always applies the
+                    // *light*-only recipe). Fixing both to branch per theme
+                    // needs this builder to know which theme it's resolving
+                    // for at all, which it currently doesn't — out of scope
+                    // for this change; deferred.
+                    active_fill: self.tokens.accent,
                     active_stroke: self.tokens.surface,
-                    active_label: self.tokens.primary_foreground,
+                    active_label: self.tokens.accent_foreground,
                     corner_radius: corner_radius.max(self.tokens.spacing.radius_relaxed),
                     stroke_width,
                     label_style,
@@ -1844,9 +1889,29 @@ impl WgpuTheme {
                 idle_fill: self.tokens.button_secondary_idle_fill,
                 idle_stroke: self.tokens.border.with_alpha(0.24),
                 idle_label: self.tokens.surface_foreground,
-                active_fill: self.tokens.primary,
-                active_stroke: self.tokens.primary_ring,
-                active_label: self.tokens.primary_foreground,
+                // #509: real shadcn's own `Secondary` recipe, verified
+                // against the pinned SHA's actual source, is `bg-secondary
+                // text-secondary-foreground hover:bg-secondary/80` — the
+                // hover class only dims `secondary`'s own alpha, it never
+                // swaps to `accent` (unlike `Outline` just above) and never
+                // changes the label color at all (`active_label` stays
+                // `idle_label`'s own token). Dims `idle_fill` above
+                // (`button_secondary_idle_fill`, the token `light_theme()`
+                // actually overrides — see that fn's own override list),
+                // not the raw `tokens.secondary` token itself: `light_theme`
+                // never overrides `tokens.secondary` at all, so dimming
+                // that one directly would silently repaint this hover in
+                // the *dark* theme's `--secondary` gray even in light
+                // theme — the same shape of bug #504 fixed for `primary`,
+                // just one token family over; caught before this landed by
+                // a `light_theme()`-specific regression test. Pre-#509
+                // this resolved to `primary`/`primary_ring`/
+                // `primary_foreground` instead — the wrong token family
+                // *and*, in light theme specifically, #504's silently-
+                // inherited-dark-palette value on top of that.
+                active_fill: self.tokens.button_secondary_idle_fill.multiply_alpha(0.8),
+                active_stroke: self.tokens.border.with_alpha(0.24),
+                active_label: self.tokens.surface_foreground,
                 corner_radius: corner_radius.max(self.tokens.spacing.radius_compact),
                 stroke_width,
                 label_style,
@@ -2295,6 +2360,84 @@ mod tests {
         );
     }
 
+    /// #509: `Outline`'s hover fill/label must resolve to `accent`/
+    /// `accent_foreground`, matching real shadcn's own pinned class list
+    /// (`examples/shadcn-parity/shadcn.html`'s `data-variant="outline"`
+    /// button: `hover:bg-accent hover:text-accent-foreground`) — not
+    /// `primary`/`primary_foreground`, which never appears in that class
+    /// list at all. `alt_theme`-style distinctness (`accent != primary`
+    /// in `WgpuTheme::default()`'s own dark palette) is what makes this
+    /// test able to fail pre-#509 in the first place.
+    #[test]
+    fn button_style_outline_active_fill_resolves_to_accent_not_primary() {
+        let theme = WgpuTheme::default();
+        assert_ne!(
+            theme.tokens.accent, theme.tokens.primary,
+            "fixture must actually distinguish the two tokens for this \
+             test to mean anything"
+        );
+        let outline = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+        assert_eq!(outline.active_fill, theme.tokens.accent);
+        assert_eq!(outline.active_label, theme.tokens.accent_foreground);
+    }
+
+    /// #509: `Secondary`'s hover must resolve to its own `secondary`
+    /// token (dimmed, matching real shadcn's `hover:bg-secondary/80`),
+    /// not `primary` — and must not change the label color on hover
+    /// either (shadcn's `Secondary` has no `hover:text-*` class — the
+    /// label stays `text-secondary-foreground` the whole time, mirrored
+    /// here as `idle_label` reused verbatim for `active_label`). Unlike
+    /// `Outline`, `Secondary`'s real recipe never mentions `accent` at
+    /// all — not asserted via `accent != secondary` here, since
+    /// `WgpuTheme::default()`'s own dark palette pins them to the same
+    /// numbers (see `accent`'s own doc comment); `active_fill`'s exact
+    /// `secondary.multiply_alpha(0.8)` shape is the assertion that
+    /// actually distinguishes the two recipes.
+    #[test]
+    fn button_style_secondary_active_fill_resolves_to_dimmed_secondary_not_primary() {
+        let theme = WgpuTheme::default();
+        assert_ne!(
+            theme.tokens.button_secondary_idle_fill, theme.tokens.primary,
+            "fixture must actually distinguish the two tokens for this \
+             test to mean anything"
+        );
+        let secondary = theme.button_style(ButtonVariant::Secondary, ButtonSize::Default);
+        assert_eq!(
+            secondary.active_fill,
+            secondary.idle_fill.multiply_alpha(0.8)
+        );
+        assert_eq!(secondary.active_label, secondary.idle_label);
+    }
+
+    /// #509 review follow-up (caught in review): `active_fill` must dim
+    /// `button_secondary_idle_fill` — the token `light_theme()` actually
+    /// overrides, and the one `idle_fill` itself paints — not the raw
+    /// `tokens.secondary` token directly. `light_theme()` never overrides
+    /// `tokens.secondary` at all, so dimming that one would have silently
+    /// repainted this hover in the dark theme's own `--secondary` gray even
+    /// in light theme, the same shape of bug #504 fixed for `primary` one
+    /// token family over. Asserts the invariant generically (same RGB
+    /// before/after the dim, for whatever `idle_fill` and `secondary`
+    /// happen to resolve to in *this* theme instance) rather than against a
+    /// hand-picked numeric value, so it holds for both `WgpuTheme::default()`
+    /// and `light_theme()` alike.
+    #[test]
+    fn button_style_secondary_active_fill_tracks_idle_fill_not_the_raw_secondary_token() {
+        for theme in [WgpuTheme::default(), alt_theme()] {
+            assert_ne!(
+                theme.tokens.button_secondary_idle_fill, theme.tokens.secondary,
+                "fixture must actually distinguish idle_fill from the raw \
+                 token for this test to mean anything"
+            );
+            let secondary = theme.button_style(ButtonVariant::Secondary, ButtonSize::Default);
+            assert_eq!(
+                secondary.active_fill,
+                theme.tokens.button_secondary_idle_fill.multiply_alpha(0.8),
+                "active_fill must dim idle_fill, not tokens.secondary directly"
+            );
+        }
+    }
+
     #[test]
     fn button_style_respects_size() {
         let theme = WgpuTheme::default();
@@ -2633,6 +2776,8 @@ mod tests {
             destructive_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
             secondary: Color::rgba(0.80, 0.80, 0.85, 1.0),
             secondary_foreground: Color::rgba(0.05, 0.05, 0.10, 1.0),
+            accent: Color::rgba(0.75, 0.80, 0.95, 1.0),
+            accent_foreground: Color::rgba(0.05, 0.05, 0.10, 1.0),
             success: Color::rgba(0.10, 0.80, 0.30, 1.0),
             success_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
             warning: Color::rgba(0.95, 0.60, 0.05, 1.0),

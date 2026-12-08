@@ -177,28 +177,108 @@ pub struct Text {
 /// translating its own glyphs' `cluster` back into this shared
 /// `text.content`-char-index space before comparing against `range` — a
 /// cluster `c`, once translated, repaints `color` when `range.contains(&c)`.
-/// Every layout-synthesized glyph with no real source-text position (an
-/// ellipsis dot, #182) keeps `style.color` regardless of `range`, since it
-/// has no real position to translate.
+/// A layout-synthesized glyph with no real source-text position (an
+/// ellipsis dot, #182) is handled separately — see
+/// `Text::glyph_is_selected`'s own doc.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextSelection {
     pub range: std::ops::Range<u32>,
     pub color: Color,
 }
 
+/// One past the last **real** (non-synthesized) glyph's own `cluster`
+/// among every run's `glyphs` for one `Text` — the boundary
+/// [`Text::glyph_is_selected`] compares a synthesized ellipsis glyph's own
+/// selection coverage against. `0` if no run has a real glyph at all.
+///
+/// Must be computed across *all* of a text's runs together, not one run
+/// at a time: a layout-synthesized ellipsis can land in its own run,
+/// separate from the real glyphs it follows (e.g. the last kept character
+/// before truncation is itself bitmap-class, so the Slug lane's `…`
+/// starts a new run) — computed per-run, that run would have no real
+/// glyph of its own and wrongly default to `0`, recoloring the ellipsis
+/// for nearly any selection.
+pub(crate) fn run_truncation_boundary<'a>(
+    glyphs: impl IntoIterator<Item = &'a mikui_text::LayoutGlyph>,
+) -> u32 {
+    glyphs
+        .into_iter()
+        .filter(|g| g.fallback_char.is_none())
+        .map(|g| g.cluster + 1)
+        .max()
+        .unwrap_or(0)
+}
+
 impl Text {
+    /// Whether a glyph with this `cluster` should paint `selection.color`
+    /// rather than `style.color` (#504 follow-up review). `is_synthesized`
+    /// is a layout-synthesized glyph's own `fallback_char.is_some()` (see
+    /// [`Self::selection`]'s doc); `truncation_boundary` is this text's own
+    /// whole-text [`run_truncation_boundary`] (computed across every run,
+    /// not just this glyph's own — see that function's own doc for why),
+    /// already translated into this same cluster space — only consulted
+    /// when `is_synthesized` is true.
+    ///
+    /// An ordinary glyph's `cluster` names a real position in
+    /// `Text::content`, so it compares directly against `range`. A
+    /// synthesized glyph (an ellipsis dot/character) carries an
+    /// out-of-range sentinel `cluster` instead — `range.contains` would
+    /// almost never match it, since the sentinel sits past every real
+    /// range a caller constructs from `Text::content`'s own char count —
+    /// so this instead treats the ellipsis as if it were an ordinary
+    /// glyph sitting exactly at `truncation_boundary` (one past the last
+    /// real glyph this run painted before truncating) and runs the same
+    /// `range.contains` check against that position — i.e. recolors when
+    /// `range.contains(&truncation_boundary)`. `text_field_editable`'s own
+    /// highlight quad is `[x_for(range.start), x_for(range.end)]` (clamped
+    /// to the field's own right edge), and `x_for(truncation_boundary)` is
+    /// the ellipsis's own left edge, so this tracks whether the quad
+    /// covers that *leading* edge — not merely whether `range.end` alone
+    /// reaches the boundary (a selection entirely past the visible text,
+    /// e.g. `range.start` itself past the boundary, clamps *both* quad
+    /// edges to the same max-x and so has zero width, covering nothing; a
+    /// selection ending exactly at the boundary touches the ellipsis's own
+    /// left edge with zero overlap, same as an ordinary glyph's
+    /// `cluster == range.end` not matching `contains`). One glyph can't be
+    /// half-recolored: a selection that starts *inside* the ellipsis's own
+    /// painted width (`range.start` one past the boundary, short of the
+    /// real end of its glyph cell) still partially overlaps it pixel-wise
+    /// but leaves it plain here, the same all-or-nothing limitation an
+    /// ordinary glyph already has at its own edges.
+    pub(crate) fn glyph_is_selected(
+        &self,
+        cluster: u32,
+        is_synthesized: bool,
+        truncation_boundary: u32,
+    ) -> bool {
+        let Some(selection) = &self.selection else {
+            return false;
+        };
+        let effective_cluster = if is_synthesized {
+            truncation_boundary
+        } else {
+            cluster
+        };
+        selection.range.contains(&effective_cluster)
+    }
+
     /// Per-glyph fill color for `tessellation::tessellate_text` and
     /// the Slug lane's own [`crate::slug_text::expand_slug_text`] — the one
     /// place both lanes resolve [`Self::selection`] against a glyph's
-    /// `cluster`, so they can never disagree on which glyphs recolor.
-    /// `is_synthesized` is a layout-synthesized glyph's own
-    /// `fallback_char.is_some()` (see [`Self::selection`]'s doc).
-    pub(crate) fn glyph_color(&self, cluster: u32, is_synthesized: bool) -> Color {
-        match &self.selection {
-            Some(selection) if !is_synthesized && selection.range.contains(&cluster) => {
-                selection.color
-            }
-            _ => self.style.color,
+    /// `cluster`, so they can never disagree on which glyphs recolor. See
+    /// [`Self::glyph_is_selected`] for what each parameter means.
+    pub(crate) fn glyph_color(
+        &self,
+        cluster: u32,
+        is_synthesized: bool,
+        truncation_boundary: u32,
+    ) -> Color {
+        if self.glyph_is_selected(cluster, is_synthesized, truncation_boundary) {
+            // `glyph_is_selected` only returns `true` when `self.selection`
+            // is `Some`.
+            self.selection.as_ref().unwrap().color
+        } else {
+            self.style.color
         }
     }
 }
