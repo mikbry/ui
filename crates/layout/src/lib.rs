@@ -334,8 +334,12 @@ mod tests {
         let logo = result.get(showcase.header_logo).unwrap();
         assert!(github.origin.x > logo.right());
 
-        // `hidden`: the header caption must have no entry at all.
-        assert!(result.get(showcase.header_caption).is_none());
+        // `hidden sm:block` (#473): at this 1200px viewport — at/above the
+        // `sm:` breakpoint — the `sm:block` override wins, so the caption
+        // gets a real entry rather than staying hidden. See
+        // `header_caption_is_hidden_below_sm_and_visible_at_and_above_it`
+        // for the narrow-viewport (below `sm:`) half of this behavior.
+        assert!(result.get(showcase.header_caption).is_some());
 
         // `max-w-4xl` + `mx-auto`: at a wide viewport the main container
         // clamps to 896px and centers within the 1200px-wide page.
@@ -354,6 +358,64 @@ mod tests {
         // The hero heading (`text-4xl`) must be present and non-zero sized.
         let heading = result.get(showcase.hero_heading).unwrap();
         assert!(heading.size.width > 0.0 && heading.size.height > 0.0);
+    }
+
+    #[test]
+    fn header_caption_is_hidden_below_sm_and_visible_at_and_above_it() {
+        // #473: `text-sm text-muted-foreground hidden sm:block` on the
+        // showcase header caption — generalizing #437's viewport-aware
+        // breakpoint plumbing from `Input`'s font size to the parser's own
+        // `sm:`/`md:` no-op. Below `640px` (`mikui_runtime::style::
+        // BREAKPOINT_SM_PX`) the base `hidden` utility wins and the
+        // caption gets no layout entry at all; at and above it,
+        // `sm:block` wins and it does.
+        let showcase = build_showcase_tree();
+        let measure = FakeMeasure::new();
+
+        let narrow = compute_layout(&showcase.tree, Size::new(639.0, 900.0), &measure);
+        assert!(narrow.get(showcase.header_caption).is_none());
+
+        let at_breakpoint = compute_layout(&showcase.tree, Size::new(640.0, 900.0), &measure);
+        assert!(at_breakpoint.get(showcase.header_caption).is_some());
+
+        let wide = compute_layout(&showcase.tree, Size::new(1200.0, 900.0), &measure);
+        assert!(wide.get(showcase.header_caption).is_some());
+    }
+
+    #[test]
+    fn sm_flex_row_switches_from_column_to_row_at_the_sm_breakpoint() {
+        // #473: `flex-col sm:flex-row` (the showcase footer's own class
+        // string, minus the unrelated utilities) — below `sm:` two
+        // children stack in a column (second child's top strictly after
+        // the first's bottom); at/above `sm:` `sm:flex-row` switches them
+        // to a row (same top, side by side).
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let parent = tree.push_view(root, "flex flex-col sm:flex-row").unwrap();
+        let first_id = tree
+            .push_text(parent, "one", TextVariant::Body, "")
+            .unwrap();
+        let second_id = tree
+            .push_text(parent, "two", TextVariant::Body, "")
+            .unwrap();
+        let measure = FakeMeasure::new();
+
+        let narrow = compute_layout(&tree, Size::new(600.0, 900.0), &measure);
+        let first = narrow.get(first_id).unwrap();
+        let second = narrow.get(second_id).unwrap();
+        assert!(
+            second.origin.y > first.origin.y,
+            "below sm:, flex-col must stack the children vertically"
+        );
+
+        let wide = compute_layout(&tree, Size::new(1200.0, 900.0), &measure);
+        let first = wide.get(first_id).unwrap();
+        let second = wide.get(second_id).unwrap();
+        assert!(
+            (first.origin.y - second.origin.y).abs() < 0.01,
+            "at/above sm:, flex-row must lay the children out side by side"
+        );
+        assert!(second.origin.x > first.origin.x);
     }
 
     #[test]
