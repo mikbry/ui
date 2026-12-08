@@ -451,21 +451,23 @@ fn render_shadow_only(shadow: Shadow, clear: wgpu::Color) -> Vec<u8> {
 }
 
 /// #481 round 3 (PR #490 review): splitting one visible `effective_alpha`
-/// across `BLUR_LAYERS` identically-sized layers can round *every single
-/// one* of them away to nothing on this renderer's 8-bit intermediate
-/// target, even though the same total alpha blended in one step would
-/// have stayed visible — reproduced by the review's own simulated 8-bit
-/// blend model for `color.a: 0.02` (`effective_alpha ≈ 0.012`): splitting
-/// across all 8 `BLUR_LAYERS` rounds the composited pixel back to the
-/// untouched white background on *every single step*, while the identical
-/// alpha applied in one step (the pre-#481 `blur_radius: 0.0` shape) still
-/// visibly darkens it. `components::shadow::safe_layer_count` is the fix
-/// — it picks the largest layer count whose own per-layer alpha still
-/// clears an 8-bit-precision floor (3, for this exact `effective_alpha`,
-/// not the full 8), falling all the way back to the single pre-#481 layer
-/// (guaranteed visible — it's exactly what `theme.rs`'s own calibration
-/// already shipped and #430/#442's CI already proved visible) once even
-/// two layers would each be too faint.
+/// across `BLUR_LAYERS` identically-sized falloff rings can round *every
+/// single one* of them away to nothing on this renderer's 8-bit
+/// intermediate target, even though the same total alpha blended in one
+/// step would have stayed visible — reproduced by the review's own
+/// simulated 8-bit blend model for `color.a: 0.02` (`effective_alpha ≈
+/// 0.012`): splitting across all 8 `BLUR_LAYERS` rounds the composited
+/// pixel back to the untouched white background on *every single step*,
+/// while the identical alpha applied in one step (the pre-#481
+/// `blur_radius: 0.0` shape) still visibly darkens it.
+/// `components::shadow::safe_layer_count` is the fix — it picks the
+/// largest ring count whose own per-ring alpha still clears an
+/// 8-bit-precision floor (3, for this exact `effective_alpha`, not the
+/// full 8), falling back to as few as one ring once more would each be
+/// too faint. (#481 round 4 later gave the *core* its own unconditional
+/// single-layer guarantee independent of this floor entirely — see
+/// `components::shadow::emit_shadow`'s own doc — so this floor now only
+/// ever protects the falloff gradient, never the core.)
 ///
 /// This is the actual GPU render + readback the review asked for, not
 /// just a reconstruction from emitted geometry — `shadow.rs`'s own
@@ -602,6 +604,11 @@ fn assert_spread_core_not_fainter_than_pre_481(
     let background_pixels = render_shadow_only(background_only, clear);
     let background = texel(&background_pixels, probe_x, probe_y);
 
+    eprintln!(
+        "{label}: pre-#481 single layer {old_byte:?}, #481 layered {new_byte:?}, \
+         background {background:?}"
+    );
+
     for ch in 0..3 {
         let bg = background[ch] as i32;
         let new_dist = (new_byte[ch] as i32 - bg).abs();
@@ -701,4 +708,110 @@ fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surfa
         a: 1.0,
     };
     assert_spread_core_not_fainter_than_pre_481("panel shadow, dark surface", token, clear);
+}
+
+/// #481 round 4: the core/ring restructure must not resurrect the
+/// *original* bug this whole issue exists to fix — a hard-edged flat
+/// band with no gradient at all beyond `spread`. The four
+/// `layered_*_never_reads_fainter_...` tests above only probe points at
+/// or inside the core (they exist to pin the core, not the falloff); this
+/// one probes three points strictly beyond it, on the real light-theme
+/// `card_shadow` token (`spread: 2.0, blur_radius: 10.0,
+/// effective_alpha: 0.21`, `layers: 8` — well above `safe_layer_count`'s
+/// floor, so every ring is active), to prove the falloff is still a real
+/// gradient, not a second flat band:
+///
+/// - `distance: 3` sits under 6 of the 8 rings (their own outer radii —
+///   `2 + 3.5 * (8-step)/8` for `step` 0..8 — are `[2.4375, 2.875,
+///   3.3125, 3.75, 4.1875, 4.625, 5.0625, 5.5]`; 6 of those 8 are `>= 3`).
+/// - `distance: 5` sits under only 2 of them (`5.0625`, `5.5`).
+/// - `distance: 6` sits beyond all 8 (`5.5` is the widest) — background,
+///   untouched.
+///
+/// A real gradient must read strictly darker at `distance: 3` than at
+/// `distance: 5` (more overlapping rings), strictly darker there than
+/// `distance: 6` (background) — and, the direct falloff-vs-flat-band
+/// comparison, strictly *lighter* at `distance: 5` than the pre-#481
+/// single flat rect at the same point (that old shape was uniformly at
+/// the full `effective_alpha` everywhere out to `expand_amount`, with
+/// nothing lighter at its own edge than at its center).
+#[test]
+fn layered_card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
+    let theme = light_surface_theme();
+    let token = theme
+        .card_elevated()
+        .shadow
+        .expect("card_elevated always sets a shadow");
+    assert_eq!(
+        token.spread, 2.0,
+        "this test's own radii math assumes card_shadow's current spread"
+    );
+    assert_eq!(
+        token.blur_radius, 10.0,
+        "this test's own radii math assumes card_shadow's current blur_radius"
+    );
+
+    let rect = test_rect();
+    let probe_y = (rect.origin.y + rect.size.height / 2.0) as u32;
+    let right_edge = rect.origin.x as u32 + rect.size.width as u32;
+    let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
+    let clear = wgpu::Color {
+        r: r as f64,
+        g: g as f64,
+        b: b as f64,
+        a: 1.0,
+    };
+
+    let shadow = Shadow {
+        rect,
+        blur_radius: token.blur_radius,
+        spread: token.spread,
+        color: token.color,
+        corner_radii: CornerRadii::all(0.0),
+    };
+    let new_pixels = render_shadow_only(shadow, clear);
+
+    let old_equivalent = Shadow {
+        spread: shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35,
+        blur_radius: 0.0,
+        ..shadow
+    };
+    let old_pixels = render_shadow_only(old_equivalent, clear);
+
+    let new_at = |distance: u32| texel(&new_pixels, right_edge + distance, probe_y)[0] as i32;
+    let old_at = |distance: u32| texel(&old_pixels, right_edge + distance, probe_y)[0] as i32;
+    let background = new_at(20); // far past even the old flat rect's own edge.
+
+    let new3 = new_at(3);
+    let new5 = new_at(5);
+    let new6 = new_at(6);
+    let old5 = old_at(5);
+
+    eprintln!(
+        "falloff gradient: new@3={new3} new@5={new5} new@6={new6} old@5={old5} \
+         background={background}"
+    );
+
+    assert!(
+        new3 < new5,
+        "distance 3 (under 6 rings) must read darker than distance 5 \
+         (under only 2) — got new@3={new3}, new@5={new5}"
+    );
+    assert!(
+        new5 < new6,
+        "distance 5 (under 2 rings) must read darker than distance 6 \
+         (under none, background) — got new@5={new5}, new@6={new6}"
+    );
+    assert_eq!(
+        new6, background,
+        "distance 6 is already past every ring's own outer radius — must \
+         read as plain background, got {new6}, background {background}"
+    );
+    assert!(
+        new5 > old5,
+        "the falloff at distance 5 must read *lighter* than the pre-#481 \
+         flat rect did at the same point — a flat band has no falloff, so \
+         this is the direct proof #481's own shape fix still holds — got \
+         new@5={new5}, old (flat) @5={old5}"
+    );
 }

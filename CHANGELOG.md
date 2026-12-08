@@ -906,11 +906,30 @@ breaking changes can land on minor bumps).
   the background at `blur_radius: 0.0` could vanish completely the moment
   `blur_radius` went positive. `components::shadow::safe_layer_count`
   fixes this by picking the largest layer count (down to a guaranteed-safe
-  `1`, bit-for-bit the pre-#481 shape) whose own per-layer alpha still
-  clears a full `1/255` floor, rather than always splitting into the full
-  `BLUR_LAYERS` regardless of how faint the shadow is — a narrower,
-  PR-scoped sibling of #464's broader `INTERMEDIATE_FORMAT` 8-bit
-  precision wall, not a fix for that wider issue.
+  `1`) whose own per-layer alpha still clears a full `1/255` floor, rather
+  than always splitting into the full `BLUR_LAYERS` regardless of how
+  faint the shadow is — a narrower, PR-scoped sibling of #464's broader
+  `INTERMEDIATE_FORMAT` 8-bit precision wall, not a fix for that wider
+  issue. A third review round then found a *different* quantization
+  variant of the same family: even a comfortably loud `effective_alpha`
+  (well above that floor) could still land one byte fainter than a single
+  blend would have, for some shipped light-theme token/background pairs
+  — splitting the *core* itself (the solid region within `spread`, not
+  just the falloff beyond it) across multiple layers reconstructs the
+  same alpha in ideal float math, but this renderer's real sequential
+  8-bit blending doesn't always reconstruct what one step would have. A
+  fourth round's own pinned invariant (every shipped `card_shadow`/
+  `shadow` — #463 — token, on both default theme surfaces, must never
+  read fainter inside `spread` than `main`'s pre-#481 single layer did)
+  confirmed this on real CI Lavapipe hardware for the light-theme
+  `card_shadow` and `shadow` tokens specifically (dark theme passed both
+  times). The fix: the core is now `emit_shadow`'s own separate, single,
+  un-split layer at the full `effective_alpha` — bit-identical in
+  mechanism to the pre-#481 `blur_radius: 0.0` shape, so it can no longer
+  regress by construction — and only the falloff *beyond* `spread` is
+  still split across `BLUR_LAYERS`-many rings (`FillRule::EvenOdd` holes
+  punched at exactly `spread`'s own edge, #304's nested-contour
+  mechanism), never overlapping the core at all.
 
 ### Fixed
 - **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/

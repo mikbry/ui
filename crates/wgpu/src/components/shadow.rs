@@ -49,23 +49,27 @@ pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
     scene.shadow(shadow);
 }
 
-/// Number of concentric, fully-overlapping rounded-rect fill layers
-/// [`emit_shadow`] stacks once `blur_radius` is positive, to approximate a
-/// soft falloff (#481) — a [`PlacedVectorPath`] fill is flat, with no
-/// per-pixel gradient, so a halo is built the same way a cheap box-blur
+/// Number of concentric *ring* layers [`emit_shadow`] stacks beyond the
+/// `spread` core once `blur_radius` is positive, to approximate a soft
+/// falloff (#481) — a [`PlacedVectorPath`] fill is flat, with no per-pixel
+/// gradient, so a halo is built the same way a cheap box-blur
 /// approximation would: several progressively smaller, identically
-/// translucent layers painted on top of each other. Standard `src-over`
-/// compositing does the rest — a pixel nearer the shadow's own rect sits
-/// inside more of these nested layers (so it reads darker/lighter) than
-/// one further out, which sits inside only the widest one or two. 8 is
-/// enough steps to read as a soft gradient rather than visible banding at
-/// typical card/panel/toast shadow sizes, without the triangle/path-count
-/// cost of a much higher count. This is a ceiling, not always the actual
-/// count — see [`safe_layer_count`] for when fewer are used instead.
-/// `pub(crate)` so [`safe_layer_count`]/[`layer_count_for`] (the seam the
-/// call sites that assert an exact path count for an elevated/shadowed
-/// component — `card.rs`, `walker.rs`, `card_shadow_vector_gpu.rs` — use)
-/// can read the ceiling from here instead of duplicating the literal `8`.
+/// translucent rings painted on top of each other, each one's own hole
+/// stopping exactly at the core's own edge (#481 round 4 — see
+/// [`push_shadow_ring_layer`]'s doc for why the core itself is a *separate*,
+/// single, un-split layer rather than just the widest ring). Standard
+/// `src-over` compositing does the rest — a pixel nearer the shadow's own
+/// rect sits inside more of these nested rings (so it reads darker/
+/// lighter) than one further out, which sits inside only the widest one or
+/// two. 8 is enough steps to read as a soft gradient rather than visible
+/// banding at typical card/panel/toast shadow sizes, without the triangle/
+/// path-count cost of a much higher count. This is a ceiling, not always
+/// the actual count — see [`safe_layer_count`] for when fewer are used
+/// instead. `pub(crate)` so [`safe_layer_count`]/[`layer_count_for`] (the
+/// seam the call sites that assert an exact path count for an elevated/
+/// shadowed component — `card.rs`, `walker.rs`, `card_shadow_vector_gpu.rs`
+/// — use) can read the ceiling from here instead of duplicating the
+/// literal `8`.
 #[cfg(feature = "slug")]
 pub(crate) const BLUR_LAYERS: u32 = 8;
 
@@ -85,35 +89,41 @@ fn layer_alpha(effective_alpha: f32, layers: u32) -> f32 {
     1.0 - (1.0 - effective_alpha).powf(1.0 / layers as f32)
 }
 
-/// Minimum per-layer alpha floor (#481 round 3, PR #490 review): the
+/// Minimum per-ring alpha floor (#481 round 3, PR #490 review): the
 /// renderer composites into an 8-bit-per-channel target, which rounds
 /// every blend step to the nearest `1/255` — `round(255 * (1 - a))` only
 /// moves away from an untouched `255` destination once `a` clears roughly
-/// `0.5/255`. Splitting one visible `effective_alpha` across
-/// [`BLUR_LAYERS`] identically-sized layers can push every single layer's
+/// `0.5/255`. Splitting the falloff's own `effective_alpha` across
+/// [`BLUR_LAYERS`] identically-sized rings can push every single ring's
 /// own alpha *below* that threshold even though the total, blended in one
 /// step, would have stayed visible — reproduced by the review for
-/// `effective_alpha ≈ 0.012` (`color.a: 0.02`): 8 equal layers each round
+/// `effective_alpha ≈ 0.012` (`color.a: 0.02`): 8 equal rings each round
 /// away to nothing, while the same alpha in one step still visibly darkens
 /// the pixel. A full `1/255` — a whole unit of this format's own
 /// precision, double the bare rounding threshold — is the floor
-/// [`safe_layer_count`] holds every chosen layer's own alpha above. Same
+/// [`safe_layer_count`] holds every chosen ring's own alpha above. Same
 /// 8-bit-precision family as #464 (`INTERMEDIATE_FORMAT`'s broader linear
-/// precision wall, tracked separately); this floor only stops *this* fix's
-/// own layering from quietly erasing an otherwise-visible shadow.
+/// precision wall, tracked separately); this floor only stops the
+/// falloff's own ring-splitting from quietly erasing an otherwise-visible
+/// gradient — the core (#481 round 4) never needed this floor at all,
+/// since it's always exactly one un-split layer.
 #[cfg(feature = "slug")]
 const MIN_LAYER_ALPHA: f32 = 1.0 / 255.0;
 
-/// The largest layer count in `1..=max_layers` whose own [`layer_alpha`]
-/// still clears [`MIN_LAYER_ALPHA`] — the most gradient steps
-/// `effective_alpha` can be safely split into before any single step
-/// rounds away to nothing on an 8-bit target (see [`MIN_LAYER_ALPHA`]).
-/// Always at least `1`: a single layer at the full `effective_alpha` is
-/// exactly what `emit_shadow` shipped before #481 (already calibrated,
-/// already proven visible by #430/#442's own CI pixel reads), so this
-/// never regresses below that historical floor no matter how faint
-/// `effective_alpha` is — the softer gradient #481 adds is only ever
-/// layered *on top of* that guarantee, never instead of it.
+/// The largest *ring* count in `1..=max_layers` whose own [`layer_alpha`]
+/// still clears [`MIN_LAYER_ALPHA`] — the most gradient steps the falloff
+/// beyond the `spread` core can be safely split into before any single
+/// step rounds away to nothing on an 8-bit target (see
+/// [`MIN_LAYER_ALPHA`]). This only ever governs the falloff: the core
+/// itself ([`emit_shadow`]'s own separate, single, un-split layer at the
+/// full `effective_alpha`, #481 round 4) is unconditionally exactly what
+/// `emit_shadow` shipped before #481 (already calibrated, already proven
+/// visible by #430/#442's own CI pixel reads) no matter what this
+/// function returns. Always at least `1` ring regardless — a single ring
+/// at the full `effective_alpha` can never be fainter than the core's own
+/// alpha, so the falloff degrades gracefully (fewer, louder rings) rather
+/// than vanishing, even for an `effective_alpha` too faint to split
+/// further.
 ///
 /// Solves `1 - (1 - effective_alpha)^(1/n) >= MIN_LAYER_ALPHA` for the
 /// largest integer `n`: taking logs of both sides of the rearranged `(1 -
@@ -134,11 +144,15 @@ fn safe_layer_count(effective_alpha: f32, max_layers: u32) -> u32 {
 /// function's own branching exactly (its one `pub(crate)` seam), so a test
 /// asserting an exact path count for an elevated/shadowed component
 /// (`card.rs`, `walker.rs`, `card_shadow_vector_gpu.rs`) can compute the
-/// right number for whatever `ShadowStyle` it's actually exercising —
-/// `BLUR_LAYERS` only for a loud-enough shadow, fewer (down to `1`) for a
-/// faint one [`safe_layer_count`] steps around the 8-bit rounding floor
-/// for — rather than assuming every call site's shadow token is loud
-/// enough to always use the full `BLUR_LAYERS`. `#[cfg(test)]` too: every
+/// right number for whatever `ShadowStyle` it's actually exercising.
+/// `blur_radius <= 0.0` is always exactly `1` (the single core layer, no
+/// falloff to split). Otherwise it's `1` (the core) plus [`safe_layer_count`]'s
+/// own ring count — `BLUR_LAYERS` rings for a loud-enough shadow, fewer
+/// (down to `1`) for a faint one [`safe_layer_count`] steps around the
+/// 8-bit rounding floor for (#481 round 4 — the core itself no longer
+/// needs that floor at all: a single, un-split layer at the full
+/// `effective_alpha` is exactly what `blur_radius: 0.0` already painted,
+/// never faint enough to round away on its own). `#[cfg(test)]` too: every
 /// call site is itself test-only, so an ordinary (non-test) build of this
 /// crate never calls it — without `#[cfg(test)]` here, that build would
 /// flag it as dead code.
@@ -148,7 +162,7 @@ pub(crate) fn layer_count_for(color_alpha: f32, blur_radius: f32) -> u32 {
     if blur_radius <= 0.0 {
         return 1;
     }
-    safe_layer_count(color_alpha * 0.6, BLUR_LAYERS)
+    1 + safe_layer_count(color_alpha * 0.6, BLUR_LAYERS)
 }
 
 /// Push one of [`emit_shadow`]'s rounded-rect fill layers: `shadow`'s own
@@ -189,6 +203,79 @@ fn push_shadow_layer(
     });
 }
 
+/// Push one of [`emit_shadow`]'s *falloff* layers (#481 round 4): a ring
+/// — `shadow`'s rect/`base` radii expanded by `outer_amount`, with a hole
+/// punched out matching the same rect/radii expanded by only
+/// `hard_amount` (`FillRule::EvenOdd` over two nested same-winding
+/// contours, #304's own hole-punching mechanism). Unlike
+/// [`push_shadow_layer`]'s solid disk, this layer paints *nothing* at any
+/// point within `hard_amount` of `shadow.rect` — the `spread` core is
+/// [`emit_shadow`]'s own separate, single, un-split layer instead, so
+/// stacking `BLUR_LAYERS`-many of *these* rings on top of it can no
+/// longer change the core's own composited byte at all, only the falloff
+/// beyond it. (Round 4's review found that stacking even loud,
+/// comfortably-above-`MIN_LAYER_ALPHA` layers over the core could still
+/// round to a *fainter* byte than one single blend would have, against
+/// some shipped light-theme backgrounds — a different quantization
+/// variant than round 3's low-alpha-on-white case, same underlying cause:
+/// sequential 8-bit blend steps don't always reconstruct what one step
+/// would have. Removing the core from every ring's own coverage removes
+/// the possibility entirely, rather than tuning another threshold for
+/// this new configuration.)
+#[cfg(feature = "slug")]
+fn push_shadow_ring_layer(
+    scene: &mut Scene,
+    shadow: Shadow,
+    base: CornerRadii,
+    hard_amount: f32,
+    outer_amount: f32,
+    alpha: f32,
+) {
+    let outer_radii = CornerRadii {
+        top_left: base.top_left + outer_amount,
+        top_right: base.top_right + outer_amount,
+        bottom_right: base.bottom_right + outer_amount,
+        bottom_left: base.bottom_left + outer_amount,
+    };
+    let inner_radii = CornerRadii {
+        top_left: base.top_left + hard_amount,
+        top_right: base.top_right + hard_amount,
+        bottom_right: base.bottom_right + hard_amount,
+        bottom_left: base.bottom_left + hard_amount,
+    };
+    let outer_rect = shadow.rect.expand(outer_amount);
+    let inner_rect = shadow.rect.expand(hard_amount);
+    let outer_w = outer_rect.size.width.max(0.0);
+    let outer_h = outer_rect.size.height.max(0.0);
+    let inner_w = inner_rect.size.width.max(0.0);
+    let inner_h = inner_rect.size.height.max(0.0);
+    // The inner contour's offset in the outer contour's own local frame:
+    // both rects share `shadow.rect`'s center, so the inner one's
+    // top-left sits `outer_amount - hard_amount` right of and below the
+    // outer one's — positive on the local `x` axis, negative on the local
+    // `y` axis (this path space's own `y` runs negative downward, same
+    // convention `rounded_rect_commands` itself uses).
+    let inset = outer_amount - hard_amount;
+
+    scene.vector_path(PlacedVectorPath {
+        path: Arc::new(ring_rect_path(
+            outer_w,
+            outer_h,
+            outer_radii,
+            inset,
+            inner_w,
+            inner_h,
+            inner_radii,
+        )),
+        stroke: None,
+        // Ignored: `stroke` is `None`, so no stroke paint is ever read.
+        stroke_color: Color::rgba(0.0, 0.0, 0.0, 0.0),
+        fill_color: Some(shadow.color.with_alpha(alpha)),
+        origin_px: [outer_rect.origin.x, outer_rect.origin.y],
+        scale_px_per_unit: 1.0,
+    });
+}
+
 /// On `slug`, fill-only [`VectorPath`] rounded rect(s) in place of the
 /// triangulated `Shadow` primitive — the same rect expansion
 /// [`expand_amount`] the triangulated lane uses, but with `corner_radii`
@@ -224,20 +311,36 @@ fn push_shadow_layer(
 /// layers covering it once blur went from exactly zero to merely small,
 /// because every layer's own radius had been diluted down toward
 /// `expand_amount / BLUR_LAYERS` regardless of how big `hard_amount` was.
-/// Anchoring every layer's radius at `hard_amount` instead keeps every
-/// layer's radius `>= hard_amount` for *any* `blur_radius > 0.0`, so a
-/// point inside the spread core is covered by every layer actually emitted
-/// (reading the same [`layer_alpha`]-derived composite, continuous with the
-/// `blur_radius: 0.0` case above) no matter how small the blur is — only
-/// points *beyond* `hard_amount` see the layer count (and so the
-/// composited alpha) actually vary, which is the gradient CSS says
-/// `blur_radius` alone is responsible for.
+/// Anchoring every ring's radius at `hard_amount` instead keeps every
+/// ring's own hole at exactly `hard_amount` for *any* `blur_radius > 0.0`,
+/// so a point inside the spread core is never covered by any of them no
+/// matter how small the blur is — only points *beyond* `hard_amount` see
+/// the ring count (and so the composited alpha) actually vary, which is
+/// the gradient CSS says `blur_radius` alone is responsible for.
 ///
-/// The actual layer count is [`safe_layer_count`]'s, not always
-/// [`BLUR_LAYERS`] — see that function's own doc for why a faint enough
-/// `effective_alpha` gets fewer, larger-alpha layers instead (down to a
-/// guaranteed-safe `1`) rather than `BLUR_LAYERS` layers each too faint for
-/// this renderer's 8-bit target to register at all.
+/// #481 round 4 (PR #490 review): the core itself is [`push_shadow_layer`]'s
+/// own single, un-split layer at the *full* `effective_alpha` — not one
+/// more rounded-rect-disk sharing [`BLUR_LAYERS`]' own gradient alpha the
+/// way an earlier cut of this fix had it. Splitting the core's own alpha
+/// across multiple overlapping disks (every ring used to be a solid disk,
+/// not a ring with a hole) reconstructs the *same* alpha in ideal float
+/// math, but the review found this renderer's real, sequential 8-bit
+/// blending can still land one byte fainter than a single blend would
+/// have, for some shipped light-theme token/background pairs — a
+/// different quantization variant than round 3's low-alpha-on-white case
+/// (see [`push_shadow_ring_layer`]'s own doc). Giving the core exactly one
+/// layer, with every ring's hole stopping at its edge, makes the core's
+/// own composited byte identical to what `blur_radius: 0.0` already
+/// painted there (same single blend, same alpha, same background) no
+/// matter how many rings stack beyond it.
+///
+/// The ring count is [`safe_layer_count`]'s, not always [`BLUR_LAYERS`] —
+/// see that function's own doc for why a faint enough `effective_alpha`
+/// gets fewer, larger-alpha rings instead (down to a guaranteed-safe `1`)
+/// rather than `BLUR_LAYERS` rings each too faint for this renderer's
+/// 8-bit target to register at all. The core itself never needs this
+/// floor: a single un-split layer is never fainter than what
+/// `blur_radius: 0.0` already shipped.
 #[cfg(feature = "slug")]
 pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
     let base = clamp_corner_radii(shadow.rect, shadow.corner_radii);
@@ -249,6 +352,13 @@ pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
         return;
     }
 
+    // The core: one single, un-split layer at the full `effective_alpha`
+    // — bit-identical in mechanism to the `blur_radius: 0.0` case above,
+    // so every point within `hard_amount` of `shadow.rect` reads exactly
+    // what it would have with no blur at all, regardless of how many
+    // rings get stacked beyond it below.
+    push_shadow_layer(scene, shadow, base, hard_amount, effective_alpha);
+
     // `expand_amount` is `hard_amount + blur_extent`; subtracting
     // `hard_amount` back out (rather than inlining `blur_radius * 0.35`
     // again here) keeps this the one place that formula is spelled out.
@@ -256,8 +366,8 @@ pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
     let layers = safe_layer_count(effective_alpha, BLUR_LAYERS);
     let alpha = layer_alpha(effective_alpha, layers);
     for step in 0..layers {
-        let amount = hard_amount + blur_extent * (layers - step) as f32 / layers as f32;
-        push_shadow_layer(scene, shadow, base, amount, alpha);
+        let outer_amount = hard_amount + blur_extent * (layers - step) as f32 / layers as f32;
+        push_shadow_ring_layer(scene, shadow, base, hard_amount, outer_amount, alpha);
     }
 }
 
@@ -284,9 +394,17 @@ const KAPPA: f32 = 0.552_284_8;
 /// `<= half the shorter rect dimension`), so no corner's arc can
 /// self-intersect; a `0.0` member degenerates that corner's cubic to a
 /// zero-length no-op (a sharp corner), same as `card.rs`'s single-radius
-/// case.
+/// case. `offset` shifts every command by a constant — used by
+/// [`ring_rect_path`] to place this same contour's shape as the *inner*
+/// hole of a different, larger outer contour sharing its local space; a
+/// bare [`rounded_rect_path`] always calls this with [`Vec2::ZERO`].
 #[cfg(feature = "slug")]
-fn rounded_rect_path(width: f32, height: f32, radii: CornerRadii) -> VectorPath {
+fn rounded_rect_commands(
+    width: f32,
+    height: f32,
+    radii: CornerRadii,
+    offset: Vec2,
+) -> Vec<PathCommand> {
     let (tl, tr, br, bl) = (
         radii.top_left.max(0.0),
         radii.top_right.max(0.0),
@@ -294,38 +412,79 @@ fn rounded_rect_path(width: f32, height: f32, radii: CornerRadii) -> VectorPath 
         radii.bottom_left.max(0.0),
     );
     let (ktl, ktr, kbr, kbl) = (tl * KAPPA, tr * KAPPA, br * KAPPA, bl * KAPPA);
-    let commands = vec![
-        PathCommand::MoveTo(Vec2::new(tl, 0.0)),
-        PathCommand::LineTo(Vec2::new(width - tr, 0.0)),
+    let at = |x: f32, y: f32| Vec2::new(x + offset.x, y + offset.y);
+    vec![
+        PathCommand::MoveTo(at(tl, 0.0)),
+        PathCommand::LineTo(at(width - tr, 0.0)),
         PathCommand::CubicTo {
-            control1: Vec2::new(width - tr + ktr, 0.0),
-            control2: Vec2::new(width, -(tr - ktr)),
-            to: Vec2::new(width, -tr),
+            control1: at(width - tr + ktr, 0.0),
+            control2: at(width, -(tr - ktr)),
+            to: at(width, -tr),
         },
-        PathCommand::LineTo(Vec2::new(width, -(height - br))),
+        PathCommand::LineTo(at(width, -(height - br))),
         PathCommand::CubicTo {
-            control1: Vec2::new(width, -(height - br + kbr)),
-            control2: Vec2::new(width - br + kbr, -height),
-            to: Vec2::new(width - br, -height),
+            control1: at(width, -(height - br + kbr)),
+            control2: at(width - br + kbr, -height),
+            to: at(width - br, -height),
         },
-        PathCommand::LineTo(Vec2::new(bl, -height)),
+        PathCommand::LineTo(at(bl, -height)),
         PathCommand::CubicTo {
-            control1: Vec2::new(bl - kbl, -height),
-            control2: Vec2::new(0.0, -(height - bl + kbl)),
-            to: Vec2::new(0.0, -(height - bl)),
+            control1: at(bl - kbl, -height),
+            control2: at(0.0, -(height - bl + kbl)),
+            to: at(0.0, -(height - bl)),
         },
-        PathCommand::LineTo(Vec2::new(0.0, -tl)),
+        PathCommand::LineTo(at(0.0, -tl)),
         PathCommand::CubicTo {
-            control1: Vec2::new(0.0, -(tl - ktl)),
-            control2: Vec2::new(tl - ktl, 0.0),
-            to: Vec2::new(tl, 0.0),
+            control1: at(0.0, -(tl - ktl)),
+            control2: at(tl - ktl, 0.0),
+            to: at(tl, 0.0),
         },
         PathCommand::Close,
-    ];
+    ]
+}
+
+#[cfg(feature = "slug")]
+fn rounded_rect_path(width: f32, height: f32, radii: CornerRadii) -> VectorPath {
     VectorPath::new(
-        commands,
+        rounded_rect_commands(width, height, radii, Vec2::ZERO),
         FillRule::NonZero,
         Bounds::new(Vec2::new(0.0, -height), Vec2::new(width, 0.0)),
+    )
+}
+
+/// A rounded-rect *ring*: `outer_radii`'s own contour (local origin `(0,
+/// 0)`, same convention as [`rounded_rect_path`]) with a second,
+/// same-winding `inner_radii` contour punched out as a hole via
+/// `FillRule::EvenOdd` (#304's own nested-contour hole-punching
+/// mechanism) — a point inside both contours is enclosed by an even
+/// number of them and left unfilled; inside only the outer one, an odd
+/// number, and filled. `inset` places the inner contour's own local
+/// origin at `(inset, -inset)` in the outer contour's local space (this
+/// path space's `y` runs negative downward, so a positive world-space
+/// inset becomes `+inset` on `x` but `-inset` on `y`) — the caller's own
+/// job to compute correctly from both rects sharing [`Shadow::rect`]'s
+/// center (see [`push_shadow_ring_layer`]'s own derivation).
+#[cfg(feature = "slug")]
+fn ring_rect_path(
+    outer_w: f32,
+    outer_h: f32,
+    outer_radii: CornerRadii,
+    inset: f32,
+    inner_w: f32,
+    inner_h: f32,
+    inner_radii: CornerRadii,
+) -> VectorPath {
+    let mut commands = rounded_rect_commands(outer_w, outer_h, outer_radii, Vec2::ZERO);
+    commands.extend(rounded_rect_commands(
+        inner_w,
+        inner_h,
+        inner_radii,
+        Vec2::new(inset, -inset),
+    ));
+    VectorPath::new(
+        commands,
+        FillRule::EvenOdd,
+        Bounds::new(Vec2::new(0.0, -outer_h), Vec2::new(outer_w, 0.0)),
     )
 }
 
@@ -396,12 +555,15 @@ mod tests {
     }
 
     /// #481: once `blur_radius` is positive, a single flat rect no longer
-    /// approximates the blur — `BLUR_LAYERS` concentric, equally-translucent
-    /// layers must stack instead, each one reachable only through
-    /// `src-over` compositing with its neighbors (this test can't observe
-    /// that compositing directly — `card_shadow_vector_gpu.rs`'s GPU pixel
-    /// tests do — but it does pin the per-layer alpha `layer_alpha` must
-    /// produce, and that every layer is still a bare fill-only path).
+    /// approximates the blur — a single-core-layer-plus-`BLUR_LAYERS`-rings
+    /// stack must emit instead (#481 round 4 restructured the gradient
+    /// from solid disks to rings around a dedicated core — see
+    /// [`push_shadow_ring_layer`]'s own doc), each one reachable only
+    /// through `src-over` compositing with its neighbors (this test can't
+    /// observe that compositing directly — `card_shadow_vector_gpu.rs`'s
+    /// GPU pixel tests do — but it does pin the per-layer alpha
+    /// `layer_alpha` must produce, and that every layer is still a bare
+    /// fill-only path).
     #[cfg(feature = "slug")]
     #[test]
     fn on_slug_with_blur_emits_concentric_layers_approximating_a_soft_falloff() {
@@ -417,9 +579,9 @@ mod tests {
 
         assert_eq!(
             s.primitives.len(),
-            BLUR_LAYERS as usize,
-            "a soft halo needs BLUR_LAYERS concentric layers, not the single \
-             flat rect the pre-#481 shape painted"
+            BLUR_LAYERS as usize + 1,
+            "a soft halo needs one core layer plus BLUR_LAYERS falloff \
+             rings, not the single flat rect the pre-#481 shape painted"
         );
         assert!(
             !s.primitives
@@ -429,8 +591,8 @@ mod tests {
         );
 
         let effective_alpha = shadow.color.a * 0.6;
-        let expected_layer_alpha = layer_alpha(effective_alpha, BLUR_LAYERS);
-        for primitive in &s.primitives {
+        let expected_ring_alpha = layer_alpha(effective_alpha, BLUR_LAYERS);
+        for (index, primitive) in s.primitives.iter().enumerate() {
             let placed = match primitive {
                 Primitive::VectorPath(v) => v,
                 other => panic!("expected a VectorPath primitive, got {other:?}"),
@@ -440,14 +602,172 @@ mod tests {
                 .fill_color
                 .expect("a shadow layer is always fill-only")
                 .a;
-            assert!(
-                (alpha - expected_layer_alpha).abs() < 1e-5,
-                "every layer shares the same per-layer alpha so stacking \
-                 (not summing) reconstructs the original effective alpha \
-                 where every layer overlaps — got {alpha}, expected \
-                 {expected_layer_alpha}"
-            );
+            if index == 0 {
+                // The core: one single, un-split layer at the full
+                // `effective_alpha` — not one of the gradient's own
+                // per-ring alphas.
+                assert!(
+                    (alpha - effective_alpha).abs() < 1e-5,
+                    "the core layer must carry the full, un-split \
+                     effective_alpha — got {alpha}, expected {effective_alpha}"
+                );
+            } else {
+                assert!(
+                    (alpha - expected_ring_alpha).abs() < 1e-5,
+                    "every ring shares the same per-ring alpha so stacking \
+                     (not summing) reconstructs the original effective alpha \
+                     where every ring overlaps — got {alpha}, expected \
+                     {expected_ring_alpha}"
+                );
+            }
         }
+    }
+
+    /// All the endpoints (on-curve `to`s *and* off-curve controls) a
+    /// [`PathCommand`] carries — used below to recover a contour's actual
+    /// bounding box from its real emitted commands, not from re-deriving
+    /// what it *should* be from the same formula the code under test uses.
+    #[cfg(feature = "slug")]
+    fn command_points(cmd: &PathCommand) -> Vec<Vec2> {
+        match cmd {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => vec![*p],
+            PathCommand::QuadTo { control, to } => vec![*control, *to],
+            PathCommand::CubicTo {
+                control1,
+                control2,
+                to,
+            } => vec![*control1, *control2, *to],
+            PathCommand::Close => vec![],
+            // `#[non_exhaustive]`: this module never emits any other
+            // variant (only `MoveTo`/`LineTo`/`CubicTo`/`Close`, per
+            // `rounded_rect_commands`), so there's nothing real to handle.
+            _ => vec![],
+        }
+    }
+
+    /// The axis-aligned bounding box of every point `commands` carries —
+    /// exact for this module's kappa-circle rounded-rect contours, since
+    /// every control point stays within the final shape's own box (the
+    /// whole purpose of the kappa constant).
+    #[cfg(feature = "slug")]
+    fn bounding_box(commands: &[PathCommand]) -> (f32, f32, f32, f32) {
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for cmd in commands {
+            for p in command_points(cmd) {
+                min_x = min_x.min(p.x);
+                max_x = max_x.max(p.x);
+                min_y = min_y.min(p.y);
+                max_y = max_y.max(p.y);
+            }
+        }
+        (min_x, max_x, min_y, max_y)
+    }
+
+    /// #481 round 4 (PR #490 review): pins the actual *geometry* a ring
+    /// layer emits, not just its primitive count/alpha (the tests above
+    /// already cover those) — a ring whose inner hole lands in the wrong
+    /// place (e.g. the sign of the `y` inset flipped) would still pass
+    /// every other test here, since none of them inspect a path's
+    /// commands or fill rule directly, and `card_shadow_vector_gpu.rs`'s
+    /// GPU probes all happen to sit inside the un-expanded rect — i.e.
+    /// inside *any* correctly- or incorrectly-placed hole either way.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn ring_layers_punch_their_hole_at_exactly_hard_amount_not_the_core() {
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(60.0, 40.0));
+        let hard_amount = 2.0_f32;
+        let blur_radius = 6.0_f32;
+        let shadow = Shadow {
+            rect,
+            blur_radius,
+            spread: hard_amount,
+            color: shadow_color(),
+            corner_radii: CornerRadii::all(8.0),
+        };
+        let mut s = scene();
+        emit_shadow(&mut s, shadow);
+
+        let core = match &s.primitives[0] {
+            Primitive::VectorPath(v) => v,
+            other => panic!("expected a VectorPath primitive, got {other:?}"),
+        };
+        assert_eq!(
+            core.path.fill,
+            FillRule::NonZero,
+            "the core is a solid disk, not a ring — it must stay NonZero"
+        );
+        let core_move_tos = core
+            .path
+            .commands
+            .iter()
+            .filter(|c| matches!(c, PathCommand::MoveTo(_)))
+            .count();
+        assert_eq!(core_move_tos, 1, "the core has exactly one contour");
+
+        let outer_amount = hard_amount + blur_radius * 0.35; // step 0, the widest ring
+        let inset = outer_amount - hard_amount;
+        let outer_w = rect.size.width + 2.0 * outer_amount;
+        let outer_h = rect.size.height + 2.0 * outer_amount;
+
+        let ring = match &s.primitives[1] {
+            Primitive::VectorPath(v) => v,
+            other => panic!("expected a VectorPath primitive, got {other:?}"),
+        };
+        assert_eq!(
+            ring.path.fill,
+            FillRule::EvenOdd,
+            "a ring punches a hole, so it must be EvenOdd"
+        );
+        let move_tos: Vec<usize> = ring
+            .path
+            .commands
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| matches!(c, PathCommand::MoveTo(_)))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(
+            move_tos.len(),
+            2,
+            "a ring has exactly two contours (outer + hole)"
+        );
+        let (outer_commands, inner_commands) = ring.path.commands.split_at(move_tos[1]);
+
+        let eps = 1e-3;
+        let (ox_min, ox_max, oy_min, oy_max) = bounding_box(outer_commands);
+        assert!(
+            (ox_min - 0.0).abs() < eps
+                && (ox_max - outer_w).abs() < eps
+                && (oy_min - (-outer_h)).abs() < eps
+                && (oy_max - 0.0).abs() < eps,
+            "the ring's outer contour must span the full expanded rect — \
+             got x:[{ox_min},{ox_max}] y:[{oy_min},{oy_max}], expected \
+             x:[0,{outer_w}] y:[{},0]",
+            -outer_h
+        );
+
+        // The hole's own bounding box, inset by `inset` from the outer
+        // one on every side — `y` runs negative downward in this path
+        // space, so the hole's *bottom* (its less-negative `y` edge) sits
+        // `inset` above the outer contour's own bottom (`0.0`), and its
+        // top sits `inset` below the outer contour's own top (`-outer_h`).
+        let (ix_min, ix_max, iy_min, iy_max) = bounding_box(inner_commands);
+        assert!(
+            (ix_min - inset).abs() < eps
+                && (ix_max - (outer_w - inset)).abs() < eps
+                && (iy_min - (-(outer_h - inset))).abs() < eps
+                && (iy_max - (-inset)).abs() < eps,
+            "the ring's hole must sit exactly `hard_amount` from the \
+             shadow's own rect (inset {inset} from the outer contour on \
+             every side) — got x:[{ix_min},{ix_max}] y:[{iy_min},{iy_max}], \
+             expected x:[{inset},{}] y:[{},{}]",
+            outer_w - inset,
+            -(outer_h - inset),
+            -inset
+        );
     }
 
     /// #481 round 3 (PR #490 review): `safe_layer_count` must fall back
@@ -513,22 +833,42 @@ mod tests {
     /// layer geometry/alpha — not a hand-rolled duplicate of `emit_shadow`'s
     /// own math, so a test using this can't pass by sharing a bug with the
     /// function under test. Only the x-axis offset is used to recover each
-    /// layer's own `amount` (`Rect::expand`'s origin shift is identical on
-    /// both axes), which is exact for every `Shadow` this module's tests
-    /// build.
+    /// layer's own outer `amount` (`Rect::expand`'s origin shift is
+    /// identical on both axes), which is exact for every `Shadow` this
+    /// module's tests build.
+    ///
+    /// `hard_amount` distinguishes the core from a ring (#481 round 4):
+    /// the core's own outer `amount` is always exactly `hard_amount`
+    /// (within float slack), and it covers `distance` whenever `distance
+    /// <= amount`; any other primitive is a ring whose hole stops at
+    /// `hard_amount`, so it only covers `distance` when `hard_amount <
+    /// distance <= amount`. A `distance` at or inside `hard_amount` is
+    /// therefore only ever covered by the core, matching
+    /// [`push_shadow_ring_layer`]'s own contract.
     #[cfg(feature = "slug")]
-    fn composite_alpha_at(primitives: &[Primitive], rect_origin_x: f32, distance: f32) -> f32 {
+    fn composite_alpha_at(
+        primitives: &[Primitive],
+        rect_origin_x: f32,
+        hard_amount: f32,
+        distance: f32,
+    ) -> f32 {
         let mut uncovered = 1.0_f32;
         for primitive in primitives {
             let Primitive::VectorPath(placed) = primitive else {
                 continue;
             };
             let amount = rect_origin_x - placed.origin_px[0];
-            // `amount >= distance` with a little slack for float error —
-            // `distance` is chosen comfortably inside or outside each
-            // layer's own `amount` in every test using this, never right on
-            // the boundary.
-            if amount + 1e-4 >= distance {
+            // A little slack for float error — `distance`/`hard_amount`
+            // are chosen comfortably inside or outside each layer's own
+            // `amount` in every test using this, never right on a
+            // boundary.
+            let is_core = (amount - hard_amount).abs() < 1e-4;
+            let covers = if is_core {
+                distance <= amount + 1e-4
+            } else {
+                distance > hard_amount + 1e-4 && distance <= amount + 1e-4
+            };
+            if covers {
                 let alpha = placed.fill_color.map(|c| c.a).unwrap_or(0.0);
                 uncovered *= 1.0 - alpha;
             }
@@ -578,7 +918,7 @@ mod tests {
             let mut s_zero = scene();
             emit_shadow(&mut s_zero, zero_blur);
             let alpha_zero_blur =
-                composite_alpha_at(&s_zero.primitives, rect.origin.x, probe_distance);
+                composite_alpha_at(&s_zero.primitives, rect.origin.x, spread, probe_distance);
 
             let tiny_blur = Shadow {
                 blur_radius: 0.01,
@@ -587,7 +927,7 @@ mod tests {
             let mut s_tiny = scene();
             emit_shadow(&mut s_tiny, tiny_blur);
             let alpha_tiny_blur =
-                composite_alpha_at(&s_tiny.primitives, rect.origin.x, probe_distance);
+                composite_alpha_at(&s_tiny.primitives, rect.origin.x, spread, probe_distance);
 
             let eps = 1e-3;
             assert!(
@@ -613,11 +953,14 @@ mod tests {
     /// calling `emit_shadow` for one side and `tessellation`'s helpers for
     /// the other, so the test can't pass by the two sides sharing a bug).
     ///
-    /// #481 turned the single layer this test originally checked into
-    /// `BLUR_LAYERS` concentric ones — checked here for *every* layer, not
-    /// just the outermost: the arc-center invariant [`push_shadow_layer`]'s
-    /// own doc proves is independent of `amount`, so it must hold
-    /// regardless of which of the `BLUR_LAYERS` amounts a given layer uses.
+    /// #481 turned the single layer this test originally checked into a
+    /// core layer plus `BLUR_LAYERS` falloff rings (#481 round 4) — checked
+    /// here for *every* layer, not just the outermost: the arc-center
+    /// invariant [`push_shadow_layer`]'s own doc proves is independent of
+    /// `amount`, so it must hold regardless of which outer `amount` a
+    /// given layer (core or ring) uses — a ring's own *outer* contour
+    /// follows the identical arc-center math as a solid layer's; its inner
+    /// hole doesn't change where its outer arc's center sits.
     #[cfg(feature = "slug")]
     #[test]
     fn vector_corner_arc_shares_the_paired_quads_arc_center() {
@@ -642,7 +985,7 @@ mod tests {
         };
         let mut s = scene();
         emit_shadow(&mut s, shadow);
-        assert_eq!(s.primitives.len(), BLUR_LAYERS as usize);
+        assert_eq!(s.primitives.len(), BLUR_LAYERS as usize + 1);
 
         // The Quad's own top-left arc center (tessellation.rs convention):
         // `rect.origin + (radius, radius)`.
@@ -650,13 +993,20 @@ mod tests {
         let quad_center_y = rect.origin.y + quad_radii.top_left;
         let eps = 1e-4;
 
-        for (step, primitive) in s.primitives.iter().enumerate() {
+        for (index, primitive) in s.primitives.iter().enumerate() {
             let placed = match primitive {
                 Primitive::VectorPath(v) => v,
                 other => panic!("expected a VectorPath primitive, got {other:?}"),
             };
-            let amount =
-                hard_amount + blur_extent * (BLUR_LAYERS - step as u32) as f32 / BLUR_LAYERS as f32;
+            // Index `0` is the core, at exactly `hard_amount`; every
+            // index after it is a ring, step `index - 1` of `BLUR_LAYERS`,
+            // same outer-radius formula `emit_shadow` itself steps through.
+            let amount = if index == 0 {
+                hard_amount
+            } else {
+                let step = (index - 1) as u32;
+                hard_amount + blur_extent * (BLUR_LAYERS - step) as f32 / BLUR_LAYERS as f32
+            };
 
             // The vector shadow's placed top-left arc center, in screen
             // space: local (0, 0) is screen top-left (`origin_px`), so the
@@ -675,7 +1025,7 @@ mod tests {
             assert!(
                 (shadow_center_x - quad_center_x).abs() < eps
                     && (shadow_center_y - quad_center_y).abs() < eps,
-                "layer {step}'s shadow arc center must exactly match the quad's own arc center: \
+                "layer {index}'s shadow arc center must exactly match the quad's own arc center: \
                  shadow ({shadow_center_x}, {shadow_center_y}), quad ({quad_center_x}, {quad_center_y})"
             );
         }
