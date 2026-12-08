@@ -128,6 +128,7 @@ use mikui_core::headless::TextEditState;
 use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
+use mikui_wgpu::components::ScrollAreaViewport;
 use mikui_wgpu::{
     clamped_physical_size, growth_target, rect_contains, text_field_caret_hit, walk_app_tree,
     ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
@@ -228,6 +229,20 @@ struct CanvasApp {
     /// scroll_into_view`] needs it to build a [`ScrollState`] that clamps
     /// correctly, same reason the native method does.
     scroll_content_lens: HashMap<NodeId, f32>,
+    /// Each live `ScrollArea`'s unified border-inset geometry as of the
+    /// last rebuild (#513 review round 9), from
+    /// `mikui_wgpu::walker::WalkOutput::scroll_viewports` — mirrors
+    /// `WgpuApp::scroll_viewports`'s own role natively: read by
+    /// [`CanvasApp::apply_key_to_scroll_area`] and [`CanvasApp::
+    /// scroll_into_view`] instead of either re-deriving it from
+    /// `scroll_areas`'s outer rect at its own call site (the bug this
+    /// field fixes — both previously clamped/compared against the outer
+    /// box directly) or, like `scroll_areas` itself, serving `rect_contains`
+    /// consumers that need the outer box, not this box's own narrower
+    /// content space. Same population rule as `scroll_content_lens`: one
+    /// entry per live `ScrollArea`, written back wholesale on every
+    /// rebuild.
+    scroll_viewports: HashMap<NodeId, ScrollAreaViewport>,
     /// The last rebuild's per-node layout snapshot (#391), same shape and
     /// source `WgpuApp::focus_order` reads from natively — see
     /// [`focus_order`]'s own doc comment for why this is sourced from here
@@ -773,6 +788,11 @@ impl CanvasApp {
         // above — [`CanvasApp::scroll_into_view`] always reads this frame's
         // fresh value, never a stale one from a resized/removed `ScrollArea`.
         self.scroll_content_lens = output.scroll_content_lens;
+        // #513 review round 9: same write-back-every-rebuild contract as
+        // `scroll_content_lens` above — `scroll_into_view`/
+        // `apply_key_to_scroll_area` always read this frame's fresh
+        // border-inset geometry, never a stale one.
+        self.scroll_viewports = output.scroll_viewports;
 
         // #374 review round 5: grow the canvas element itself to its
         // content's natural (unclamped) height instead of emulating page
@@ -1178,20 +1198,24 @@ impl CanvasApp {
     }
 
     /// Every enclosing `ScrollArea` ancestor of `target`, innermost first,
-    /// each paired with its last-rebuild viewport rect from
+    /// each paired with its last-rebuild **outer** box from
     /// `self.scroll_areas` — thin `&self`-reading wrapper around
     /// [`ancestor_scroll_areas`] below, same split-for-testability
-    /// rationale as [`focus_order`].
+    /// rationale as [`focus_order`]. [`CanvasApp::scroll_into_view`]
+    /// resolves each entry's real border-inset viewport itself (#513
+    /// review round 9) rather than this method doing it, so its signature
+    /// — and the free function's — stay the plain `(NodeId, Rect)` shape
+    /// [`scroll_areas_into_view`]'s existing tests already cover.
     fn ancestor_scroll_areas(&self, target: NodeId) -> Vec<(NodeId, Rect)> {
         ancestor_scroll_areas(self.core.tree(), &self.scroll_areas, target)
     }
 
     /// Scroll every ancestor `ScrollArea` of `target`, innermost first,
     /// just far enough that `target`'s own rect — as of the last rebuild,
-    /// in `self.layouts` — lands fully inside each one's viewport. Ported
-    /// from the native `WgpuApp::scroll_into_view` (#416, #388 review
-    /// follow-up): resolves `target`'s ancestors + its current rect from
-    /// `self`, then hands the actual scroll-offset math off to
+    /// in `self.layouts` — lands fully inside each one's border-inset
+    /// viewport. Ported from the native `WgpuApp::scroll_into_view` (#416,
+    /// #388 review follow-up): resolves `target`'s ancestors + its current
+    /// rect from `self`, then hands the actual scroll-offset math off to
     /// [`scroll_areas_into_view`] below (split out the same way
     /// [`next_tab_focus`] is) — this module's test suite can construct
     /// neither a real `CanvasApp` nor an `AppTree` fixture with a GPU
@@ -1199,6 +1223,18 @@ impl CanvasApp {
     /// math is what's actually covered. A no-op (returns `false`) when
     /// `target` has no `ScrollArea` ancestor, or its rect isn't known yet
     /// (no rebuild has run).
+    ///
+    /// #513 review round 9: `ancestor_scroll_areas` hands back each
+    /// ancestor's *outer* box (`self.scroll_areas`) — resolved here into
+    /// its real border-inset viewport via `self.scroll_viewports` (falling
+    /// back to deriving one from the outer box, same resilience pattern
+    /// `WgpuApp::scroll_into_view` uses) before handing off to
+    /// `scroll_areas_into_view`, which has always treated whatever rect
+    /// it's given as the viewport itself. Comparing `target_rect` against
+    /// the outer box directly used to report a freshly Tab-focused control
+    /// as still landing past the box's own bottom edge by exactly the
+    /// border width — the same #513 review round 8 bug the native walker
+    /// fixed, never ported to this consumer.
     fn scroll_into_view(&mut self, target: NodeId) -> bool {
         let areas = self.ancestor_scroll_areas(target);
         if areas.is_empty() {
@@ -1212,8 +1248,25 @@ impl CanvasApp {
         else {
             return false;
         };
+        let viewports: Vec<(NodeId, Rect)> = areas
+            .into_iter()
+            .map(|(scroll_id, outer_rect)| {
+                let viewport = self
+                    .scroll_viewports
+                    .get(&scroll_id)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        ScrollAreaViewport::new(
+                            outer_rect,
+                            self.theme.scroll_area_container().corner_radius,
+                            self.theme.tokens.spacing.stroke_width_hairline,
+                        )
+                    });
+                (scroll_id, viewport.rect)
+            })
+            .collect();
         scroll_areas_into_view(
-            &areas,
+            &viewports,
             target_rect,
             &mut self.scroll_offsets,
             &self.scroll_content_lens,
@@ -1755,14 +1808,38 @@ impl CanvasApp {
     /// the target via [`CanvasApp::scroll_area_for_key`] first — mirrors
     /// `WgpuApp::apply_key_to_scroll_area`'s own identical split (#335,
     /// ported to web by #495 review).
+    ///
+    /// #513 review round 9: `scroll_area_for_key` hands back the target's
+    /// *outer* box (`self.scroll_areas`, used there for its own
+    /// `rect_contains` cursor check) — resolved here into its real
+    /// border-inset viewport via `self.scroll_viewports` (falling back to
+    /// deriving one from the outer box, same resilience pattern
+    /// `WgpuApp::apply_key_to_scroll_area` uses) before the free function
+    /// clamps the scroll against it. Clamping against the outer box
+    /// directly let Page/Home/End/arrow-key scrolling stop short of (or
+    /// past) the real max offset the next rebuild would then clamp to
+    /// anyway — the same #513 review round 8 bug the native walker fixed,
+    /// never ported to this consumer.
     fn apply_key_to_scroll_area(&mut self, key: &Key) -> bool {
-        let Some((scroll_id, rect)) = self.scroll_area_for_key() else {
+        let Some((scroll_id, outer_rect)) = self.scroll_area_for_key() else {
             return false;
         };
+        let viewport_rect = self
+            .scroll_viewports
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or_else(|| {
+                ScrollAreaViewport::new(
+                    outer_rect,
+                    self.theme.scroll_area_container().corner_radius,
+                    self.theme.tokens.spacing.stroke_width_hairline,
+                )
+            })
+            .rect;
         apply_key_to_scroll_area(
             key,
             scroll_id,
-            rect,
+            viewport_rect,
             &self.scroll_content_lens,
             &mut self.scroll_offsets,
         )
@@ -1900,7 +1977,12 @@ fn scroll_area_for_key(
 /// (already pinned at that end). Split out from [`CanvasApp::
 /// apply_key_to_scroll_area`] as a free function — same testability
 /// rationale as [`scroll_areas_into_view`] — taking `scroll_content_lens`/
-/// `scroll_offsets` directly instead of reading `&self`.
+/// `scroll_offsets` directly instead of reading `&self`. `rect` is this
+/// `ScrollArea`'s real viewport (border-inset, not its outer box) —
+/// `rect.size.height` is the scroll limit's extent, same contract
+/// [`scroll_areas_into_view`]'s own `viewport` parameter has; the caller
+/// (`CanvasApp::apply_key_to_scroll_area`, #513 review round 9) resolves
+/// it before calling in.
 fn apply_key_to_scroll_area(
     key: &Key,
     scroll_id: NodeId,
@@ -3047,6 +3129,7 @@ pub async fn mount(
         scroll_offsets: HashMap::new(),
         scroll_areas: Vec::new(),
         scroll_content_lens: HashMap::new(),
+        scroll_viewports: HashMap::new(),
         layouts: Vec::new(),
         focused_node: None,
         pointer_press_active: false,

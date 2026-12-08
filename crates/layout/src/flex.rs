@@ -1023,8 +1023,17 @@ fn layout_container(
     force_height: bool,
 ) -> ComputedNode {
     let style = &node.resolved;
-    let pad_x = padding_x_px(style);
-    let pad_y = padding_y_px(style);
+    // #513 review round 9: a `ScrollArea`'s own border (a renderer-side
+    // concern this crate otherwise knows nothing about) gets folded into
+    // its padding here — see `LeafMeasure::scroll_area_inset`'s own doc
+    // comment for why. `0.0` for every other container kind.
+    let scroll_area_inset = if matches!(node.kind, NodeKind::ScrollArea(_)) {
+        measure.scroll_area_inset()
+    } else {
+        0.0
+    };
+    let pad_x = padding_x_px(style) + scroll_area_inset;
+    let pad_y = padding_y_px(style) + scroll_area_inset;
 
     // Width's own definite-size precedence (#380) mirrors height's below:
     // an explicit `w-*` wins outright over whatever `avail_width` merely

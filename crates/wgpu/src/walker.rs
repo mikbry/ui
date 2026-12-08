@@ -887,6 +887,18 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     fn is_overlay(&self, type_name: &str, props: &serde_json::Value) -> bool {
         custom_is_overlay(type_name, props)
     }
+
+    /// #513 review round 9: the same hairline every `ScrollArea`'s own
+    /// painted border uses (`scroll_area_container().stroke_width`, which
+    /// `ScrollAreaViewport` itself already reads via
+    /// `tokens.spacing.stroke_width_hairline` — see that struct's own doc
+    /// comment) — so `mikui-layout` sizes/positions a `ScrollArea`'s
+    /// children against the exact same border-inset space
+    /// `render_scroll_area`'s content clip cuts to, with no separate
+    /// post-hoc shift needed to reconcile the two.
+    fn scroll_area_inset(&self) -> f32 {
+        self.theme.scroll_area_container().stroke_width
+    }
 }
 
 /// Whether a `Custom` node type floats over the flow entirely rather than
@@ -992,23 +1004,21 @@ pub fn walk_app_tree_cached(
 /// never-yet-scrolled `ScrollArea` still reports its real content length
 /// on first paint (`raw_offset` defaults to `0.0` for one with no entry).
 ///
-/// `border_width` (#513 review round 8) is the container's own border
-/// stroke width — every descendant is shifted down by this much, on top
-/// of its own scroll shift, and the scroll *limit* is computed against
-/// the border-inset viewport height, not the outer box's. Without this,
-/// child layout (which knows nothing of the border — `mikui-layout` has
-/// no border/padding-box concept at all) places content flush with the
-/// *outer* box's top edge, while `render_scroll_area`'s content clip
-/// (correctly) excludes exactly the border's own band; the two disagree
-/// at both ends — the top row's own top edge sits permanently under the
-/// border, and at max scroll the content's true bottom edge can land
-/// short of (round 8's repro) or past the clip's own bottom boundary,
-/// permanently hiding whatever doesn't fit. Shifting content to start at
-/// the border-inset origin, and sizing the scroll limit to the
-/// border-inset viewport, makes offset `0.0` align content's top with the
-/// clip's top and `max_offset` align content's bottom with the clip's
-/// bottom — exactly the CSS padding-box convention the clip itself
-/// already assumes.
+/// `border_width` (#513 review round 8, revised round 9) is the
+/// container's own border stroke width, used here only to size the scroll
+/// *limit* against the border-inset viewport height/top rather than the
+/// outer box's. The actual child placement is no longer this function's
+/// job (round 8's repro): `mikui-layout`'s `LeafMeasure::scroll_area_inset`
+/// hook (round 9) folds `border_width` into a `ScrollArea`'s own padding,
+/// so `compute_layout` itself already places every descendant at the
+/// border-inset origin, on both axes — not the outer box's top-left —
+/// before this function ever runs. All this loop still does is undo the
+/// *scroll* amount (`-clamped`, vertical only — there is no horizontal
+/// scrolling) on top of that already-correct resting position, and size
+/// `max_offset` so offset `0.0` aligns content's top with the clip's top
+/// and `max_offset` aligns content's bottom with the clip's bottom —
+/// exactly the CSS padding-box convention the clip itself already
+/// assumes.
 fn apply_scroll_offsets(
     tree: &AppTree,
     layout: &mut mikui_layout::LayoutResult,
@@ -1060,10 +1070,16 @@ fn apply_scroll_offsets(
         // reflect any ancestor's shift. The real, final-position cache
         // (`viewports`, below) is built in a second pass, after
         // `pending_shifts` has been applied — see its own comment.
-        let viewport_height = ScrollAreaViewport::new(own_rect, 0.0, border_width)
-            .rect
-            .size
-            .height;
+        let viewport = ScrollAreaViewport::new(own_rect, 0.0, border_width);
+        let viewport_height = viewport.rect.size.height;
+        // #513 review round 9: `mikui-layout` now folds the border into a
+        // `ScrollArea`'s own padding (`LeafMeasure::scroll_area_inset`), so
+        // `compute_layout` already placed every descendant at the
+        // border-inset viewport's own top (`viewport.rect.origin.y`), not
+        // the outer box's (`own_rect.origin.y`) — measuring against the
+        // latter here would double-count the border as part of the
+        // content instead of the viewport.
+        let viewport_top = viewport.rect.origin.y;
         // #341: the real content extent can be deeper than the immediate
         // children — e.g. a `View.h-16` direct child whose own box is
         // clamped to 64px but whose *own* children (text lines) overflow
@@ -1076,16 +1092,18 @@ fn apply_scroll_offsets(
         let content_len = descendant_ids
             .iter()
             .filter_map(|&id| node_rect(layout, id))
-            .map(|descendant_rect| descendant_rect.height_end() - own_rect.origin.y)
+            .map(|descendant_rect| descendant_rect.height_end() - viewport_top)
             .fold(viewport_height, f32::max);
         content_lens.insert(scroll_id, content_len);
         let max_offset = (content_len - viewport_height).max(0.0);
         let clamped = raw_offset.clamp(0.0, max_offset);
         clamped_offsets.insert(scroll_id, clamped);
-        // Always shifted, even when `clamped == 0.0`: `border_width` alone
-        // (not just the scroll amount) must move content from the outer
-        // box's top edge to the border-inset viewport's own top edge.
-        pending_shifts.push((descendant_ids, border_width - clamped));
+        // #513 review round 9: children already rest at the border-inset
+        // viewport's origin (both axes) straight out of `compute_layout` —
+        // see `LeafMeasure::scroll_area_inset`'s doc comment — so only the
+        // live scroll amount itself needs undoing here, on the vertical
+        // axis only (there is no horizontal scrolling).
+        pending_shifts.push((descendant_ids, -clamped));
     }
     for (descendant_ids, shift) in pending_shifts {
         for descendant_id in descendant_ids {
@@ -1874,12 +1892,17 @@ fn render_scroll_area(
     ctx.scene.push_clip(viewport.rect);
     let hits_start = ctx.hits.len();
     let primitives_start = ctx.scene.primitives.len();
+    // #513 review round 9: `viewport.rect.origin.x` (border-inset), not
+    // `rect.origin.x` (outer) — this is the fallback x an overlay `Custom`
+    // node (no rect of its own in `layout`) gets placed at; the outer
+    // box's x is exactly the bug this round's other two findings fixed for
+    // ordinary descendants, just at a second, easy-to-miss call site.
     walk_children(
         tree,
         &node.children,
         ctx,
         layout,
-        rect.origin.x,
+        viewport.rect.origin.x,
         layouts,
         cache,
         stats,
@@ -1893,7 +1916,6 @@ fn render_scroll_area(
     // #511 tracks that) before they're composited.
     reinset_hairline_dividers_to_rounded_corners(
         &mut ctx.scene.primitives[primitives_start..],
-        rect,
         viewport.rect,
         viewport.corner_radius,
         hairline,
@@ -2062,21 +2084,22 @@ fn render_scroll_area(
 }
 
 /// #513 review follow-up: re-insets any full-width hairline divider among
-/// `primitives` that lands inside `rect`'s own top/bottom rounded-corner
-/// band, by the same analytic rounded-rect boundary a true per-pixel clip
-/// would have cut it to — see [`render_scroll_area`]'s own call site doc
-/// comment for why this exists and why it's a narrow, divider-shaped fix
-/// rather than #511's general rounded-clip pipeline change.
+/// `primitives` that lands inside `inner_rect`'s own top/bottom
+/// rounded-corner band, by the same analytic rounded-rect boundary a true
+/// per-pixel clip would have cut it to — see [`render_scroll_area`]'s own
+/// call site doc comment for why this exists and why it's a narrow,
+/// divider-shaped fix rather than #511's general rounded-clip pipeline
+/// change.
 ///
 /// Matches `render_text_borders`'s own hairline signature exactly — no
-/// stroke, square corners, thinner than two hairlines, and spanning
-/// `rect`'s full width flush with both its edges — so a content quad that
-/// merely *overlaps* that footprint (rather than matching it exactly) is
-/// left untouched; this is deliberately narrower than "any quad near a
-/// corner" to avoid clipping something this fix was never meant to touch.
+/// stroke, square corners, thinner than two hairlines, and (#513 review
+/// round 9) spanning `inner_rect`'s full width flush with both its edges
+/// — so a content quad that merely *overlaps* that footprint (rather than
+/// matching it exactly) is left untouched; this is deliberately narrower
+/// than "any quad near a corner" to avoid clipping something this fix was
+/// never meant to touch.
 fn reinset_hairline_dividers_to_rounded_corners(
     primitives: &mut [Primitive],
-    rect: Rect,
     inner_rect: Rect,
     inner_radius: f32,
     hairline_px: f32,
@@ -2111,11 +2134,20 @@ fn reinset_hairline_dividers_to_rounded_corners(
             continue;
         };
         // "Spans full width" is `render_text_borders`'s own painted
-        // signature — flush with the row's full, un-inset leaf width —
-        // checked against the *outer* `rect` regardless of which rect
-        // the resulting clearance is then measured against below.
-        let spans_full_width = (quad.rect.origin.x - rect.origin.x).abs() < 0.5
-            && (quad.rect.width_end() - rect.width_end()).abs() < 0.5;
+        // signature — flush with the row's full leaf width. #513 review
+        // round 9: checked against `inner_rect` (the border-inset
+        // viewport), not the outer `rect` — `LeafMeasure::scroll_area_inset`
+        // now lays a `ScrollArea`'s children out against the viewport's
+        // own width, so a full-width row's divider is flush with
+        // `inner_rect`'s edges, not `rect`'s. Checking the outer `rect`
+        // here (round 8's original formula, correct for that round, since
+        // children still spanned the outer width then) would now always
+        // read `false` — a divider quad narrower than `rect` by `2 *
+        // hairline_px` never matches it — silently turning this whole
+        // function into a no-op and letting round 3's corner-bleed fix
+        // regress.
+        let spans_full_width = (quad.rect.origin.x - inner_rect.origin.x).abs() < 0.5
+            && (quad.rect.width_end() - inner_rect.width_end()).abs() < 0.5;
         if quad.stroke.is_some()
             || quad.corner_radii != CornerRadii::all(0.0)
             || quad.rect.size.height > hairline_px * 1.5
@@ -5366,8 +5398,25 @@ mod tests {
         // real corner's own chamfered sliver, must miss — the clip is a
         // hard cut, but the real rounded shape it's cutting into is still
         // genuinely rounded at its own true radius right up to that cut.
-        let near_clip_edge_in_real_sliver =
-            Point::new(hit.rect.origin.x + 0.5, viewport_rect.height_end() - 0.5);
+        // #513 review round 9: `hit.rect.origin.x` now equals
+        // `viewport_rect.origin.x` exactly (the button is laid out flush
+        // with the border-inset viewport, not the outer box — this
+        // round's own fix), so a point only `0.5` off that shared edge no
+        // longer isolates the rounded-corner math: it's well inside the
+        // real corner's own 8px-radius arc (~7.65px from the arc's
+        // center), so it would hit regardless of rounding — before this
+        // round, `hit.rect.origin.x` (`0.0`) sat left of
+        // `viewport_rect.origin.x` (the border width), so the same
+        // `+0.5` offset landed outside the clip horizontally and missed
+        // for that unrelated reason instead. A point `0.1` off *both*
+        // the clip's left and bottom edges — right in the corner itself,
+        // where the chamfer bites deepest — stays outside the arc
+        // (~8.12px from center) and still sits inside both the clip and
+        // the button's own bounding box.
+        let near_clip_edge_in_real_sliver = Point::new(
+            viewport_rect.origin.x + 0.1,
+            viewport_rect.height_end() - 0.1,
+        );
         assert!(
             crate::pointer::hit_test(&out.hit_tests, near_clip_edge_in_real_sliver).is_none(),
             "a click in the real corner's chamfered sliver must miss, even \
@@ -5399,6 +5448,119 @@ mod tests {
             crate::pointer::hit_test(&out.hit_tests, visible_center).is_some(),
             "a click well inside the visible, painted region must still \
              hit: clicked {visible_center:?}"
+        );
+    }
+
+    /// #513 review round 9: a `ScrollArea`'s own border used to shift its
+    /// descendants vertically only (`apply_scroll_offsets`'s
+    /// `pending_shifts`, round 8) — a full-width child kept the *outer*
+    /// box's width and left edge, clipping its own left and right edges
+    /// against the border-inset viewport the content clip actually cuts
+    /// to. The reviewer's own repro: a `w-80 h-16` `ScrollArea` with a
+    /// full-width row, which spanned x=0..320.05 but clipped to x=1..319.
+    /// `LeafMeasure::scroll_area_inset` fixes this upstream, in
+    /// `layout_container` itself, rather than as a second, horizontal
+    /// post-hoc shift here — see that method's own doc comment.
+    #[test]
+    fn scroll_areas_full_width_child_aligns_with_the_border_inset_viewport_horizontally() {
+        let core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("w-80 h-16")
+                .child(View::new().child(CoreText::new("row"))),
+        );
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let row_id = core.tree().get(scroll_id).unwrap().children[0];
+        let out = walk(&core);
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("scroll layout")
+            .rect;
+        let row_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == row_id)
+            .expect("row layout")
+            .rect;
+        let theme = WgpuTheme::default();
+        let viewport =
+            ScrollAreaViewport::new(scroll_rect, 0.0, theme.tokens.spacing.stroke_width_hairline)
+                .rect;
+
+        assert_eq!(
+            row_rect.origin.x, viewport.origin.x,
+            "the full-width child's left edge must align with the \
+             border-inset viewport's left edge, not the outer box's: \
+             row {row_rect:?} vs viewport {viewport:?}"
+        );
+        assert!(
+            (row_rect.width_end() - viewport.width_end()).abs() < 0.01,
+            "the full-width child's right edge must align with the \
+             border-inset viewport's right edge, not the outer box's: \
+             row {row_rect:?} vs viewport {viewport:?}"
+        );
+    }
+
+    /// #513 review round 9: an auto-height (no explicit `h-*`) `ScrollArea`
+    /// used to size its own box to its content's natural height alone,
+    /// then the viewport shrank by the border on top of that unchanged
+    /// box — so a single row that exactly filled the box's natural height
+    /// now overflowed by exactly the border width on each side, clipping
+    /// content and showing a scrollbar despite having ample natural room.
+    /// `LeafMeasure::scroll_area_inset` folds the border into
+    /// `layout_container`'s own padding, so the auto-height box
+    /// (`content_height + pad_y * 2.0`) grows to include it from the
+    /// start instead.
+    #[test]
+    fn auto_height_scroll_area_grows_to_fit_its_content_plus_the_border_instead_of_overflowing() {
+        let core = CoreMikui::new().child(
+            ScrollArea::new()
+                .class("w-40")
+                .child(CoreText::new("one row")),
+        );
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let row_id = core.tree().get(scroll_id).unwrap().children[0];
+        let out = walk(&core);
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("scroll layout")
+            .rect;
+        let row_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == row_id)
+            .expect("row layout")
+            .rect;
+        let theme = WgpuTheme::default();
+        let border_width = theme.tokens.spacing.stroke_width_hairline;
+
+        assert_eq!(
+            scroll_rect.size.height,
+            row_rect.size.height + border_width * 2.0,
+            "an auto-height ScrollArea's own box must grow to fit its \
+             content plus the border on both sides, not the content \
+             alone — otherwise its viewport ends up narrower than the \
+             content it was sized from"
+        );
+        let viewport = out
+            .scroll_viewports
+            .get(&scroll_id)
+            .copied()
+            .expect("viewport");
+        let content_len = out
+            .scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .expect("content_len");
+        assert!(
+            content_len <= viewport.rect.size.height + 0.01,
+            "a single row that fits the box's natural height must not \
+             overflow the border-inset viewport and become scrollable: \
+             content_len {content_len} vs viewport height {}",
+            viewport.rect.size.height
         );
     }
 
@@ -7281,30 +7443,24 @@ mod tests {
             .expect("inner layout")
             .rect;
         // #513 review round 8: the inner `ScrollArea` is itself content of
-        // the outer one, so it's now shifted down by the outer's own
-        // border width (`apply_scroll_offsets`'s content-origin fix) —
-        // it no longer fills the outer's box in *exact* `Rect` equality,
-        // but still has no meaningful margin (one hairline) to outset a
-        // ring into, which is the scenario this test actually exercises.
+        // the outer one, so it's now inset from the outer's own border
+        // width on every side (`LeafMeasure::scroll_area_inset`, #513
+        // review round 9 — `mikui-layout` now folds the border into the
+        // outer's own padding, so this is no longer a post-hoc shift, but
+        // the inner box ends up in the exact same place either way) — it
+        // no longer fills the outer's box in *exact* `Rect` equality, but
+        // still has no meaningful margin (one hairline) beyond that
+        // uniform inset to outset a ring into, which is the scenario this
+        // test actually exercises.
         let theme = WgpuTheme::default();
         let border_width = theme.tokens.spacing.stroke_width_hairline;
         assert_eq!(
-            inner_rect.origin.x, outer_rect.origin.x,
-            "precondition: the inner ScrollArea must not be horizontally \
-             offset from the outer's box"
-        );
-        assert_eq!(
-            inner_rect.origin.y,
-            outer_rect.origin.y + border_width,
+            inner_rect,
+            outer_rect.inset(Insets::all(border_width)),
             "precondition: the inner ScrollArea must sit flush with the \
-             outer's own border-inset top edge, with no further margin \
-             around it to outset a ring into — otherwise this isn't \
-             actually exercising the clipping gap"
-        );
-        assert_eq!(
-            inner_rect.size, outer_rect.size,
-            "precondition: the inner ScrollArea's own box size must match \
-             the outer's exactly"
+             outer's own border-inset box on all four sides, with no \
+             further margin around it to outset a ring into — otherwise \
+             this isn't actually exercising the clipping gap"
         );
 
         let registry = WgpuRendererRegistry::with_defaults();
