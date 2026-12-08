@@ -273,28 +273,39 @@ pub struct ThemeTokens {
     /// Base tone for body copy; `Body`/`Muted`/`Caption` text variants are
     /// this color at different alpha.
     pub body_foreground: Color,
-    /// `ButtonVariant::Default`'s idle fill/label — distinct enough from
-    /// `card_fill` / `muted_foreground` to warrant its own tokens rather
-    /// than a derived alpha.
+    /// `ButtonVariant::Default`'s idle fill/label (#522) — shadcn's own
+    /// `bg-primary`/`text-primary-foreground` recipe for this variant, so
+    /// these equal `primary`/`primary_foreground` on `WgpuTheme::default()`
+    /// (real shadcn dark-mode tokens, see that field's own doc comment).
+    /// Kept as their own fields rather than a flat reuse of `primary`/
+    /// `primary_foreground` so a palette can give this one variant a
+    /// different idle look without recoloring `primary`'s many other,
+    /// unrelated consumers (progress/slider fill, switch/toggle "on" state,
+    /// checkbox fill, segmented-control active label) — the same reasoning
+    /// #424/#471 used to split `input_focus_stroke`/`input_selection_fill`
+    /// off `primary`. `examples/shadcn-parity`'s `light_theme()` overrides
+    /// both to real shadcn's *light*-mode `bg-primary`/
+    /// `text-primary-foreground` (near-black fill / near-white label — the
+    /// mode-swapped counterpart of `WgpuTheme::default()`'s dark-mode
+    /// values), since that pane's inherited `primary`/`primary_foreground`
+    /// fields stay dark-mode-pinned (pre-existing, tracked separately —
+    /// see `input_selection_fill`'s own doc comment) and so aren't
+    /// themselves the right light-mode equivalent to copy.
     pub button_default_idle_fill: Color,
     pub button_default_idle_label: Color,
-    /// `ButtonVariant::Default`'s hover/pressed fill+label (#480), split
-    /// off `primary`/`primary_foreground` the same way #424 split
-    /// `input_focus_stroke` off `primary` — `render_button` paints these
-    /// on a plain mouse hover, not just a press (#366), so shadcn's own
-    /// `hover:bg-primary/90` convention (the *same* color as `bg-primary`,
-    /// just more translucent) is the bar: a palette whose `idle_fill`
-    /// deliberately diverges from literal `primary` (true of
-    /// `WgpuTheme::default()`'s own dark palette, #366's doc comment)
-    /// needs its own hover look to match, not a flat reuse of `primary`/
-    /// `primary_foreground` that swaps to a visually unrelated color.
-    /// Defaults to `primary`'s/`primary_foreground`'s own values so
-    /// `WgpuTheme::default()` renders pixel-identical to before this
-    /// split; `examples/shadcn-parity`'s `light_theme()` overrides both to
-    /// a darkened `button_default_idle_fill`/the unchanged
-    /// `button_default_idle_label`, keeping the hover look dark like
-    /// shadcn's own light-mode `hover:bg-primary/90` rather than swapping
-    /// to the near-white dark-mode `primary`.
+    /// `ButtonVariant::Default`'s hover/pressed fill+label (#480) —
+    /// `render_button` paints these on a plain mouse hover, not just a
+    /// press (#366). Mirrors shadcn's own `hover:bg-primary/90` convention
+    /// (the *same* color as the idle fill, just 90%-alpha) by deriving from
+    /// [`Self::button_default_idle_fill`] rather than hardcoding a second,
+    /// independent color (#522 revisits the pre-#522 rationale here, which
+    /// hardcoded this pair to literal `primary`/`primary_foreground` so the
+    /// hover look would differ visibly from an `idle_fill` that, before
+    /// #522, deliberately diverged from `primary` — now that `idle_fill`
+    /// *is* `primary`, a flat `primary` reuse here would make hover
+    /// indistinguishable from idle). The label is unchanged from
+    /// [`Self::button_default_idle_label`] — shadcn's hover state never
+    /// recolors the label, only the fill's translucency.
     pub button_default_active_fill: Color,
     pub button_default_active_label: Color,
     pub button_secondary_idle_fill: Color,
@@ -928,12 +939,20 @@ impl Default for WgpuTheme {
             card_fill: Color::rgba(0.0905, 0.0905, 0.0905, 0.92), // --card: oklch(0.205 0 0)
             card_border: Color::rgba(1.0, 1.0, 1.0, 0.08),
             body_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 1.0), // --foreground: oklch(0.985 0 0)
-            button_default_idle_fill: Color::rgba(0.1233, 0.1233, 0.1233, 0.92),
-            button_default_idle_label: Color::rgba(0.9333, 0.9333, 0.9333, 0.96),
-            // #480: matches `primary`/`primary_foreground`'s own values,
-            // keeping this dark palette's Default-button hover/press look
-            // pixel-identical to its pre-#480 appearance.
-            button_default_active_fill: Color::rgba(0.898, 0.898, 0.898, 1.0),
+            // #522: equals `primary`/`primary_foreground` (same literals,
+            // opaque alpha) — real shadcn dark-mode `bg-primary`/
+            // `text-primary-foreground`, not the pre-#522 near-black
+            // fill / near-white label (that pairing is shadcn's *light*-
+            // mode recipe, mistakenly applied to this dark palette).
+            button_default_idle_fill: Color::rgba(0.898, 0.898, 0.898, 1.0),
+            button_default_idle_label: Color::rgba(0.0905, 0.0905, 0.0905, 1.0),
+            // #522: `idle_fill` at shadcn's `hover:bg-primary/90` alpha —
+            // same color, 90% opaque — so hover reads as a subtle fade
+            // rather than being indistinguishable from idle now that
+            // `idle_fill` itself is `primary`. The label is unchanged from
+            // `idle_label`, matching shadcn's hover state never recoloring
+            // the label.
+            button_default_active_fill: Color::rgba(0.898, 0.898, 0.898, 0.9),
             button_default_active_label: Color::rgba(0.0905, 0.0905, 0.0905, 1.0),
             button_secondary_idle_fill: Color::rgba(0.15, 0.15, 0.15, 0.95),
             button_ghost_idle_fill: Color::rgba(0.16, 0.16, 0.16, 0.96),
@@ -1962,6 +1981,11 @@ mod tests {
             ("primary", tokens.primary),
             ("primary_foreground", tokens.primary_foreground),
             ("primary_ring", tokens.primary_ring),
+            ("button_default_idle_fill", tokens.button_default_idle_fill),
+            (
+                "button_default_idle_label",
+                tokens.button_default_idle_label,
+            ),
             (
                 "button_default_active_fill",
                 tokens.button_default_active_fill,
@@ -1990,6 +2014,35 @@ mod tests {
                 c.b
             );
         }
+    }
+
+    /// #522: `ButtonVariant::Default`'s idle fill/label must equal
+    /// `primary`/`primary_foreground` (shadcn's real `bg-primary`/
+    /// `text-primary-foreground` recipe), and the hover/active pair must
+    /// derive from the idle fill at `hover:bg-primary/90`'s 90%-alpha
+    /// rather than being a second, independent color.
+    #[test]
+    fn default_theme_button_default_idle_matches_primary_and_hover_derives_from_it() {
+        let tokens = WgpuTheme::default().tokens;
+        assert_eq!(
+            tokens.button_default_idle_fill, tokens.primary,
+            "button_default_idle_fill must equal primary (shadcn's bg-primary)"
+        );
+        assert_eq!(
+            tokens.button_default_idle_label, tokens.primary_foreground,
+            "button_default_idle_label must equal primary_foreground \
+             (shadcn's text-primary-foreground)"
+        );
+        assert_eq!(
+            tokens.button_default_active_fill,
+            tokens.button_default_idle_fill.multiply_alpha(0.9),
+            "button_default_active_fill must be idle_fill at 90% alpha, \
+             matching shadcn's hover:bg-primary/90"
+        );
+        assert_eq!(
+            tokens.button_default_active_label, tokens.button_default_idle_label,
+            "hover must not recolor the label, only fade the fill"
+        );
     }
 
     /// #366: `primary` must read as shadcn's real dark-mode `--primary`
