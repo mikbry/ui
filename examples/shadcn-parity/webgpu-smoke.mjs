@@ -558,7 +558,7 @@ try {
   // sentinel itself) -- no cross-frame introspection needed at all. Both
   // assertions run off the same arrival: a Shift+Tab immediately after
   // must re-escape (boundary, proving this landed on the *first* of this
-  // fixture's three stops, not some middle one), and a plain Tab right
+  // fixture's four stops, not some middle one), and a plain Tab right
   // after that must still be consumed (still mid-cycle) -- a dispatched
   // `keydown` that isn't consumed never actually moves real DOM focus for
   // a synthetic event, so the first assertion doesn't disturb the second.
