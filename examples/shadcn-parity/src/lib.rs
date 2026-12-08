@@ -258,8 +258,15 @@ fn scroll_area() -> ScrollArea {
 /// already has its own equivalent inset from CSS and `mikui.css` has no
 /// `.flex`/`.p-*` selectors for this wrapper's utility classes to collide
 /// with (see `card()`'s own doc comment above on these tokens being inert
-/// on the DOM side).
-#[cfg(any(test, target_arch = "wasm32"))]
+/// on the DOM side). Gated on `webgpu-canvas` (not bare `target_arch =
+/// "wasm32"`, unlike `card()`/`buttons()`/`inputs()`/`scroll_area()`
+/// above): its only production caller is `canvas_demo::canvas_start`,
+/// itself behind that same feature, so the plain DOM wasm build (no
+/// `webgpu-canvas`) would otherwise compile this with no caller and fail
+/// `cargo clippy --target wasm32-unknown-unknown -p shadcn-parity --lib
+/// --locked -- -D warnings`'s `-D warnings` on "never used" (review round
+/// 1).
+#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
 fn canvas_root() -> View {
     View::new()
         .class("flex flex-col p-6")
