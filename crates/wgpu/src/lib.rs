@@ -180,7 +180,7 @@ pub use theme::{
 };
 
 // Components (shadcn / miklabs-ui aligned)
-pub use components::{CounterChipRegions, SliderRegions, TooltipPlacement};
+pub use components::{BlendSpace, CounterChipRegions, SliderRegions, TooltipPlacement};
 
 // Declarative builder layer (immediate-mode mirror of mikui-core's retained
 // `View` / `Stack` / `Row` tree).

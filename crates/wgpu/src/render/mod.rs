@@ -1893,12 +1893,23 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
         .collect()
 }
 
+/// The authored backdrop color (sRGB, a designer-picked dark warm gray),
+/// fully opaque. [`clear_color`] linearizes this once for the actual GPU
+/// clear value; `WgpuApp` (#506 review round 6) passes this same
+/// `crate::types::Color` into `WalkOptions::root_backdrop` so a page-level
+/// disabled `Button` dims against what this renderer really clears to,
+/// not an unrelated theme token nothing ever paints at the root.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn native_clear_color() -> crate::types::Color {
+    crate::types::Color::from_srgb(0.09, 0.08, 0.07)
+}
+
 /// The authored backdrop color, linearized for the linear intermediate. Kept
-/// as an `sRGB` literal (a designer-picked dark warm gray) and converted once
-/// here — the present pass re-encodes it to the surface.
+/// as an `sRGB` literal and converted once here — the present pass
+/// re-encodes it to the surface.
 #[cfg(not(target_arch = "wasm32"))]
 fn clear_color() -> wgpu::Color {
-    let [r, g, b, a] = crate::types::Color::from_srgb(0.09, 0.08, 0.07).to_linear_rgba();
+    let [r, g, b, a] = native_clear_color().to_linear_rgba();
     wgpu::Color {
         r: r as f64,
         g: g as f64,

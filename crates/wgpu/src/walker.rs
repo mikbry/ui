@@ -68,7 +68,13 @@
 //! `DotRenderer` / `TooltipRenderer`) returns `RecurseChildren` today, so
 //! this is a documented, currently-unexercised limitation, not a live bug;
 //! giving `mikui-layout` a real "lay out this Custom node's children" path is
-//! its own follow-up.
+//! its own follow-up. The same gap applies to [`WgpuRenderCtx::
+//! current_background`] (#506 review round 6): a future custom renderer
+//! that paints its own opaque fill before recursing must set that field
+//! itself (it's `pub`, mutable through `ctx`) for a disabled descendant
+//! `Button` to dim correctly — `render_card`/`render_view`, the only
+//! built-in container chrome, already do this; nothing else in
+//! `NodeKind` paints a fill ahead of its own children.
 //!
 //! Falsifiable check: `grep -n "mikui_layout" crates/wgpu/src/walker.rs`
 //! returns a real call site in `walk_app_tree_inner` as of #287.
@@ -131,8 +137,9 @@ use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings}
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
-    card, emit_focus_ring, emit_inset_focus_ring, image as render_image_primitive, scroll_area,
-    DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
+    card, composite_over, disabled_dim, emit_focus_ring, emit_inset_focus_ring,
+    image as render_image_primitive, scroll_area, BlendSpace, DISABLED_ALPHA_FACTOR,
+    FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
@@ -325,6 +332,68 @@ pub struct WalkOptions<'a> {
     /// own box — see that function's doc comment for why it insets rather
     /// than outsets like `render_button`'s.
     pub focused_node: Option<NodeId>,
+    /// The REAL color behind the whole app tree, if this caller actually
+    /// knows it (#506 review round 6) — seeds
+    /// [`WgpuRenderCtx::current_background`], which a disabled `Button`
+    /// with no ancestor `Card`/`bg-*` `View` dims directly against.
+    ///
+    /// `theme.tokens.surface` (round 5's own seed) was itself a guess:
+    /// nothing in a real tree actually *paints* that token at the root
+    /// (neither `examples/showcase-common` nor `examples/shadcn-parity`
+    /// uses a `bg-background` class), so it's not what's really behind
+    /// page-level content. The honest answer differs by host:
+    ///
+    /// - `WgpuApp` owning its own winit window really does clear to a
+    ///   known, fixed color every frame (`render::clear_color`) — it
+    ///   passes that same value here, so `Some(_)`. Any other `WgpuApp`
+    ///   mode (headless smoke walk, or a host driving it through
+    ///   `update_frame`/`set_surface_size` and rendering `scene()` itself
+    ///   with a renderer this crate can't see) passes `None` — `WgpuApp`
+    ///   has no way to know what, if anything, that caller clears to.
+    /// - The embedded/web path (`EmbeddedRenderer`, ADR 0012 "borrowed,
+    ///   never owned") never clears at all (`wgpu::LoadOp::Load`) —
+    ///   whatever the host page already painted behind the canvas stays
+    ///   there, and this renderer has no way to know what that is. `None`
+    ///   here is the honest answer, not a bug to work around.
+    ///
+    /// `None` falls back to `theme.tokens.surface` (forced opaque) as a
+    /// best-effort guess — better than nothing for a host that hasn't
+    /// opted into the real value, but a disabled `Button` directly on an
+    /// embedded host page may still dim against the wrong color. This is
+    /// a known limitation of the embedded path, not something #506 (or
+    /// this field) can fully solve.
+    pub root_backdrop: Option<Color>,
+    /// Which [`BlendSpace`] this walk's disabled-state bake (and the
+    /// ambient-backdrop cascade feeding it) must blend in — the same
+    /// space, with the same raw alpha, the render pipeline that will
+    /// actually paint this frame already uses when it paints a layer
+    /// enabled (#506 review round 8, correcting round 7's "sRGB
+    /// unconditionally" claim, which was wrong for this crate's own
+    /// native `Renderer`).
+    ///
+    /// Unlike `root_backdrop`, there's no honest "don't know" fallback
+    /// here: every real paint pipeline blends in *some* concrete space, so
+    /// a caller that doesn't know which one is simply wrong about its own
+    /// renderer, not facing genuine ambiguity. `WgpuApp` passes
+    /// [`BlendSpace::Linear`] in every one of its modes (windowed,
+    /// host-embedding, windowless `capture_scene_rgba`) — all of them
+    /// paint through this crate's own linear-light GPU blend (ADR 0006),
+    /// confirmed for the windowless case via `capture.rs`'s own module
+    /// docs (`capture_scene_rgba` "draws in linear light, matching the
+    /// windowed `Renderer`'s own ... blend"). The embedded/web canvas path
+    /// (`mikui-web`'s `CanvasApp`) passes whichever `EmbeddedColorSpace`
+    /// it actually built its `EmbeddedRenderer` with — `SrgbDirect` for
+    /// the common `EncodedUnorm` case (a non-sRGB canvas surface format,
+    /// the overwhelming majority of real browsers today), `Linear` for
+    /// the rarer case where the browser's negotiated surface format is
+    /// itself sRGB-view.
+    ///
+    /// Governs how a disabled layer's real, enabled-looking appearance is
+    /// computed — it does NOT govern the final group-opacity lerp toward
+    /// the backdrop, which always runs in `BlendSpace::SrgbDirect`
+    /// regardless of this field (#506 review round 10; see
+    /// `components::disabled_dim`'s own doc).
+    pub blend_space: BlendSpace,
 }
 
 /// Output of one [`walk_app_tree`] pass: the freshly built scene, the
@@ -396,6 +465,12 @@ struct CacheKey {
     subtree_revision: u64,
     rect: Rect,
     foreground: Color,
+    background: Color,
+    /// #506 review round 10: a cache entry built under one `BlendSpace`
+    /// bakes disabled-state colors for that pipeline specifically — reusing
+    /// it after `WalkOptions::blend_space` changes would replay colors
+    /// baked for the wrong renderer.
+    blend_space: BlendSpace,
 }
 
 /// One cached subtree: the exact context it was built under (`CacheKey`)
@@ -1057,6 +1132,17 @@ fn walk_app_tree_inner(
             cursor_y: 0.0,
             content_x: 0.0,
             current_foreground: options.theme.body_style().color,
+            // #506 review round 6: prefer the caller's own
+            // `root_backdrop` — the real, concretely-known color behind
+            // the whole tree (see that field's own doc comment for why
+            // this can't be derived from a theme token) — and only fall
+            // back to the `tokens.surface` guess (round 5's own seed,
+            // forced opaque: nothing sits further behind the root) when
+            // the caller doesn't know it.
+            current_background: options.root_backdrop.unwrap_or(Color {
+                a: 1.0,
+                ..options.theme.tokens.surface
+            }),
             text_system: options.text_system,
             scroll_offsets: &clamped_scroll_offsets,
             scroll_content_lens: &scroll_content_lens,
@@ -1066,6 +1152,7 @@ fn walk_app_tree_inner(
             slug_font_id: options.slug_font_id,
             caret_visible: options.caret_visible,
             focus_ring_fade_delta: options.focus_ring_fade_delta,
+            blend_space: options.blend_space,
         };
 
         if let Some(root) = tree.get(tree.root()) {
@@ -1163,7 +1250,10 @@ fn walk_children(
 ///
 /// A hit requires `node.id`'s cached entry to match *exactly* on
 /// `subtree_revision`, the node's own computed `rect`, and the inherited
-/// foreground — see the module docs for why no translation is attempted.
+/// foreground/background (#506 review round 5: a disabled `Button` dims
+/// toward the real ambient background, so a cached subtree keyed on
+/// foreground alone could replay under the wrong one) — see the module
+/// docs for why no translation is attempted.
 /// A node with no computed `rect` (an overlay `Custom` node) is never
 /// served from — or written into — the cache at all; it has nothing
 /// position-stable to key on. On a hit, the cached primitives/hits/layouts
@@ -1198,6 +1288,8 @@ fn walk_node_or_cached(
         subtree_revision,
         rect,
         foreground: ctx.current_foreground,
+        background: ctx.current_background,
+        blend_space: ctx.blend_space,
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
@@ -1428,6 +1520,17 @@ fn render_view(
         ctx.current_foreground = color_role_foreground(role, ctx.theme);
     }
 
+    // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
+    // dims toward that fill, same reasoning as `render_card` above — only
+    // a `View` that actually painted a background quad changes it; one
+    // with no `style.background` is fully transparent, so its children
+    // see straight through to whatever's already inherited.
+    let saved_background = ctx.current_background;
+    if let Some(role) = style.background {
+        let fill = color_role_fill(role, ctx.theme);
+        ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
+    }
+
     walk_children(
         tree,
         &node.children,
@@ -1440,6 +1543,7 @@ fn render_view(
     )?;
 
     ctx.current_foreground = saved_foreground;
+    ctx.current_background = saved_background;
 
     layouts.push(NodeLayout {
         node: node.id,
@@ -1494,6 +1598,18 @@ fn render_card(
             color_role_foreground(role, ctx.theme)
         });
 
+    // #506 review round 5: a disabled `Button` inside this `Card` dims
+    // toward the card's own fill, not the page behind it — composited
+    // over the *inherited* background rather than used raw, since
+    // `card_fill` itself is translucent in the default dark theme (#506
+    // review round 3's own lesson, one level up the tree).
+    let saved_background = ctx.current_background;
+    ctx.current_background = composite_over(
+        ctx.theme.tokens.card_fill,
+        ctx.current_background,
+        ctx.blend_space,
+    );
+
     walk_children(
         tree,
         &node.children,
@@ -1506,6 +1622,7 @@ fn render_card(
     )?;
 
     ctx.current_foreground = saved_foreground;
+    ctx.current_background = saved_background;
 
     layouts.push(NodeLayout {
         node: node.id,
@@ -1919,14 +2036,15 @@ fn render_button(
     let style = theme.button_style(variant, ButtonSize::Default);
 
     // #245: a disabled button dims fill/stroke/label by the exact same
-    // factor `components::button::button_with` applies, and — below —
-    // retains an inert silhouette to block controls painted underneath.
-    // Only enabled buttons get the expanded touch-target strips.
+    // sRGB-correct `disabled_dim` helper `components::button::button_with`
+    // applies (#506), and — below — retains an inert silhouette to block
+    // controls painted underneath. Only enabled buttons get the expanded
+    // touch-target strips.
     //
     // #294: a `disabled:*` class override (`ResolvedStyle::disabled_colors`)
     // picks the fill/label *role* in place of the button's own idle
     // fill/label — `mikui-console`'s `button_styled_content` mirrors this —
-    // but `DISABLED_ALPHA_FACTOR` still dims whatever color results, so a
+    // but `disabled_dim` still dims whatever color results, so a
     // disabled button stays visually distinct from its enabled look even
     // when the class string authors a disabled-specific color (#245's
     // invariant). `StateStyle` carries no border role, so `stroke_color`
@@ -1947,14 +2065,15 @@ fn render_button(
     let hover_pair = hovered_here.then(|| node.resolved.hover_colors()).flatten();
 
     // #245: a disabled button dims fill/stroke/label by the exact same
-    // factor `components::button::button_with` applies, and — below —
-    // retains an inert silhouette to block controls painted underneath.
-    // Only enabled buttons get the expanded touch-target strips.
+    // sRGB-correct `disabled_dim` helper `components::button::button_with`
+    // applies (#506), and — below — retains an inert silhouette to block
+    // controls painted underneath. Only enabled buttons get the expanded
+    // touch-target strips.
     //
     // #294: a `disabled:*` class override (`ResolvedStyle::disabled_colors`)
     // picks the fill/label *role* in place of the button's own idle
     // fill/label — `mikui-console`'s `button_styled_content` mirrors this —
-    // but `DISABLED_ALPHA_FACTOR` still dims whatever color results, so a
+    // but `disabled_dim` still dims whatever color results, so a
     // disabled button stays visually distinct from its enabled look even
     // when the class string authors a disabled-specific color (#245's
     // invariant). `StateStyle` carries no border role, so `stroke_color`
@@ -1962,12 +2081,22 @@ fn render_button(
     // treatment below leaves the border alone.
     let (fill, stroke_color, label_color) = if button.disabled {
         let (bg_override, fg_override) = node.resolved.disabled_colors().unwrap_or((None, None));
-        let fill = bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme));
+        // #506 review round 5: `disabled_dim` reproduces CSS group
+        // opacity (see its own doc comment), override or not, with no
+        // per-variant precomputation. `ctx.current_background` — not
+        // `style.disabled_backdrop`'s theme-level guess — is the button's
+        // real ambient backdrop: the nearest ancestor `Card`/`bg-*` fill,
+        // or the page itself with neither. The border/label paint on top
+        // of the *fill*, not directly on that backdrop, so they resolve
+        // against the fill's own real composited appearance first.
+        let backdrop = ctx.current_background;
+        let fill_color = bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme));
         let label = fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme));
+        let visible_fill = composite_over(fill_color, backdrop, ctx.blend_space);
         (
-            fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            style.idle_stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
-            label.multiply_alpha(DISABLED_ALPHA_FACTOR),
+            disabled_dim(fill_color, backdrop, backdrop, ctx.blend_space),
+            disabled_dim(style.idle_stroke, visible_fill, backdrop, ctx.blend_space),
+            disabled_dim(label, visible_fill, backdrop, ctx.blend_space),
         )
     } else if active_pair.is_some() || hover_pair.is_some() {
         // #359: at least one of `active:`/`hover:` declared a color for
@@ -2125,9 +2254,12 @@ fn render_button(
 /// value/selection with no caret, matching a real `<input>` that has lost
 /// focus. `invalid` gets its own destructive-stroke chrome
 /// ([`WgpuTheme::input_invalid`]) regardless of focus; `disabled` dims
-/// fill/stroke/text/caret by the same [`DISABLED_ALPHA_FACTOR`] `render_button`
-/// applies and leaves a non-activating hit blocker (never focusable), same
-/// shape as a disabled `Button`'s hit entry. #359: while focused, a
+/// fill/stroke/text/caret by [`DISABLED_ALPHA_FACTOR`] — `render_button`'s
+/// own disabled dimming moved to a separate, sRGB-correct helper (#506:
+/// [`crate::components::disabled_dim`]), which this field-chrome path
+/// doesn't share — and leaves a non-activating hit blocker (never
+/// focusable), same shape as a disabled `Button`'s hit entry. #359: while
+/// focused, a
 /// class-declared `focus:` override (`ResolvedStyle::focus_colors`) wins
 /// over the theme's own built-in focus look, the same way #294's `hover:`
 /// override wins in `render_button`.
@@ -2601,6 +2733,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -2832,6 +2966,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -3000,6 +3136,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -3076,6 +3214,8 @@ mod tests {
                 hovered_node: None,
                 armed_node: None,
                 focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             let texts = text_primitives(&out.scene);
@@ -3181,6 +3321,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -3344,6 +3486,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let bitmap_out =
             walk_app_tree(core.tree(), &registry, &bitmap_options).expect("walk (bitmap)");
@@ -3362,6 +3506,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let slug_out = walk_app_tree(core.tree(), &registry, &slug_options).expect("walk (slug)");
         let slug_width = text_primitives(&slug_out.scene)[0].rect.size.width;
@@ -3797,6 +3943,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -4557,6 +4705,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let (out_0, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_0, &mut cache).expect("walk 0");
@@ -4576,6 +4726,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let (out_5, _) =
             walk_app_tree_cached(core.tree(), &registry, &options_5, &mut cache).expect("walk 5");
@@ -4894,6 +5046,8 @@ mod tests {
                 hovered_node: None,
                 armed_node: None,
                 focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -5045,6 +5199,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let quads = out
@@ -5188,6 +5344,8 @@ mod tests {
                 hovered_node: None,
                 armed_node: None,
                 focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -5255,6 +5413,8 @@ mod tests {
                 hovered_node: None,
                 armed_node: None,
                 focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -5313,6 +5473,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let (visible_out, _) =
             walk_app_tree_cached(core.tree(), &registry, &visible_options, &mut cache)
@@ -5376,6 +5538,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let (idle_out, _) =
             walk_app_tree_cached(core.tree(), &registry, &idle_delta_options, &mut cache)
@@ -5456,6 +5620,8 @@ mod tests {
                 hovered_node: None,
                 armed_node: None,
                 focused_node: None,
+                root_backdrop: None,
+                blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             out.scene
@@ -5574,6 +5740,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let hovered_out =
             walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
@@ -5646,6 +5814,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let hovered_fill = out
@@ -5705,6 +5875,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
         let hovered_fill = find_fill(&out);
@@ -5754,6 +5926,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
         let fill = out
@@ -5808,6 +5982,8 @@ mod tests {
             hovered_node: None,
             armed_node: Some(button_id),
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed-not-hovered");
         let fill = out
@@ -5865,6 +6041,8 @@ mod tests {
             hovered_node: None,
             armed_node: Some(button_id),
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let armed_fill = out
@@ -5923,6 +6101,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: Some(button_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -6005,6 +6185,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: Some(button_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let focused_quads = out
@@ -6071,6 +6253,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: Some(scroll_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -6169,6 +6353,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: Some(scroll_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let scroll_rect = focused
@@ -6270,6 +6456,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: Some(inner_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -6356,6 +6544,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: Some(scroll_id),
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let quads = out
@@ -6411,6 +6601,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
         let theme = WgpuTheme::default();
@@ -6467,6 +6659,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
         let theme = WgpuTheme::default();
@@ -6520,6 +6714,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -6578,6 +6774,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -6627,6 +6825,8 @@ mod tests {
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
         let theme = WgpuTheme::default();
@@ -6652,7 +6852,7 @@ mod tests {
     /// #294 acceptance criterion: `disabled:` is the state variant that
     /// gets a real backend consumer on `mikui-wgpu` too (mirroring
     /// `mikui-console`'s #269 `hover:` treatment) — its color role wins
-    /// over the plain idle role, but `DISABLED_ALPHA_FACTOR` still dims
+    /// over the plain idle role, but [`disabled_dim`] (#506) still dims
     /// the result so #245's "visually distinct regardless of variant"
     /// invariant holds either way.
     #[test]
@@ -6676,11 +6876,25 @@ mod tests {
             })
             .expect("disabled button must still paint a quad");
 
-        let expected =
-            color_role_fill(ColorRole::Card, &theme).multiply_alpha(DISABLED_ALPHA_FACTOR);
+        // #506 review round 5: this button has no ancestor `Card`/`bg-*`
+        // `View`, so the real ambient backdrop `render_button` dims
+        // against is the page itself (`ctx.current_background`'s root
+        // seed), not `style.disabled_backdrop`'s theme-level `card_fill`
+        // guess.
+        let page_backdrop = Color {
+            a: 1.0,
+            ..theme.tokens.surface
+        };
+        let expected = disabled_dim(
+            color_role_fill(ColorRole::Card, &theme),
+            page_backdrop,
+            page_backdrop,
+            BlendSpace::Linear,
+        );
         assert_eq!(
             fill, expected,
-            "disabled: override role must be dimmed by the same factor as the plain disabled look"
+            "disabled: override role must be dimmed by the same helper as the \
+             plain disabled look"
         );
 
         let plain_disabled = CoreMikui::new().child(
@@ -6702,6 +6916,396 @@ mod tests {
         assert_ne!(
             fill, plain_fill,
             "the disabled: override must differ from the default disabled-dim look"
+        );
+    }
+
+    /// A minimal light palette (#506 review round 5), mirroring just the
+    /// handful of fields `examples/shadcn-parity::light_theme()` actually
+    /// overrides that this matrix needs — `surface`/`card_fill` (both
+    /// pure white post-#499) and `border` (black at shadcn's real
+    /// `--border` alpha) — following `card_shadow_vector_gpu::
+    /// light_surface_theme()`'s own precedent of overriding only the
+    /// fields a test needs rather than depending on the example crate
+    /// (which isn't a dev-dependency of this one). `button_default_idle_fill`/
+    /// `button_default_idle_label` deliberately stay at `WgpuTheme::default()`'s
+    /// own dark-palette values here too, matching `light_theme()` itself
+    /// (#480/#366: `ButtonVariant::Default`'s idle look is its own token,
+    /// not derived from `primary`, and `light_theme()` doesn't touch it).
+    fn light_theme_for_test() -> WgpuTheme {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.surface = Color::from_srgb(1.0, 1.0, 1.0);
+        theme.tokens.card_fill = Color::from_srgb(1.0, 1.0, 1.0);
+        theme.tokens.border = Color::from_srgb_a(0.0, 0.0, 0.0, 0.12);
+        theme
+    }
+
+    /// #506 review round 5's full acceptance matrix: {Default, Outline,
+    /// Secondary} variants × {dark (crate default), light} themes ×
+    /// {page surface, inside a `Card`} backdrops. Each case's expected
+    /// fill/stroke/label is derived independently, right here, from the
+    /// literal theme tokens and the group-opacity formula — never by
+    /// calling `disabled_dim`/`composite_over` under test — then compared
+    /// against what `render_button` (the real walker path, not
+    /// `components::button::button_with` directly) actually painted.
+    ///
+    /// This is what catches round 4's exact bug (the border resolved
+    /// against the backdrop instead of the fill) and round 5's own fix
+    /// (the backdrop itself coming from the live ambient render context,
+    /// not a hardcoded `card_fill` assumption) at once, across every
+    /// combination a real app can put a disabled `Button` in.
+    #[test]
+    fn disabled_dim_matches_group_opacity_across_variant_theme_and_backdrop_matrix() {
+        // Round 8/10: `walk_with_theme` bakes in `BlendSpace::Linear` — this
+        // renderer's own native GPU blend (ADR 0006) — so `composite`
+        // (resolving a layer's real, enabled appearance, step 1) blends in
+        // `Linear` too (see `BlendSpace`'s own doc for why round 7's
+        // "always sRGB" claim was wrong for native). `lerp` (the final
+        // group-opacity blend, step 2) always runs in direct sRGB instead,
+        // regardless of the render pipeline — a document-level CSS
+        // semantic, not an internal GPU blend (round 10, correcting round
+        // 8's claim that *every* step follows the pipeline's own space).
+        let composite = |fg: Color, bg: Color| -> Color {
+            let blend = |fg_c: f32, bg_c: f32| -> f32 {
+                let fg_l = crate::types::srgb_to_linear(fg_c);
+                let bg_l = crate::types::srgb_to_linear(bg_c);
+                crate::types::linear_to_srgb(fg_l * fg.a + bg_l * (1.0 - fg.a))
+            };
+            Color::from_srgb(blend(fg.r, bg.r), blend(fg.g, bg.g), blend(fg.b, bg.b))
+        };
+        let lerp = |backdrop: Color, visible: Color| -> Color {
+            let k = 0.5_f32;
+            let blend = |bg_c: f32, fg_c: f32| -> f32 { fg_c * k + bg_c * (1.0 - k) };
+            Color::from_srgb(
+                blend(backdrop.r, visible.r),
+                blend(backdrop.g, visible.g),
+                blend(backdrop.b, visible.b),
+            )
+        };
+        // Mirrors `disabled_dim`'s own shape exactly, including its
+        // fully-transparent-layer short-circuit (round 7: `Default`'s
+        // `idle_stroke` is now `Color::TRANSPARENT` — without this, the
+        // test would compute a real lerped color for a layer production
+        // never paints).
+        let group_target = |color: Color, painted_over: Color, backdrop: Color| -> Color {
+            if color.a <= 0.0 {
+                return color;
+            }
+            lerp(backdrop, composite(color, painted_over))
+        };
+
+        #[derive(Clone, Copy)]
+        enum Backdrop {
+            Page,
+            Card,
+        }
+
+        let cases: &[(ThemeButtonVariant, ButtonVariant, &str)] = &[
+            (
+                ThemeButtonVariant::Default,
+                ButtonVariant::Primary,
+                "Default",
+            ),
+            (
+                ThemeButtonVariant::Outline,
+                ButtonVariant::Outline,
+                "Outline",
+            ),
+            (
+                ThemeButtonVariant::Secondary,
+                ButtonVariant::Secondary,
+                "Secondary",
+            ),
+        ];
+
+        for (theme_variant, core_variant, label) in cases {
+            for (theme_name, theme) in [
+                ("dark", WgpuTheme::default()),
+                ("light", light_theme_for_test()),
+            ] {
+                for backdrop_kind in [Backdrop::Page, Backdrop::Card] {
+                    let page_backdrop = Color {
+                        a: 1.0,
+                        ..theme.tokens.surface
+                    };
+                    let backdrop = match backdrop_kind {
+                        Backdrop::Page => page_backdrop,
+                        Backdrop::Card => composite(theme.tokens.card_fill, page_backdrop),
+                    };
+
+                    let style = theme.button_style(*theme_variant, ButtonSize::Default);
+                    let visible_fill = composite(style.idle_fill, backdrop);
+                    let fill_target = group_target(style.idle_fill, backdrop, backdrop);
+                    let stroke_target = group_target(style.idle_stroke, visible_fill, backdrop);
+                    let label_target = group_target(style.idle_label, visible_fill, backdrop);
+
+                    let button = Button::new("Save").variant(*core_variant).disabled(true);
+                    let core = match backdrop_kind {
+                        Backdrop::Page => CoreMikui::new().child(button),
+                        Backdrop::Card => CoreMikui::new().child(Card::new().child(button)),
+                    };
+                    let out = walk_with_theme(&core, theme);
+
+                    // The button is always the last node painted in each
+                    // tree (a `Card`'s own background/shadow quads, when
+                    // present, all come first) — unlike `first_fill`'s
+                    // 2-primitive `button_with` fixtures, this walks a
+                    // real tree where `Card`'s own chrome paints before
+                    // its children.
+                    let painted_fill = out
+                        .scene
+                        .primitives
+                        .iter()
+                        .filter_map(|p| match p {
+                            Primitive::Quad(q) => Some(q),
+                            _ => None,
+                        })
+                        .next_back()
+                        .unwrap_or_else(|| panic!("{label}/{theme_name}: must paint a quad"));
+                    let painted_label = text_primitives(&out.scene)
+                        .first()
+                        .unwrap_or_else(|| panic!("{label}/{theme_name}: must paint a label"))
+                        .style
+                        .color;
+
+                    let backdrop_desc = match backdrop_kind {
+                        Backdrop::Page => "page",
+                        Backdrop::Card => "card",
+                    };
+                    assert!(
+                        (painted_fill.fill.r - fill_target.r).abs() < 0.02,
+                        "{label}/{theme_name}/{backdrop_desc}: fill {:?} != target {:?}",
+                        painted_fill.fill,
+                        fill_target
+                    );
+                    assert!(
+                        (painted_label.r - label_target.r).abs() < 0.02,
+                        "{label}/{theme_name}/{backdrop_desc}: label {:?} != target {:?}",
+                        painted_label,
+                        label_target
+                    );
+                    if let Some(stroke) = painted_fill.stroke.as_ref() {
+                        assert!(
+                            (stroke.color.r - stroke_target.r).abs() < 0.02,
+                            "{label}/{theme_name}/{backdrop_desc}: stroke {:?} != target {:?} \
+                             (must resolve against the fill it paints over, not the backdrop \
+                             directly)",
+                            stroke.color,
+                            stroke_target
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// #506 review round 6: a page-level disabled `Button` must dim
+    /// against the real color the *native* renderer actually clears to
+    /// (`render::native_clear_color`, what `WgpuApp` passes as
+    /// `WalkOptions::root_backdrop` while it owns a winit window — see
+    /// `root_backdrop_for_window_state` in `app.rs`) — not
+    /// `theme.tokens.surface`, a token nothing in a real tree ever paints
+    /// at the root (round 5's own guess, still the fallback when
+    /// `root_backdrop` is `None`). Uses `ButtonVariant::Outline`, whose
+    /// idle fill is translucent enough (~0.007 alpha in the default dark
+    /// theme) that the backdrop dominates the painted color almost
+    /// entirely — the surface-vs-clear-color gap this test must catch
+    /// would otherwise sit close to the assertion tolerance for an
+    /// almost-opaque fill like `Default`'s.
+    #[test]
+    fn disabled_dim_uses_the_real_native_clear_color_as_root_backdrop() {
+        // Round 8/10: this test's own `WalkOptions::blend_space` below is
+        // `BlendSpace::Linear` (this crate's native GPU blend, ADR 0006),
+        // so `composite` (step 1, resolving the real enabled appearance)
+        // blends in `Linear` too. `lerp` (step 2, the final group-opacity
+        // blend) always runs in direct sRGB instead, regardless of the
+        // pipeline (round 10 — a document-level CSS semantic, not an
+        // internal GPU blend).
+        let composite = |fg: Color, bg: Color| -> Color {
+            let blend = |fg_c: f32, bg_c: f32| -> f32 {
+                let fg_l = crate::types::srgb_to_linear(fg_c);
+                let bg_l = crate::types::srgb_to_linear(bg_c);
+                crate::types::linear_to_srgb(fg_l * fg.a + bg_l * (1.0 - fg.a))
+            };
+            Color::from_srgb(blend(fg.r, bg.r), blend(fg.g, bg.g), blend(fg.b, bg.b))
+        };
+        let lerp = |backdrop: Color, visible: Color| -> Color {
+            let k = 0.5_f32;
+            let blend = |bg_c: f32, fg_c: f32| -> f32 { fg_c * k + bg_c * (1.0 - k) };
+            Color::from_srgb(
+                blend(backdrop.r, visible.r),
+                blend(backdrop.g, visible.g),
+                blend(backdrop.b, visible.b),
+            )
+        };
+
+        let theme = WgpuTheme::default();
+        let real_backdrop = crate::render::native_clear_color();
+        let fallback_backdrop = Color {
+            a: 1.0,
+            ..theme.tokens.surface
+        };
+        // Sanity: the two candidate backdrops must differ enough that a
+        // wiring bug (silently falling back to `tokens.surface`, or vice
+        // versa) is unmistakable against this test's tolerance.
+        assert!(
+            (real_backdrop.r - fallback_backdrop.r).abs() > 0.05,
+            "sanity: native_clear_color must differ visibly from tokens.surface for this \
+             test to distinguish them"
+        );
+
+        let style = theme.button_style(ThemeButtonVariant::Outline, ButtonSize::Default);
+        assert!(
+            style.idle_fill.a < 0.1,
+            "sanity: Outline's idle fill must be near-transparent, so the backdrop (not \
+             the fill color) dominates the painted result"
+        );
+        let real_target = lerp(real_backdrop, composite(style.idle_fill, real_backdrop));
+        let fallback_target = lerp(
+            fallback_backdrop,
+            composite(style.idle_fill, fallback_backdrop),
+        );
+        assert!(
+            (real_target.r - fallback_target.r).abs() > 0.02,
+            "sanity: the two targets must differ enough for a 1/255 tolerance to tell them \
+             apart — real={real_target:?} fallback={fallback_target:?}"
+        );
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: Some(real_backdrop),
+            blend_space: BlendSpace::Linear,
+        };
+        let core = CoreMikui::new().child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .disabled(true),
+        );
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let painted_fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("disabled button must still paint a quad");
+
+        let tolerance = 1.0 / 255.0;
+        assert!(
+            (painted_fill.r - real_target.r).abs() < tolerance,
+            "fill {painted_fill:?} must match the group-opacity target against the real \
+             native clear color ({real_target:?})"
+        );
+        assert!(
+            (painted_fill.r - fallback_target.r).abs() > tolerance,
+            "fill {painted_fill:?} must NOT match the `tokens.surface` fallback target \
+             ({fallback_target:?}) — `root_backdrop: Some(_)` must actually be used, not \
+             silently ignored"
+        );
+    }
+
+    /// #506 review round 8's own merge-bar test: on this crate's native,
+    /// `BlendSpace::Linear` path, a 50%-opaque white `Card` fill over a
+    /// black root backdrop must bake the ambient-backdrop cascade
+    /// (`render_card`'s `composite_over(card_fill, ctx.current_background,
+    /// ctx.blend_space)`) to the physically-correct linear-light result
+    /// (~188/255), not the sRGB-direct one (128/255) round 7's blanket
+    /// "always sRGB" claim would have produced — the exact bug the review
+    /// flagged (a real, visible mismatch against what this renderer
+    /// actually displays, not a hypothetical). Wraps a disabled `Outline`
+    /// button, whose near-transparent idle fill (~0.007 alpha in the
+    /// default dark theme) lets the baked backdrop dominate the painted
+    /// fill almost entirely, the same `Outline`-translucency trick
+    /// `disabled_dim_uses_the_real_native_clear_color_as_root_backdrop`
+    /// uses just above.
+    #[test]
+    fn disabled_dim_bakes_a_translucent_card_backdrop_in_linear_light_on_the_native_path() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.card_fill = Color::from_srgb_a(1.0, 1.0, 1.0, 0.5);
+        assert_eq!(
+            theme.tokens.card_fill.a, 0.5,
+            "sanity: card_fill must actually carry the 50% alpha this test exercises"
+        );
+        let black = Color::from_srgb(0.0, 0.0, 0.0);
+
+        let fg_linear = crate::types::srgb_to_linear(1.0);
+        let bg_linear = crate::types::srgb_to_linear(0.0);
+        let linear_target = crate::types::linear_to_srgb(fg_linear * 0.5 + bg_linear * 0.5);
+        let srgb_direct_wrong = 1.0_f32 * 0.5 + 0.0 * 0.5;
+        assert!(
+            (linear_target - srgb_direct_wrong).abs() > 0.1,
+            "sanity: the linear-light target (~{}/255) and the sRGB-direct one \
+             (~{}/255) must differ enough for a 2/255 tolerance to tell them apart",
+            linear_target * 255.0,
+            srgb_direct_wrong * 255.0
+        );
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: Some(black),
+            blend_space: BlendSpace::Linear,
+        };
+        let core = CoreMikui::new().child(
+            Card::new().child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(true),
+            ),
+        );
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let painted_fill = out
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .next_back()
+            .expect("disabled Outline button must still paint a quad");
+
+        let tolerance = 2.0 / 255.0;
+        assert!(
+            (painted_fill.r - linear_target).abs() < tolerance,
+            "fill {painted_fill:?} must match the physically-correct linear-light \
+             backdrop bake (~{}/255), got {}/255",
+            linear_target * 255.0,
+            painted_fill.r * 255.0
+        );
+        assert!(
+            (painted_fill.r - srgb_direct_wrong).abs() > 30.0 / 255.0,
+            "fill {painted_fill:?} must land far from the wrong sRGB-direct bake \
+             (~{}/255) round 7's blanket claim would have produced",
+            srgb_direct_wrong * 255.0
         );
     }
 
@@ -7003,6 +7607,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
     }
@@ -7174,6 +7780,8 @@ mod tests {
                     hovered_node: None,
                     armed_node: None,
                     focused_node: None,
+                    root_backdrop: None,
+                    blend_space: BlendSpace::Linear,
                 };
                 let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
 
@@ -7337,6 +7945,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
 
         let mut tree_without_badge = AppTree::new();
@@ -7433,6 +8043,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
 
         let mut tree = AppTree::new();
@@ -7490,6 +8102,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
 
         let mut baseline_tree = AppTree::new();
@@ -7559,6 +8173,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         }
     }
 
@@ -7833,6 +8449,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
 
         let (out, stats) =

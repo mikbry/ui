@@ -874,6 +874,311 @@ mod tests {
         assert_eq!(dark.tokens.destructive, default.tokens.destructive);
     }
 
+    /// #506 review round 7/8/10: real-Chrome-measured ground truth for a
+    /// disabled `Default` button sitting directly on the page surface (no
+    /// `Card` behind it) in `shadcn.html` itself, light theme only — fill
+    /// ≈ rgb(138, 138, 138), label ≈ rgb(252, 252, 252). Walked through
+    /// the real embedded/browser path (`root_backdrop: None`,
+    /// `BlendSpace::SrgbDirect` — CSS/browser alpha compositing never
+    /// linearizes, the one half of round 7's claim round 8 did NOT
+    /// retract; see `BlendSpace`'s own doc for the native half that was
+    /// wrong) — not `crates/wgpu`'s own unit tests, which exercise
+    /// `WgpuApp`'s native `BlendSpace::Linear` path instead.
+    ///
+    /// These numbers are only reachable with shadcn's real, opaque
+    /// `primary`/`primary-foreground` as the fill/label inputs. Rounds
+    /// 7-9 carried a local theme-clone override for these two tokens here,
+    /// since `WgpuTheme::default()`'s own `button_default_idle_fill`/
+    /// `_idle_label` were #522's territory, actively changing in parallel —
+    /// #522 (#531) has since merged with `light_theme()` itself carrying
+    /// the identical override, so this test now uses the shared fixture
+    /// directly, no local override needed. Dark theme gets a separate,
+    /// formula-relative check below instead of a second hardcoded literal
+    /// pair, since that stays correct regardless of what either PR's
+    /// tokens end up being. Because these inputs are fully opaque, this
+    /// test cannot by itself prove `composite_over` picks the right
+    /// `BlendSpace` for a genuinely translucent input — see `mikui_wgpu`'s
+    /// own `composite_over_respects_the_requested_blend_space` for a
+    /// dedicated discriminator.
+    #[test]
+    fn disabled_default_button_on_the_page_surface_matches_shadcns_measured_pixels_in_light_theme()
+    {
+        use mikui_text::BitmapTextSystem;
+        use mikui_wgpu::{
+            walk_app_tree, BlendSpace, Primitive, Size, WalkOptions, WgpuRendererRegistry,
+        };
+        use std::collections::HashMap;
+
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let tolerance_bytes = 2.0_f32;
+
+        let theme = light_theme();
+
+        let app = Mikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true),
+        );
+        let options = WalkOptions {
+            viewport: Size::new(400.0, 200.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::SrgbDirect,
+        };
+        let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
+
+        let painted_fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("disabled Default must paint a fill");
+        let painted_label = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) => Some(t.style.color),
+                _ => None,
+            })
+            .expect("disabled Default must paint a label");
+
+        assert_eq!(
+            painted_fill.a, 1.0,
+            "disabled_dim always returns a fully opaque color"
+        );
+        assert!(
+            (painted_fill.r * 255.0 - 139.0).abs() < tolerance_bytes,
+            "fill must land near shadcn's real measured 139/255, got {} ({:?})",
+            painted_fill.r * 255.0,
+            painted_fill
+        );
+        assert_eq!(painted_label.a, 1.0, "label must be fully opaque");
+        assert!(
+            (painted_label.r * 255.0 - 252.0).abs() < tolerance_bytes,
+            "label must land near shadcn's real measured 252/255, got {} ({:?})",
+            painted_label.r * 255.0,
+            painted_label
+        );
+    }
+
+    /// #506 review round 10: with an OPAQUE backdrop and OPAQUE layers (no
+    /// translucency anywhere), there's no blend-space ambiguity at all —
+    /// `BlendSpace::Linear` and `BlendSpace::SrgbDirect` must bake
+    /// byte-identical disabled colors, since `disabled_dim`'s only
+    /// per-pipeline step (`composite_over`'s resolution of the real,
+    /// enabled appearance) is a no-op when every input is already fully
+    /// opaque, and its final group-opacity lerp is always direct sRGB on
+    /// every pipeline regardless. Uses `light_theme()` directly (#522/#531
+    /// merged, no local override needed — see the test above's own doc
+    /// comment) — this test's own invariant isn't a #531 concern either
+    /// way, since it holds for any opaque fill/label pair, not specifically
+    /// shadcn's real colors.
+    #[test]
+    fn disabled_default_button_bakes_byte_identical_on_native_and_browser_when_everything_is_opaque(
+    ) {
+        use mikui_text::BitmapTextSystem;
+        use mikui_wgpu::{
+            walk_app_tree, BlendSpace, Primitive, Size, WalkOptions, WgpuRendererRegistry,
+        };
+        use std::collections::HashMap;
+
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let tolerance_bytes = 2.0_f32;
+
+        let theme = light_theme();
+
+        let app = Mikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true),
+        );
+        let base_options = WalkOptions {
+            viewport: Size::new(400.0, 200.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::SrgbDirect,
+        };
+
+        let find_colors = |space: BlendSpace| -> (u8, u8) {
+            let options = WalkOptions {
+                blend_space: space,
+                ..base_options
+            };
+            let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
+            let fill = out
+                .scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("disabled Default must paint a fill");
+            let label = out
+                .scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) => Some(t.style.color),
+                    _ => None,
+                })
+                .expect("disabled Default must paint a label");
+            (
+                (fill.r * 255.0).round() as u8,
+                (label.r * 255.0).round() as u8,
+            )
+        };
+
+        let (browser_fill, browser_label) = find_colors(BlendSpace::SrgbDirect);
+        let (native_fill, native_label) = find_colors(BlendSpace::Linear);
+
+        assert_eq!(
+            browser_fill, native_fill,
+            "an opaque Default button's disabled fill must bake byte-identical on the \
+             browser/EncodedUnorm path and this crate's own native Linear path — no \
+             translucency anywhere means no blend-space ambiguity"
+        );
+        assert_eq!(
+            browser_label, native_label,
+            "an opaque Default button's disabled label must bake byte-identical on both \
+             paths, for the same reason as the fill above"
+        );
+        assert!(
+            (browser_fill as f32 - 139.0).abs() < tolerance_bytes,
+            "both paths must still land near shadcn's real measured 139/255, got {browser_fill}"
+        );
+        assert!(
+            (browser_label as f32 - 252.0).abs() < tolerance_bytes,
+            "both paths must still land near shadcn's real measured 252/255, got {browser_label}"
+        );
+    }
+
+    /// #506 review round 8/10: the dark-theme counterpart of the
+    /// light-theme literal-byte check above, but formula-relative rather
+    /// than a second hardcoded byte pair — kept that way even after #522
+    /// (#531) merged, so this stays correct regardless of what either PR's
+    /// tokens end up being, not a specific pair of bytes. `dark_theme()` is
+    /// `WgpuTheme::default()` verbatim (unchanged by this fixture, round
+    /// 7's dark-theme override reverted at round 8), so this independently
+    /// recomputes `disabled_dim`'s exact group-opacity shape (fill
+    /// composited over the page backdrop; label composited over the
+    /// fill's own real, visible appearance; both then lerped toward the
+    /// backdrop by 50%) in `BlendSpace::SrgbDirect` — the real embedded/
+    /// browser path's own space for every step, same as the light-theme
+    /// test above (unaffected by round 10's native/browser split, since
+    /// the browser path was already direct sRGB at every step).
+    #[test]
+    fn disabled_default_button_dimming_matches_the_group_opacity_formula_in_dark_theme() {
+        use mikui_text::BitmapTextSystem;
+        use mikui_wgpu::{
+            walk_app_tree, BlendSpace, Primitive, Size, WalkOptions, WgpuRendererRegistry,
+        };
+        use std::collections::HashMap;
+
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = dark_theme();
+        let backdrop = Color {
+            a: 1.0,
+            ..theme.tokens.surface
+        };
+        let fill = theme.tokens.button_default_idle_fill;
+        let label = theme.tokens.button_default_idle_label;
+        let k = 0.5_f32;
+
+        // Direct sRGB-space blend: fg_c * fg_a + bg_c * (1 - fg_a) — the
+        // same primitive `mikui_wgpu::components::blend_channel` applies
+        // internally, independently re-derived here since that helper
+        // isn't exported.
+        let blend = |fg_c: f32, fg_a: f32, bg_c: f32| -> f32 { fg_c * fg_a + bg_c * (1.0 - fg_a) };
+
+        let visible_fill = blend(fill.r, fill.a, backdrop.r);
+        let expected_fill = blend(visible_fill, k, backdrop.r);
+        let visible_label = blend(label.r, label.a, visible_fill);
+        let expected_label = blend(visible_label, k, backdrop.r);
+
+        let app = Mikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true),
+        );
+        let options = WalkOptions {
+            viewport: Size::new(400.0, 200.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::SrgbDirect,
+        };
+        let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
+
+        let painted_fill = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("disabled Default must paint a fill");
+        let painted_label = out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) => Some(t.style.color),
+                _ => None,
+            })
+            .expect("disabled Default must paint a label");
+
+        assert!(
+            (painted_fill.r - expected_fill).abs() < 1.0 / 255.0,
+            "painted fill ({:?}) must match the independently-derived group-opacity \
+             target ({expected_fill})",
+            painted_fill
+        );
+        assert!(
+            (painted_label.r - expected_label).abs() < 1.0 / 255.0,
+            "painted label ({:?}) must match the independently-derived group-opacity \
+             target ({expected_label})",
+            painted_label
+        );
+    }
+
     /// #517: `theme_for` is what `canvas_start`/`set_canvas_theme` actually
     /// call (`?theme=` query param / `postMessage` toggle) — this pins that
     /// routing itself, not just the two theme functions it dispatches to.
@@ -1185,6 +1490,8 @@ mod tests {
                 hovered_node: None,
                 armed_node: None,
                 focused_node: None,
+                root_backdrop: None,
+                blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
             };
             let output = walk_app_tree(app.tree(), &registry, &options).expect("walk (walk_at)");
             (app, output)
@@ -1534,8 +1841,8 @@ mod tests {
     fn scroll_area_box_and_scrollbar_track_are_320px_wide_not_full_canvas_width() {
         use mikui_text::CompositeTextSystem;
         use mikui_wgpu::{
-            walk_app_tree, NodeLayout, Primitive, Size, WalkOptions, WgpuRendererRegistry,
-            WgpuTheme,
+            walk_app_tree, BlendSpace, NodeLayout, Primitive, Size, WalkOptions,
+            WgpuRendererRegistry, WgpuTheme,
         };
         use std::collections::HashMap;
 
@@ -1562,6 +1869,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::SrgbDirect,
         };
         let output = walk_app_tree(app.tree(), &registry, &options).expect("walk");
 
