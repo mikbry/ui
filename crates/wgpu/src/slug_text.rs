@@ -332,8 +332,13 @@ fn expand_text_primitive(
         // Every run in this line — Slug or Bitmap class — shares the same
         // `line_y_baseline_px` (`SfntProvider` stamps it uniformly), so this
         // is the correct "top of the bitmap cell" position regardless of
-        // which run triggered the fallback.
-        let origin_y = text.rect.origin.y + (run.line_y_baseline_px - bmp_height).max(0.0);
+        // which run triggered the fallback. No `.max(0.0)`: at a tight
+        // `line_height` (CSS's negative half-leading — #532) the shared
+        // baseline sits *above* a flat-ascent placement, and `place_slug_run`
+        // below follows that unclamped, so clamping only the bitmap cell's
+        // top here would decouple the two render classes' vertical
+        // placement within the same line whenever that triggers.
+        let origin_y = text.rect.origin.y + (run.line_y_baseline_px - bmp_height);
         if run.render_class == TextRenderClass::Slug {
             let result = place_slug_run(
                 text_system,
@@ -1191,6 +1196,83 @@ mod tests {
             (fallback_min_y - reference_min_y).abs() <= 2.0,
             "fallback glyph top {fallback_min_y} does not match the plain-bitmap \
              reference {reference_min_y} within 2px"
+        );
+    }
+
+    #[test]
+    fn bitmap_fallback_origin_tracks_a_negative_half_leading_not_clamped_to_zero() {
+        // #532 follow-up: `origin_y` here used to clamp to `.max(0.0)`
+        // independently of the Slug lane's (correctly signed) baseline, so
+        // at a tight `line_height` the two render classes' vertical
+        // placement decoupled — the Slug glyph tracked the shared baseline
+        // up past the box's nominal top (CSS's negative half-leading), but
+        // the bitmap-fallback glyph stayed pinned to it. "M中": 'M' extracts
+        // as Slug on Abel, '中' is not in Abel's cmap and falls back to
+        // bitmap — the same mixed-run split `bitmap_fallback_lands_at_the_
+        // same_baseline_as_a_pure_bitmap_render` above uses, but at a
+        // `font_size_px == line_height_px` (`leading-none`) tight enough
+        // that Abel's own ascent+descent exceed it.
+        let mut sys = CompositeTextSystem::new();
+        let font_id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .unwrap();
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+
+        let font_size_px = 15.0;
+        let line_height_px = font_size_px;
+        let text = Text {
+            rect: Rect::new(Point::new(4.0, 8.0), Size::new(400.0, line_height_px)),
+            content: "M中".to_string(),
+            style: TextStyle {
+                font: crate::types::FontFaceId(0),
+                font_size_px,
+                line_height_px,
+                color: Color::rgb(1.0, 1.0, 1.0),
+                align: TextAlign::Start,
+                weight: crate::types::FontWeight::Regular,
+            },
+        };
+        let primitives = vec![Primitive::Text(text.clone())];
+
+        // The shared baseline production code actually computed — read the
+        // same way `expand_slug_text` does internally, so this test tracks
+        // the real baseline math instead of re-deriving it by hand.
+        let spec = LayoutSpec {
+            font_id,
+            font_size_px,
+            line_height_px,
+            ..Default::default()
+        };
+        let runs = sys.layout(&text.content, &spec, Some(text.rect.size.width));
+        let shared_baseline = runs[0].line_y_baseline_px;
+        let bmp_height = mikui_text::GLYPH_CELL_HEIGHT_PX * mikui_text::bitmap_scale(font_size_px);
+        assert!(
+            shared_baseline < bmp_height,
+            "fixture must produce a legitimately negative fallback origin — \
+             shared_baseline={shared_baseline} bmp_height={bmp_height}; widen the \
+             gap (smaller line_height_px or a face with a taller ascent+descent) \
+             if this no longer holds"
+        );
+
+        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
+        let fallback_text = expanded
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .expect("中 must still produce a bitmap-fallback Text primitive");
+
+        let expected_origin_y = text.rect.origin.y + (shared_baseline - bmp_height);
+        assert!(
+            expected_origin_y < text.rect.origin.y,
+            "fixture sanity: the expected origin must actually be above the \
+             box's own top, not just a smaller positive offset"
+        );
+        assert_eq!(
+            fallback_text.rect.origin.y, expected_origin_y,
+            "bitmap-fallback origin must track the Slug lane's signed \
+             baseline exactly, not clamp to the box's own top"
         );
     }
 
