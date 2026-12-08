@@ -162,8 +162,12 @@ fn render_scene_with(renderer: &OffscreenRenderer, scene: &Scene, clear: wgpu::C
             let range = command.primitives();
             match command {
                 RenderCommand::Shadow(_) => {
-                    let vertices =
-                        shadow_vertices_for_range(&scene.primitives[range], W as f32, H as f32);
+                    let vertices = shadow_vertices_for_range(
+                        &scene.primitives[range],
+                        W as f32,
+                        H as f32,
+                        1.0,
+                    );
                     if let Some(buffer) = shadow_vertex_buffer(renderer.device(), &vertices) {
                         pass.set_pipeline(&shadow_pipeline);
                         pass.set_vertex_buffer(0, buffer.slice(..));
@@ -497,7 +501,7 @@ fn render_shadow_only_with(
     clear: wgpu::Color,
 ) -> Vec<u8> {
     let pipeline = build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
-    let vertices = shadow_vertices(&shadow, W as f32, H as f32);
+    let vertices = shadow_vertices(&shadow, W as f32, H as f32, 1.0);
     let buffer = shadow_vertex_buffer(renderer.device(), &vertices)
         .expect("a shadow always produces 6 vertices");
 
@@ -557,7 +561,7 @@ fn render_shadow_at_scale(
         .expect("offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner");
 
     let pipeline = build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
-    let vertices = shadow_vertices(&shadow, logical_w, logical_h);
+    let vertices = shadow_vertices(&shadow, logical_w, logical_h, scale);
     let buffer = shadow_vertex_buffer(renderer.device(), &vertices)
         .expect("a shadow always produces 6 vertices");
 
@@ -690,6 +694,121 @@ fn analytic_aa_fringe_stays_pixel_sharp_at_2x_and_3x_device_scale() {
              {background}) — samples (offset, byte): {samples:?}"
         );
     }
+}
+
+/// #481 round 10 review: the relative-plateau classification above can't be
+/// gamed into passing by a broken shader, but it also can't prove a strict
+/// claim — this pins the stronger one directly: for a pixel-aligned,
+/// `blur_radius: 0.0` shadow edge, the first physical pixel fully outside
+/// the shape must read the *exact* background byte, zero tolerance, at
+/// every device scale from sub-1x through 3x.
+///
+/// The edge sits on a multiple of 4 logical units (`rect`'s width is a
+/// multiple of 4, `logical_w`/`logical_h` too) — a logical position that
+/// lands exactly on a physical pixel *boundary* at every scale in
+/// `[0.25, 1.0, 2.0, 3.0]` (4 × scale is always an integer for each of
+/// those). That boundary alignment puts the first-outside pixel's own
+/// center at exactly `aa / 2` past the edge (`aa = fwidth(s) = 1 /
+/// device_pixel_ratio`), which `shadow.wgsl`'s `coverage` formula resolves
+/// to precisely `0.0` — not approximately — so the byte comparison below
+/// has no rounding slack to hide a real feathering regression behind. The
+/// pre-`fwidth` fixed-`aa = 1.0` formula does *not* resolve to exactly
+/// `0.0` at this same pixel for any scale above `1.0` (e.g. at 2x it gives
+/// coverage `0.25`, byte 217, not 255) — so this still discriminates the
+/// round 9 fix from the broken formula it replaced, even though (unlike
+/// `shadow_quad_margin_...` below) it can't exercise the margin/padding
+/// fix, since a pixel clipped by an under-sized quad and a pixel correctly
+/// shaded to zero coverage both read the same background byte.
+#[test]
+fn analytic_aa_fringe_resolves_to_exact_background_byte_at_every_scale() {
+    let logical_w = 64.0_f32;
+    let logical_h = 64.0_f32;
+    let rect = Rect::new(Point::new(8.0, 8.0), Size::new(8.0, 48.0));
+    let edge_logical_x = rect.origin.x + rect.size.width; // 16.0, a multiple of 4
+    let probe_logical_y = rect.origin.y + rect.size.height / 2.0; // mid-height
+    let shadow = Shadow {
+        rect,
+        blur_radius: 0.0,
+        spread: 0.0,
+        color: Color::rgba(0.0, 0.0, 0.0, 1.0),
+        corner_radii: CornerRadii::all(0.0),
+    };
+
+    for scale in [0.25_f32, 1.0, 2.0, 3.0] {
+        let (pixels, physical_w, _physical_h) =
+            render_shadow_at_scale(shadow, logical_w, logical_h, scale, wgpu::Color::WHITE);
+        let y = (probe_logical_y * scale) as u32;
+        // The physical pixel boundary itself; the first pixel fully
+        // outside the shape is the one starting there.
+        let edge_px = (edge_logical_x * scale).round() as u32;
+        let idx = ((y * physical_w + edge_px) * 4) as usize;
+        let byte = pixels[idx];
+        assert_eq!(
+            byte, 255,
+            "scale {scale}: first pixel fully outside a sharp \
+             (blur_radius: 0.0) shadow edge must read the exact \
+             background byte (255), not a feathered intermediate value \
+             — got {byte}"
+        );
+    }
+}
+
+/// #481 round 10 review: `shadow_vertices`'s quad-expansion margin was a
+/// fixed 1.0 logical pixel, but `shadow.wgsl`'s `fwidth`-based AA fringe
+/// (`aa = 1 / device_pixel_ratio`) grows past that at any device pixel
+/// ratio below 1.0 — reachable in practice (`crates/web/src/canvas.rs`'s
+/// own `resize` only floors `device_pixel_ratio` at `0.0001`, not `1.0`; a
+/// zoomed-out browser tab is one real way to reach it). A fixed margin
+/// then clips the ramp's own outer half before it finishes falling to
+/// zero, leaving a visibly incorrect hard cutoff instead of the shadow's
+/// intended soft coverage.
+///
+/// Unlike the exact-background-byte test above, this probes a pixel with
+/// *non-zero expected coverage* past the old fixed margin's own boundary —
+/// a background-vs-background comparison can't hide a clipping bug, but a
+/// background-vs-partial one can't be satisfied by "nothing was drawn
+/// there" either. At `device_pixel_ratio: 0.25`, the quad's old fixed
+/// margin only reached 1.0 logical pixel past the shadow's edge; this
+/// probe sits 1.5 logical pixels past it (`16.5 + 1.5 = 18.0`), squarely in
+/// the gap the fixed margin left uncovered. Pre-fix that pixel is never
+/// rasterized at all (reads the clear color); post-fix the quad reaches
+/// `max(1.0 / 0.25, 1.0) = 4.0` logical pixels past the edge, well past
+/// this probe, and `shadow.wgsl`'s own formula resolves it to coverage
+/// `0.125` (byte ≈ 236 for this shadow's alpha) — comfortably distinct
+/// from the clear color (255) either way.
+#[test]
+fn shadow_quad_margin_scales_with_device_pixel_ratio_so_low_dpr_doesnt_clip_the_fringe() {
+    let logical_w = 64.0_f32;
+    let logical_h = 64.0_f32;
+    let rect = Rect::new(Point::new(8.0, 8.0), Size::new(8.5, 48.0));
+    let edge_logical_x = rect.origin.x + rect.size.width; // 16.5
+    let probe_logical_y = rect.origin.y + rect.size.height / 2.0; // mid-height
+    let probe_logical_x = edge_logical_x + 1.5; // 18.0 — inside the fixed
+                                                // margin's own gap at 0.25x, outside at 1.0x+
+    let shadow = Shadow {
+        rect,
+        blur_radius: 0.0,
+        spread: 0.0,
+        color: Color::rgba(0.0, 0.0, 0.0, 1.0),
+        corner_radii: CornerRadii::all(0.0),
+    };
+
+    let scale = 0.25_f32;
+    let (pixels, physical_w, _physical_h) =
+        render_shadow_at_scale(shadow, logical_w, logical_h, scale, wgpu::Color::WHITE);
+    let y = (probe_logical_y * scale) as u32;
+    let x = (probe_logical_x * scale) as u32;
+    let idx = ((y * physical_w + x) * 4) as usize;
+    let byte = pixels[idx];
+
+    assert!(
+        (236_i32 - byte as i32).abs() <= 15,
+        "device_pixel_ratio 0.25: pixel 1.5 logical px past the shadow's \
+         edge must show the shader's own partial coverage (expected byte \
+         ≈ 236), not the clear color a too-small quad would leave behind \
+         — got {byte} (255 means the quad's margin clipped this pixel \
+         before the AA fringe could render here)"
+    );
 }
 
 /// A faint shadow must stay visible across the `blur_radius` zero-to-

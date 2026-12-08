@@ -57,27 +57,43 @@ impl ShadowVertex {
 /// `render::image::image_vertices`. The drawn quad spans `shadow.rect`
 /// expanded by `hard_amount + blur_extent` (CSS `spread + blur_radius *
 /// 0.35`, same `expand_amount` every earlier round of #481 and
-/// `tessellation::tessellate_shadow` used) plus one extra pixel of margin,
-/// so the falloff's own ~1px analytic-AA fringe at its outer edge is never
-/// clipped by the quad's own boundary. `local_pos` is relative to
+/// `tessellation::tessellate_shadow` used) plus a `device_pixel_ratio`-
+/// scaled margin, so the falloff's own analytic-AA fringe at its outer edge
+/// is never clipped by the quad's own boundary at any device pixel ratio
+/// (#481 round 10) — see the margin's own doc comment below. `local_pos` is
+/// relative to
 /// `shadow.rect`'s own top-left — *not* the drawn quad's — so it goes
 /// negative on the quad's outer corners; `shadow.wgsl`'s SDF math only
 /// cares about position relative to `rect_size`'s own center, which is
 /// unaffected by that offset.
-pub(crate) fn shadow_vertices(shadow: &Shadow, width: f32, height: f32) -> [ShadowVertex; 6] {
+pub(crate) fn shadow_vertices(
+    shadow: &Shadow,
+    width: f32,
+    height: f32,
+    device_pixel_ratio: f32,
+) -> [ShadowVertex; 6] {
     let width = width.max(1.0);
     let height = height.max(1.0);
 
     let hard_amount = shadow.spread.max(0.0);
     let blur_extent = shadow.blur_radius.max(0.0) * 0.35;
-    // One extra logical pixel past the falloff's own outer edge
-    // (`s == w + aa * 0.5` in `shadow.wgsl`) so its analytic-AA fringe is
-    // never cut off by the drawn quad's own boundary — `aa` there is at
-    // most ~1 logical pixel for any device pixel ratio >= 1 (the only
-    // ratio a real host ever uses), the same bound this fixed 1.0 margin
-    // already assumed before `aa` became device-scale-aware (#481 round
-    // 9).
-    let margin = 1.0;
+    // Past the falloff's own outer edge (`s == w + aa * 0.5` in
+    // `shadow.wgsl`) so its analytic-AA fringe is never cut off by the
+    // drawn quad's own boundary. `aa` there is `shadow.wgsl`'s own
+    // `fwidth(s)`, which is ~1 logical pixel *per device pixel ratio* — at
+    // a ratio above 1.0 it shrinks below one logical pixel, but at a ratio
+    // *below* 1.0 (`crates/web/src/canvas.rs`'s own `resize` clamps only to
+    // `device_pixel_ratio.max(0.0001)`, not up to 1.0 — a real, reachable
+    // case per #481 round 10 review, e.g. a zoomed-out browser tab) it
+    // grows past one logical pixel, and a margin fixed at 1.0 stops being
+    // enough: the ramp's own zero point falls outside the quad before the
+    // falloff finishes, clipping a soft edge into an incorrect hard cutoff.
+    // `1.0 / device_pixel_ratio` tracks `aa`'s own growth 1:1 (double the
+    // ~`aa / 2` the ramp actually needs past `hard_amount + blur_extent`,
+    // for headroom), `.max(1.0)` keeps every ratio >= 1.0 at exactly the
+    // original fixed margin this crate has always shipped and tested
+    // against.
+    let margin = (1.0 / device_pixel_ratio.max(0.0001)).max(1.0);
     let quad = shadow.rect.expand(hard_amount + blur_extent + margin);
 
     let px = [
@@ -146,11 +162,12 @@ pub(crate) fn shadow_vertices_for_range(
     primitives: &[Primitive],
     width: f32,
     height: f32,
+    device_pixel_ratio: f32,
 ) -> Vec<ShadowVertex> {
     let mut vertices = Vec::with_capacity(primitives.len() * 6);
     for primitive in primitives {
         if let Primitive::Shadow(shadow) = primitive {
-            vertices.extend(shadow_vertices(shadow, width, height));
+            vertices.extend(shadow_vertices(shadow, width, height, device_pixel_ratio));
         }
     }
     vertices
@@ -253,7 +270,7 @@ mod tests {
     fn shadow_vertices_cover_rect_expanded_by_hard_amount_plus_blur_extent_plus_margin() {
         let rect = Rect::new(Point::new(50.0, 50.0), Size::new(100.0, 100.0));
         let s = shadow(rect, 2.0, 10.0, CornerRadii::all(0.0));
-        let verts = shadow_vertices(&s, 400.0, 400.0);
+        let verts = shadow_vertices(&s, 400.0, 400.0, 1.0);
         // expand = spread (2.0) + blur_radius * 0.35 (3.5) + margin (1.0) = 6.5
         let expand = 6.5_f32;
         let expected_origin = rect.origin.x - expand;
@@ -275,7 +292,7 @@ mod tests {
             bottom_left: 3.0,
         };
         let s = shadow(rect, 0.0, 0.0, radii);
-        let verts = shadow_vertices(&s, 200.0, 200.0);
+        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
         for v in &verts {
             assert_eq!(v.rect_size, [20.0, 8.0]);
             assert_eq!(v.corner_radii, [4.0, 1.0, 2.0, 3.0]);
@@ -286,7 +303,7 @@ mod tests {
     fn shadow_vertices_carry_hard_amount_and_blur_extent() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0));
         let s = shadow(rect, 3.0, 20.0, CornerRadii::all(0.0));
-        let verts = shadow_vertices(&s, 200.0, 200.0);
+        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
         for v in &verts {
             assert_eq!(v.hard_amount, 3.0);
             assert!((v.blur_extent - 7.0).abs() < 1e-5); // 20.0 * 0.35
@@ -298,7 +315,7 @@ mod tests {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0));
         let mut s = shadow(rect, 0.0, 0.0, CornerRadii::all(0.0));
         s.color = Color::rgba(0.0, 0.0, 0.0, 0.3);
-        let verts = shadow_vertices(&s, 200.0, 200.0);
+        let verts = shadow_vertices(&s, 200.0, 200.0, 1.0);
         let expected = s.color.to_linear_rgba();
         for v in &verts {
             assert_eq!(v.color[0], expected[0]);
@@ -322,7 +339,7 @@ mod tests {
             }),
             Primitive::Shadow(s),
         ];
-        let verts = shadow_vertices_for_range(&primitives, 100.0, 100.0);
+        let verts = shadow_vertices_for_range(&primitives, 100.0, 100.0, 1.0);
         assert_eq!(verts.len(), 12, "two Shadow primitives, 6 vertices each");
     }
 
@@ -357,7 +374,7 @@ mod tests {
             let renderer = harness();
             let pipeline =
                 build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
-            let vertices = shadow_vertices(&shadow, W as f32, H as f32);
+            let vertices = shadow_vertices(&shadow, W as f32, H as f32, 1.0);
             let buffer = shadow_vertex_buffer(renderer.device(), &vertices)
                 .expect("a shadow always produces 6 vertices");
             let mut encoder =

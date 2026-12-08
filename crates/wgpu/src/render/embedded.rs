@@ -642,6 +642,7 @@ impl EmbeddedRenderer {
                         &primitives[range.clone()],
                         scene.viewport.width,
                         scene.viewport.height,
+                        device_pixel_ratio.min(device_pixel_ratio_y),
                     );
                     if let Some(buffer) = shadow_vertex_buffer(device, &vertices) {
                         lane_draws.push(LaneDraw::Shadow {

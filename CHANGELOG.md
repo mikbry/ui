@@ -981,12 +981,19 @@ breaking changes can land on minor bumps).
   `safe_layer_count`, the ring/hole path builders, `card.rs`'s
   `reverse_contour` made `pub(crate)` for round 7's fix) is deleted
   along with it — `reverse_contour` is private again, used only by its
-  original border-hole caller. The triangulated (non-`slug`) lane's old
-  `tessellate_shadow` flat-rect fallback is deleted too, not just
-  deferred: every `Shadow` primitive now renders through the one
-  analytic lane regardless of the `slug` feature, closing #488 (that
-  fallback was `corner_radii`-blind) as a side effect rather than a
-  separate fix. The round 7 GPU sweep (continuity + monotonicity across
+  original border-hole caller. Every `Shadow` primitive now renders
+  through the one analytic lane regardless of the `slug` feature when
+  drawn through the ordered `RenderCommand` dispatch
+  (`render::mod.rs`/`render::embedded.rs`), closing #488 for that path
+  (the triangulated lane's old `tessellate_shadow` fallback was
+  `corner_radii`-blind). Round 10 review found that the public, documented
+  `tessellate_scene`/`tessellate_primitives`/`WgpuRenderer::tessellate`
+  API surface (ADR 0006's low-level escape hatch) never goes through that
+  dispatch at all, so removing the fallback there made a direct caller's
+  shadow silently vanish; `tessellate_shadow` is restored verbatim for
+  that one surface, `corner_radii`-blindness and all — #488 stays open
+  for it specifically, not closed by this round's fix. The round 7 GPU
+  sweep (continuity + monotonicity across
   `blur_radius`, sub-pixel offset, theme surface, and token) is
   rewritten against the new pipeline with the round 8 repro added as a
   fourth, synthetic "stress" token in its own sweep — a seam at the old
@@ -1013,7 +1020,35 @@ breaking changes can land on minor bumps).
   logical dimensions fed into `shadow_vertices`, mirroring the real
   CSS-size-vs-surface-size split a browser canvas makes) and asserts the
   antialiased transition band never grows past two physical pixels
-  regardless of scale.
+  regardless of scale. A follow-up strict regression pins the same claim
+  with no tolerance at all: for a pixel-aligned, `blur_radius: 0.0` edge,
+  the first physical pixel fully outside the shape must read the *exact*
+  background byte at device pixel ratios `0.25`/`1.0`/`2.0`/`3.0`, not a
+  value merely classified as "not partial" relative to a measured plateau.
+  A round 10 review found two further, narrower bugs: first, the public
+  `tessellate_scene`/`tessellate_primitives`/`WgpuRenderer::tessellate` API
+  surface (ADR 0006's documented low-level escape hatch) never goes
+  through the ordered `RenderCommand` dispatch the analytic Shadow lane
+  lives on, so round 8 turning `tessellate_primitives`'s `Shadow` arm into
+  a no-op made a direct caller's shadow silently vanish — fixed by
+  restoring main's exact pre-#481 `tessellate_shadow` (flat rect,
+  `corner_radii`-blind #488 and all) for that one surface specifically,
+  not reworked into the newer analytic shape, since that would mean
+  rebuilding blur as CPU geometry for a plain triangle-returning
+  tessellator, the same approach rounds 1-8 already found compositing bugs
+  in. Second, `shadow_vertices`'s quad-expansion margin was a fixed `1.0`
+  logical pixel, but `shadow.wgsl`'s `fwidth`-based AA fringe
+  (`aa = 1 / device_pixel_ratio`) grows past that at any device pixel
+  ratio below `1.0` (`crates/web/src/canvas.rs`'s own `resize` floors the
+  ratio at `0.0001`, not `1.0` — a zoomed-out browser tab reaches this in
+  practice) — clipping the ramp's own outer half before it finished
+  falling to zero, an incorrect hard cutoff instead of the shadow's
+  intended soft coverage. Fixed by scaling the margin with
+  `device_pixel_ratio` (`max(1.0 / device_pixel_ratio, 1.0)`, exactly
+  `1.0` and unchanged for every ratio the renderer already shipped and
+  tested against) and threading the ratio through
+  `shadow_vertices`/`shadow_vertices_for_range` from the same value
+  `render::mod.rs`/`render::embedded.rs` already compute per frame.
 
 ### Fixed
 - **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/
