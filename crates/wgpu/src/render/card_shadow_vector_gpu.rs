@@ -165,10 +165,15 @@ fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) 
 /// luma, so a light-theme pixel test can no longer reuse `default()` as a
 /// stand-in the way it could when the shadow was always a static black
 /// literal. Mirrors `examples/shadcn-parity`'s own `canvas_demo::
-/// light_theme` (only the one field this derivation reads).
+/// light_theme` (only the one field this derivation reads) — pure white
+/// (`1.0, 1.0, 1.0`), not the near-white `(0.98, 0.98, 0.97)` this used
+/// before #499, which changed that example's own `light_theme` to match
+/// `tokens.css`'s `--background: oklch(1 0 0)` and its own `card_fill`
+/// (already pure white). Using the stale value here would test a
+/// background this crate no longer actually ships anywhere.
 fn light_surface_theme() -> WgpuTheme {
     let mut theme = WgpuTheme::default();
-    theme.tokens.surface = Color::rgba(0.98, 0.98, 0.97, 1.0);
+    theme.tokens.surface = Color::rgba(1.0, 1.0, 1.0, 1.0);
     theme
 }
 
@@ -403,13 +408,28 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
 /// emit_shadow` directly — isolates the shadow's own composited output
 /// from any fill that would otherwise paint over (and swamp) a probe
 /// pixel. Shared by every test below that reads back a shadow-only pixel.
+/// A fresh [`harness`] per call — a new adapter/device isn't free, but
+/// isolates each test's own readback from every other. [`render_shadow_only_with`]
+/// is the same render against a *shared* renderer, for a test that renders
+/// many shadows and doesn't need that isolation.
 fn render_shadow_only(shadow: Shadow, clear: wgpu::Color) -> Vec<u8> {
+    render_shadow_only_with(&harness(), shadow, clear)
+}
+
+/// [`render_shadow_only`]'s own render, against a caller-supplied
+/// `renderer` instead of a fresh [`harness`] — avoids paying a new
+/// adapter/device's own setup cost on every one of a sweep's many
+/// renders (#481 round 7's `shadow_falloff_sweep_...` test).
+fn render_shadow_only_with(
+    renderer: &OffscreenRenderer,
+    shadow: Shadow,
+    clear: wgpu::Color,
+) -> Vec<u8> {
     let mut scene = Scene::new(Size::new(W as f32, H as f32));
     crate::components::shadow::emit_shadow(&mut scene, shadow);
     let paths = scene_vector_paths(&scene.primitives);
     let paints = vector_path_paints(&paths);
 
-    let renderer = harness();
     let mut encoder = renderer
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -831,5 +851,228 @@ fn layered_card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
          flat rect did at the same point — a flat band has no falloff, so \
          this is the direct proof #481's own shape fix still holds — got \
          new@4={new4}, old (flat) @4={old4}"
+    );
+}
+
+/// #481 round 7 (PR #490 review): continuity and monotonicity across a
+/// sweep of `blur_radius`, sub-pixel rect offset, theme surface, and
+/// token — not another single-point probe, which every one of this
+/// bug's own prior rounds could sneak past. Round 7's own bug needed a
+/// *fractional* rect position to even manifest, since it's an
+/// antialiasing artifact between two edges only sub-pixel apart at a
+/// tiny `blur_radius`:
+///
+/// - **Continuity.** A shadow at `blur_radius: 0.01` must read within
+///   `CONTINUITY_TOLERANCE_BYTES` of the *identical* shadow at
+///   `blur_radius: 0.0`, at every pixel in the frame — not just one
+///   probe point, which would miss a corner (where the ring's own arc
+///   curves) or an interior pixel the edge doesn't cross at `offset:
+///   0.0`. The two shapes genuinely differ only by a sliver far thinner
+///   than a pixel (`spread.max(0.0) .. spread.max(0.0) + 0.01 * 0.35`),
+///   so a real difference this large can only be the round 7 bug: the
+///   ring's inner (hole) contour shared its outer contour's own winding
+///   direction, so the renderer's signed-coverage antialiasing
+///   (`slug.wgsl`'s `fill_rule_fold`) summed two nearly-coincident
+///   edges' partial coverage toward a full extra layer instead of
+///   canceling it toward nothing — the reviewer's own repro predicted a
+///   jump from ~228 to ~180 at the core's own edge, on this renderer's
+///   post-#499 pure-white light surface.
+/// - **Monotonicity.** At every `blur_radius`, the distance from
+///   background must never increase moving outward from the shadow's
+///   own rect — a single-point probe can't see a *banding* regression
+///   (darker, then lighter, then darker again a pixel further out),
+///   since `BLUR_LAYERS`' own rings are each only a fraction of a pixel
+///   wide over just a few px of blur.
+///
+/// Swept across `blur_radius ∈ {0.0, 0.01, 0.25, <token's own shipped
+/// value>}`, rect-edge offset `∈ {0.0, 0.25, 0.5}` px, both default
+/// theme surfaces, and both `card_shadow`/`shadow` (#463) tokens.
+/// Collects every failure across all 24 (surface × token × offset)
+/// combinations rather than stopping at the first, and separately
+/// tracks which combinations are even capable of catching a regression:
+/// the dark surface's own near-black `1`-byte floor (#442/#463/#464)
+/// means several combinations there pass *vacuously* — not evidence of
+/// safety, just evidence this readback can't move any further in either
+/// direction.
+#[test]
+fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and_token() {
+    // Derivation: a correct `blur_radius: 0.01` sliver (`0.01 * 0.35 ≈
+    // 0.0035px` wide) contributes on the order of hundredths of a byte —
+    // round 7's own bug added up to a whole extra composited layer (tens
+    // of bytes). `1` is the reviewer's own "within ~1 byte" ask; widening
+    // this after seeing a real CI failure would be tuning a threshold
+    // instead of fixing the bug it's meant to catch.
+    const CONTINUITY_TOLERANCE_BYTES: i32 = 1;
+    // A single pixel's own legitimate AA/rounding noise between two
+    // *adjacent* probe distances — not a budget for real banding, which
+    // this sweep exists to catch.
+    const MONOTONICITY_TOLERANCE_BYTES: i32 = 1;
+    // A combination whose deepest probe (comfortably inside the solid
+    // core) reads this close to its own background can't discriminate a
+    // regression in either direction — see the dark-surface note above.
+    const VACUOUS_THRESHOLD_BYTES: i32 = 1;
+
+    struct TokenCase {
+        label: &'static str,
+        spread: f32,
+        shipped_blur: f32,
+        color: Color,
+    }
+
+    let light = light_surface_theme();
+    let dark = WgpuTheme::default();
+    let surfaces: [(&str, WgpuTheme); 2] = [("light", light), ("dark", dark)];
+    let offsets = [0.0_f32, 0.25, 0.5];
+
+    let mut failures = Vec::new();
+    let mut discriminating = 0;
+    let mut total = 0;
+
+    for (surface_label, theme) in &surfaces {
+        let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
+        let clear = wgpu::Color {
+            r: r as f64,
+            g: g as f64,
+            b: b as f64,
+            a: 1.0,
+        };
+        let renderer = harness();
+
+        let card_token = theme
+            .card_elevated()
+            .shadow
+            .expect("card_elevated always sets a shadow");
+        let panel_token = theme.tokens.shadow;
+        let tokens = [
+            TokenCase {
+                label: "card_shadow",
+                spread: card_token.spread,
+                shipped_blur: card_token.blur_radius,
+                color: card_token.color,
+            },
+            TokenCase {
+                label: "panel shadow",
+                spread: panel_token.spread,
+                shipped_blur: panel_token.blur_radius,
+                color: panel_token.color,
+            },
+        ];
+
+        for token in &tokens {
+            for &offset in &offsets {
+                total += 1;
+                let rect = Rect::new(Point::new(32.0 + offset, 32.0), Size::new(48.0, 48.0));
+                let probe_y = (rect.origin.y + rect.size.height / 2.0) as u32;
+                let right_edge = rect.origin.x + rect.size.width;
+                let hard_amount = token.spread.max(0.0);
+
+                let shadow_at = |blur_radius: f32| Shadow {
+                    rect,
+                    blur_radius,
+                    spread: token.spread,
+                    color: token.color,
+                    corner_radii: CornerRadii::all(0.0),
+                };
+
+                let blurs = [0.0_f32, 0.01, 0.25, token.shipped_blur];
+                let frames: Vec<Vec<u8>> = blurs
+                    .iter()
+                    .map(|&blur| render_shadow_only_with(&renderer, shadow_at(blur), clear))
+                    .collect();
+
+                // Comfortably past every blur's own expand_amount,
+                // including the widest (the shipped value).
+                let background = texel(&frames[0], (right_edge + 20.0) as u32, probe_y)[0] as i32;
+                // A few pixels inside the rect — deep in the solid core
+                // regardless of `hard_amount`, since the rect itself is
+                // always a subset of its own `hard_amount` expansion.
+                let core_probe_x = (right_edge - 3.0).floor().max(0.0) as u32;
+                let core_byte = texel(&frames[0], core_probe_x, probe_y)[0] as i32;
+                let is_discriminating = (core_byte - background).abs() > VACUOUS_THRESHOLD_BYTES;
+                if is_discriminating {
+                    discriminating += 1;
+                }
+
+                // Continuity: blur 0.0 vs blur 0.01, every pixel/channel.
+                let zero_frame = &frames[0];
+                let tiny_frame = &frames[1];
+                let mut max_diff = 0;
+                let mut max_at = (0u32, 0u32, 0usize);
+                for y in 0..H {
+                    for x in 0..W {
+                        let z = texel(zero_frame, x, y);
+                        let t = texel(tiny_frame, x, y);
+                        for ch in 0..3 {
+                            let diff = (t[ch] as i32 - z[ch] as i32).abs();
+                            if diff > max_diff {
+                                max_diff = diff;
+                                max_at = (x, y, ch);
+                            }
+                        }
+                    }
+                }
+                eprintln!(
+                    "sweep continuity: {surface_label} surface, {} token, offset \
+                     {offset}: max |blur=0.01 - blur=0.0| = {max_diff} at {max_at:?} \
+                     (discriminating: {is_discriminating}, core {core_byte} vs \
+                     background {background})",
+                    token.label
+                );
+                if max_diff > CONTINUITY_TOLERANCE_BYTES {
+                    failures.push(format!(
+                        "continuity: {surface_label} surface, {} token, offset \
+                         {offset}: max diff {max_diff} at {max_at:?} exceeds \
+                         {CONTINUITY_TOLERANCE_BYTES}",
+                        token.label
+                    ));
+                }
+
+                // Monotonicity: every blur value, a run of distances from
+                // a few px inside the rect out past expand_amount.
+                for (&blur, frame) in blurs.iter().zip(frames.iter()) {
+                    let expand_amount = hard_amount + blur.max(0.0) * 0.35;
+                    let start = -3_i32;
+                    let end = expand_amount.ceil() as i32 + 3;
+                    let mut prev: Option<i32> = None;
+                    for d in start..=end {
+                        let x = (right_edge + d as f32).floor().max(0.0) as u32;
+                        let byte = texel(frame, x, probe_y)[0] as i32;
+                        let dist = (byte - background).abs();
+                        eprintln!(
+                            "sweep monotonicity: {surface_label} surface, {} token, \
+                             offset {offset}, blur {blur}: d={d} byte={byte} dist={dist}",
+                            token.label
+                        );
+                        if let Some(p) = prev {
+                            if dist > p + MONOTONICITY_TOLERANCE_BYTES {
+                                failures.push(format!(
+                                    "monotonicity: {surface_label} surface, {} token, \
+                                     offset {offset}, blur {blur}: d={d} reads {dist} \
+                                     from background, farther than the previous \
+                                     distance's {p} (tolerance \
+                                     {MONOTONICITY_TOLERANCE_BYTES})",
+                                    token.label
+                                ));
+                            }
+                        }
+                        prev = Some(dist);
+                    }
+                }
+            }
+        }
+    }
+
+    eprintln!(
+        "shadow falloff sweep: {discriminating}/{total} combinations were \
+         discriminating (max |core - background| > {VACUOUS_THRESHOLD_BYTES}); \
+         the rest passed vacuously (dark surface's own near-1-byte floor, \
+         #442/#463/#464 — not evidence of safety)."
+    );
+
+    assert!(
+        failures.is_empty(),
+        "shadow falloff sweep found {} failure(s):\n{}",
+        failures.len(),
+        failures.join("\n")
     );
 }

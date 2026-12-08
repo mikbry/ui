@@ -645,6 +645,35 @@ mod tests {
         }
     }
 
+    /// The shoelace-formula signed area of `commands`' own anchor points
+    /// (`MoveTo`/`LineTo`/`CubicTo`'s endpoint, not its control points) —
+    /// positive for one winding direction, negative for the other,
+    /// regardless of the contour's absolute size or position. Exact
+    /// polygon winding, not the true curved contour's, but every corner's
+    /// kappa-circle cubic stays on the same side of its own chord as the
+    /// straight edges around it, so it never flips the overall sign.
+    #[cfg(feature = "slug")]
+    fn signed_area(commands: &[PathCommand]) -> f32 {
+        let mut points = Vec::new();
+        for cmd in commands {
+            match cmd {
+                PathCommand::MoveTo(p) | PathCommand::LineTo(p) => points.push(*p),
+                PathCommand::QuadTo { to, .. } | PathCommand::CubicTo { to, .. } => {
+                    points.push(*to)
+                }
+                PathCommand::Close => {}
+                _ => {}
+            }
+        }
+        let mut area = 0.0;
+        for i in 0..points.len() {
+            let a = points[i];
+            let b = points[(i + 1) % points.len()];
+            area += a.x * b.y - b.x * a.y;
+        }
+        area * 0.5
+    }
+
     /// The axis-aligned bounding box of every point `commands` carries —
     /// exact for this module's kappa-circle rounded-rect contours, since
     /// every control point stays within the final shape's own box (the
@@ -767,6 +796,29 @@ mod tests {
             outer_w - inset,
             -(outer_h - inset),
             -inset
+        );
+
+        // #481 round 7 (PR #490 review): the hole must wind *opposite*
+        // its outer contour, not merely sit in the right place. This
+        // renderer's antialiased coverage accumulates each contour's own
+        // *signed* winding contribution (`slug.wgsl`'s `fill_rule_fold`);
+        // two same-winding contours whose edges land within a pixel of
+        // each other (a thin ring, near `blur_radius: 0.0`) then *sum*
+        // their partial coverage toward full instead of *canceling* it
+        // toward zero, producing a visible dark seam the instant
+        // `blur_radius` leaves `0.0` — invisible to every bounding-box
+        // check above, which only sees where each contour's edges *are*,
+        // not which way the fill rasterizer reads them.
+        let outer_sign = signed_area(outer_commands).signum();
+        let inner_sign = signed_area(inner_commands).signum();
+        assert_ne!(
+            outer_sign,
+            inner_sign,
+            "the ring's hole contour must wind opposite its outer contour \
+             (signed areas {} and {}) so antialiased coverage cancels \
+             between nearly-coincident edges instead of summing",
+            signed_area(outer_commands),
+            signed_area(inner_commands)
         );
     }
 
