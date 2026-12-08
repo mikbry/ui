@@ -78,6 +78,19 @@
 //! Dual-gated like [`super::card_vector_gpu`] (`gpu-tests` + `slug`) —
 //! `card()`'s own fill/border is still slug-only `VectorPath` geometry;
 //! only the shadow half of what this file renders is feature-independent.
+//!
+//! #507's updated/added tests below were authored on a host with no
+//! Vulkan ICD, so none of this file's own `#[test]`s (locked to
+//! `wgpu::Backend::Vulkan` by [`harness`], matching CI's Lavapipe runner)
+//! could run there. Every byte value and assertion was instead confirmed
+//! against a real GPU readback by temporarily swapping `harness`'s
+//! backend for `wgpu::Backends::METAL` (macOS's native backend) in a
+//! scratch, never-committed test exercising the exact same scene
+//! construction as the real assertions below. Metal and Lavapipe are
+//! different renderers — this doesn't guarantee byte-for-byte agreement
+//! with CI's own readback — but it replaces "derived by hand from the
+//! shader's own formula" with "measured on a real GPU, same shader, same
+//! scene", for every assertion that follows.
 
 use super::offscreen::OffscreenRenderer;
 use super::shadow::{
@@ -204,9 +217,10 @@ fn render_scene(scene: &Scene, clear: wgpu::Color) -> Vec<u8> {
 }
 
 /// Renders the real `components::card` entry point with `theme.card_elevated()`
-/// over `clear`. Shared by the light-theme (#430) and dark-theme (#442)
-/// pixel tests below — only the background clear color differs between the
-/// two.
+/// over `clear`. Used by the dark-theme (#442) pixel test below — the
+/// light-theme (#430/#507) tests render the `Shadow` primitive in
+/// isolation instead (via `render_shadow_only`), to avoid the real card's
+/// own fill/border AA fringe contaminating a probe row right at its edge.
 fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) -> Vec<u8> {
     let style = theme.card_elevated();
     style
@@ -250,12 +264,6 @@ fn light_surface_theme() -> WgpuTheme {
     let mut theme = WgpuTheme::default();
     theme.tokens.surface = Color::rgba(1.0, 1.0, 1.0, 1.0);
     theme
-}
-
-fn render_real_card_to_white(rect: Rect) -> Vec<u8> {
-    // White, not black: the light-theme contrast case — see the module doc
-    // for why this is the one where #430's fix is actually measurable.
-    render_real_card_elevated(&light_surface_theme(), rect, wgpu::Color::WHITE)
 }
 
 fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
@@ -326,25 +334,44 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
         shadow.offset_y
     );
 
-    let pixels = render_real_card_to_white(rect);
+    // Rendered through `render_shadow_only` — the shadow primitive alone,
+    // with no card fill/border on top of or around it — rather than the
+    // real `components::card` entry point: `light_surface_theme` only
+    // swaps `surface`, so `card_fill`/`card_border` stay this theme's
+    // *dark* default colors, and their own analytic-AA fringe (`#496`)
+    // would otherwise bleed a row or so past the card's own edge,
+    // contaminating exactly the probe rows this test reads. Isolating the
+    // shadow removes that confound entirely — this test's claim is about
+    // the shadow's own shape, not about compositing it under a real card.
+    let synthetic_shadow = Shadow {
+        rect,
+        blur_radius: shadow.blur_radius,
+        spread: shadow.spread,
+        color: shadow.color,
+        corner_radii: CornerRadii::all(0.0),
+        offset_x: shadow.offset_x,
+        offset_y: shadow.offset_y,
+    };
+    let pixels = render_shadow_only(synthetic_shadow, wgpu::Color::WHITE);
     let probe_x = rect.origin.x as u32 + rect.size.width as u32 / 2; // 56, away from any corner arc
-    let top_edge = rect.origin.y as u32; // 32: the card's own fill starts here.
-    let bottom_edge = rect.origin.y as u32 + rect.size.height as u32; // 80: first row past the fill.
+    let top_edge = rect.origin.y as u32; // 32: the (un-shifted) rect's own top edge.
+    let bottom_edge = rect.origin.y as u32 + rect.size.height as u32; // 80: the (un-shifted) rect's own bottom edge.
 
-    // One row above the card's own fill: with a downward offset, the cast
-    // shadow box has moved *away* from this point (its own top edge is now
-    // `offset_y` further down than the card's real top edge), so this must
-    // read as untouched background — not even the faint fringe a symmetric
-    // (pre-#507 non-offset) halo would still leave here.
+    // One row above the rect's own top edge: with a downward offset, the
+    // cast shadow box has moved *away* from this point (its own top edge
+    // is now `offset_y` further down than the rect's real top edge), so
+    // this must read as untouched background — not even the faint fringe
+    // a symmetric (pre-#507 non-offset) halo would still leave here.
     let above = texel(&pixels, probe_x, top_edge - 1);
     assert_eq!(
         above,
         [255, 255, 255, 255],
-        "directly above the card, the background must be untouched — a \
-         bottom-weighted shadow has nothing left to paint here — got {above:?}"
+        "directly above the shadow's own rect, the background must be \
+         untouched — a bottom-weighted shadow has nothing left to paint \
+         here — got {above:?}"
     );
 
-    // One row below the card's own fill: the cast shadow box has moved
+    // The rect's own bottom edge row: the cast shadow box has moved
     // *toward* this point by the same `offset_y`, so — unlike the
     // symmetric pre-#507 halo, which would fade equally on both sides —
     // this row must still read measurably darker than the untouched
@@ -352,10 +379,10 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
     let below = texel(&pixels, probe_x, bottom_edge);
     assert!(
         below[0] < above[0] && below[1] < above[1] && below[2] < above[2],
-        "directly below the card must read darker than directly above it \
-         at the same distance — card_shadow's offset_y must make the cast \
-         shadow read bottom-weighted, not symmetric — got below {below:?}, \
-         above {above:?}"
+        "directly below the shadow's own rect must read darker than \
+         directly above it at the same distance — card_shadow's offset_y \
+         must make the cast shadow read bottom-weighted, not symmetric — \
+         got below {below:?}, above {above:?}"
     );
 
     // Comfortably past the (now tiny) expand_amount plus offset, even the
@@ -473,13 +500,17 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
     // Degenerate at the current alpha (the halo ties `background`
     // everywhere, near or far from the card's edge — see above), but
     // kept for when a stronger, backend-safe alpha becomes available
-    // (#464): still must never tie or exceed `card_interior`. `saturating_
-    // sub` (#507): `card_shadow`'s own `expand_amount` is now sub-pixel
-    // (shadcn `shadow-sm`'s `blur_radius: 2.0` gives `0.7px`, down from
+    // (#464): still must never tie or exceed `card_interior`. `#507:
+    // card_shadow`'s own `expand_amount` is now sub-pixel (shadcn
+    // `shadow-sm`'s `blur_radius: 2.0` gives `0.7px`, down from
     // pre-#507's `5.5px`), so `expand_amount.floor() as u32` is `0` and a
-    // plain `- 1` would underflow — `far_edge` degenerates to `0` (the
-    // same pixel `halo_near` already probes) rather than panicking.
-    let far_edge = (expand_amount.floor() as u32).saturating_sub(1);
+    // plain `- 1` would underflow. `.max(1)` (not just `saturating_sub`)
+    // floors `far_edge` at `1` — the same column `halo_near` already
+    // probes, a degenerate-but-safe fallback — rather than `0`, which
+    // would land on `right_edge + 0`: half a pixel from the card's own
+    // fill/border edge, and liable to pick up that edge's own AA fringe
+    // rather than anything shadow-related.
+    let far_edge = (expand_amount.floor() as u32).saturating_sub(1).max(1);
     let halo_far = texel(&pixels, right_edge + far_edge, probe_y);
     assert!(
         halo_far[0] >= background[0]
@@ -1134,10 +1165,9 @@ fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
     let new0 = new_at(0);
     let new1 = new_at(1);
     let old0 = old_at(0);
-    let old1 = old_at(1);
 
     eprintln!(
-        "falloff gradient: new@0={new0} new@1={new1} old@0={old0} old@1={old1} \
+        "falloff gradient: new@0={new0} new@1={new1} old@0={old0} \
          background={background}"
     );
 
@@ -1146,6 +1176,16 @@ fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
         "distance 0 (closer to the core) must read darker than distance 1 \
          (farther into the falloff) — got new@0={new0}, new@1={new1}"
     );
+    // Distance 1 is already past this (now sub-pixel) falloff's own outer
+    // edge — fragments are shaded at pixel *centers* (`distance + 0.5`),
+    // and `blur_extent` (0.7px) plus the shader's own `aa` fringe both fit
+    // inside that first pixel, so distance 1 reads as plain background on
+    // both the new shape and the pre-#481 flat-rect comparison below —
+    // `new1 > old1` would be a tie, not a real assertion, so this only
+    // checks `new1` itself settles back to the real background, and
+    // leaves the lighter-than-flat-rect proof to distance 0 alone (a
+    // comfortable real-GPU-measured margin at this test's synthetic
+    // `alpha: 1.0` override).
     assert!(
         new1 <= background,
         "distance 1 must read no darker than the real background — got \
@@ -1157,12 +1197,6 @@ fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
          flat rect did at the same point — a flat band has no falloff, so \
          this is the direct proof the shape fix still holds — got \
          new@0={new0}, old (flat) @0={old0}"
-    );
-    assert!(
-        new1 > old1,
-        "the falloff at distance 1 must read *lighter* than the pre-#481 \
-         flat rect did at the same point — got new@1={new1}, old (flat) \
-         @1={old1}"
     );
 }
 

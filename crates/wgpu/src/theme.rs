@@ -934,8 +934,7 @@ impl Default for WgpuTheme {
                 spread: 0.0,
                 // #507: a floating panel/sheet/toast keeps its pre-#507
                 // symmetric halo — only `card_shadow` below gets the new
-                // directional offset, matching shadcn's own Card-specific
-                // `shadow-sm`.
+                // directional offset.
                 offset_x: 0.0,
                 offset_y: 0.0,
             },
@@ -967,31 +966,38 @@ impl Default for WgpuTheme {
             // scope was "how this pair is painted, not what it's tuned
             // to" — which left this token an order of magnitude too
             // strong/diffuse once #481 gave it a real falloff to paint
-            // with, confirmed by direct measurement against shadcn's own
-            // reference `shadow-sm` (#507).
+            // with, confirmed by direct measurement against the numbers
+            // #507's own issue body specifies below.
             //
             // #507 undoes that now-stale #430 overtune and adds the
             // directional offset #481's real falloff makes legible for the
-            // first time: retuned to shadcn's literal `shadow-sm` CSS
-            // (`0 1px 2px 0 rgb(0 0 0 / 0.05)`, the exact value already
-            // pinned by `examples/shadcn-parity/mikui.css`'s `.btn-outline`
-            // rule, the same Tailwind utility shadcn's Card registry entry
-            // also carries): `blur_radius: 2.0` (CSS blur-radius, taken
-            // directly now that `blur_radius * 0.35` — the same conversion
-            // `shadow` above and every `expand_amount` call site already
-            // uses — gives a real sub-pixel analytic falloff instead of
-            // needing to be inflated to read as anything at all), `spread:
-            // 0.0`, `alpha: 0.05`, `offset_y: 1.0` (CSS `offset-y`; this
-            // renderer's `rect`/`spread`/`offset` all already share one
-            // logical-px space, so the CSS px value carries over with no
-            // extra translation factor — only the *falloff width* needs
-            // the `* 0.35` conversion). Real headless-Chrome/Lavapipe pixel
-            // comparison against the reference couldn't run in the
-            // environment this retune was authored in (no GPU adapter, no
-            // browser) — CI's real `gpu-tests` Lavapipe job is the actual
-            // pixel gate; see `render::card_shadow_vector_gpu`'s updated
-            // tests for the analytically-derived byte predictions this was
-            // checked against by hand.
+            // first time: retuned to `blur_radius: 2.0, spread: 0.0,
+            // alpha: 0.05, offset_y: 1.0` — the issue's cited CSS literal
+            // `0 1px 2px 0 rgb(0 0 0 / 0.05)`, which is the exact value
+            // `examples/shadcn-parity/mikui.css`'s `.btn-outline` rule
+            // already pins (`blur_radius`/`offset_y` taken directly from
+            // the CSS px values now that `blur_radius * 0.35` — the same
+            // conversion `shadow` above and every `expand_amount` call
+            // site already uses — gives a real sub-pixel analytic falloff
+            // instead of needing to be inflated to read as anything at
+            // all; this renderer's `rect`/`spread`/`offset` already share
+            // one logical-px space with CSS, so `offset-y` carries over
+            // with no extra translation factor beyond that `* 0.35` one).
+            //
+            // Naming note: in this repo's pinned Tailwind v4 build (see
+            // `examples/shadcn-parity/build.sh`), that single-layer
+            // `/0.05` value is `shadow-xs`, not `shadow-sm` — Tailwind v4
+            // renamed the v3 scale, and `shadow-sm` now resolves to a
+            // *stronger* two-layer `/0.1` value (the one
+            // `crates/web/styles.css`'s own `.card` rule already carries,
+            // and the one `examples/shadcn-parity/shadcn.html`'s real Card
+            // element's `shadow-sm` class actually resolves to). #507's
+            // issue body cites the weaker `/0.05` number under the
+            // `shadow-sm` name regardless (likely the v3 name, from
+            // memory rather than this fixture) — followed here as written
+            // per the issue's own explicit numbers, not re-derived from
+            // the live fixture; flagged on the issue itself and in this
+            // PR's own description.
             //
             // #442: the `color` literal below is therefore only ever
             // consumed for its alpha — `WgpuTheme::card_elevated` re-derives
@@ -2056,6 +2062,28 @@ mod tests {
     fn card_selected_differs_from_card() {
         let theme = WgpuTheme::default();
         assert_ne!(theme.card().fill, theme.card_selected().fill);
+    }
+
+    /// #507 regression pin: `card_shadow`'s shipped blur/spread/alpha/
+    /// offset, asserted in a plain (non-`gpu-tests`) unit test so a future
+    /// edit can't silently drift the token's magnitude back toward #430's
+    /// pre-#507 overtune without a CPU-only test catching it immediately
+    /// — `render::card_shadow_vector_gpu`'s own pixel-level tests pin the
+    /// same values' real on-screen effect, but only run under `gpu-tests
+    /// + slug` on CI's Lavapipe runner.
+    #[test]
+    fn card_shadow_token_is_pinned_to_shadcn_shadow_sms_literal_css_numbers() {
+        let theme = WgpuTheme::default();
+        assert_eq!(
+            theme.tokens.card_shadow,
+            ShadowStyle {
+                color: Color::rgba(0.0, 0.0, 0.0, 0.05),
+                blur_radius: 2.0,
+                spread: 0.0,
+                offset_x: 0.0,
+                offset_y: 1.0,
+            }
+        );
     }
 
     /// #415: `card()`'s own list-row / inspector-row resolver must keep its
