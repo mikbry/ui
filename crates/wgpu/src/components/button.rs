@@ -16,11 +16,14 @@
 //! `None` for a disabled button — a caller that only ever registers
 //! `hit_rect.map(...)`/`if let Some(hit_rect) = ...` into its hit-test layout
 //! structurally cannot fire a disabled button's action. `focused` draws an
-//! outer ring ([`ButtonStyle::focus_ring_color`]) outset from the button by
-//! [`FOCUS_RING_GAP_PX`] — driven only by this explicit flag, never by mouse
-//! position, so a mouse hover alone never produces a ring. Wiring an actual
-//! keyboard/gamepad focus-traversal manager to set `focused` is tracked
-//! separately (#203); this module only renders the signal it's handed.
+//! outer ring ([`ButtonStyle::focus_ring_color`]) flush against the
+//! button's own edge, [`FOCUS_RING_HALO_WIDTH_PX`] wide — matching shadcn's own
+//! `focus-visible:ring-[3px]` box-shadow convention (zero offset, not an
+//! `outline-offset`-style gap, #480) — driven only by this explicit flag,
+//! never by mouse position, so a mouse hover alone never produces a ring.
+//! Wiring an actual keyboard/gamepad focus-traversal manager to set
+//! `focused` is tracked separately (#203); this module only renders the
+//! signal it's handed.
 //!
 //! When enabled, `hit_rect` is `rect` expanded to at least
 //! [`MIN_TOUCH_TARGET_PX`] on each axis (via
@@ -73,13 +76,34 @@ pub const MIN_TOUCH_TARGET_PX: f32 = 44.0;
 /// `DotSize::diameter` per the theme module's token-sourcing rule.
 pub(crate) const DISABLED_ALPHA_FACTOR: f32 = 0.45;
 
-/// Gap, in px, between the button's own border and the outer focus ring
-/// (#186). Widget-intrinsic geometry, not a themed token — see
-/// [`DISABLED_ALPHA_FACTOR`]'s doc comment.
+/// Gap, in px, [`emit_inset_focus_ring`] leaves between the element's own
+/// edge and where its own stroke begins (#186/#390). Widget-intrinsic
+/// geometry, not a themed token — see [`DISABLED_ALPHA_FACTOR`]'s doc
+/// comment. Unused by [`emit_focus_ring`] (#480): that outset ring now
+/// sits flush against the edge, with no gap — see
+/// [`FOCUS_RING_HALO_WIDTH_PX`].
 const FOCUS_RING_GAP_PX: f32 = 2.0;
 
-/// Stroke width, in px, of the focus ring itself (#186).
+/// Stroke width, in px, of [`emit_inset_focus_ring`]'s ring (#186/#390).
 const FOCUS_RING_WIDTH_PX: f32 = 2.0;
+
+/// Stroke width, in px, of [`emit_focus_ring`]'s outer ring (#480):
+/// shadcn's `focus-visible:ring-[3px]` convention, flush against the
+/// focused element's own edge with no gap (a plain CSS
+/// `box-shadow: 0 0 0 3px …` ring, unlike an `outline-offset`-style gap).
+/// Distinct from [`FOCUS_RING_WIDTH_PX`] — [`emit_inset_focus_ring`]
+/// (#390) keeps its own, pre-existing geometry unchanged; only the
+/// outset Button/`TextField` real-keyboard-focus ring adopts shadcn's
+/// shape here. `pub(crate)` so [`crate::walker::render_text_field`] can
+/// paint the same halo shape for a focused `TextField` (#480).
+pub(crate) const FOCUS_RING_HALO_WIDTH_PX: f32 = 3.0;
+
+/// Alpha shadcn's own focus-ring box-shadow is composited at
+/// (`color-mix(in oklab, var(--ring) 50%, transparent)`, #480) — callers
+/// of [`emit_focus_ring`] scale their ring color by this before passing
+/// it in, rather than painting at full opacity. `pub(crate)` for the same
+/// reason as [`FOCUS_RING_HALO_WIDTH_PX`].
+pub(crate) const FOCUS_RING_HALO_ALPHA: f32 = 0.5;
 
 /// Regions [`button`]/[`button_with`] hand back for the caller to hit-test
 /// and lay out, mirroring [`super::slider::SliderRegions`] (#186).
@@ -128,7 +152,12 @@ pub fn button_with(
         style.stroke_width,
     );
     if focused {
-        emit_focus_ring(scene, rect, style.corner_radius, style.focus_ring_color);
+        emit_focus_ring(
+            scene,
+            rect,
+            style.corner_radius,
+            style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+        );
     }
     let text_style = TextStyle {
         align: TextAlign::Center,
@@ -175,15 +204,22 @@ pub fn button(
     button_with(scene, rect, label_text, state, disabled, focused, &style)
 }
 
-/// Stroke-only ring drawn outside `rect`, leaving a [`FOCUS_RING_GAP_PX`]
-/// gap to the button's own edge. A `Quad` stroke draws *inside* its own
-/// `rect` — from `rect`'s edge inward by `width`, never centred on it (see
-/// `push_rounded_rect_stroke`'s inset-boundary construction, the same
-/// convention [`emit_chrome`]'s triangulated border relies on) — so the
-/// ring's own `rect` is outset by the full `gap + width`: that outer
-/// boundary becomes the ring's *outer* edge, and the inset-by-`width` inner
-/// boundary lands exactly `gap` past the button. `corner_radii` grows by
-/// the same outset so the ring stays concentric with `corner_radius`.
+/// Stroke-only ring drawn outside `rect`, flush against the button's own
+/// edge — shadcn's `focus-visible:ring-[3px]` convention (#480): a plain
+/// `box-shadow` ring has zero offset, unlike an `outline-offset`-style
+/// gap. A `Quad` stroke draws *inside* its own `rect` — from `rect`'s edge
+/// inward by `width`, never centred on it (see `push_rounded_rect_stroke`'s
+/// inset-boundary construction, the same convention [`emit_chrome`]'s
+/// triangulated border relies on) — so the ring's own `rect` is outset by
+/// exactly [`FOCUS_RING_HALO_WIDTH_PX`] (no added gap): that outer boundary
+/// becomes the ring's *outer* edge, and the inset-by-`width` inner boundary
+/// lands exactly on the button's own edge, not past it. `corner_radii`
+/// grows by the same outset so the ring stays concentric with
+/// `corner_radius`. `color` is painted as given — callers scale it by
+/// [`FOCUS_RING_HALO_ALPHA`] (or their own halo alpha, for a `TextField`'s
+/// destructive/invalid ring) before calling, matching shadcn's own
+/// `ring/50` box-shadow (`color-mix(in oklab, var(--ring) 50%,
+/// transparent)`) rather than painting at full opacity.
 /// Always a plain [`Quad`], independent of the `slug` feature: a focus ring
 /// is a decorative affordance, not part of the chrome-fidelity contract
 /// `emit_chrome`'s fork guards (#213).
@@ -195,14 +231,14 @@ pub fn button(
 /// it with, rather than reimplementing the same ring geometry a second
 /// time.
 pub(crate) fn emit_focus_ring(scene: &mut Scene, rect: Rect, corner_radius: f32, color: Color) {
-    let outset = FOCUS_RING_GAP_PX + FOCUS_RING_WIDTH_PX;
+    let outset = FOCUS_RING_HALO_WIDTH_PX;
     scene.quad(Quad {
         rect: rect.expand(outset),
         fill: Color::TRANSPARENT,
         corner_radii: CornerRadii::all(corner_radius + outset),
         stroke: Some(Stroke {
             color,
-            width: FOCUS_RING_WIDTH_PX,
+            width: FOCUS_RING_HALO_WIDTH_PX,
         }),
     });
 }
@@ -785,15 +821,27 @@ mod tests {
         // The ring Quad's own `rect` is its *outer* edge (a `Quad` stroke
         // draws inward from its own `rect`, never centred on it — see
         // `emit_focus_ring`'s doc comment) — so the ring's *inner* edge,
-        // `width` inside that outer `rect`, must land exactly
-        // `FOCUS_RING_GAP_PX` past the button's own edge, not overlap it.
+        // `width` inside that outer `rect`, must land exactly on the
+        // button's own edge (#480: shadcn's flush `ring-[3px]` box-shadow
+        // convention, no `outline-offset`-style gap).
         let stroke = ring.stroke.expect("ring quad must carry a stroke");
         let ring_inner_left = ring.rect.origin.x + stroke.width;
         assert!(
-            (ring_inner_left - (rect.origin.x - FOCUS_RING_GAP_PX)).abs() < 1e-4,
-            "ring's inner edge must sit exactly {FOCUS_RING_GAP_PX}px past the button's own \
-             edge: got {ring_inner_left}, expected {}",
-            rect.origin.x - FOCUS_RING_GAP_PX
+            (ring_inner_left - rect.origin.x).abs() < 1e-4,
+            "ring's inner edge must sit flush with the button's own edge: \
+             got {ring_inner_left}, expected {}",
+            rect.origin.x
+        );
+        assert_eq!(
+            stroke.width, FOCUS_RING_HALO_WIDTH_PX,
+            "ring must be 3px wide (#480)"
+        );
+        let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
+        assert_eq!(
+            stroke.color,
+            style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+            "ring color must be the theme's focus_ring_color at the shadcn \
+             `ring/50` halo alpha, not full opacity (#480)"
         );
         assert_eq!(ring.fill, Color::TRANSPARENT, "the ring must not fill");
         assert!(ring.stroke.is_some(), "the ring must stroke");

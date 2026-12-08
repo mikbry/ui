@@ -247,6 +247,25 @@ pub struct ThemeTokens {
     /// than a derived alpha.
     pub button_default_idle_fill: Color,
     pub button_default_idle_label: Color,
+    /// `ButtonVariant::Default`'s hover/pressed fill+label (#480), split
+    /// off `primary`/`primary_foreground` the same way #424 split
+    /// `input_focus_stroke` off `primary` — `render_button` paints these
+    /// on a plain mouse hover, not just a press (#366), so shadcn's own
+    /// `hover:bg-primary/90` convention (the *same* color as `bg-primary`,
+    /// just more translucent) is the bar: a palette whose `idle_fill`
+    /// deliberately diverges from literal `primary` (true of
+    /// `WgpuTheme::default()`'s own dark palette, #366's doc comment)
+    /// needs its own hover look to match, not a flat reuse of `primary`/
+    /// `primary_foreground` that swaps to a visually unrelated color.
+    /// Defaults to `primary`'s/`primary_foreground`'s own values so
+    /// `WgpuTheme::default()` renders pixel-identical to before this
+    /// split; `examples/shadcn-parity`'s `light_theme()` overrides both to
+    /// a darkened `button_default_idle_fill`/the unchanged
+    /// `button_default_idle_label`, keeping the hover look dark like
+    /// shadcn's own light-mode `hover:bg-primary/90` rather than swapping
+    /// to the near-white dark-mode `primary`.
+    pub button_default_active_fill: Color,
+    pub button_default_active_label: Color,
     pub button_secondary_idle_fill: Color,
     pub button_ghost_idle_fill: Color,
     pub button_ghost_active_fill: Color,
@@ -324,6 +343,17 @@ pub struct ThemeTokens {
     /// to #476, which needs a new selected-text-color field and a
     /// `text_field.rs` render change, not just a `ThemeTokens` value.
     pub input_selection_fill: Color,
+    /// Alpha a focused *invalid* `TextField`'s additive ring (#480) is
+    /// composited at, mirroring [`Self::input_idle_fill_opacity`]'s
+    /// per-theme-token seam (`WgpuTheme` has no light/dark flag by
+    /// design — see that field's own doc comment). shadcn's recipe is
+    /// `aria-invalid:ring-destructive/20` in light mode, brightened to
+    /// `dark:aria-invalid:ring-destructive/40` so the tint stays visible
+    /// against a dark background (#394's own DOM analogue in
+    /// `crates/web/styles.css` carries both). `WgpuTheme::default()`
+    /// (a dark palette) sets this to the `0.4` dark-mode value;
+    /// `examples/shadcn-parity`'s `light_theme()` overrides it to `0.2`.
+    pub input_invalid_focus_ring_alpha: f32,
     /// Recessed-surface tone shared by the slider and progress-bar track.
     pub surface_sunken: Color,
     pub scrollbar_track: Color,
@@ -828,6 +858,11 @@ impl Default for WgpuTheme {
             body_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 1.0), // --foreground: oklch(0.985 0 0)
             button_default_idle_fill: Color::rgba(0.1233, 0.1233, 0.1233, 0.92),
             button_default_idle_label: Color::rgba(0.9333, 0.9333, 0.9333, 0.96),
+            // #480: matches `primary`/`primary_foreground`'s own values,
+            // keeping this dark palette's Default-button hover/press look
+            // pixel-identical to its pre-#480 appearance.
+            button_default_active_fill: Color::rgba(0.898, 0.898, 0.898, 1.0),
+            button_default_active_label: Color::rgba(0.0905, 0.0905, 0.0905, 1.0),
             button_secondary_idle_fill: Color::rgba(0.15, 0.15, 0.15, 0.95),
             button_ghost_idle_fill: Color::rgba(0.16, 0.16, 0.16, 0.96),
             button_ghost_active_fill: Color::rgba(0.22, 0.22, 0.22, 0.96),
@@ -844,6 +879,8 @@ impl Default for WgpuTheme {
             // palette's selection-highlight pixel-identical to its
             // pre-#471 appearance.
             input_selection_fill: Color::rgba(0.898, 0.898, 0.898, 1.0),
+            // #480: shadcn's dark-mode `dark:aria-invalid:ring-destructive/40`.
+            input_invalid_focus_ring_alpha: 0.4,
             surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
             // #426: real shadcn's track wrapper carries no background class
             // at all (fully transparent) — mkui-web's DOM pane agrees in
@@ -1416,9 +1453,9 @@ impl WgpuTheme {
                 idle_fill: self.tokens.button_default_idle_fill,
                 idle_stroke: self.tokens.border.with_alpha(0.14),
                 idle_label: self.tokens.button_default_idle_label,
-                active_fill: self.tokens.primary,
+                active_fill: self.tokens.button_default_active_fill,
                 active_stroke: self.tokens.primary_ring,
-                active_label: self.tokens.primary_foreground,
+                active_label: self.tokens.button_default_active_label,
                 corner_radius,
                 stroke_width,
                 label_style,
@@ -1700,6 +1737,14 @@ mod tests {
             ("primary", tokens.primary),
             ("primary_foreground", tokens.primary_foreground),
             ("primary_ring", tokens.primary_ring),
+            (
+                "button_default_active_fill",
+                tokens.button_default_active_fill,
+            ),
+            (
+                "button_default_active_label",
+                tokens.button_default_active_label,
+            ),
             ("input_focus_stroke", tokens.input_focus_stroke),
             ("input_selection_fill", tokens.input_selection_fill),
             ("muted", tokens.muted),
@@ -2041,6 +2086,8 @@ mod tests {
             body_foreground: Color::rgba(0.15, 0.15, 0.20, 1.0),
             button_default_idle_fill: Color::rgba(0.70, 0.75, 0.90, 1.0),
             button_default_idle_label: Color::rgba(0.02, 0.02, 0.05, 1.0),
+            button_default_active_fill: Color::rgba(0.40, 0.45, 0.70, 1.0),
+            button_default_active_label: Color::rgba(0.95, 0.97, 1.0, 1.0),
             button_secondary_idle_fill: Color::rgba(0.65, 0.68, 0.80, 1.0),
             button_ghost_idle_fill: Color::rgba(0.88, 0.90, 0.95, 1.0),
             button_ghost_active_fill: Color::rgba(0.55, 0.60, 0.80, 1.0),
@@ -2051,6 +2098,7 @@ mod tests {
             input_idle_fill_opacity: 0.5,
             input_focus_stroke: Color::rgba(0.20, 0.60, 1.0, 1.0),
             input_selection_fill: Color::rgba(0.10, 0.50, 0.90, 1.0),
+            input_invalid_focus_ring_alpha: 0.3,
             surface_sunken: Color::rgba(0.80, 0.82, 0.90, 1.0),
             scrollbar_track: Color::rgba(0.75, 0.75, 0.80, 1.0),
             swatch_stroke: Color::rgba(0.30, 0.30, 0.35, 1.0),
@@ -2177,6 +2225,30 @@ mod tests {
                 "text_style_active({variant:?}) did not change on swap"
             );
         }
+    }
+
+    /// #480: `ButtonVariant::Default`'s hover/pressed fill+label must
+    /// resolve from the dedicated `button_default_active_fill`/
+    /// `_active_label` tokens, not a flat reuse of `primary`/
+    /// `primary_foreground` — the bug this split fixes. `alt_theme` sets
+    /// the two pairs to genuinely different colors, so a resolver that
+    /// regressed back to reading `primary`/`primary_foreground` directly
+    /// would be caught here even though both are still plain `Color`
+    /// fields of the same theme.
+    #[test]
+    fn default_button_active_fill_and_label_come_from_their_own_tokens_not_primary() {
+        let theme = alt_theme();
+        let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
+        assert_eq!(style.active_fill, theme.tokens.button_default_active_fill);
+        assert_ne!(
+            style.active_fill, theme.tokens.primary,
+            "must not fall back to the raw `primary` token"
+        );
+        assert_eq!(style.active_label, theme.tokens.button_default_active_label);
+        assert_ne!(
+            style.active_label, theme.tokens.primary_foreground,
+            "must not fall back to the raw `primary_foreground` token"
+        );
     }
 
     /// Regression (Codex round 1 on #205/PR #238): an earlier revision
