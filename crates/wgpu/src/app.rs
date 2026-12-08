@@ -1665,6 +1665,7 @@ impl WgpuApp {
             let regions = crate::components::scroll_area_regions(
                 rect,
                 crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+                self.theme.scroll_area_container().corner_radius,
                 &state,
                 self.theme.scrollbar().min_thumb_len,
             );
@@ -1715,6 +1716,7 @@ impl WgpuApp {
         let regions = crate::components::scroll_area_regions(
             rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            self.theme.scroll_area_container().corner_radius,
             state,
             self.theme.scrollbar().min_thumb_len,
         );
@@ -5643,6 +5645,70 @@ mod tests {
         id
     }
 
+    /// #513 review round 4: `begin_scroll_thumb_drag`/
+    /// `update_scroll_thumb_drag` and `render_scroll_area`'s own paint
+    /// call must read the corner-margined track geometry from the exact
+    /// same `scroll_area_regions` call (same `corner_radius` argument) —
+    /// an earlier version margined only the paint call's viewport
+    /// locally, leaving hit-testing against the un-margined track, so a
+    /// press on the thumb's own visually-drawn center (not just its
+    /// edges) could land outside the un-margined hit rect and fail to
+    /// start a drag at all. Reproduced with the reviewer's own 12-row
+    /// fixture.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn thumb_click_near_its_drawn_trailing_edge_starts_a_drag_even_when_the_track_is_corner_margined(
+    ) {
+        use crate::types::Point;
+
+        let mut app = tall_scroll_area_app(12);
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let content_len = app
+            .scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .expect("a live ScrollArea must report its content length");
+        let state = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        assert!(
+            state.is_scrollable(),
+            "fixture must overflow its 16-unit box for this test to mean anything"
+        );
+
+        let regions = crate::components::scroll_area_regions(
+            scroll_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            app.theme.scroll_area_container().corner_radius,
+            &state,
+            app.theme.scrollbar().min_thumb_len,
+        );
+        // Near the *bottom* of the visually-drawn thumb, not its exact
+        // center — a wrongly un-margined hit rect (review round 4's bug)
+        // starts flush at the track's own top, so its lower bound can
+        // still coincidentally cover a margined thumb's *center*; only a
+        // point near the margined thumb's own trailing edge reliably
+        // falls outside it, matching the reviewer's own y=29 (not the
+        // midpoint) repro on this exact fixture.
+        let near_bottom = Point::new(
+            regions.thumb_rect.origin.x + regions.thumb_rect.size.width * 0.5,
+            regions.thumb_rect.height_end() - 1.0,
+        );
+        app.pointer
+            .update_cursor_raw(near_bottom.x as f64, near_bottom.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+        assert!(
+            app.begin_scroll_thumb_drag(cursor),
+            "a press near the thumb's own visually-drawn trailing edge \
+             must begin a drag: thumb {:?}",
+            regions.thumb_rect
+        );
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn thumb_drag_moves_the_offset_and_preserves_the_grab_point() {
@@ -5668,6 +5734,7 @@ mod tests {
         let regions = crate::components::scroll_area_regions(
             scroll_rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            app.theme.scroll_area_container().corner_radius,
             &state_at_top,
             min_thumb_len,
         );
@@ -5704,6 +5771,7 @@ mod tests {
         let regions_after = crate::components::scroll_area_regions(
             scroll_rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            app.theme.scroll_area_container().corner_radius,
             &state_after,
             min_thumb_len,
         );
@@ -5754,6 +5822,7 @@ mod tests {
         let regions = crate::components::scroll_area_regions(
             scroll_rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            app.theme.scroll_area_container().corner_radius,
             &state,
             min_thumb_len,
         );
@@ -5870,6 +5939,7 @@ mod tests {
         let outer_regions = crate::components::scroll_area_regions(
             outer_rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            app.theme.scroll_area_container().corner_radius,
             &outer_state,
             min_thumb_len,
         );
@@ -5878,6 +5948,7 @@ mod tests {
         let inner_regions = crate::components::scroll_area_regions(
             inner_rect,
             crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            app.theme.scroll_area_container().corner_radius,
             &inner_state,
             min_thumb_len,
         );

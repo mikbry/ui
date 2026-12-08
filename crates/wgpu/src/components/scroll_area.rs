@@ -17,7 +17,7 @@
 
 use crate::scroll::ScrollState;
 use crate::theme::ScrollbarStyle;
-use crate::types::{Point, Rect, Scene, Size};
+use crate::types::{Insets, Point, Rect, Scene, Size};
 
 use super::scrollbar;
 
@@ -39,18 +39,33 @@ pub struct ScrollAreaRegions {
 /// painted (#335: `mikui-wgpu`'s `WgpuApp` drag/keyboard-paging input,
 /// routed against a `ScrollArea`'s thumb) recomputes them through this
 /// function instead, with no `Scene` to draw into.
+///
+/// `corner_radius` (#513 review follow-up) is the enclosing container's own
+/// rounded-corner radius, if any (`0.0` for a square one) — the track is
+/// vertically inset by this much on both ends so the thumb's own (smaller)
+/// pill rounding never pokes past a rounded container's larger rounding at
+/// either scroll extreme. This is the *only* place that margin is computed:
+/// every caller, drawing or hit-testing, must go through this one function
+/// with the same `corner_radius` so neither ever drifts from the other —
+/// an earlier version computed the margined viewport separately at each
+/// paint call site, which left `WgpuApp`'s drag hit-testing (still calling
+/// this function with the bare, un-inset `viewport_rect`) disagreeing with
+/// where the thumb actually drew, making part of a visually-valid thumb
+/// unclickable.
 pub fn scroll_area_regions(
     viewport_rect: Rect,
     track_width: f32,
+    corner_radius: f32,
     state: &ScrollState,
     min_thumb_len: f32,
 ) -> ScrollAreaRegions {
+    let margined_viewport = viewport_rect.inset(Insets::symmetric(0.0, corner_radius.max(0.0)));
     let track_rect = Rect::new(
         Point::new(
-            viewport_rect.width_end() - track_width,
-            viewport_rect.origin.y,
+            margined_viewport.width_end() - track_width,
+            margined_viewport.origin.y,
         ),
-        Size::new(track_width, viewport_rect.size.height),
+        Size::new(track_width, margined_viewport.size.height),
     );
     let thumb_len = state.thumb_len(track_rect.size.height, min_thumb_len);
     let thumb_pos = state.thumb_pos(track_rect.size.height, thumb_len);
@@ -70,15 +85,23 @@ pub fn scroll_area_regions(
 /// track as a `track_width`-wide strip along the viewport's right edge.
 /// `state` supplies the current offset/extent (read-only here — the caller
 /// drives it from wheel/drag/keyboard/gamepad input, then calls this once
-/// per frame to draw).
+/// per frame to draw). `corner_radius` — see [`scroll_area_regions`]'s own
+/// doc comment.
 pub fn scroll_area(
     scene: &mut Scene,
     viewport_rect: Rect,
     track_width: f32,
+    corner_radius: f32,
     state: &ScrollState,
     style: &ScrollbarStyle,
 ) -> ScrollAreaRegions {
-    let regions = scroll_area_regions(viewport_rect, track_width, state, style.min_thumb_len);
+    let regions = scroll_area_regions(
+        viewport_rect,
+        track_width,
+        corner_radius,
+        state,
+        style.min_thumb_len,
+    );
     scrollbar(scene, regions.track_rect, regions.thumb_rect, style);
     regions
 }
@@ -98,7 +121,7 @@ mod tests {
         let mut scene = Scene::new(TypesSize::new(300.0, 400.0));
         let theme = WgpuTheme::default();
         let state = ScrollState::new(1200.0, 400.0);
-        scroll_area(&mut scene, viewport(), 8.0, &state, &theme.scrollbar());
+        scroll_area(&mut scene, viewport(), 8.0, 0.0, &state, &theme.scrollbar());
 
         let quads = scene
             .primitives
@@ -113,7 +136,7 @@ mod tests {
         let mut scene = Scene::new(TypesSize::new(300.0, 400.0));
         let theme = WgpuTheme::default();
         let state = ScrollState::new(1200.0, 400.0);
-        let regions = scroll_area(&mut scene, viewport(), 8.0, &state, &theme.scrollbar());
+        let regions = scroll_area(&mut scene, viewport(), 8.0, 0.0, &state, &theme.scrollbar());
 
         assert_eq!(regions.track_rect.origin.x, 300.0 - 8.0);
         assert_eq!(regions.track_rect.size.width, 8.0);
@@ -127,7 +150,7 @@ mod tests {
         // Content barely exceeds the viewport: thumb should be most of the
         // track, not clamped down to the minimum.
         let state = ScrollState::new(420.0, 400.0);
-        let regions = scroll_area(&mut scene, viewport(), 8.0, &state, &theme.scrollbar());
+        let regions = scroll_area(&mut scene, viewport(), 8.0, 0.0, &state, &theme.scrollbar());
 
         assert!(regions.thumb_rect.size.height > regions.track_rect.size.height * 0.9);
     }
@@ -138,12 +161,19 @@ mod tests {
         let theme = WgpuTheme::default();
 
         let mut state = ScrollState::new(1200.0, 400.0);
-        let regions_top = scroll_area(&mut scene, viewport(), 8.0, &state, &theme.scrollbar());
+        let regions_top = scroll_area(&mut scene, viewport(), 8.0, 0.0, &state, &theme.scrollbar());
         assert_eq!(regions_top.thumb_rect.origin.y, 0.0);
 
         state.scroll_to_end();
         let mut scene2 = Scene::new(TypesSize::new(300.0, 400.0));
-        let regions_bottom = scroll_area(&mut scene2, viewport(), 8.0, &state, &theme.scrollbar());
+        let regions_bottom = scroll_area(
+            &mut scene2,
+            viewport(),
+            8.0,
+            0.0,
+            &state,
+            &theme.scrollbar(),
+        );
         assert_eq!(
             regions_bottom.thumb_rect.origin.y,
             regions_bottom.track_rect.height_end() - regions_bottom.thumb_rect.size.height
@@ -155,12 +185,28 @@ mod tests {
         let mut scene = Scene::new(TypesSize::new(300.0, 400.0));
         let theme = WgpuTheme::default();
         let state = ScrollState::new(100.0, 400.0); // content fits entirely
-        let regions = scroll_area(&mut scene, viewport(), 8.0, &state, &theme.scrollbar());
+        let regions = scroll_area(&mut scene, viewport(), 8.0, 0.0, &state, &theme.scrollbar());
 
         assert_eq!(
             regions.thumb_rect.size.height,
             regions.track_rect.size.height
         );
         assert_eq!(regions.thumb_rect.origin.y, regions.track_rect.origin.y);
+    }
+
+    /// #513 review follow-up: a nonzero `corner_radius` must vertically
+    /// inset the track by that much on both ends — the single source of
+    /// truth every caller (drawing and hit-testing alike) shares, so a
+    /// margined paint can never drift from an un-margined hit-test the
+    /// way two separately computed rects did (review round 4).
+    #[test]
+    fn nonzero_corner_radius_insets_the_track_vertically_on_both_ends() {
+        let mut scene = Scene::new(TypesSize::new(300.0, 400.0));
+        let theme = WgpuTheme::default();
+        let state = ScrollState::new(1200.0, 400.0);
+        let regions = scroll_area(&mut scene, viewport(), 8.0, 8.0, &state, &theme.scrollbar());
+
+        assert_eq!(regions.track_rect.origin.y, 8.0);
+        assert_eq!(regions.track_rect.size.height, 400.0 - 16.0);
     }
 }

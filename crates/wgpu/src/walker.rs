@@ -1867,27 +1867,20 @@ fn render_scroll_area(
         // pokes past the #505 container's larger rounding there
         // (reproduced at the top extreme: (317.5, 1.5) sits inside the
         // thumb but outside the container's 8px corner radius; the
-        // bottom extreme has the same issue). Rather than reshaping the
-        // pill itself (or touching `scroll_area_regions`'s own geometry,
-        // which `WgpuApp`'s drag/wheel hit-testing also calls against the
-        // *un*inset box — a slightly larger grab target than the painted
-        // pill is harmless, unlike a mismatched *smaller* one would be),
-        // draw it against a vertically inset viewport instead: margined
-        // by the container's own corner radius on both ends, which is
-        // always enough clearance regardless of where the thumb
-        // currently sits, since nothing then ever paints within the
-        // corner band at all. `ScrollState::thumb_len`/`thumb_pos` take
-        // the track length as a plain argument (not re-derived from the
-        // state they're called on), so handing them a shorter, inset
-        // track here sizes/positions the drawn thumb correctly within
-        // it without touching `state` or anything else this function
-        // already computed from the real, un-inset `rect`.
+        // bottom extreme has the same issue). `scroll_area_regions`
+        // itself now margins the track vertically by `corner_radius` on
+        // both ends (its own doc comment explains why) — passed straight
+        // through here rather than this call site pre-computing its own
+        // inset viewport, so this paint and `WgpuApp`'s drag/wheel
+        // hit-testing (which calls the same function with the same
+        // value) can never drift apart the way two separately computed
+        // rects (review round 4) did.
         let corner_radius = ctx.theme.scroll_area_container().corner_radius;
-        let scrollbar_viewport = rect.inset(Insets::symmetric(0.0, corner_radius.max(0.0)));
         scroll_area(
             ctx.scene,
-            scrollbar_viewport,
+            rect,
             SCROLLBAR_TRACK_WIDTH_PX,
+            corner_radius,
             &state,
             &scrollbar_style,
         );
@@ -1961,13 +1954,36 @@ fn reinset_hairline_dividers_to_rounded_corners(
     if corner_radius <= 0.0 {
         return;
     }
-    let max_radius = corner_radius
-        .min(rect.size.width * 0.5)
-        .min(rect.size.height * 0.5);
+    // #513 review round 4: clearance is measured against the border's own
+    // *inner* boundary (the content clip rect's rounded silhouette, if it
+    // had one — it's a hard rectangle in practice, but this is the shape
+    // a true rounded clip would cut to), not the outer `rect`/radius the
+    // border itself is painted at. The outer radius is where the border
+    // starts, not where it's safe for content to end — a divider that
+    // only clears the *outer* radius can still land inside the border's
+    // own annular band, between the inner and outer radius (reproduced:
+    // at the fixture's existing 35px-offset repro, point (3.5, 2.5) lies
+    // inside that annulus, overpainting the border, even though it clears
+    // the outer radius's own corner cut). Insetting a rounded rect by a
+    // uniform margin keeps its corners concentric and only shrinks the
+    // radius by that margin — see `render_scroll_area`'s own `push_clip`
+    // call site for why `hairline_px` is the right margin here too.
+    let inner_rect = rect.inset(Insets::all(hairline_px));
+    let inner_radius = (corner_radius - hairline_px).max(0.0);
+    if inner_radius <= 0.0 {
+        return;
+    }
+    let max_radius = inner_radius
+        .min(inner_rect.size.width * 0.5)
+        .min(inner_rect.size.height * 0.5);
     for primitive in primitives.iter_mut() {
         let Primitive::Quad(quad) = primitive else {
             continue;
         };
+        // "Spans full width" is `render_text_borders`'s own painted
+        // signature — flush with the row's full, un-inset leaf width —
+        // checked against the *outer* `rect` regardless of which rect
+        // the resulting clearance is then measured against below.
         let spans_full_width = (quad.rect.origin.x - rect.origin.x).abs() < 0.5
             && (quad.rect.width_end() - rect.width_end()).abs() < 0.5;
         if quad.stroke.is_some()
@@ -1983,8 +1999,8 @@ fn reinset_hairline_dividers_to_rounded_corners(
         // `rounded_corner_inset` only shrinks as the distance from the
         // straight edge grows, so the closer edge always needs at least
         // as much inset as the farther one.
-        let dist_from_top = quad.rect.origin.y - rect.origin.y;
-        let dist_from_bottom = rect.height_end() - quad.rect.height_end();
+        let dist_from_top = quad.rect.origin.y - inner_rect.origin.y;
+        let dist_from_bottom = inner_rect.height_end() - quad.rect.height_end();
         let inset = if dist_from_top < max_radius {
             rounded_corner_inset(dist_from_top.max(0.0), max_radius)
         } else if dist_from_bottom < max_radius {
@@ -1995,8 +2011,8 @@ fn reinset_hairline_dividers_to_rounded_corners(
         if inset <= 0.0 {
             continue;
         }
-        quad.rect.origin.x += inset;
-        quad.rect.size.width = (quad.rect.size.width - inset * 2.0).max(0.0);
+        quad.rect.origin.x = inner_rect.origin.x + inset;
+        quad.rect.size.width = (inner_rect.size.width - inset * 2.0).max(0.0);
     }
 }
 
@@ -4265,6 +4281,59 @@ mod tests {
                  the box's right edge: {divider:?} vs box {scroll_rect:?}"
             );
         }
+    }
+
+    /// #513 review round 4: clearing the *outer* radius (the test above)
+    /// isn't enough — a divider must also clear the border's own inner
+    /// boundary (inset by the hairline, with a correspondingly smaller
+    /// radius), or it still lands inside the border's own annular band
+    /// and overpaints it. Mirrors the fixture above at the same 35px
+    /// offset: the reviewer's own repro point (3.5, 2.5) — inside the
+    /// annulus between the inner 7px and outer 8px radius — must no
+    /// longer be covered by any divider.
+    #[test]
+    fn scroll_area_divider_near_a_scrolled_corner_no_longer_overlaps_the_border_annulus() {
+        let mut area = ScrollArea::new().class("h-48 w-80");
+        for n in 1..=10 {
+            let class = if n < 10 {
+                "text-sm py-2 px-3 border-b"
+            } else {
+                "text-sm py-2 px-3"
+            };
+            area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
+        }
+        let core = CoreMikui::new().child(area);
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        let mut offsets = HashMap::new();
+        offsets.insert(scroll_id, 35.0);
+        let out = walk_with_scroll_offsets(&core, &offsets);
+
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea has a layout rect")
+            .rect;
+        let theme = WgpuTheme::default();
+        let border_color = theme.tokens.border;
+        let probe = Point::new(scroll_rect.origin.x + 3.5, scroll_rect.origin.y + 2.5);
+
+        let covering_divider = out.scene.primitives.iter().find(|p| match p {
+            Primitive::Quad(q) if q.fill == border_color && q.stroke.is_none() => {
+                q.rect.origin.x <= probe.x
+                    && probe.x <= q.rect.width_end()
+                    && q.rect.origin.y <= probe.y
+                    && probe.y <= q.rect.height_end()
+            }
+            _ => false,
+        });
+        assert!(
+            covering_divider.is_none(),
+            "no divider must cover {probe:?} — it lies inside the border's \
+             own annulus at this box's rounded corner, not past it: \
+             covering divider {covering_divider:?}, box {scroll_rect:?}"
+        );
     }
 
     /// #513 review follow-up: the #505 border paints entirely *inside*
