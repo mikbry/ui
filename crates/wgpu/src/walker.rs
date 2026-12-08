@@ -148,8 +148,8 @@ use crate::theme::{
     WgpuTheme,
 };
 use crate::types::{
-    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
-    Scene, Size, Stroke, Text, TextAlign, TextStyle,
+    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Insets, Point, Primitive, Quad,
+    Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
 /// One interactive region or inert blocker collected during the walk. The
@@ -1751,7 +1751,18 @@ fn render_scroll_area(
     // nothing else shares the window). The scrollbar chrome below is
     // painted *after* `pop_clip`, unclipped — it is always laid out inside
     // `rect` already, so the clip would be a no-op for it anyway.
-    ctx.scene.push_clip(rect);
+    //
+    // #513 review follow-up: clipped to `rect` *inset by the border's own
+    // stroke width*, not `rect` itself — `card`'s border above paints
+    // entirely inside `rect` (see `tessellate_quad`/
+    // `push_rounded_rect_fill_and_stroke`: the stroke is an inward band,
+    // never centered on or outside the edge), so a bare `push_clip(rect)`
+    // would let scrolled content paint straight over those border pixels
+    // on the box's straight edges, same as a CSS `overflow: hidden` box
+    // would clip to its own padding box (inside the border), never its
+    // border box.
+    let hairline = ctx.theme.tokens.spacing.stroke_width_hairline;
+    ctx.scene.push_clip(rect.inset(Insets::all(hairline)));
     let hits_start = ctx.hits.len();
     let primitives_start = ctx.scene.primitives.len();
     walk_children(
@@ -1850,9 +1861,32 @@ fn render_scroll_area(
     // shorter-than-its-box `ScrollArea` paints no chrome at all.
     let scrollbar_style = ctx.theme.scrollbar();
     if state.is_scrollable() {
+        // #513 review follow-up: the track/thumb are pill-shaped quads
+        // flush with the container's own right edge (#194) — at either
+        // scroll extreme, the thumb's own (smaller) pill rounding still
+        // pokes past the #505 container's larger rounding there
+        // (reproduced at the top extreme: (317.5, 1.5) sits inside the
+        // thumb but outside the container's 8px corner radius; the
+        // bottom extreme has the same issue). Rather than reshaping the
+        // pill itself (or touching `scroll_area_regions`'s own geometry,
+        // which `WgpuApp`'s drag/wheel hit-testing also calls against the
+        // *un*inset box — a slightly larger grab target than the painted
+        // pill is harmless, unlike a mismatched *smaller* one would be),
+        // draw it against a vertically inset viewport instead: margined
+        // by the container's own corner radius on both ends, which is
+        // always enough clearance regardless of where the thumb
+        // currently sits, since nothing then ever paints within the
+        // corner band at all. `ScrollState::thumb_len`/`thumb_pos` take
+        // the track length as a plain argument (not re-derived from the
+        // state they're called on), so handing them a shorter, inset
+        // track here sizes/positions the drawn thumb correctly within
+        // it without touching `state` or anything else this function
+        // already computed from the real, un-inset `rect`.
+        let corner_radius = ctx.theme.scroll_area_container().corner_radius;
+        let scrollbar_viewport = rect.inset(Insets::symmetric(0.0, corner_radius.max(0.0)));
         scroll_area(
             ctx.scene,
-            rect,
+            scrollbar_viewport,
             SCROLLBAR_TRACK_WIDTH_PX,
             &state,
             &scrollbar_style,
@@ -4233,6 +4267,76 @@ mod tests {
         }
     }
 
+    /// #513 review follow-up: the #505 border paints entirely *inside*
+    /// `rect` (`tessellate_quad`'s stroke bands, or the vector lane's
+    /// inward ring — see `render_scroll_area`'s own `push_clip` call site
+    /// doc comment), so clipping content to the bare, un-inset `rect`
+    /// would let a row's divider paint straight over that border the
+    /// instant its scroll position lines the divider up with the box's
+    /// own top/bottom edge — not just near a rounded corner (the
+    /// previous test above), but anywhere along the straight edge too.
+    /// Mirrors the fixture above, scrolled so row 1's divider (unscrolled
+    /// content y 37..38) lands at screen y 0..1 — exactly the border's
+    /// own hairline band.
+    #[test]
+    fn scroll_area_divider_flush_with_the_straight_edge_no_longer_overlaps_the_border() {
+        let mut area = ScrollArea::new().class("h-48 w-80");
+        for n in 1..=10 {
+            let class = if n < 10 {
+                "text-sm py-2 px-3 border-b"
+            } else {
+                "text-sm py-2 px-3"
+            };
+            area = area.child(CoreText::new(format!("Item {n:02}")).class(class));
+        }
+        let core = CoreMikui::new().child(area);
+        let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+        let mut offsets = HashMap::new();
+        offsets.insert(scroll_id, 37.0);
+        let out = walk_with_scroll_offsets(&core, &offsets);
+
+        let scroll_rect = out
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea has a layout rect")
+            .rect;
+        let theme = WgpuTheme::default();
+        let border_color = theme.tokens.border;
+        let hairline = theme.tokens.spacing.stroke_width_hairline;
+        let clip_rect = scroll_rect.inset(Insets::all(hairline));
+
+        let push_idx = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushClip(r) if *r == clip_rect))
+            .expect("render_scroll_area must open its border-inset clip scope");
+
+        let divider = out.scene.primitives[push_idx..]
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.fill == border_color && q.stroke.is_none() => Some(*q),
+                _ => None,
+            })
+            .find(|q| (q.rect.origin.y - scroll_rect.origin.y).abs() < 1.5)
+            .expect(
+                "precondition: at this 37px offset row 1's divider must land \
+                 flush with the box's own top edge, or this test isn't \
+                 exercising the #513 bug at all",
+            );
+
+        let visible_overlap = divider.rect.intersect(clip_rect);
+        assert!(
+            visible_overlap.size.height <= 0.0 || visible_overlap.size.width <= 0.0,
+            "a divider flush with the box's top edge must be entirely \
+             scissored away by the border-inset clip, not painted over the \
+             border itself: divider {divider:?}, clip {clip_rect:?}, \
+             overlap {visible_overlap:?}"
+        );
+    }
+
     /// #328: `NodeKind::ScrollArea` paints the promoted scrollbar chrome
     /// (via `components::scroll_area`/`scrollbar`, #194) and clamps its
     /// own box to an explicit `h-16`, while every child still renders in
@@ -4305,6 +4409,86 @@ mod tests {
              box bottom {}",
             last_text_bottom,
             scroll_layout.rect.height_end()
+        );
+    }
+
+    /// #513 review follow-up: the scrollbar thumb is a pill-shaped quad
+    /// flush with the `ScrollArea` container's own right edge (#194) — at
+    /// either scroll extreme, its own (smaller) pill rounding still poked
+    /// past the #505 container's larger 8px corner rounding there.
+    /// Checked at both extremes, since the reviewer noted the bottom one
+    /// has the same issue as the top.
+    #[test]
+    fn scrollbar_thumb_stays_clear_of_the_rounded_container_corners_at_both_scroll_extremes() {
+        fn thumb_quad(out: &WalkOutput, theme: &WgpuTheme) -> Quad {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q)
+                        if q.fill == theme.tokens.border
+                            && q.corner_radii != CornerRadii::all(0.0) =>
+                    {
+                        Some(*q)
+                    }
+                    _ => None,
+                })
+                .expect("a scrollable ScrollArea must paint a thumb quad")
+        }
+
+        let fixture = || {
+            CoreMikui::new().child(
+                ScrollArea::new().class("h-16").child(
+                    View::new()
+                        .child(CoreText::new("line one"))
+                        .child(CoreText::new("line two"))
+                        .child(CoreText::new("line three"))
+                        .child(CoreText::new("line four"))
+                        .child(CoreText::new("line five")),
+                ),
+            )
+        };
+        let theme = WgpuTheme::default();
+        let corner_radius = theme.scroll_area_container().corner_radius;
+        assert!(
+            corner_radius > 0.0,
+            "precondition: the container style itself must carry a nonzero radius"
+        );
+
+        let core_top = fixture();
+        let scroll_id = core_top
+            .tree()
+            .get(core_top.tree().root())
+            .unwrap()
+            .children[0];
+        let out_top = walk(&core_top);
+        let scroll_rect = out_top
+            .layouts
+            .iter()
+            .find(|l| l.node == scroll_id)
+            .expect("ScrollArea has a layout rect")
+            .rect;
+        let thumb_top = thumb_quad(&out_top, &theme);
+        assert!(
+            thumb_top.rect.origin.y >= scroll_rect.origin.y + corner_radius - 0.01,
+            "at the top scroll extreme the thumb must not reach into the \
+             top corner band: thumb {thumb_top:?} vs box {scroll_rect:?}"
+        );
+
+        let core_bottom = fixture();
+        let scroll_id_bottom = core_bottom
+            .tree()
+            .get(core_bottom.tree().root())
+            .unwrap()
+            .children[0];
+        let mut offsets = HashMap::new();
+        offsets.insert(scroll_id_bottom, 10_000.0);
+        let out_bottom = walk_with_scroll_offsets(&core_bottom, &offsets);
+        let thumb_bottom = thumb_quad(&out_bottom, &theme);
+        assert!(
+            thumb_bottom.rect.height_end() <= scroll_rect.height_end() - corner_radius + 0.01,
+            "at the bottom scroll extreme the thumb must not reach into \
+             the bottom corner band: thumb {thumb_bottom:?} vs box {scroll_rect:?}"
         );
     }
 
@@ -4493,7 +4677,9 @@ mod tests {
     /// `own_rect.size.height` floor) rather than landing on a delicate
     /// exact-cancellation boundary — the assertion below doesn't depend on
     /// matching an exact pixel value, just on the outer's track actually
-    /// existing at its own full height.
+    /// existing at its own full height (less the #513 corner-radius margin
+    /// its drawn track is now vertically inset by, see that fix's own call
+    /// site).
     #[test]
     fn nested_scroll_area_scrollbar_is_not_hidden_by_an_inner_scroll_offset() {
         let core = CoreMikui::new().child(
@@ -4529,10 +4715,17 @@ mod tests {
         let scroll_offsets = HashMap::from([(inner_id, 1_000_000.0_f32)]);
         let out = walk_with_scroll_offsets(&core, &scroll_offsets);
 
+        // #513 review follow-up: the track is now drawn against a
+        // vertically inset viewport (margined by the #505 container's own
+        // corner radius on both ends, so the thumb never pokes past a
+        // rounded corner) — its painted height is shorter than the box's
+        // own by twice that margin, not equal to it.
+        let corner_radius = WgpuTheme::default().scroll_area_container().corner_radius;
+        let expected_track_height = outer_rect.size.height - corner_radius * 2.0;
         let outer_track_exists = out.scene.primitives.iter().any(|p| {
             matches!(p, Primitive::Quad(q) if
                 (q.rect.size.width - SCROLLBAR_TRACK_WIDTH_PX).abs() < 0.5
-                    && (q.rect.size.height - outer_rect.size.height).abs() < 0.5)
+                    && (q.rect.size.height - expected_track_height).abs() < 0.5)
         });
         assert!(
             outer_track_exists,
@@ -4983,10 +5176,14 @@ mod tests {
     /// content over that sibling. Checked at the `Scene::primitives` level
     /// (the same level every other render-output test in this module
     /// works at) rather than with a GPU pixel readback: `render_scroll_area`
-    /// must bracket its whole subtree in a `PushClip(own_rect)` /
-    /// `PopClip` pair, which is what the renderer's ordered command path
-    /// (`render_command::RenderLane::Clip`) turns into an actual GPU
-    /// scissor rect at draw time (see `render::mod`'s `scissor_rect_px`).
+    /// must bracket its whole subtree in a `PushClip(own_rect_inset_by_the_
+    /// border)` / `PopClip` pair, which is what the renderer's ordered
+    /// command path (`render_command::RenderLane::Clip`) turns into an
+    /// actual GPU scissor rect at draw time (see `render::mod`'s
+    /// `scissor_rect_px`). Inset by the border's own hairline width (#513
+    /// review follow-up), not the bare box — see this function's own
+    /// `push_clip` call site for why a bare `own_rect` would let scrolled
+    /// content paint over the #505 border itself.
     #[test]
     fn render_scroll_area_brackets_its_subtree_in_a_clip_scope_bounded_to_its_own_box() {
         let core = CoreMikui::new()
@@ -5017,12 +5214,17 @@ mod tests {
             .expect("ScrollArea must have its own layout entry")
             .rect;
 
+        let hairline = WgpuTheme::default().tokens.spacing.stroke_width_hairline;
+        let expected_clip_rect = scroll_rect.inset(Insets::all(hairline));
         let push_idx = out
             .scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::PushClip(r) if *r == scroll_rect))
-            .expect("render_scroll_area must open a clip scope bounded to its own box");
+            .position(|p| matches!(p, Primitive::PushClip(r) if *r == expected_clip_rect))
+            .expect(
+                "render_scroll_area must open a clip scope bounded to its own box, inset by \
+                 the border's own hairline width",
+            );
         let pop_idx = out.scene.primitives[push_idx..]
             .iter()
             .position(|p| matches!(p, Primitive::PopClip))
