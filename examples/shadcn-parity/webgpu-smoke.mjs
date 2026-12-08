@@ -174,6 +174,18 @@ function canvasBackgroundIsDark(dom) {
   return (r + g + b) / 3 < 0.5;
 }
 
+// #518: the inline `style="top: …px; bottom: auto"` webgpu.html's own
+// `positionResultFromContentHeight` writes onto `#result` from
+// `#mikui-canvas`'s `data-content-height` attribute (CanvasApp::
+// rebuild_and_render's write) — `null` if that script never got far
+// enough to write it (mount never resolved, or WebGPU unsupported), in
+// which case `#result` stays at the CSS fallback `bottom: 0` with no
+// inline `top` at all.
+function resultTopPx(dom) {
+  const match = dom.match(/<pre id="result"[^>]*\bstyle="[^"]*top:\s*([\d.]+)px/);
+  return match ? Number(match[1]) : null;
+}
+
 try {
   const chrome = chromeBinary();
   const chromeVersion = execFileSync(chrome, ['--version'], { encoding: 'utf8' }).trim();
@@ -833,6 +845,43 @@ try {
       throw new Error(`expected Home to jump the ScrollArea's offset back to zero, got data-scroll-area-home-reached-zero="${homeReachedZero}"\n${dom}`);
     }
     console.log('PASS: Arrow/Page Up/Down/Home/End actually page a Tab-focused ScrollArea, consuming the event instead of falling through to page scroll');
+  }
+
+  // 22. `#result`'s vertical position regression (#518): at a viewport
+  // taller than this fixture's actual content (900x1000 — shadcn.html's
+  // own reference measures its in-flow `#result` at y≈711 for this exact
+  // size), `#result` must land at the mounted content's own bottom edge
+  // (`data-content-height`, CanvasApp::rebuild_and_render's write, CSS
+  // px — see that method's own doc comment), not the viewport's/
+  // `canvas.height`'s. `canvas.height` stays pinned to the *viewport*
+  // whenever content is shorter than it (`growth_target`'s own doc) — the
+  // exact bug #518 reports: positioning `#result` from that instead would
+  // leave it at the viewport's bottom, ~280px below where this check
+  // expects it. A viewport taller than the content (unlike check 5's
+  // short-window growth check, which wants the opposite) is what actually
+  // exercises this: at a viewport shorter than the content, `canvas.height`
+  // and the real content height coincide, masking the bug entirely.
+  {
+    const dom = await dumpDom(chrome, base, { windowSize: '900,1000' });
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`900x1000 run did not mount cleanly\n${dom}`);
+    }
+    const contentHeight = Number(dataAttr(dom, 'content-height'));
+    if (!Number.isFinite(contentHeight) || contentHeight <= 0) {
+      throw new Error(`expected CanvasApp::rebuild_and_render to have written a positive data-content-height onto #mikui-canvas (#518), got data-content-height="${dataAttr(dom, 'content-height')}"\n${dom}`);
+    }
+    const resultTop = resultTopPx(dom);
+    if (resultTop === null) {
+      throw new Error(`expected webgpu.html's own script to have written an inline style="top: …px" onto #result from data-content-height (#518), got none\n${dom}`);
+    }
+    if (Math.abs(resultTop - contentHeight) > 1) {
+      throw new Error(`expected #result's top (${resultTop}px) to match the mounted content's own data-content-height (${contentHeight}px) within a px, got a ${Math.abs(resultTop - contentHeight)}px gap\n${dom}`);
+    }
+    const size = canvasSize(dom);
+    if (!size || resultTop >= size.height - 1) {
+      throw new Error(`expected #result's top (${resultTop}px) to land well above the canvas's own backing-store height (${size?.height}px) -- content must be shorter than the viewport for this check to actually exercise #518's bug (a viewport-pinned canvas.height coinciding with the real content height otherwise)\n${dom}`);
+    }
+    console.log(`PASS: #result's vertical position (top: ${resultTop}px) tracks the mounted content's actual height (${contentHeight}px), not the viewport/canvas.height (${size.height}px), at a 900x1000 window with shorter-than-viewport content`);
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

@@ -89,6 +89,16 @@
      reading as visibly misaligned against shadcn.html's reference, whose
      `body { padding: 24px }` gives its own `#result` the matching inset
      for free. */
+  /* #518: `bottom: 0` is only the pre-mount/unsupported-WebGPU fallback —
+     the position `#429`'s comment above justifies keeping this element
+     out of flow in the first place (no in-flow sibling, so no spurious
+     page-level scrollbar). Once a frame has actually mounted, this
+     page's own script overrides `top`/`bottom` from
+     `#mikui-canvas`'s `data-content-height` (CanvasApp::
+     rebuild_and_render's write, see that method's doc for why
+     `canvas.height` itself can't be read for this instead), landing at
+     the mounted content's own bottom edge the way shadcn.html's in-flow
+     `#result` does — not the viewport's. */
   #result {
     position: fixed; left: 24px; bottom: 0;
     font-size: 1em;
@@ -111,6 +121,36 @@
     const fallback = document.querySelector('#fallback');
     const result = document.querySelector('#result');
     const params = new URLSearchParams(location.search);
+
+    // #518: `#result` is `position: fixed` (see the `#429` comment above)
+    // so it has no normal in-flow way to land at the mounted content's own
+    // bottom edge the way shadcn.html's in-flow `#result` does — it must be
+    // positioned explicitly instead. `canvas.height` (the HTML attribute)
+    // can't be read for this: `#mikui-canvas` is `height: 100vh;
+    // min-height: 100vh` (`#374`'s own comment above), and
+    // `CanvasApp::rebuild_and_render`'s write to it is grow-only and never
+    // shrinks below the viewport, so whenever the mounted content is
+    // *shorter* than the viewport that attribute still reflects the
+    // viewport's height, not the content's. `data-content-height`
+    // (`rebuild_and_render`'s own write, CSS px already — see that
+    // method's doc comment) is the one value that actually carries this,
+    // so this reads that instead of `canvas.height`/`getBoundingClientRect`.
+    function positionResultFromContentHeight() {
+      const contentHeight = Number(canvas.dataset.contentHeight);
+      if (!Number.isFinite(contentHeight)) return;
+      result.style.top = `${contentHeight}px`;
+      result.style.bottom = 'auto';
+    }
+    // `rebuild_and_render` writes `data-content-height` on every render
+    // (mount's first frame included, and any later one a resize or input
+    // might trigger) — a `MutationObserver` on that one attribute keeps
+    // `#result` from ever drifting stale relative to whatever the most
+    // recent render actually measured, rather than a one-shot read right
+    // after `canvas_start()` below that would miss a later change.
+    new MutationObserver(positionResultFromContentHeight).observe(canvas, {
+      attributes: true,
+      attributeFilter: ['data-content-height'],
+    });
 
     // #484 review: `canvas_start` (Rust, below) reads this page's own
     // `?theme=` for its *own* initial GPU-canvas palette and installs its
