@@ -1913,11 +1913,17 @@ fn render_scroll_area(
     // `emit_focus_ring` call and `render_text_field`'s `emit_focus_ring`
     // call both already apply, which is why the focused list's ring read
     // as "wrong" (too solid/heavy) regardless of theme.
+    //
+    // #513 review round 5: the radius argument predates the #505 rounded
+    // container — `emit_inset_focus_ring` already shrinks whatever
+    // `corner_radius` it's handed by its own inset (clamped to 0), so a
+    // bare `0.0` drew a square-cornered ring that overlapped the
+    // container's own rounded corners instead of following them.
     if !node.children.is_empty() && ctx.focused_node == Some(node.id) {
         emit_inset_focus_ring(
             ctx.scene,
             rect,
-            0.0,
+            ctx.theme.scroll_area_container().corner_radius,
             scrollbar_style
                 .focus_ring_color
                 .multiply_alpha(FOCUS_RING_HALO_ALPHA),
@@ -6952,6 +6958,19 @@ mod tests {
             scroll_rect
         );
         assert!(ring.stroke.is_some(), "the ring must stroke");
+        // #513 review round 5: the ring used to always pass a bare `0.0`
+        // corner radius, predating the #505 rounded container — drawing
+        // a square-cornered ring that overlapped the container's own
+        // rounded corners. `emit_inset_focus_ring` shrinks whatever
+        // radius it's handed by its own gap, so a nonzero result here
+        // confirms the container's real radius is reaching it, not just
+        // that *some* ring exists.
+        assert!(
+            ring.corner_radii.top_left > 0.0,
+            "the ring must follow the container's own rounded corners, \
+             not draw square ones: {:?}",
+            ring.corner_radii
+        );
 
         // #390 review round 2's other named scenario (besides nesting,
         // covered separately below): a ScrollArea flush against the

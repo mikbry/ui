@@ -5709,6 +5709,92 @@ mod tests {
         );
     }
 
+    /// #513 review round 5: a compact `ScrollArea` (so short its drawn
+    /// track, margined for the #505 container's rounded corners, had
+    /// little room to begin with) combined with significantly overflowing
+    /// content used to clamp the thumb to literally the *entire* margined
+    /// track — leaving zero drag travel despite there being real content
+    /// to scroll to. Reproduced with the reviewer's own numbers: a 32px
+    /// `ScrollArea`, content overflowing it by well over 10x.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn thumb_drag_still_has_travel_in_a_compact_corner_margined_scroll_area() {
+        use crate::types::Point;
+        use mikui_core::components::{Mikui as CoreMikui, ScrollArea, Text as CoreText, View};
+
+        let mut content = View::new();
+        for i in 0..20 {
+            content = content.child(CoreText::new(format!("line {i}")));
+        }
+        let core = CoreMikui::new().child(ScrollArea::new().class("h-8").child(content));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        let content_len = app
+            .scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .expect("a live ScrollArea must report its content length");
+        assert!(
+            content_len > scroll_rect.size.height * 5.0,
+            "precondition: content must significantly overflow this compact \
+             box, or this test isn't exercising the #513 bug at all: \
+             content_len={content_len}, box={scroll_rect:?}"
+        );
+
+        let state = crate::scroll::ScrollState::new(content_len, scroll_rect.size.height);
+        assert!(state.is_scrollable());
+        let regions = crate::components::scroll_area_regions(
+            scroll_rect,
+            crate::walker::SCROLLBAR_TRACK_WIDTH_PX,
+            app.theme.scroll_area_container().corner_radius,
+            &state,
+            app.theme.scrollbar().min_thumb_len,
+        );
+        assert!(
+            regions.thumb_rect.size.height < regions.track_rect.size.height - 0.5,
+            "the thumb must leave genuine drag travel even in a compact, \
+             corner-margined ScrollArea: thumb {:?}, track {:?}",
+            regions.thumb_rect,
+            regions.track_rect
+        );
+
+        // Drag from the thumb's own top toward the track's end and
+        // confirm the scroll offset actually moves off zero — not just
+        // that the geometry *could* allow it.
+        let grab = Point::new(
+            regions.thumb_rect.origin.x + 1.0,
+            regions.thumb_rect.origin.y + 1.0,
+        );
+        app.pointer.update_cursor_raw(grab.x as f64, grab.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+        assert!(app.begin_scroll_thumb_drag(cursor));
+
+        let moved = Point::new(grab.x, grab.y + regions.track_rect.size.height);
+        app.pointer
+            .update_cursor_raw(moved.x as f64, moved.y as f64);
+        let cursor = app
+            .pointer
+            .cursor_logical(app.cursor_scale_factor())
+            .unwrap();
+        assert!(app.update_scroll_thumb_drag(cursor));
+
+        let offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        assert!(
+            offset > 0.0,
+            "dragging the thumb toward the track's end must move the \
+             scroll offset off zero, not leave it stuck: got {offset}"
+        );
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn thumb_drag_moves_the_offset_and_preserves_the_grab_point() {
