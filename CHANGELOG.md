@@ -191,6 +191,44 @@ breaking changes can land on minor bumps).
 - **Real OS clipboard copy/cut/paste for a focused `TextField` on both backends (#447), superseding #317's clipboard bullet.** Ctrl/Cmd+C/X/V did nothing on web or native even though `TextEditState::copy`/`cut`/`paste` (#185) already existed and were tested — nothing wired a real clipboard to them. The issue's original framing assumed wiring `arboard`/`navigator.clipboard` directly into `crates/wgpu/src/app.rs`/`crates/web/src/canvas.rs`; an architecture correction redirected this through `mikui-core`'s existing `PlatformHost` trait (`crates/core/src/platform.rs`, from closed #206) instead, which neither backend had started consuming and which was missing a paste/read method. `PlatformHost` gains `paste_from_clipboard`/`copy_to_clipboard_then`, both callback-based (not a direct `Result` return) because a web host's real clipboard access is `Promise`-based — `copy_to_clipboard` itself is unchanged, kept for the pure-copy case that never depends on the write's outcome. `WgpuApp`/the web `CanvasApp` each gain a `platform_host` seam (`WgpuApp::set_platform_host`, `Mikui::with_platform_host` on both `mikui-wgpu`'s own high-level `Mikui` and the top-level `mikui` facade); `WgpuApp` defaults to no host configured (not `NoopPlatformHost`) so an unconfigured app's Ctrl/Cmd+C/X/V stay the pre-#447 no-op instead of silently reaching an always-succeeding clipboard. `mikui-web`'s canvas ships its own `WebClipboardHost` (`navigator.clipboard`, feature-detected); `native-showcase` adds an `arboard`-backed demo (`default-features = false`, evaluated for maintenance/transitive footprint same as #201's SVG work applied before banning svgtypes/usvg in `deny.toml`) — its `clipboard-win`/`error-code` Windows-only transitives are BSL-1.0, scoped into `deny.toml` via `licenses.exceptions` for exactly those two crates. Ctrl+X on both backends only deletes the selection once the clipboard write has actually succeeded (not merely been dispatched) — both defer the delete to `copy_to_clipboard_then`'s completion callback, re-checked against a snapshot of the selection taken at keypress so a selection that changed while the write was in flight isn't blindly deleted; a dispatch that reports success but whose completion later fails (or, on web, a write deferred until its `Promise` resolves) now correctly leaves the field untouched too, rather than deleting on the strength of dispatch alone. An empty paste (`navigator.clipboard.readText()` resolving to `""` when the real clipboard holds only an image or a file) is also a no-op rather than deleting a selection and inserting nothing, and on native the same empty-paste guard now applies even though no `PlatformHost` this crate ships can trigger it today. Ctrl/Cmd+V's paste on both backends is now also re-checked against a snapshot of the focused field taken at keypress before it's applied — mirroring Ctrl+X's existing cut snapshot — so a paste that outlives a refocus to a different field (while the async web read, or a future async native read, is still in flight) can no longer land in the wrong field. Native's Ctrl/Cmd+C/X/V now match on the logical key (`winit::keyboard::Key::Character`, layout-aware) instead of the physical key position (`PhysicalKey::Code`, QWERTY-labeled regardless of the active layout) — the latter made the shortcuts fail to copy/cut/paste at all on a non-QWERTY layout (Dvorak, AZERTY, …), since the physical key position matched didn't necessarily type 'c'/'x'/'v' under that layout. Web was unaffected; its keydown handling already read the DOM's layout-aware `key` string.
 
 ### Fixed
+- **`mikui-wgpu`'s `card_shadow` token was still roughly an order of
+  magnitude too strong/diffuse vs. shadcn's near-invisible reference
+  shadow, and had no directional offset at all (#507).** #481 fixed the
+  shadow's falloff *shape* (hard edge → a real analytic gradient) without
+  retuning `card_shadow`'s own magnitude, by design — but that token's
+  `blur_radius: 10.0, spread: 2.0, alpha: 0.35` had been tuned by
+  #430/#442 specifically to compensate for the pre-#481 hard-edge bug
+  ("the only lever available was making the flat band wide/opaque enough
+  to read as a shadow", per `theme.rs`'s own doc at the time) — direct
+  measurement against the issue's cited reference (`0 1px 2px 0
+  rgb(0 0 0 / 0.05)`) confirmed the now-stale overtune painted a large,
+  symmetric, diffuse halo wrapping the whole card instead of a barely-
+  visible, bottom-weighted sliver. Fixed in two parts: (1) `ShadowStyle`
+  (and the `Shadow` primitive it feeds) gained `offset_x`/`offset_y`
+  fields — a type-level change threaded through `render::shadow::
+  shadow_vertices`, which now translates the quad/`local_pos` reference
+  origin by the offset before anything else runs, so `shadow.wgsl`'s own
+  SDF math needed no change at all (it only ever sees a position relative
+  to that already-shifted origin, never an absolute coordinate); every
+  pre-#507 call site passes `0.0, 0.0`, reproducing the old symmetric-
+  expansion-only shape bit-for-bit. (2) `card_shadow` retuned to
+  `blur_radius: 2.0, spread: 0.0, alpha: 0.05, offset_y: 1.0` — taking
+  the CSS blur-radius/offset values directly now that `blur_radius *
+  0.35` (the same falloff conversion `shadow`/every `expand_amount` call
+  site already used) gives a real, if now sub-pixel, analytic falloff
+  instead of needing to be inflated to read as anything at all (see
+  `theme.rs`'s `card_shadow` doc for a naming note: this repo's pinned
+  Tailwind v4 fixture resolves `shadow-sm` to a *stronger* two-layer
+  value than the one the issue cites under that name — the issue's own
+  explicit numbers were followed as written). #442's dark-theme
+  calibration math (`elevation_shadow_color`) needed no retune of its own
+  constants — `CALIBRATION_ALPHA`/`DARK_OVERLAY_NOMINAL_ALPHA` still
+  record the real value a past CI run was measured at — but the
+  *default* theme's derived dark-surface overlay moves mechanically with
+  the new alpha (≈`0.000362`, down from ≈`0.002852`), strictly weaker on
+  every channel, so the non-regression invariant that value's own pixel
+  test guards (never tying or exceeding `card_fill`'s own composited
+  byte) only gains margin.
 - **`mikui-wgpu`'s keyboard-focus ring didn't match shadcn's additive
   `box-shadow` convention, a focused `TextField` painted no ring at all,
   and `ButtonVariant::Default`'s hover/press fill swapped to an unrelated

@@ -87,6 +87,17 @@ pub struct Shadow {
     pub spread: f32,
     pub color: Color,
     pub corner_radii: CornerRadii,
+    /// Directional offset (#507), in the same logical-px space as `rect`:
+    /// positive `offset_x` shifts the cast shadow right, positive
+    /// `offset_y` shifts it down — matching CSS `box-shadow`'s
+    /// `offset-x`/`offset-y` sign convention, and this crate's own y-down
+    /// `Rect`. `0.0, 0.0` (every pre-#507 construction site) reproduces
+    /// the old symmetric-expansion-only shape exactly: see
+    /// `render::shadow::shadow_vertices`'s own doc for how the offset
+    /// shifts the drawn quad and `local_pos` without touching
+    /// `shadow.wgsl`'s SDF math at all.
+    pub offset_x: f32,
+    pub offset_y: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
