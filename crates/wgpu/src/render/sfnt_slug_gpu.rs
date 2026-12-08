@@ -348,7 +348,6 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
             align: TextAlign::Start,
             weight: crate::types::FontWeight::Regular,
         },
-        selection: None,
     });
 
     // The renderer's real ordered command stream must keep both lanes, in scene

@@ -48,28 +48,6 @@ fn snap_to_physical_pixel(value_px: f32, device_pixel_ratio: f32) -> f32 {
     (value_px * device_pixel_ratio).round() / device_pixel_ratio.max(f32::EPSILON)
 }
 
-/// Whether one bitmap-lane output pixel column, at absolute x `pixel_x_px`
-/// (its left edge — the pixel occupies `[pixel_x_px, pixel_x_px + 1)`), sits
-/// under `text.selection`'s own real highlight quad (fifth follow-up
-/// review) — the per-pixel half of `tessellate_text`'s selection check, see
-/// that call site's own doc for why this is resolved per pixel rather than
-/// once per whole glyph. Checks the pixel's *center* against a half-open
-/// `[start, end)` range, with a small epsilon that only absorbs float
-/// rounding from `start`/`center`/`end` all being computed in the same
-/// space — not a half-pixel epsilon, which would let a pixel centered at
-/// `end + 0.5` (a column `[end, end + 1)` sitting entirely *outside* the
-/// real highlight) pass as selected: the same class of off-by-a-whole-pixel
-/// overshoot this round's fix exists to close, just shrunk to 1px instead
-/// of a whole glyph.
-fn pixel_falls_in_highlight(text: &Text, pixel_x_px: f32) -> bool {
-    let Some(selection) = &text.selection else {
-        return false;
-    };
-    const EPSILON: f32 = 0.01;
-    let center = pixel_x_px + 0.5;
-    selection.highlight_x.start - EPSILON <= center && center < selection.highlight_x.end + EPSILON
-}
-
 pub fn tessellate_scene(scene: &Scene) -> Vec<GuiTriangle> {
     let system = BitmapTextSystem::new();
     tessellate_scene_with_text(scene, &system)
@@ -109,7 +87,37 @@ pub fn tessellate_primitives(
     device_pixel_ratio: f32,
 ) -> Vec<GuiTriangle> {
     let mut triangles = Vec::new();
+    // #504 sixth follow-up review: the real (GPU) render path never hands
+    // this function a slice containing `PushClip`/`PopClip` — `render::
+    // mod.rs`'s own command dispatch consumes those markers itself, driving
+    // the GPU scissor rect directly, and never coalesces a `Clip` command
+    // with an adjacent drawable lane (see that module's own `clip_stack`
+    // doc), so every slice it passes here is already clip-marker-free. This
+    // stack only activates for a caller that hands the *whole*, unsplit
+    // primitive list to this documented low-level entry point (`tessellate_
+    // scene`/`tessellate_scene_with_text`, or this function directly) —
+    // without it, such a caller would see every triangle a `PushClip`/
+    // `PopClip` pair was meant to bound rendered in full, unclipped: for
+    // text selection specifically (the structural fix this round replaces
+    // three rounds of per-glyph-type special-casing with — see
+    // `components::text_field::text_field_editable`'s own doc), a second,
+    // selected-color copy of an entire label would otherwise paint in full
+    // outside its own highlight rectangle on this path.
+    let mut clip_stack: Vec<Rect> = Vec::new();
     for primitive in primitives {
+        if let Primitive::PushClip(rect) = primitive {
+            let narrowed = match clip_stack.last() {
+                Some(parent) => parent.intersect(*rect),
+                None => *rect,
+            };
+            clip_stack.push(narrowed);
+            continue;
+        }
+        if matches!(primitive, Primitive::PopClip) {
+            clip_stack.pop();
+            continue;
+        }
+        let mut emitted = Vec::new();
         match primitive {
             // `Shadow` (#481 round 8) draws on its own analytic
             // signed-distance pipeline (`render::shadow`) when routed
@@ -135,13 +143,13 @@ pub fn tessellate_primitives(
             // rebuilding blur as CPU geometry for a plain triangle-returning
             // tessellator, the same category of approach rounds 1-8 already
             // found compositing bugs in.
-            Primitive::Shadow(shadow) => tessellate_shadow(&mut triangles, *shadow),
-            Primitive::Quad(quad) => tessellate_quad(&mut triangles, *quad),
+            Primitive::Shadow(shadow) => tessellate_shadow(&mut emitted, *shadow),
+            Primitive::Quad(quad) => tessellate_quad(&mut emitted, *quad),
             Primitive::Text(text) => {
-                tessellate_text(&mut triangles, text, text_system, device_pixel_ratio)
+                tessellate_text(&mut emitted, text, text_system, device_pixel_ratio)
             }
             Primitive::Icon(icon) => {
-                tessellate_icon(&mut triangles, icon, text_system, device_pixel_ratio)
+                tessellate_icon(&mut emitted, icon, text_system, device_pixel_ratio)
             }
             // Backdrop blur (#187) is not tessellated to triangles either —
             // it draws on its own dedicated GPU pass (`render::backdrop`),
@@ -166,13 +174,101 @@ pub fn tessellate_primitives(
             // triangles — same "own dedicated GPU pass" shape as
             // `Backdrop` above.
             Primitive::Image(_) => {}
-            // Clip markers (#336) carry no geometry of their own — the
-            // ordered render path consumes them to drive the active GPU
-            // scissor rect instead of tessellating anything.
-            Primitive::PushClip(_) | Primitive::PopClip => {}
+            // Already handled above, before this match, so the `continue`
+            // there always fires first.
+            Primitive::PushClip(_) | Primitive::PopClip => unreachable!(
+                "PushClip/PopClip are matched and `continue`d before this match is reached"
+            ),
+        }
+        match clip_stack.last() {
+            Some(clip) => {
+                for triangle in emitted {
+                    triangles.extend(clip_triangle_to_rect(&triangle, *clip));
+                }
+            }
+            None => triangles.extend(emitted),
         }
     }
     triangles
+}
+
+/// Clip `triangle` to `rect` (#504 sixth follow-up review's structural
+/// selection fix — see `tessellate_primitives`'s own `clip_stack` doc),
+/// via Sutherland-Hodgman against the rect's 4 axis-aligned half-planes,
+/// fan-triangulating the resulting convex polygon back into `GuiTriangle`s.
+/// `color`/`aa` are copied verbatim onto every output triangle — `aa`'s
+/// variants (`types::QuadAA`) describe an *absolute*-space SDF test (an
+/// outer `rect`/`radii`, not per-vertex barycentric data), so clipping the
+/// triangle's own geometry never invalidates it.
+fn clip_triangle_to_rect(triangle: &GuiTriangle, rect: Rect) -> Vec<GuiTriangle> {
+    if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+        return Vec::new();
+    }
+    let x0 = rect.origin.x;
+    let y0 = rect.origin.y;
+    let x1 = rect.width_end();
+    let y1 = rect.height_end();
+
+    let mut polygon: Vec<Point> = triangle.points.to_vec();
+    polygon = clip_polygon_edge(&polygon, |p| p.x >= x0, |a, b| lerp_at_x(a, b, x0));
+    polygon = clip_polygon_edge(&polygon, |p| p.x <= x1, |a, b| lerp_at_x(a, b, x1));
+    polygon = clip_polygon_edge(&polygon, |p| p.y >= y0, |a, b| lerp_at_y(a, b, y0));
+    polygon = clip_polygon_edge(&polygon, |p| p.y <= y1, |a, b| lerp_at_y(a, b, y1));
+
+    if polygon.len() < 3 {
+        return Vec::new();
+    }
+    (1..polygon.len() - 1)
+        .map(|i| GuiTriangle {
+            points: [polygon[0], polygon[i], polygon[i + 1]],
+            color: triangle.color,
+            aa: triangle.aa,
+        })
+        .collect()
+}
+
+/// One Sutherland-Hodgman clip pass against a single half-plane: `inside`
+/// tests which side of that half-plane a point is on, `intersect` finds
+/// where a segment crossing it lands. Standard algorithm shape — walk the
+/// polygon's edges in order, keeping each point that's inside, and
+/// inserting the crossing point wherever an edge crosses from inside to
+/// outside or back.
+fn clip_polygon_edge(
+    polygon: &[Point],
+    inside: impl Fn(Point) -> bool,
+    intersect: impl Fn(Point, Point) -> Point,
+) -> Vec<Point> {
+    if polygon.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for i in 0..polygon.len() {
+        let curr = polygon[i];
+        let prev = polygon[(i + polygon.len() - 1) % polygon.len()];
+        let curr_in = inside(curr);
+        let prev_in = inside(prev);
+        if curr_in {
+            if !prev_in {
+                out.push(intersect(prev, curr));
+            }
+            out.push(curr);
+        } else if prev_in {
+            out.push(intersect(prev, curr));
+        }
+    }
+    out
+}
+
+/// Where segment `a`-`b` crosses the vertical line `x = at_x`.
+fn lerp_at_x(a: Point, b: Point, at_x: f32) -> Point {
+    let t = (at_x - a.x) / (b.x - a.x);
+    Point::new(at_x, a.y + t * (b.y - a.y))
+}
+
+/// Where segment `a`-`b` crosses the horizontal line `y = at_y`.
+fn lerp_at_y(a: Point, b: Point, at_y: f32) -> Point {
+    let t = (at_y - a.y) / (b.y - a.y);
+    Point::new(a.x + t * (b.x - a.x), at_y)
 }
 
 /// Pre-#481 fallback for direct callers of the public `tessellate_*` API
@@ -454,38 +550,6 @@ fn tessellate_text(
     };
 
     let runs = system.layout(&text.content, &spec, Some(text.rect.size.width));
-    // #504 review: `text.selection`'s `range` is char-indexed into
-    // `text.content` itself (the space every *caller* can cheaply compute,
-    // and the one the Slug lane's own `cluster` already indexes natively —
-    // see `expand_slug_text`'s doc). This bitmap provider's own `cluster`
-    // is *not* in that space: `wrap`/`wrap_paragraph` strip a line's own
-    // leading whitespace before numbering glyphs (see `glyph_offsets`'s
-    // own doc comment in `components::text_field`), so a real glyph's
-    // `cluster` sits `leading_ws_chars` behind its index into
-    // `text.content`. Only the *first* line's own leading run of
-    // whitespace is accounted for here — correct for every current
-    // `selection` caller (`text_field_editable`'s single-line value), not
-    // a general multi-line fix.
-    let leading_ws_chars = text
-        .content
-        .chars()
-        .take_while(|c| c.is_whitespace())
-        .count() as u32;
-    // #504 follow-up review: computed once across every run in this line
-    // (not per run — see `slug_text::expand_text_primitive`'s matching
-    // call for why), then translated the same way `glyph.cluster` itself
-    // is below — see `Text::glyph_is_selected`'s own doc for why a
-    // synthesized glyph needs this instead of comparing its own
-    // (sentinel) `cluster` against `range` directly. Unused in practice
-    // for this lane today: `BitmapTextSystem` never marks a glyph
-    // `fallback_char.is_some()` (its own `"..."` dots are ordinary,
-    // unmarked glyphs — see `Text::selection`'s own doc), but computing
-    // it uniformly keeps this call site matching the Slug lane's, rather
-    // than relying on that provider detail here.
-    let truncation_boundary =
-        crate::types::run_truncation_boundary(runs.iter().flat_map(|run| run.glyphs.iter()))
-            .unwrap_or(0)
-            + leading_ws_chars;
     for run in &runs {
         for glyph in &run.glyphs {
             // Space (0x20) has an all-zero bitmap; skip the rasterize call
@@ -514,43 +578,17 @@ fn tessellate_text(
             // 16px label unsnapped).
             let base_x = snap_to_physical_pixel(base_x, device_pixel_ratio);
             let base_y = snap_to_physical_pixel(base_y, device_pixel_ratio);
-            // #504 review: resolved per glyph (not once for the whole run)
-            // so `text.selection` can recolor just the glyphs whose own
-            // `cluster` falls in its range — see
-            // `Text::selection_position_matches`'s own doc. Fifth follow-up
-            // review: *only* the char-index half is resolved per glyph —
-            // whether a selected glyph's own painted cell is covered is
-            // resolved per output *pixel* below instead of per whole
-            // glyph, since a bitmap-rendered glyph's cell can be wider
-            // than the advance `TextSelection::highlight_x` was measured
-            // against (see that field's own doc).
-            let is_synthesized = glyph.fallback_char.is_some();
-            let position_matches = text.selection_position_matches(
-                glyph.cluster + leading_ws_chars,
-                is_synthesized,
-                truncation_boundary,
-            );
-            let selected_color = position_matches
-                .then_some(text.selection.as_ref())
-                .flatten()
-                .map(|selection| selection.color);
             for oy in 0..image.height_px {
                 for ox in 0..image.width_px {
                     let alpha = image.data[(oy * image.width_px + ox) as usize];
                     if alpha == 0 {
                         continue;
                     }
-                    let color = match selected_color {
-                        Some(selected) if pixel_falls_in_highlight(text, base_x + ox as f32) => {
-                            selected
-                        }
-                        _ => text.style.color,
-                    };
                     push_text_cell(
                         triangles,
                         Point::new(base_x + ox as f32, base_y + oy as f32),
                         1.0,
-                        color.multiply_alpha(alpha as f32 / 255.0),
+                        text.style.color.multiply_alpha(alpha as f32 / 255.0),
                     );
                 }
             }
@@ -637,7 +675,6 @@ fn tessellate_icon(
             align: TextAlign::Center,
             weight: FontWeight::Regular,
         },
-        selection: None,
     };
     tessellate_text(triangles, &text, text_system, device_pixel_ratio);
 }
@@ -708,62 +745,6 @@ mod tests {
             Primitive::PopClip,
         ];
         assert!(tessellate_primitives(&prims, &system, 1.0).is_empty());
-    }
-
-    /// Fifth follow-up review: a half-pixel epsilon on `pixel_falls_in_
-    /// highlight`'s inclusive upper bound would let a pixel centered at
-    /// `highlight_x.end + 0.5` — a column `[end, end + 1)` sitting
-    /// entirely outside the real highlight — pass as selected, the same
-    /// class of off-by-a-whole-pixel overshoot this round's fix exists to
-    /// close, just shrunk to 1px. None of the end-to-end sweeps elsewhere
-    /// in this round can pin this directly: they only exercise glyphs
-    /// whose own ink happens to land away from this exact sub-pixel
-    /// boundary, so this tests the helper itself, in isolation, at the
-    /// exact boundary a half-pixel epsilon gets wrong.
-    #[test]
-    fn pixel_falls_in_highlight_treats_the_range_as_half_open() {
-        let text = |highlight_x: std::ops::Range<f32>| Text {
-            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 20.0)),
-            content: "x".into(),
-            style: WgpuTheme::default().body_style(),
-            selection: Some(crate::types::TextSelection {
-                range: 0..1,
-                color: Color::rgb(1.0, 0.0, 0.0),
-                highlight_x,
-            }),
-        };
-
-        // Upper bound: a pixel's column [11, 12) sits fully inside
-        // 10.0..12.3, but [12, 13) sits fully outside it even though its
-        // center (12.5) is within half a pixel of 12.3.
-        let near_end = text(10.0..12.3);
-        assert!(
-            pixel_falls_in_highlight(&near_end, 11.0),
-            "pixel column [11, 12), entirely inside 10.0..12.3, must count \
-             as selected"
-        );
-        assert!(
-            !pixel_falls_in_highlight(&near_end, 12.0),
-            "pixel column [12, 13) sits entirely outside highlight \
-             10.0..12.3 — a half-pixel epsilon on the upper bound would \
-             wrongly pass this"
-        );
-
-        // Lower bound, mirrored: a pixel's column [10, 11) sits fully
-        // outside 10.6..20.0 even though its center (10.5) is within half
-        // a pixel of 10.6, but [11, 12) sits fully inside it.
-        let near_start = text(10.6..20.0);
-        assert!(
-            !pixel_falls_in_highlight(&near_start, 10.0),
-            "pixel column [10, 11) sits entirely outside highlight \
-             10.6..20.0 — a half-pixel epsilon on the lower bound would \
-             wrongly pass this"
-        );
-        assert!(
-            pixel_falls_in_highlight(&near_start, 11.0),
-            "pixel column [11, 12), entirely inside 10.6..20.0, must count \
-             as selected"
-        );
     }
 
     #[test]
@@ -945,7 +926,6 @@ mod tests {
             rect: Rect::new(Point::new(8.0, 8.0), Size::new(220.0, 24.0)),
             content: "Undo Ctrl/Cmd+Z".to_string(),
             style: WgpuTheme::default().body_style(),
-            selection: None,
         });
 
         let triangles = tessellate_scene(&scene);
@@ -1032,7 +1012,6 @@ mod tests {
             rect: Rect::new(Point::new(8.0, 8.0), Size::new(220.0, 24.0)),
             content: String::new(),
             style: WgpuTheme::default().body_style(),
-            selection: None,
         });
         assert!(tessellate_scene(&scene).is_empty());
     }
@@ -1108,7 +1087,6 @@ mod tests {
             rect: Rect::new(Point::new(8.0, rect_origin_y), Size::new(220.0, 40.0)),
             content: "#".to_string(),
             style,
-            selection: None,
         });
         let triangles = tessellate_primitives(&scene.primitives, &system, device_pixel_ratio);
         assert!(

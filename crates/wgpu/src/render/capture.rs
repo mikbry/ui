@@ -409,5 +409,219 @@ mod tests {
             );
             assert_eq!(background[3], 255, "clear color is fully opaque");
         }
+
+        /// #504 sixth follow-up review (advisor-caught): `text_field_
+        /// editable`'s selection recolor paints the label through a
+        /// disjoint partition of clip-scoped passes (`crate::components::
+        /// text_field`'s own doc) rather than one pass clipped to
+        /// `text_rect`'s own edges — an earlier version of this fix
+        /// bounded the "plain" passes to those edges instead, so a
+        /// glyph's own ink overhanging past its advance cell (a real SFNT
+        /// font's left sidebearing can be negative) landed in neither
+        /// pass when the highlight started at the very first character.
+        /// This renders the real production scene `text_field_editable`
+        /// builds through the real `capture_scene_rgba` pipeline — the
+        /// same `EmbeddedRenderer::render_into` dispatch loop and real
+        /// `scissor_rect_px` scissors `render/mod.rs`'s own windowed path
+        /// uses — not a hand-rolled copy of the partition geometry, so a
+        /// future change to either the partition or the scissor rounding
+        /// is exercised here automatically.
+        ///
+        /// `#[cfg(feature = "slug")]`: unlike this module's other `gpu`
+        /// tests, this one specifically exercises the real Slug GPU lane
+        /// (`mikui-vector2d-wgpu`'s `SlugAdapter`, reached through
+        /// `EmbeddedRenderer::render_into`) via a registered SFNT face —
+        /// without this crate's own `slug` feature there is no Slug lane
+        /// to route "j" through at all, so this would silently fall back
+        /// to the built-in bitmap glyph instead of proving anything about
+        /// the repro it names.
+        #[cfg(feature = "slug")]
+        #[test]
+        fn text_field_editable_selection_preserves_a_glyphs_left_overhang_through_the_real_gpu_scissor(
+        ) {
+            use mikui_text::CompositeTextSystem;
+
+            use crate::components::text_field_editable;
+            use crate::text_edit::TextEditState;
+            use crate::theme::InputStyle;
+            use crate::types::{FontFaceId, FontWeight, Insets, TextAlign, TextStyle};
+
+            // Lato (Google Fonts, SIL Open Font License 1.1) — test-only
+            // fixture, never bundled into this crate's shipped (non-test)
+            // code. The same font the original #504 report's "j" repro
+            // used.
+            const LATO: &[u8] =
+                include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
+
+            let offscreen = harness();
+            let mut text_system = CompositeTextSystem::new();
+            let font_id = text_system
+                .register_sfnt_face(Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+                .expect("Lato registers");
+
+            // Pure red vs. pure green: distinct on disjoint channels, so a
+            // selected-color leak or a lost-ink pixel both show up
+            // unambiguously in the readback below.
+            let text_color = Color::rgb(1.0, 0.0, 0.0);
+            let selected_text_color = Color::rgb(0.0, 1.0, 0.0);
+            let style = InputStyle {
+                fill: Color::rgba(0.0, 0.0, 0.0, 0.0),
+                stroke: Color::rgba(0.0, 0.0, 0.0, 0.0),
+                text_color,
+                text_style: TextStyle {
+                    font: FontFaceId(font_id.raw()),
+                    font_size_px: 32.0,
+                    line_height_px: 36.0,
+                    color: text_color,
+                    align: TextAlign::Start,
+                    weight: FontWeight::Regular,
+                },
+                corner_radius: 0.0,
+                stroke_width: 0.0,
+                padding: Insets::symmetric(4.0, 4.0),
+                // Zero alpha: the highlight quad still emits (so its rect
+                // is still there to read back below) but contributes no
+                // visible blend of its own. A visible fill would AA-
+                // feather a ring of partially-blue pixels just outside
+                // the quad's own rect, which would fail the "nothing
+                // outside the highlight changes" mask below for a reason
+                // that has nothing to do with the selection-recoloring
+                // bug this test actually guards against.
+                selection_fill: Color::rgba(0.0, 0.0, 1.0, 0.0),
+                selected_text_color,
+                caret_color: Color::rgba(0.0, 0.0, 0.0, 0.0),
+            };
+            let rect = Rect::new(
+                Point::new(4.0, 4.0),
+                Size::new(W as f32 - 8.0, H as f32 - 8.0),
+            );
+
+            // Value "j": Lato's own left sidebearing for the hooked
+            // descender is negative, so its ink overhangs past its own
+            // advance-cell origin — exactly the shape of ink the old,
+            // `text_rect`-bounded plain pass dropped when the highlight
+            // started at the very first character.
+            let value = "j";
+
+            let unselected_state = TextEditState::new(value);
+            let mut unselected_scene = Scene::new(Size::new(W as f32, H as f32));
+            text_field_editable(
+                &mut unselected_scene,
+                rect,
+                &unselected_state,
+                style,
+                &text_system,
+                font_id,
+                false,
+            );
+            let unselected =
+                capture_scene_rgba(&offscreen, &unselected_scene, &text_system, Some(font_id))
+                    .expect("capture must succeed");
+
+            let mut selected_state = TextEditState::new(value);
+            selected_state.move_home(false);
+            selected_state.move_right(true);
+            let mut selected_scene = Scene::new(Size::new(W as f32, H as f32));
+            let text_rect = text_field_editable(
+                &mut selected_scene,
+                rect,
+                &selected_state,
+                style,
+                &text_system,
+                font_id,
+                false,
+            );
+            let selected =
+                capture_scene_rgba(&offscreen, &selected_scene, &text_system, Some(font_id))
+                    .expect("capture must succeed");
+
+            // The background never changes between the two renders, so any
+            // pixel that differs from it is real ink.
+            let background = texel(&unselected, 0, 0);
+            let is_ink = |pixels: &[u8], x: u32, y: u32| texel(pixels, x, y) != background;
+
+            // This repro depends on Lato's 'j' actually painting ink left
+            // of `text_rect`'s own left edge in the unselected render —
+            // confirmed once, offline, against this exact font/size via a
+            // throwaway CPU-only check of `glyph_outline(gid).ink_bounds`
+            // (min_x = -71 font units at units_per_em = 2000, i.e. ~1.1px
+            // of overhang at this 32px size — comfortably above
+            // float/AA slack) and of `place_slug_run`'s own output for
+            // "j" (`bitmap_fallback` empty, one real `SlugGlyph`) — so
+            // this is genuinely exercising the Slug lane, not a silent
+            // bitmap-fallback.
+            let text_x0 = text_rect.origin.x.round() as u32;
+            let mut overhang_ink_pixels = 0;
+            for y in 0..H {
+                for x in 0..text_x0 {
+                    if is_ink(&unselected, x, y) {
+                        overhang_ink_pixels += 1;
+                    }
+                }
+            }
+            assert!(
+                overhang_ink_pixels > 0,
+                "this repro depends on Lato's 'j' actually painting ink \
+                 left of text_rect's own left edge (x0={text_x0}) in the \
+                 unselected render; if the fixture font changes and this \
+                 stops holding, swap in a glyph that still overhangs"
+            );
+
+            // The invariant that actually encodes "selection recoloring
+            // never escapes the real highlight": the only thing that may
+            // differ between the unselected and selected captures is
+            // pixels *inside* the highlight quad `text_field_editable`
+            // itself emitted (whichever text color painted under it —
+            // `selection_fill`'s own alpha is 0 above specifically so it
+            // never itself contributes a difference). Every pixel outside
+            // that quad — overhang included — must match (within 1 level
+            // per channel, for any blend-order rounding), because outside
+            // the highlight both renders paint the exact same glyph
+            // geometry in the exact same plain `text_color`; a real
+            // difference there is a dropped pixel (the overhang seam bug
+            // this test is named for). The vertical-escape bug (a
+            // selected-color leak above/below the highlight band within
+            // its own column) can't be exercised here — this fixture's
+            // `text_rect` is tall enough to contain all of 'j's ink inside
+            // `[hy0, hy1)` — that one's covered on the CPU by
+            // `text_field_editable_selected_color_never_escapes_the_highlights_own_y_range_even_in_a_short_box`
+            // in `components::text_field`'s own tests.
+            let highlight = selected_scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                    _ => None,
+                })
+                .expect("selection highlight quad present");
+            let hx0 = highlight.origin.x.round() as u32;
+            let hx1 = highlight.width_end().round() as u32;
+            let hy0 = highlight.origin.y.round() as u32;
+            let hy1 = highlight.height_end().round() as u32;
+
+            const CHANNEL_TOLERANCE: i32 = 1;
+            for y in 0..H {
+                for x in 0..W {
+                    if x >= hx0 && x < hx1 && y >= hy0 && y < hy1 {
+                        continue;
+                    }
+                    let before = texel(&unselected, x, y);
+                    let after = texel(&selected, x, y);
+                    let matches = before
+                        .iter()
+                        .zip(after.iter())
+                        .all(|(b, a)| (*b as i32 - *a as i32).abs() <= CHANNEL_TOLERANCE);
+                    assert!(
+                        matches,
+                        "pixel ({x},{y}), outside the real highlight \
+                         [{hx0}, {hx1}) x [{hy0}, {hy1}), changed once \
+                         \"j\" was selected end to end: {before:?} -> \
+                         {after:?} — either ink was dropped through a \
+                         seam or the selected pass's green leaked past \
+                         the real highlight"
+                    );
+                }
+            }
+        }
     }
 }

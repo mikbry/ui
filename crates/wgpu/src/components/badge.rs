@@ -57,7 +57,6 @@ pub fn badge(
         rect: label_rect,
         content: label.into(),
         style: label_style,
-        selection: None,
     });
 }
 

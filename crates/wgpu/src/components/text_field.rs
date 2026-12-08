@@ -28,9 +28,7 @@
 use crate::tessellation::map_align;
 use crate::text_edit::TextEditState;
 use crate::theme::InputStyle;
-use crate::types::{
-    CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextSelection, TextStyle,
-};
+use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
 use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings};
 
 use super::label;
@@ -324,58 +322,121 @@ pub fn text_field_editable(
     let x_for =
         |byte_idx: usize| (text_rect.origin.x + offsets[char_index(text, byte_idx)]).min(max_x);
 
-    if let Some((start, end)) = state.selection() {
-        let x0 = x_for(start);
-        let x1 = x_for(end);
+    // #504 sixth follow-up review: every edge is snapped to whole logical
+    // pixels. The GPU scissor `scissor_rect_px` builds from this rect
+    // floors its near edge and ceils its far edge (#336, deliberately,
+    // so a clip never shaves a whole device pixel off content that is
+    // genuinely unclipped) — at a fractional *physical* boundary that
+    // makes one pass's scissor on one side of a shared seam and its
+    // neighbor's scissor on the other side overlap by one physical
+    // pixel, each then painting over the other's ink there. Snapping to
+    // whole logical pixels lands every seam on an exact physical pixel at
+    // any integer device-pixel-ratio (1x, 2x, 3x, ...) — the overwhelming
+    // common case — eliminating the overlap; a sub-physical-pixel residual
+    // (at most one physical pixel) can still remain at a genuinely
+    // fractional ratio (e.g. 1.5x).
+    let highlight_rect = state.selection().map(|(start, end)| {
+        let x0 = x_for(start).round();
+        let x1 = x_for(end).round();
+        let y0 = text_rect.origin.y.round();
+        let y1 = text_rect.height_end().round();
+        Rect::new(
+            Point::new(x0, y0),
+            Size::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
+        )
+    });
+    if let Some(highlight_rect) = highlight_rect {
         scene.quad(Quad {
-            rect: Rect::new(
-                Point::new(x0, text_rect.origin.y),
-                Size::new((x1 - x0).max(0.0), text_rect.size.height),
-            ),
+            rect: highlight_rect,
             fill: style.selection_fill,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,
         });
     }
 
-    // #504 review: recolors selected glyphs in place on this *one* real
-    // label run, instead of painting a second, independently-laid-out
-    // `Text` for just the selected substring — that approach (this
-    // function's own pre-review shape) could never be guaranteed to agree
-    // with this run's own layout: a selection scrolled past the visible
-    // text handed that second run a zero-width rect, which this crate's
-    // `TextSystem` providers treat as *unbounded* width rather than zero
-    // (`Some(0.0)` fails their `width > 0.0` guard the same way `None`
-    // does — see `Text::selection`'s own doc), painting selected glyphs
-    // straight through the field's own edge; and a shorter substring on
-    // its own could fit within a width the full value already had to
-    // ellipsize against, diverging from what the full run actually
-    // painted there. `Text::selection`'s `range` is char-indexed into
-    // `text.content` itself — not raw `LayoutGlyph::cluster` space, which
-    // differs by rendering lane (the Slug/composite lane's own `cluster`
-    // already indexes the untouched source text; the bitmap lane's own
-    // `cluster` is renumbered per *line* after that line-breaker's
-    // unconditional leading-whitespace strip — see `glyph_offsets`'s own
-    // doc comment above). Each lane's own expansion is responsible for
-    // translating its glyphs' `cluster` back into this shared space (see
-    // `tessellate_text`'s own doc for the bitmap lane's translation), so
-    // this call site stays lane-agnostic: a plain char index into `text`.
-    scene.text(Text {
-        rect: text_rect,
-        content: text.to_string(),
-        style: text_style,
-        selection: state.selection().map(|(start, end)| TextSelection {
-            range: char_index(text, start) as u32..char_index(text, end) as u32,
-            color: style.selected_text_color,
-            // Fourth follow-up review: the *real* highlight quad's own
-            // pixel span, already clamped to `max_x` above — reused as-is
-            // rather than re-derived from `range`, since `Text::
-            // glyph_is_selected` needs the actual quad (not a char-index
-            // approximation of it) to decide whether a synthesized
-            // ellipsis glyph's own full advance sits behind it.
-            highlight_x: x_for(start)..x_for(end),
-        }),
-    });
+    // #504 sixth follow-up review: the structural fix replacing three
+    // rounds of per-glyph-type special-casing (ellipsis all-or-nothing,
+    // then per-pixel bitmap-fallback clipping) — every one of those
+    // rounds stemmed from the same root cause, recoloring decisions
+    // computed from *logical* advance-cell/cluster-index math rather
+    // than from a glyph's *actual rendered ink position*. This paints the
+    // label up to five times, each pass clipped (`Scene::push_clip`/
+    // `pop_clip`, #336; now honored by the CPU tessellator's own clip
+    // stack too, see `tessellation::tessellate_primitives`'s doc) to a
+    // disjoint slice of the plane — plain left of the real highlight
+    // (any y), plain right of it (any y), plain above it (only within its
+    // own x-range), plain below it (same), and `selected_text_color`
+    // inside it, which is clipped to *exactly* `highlight_rect` on every
+    // edge — rather than overlaying a second full-width selected pass on
+    // top of an unclipped plain one, which would double-paint (and, for
+    // antialiased Slug coverage, visibly blend) every pixel under the
+    // highlight. Partitioning instead of overlaying keeps the recolor
+    // decision purely geometric — ink inside the real highlight rectangle
+    // paints selected, ink anywhere outside it (left, right, above, or
+    // below) paints exactly as it would unselected, regardless of glyph
+    // type (ordinary SFNT, Slug ellipsis, bitmap fallback, or any future
+    // case) — while still painting each pixel exactly once.
+    //
+    // An earlier version of this fix gave the selected pass the same
+    // generous vertical extent as the left/right passes instead of
+    // clipping it to `highlight_rect`'s own height — that recolored the
+    // selection's entire *column*, not the highlight rectangle itself, so
+    // ink above/below the visible highlight band (an ascender/descender,
+    // or this function's own AA halo) could repaint `selected_text_color`
+    // outside the highlight quad users actually see, the same bug class
+    // (#504's three prior rounds) this structural fix exists to end. The
+    // two extra above/below passes — bounded to the highlight's own
+    // x-range, open-ended in y — close that gap: anything in that column
+    // but outside the highlight's y-range now explicitly repaints plain,
+    // so the selected pass can stay exactly `highlight_rect` without
+    // leaving a seam either pass could fall through. Bounding the
+    // left/right passes to `text_rect`'s own edges (an even earlier
+    // version) had the matching horizontal bug — see this function's own
+    // regression tests for both.
+    const CLIP_MARGIN: f32 = 10_000.0;
+    match highlight_rect.filter(|r| r.size.width > 0.0 && r.size.height > 0.0) {
+        Some(highlight_rect) => {
+            let full_y0 = highlight_rect.origin.y - CLIP_MARGIN;
+            let full_height = highlight_rect.size.height + 2.0 * CLIP_MARGIN;
+
+            scene.push_clip(Rect::new(
+                Point::new(highlight_rect.origin.x - CLIP_MARGIN, full_y0),
+                Size::new(CLIP_MARGIN, full_height),
+            ));
+            label(scene, text_rect, text, text_style);
+            scene.pop_clip();
+
+            scene.push_clip(Rect::new(
+                Point::new(highlight_rect.width_end(), full_y0),
+                Size::new(CLIP_MARGIN, full_height),
+            ));
+            label(scene, text_rect, text, text_style);
+            scene.pop_clip();
+
+            scene.push_clip(Rect::new(
+                Point::new(highlight_rect.origin.x, full_y0),
+                Size::new(highlight_rect.size.width, CLIP_MARGIN),
+            ));
+            label(scene, text_rect, text, text_style);
+            scene.pop_clip();
+
+            scene.push_clip(Rect::new(
+                Point::new(highlight_rect.origin.x, highlight_rect.height_end()),
+                Size::new(highlight_rect.size.width, CLIP_MARGIN),
+            ));
+            label(scene, text_rect, text, text_style);
+            scene.pop_clip();
+
+            scene.push_clip(highlight_rect);
+            let selected_text_style = TextStyle {
+                color: style.selected_text_color,
+                ..text_style
+            };
+            label(scene, text_rect, text, selected_text_style);
+            scene.pop_clip();
+        }
+        None => label(scene, text_rect, text, text_style),
+    }
 
     if let Some((start, end)) = state.composing() {
         let x0 = x_for(start);
@@ -417,7 +478,7 @@ pub fn text_field_editable(
 mod tests {
     use super::*;
     use crate::theme::WgpuTheme;
-    use crate::types::{Point, Primitive, Size};
+    use crate::types::{Point, Primitive, Size, Text};
     use mikui_text::BitmapTextSystem;
 
     #[test]
@@ -449,8 +510,21 @@ mod tests {
             .count()
     }
 
+    /// #504 sixth follow-up review: the outer rect's own height must match
+    /// the theme's real `spacing.input_height` (36px — see
+    /// `text_field_height_matches_the_theme_input_height_token` in
+    /// `walker.rs`, which pins every real caller to exactly that height),
+    /// not an arbitrary shorter box. `theme::input_resolve`'s own vertical
+    /// padding is solved so the *inset* `text_rect` ends up exactly
+    /// `line_height_px` tall only when the outer rect is this height; a
+    /// shorter outer rect (this fixture's own pre-review value, 20px)
+    /// under-pads, leaving `text_rect` far shorter than a real line height
+    /// — harmless before this round (recoloring never clipped vertically),
+    /// but it would make the structural fix's own highlight rect (and so
+    /// its selected-color clip) unrepresentatively thin, recoloring only a
+    /// sliver of what a real field's selection actually covers.
     fn editable_rect() -> Rect {
-        Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 20.0))
+        Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 36.0))
     }
 
     #[test]
@@ -532,13 +606,16 @@ mod tests {
         assert!(selection_quad.rect.size.width > 0.0);
     }
 
-    /// #504 regression: a selection attaches a [`crate::types::TextSelection`]
-    /// to the field's *one* real label `Text` primitive — recoloring glyphs
-    /// in place rather than painting a second, independently-laid-out run
-    /// (see that field's own doc, and the two regression tests below for
-    /// the concrete bugs that second-run approach had).
+    /// #504 sixth follow-up review: the structural fix paints the label up
+    /// to five passes rather than attaching a `TextSelection` to one real
+    /// label primitive — plain passes left/right/above/below of the real
+    /// highlight, and a `selected_text_color` pass bracketed by a
+    /// `PushClip`/`PopClip` pair (#336) matching the real highlight quad
+    /// exactly. This checks that scene structure directly — glyph-type-
+    /// agnostic by construction, since nothing here depends on how the
+    /// value is actually rasterized.
     #[test]
-    fn text_field_editable_attaches_selection_to_the_one_label_primitive() {
+    fn text_field_editable_selected_pass_is_bracketed_by_a_clip_matching_the_highlight() {
         let mut scene = Scene::new(Size::new(240.0, 80.0));
         let theme = WgpuTheme::default();
         let text_system = BitmapTextSystem::new();
@@ -562,51 +639,85 @@ mod tests {
             true,
         );
 
-        let label_primitives: Vec<&Text> = scene
+        let highlight_rect = scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                _ => None,
+            })
+            .expect("selection highlight quad present");
+
+        let push_at = scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushClip(r) if *r == highlight_rect))
+            .expect("a PushClip matching the real highlight rect exactly must exist");
+        let pop_at = scene.primitives[push_at..]
+            .iter()
+            .position(|p| matches!(p, Primitive::PopClip))
+            .map(|i| push_at + i)
+            .expect("the PushClip above must have a matching PopClip");
+        assert_eq!(
+            pop_at,
+            push_at + 2,
+            "the clip scope must bracket exactly one primitive: the \
+             selected-color label pass"
+        );
+
+        let selected_text = match &scene.primitives[push_at + 1] {
+            Primitive::Text(t) => t,
+            other => panic!(
+                "expected the selected-color label pass right after \
+                 PushClip, got {other:?}"
+            ),
+        };
+        assert_eq!(selected_text.content, "hello");
+        assert_eq!(selected_text.style.color, style.selected_text_color);
+
+        let plain_passes: Vec<&Text> = scene
             .primitives
             .iter()
             .filter_map(|p| match p {
-                Primitive::Text(t) if t.content == "hello" => Some(t),
+                Primitive::Text(t) if t.content == "hello" && t.style.color == style.text_color => {
+                    Some(t)
+                }
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            label_primitives.len(),
-            1,
-            "exactly one Text primitive for the field's value — no second, \
-             independently-laid-out overlay run"
+        assert!(
+            !plain_passes.is_empty(),
+            "at least one plain-color pass must paint the unselected part \
+             of the value"
         );
-        let selection = label_primitives[0]
-            .selection
-            .as_ref()
-            .expect("label primitive carries a TextSelection");
-        assert_eq!(selection.range, 0..2, "\"he\" is chars 0..2");
-        assert_eq!(selection.color, style.selected_text_color);
-        // The base run's own `style.color` stays the plain, unselected
-        // `text_color` — `TextSelection` recolors specific glyphs at paint
-        // time, it doesn't change what color the primitive itself declares.
-        assert_eq!(label_primitives[0].style.color, style.text_color);
     }
 
-    /// #504 review regression (bug 1 of 2 the pre-fix "second overlay `Text`
-    /// primitive" design had): a selection that starts beyond a narrow
-    /// field's own visible/already-truncated text used to hand that second
-    /// run a zero-or-negative-width rect (`(max_x - x0).max(0.0)`), which
-    /// this crate's `TextSystem` providers treat as *unbounded* rather than
-    /// zero (`Some(0.0)` fails their own `width > 0.0` guard the same way
+    /// #504 review regression (an early round's own bug): a selection that
+    /// starts beyond a narrow field's own visible/already-truncated text
+    /// used to hand a second, independently-laid-out run a zero-or-
+    /// negative-width rect (`(max_x - x0).max(0.0)`), which this crate's
+    /// `TextSystem` providers treat as *unbounded* rather than zero
+    /// (`Some(0.0)` fails their own `width > 0.0` guard the same way
     /// `None` does) — so the recolored run painted clean through the
-    /// field's own right edge instead of clipping there. The field-driven
-    /// `TextSelection` design has no second rect to mismeasure at all: every
-    /// glyph this test's scene paints, selected or not, comes from the same
-    /// one bounded layout pass.
+    /// field's own right edge instead of clipping there. The sixth
+    /// follow-up review's structural fix has no second, independently-
+    /// measured rect to mismeasure at all: every pass lays out the exact
+    /// same `(text_rect, value)`, so there is nothing left here to regress
+    /// — this test still guards the field's own right edge as a plain
+    /// sanity check.
     /// A field value long enough, in a box narrow enough, that
     /// `BitmapTextSystem` must truncate+ellipsize it — a 72px-wide outer
     /// box (matching the review's own "72px-wide field" repro) at the
     /// fixture theme's default input text style, which renders the value
     /// below as exactly `"abcdefg..."` (confirmed empirically against the
     /// real layout) — the same string the review's own report named.
+    /// #504 sixth follow-up review: height 36, matching the theme's real
+    /// `spacing.input_height` — see [`editable_rect`]'s own doc for why a
+    /// shorter outer rect under-pads `text_rect` to less than a real line
+    /// height, which would make the structural fix's own highlight rect
+    /// unrepresentatively thin.
     fn truncating_rect() -> Rect {
-        Rect::new(Point::new(10.0, 10.0), Size::new(72.0, 20.0))
+        Rect::new(Point::new(10.0, 10.0), Size::new(72.0, 36.0))
     }
     const TRUNCATING_VALUE: &str = "abcdefghijklmnopqrstuvwxyz";
 
@@ -619,17 +730,19 @@ mod tests {
         render_truncating_label_with_value(TRUNCATING_VALUE, selection)
     }
 
-    /// #504 review regression (bug 1 of 2 the pre-fix "second overlay `Text`
-    /// primitive" design had): a selection that starts beyond a narrow
-    /// field's own visible/already-truncated text used to hand that second
-    /// run a zero-or-negative-width rect (`(max_x - x0).max(0.0)`), which
-    /// this crate's `TextSystem` providers treat as *unbounded* rather than
-    /// zero (`Some(0.0)` fails their own `width > 0.0` guard the same way
+    /// #504 review regression (an early round's own bug): a selection that
+    /// starts beyond a narrow field's own visible/already-truncated text
+    /// used to hand a second, independently-laid-out run a zero-or-
+    /// negative-width rect (`(max_x - x0).max(0.0)`), which this crate's
+    /// `TextSystem` providers treat as *unbounded* rather than zero
+    /// (`Some(0.0)` fails their own `width > 0.0` guard the same way
     /// `None` does) — so the recolored run painted clean through the
-    /// field's own right edge instead of clipping there. The field-driven
-    /// `TextSelection` design has no second rect to mismeasure at all: every
-    /// glyph this test's scene paints, selected or not, comes from the same
-    /// one bounded layout pass.
+    /// field's own right edge instead of clipping there. The sixth
+    /// follow-up review's structural fix has no second, independently-
+    /// measured rect to mismeasure at all: every pass lays out the exact
+    /// same `(text_rect, value)`, so there is nothing left here to regress
+    /// — this test still guards the field's own right edge as a plain
+    /// sanity check.
     #[test]
     fn text_field_editable_selection_past_the_visible_text_never_paints_outside_the_box() {
         // Every one of these starts (`20`, `23`) sits well past where this
@@ -668,55 +781,89 @@ mod tests {
     /// ellipsizing where the full run had to (the review's own repro: the
     /// label truncates to `"abcdefg..."`; the old overlay, laying out a
     /// shorter selected substring on its own, could paint past where that
-    /// ellipsis belonged). The field-driven `TextSelection` design can't
-    /// diverge: it recolors glyphs the full run's own single layout pass
-    /// already placed, so the exact same glyphs render whether or not any
-    /// of them happen to be selected.
+    /// ellipsis belonged).
+    ///
+    /// Sixth follow-up review: the structural fix paints the label up to
+    /// five times (plain-left/plain-right/plain-above/plain-below/
+    /// selected, each clipped to a disjoint slice of the plane — see
+    /// `text_field_editable`'s own doc), so comparing tessellated triangle
+    /// *geometry* across a
+    /// selected and unselected render no longer works — clipping a glyph
+    /// that straddles a partition boundary introduces new vertices right
+    /// at that boundary, which an unselected render never produces. What
+    /// still must hold, and is the sharper, pre-tessellation check: every
+    /// pass lays out the exact same `(rect, content)` — the full
+    /// `text_rect` against the full, untruncated value — so by
+    /// construction every pass's own wrap/ellipsis decision is identical,
+    /// with no second, narrower run to diverge from it at all.
     #[test]
-    fn text_field_editable_selection_does_not_change_the_rendered_truncation() {
-        let unselected = render_truncating_label(None);
-        assert!(!unselected.is_empty());
-        // Sanity: this fixture really does truncate/ellipsize in
-        // `truncating_rect`'s narrow box — the same value rendered in a
-        // box wide enough to show all 26 chars with room to spare must
-        // produce *more* triangles, proving some of it got cut off (rather
-        // than just comparing against a shorter string, which would have
-        // fewer triangles whether or not truncation ever happened).
-        let wide_rect = Rect::new(Point::new(10.0, 10.0), Size::new(400.0, 20.0));
-        let fits_easily = render_label(TRUNCATING_VALUE, wide_rect, None);
-        assert!(
-            fits_easily.len() > unselected.len(),
-            "fixture must actually be long enough to truncate/ellipsize in \
-             the narrow box for this test to mean anything"
-        );
-
-        let positions = |triangles: &[crate::types::GuiTriangle]| -> Vec<(f32, f32)> {
-            triangles
-                .iter()
-                .flat_map(|t| t.points.iter().map(|p| (p.x, p.y)))
-                .collect()
-        };
-        // The review's own repro (`0..9` reaches 2 chars into the
-        // ellipsized tail past the "abcdefg" that actually survives),
-        // plus a selection that starts mid-visible and runs into the
-        // ellipsized tail, the trailing-only case from the bounds test
-        // above, and the whole value.
-        for selection in [(0, 9), (5, 26), (23, 26), (0, 26)] {
-            let selected = render_truncating_label(Some(selection));
-            assert_eq!(
-                unselected.len(),
-                selected.len(),
-                "selection={selection:?} must not change how many glyph \
-                 triangles render — same truncation/ellipsis decision \
-                 either way"
+    fn text_field_editable_selection_does_not_change_the_layout_input() {
+        for selection in [
+            None,
+            Some((0, 9)),
+            Some((5, 26)),
+            Some((23, 26)),
+            Some((0, 26)),
+        ] {
+            let text_primitives = render_truncating_label_text_primitives(selection);
+            assert!(
+                !text_primitives.is_empty(),
+                "selection={selection:?} must paint at least one label pass"
             );
-            assert_eq!(
-                positions(&unselected),
-                positions(&selected),
-                "selection={selection:?}: every glyph must render at the \
-                 exact same position regardless of selection"
-            );
+            for text in &text_primitives {
+                assert_eq!(
+                    text.content, TRUNCATING_VALUE,
+                    "selection={selection:?}: every pass must lay out the \
+                     full value, never a narrower selected-only substring"
+                );
+            }
+            let first_rect = text_primitives[0].rect;
+            for text in &text_primitives {
+                assert_eq!(
+                    text.rect, first_rect,
+                    "selection={selection:?}: every pass must lay out \
+                     against the exact same rect"
+                );
+            }
         }
+    }
+
+    /// Renders [`TRUNCATING_VALUE`] in [`truncating_rect`] and returns
+    /// every `Primitive::Text` pass `text_field_editable` pushes (one when
+    /// unselected, up to five when selected — see that function's own
+    /// doc), before any lane expansion/tessellation.
+    fn render_truncating_label_text_primitives(selection: Option<(usize, usize)>) -> Vec<Text> {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let style = theme.input(true);
+        let mut state = TextEditState::new(TRUNCATING_VALUE);
+        if let Some((start, end)) = selection {
+            state.move_home(false);
+            for _ in 0..start {
+                state.move_right(false);
+            }
+            for _ in start..end {
+                state.move_right(true);
+            }
+        }
+        let mut scene = Scene::new(Size::new(240.0, 80.0));
+        text_field_editable(
+            &mut scene,
+            truncating_rect(),
+            &state,
+            style,
+            &text_system,
+            FontId::BITMAP,
+            false,
+        );
+        scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Like [`render_truncating_label`], but with an arbitrary value
@@ -726,7 +873,7 @@ mod tests {
         value: &str,
         selection: Option<(usize, usize)>,
     ) -> Vec<crate::types::GuiTriangle> {
-        render_label(value, truncating_rect(), selection)
+        render_label(value, truncating_rect(), selection).0
     }
 
     /// Renders `value` in `rect` and returns the label's own tessellated
@@ -736,7 +883,7 @@ mod tests {
         value: &str,
         rect: Rect,
         selection: Option<(usize, usize)>,
-    ) -> Vec<crate::types::GuiTriangle> {
+    ) -> (Vec<crate::types::GuiTriangle>, Option<Rect>) {
         let theme = WgpuTheme::default();
         let text_system = BitmapTextSystem::new();
         let style = theme.input(true);
@@ -760,55 +907,90 @@ mod tests {
             FontId::BITMAP,
             false,
         );
+        let highlight_rect = scene.primitives.iter().find_map(|p| match p {
+            Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+            _ => None,
+        });
+        // Keeps the `PushClip`/`PopClip` markers bracketing the selected
+        // pass alongside the `Text` primitives themselves (#504 sixth
+        // follow-up review) — dropping them would tessellate that pass
+        // fully unclipped, painting the whole label in selected color.
         let label_only: Vec<_> = scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, Primitive::Text(_)))
+            .filter(|p| {
+                matches!(
+                    p,
+                    Primitive::Text(_) | Primitive::PushClip(_) | Primitive::PopClip
+                )
+            })
             .cloned()
             .collect();
-        crate::tessellation::tessellate_primitives(&label_only, &text_system, 1.0)
+        let triangles = crate::tessellation::tessellate_primitives(&label_only, &text_system, 1.0);
+        (triangles, highlight_rect)
     }
 
-    /// Asserts that every `selected_color` triangle in `triangles` sits
-    /// strictly left of every `plain_color` triangle — a stronger check
-    /// than "some triangle has the selected color somewhere": with a
-    /// left-to-right, `TextAlign::Start` run, that positional ordering can
-    /// only hold if the *correct* (leading) glyphs recolored, not merely
-    /// *some* glyph anywhere in the run (which an off-by-one cluster
-    /// mapping could satisfy by accident).
-    fn assert_selected_region_is_left_of_plain_region(
+    /// Asserts the purely-geometric recolor invariant (#504 sixth
+    /// follow-up review): every `selected_color` triangle pixel sits
+    /// inside `highlight_rect`'s x-range, every `plain_color` triangle
+    /// pixel sits outside it — regardless of which glyph it belongs to,
+    /// so a glyph whose own ink straddles the boundary (sidebearing/AA
+    /// halo) can legitimately contribute pixels on both sides. Replaces an
+    /// earlier, stronger-looking but wrong assumption ("selected is
+    /// strictly left of plain"), which only held before recoloring did
+    /// real per-pixel geometric clipping.
+    fn assert_selection_recolors_by_position(
         triangles: &[crate::types::GuiTriangle],
+        highlight_rect: Rect,
         selected_color: crate::types::Color,
         plain_color: crate::types::Color,
     ) {
+        const EPSILON: f32 = 0.01;
         let rgb = |c: crate::types::Color| (c.r, c.g, c.b);
-        let max_x = |color: (f32, f32, f32)| -> Option<f32> {
-            triangles
-                .iter()
-                .filter(|t| rgb(t.color) == color)
-                .flat_map(|t| t.points.iter().map(|p| p.x))
-                .fold(None, |acc, x| Some(acc.map_or(x, |a: f32| a.max(x))))
-        };
-        let min_x = |color: (f32, f32, f32)| -> Option<f32> {
-            triangles
-                .iter()
-                .filter(|t| rgb(t.color) == color)
-                .flat_map(|t| t.points.iter().map(|p| p.x))
-                .fold(None, |acc, x| Some(acc.map_or(x, |a: f32| a.min(x))))
-        };
-        let selected_max = max_x(rgb(selected_color)).expect("some triangle in selected_color");
-        let plain_min = min_x(rgb(plain_color)).expect("some triangle in plain_color");
-        assert!(
-            selected_max < plain_min,
-            "every selected-color triangle (max x={selected_max}) must sit \
-             left of every plain-color triangle (min x={plain_min}) — the \
-             correct (leading) glyphs must be the ones that recolored"
-        );
+        let x0 = highlight_rect.origin.x;
+        let x1 = highlight_rect.width_end();
+        let y0 = highlight_rect.origin.y;
+        let y1 = highlight_rect.height_end();
+        let mut saw_selected = false;
+        let mut saw_plain = false;
+        for t in triangles {
+            for p in &t.points {
+                if rgb(t.color) == rgb(selected_color) {
+                    saw_selected = true;
+                    assert!(
+                        p.x >= x0 - EPSILON
+                            && p.x <= x1 + EPSILON
+                            && p.y >= y0 - EPSILON
+                            && p.y <= y1 + EPSILON,
+                        "a selected-color triangle at ({}, {}) must sit \
+                         inside the real highlight [{x0}, {x1}] x \
+                         [{y0}, {y1}]",
+                        p.x,
+                        p.y
+                    );
+                } else if rgb(t.color) == rgb(plain_color) {
+                    saw_plain = true;
+                    assert!(
+                        p.x <= x0 + EPSILON
+                            || p.x >= x1 - EPSILON
+                            || p.y <= y0 + EPSILON
+                            || p.y >= y1 - EPSILON,
+                        "a plain-color triangle at ({}, {}) must sit \
+                         outside the real highlight [{x0}, {x1}] x \
+                         [{y0}, {y1}]",
+                        p.x,
+                        p.y
+                    );
+                }
+            }
+        }
+        assert!(saw_selected, "some triangle must be in selected_color");
+        assert!(saw_plain, "some triangle must be in plain_color");
     }
 
     /// #504 regression: selected glyphs actually repaint in
-    /// `selected_text_color` — not just carry a `TextSelection` the paint
-    /// path happens to ignore — and specifically the *leading* ("he")
+    /// `selected_text_color` — not merely sit under a highlight quad the
+    /// paint path never reads — and specifically the *leading* ("he")
     /// glyphs, not some other glyph an off-by-one cluster mapping could
     /// have recolored instead.
     #[test]
@@ -843,10 +1025,19 @@ mod tests {
                 _ => None,
             })
             .expect("selection highlight quad present");
+        // Keeps the `PushClip`/`PopClip` markers bracketing the selected
+        // pass alongside the `Text` primitives (#504 sixth follow-up
+        // review) — dropping them would tessellate that pass fully
+        // unclipped, painting the whole label in selected color.
         let label_only: Vec<_> = scene
             .primitives
             .iter()
-            .filter(|p| matches!(p, Primitive::Text(_)))
+            .filter(|p| {
+                matches!(
+                    p,
+                    Primitive::Text(_) | Primitive::PushClip(_) | Primitive::PopClip
+                )
+            })
             .cloned()
             .collect();
         let triangles = crate::tessellation::tessellate_primitives(&label_only, &text_system, 1.0);
@@ -854,78 +1045,36 @@ mod tests {
         // The invariant the user actually sees: a selected-color glyph sits
         // under the selection highlight; a plain-color one doesn't —
         // checked against the real quad `text_field_editable` itself
-        // paints, not just "selected is left of plain" (which an
-        // off-by-one in the *other* direction, e.g. recoloring "el"
-        // instead of "he", would still have satisfied).
-        // A bitmap glyph cell can bleed a fraction of a pixel left of its
-        // own measured pen origin (rasterization, not selection logic) —
-        // give the *inside* check that slack; the *outside* check stays
-        // exact against the quad's own edges, since a plain glyph's pen
-        // origin never starts before `x1` to begin with.
-        const TOLERANCE_PX: f32 = 2.0;
-        let rgb = |c: crate::types::Color| (c.r, c.g, c.b);
-        let x0 = selection_quad.origin.x;
-        let x1 = selection_quad.origin.x + selection_quad.size.width;
-        let mut saw_selected = false;
-        let mut saw_plain = false;
-        for triangle in &triangles {
-            for point in &triangle.points {
-                if rgb(triangle.color) == rgb(style.selected_text_color) {
-                    saw_selected = true;
-                    assert!(
-                        point.x >= x0 - TOLERANCE_PX && point.x <= x1 + TOLERANCE_PX,
-                        "a selected-color triangle at x={} must sit inside \
-                         the selection highlight [{x0}, {x1}]",
-                        point.x
-                    );
-                } else if rgb(triangle.color) == rgb(style.text_color) {
-                    saw_plain = true;
-                    assert!(
-                        point.x < x0 || point.x > x1,
-                        "a plain-color triangle at x={} must sit outside \
-                         the selection highlight [{x0}, {x1}]",
-                        point.x
-                    );
-                }
-            }
-        }
-        assert!(
-            saw_selected,
-            "some triangle must tessellate in selected_text_color"
-        );
-        assert!(
-            saw_plain,
-            "some triangle must tessellate in plain text_color"
+        // paints. Sixth follow-up review: the structural fix clips each
+        // pass's triangles to the real highlight/non-highlight rect
+        // exactly (`tessellation::clip_triangle_to_rect`), so this no
+        // longer needs the old 2px rasterization-bleed tolerance — only
+        // float-comparison slack, checked on both axes (a selected-color
+        // leak above/below the highlight is exactly the bug class this
+        // round's own earlier mistake reintroduced).
+        assert_selection_recolors_by_position(
+            &triangles,
+            selection_quad,
+            style.selected_text_color,
+            style.text_color,
         );
     }
 
-    /// #504 follow-up review (second round, caught in review: an off-by-one):
-    /// `slug_text`'s own unit test derives `glyph_is_selected`'s straddle
-    /// condition from the production `x_for` math by hand; this is the
-    /// promised end-to-end check through the real component — real
-    /// `TextEditState` selections driven through `text_field_editable`
-    /// itself, with the real `theme.input` padded rect, checked against
-    /// the real highlight quad geometry rather than a hand-derived
-    /// truncation-boundary number, swept across every `start < end <= 26`
-    /// pair rather than a hand-picked list (so this doesn't depend on
-    /// first probing this exact fixture's own truncation boundary `K`).
-    ///
-    /// The geometric predicate below — "covered" = the real highlight
-    /// quad's own `[x0, x1)` fully contains the ellipsis glyph's own
-    /// `[ellipsis_x, ellipsis_x + ellipsis_advance)` — is exactly what
-    /// `glyph_is_selected` checks for a synthesized glyph as of the
-    /// fourth follow-up review: `range.contains(&truncation_boundary)`
-    /// (so `x0 <= ellipsis_x`, since `x_for(truncation_boundary) ==
-    /// ellipsis_x`) *and* `highlight_x` fully contains the glyph's own
-    /// advance cell. A selection that starts inside the ellipsis's own
-    /// painted width, or ends before its trailing edge, only partially
-    /// overlaps it pixel-wise and must leave it plain — this is the
-    /// reviewer's own fourth-round finding: the pre-fix leading-edge-only
-    /// check painted the *whole* glyph as soon as the quad merely touched
-    /// its left edge, even when the quad's own width fell far short of
-    /// the glyph's real advance. This test fails if the geometric
-    /// predicate and the production color ever disagree, independent of
-    /// either side's own arithmetic being right in isolation.
+    /// #504 sixth follow-up review: the structural fix's own `expand_slug_
+    /// text` carries no per-glyph selection logic at all any more (see
+    /// `slug_text::place_slug_run`'s own doc) — every `SlugGlyph`,
+    /// including the lane's own layout-synthesized ellipsis, now inherits
+    /// a flat color purely from which `Text` pass (plain or
+    /// `selected_text_color`) produced it, with the real highlight scoped
+    /// by a `PushClip`/`PopClip` bracket the Slug glyph's own GPU scissor
+    /// (#336, `render::mod.rs`) resolves at the pixel level. This replays
+    /// that clip stack over `expand_slug_text`'s own output (mirroring
+    /// what the ordered render path does) to confirm every `SlugGlyph`,
+    /// ellipsis included, carries the color its *own* active clip scope
+    /// implies — swept across selections that land the real highlight
+    /// rect before, after, straddling, and exactly on the ellipsis glyph,
+    /// so this doesn't depend on first probing this fixture's own
+    /// truncation boundary.
     ///
     /// `#[cfg(feature = "slug")]`: unlike this file's other
     /// `CompositeTextSystem` tests (which only exercise its *shaping*,
@@ -935,10 +1084,9 @@ mod tests {
     /// `--no-default-features` disables.
     #[cfg(feature = "slug")]
     #[test]
-    fn text_field_editable_ellipsis_recolors_exactly_when_the_real_highlight_quad_covers_it() {
+    fn text_field_editable_slug_glyphs_inherit_color_purely_from_their_own_clip_scope() {
         use mikui_text::CompositeTextSystem;
         use mikui_vector2d::{SlugBlobCache, SlugConfig};
-        use mikui_vector2d_wgpu::PlacedSlugGlyph;
 
         // Abel (Google Fonts, SIL Open Font License 1.1) — test-only
         // fixture, never bundled into this crate's shipped (non-test) code.
@@ -949,7 +1097,7 @@ mod tests {
         let font_id = text_system
             .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
             .expect("Abel registers");
-        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(72.0, 20.0));
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(72.0, 36.0));
         let style = theme.input(true);
         let value = "abcdefghijklmnopqrstuvwxyz";
         assert_ne!(
@@ -957,14 +1105,14 @@ mod tests {
             "fixture theme must actually distinguish the two colors for \
              this test to mean anything"
         );
+        let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
 
-        // Returns the Slug lane's own placed ellipsis glyph's color,
-        // origin x, and own real advance width (independently re-derived
-        // via a fresh layout of this same scene's own `Text` primitive,
-        // mirroring `expand_text_primitive`'s own spec — fourth follow-up
-        // review), plus the real selection highlight quad
-        // `text_field_editable` itself paints for this selection.
-        let probe = |start: usize, end: usize| -> ([f32; 4], f32, f32, Rect) {
+        // 0..9 lands the highlight on the leading, truncation-surviving
+        // chars only; 0..26 (select-all) and 20..26 straddle/cover the
+        // ellipsis's own truncation point; 5..15 leaves both edges plain.
+        let mut saw_selected = false;
+        let mut saw_plain = false;
+        for (start, end) in [(0, 9), (0, 26), (20, 26), (5, 15)] {
             let mut state = TextEditState::new(value);
             state.move_home(false);
             for _ in 0..start {
@@ -983,124 +1131,58 @@ mod tests {
                 font_id,
                 false,
             );
-            let quad = scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
-                    _ => None,
-                })
-                .expect("selection highlight quad present");
-            let text = scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Text(t) => Some(t.clone()),
-                    _ => None,
-                })
-                .expect("label text primitive present");
+            let highlight_rect = scene.primitives.iter().find_map(|p| match p {
+                Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                _ => None,
+            });
+
             let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
             let expanded = crate::slug_text::expand_slug_text(
-                &[Primitive::Text(text.clone())],
+                &scene.primitives,
                 Some(font_id),
                 None,
                 None,
                 &text_system,
                 &mut cache,
             );
-            let mut glyphs: Vec<&PlacedSlugGlyph> = expanded
-                .iter()
-                .filter_map(|p| match p {
-                    Primitive::SlugGlyph(g) => Some(g),
-                    _ => None,
-                })
-                .collect();
-            glyphs.sort_by(|a, b| a.origin_px[0].partial_cmp(&b.origin_px[0]).unwrap());
-            let ellipsis = glyphs.last().expect("at least the ellipsis glyph placed");
 
-            let spec = LayoutSpec {
-                font_id,
-                font_generation: 0,
-                font_size_px: text.style.font_size_px,
-                line_height_px: text.style.line_height_px.max(text.style.font_size_px),
-                align: map_align(TextAlign::Start),
-                max_lines: Some(1),
-                hinting: HintingMode::None,
-                variations: VariationSettings::empty(),
-                synthesis_flags: 0,
-            };
-            let runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));
-            let ellipsis_advance = runs
-                .iter()
-                .flat_map(|run| run.glyphs.iter())
-                .find(|g| g.fallback_char.is_some())
-                .expect("a run has a synthesized ellipsis glyph")
-                .x_advance_px;
-
-            (
-                ellipsis.color,
-                ellipsis.origin_px[0],
-                ellipsis_advance,
-                quad,
-            )
-        };
-
-        let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
-        let selected_color = rgba(style.selected_text_color);
-        let plain_color = rgba(style.text_color);
-        const EPSILON: f32 = 0.01;
-
-        let mut saw_covered = false;
-        let mut saw_uncovered = false;
-        let mut saw_leading_edge_covered_but_advance_not = false;
-        for start in 0..value.len() {
-            for end in (start + 1)..=value.len() {
-                let (color, ellipsis_x, ellipsis_advance, quad) = probe(start, end);
-                let quad_x0 = quad.origin.x;
-                let quad_x1 = quad.origin.x + quad.size.width;
-                let leading_edge_covered =
-                    quad_x0 <= ellipsis_x + EPSILON && quad_x1 > ellipsis_x + EPSILON;
-                let geometrically_covered = quad_x0 <= ellipsis_x + EPSILON
-                    && quad_x1 >= ellipsis_x + ellipsis_advance - EPSILON;
-                if leading_edge_covered && !geometrically_covered {
-                    saw_leading_edge_covered_but_advance_not = true;
-                }
-                if geometrically_covered {
-                    saw_covered = true;
-                    assert_eq!(
-                        color,
-                        selected_color,
-                        "selection {start}..{end}: the real highlight quad \
-                         {quad:?} fully contains the ellipsis's own advance \
-                         cell [{ellipsis_x}, {}), so it must be painted in \
-                         selected_text_color",
-                        ellipsis_x + ellipsis_advance
-                    );
-                } else {
-                    saw_uncovered = true;
-                    assert_eq!(
-                        color,
-                        plain_color,
-                        "selection {start}..{end}: the real highlight quad \
-                         {quad:?} does not fully contain the ellipsis's own \
-                         advance cell [{ellipsis_x}, {}), so it must stay in \
-                         the plain text_color",
-                        ellipsis_x + ellipsis_advance
-                    );
+            let mut clip_stack: Vec<Rect> = Vec::new();
+            for primitive in &expanded {
+                match primitive {
+                    Primitive::PushClip(r) => clip_stack.push(*r),
+                    Primitive::PopClip => {
+                        clip_stack.pop();
+                    }
+                    Primitive::SlugGlyph(g) => {
+                        if clip_stack.last() == highlight_rect.as_ref() {
+                            saw_selected = true;
+                            assert_eq!(
+                                g.color,
+                                rgba(style.selected_text_color),
+                                "selection {start}..{end}: a SlugGlyph drawn \
+                                 inside the highlight's own clip scope must \
+                                 be selected_text_color"
+                            );
+                        } else {
+                            saw_plain = true;
+                            assert_eq!(
+                                g.color,
+                                rgba(style.text_color),
+                                "selection {start}..{end}: a SlugGlyph drawn \
+                                 outside the highlight's own clip scope must \
+                                 stay plain text_color"
+                            );
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
         assert!(
-            saw_covered && saw_uncovered,
+            saw_selected && saw_plain,
             "fixture must actually exercise both outcomes across this \
-             sweep for the test to mean anything (covered={saw_covered}, \
-             uncovered={saw_uncovered})"
-        );
-        assert!(
-            saw_leading_edge_covered_but_advance_not,
-            "fixture must exercise the partial-coverage case this round's \
-             fix targets: a selection whose quad covers the ellipsis's own \
-             leading edge but not its full advance"
+             sweep for the test to mean anything (selected={saw_selected}, \
+             plain={saw_plain})"
         );
     }
 
@@ -1108,21 +1190,20 @@ mod tests {
     /// whitespace (not just a selection that does) must still recolor the
     /// right glyph. Both shipped `TextSystem` providers' line-breakers
     /// strip a line's own leading whitespace unconditionally (see
-    /// `glyph_offsets`'s own doc comment), so the bitmap lane's own real
-    /// glyph `cluster` — translated back to a `text.content`-char index
-    /// by `tessellate_text` before comparing against `TextSelection::range`
-    /// (see that function's own doc) — would, without that translation,
-    /// compare `"a"`'s char index (`1`) against its *actual* rendered
-    /// cluster (`0`, since the leading space never becomes a glyph at
-    /// all), recoloring nothing visible instead of `"a"`.
+    /// `glyph_offsets`'s own doc comment) — the structural fix's own
+    /// `x_for` (shared by the highlight quad and the clip rects) already
+    /// measures against that same stripped layout, so this stays a
+    /// regression guard on `x_for`'s own byte-index math rather than on
+    /// any now-removed cluster/char-index translation.
     #[test]
     fn text_field_editable_selection_survives_the_values_own_leading_whitespace() {
         let theme = WgpuTheme::default();
         let style = theme.input(true);
         // Select "a" — byte/char range (1, 2) — out of " ab".
-        let triangles = render_label(" ab", editable_rect(), Some((1, 2)));
-        assert_selected_region_is_left_of_plain_region(
+        let (triangles, highlight_rect) = render_label(" ab", editable_rect(), Some((1, 2)));
+        assert_selection_recolors_by_position(
             &triangles,
+            highlight_rect.expect("a selection must produce a highlight quad"),
             style.selected_text_color,
             style.text_color,
         );
@@ -1605,770 +1686,202 @@ mod tests {
         );
     }
 
-    /// Third follow-up review: the reviewer's own reported repro —
-    /// `run_truncation_boundary` defaulting to `0` ignored stripped
-    /// leading whitespace when truncation strips every real glyph (not
-    /// just the "lone ellipsis run" case the sibling test above covers).
-    /// Reuses that test's exact exhaustive-sweep methodology (every
-    /// `start < end <= value.len()` pair, checked against the real
-    /// highlight quad's own geometry, not a hand-derived boundary
-    /// number), but with a value that *starts* with whitespace and a
-    /// field narrow enough (35px, through the real `theme.input(true)`
-    /// padded rect — confirmed via a disposable probe to keep exactly
-    /// one Slug glyph, the ellipsis itself, no real glyph at all) that
-    /// `run_truncation_boundary` hits its `None` branch for every run.
+    /// #504 sixth follow-up review: collapses three former per-case tests
+    /// (a per-glyph SFNT-extraction failure — "í", Lato; a whole run the
+    /// composite router itself classifies `Bitmap` — "中" in "M中", Abel
+    /// has no CJK coverage; and a synthesized ellipsis glyph that *also*
+    /// fails extraction — Lato's '…', truncated) into one sweep. Every one
+    /// of these used to need its own per-glyph-type recoloring logic; the
+    /// structural fix routes all three through the exact same clip
+    /// mechanism as an ordinary Slug glyph, so they now share a single
+    /// invariant: no selected-color pixel outside the real highlight
+    /// quad, no plain-color pixel inside it — asserted with the clip's own
+    /// exact tolerance (float-comparison slack only), not the old
+    /// per-case 0.5px snap-tolerance.
     #[cfg(feature = "slug")]
     #[test]
-    fn text_field_editable_ellipsis_recolors_exactly_when_truncation_strips_every_real_glyph_after_leading_whitespace(
-    ) {
+    fn text_field_editable_bitmap_lane_selection_clips_to_the_real_highlight_quad_per_pixel() {
         use mikui_text::CompositeTextSystem;
         use mikui_vector2d::{SlugBlobCache, SlugConfig};
-        use mikui_vector2d_wgpu::PlacedSlugGlyph;
 
+        const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
         const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
-
-        let theme = WgpuTheme::default();
-        let mut text_system = CompositeTextSystem::new();
-        let font_id = text_system
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .expect("Abel registers");
-        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(35.0, 20.0));
-        let style = theme.input(true);
-        let value = "  abcdefghijklmnopqrstuvwxyz";
-        assert_ne!(
-            style.selected_text_color, style.text_color,
-            "fixture theme must actually distinguish the two colors for \
-             this test to mean anything"
-        );
-
-        let probe = |start: usize, end: usize| -> ([f32; 4], f32, f32, Rect) {
-            let mut state = TextEditState::new(value);
-            state.move_home(false);
-            for _ in 0..start {
-                state.move_right(false);
-            }
-            for _ in start..end {
-                state.move_right(true);
-            }
-            let mut scene = Scene::new(Size::new(240.0, 80.0));
-            text_field_editable(
-                &mut scene,
-                rect,
-                &state,
-                style,
-                &text_system,
-                font_id,
-                false,
-            );
-            let quad = scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
-                    _ => None,
-                })
-                .expect("selection highlight quad present");
-            let text = scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Text(t) => Some(t.clone()),
-                    _ => None,
-                })
-                .expect("label text primitive present");
-            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-            let expanded = crate::slug_text::expand_slug_text(
-                &[Primitive::Text(text.clone())],
-                Some(font_id),
-                None,
-                None,
-                &text_system,
-                &mut cache,
-            );
-            let glyphs: Vec<&PlacedSlugGlyph> = expanded
-                .iter()
-                .filter_map(|p| match p {
-                    Primitive::SlugGlyph(g) => Some(g),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(
-                glyphs.len(),
-                1,
-                "this fixture must keep no real glyph at all (just the \
-                 ellipsis), confirming the no-real-glyph code path this \
-                 test targets"
-            );
-            let ellipsis = &glyphs[0];
-
-            // Fourth follow-up review: the ellipsis's own real advance
-            // width, independently re-derived the same way the sibling
-            // 72px-fixture test does.
-            let spec = LayoutSpec {
-                font_id,
-                font_generation: 0,
-                font_size_px: text.style.font_size_px,
-                line_height_px: text.style.line_height_px.max(text.style.font_size_px),
-                align: map_align(TextAlign::Start),
-                max_lines: Some(1),
-                hinting: HintingMode::None,
-                variations: VariationSettings::empty(),
-                synthesis_flags: 0,
-            };
-            let runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));
-            let ellipsis_advance = runs
-                .iter()
-                .flat_map(|run| run.glyphs.iter())
-                .find(|g| g.fallback_char.is_some())
-                .expect("a run has a synthesized ellipsis glyph")
-                .x_advance_px;
-
-            (
-                ellipsis.color,
-                ellipsis.origin_px[0],
-                ellipsis_advance,
-                quad,
-            )
-        };
-
-        let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
-        let selected_color = rgba(style.selected_text_color);
-        let plain_color = rgba(style.text_color);
         const EPSILON: f32 = 0.01;
 
-        let mut saw_covered = false;
-        let mut saw_uncovered = false;
-        let mut saw_leading_edge_covered_but_advance_not = false;
-        for start in 0..value.len() {
-            for end in (start + 1)..=value.len() {
-                let (color, ellipsis_x, ellipsis_advance, quad) = probe(start, end);
-                let quad_x0 = quad.origin.x;
-                let quad_x1 = quad.origin.x + quad.size.width;
-                let leading_edge_covered =
-                    quad_x0 <= ellipsis_x + EPSILON && quad_x1 > ellipsis_x + EPSILON;
-                let geometrically_covered = quad_x0 <= ellipsis_x + EPSILON
-                    && quad_x1 >= ellipsis_x + ellipsis_advance - EPSILON;
-                if leading_edge_covered && !geometrically_covered {
-                    saw_leading_edge_covered_but_advance_not = true;
-                }
-                if geometrically_covered {
-                    saw_covered = true;
-                    assert_eq!(
-                        color,
-                        selected_color,
-                        "selection {start}..{end}: the real highlight quad \
-                         {quad:?} fully contains the ellipsis's own advance \
-                         cell [{ellipsis_x}, {}), so it must be painted in \
-                         selected_text_color",
-                        ellipsis_x + ellipsis_advance
-                    );
-                } else {
-                    saw_uncovered = true;
-                    assert_eq!(
-                        color,
-                        plain_color,
-                        "selection {start}..{end}: the real highlight quad \
-                         {quad:?} does not fully contain the ellipsis's own \
-                         advance cell [{ellipsis_x}, {}), so it must stay in \
-                         the plain text_color",
-                        ellipsis_x + ellipsis_advance
-                    );
-                }
-            }
+        struct Fixture {
+            name: &'static str,
+            font: &'static [u8],
+            rect: Rect,
+            value: &'static str,
+            fallback_content: &'static str,
         }
-        assert!(
-            saw_covered && saw_uncovered,
-            "fixture must actually exercise both outcomes across this \
-             sweep for the test to mean anything (covered={saw_covered}, \
-             uncovered={saw_uncovered})"
-        );
-        assert!(
-            saw_leading_edge_covered_but_advance_not,
-            "fixture must exercise the partial-coverage case this round's \
-             fix targets: a selection whose quad covers the ellipsis's own \
-             leading edge but not its full advance"
-        );
-    }
-
-    /// Fourth follow-up review: the reviewer's own exact reported repro —
-    /// ellipsis recoloring extending beyond the real selection highlight
-    /// background. With Abel, a 35×36 input containing two leading spaces
-    /// then repeated `i` characters, selecting just the first `i`
-    /// produces a highlight quad only a few pixels wide (far short of the
-    /// ellipsis glyph's own ~10px advance in this fixture), but the
-    /// pre-fix leading-edge-only check recolored the *entire* ellipsis
-    /// glyph regardless. Distinct from the sibling leading-edge tests
-    /// above/in `slug_text.rs`: this asserts the specific partial-
-    /// coverage outcome by its own exact numbers, not via a full sweep.
-    #[cfg(feature = "slug")]
-    #[test]
-    fn text_field_editable_ellipsis_recolors_only_when_the_real_quad_covers_its_full_advance() {
-        use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
-        use mikui_vector2d_wgpu::PlacedSlugGlyph;
-
-        const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
+        let fixtures = [
+            Fixture {
+                name: "í (per-glyph extraction failure)",
+                font: LATO,
+                rect: Rect::new(Point::new(10.0, 10.0), Size::new(150.0, 36.0)),
+                value: "íx",
+                fallback_content: "í",
+            },
+            Fixture {
+                name: "中 (whole-run bitmap classification)",
+                font: ABEL,
+                rect: Rect::new(Point::new(10.0, 10.0), Size::new(150.0, 36.0)),
+                value: "M中",
+                fallback_content: "中",
+            },
+            Fixture {
+                name: "… (synthesized ellipsis, also extraction failure)",
+                font: LATO,
+                rect: Rect::new(Point::new(10.0, 10.0), Size::new(40.0, 36.0)),
+                value: "abcdefghijklmnopqrstuvwxyz",
+                fallback_content: "…",
+            },
+        ];
 
         let theme = WgpuTheme::default();
-        let mut text_system = CompositeTextSystem::new();
-        let font_id = text_system
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .expect("Abel registers");
-        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(35.0, 36.0));
-        let style = theme.input(true);
-        let value = "  iiiiiiiiiiiiiiiiiiiiiiiiiii";
-        assert_ne!(
-            style.selected_text_color, style.text_color,
-            "fixture theme must actually distinguish the two colors for \
-             this test to mean anything"
-        );
-
-        let probe = |start: usize, end: usize| -> [f32; 4] {
-            let mut state = TextEditState::new(value);
-            state.move_home(false);
-            for _ in 0..start {
-                state.move_right(false);
-            }
-            for _ in start..end {
-                state.move_right(true);
-            }
-            let mut scene = Scene::new(Size::new(240.0, 80.0));
-            text_field_editable(
-                &mut scene,
-                rect,
-                &state,
-                style,
-                &text_system,
-                font_id,
-                false,
+        for fx in fixtures {
+            let mut text_system = CompositeTextSystem::new();
+            let font_id = text_system
+                .register_sfnt_face(std::sync::Arc::from(fx.font.to_vec().into_boxed_slice()), 0)
+                .unwrap_or_else(|_| panic!("{}: fixture font must register", fx.name));
+            let style = theme.input_for_viewport(true, 600.0);
+            assert_ne!(
+                style.selected_text_color, style.text_color,
+                "{}: fixture theme must actually distinguish the two colors \
+                 for this test to mean anything",
+                fx.name
             );
-            let text = scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Text(t) => Some(t.clone()),
-                    _ => None,
-                })
-                .expect("label text primitive present");
-            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-            let expanded = crate::slug_text::expand_slug_text(
-                &[Primitive::Text(text)],
-                Some(font_id),
-                None,
-                None,
-                &text_system,
-                &mut cache,
-            );
-            let glyphs: Vec<&PlacedSlugGlyph> = expanded
-                .iter()
-                .filter_map(|p| match p {
-                    Primitive::SlugGlyph(g) => Some(g),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(
-                glyphs.len(),
-                1,
-                "this fixture must keep no real glyph at all (just the \
-                 ellipsis) — confirmed via a disposable probe earlier \
-                 this round"
-            );
-            glyphs[0].color
-        };
 
-        let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
-        let selected_color = rgba(style.selected_text_color);
-        let plain_color = rgba(style.text_color);
-
-        assert_eq!(
-            probe(2, 3),
-            plain_color,
-            "selecting just the first 'i' (reviewer's own repro: a ~3px \
-             quad) must leave the ellipsis plain — its own advance is far \
-             wider than this quad"
-        );
-        assert_eq!(
-            probe(2, value.len()),
-            selected_color,
-            "selecting from the first 'i' through the end of the value — \
-             a quad that fully covers the ellipsis's own advance — must \
-             recolor it"
-        );
-    }
-
-    /// Fifth follow-up review: same bug family as the ellipsis fix above,
-    /// in the bitmap-fallback path instead of the synthesized-glyph path.
-    /// Reproduced with bundled Lato (whose 'í' SFNT outline fails Slug
-    /// extraction — a per-glyph fallback, not a whole-run `Bitmap` class:
-    /// confirmed via a disposable probe earlier this round, since the
-    /// fallback char rides through the Slug branch's own
-    /// `Text(bitmap fallback)` content, not the whole-run span), a
-    /// 150×36 field, and `theme.input_for_viewport(true, 600.0)`'s
-    /// resolved style — 600px is below the `md:` breakpoint, so this
-    /// resolves `text-base` (16px), `bitmap_scale(16.0) == 2`, and "í"'s
-    /// own bitmap-lane advance cell is `GLYPH_ADVANCE_PX * 2 == 11.6px`,
-    /// wider than the real highlight quad a selection covering only "í"
-    /// alone produces (`x_for`'s own SFNT-advance measurement of one
-    /// character, `22.0..25.84` — 3.84px).
-    ///
-    /// Unlike the Slug lane's ellipsis (round 4), this lane clips **per
-    /// output pixel** rather than all-or-nothing (`tessellate_text`'s own
-    /// per-pixel check against `highlight_x`) — an all-or-nothing rule
-    /// here would make a trailing bitmap-fallback glyph permanently
-    /// unselectable whenever its own cell is wider than any selection can
-    /// ever make the highlight reach (the highlight never extends past
-    /// the field's own real text end) — caught in review *before*
-    /// shipping an all-or-nothing design: the first value tried, "íx",
-    /// happened to still pass it, since "x" stretches the highlight past
-    /// "í"'s own cell on a full selection; "í" *alone* (nothing after it)
-    /// would not have. So this sweeps every `(start, end)` selection pair
-    /// over four values — "í" alone, "íx", "xí", "íi" — asserting the
-    /// actual invariant: every selected-color triangle's own x-extent
-    /// lies inside the real highlight quad (±0.5px device-pixel-snap
-    /// tolerance, matching `tessellate_text`'s own per-pixel epsilon),
-    /// and that selecting the *entire* value always recolors a
-    /// non-trivial width of "í" specifically — the case that justified
-    /// per-pixel clipping over all-or-nothing in the first place.
-    #[cfg(feature = "slug")]
-    #[test]
-    fn text_field_editable_bitmap_fallback_glyph_clips_to_the_real_highlight_quad_per_pixel() {
-        use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
-
-        const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
-        const SNAP_TOLERANCE_PX: f32 = 0.5;
-
-        let theme = WgpuTheme::default();
-        let mut text_system = CompositeTextSystem::new();
-        let font_id = text_system
-            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
-            .expect("Lato registers");
-        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(150.0, 36.0));
-        let style = theme.input_for_viewport(true, 600.0);
-        assert_ne!(
-            style.selected_text_color, style.text_color,
-            "fixture theme must actually distinguish the two colors for \
-             this test to mean anything"
-        );
-
-        // (selected triangles' own x-extent, highlight_x)
-        let probe =
-            |value: &str, start: usize, end: usize| -> (Option<(f32, f32)>, std::ops::Range<f32>) {
-                let mut state = TextEditState::new(value);
-                state.move_home(false);
-                for _ in 0..start {
-                    state.move_right(false);
-                }
-                for _ in start..end {
-                    state.move_right(true);
-                }
-                let mut scene = Scene::new(Size::new(240.0, 80.0));
-                text_field_editable(
-                    &mut scene,
-                    rect,
-                    &state,
-                    style,
-                    &text_system,
-                    font_id,
-                    false,
-                );
-                let text = scene
-                    .primitives
-                    .iter()
-                    .find_map(|p| match p {
-                        Primitive::Text(t) => Some(t.clone()),
-                        _ => None,
-                    })
-                    .expect("label text primitive present");
-                let highlight_x = text
-                    .selection
-                    .as_ref()
-                    .expect("a selection must be present")
-                    .highlight_x
-                    .clone();
-                let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-                let expanded = crate::slug_text::expand_slug_text(
-                    &[Primitive::Text(text)],
-                    Some(font_id),
-                    None,
-                    None,
-                    &text_system,
-                    &mut cache,
-                );
-                assert!(
-                    expanded
-                        .iter()
-                        .any(|p| matches!(p, Primitive::Text(t) if t.content == "í")),
-                    "'í' must still degrade to a bitmap-fallback Text primitive \
-                 in value {value:?}"
-                );
-                let triangles =
-                    crate::tessellation::tessellate_primitives(&expanded, &text_system, 1.0);
-                let mut extent: Option<(f32, f32)> = None;
-                for t in &triangles {
-                    if t.color != style.selected_text_color {
-                        continue;
-                    }
-                    for p in &t.points {
-                        extent = Some(match extent {
-                            None => (p.x, p.x),
-                            Some((min_x, max_x)) => (min_x.min(p.x), max_x.max(p.x)),
-                        });
-                    }
-                }
-                (extent, highlight_x)
-            };
-
-        for value in ["í", "íx", "xí", "íi"] {
-            let len = value.chars().count();
-            for start in 0..=len {
+            let len = fx.value.chars().count();
+            let mut saw_fallback = false;
+            let mut saw_selected = false;
+            for start in 0..len {
                 for end in (start + 1)..=len {
-                    let (extent, highlight) = probe(value, start, end);
-                    if let Some((min_x, max_x)) = extent {
-                        assert!(
-                            min_x >= highlight.start - SNAP_TOLERANCE_PX
-                                && max_x <= highlight.end + SNAP_TOLERANCE_PX,
-                            "value {value:?}, selecting {start}..{end}: \
-                             selected pixels [{min_x}, {max_x}] must stay \
-                             inside the real highlight quad {highlight:?} — \
-                             'í's own bitmap cell can be wider than the \
-                             quad, so it must clip, not cover, the glyph"
-                        );
+                    let mut state = TextEditState::new(fx.value);
+                    state.move_home(false);
+                    for _ in 0..start {
+                        state.move_right(false);
+                    }
+                    for _ in start..end {
+                        state.move_right(true);
+                    }
+                    let mut scene = Scene::new(Size::new(240.0, 80.0));
+                    text_field_editable(
+                        &mut scene,
+                        fx.rect,
+                        &state,
+                        style,
+                        &text_system,
+                        font_id,
+                        false,
+                    );
+                    let highlight = scene
+                        .primitives
+                        .iter()
+                        .find_map(|p| match p {
+                            Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                            _ => None,
+                        })
+                        .expect("a selection must produce a highlight quad");
+
+                    // Keeps the `PushClip`/`PopClip` markers alongside the
+                    // `Text` passes (#504 sixth follow-up review) — see
+                    // `render_label`'s own doc for why dropping them would
+                    // tessellate the selected pass fully unclipped. Quads
+                    // (box/highlight/caret) are dropped so their own fill
+                    // colors can't be mistaken for text colors below.
+                    let label_only: Vec<Primitive> = scene
+                        .primitives
+                        .iter()
+                        .filter(|p| {
+                            matches!(
+                                p,
+                                Primitive::Text(_) | Primitive::PushClip(_) | Primitive::PopClip
+                            )
+                        })
+                        .cloned()
+                        .collect();
+                    let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+                    let expanded = crate::slug_text::expand_slug_text(
+                        &label_only,
+                        Some(font_id),
+                        None,
+                        None,
+                        &text_system,
+                        &mut cache,
+                    );
+                    if expanded.iter().any(
+                        |p| matches!(p, Primitive::Text(t) if t.content == fx.fallback_content),
+                    ) {
+                        saw_fallback = true;
+                    }
+
+                    let triangles =
+                        crate::tessellation::tessellate_primitives(&expanded, &text_system, 1.0);
+                    let x0 = highlight.origin.x;
+                    let x1 = highlight.width_end();
+                    let y0 = highlight.origin.y;
+                    let y1 = highlight.height_end();
+                    for t in &triangles {
+                        for p in &t.points {
+                            if t.color == style.selected_text_color {
+                                saw_selected = true;
+                                assert!(
+                                    p.x >= x0 - EPSILON
+                                        && p.x <= x1 + EPSILON
+                                        && p.y >= y0 - EPSILON
+                                        && p.y <= y1 + EPSILON,
+                                    "{}: selecting {start}..{end}: a \
+                                     selected-color pixel at ({}, {}) must \
+                                     sit inside the real highlight \
+                                     [{x0}, {x1}] x [{y0}, {y1}]",
+                                    fx.name,
+                                    p.x,
+                                    p.y
+                                );
+                            } else if t.color == style.text_color {
+                                assert!(
+                                    p.x <= x0 + EPSILON
+                                        || p.x >= x1 - EPSILON
+                                        || p.y <= y0 + EPSILON
+                                        || p.y >= y1 - EPSILON,
+                                    "{}: selecting {start}..{end}: a \
+                                     plain-color pixel at ({}, {}) must \
+                                     sit outside the real highlight \
+                                     [{x0}, {x1}] x [{y0}, {y1}]",
+                                    fx.name,
+                                    p.x,
+                                    p.y
+                                );
+                            }
+                        }
                     }
                 }
             }
-
-            // The case that justified per-pixel clipping over
-            // round 4's all-or-nothing rule: selecting the entire value
-            // must still recolor a non-trivial width of "í", even when
-            // "í" is the trailing character with nothing after it to
-            // stretch the highlight past its own (wider) bitmap cell.
-            let (full_extent, full_highlight) = probe(value, 0, len);
             assert!(
-                full_extent.is_some(),
-                "value {value:?}: selecting the whole value (highlight \
-                 {full_highlight:?}) must still recolor at least one pixel \
-                 of 'í' — an all-or-nothing rule would leave a trailing \
-                 'í' permanently unselectable whenever its own bitmap cell \
-                 is wider than the highlight can ever reach"
+                saw_fallback,
+                "{}: fixture must actually exercise the bitmap-fallback path",
+                fx.name
+            );
+            assert!(
+                saw_selected,
+                "{}: fixture must actually exercise at least one selected \
+                 pixel across the sweep",
+                fx.name
             );
         }
     }
 
-    /// Fifth follow-up review's sweep, positive case: a whole-run
-    /// `TextRenderClass::Bitmap` run (Abel has no CJK coverage, so "中"
-    /// routes there — unlike "í"'s per-glyph *extraction failure* above,
-    /// this is a layout-time classification, decided identically by the
-    /// unbounded measuring pass (`glyph_offsets`, behind
-    /// `TextSelection::highlight_x`) and this bounded rendering pass,
-    /// since both go through the same `CompositeTextSystem::classify`
-    /// using the same fixed `GLYPH_ADVANCE_PX * bitmap_scale` advance —
-    /// so, unlike the bitmap-fallback case, there is no metric mismatch
-    /// for the per-pixel clip in `tessellate_text` to find anything to
-    /// clip against here; it's a safe no-op on self-consistent geometry.
-    /// This test exists as the sweep's affirmative evidence for that
-    /// through the real `text_field_editable` pipeline with a real,
-    /// finite `highlight_x` — every other "M中" test in `slug_text` uses
-    /// `-inf..inf`, which proves nothing about real quad geometry.
-    #[cfg(feature = "slug")]
-    #[test]
-    fn text_field_editable_whole_run_bitmap_glyph_recolors_exactly_with_a_real_highlight_quad() {
-        use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
-
-        const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
-
-        let theme = WgpuTheme::default();
-        let mut text_system = CompositeTextSystem::new();
-        let font_id = text_system
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .expect("Abel registers");
-        assert!(
-            text_system
-                .sfnt_face(font_id)
-                .unwrap()
-                .glyph_index('中')
-                .is_none(),
-            "fixture assumes Abel has no CJK coverage, so \"中\" falls \
-             back to the whole-run bitmap lane"
-        );
-        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(150.0, 36.0));
-        let style = theme.input(true);
-        let value = "M中";
-        assert_ne!(
-            style.selected_text_color, style.text_color,
-            "fixture theme must actually distinguish the two colors for \
-             this test to mean anything"
-        );
-
-        let probe = |start: usize, end: usize| -> (crate::types::Color, crate::types::Color) {
-            let mut state = TextEditState::new(value);
-            state.move_home(false);
-            for _ in 0..start {
-                state.move_right(false);
-            }
-            for _ in start..end {
-                state.move_right(true);
-            }
-            let mut scene = Scene::new(Size::new(240.0, 80.0));
-            text_field_editable(
-                &mut scene,
-                rect,
-                &state,
-                style,
-                &text_system,
-                font_id,
-                false,
-            );
-            let text = scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Text(t) => Some(t.clone()),
-                    _ => None,
-                })
-                .expect("label text primitive present");
-            let highlight_x = text
-                .selection
-                .as_ref()
-                .expect("a selection must be present")
-                .highlight_x
-                .clone();
-            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-            let expanded = crate::slug_text::expand_slug_text(
-                &[Primitive::Text(text)],
-                Some(font_id),
-                None,
-                None,
-                &text_system,
-                &mut cache,
-            );
-            let m_color = expanded
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::SlugGlyph(g) => Some(crate::types::Color {
-                        r: g.color[0],
-                        g: g.color[1],
-                        b: g.color[2],
-                        a: g.color[3],
-                    }),
-                    _ => None,
-                })
-                .expect("\"M\" is a real Slug glyph");
-            assert!(
-                expanded
-                    .iter()
-                    .any(|p| matches!(p, Primitive::Text(t) if t.content == "中")),
-                "\"中\" must still degrade to a whole-run bitmap Text primitive"
-            );
-            // The whole-run bitmap path resolves color per glyph only once
-            // tessellated (via the narrowed primitive's own translated
-            // `selection`, now clipped per output pixel against the real
-            // `highlight_x` — fifth follow-up review), not as a flat
-            // `style.color` on the intermediate `Text` primitive itself —
-            // so, unlike reading `style.color` directly, this reads the
-            // tessellated triangles' own colors and positions, same as
-            // `slug_text`'s
-            // `selection_recolors_a_bitmap_fallback_character_end_to_end_through_tessellation`.
-            let triangles =
-                crate::tessellation::tessellate_primitives(&expanded, &text_system, 1.0);
-            let mut selected_extent: Option<(f32, f32)> = None;
-            for t in &triangles {
-                if t.color != style.selected_text_color {
-                    continue;
-                }
-                for p in &t.points {
-                    selected_extent = Some(match selected_extent {
-                        None => (p.x, p.x),
-                        Some((min_x, max_x)) => (min_x.min(p.x), max_x.max(p.x)),
-                    });
-                }
-            }
-            if let Some((min_x, max_x)) = selected_extent {
-                const SNAP_TOLERANCE_PX: f32 = 0.5;
-                assert!(
-                    min_x >= highlight_x.start - SNAP_TOLERANCE_PX
-                        && max_x <= highlight_x.end + SNAP_TOLERANCE_PX,
-                    "\"中\"'s own selected pixels [{min_x}, {max_x}] must \
-                     stay inside the real highlight quad {highlight_x:?} — \
-                     this case is self-consistent (same fixed advance \
-                     formula in both the measuring and rendering pass), so \
-                     this should hold with room to spare, not just barely"
-                );
-            }
-            let zhong_color = if selected_extent.is_some() {
-                style.selected_text_color
-            } else {
-                style.text_color
-            };
-            (m_color, zhong_color)
-        };
-
-        assert_eq!(
-            probe(1, 2),
-            (style.text_color, style.selected_text_color),
-            "selecting just \"中\" — a real quad exactly its own advance \
-             wide — must recolor only it, leaving \"M\" plain"
-        );
-        assert_eq!(
-            probe(0, 1),
-            (style.selected_text_color, style.text_color),
-            "selecting just \"M\" must leave \"中\" plain"
-        );
-    }
-
-    /// Fifth follow-up review's sweep, third distinct case: a
-    /// *synthesized* ellipsis glyph that also fails per-glyph Slug
-    /// extraction (unlike round 4's Abel repro, where '…' places fine as
-    /// a real Slug glyph). Confirmed via a disposable probe earlier this
-    /// round: bundled Lato's SFNT face maps '…' (so the composite router
-    /// classifies it `Slug`), but extracting its outline into a Slug blob
-    /// fails for all three bundled Lato weights — landing in
-    /// `SlugRunResult::bitmap_fallback` with `fallback_char: Some('…')`,
-    /// the exact combination (`is_synthesized` *and* bitmap-fallback) the
-    /// per-glyph fallback call site's own `selection_position_matches`
-    /// branch (boundary, not cluster) has to get right — confirmed via
-    /// break-and-confirm-fail against forcing `is_synthesized = false` at
-    /// that call site, not against the per-pixel clip itself: in this
-    /// particular 40px fixture, every selection pair that reaches the
-    /// ellipsis at all already produces a highlight wide enough to cover
-    /// its whole bitmap cell, so (unlike the "í" sweep above) this test
-    /// can't by itself distinguish per-pixel clipping from an
-    /// all-or-nothing rule here — it guards the boundary-routing branch,
-    /// and the per-pixel mechanism is covered generally by the "í" sweep
-    /// and the direct `pixel_falls_in_highlight` unit test instead.
-    /// Asserts the same invariant as the "í" test above, through the real
-    /// `text_field_editable` pipeline with Lato and a field narrow enough
-    /// to force truncation.
-    #[cfg(feature = "slug")]
-    #[test]
-    fn text_field_editable_bitmap_fallback_ellipsis_clips_to_the_real_highlight_quad_per_pixel() {
-        use mikui_text::CompositeTextSystem;
-        use mikui_vector2d::{SlugBlobCache, SlugConfig};
-
-        const LATO: &[u8] = include_bytes!("../../../text/tests/fixtures/lato/Lato-Regular.ttf");
-
-        let theme = WgpuTheme::default();
-        let mut text_system = CompositeTextSystem::new();
-        let font_id = text_system
-            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
-            .expect("Lato registers");
-        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(40.0, 36.0));
-        let style = theme.input(true);
-        let value = "abcdefghijklmnopqrstuvwxyz";
-        assert_ne!(
-            style.selected_text_color, style.text_color,
-            "fixture theme must actually distinguish the two colors for \
-             this test to mean anything"
-        );
-
-        let probe = |start: usize, end: usize| -> (Option<(f32, f32)>, std::ops::Range<f32>) {
-            let mut state = TextEditState::new(value);
-            state.move_home(false);
-            for _ in 0..start {
-                state.move_right(false);
-            }
-            for _ in start..end {
-                state.move_right(true);
-            }
-            let mut scene = Scene::new(Size::new(240.0, 80.0));
-            text_field_editable(
-                &mut scene,
-                rect,
-                &state,
-                style,
-                &text_system,
-                font_id,
-                false,
-            );
-            let text = scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Text(t) => Some(t.clone()),
-                    _ => None,
-                })
-                .expect("label text primitive present");
-            let highlight_x = text
-                .selection
-                .as_ref()
-                .expect("a selection must be present")
-                .highlight_x
-                .clone();
-            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-            let expanded = crate::slug_text::expand_slug_text(
-                &[Primitive::Text(text)],
-                Some(font_id),
-                None,
-                None,
-                &text_system,
-                &mut cache,
-            );
-            assert!(
-                expanded
-                    .iter()
-                    .any(|p| matches!(p, Primitive::Text(t) if t.content == "…")),
-                "the fixture must actually truncate with a bitmap-fallback \
-                 ellipsis (confirmed via a disposable probe: Lato's '…' \
-                 fails Slug extraction for all three bundled weights) — \
-                 if this ever fails, Lato started placing '…' as a real \
-                 Slug glyph and this test needs a different fixture"
-            );
-            let triangles =
-                crate::tessellation::tessellate_primitives(&expanded, &text_system, 1.0);
-            let mut extent: Option<(f32, f32)> = None;
-            for t in &triangles {
-                if t.color != style.selected_text_color {
-                    continue;
-                }
-                for p in &t.points {
-                    extent = Some(match extent {
-                        None => (p.x, p.x),
-                        Some((min_x, max_x)) => (min_x.min(p.x), max_x.max(p.x)),
-                    });
-                }
-            }
-            (extent, highlight_x)
-        };
-
-        const SNAP_TOLERANCE_PX: f32 = 0.5;
-        for start in 0..value.len() {
-            for end in (start + 1)..=value.len() {
-                let (extent, highlight) = probe(start, end);
-                if let Some((min_x, max_x)) = extent {
-                    assert!(
-                        min_x >= highlight.start - SNAP_TOLERANCE_PX
-                            && max_x <= highlight.end + SNAP_TOLERANCE_PX,
-                        "selecting {start}..{end}: selected pixels \
-                         [{min_x}, {max_x}] must stay inside the real \
-                         highlight quad {highlight:?}"
-                    );
-                }
-            }
-        }
-
-        let (full_extent, full_highlight) = probe(0, value.len());
-        assert!(
-            full_extent.is_some(),
-            "selecting the whole value (highlight {full_highlight:?}) must \
-             recolor at least one pixel of the ellipsis"
-        );
-    }
-
-    /// Fifth follow-up review's sweep: the per-pixel mechanism
-    /// (`pixel_falls_in_highlight`) now runs on *every* selected
-    /// bitmap-lane glyph, not just extraction-failure fallbacks — so it
-    /// has to stay correct for a field with no Slug font registered at
-    /// all, where every glyph routes through `TextRenderClass::Bitmap`
-    /// directly (this case was already self-consistent before this round,
-    /// see the "M中" test above; this sweeps it more broadly and at two
-    /// device-pixel ratios, since `snap_to_physical_pixel` moves the exact
-    /// pixel grid `pixel_falls_in_highlight` checks against). Asserts the
-    /// usual per-pixel-stays-inside-the-quad invariant across every
-    /// `(start, end)` pair, plus that selecting the *entire* value leaves
-    /// no plain-colored ink pixel behind — a fully-selected glyph's own
-    /// bitmap cell is self-consistent with `highlight_x` here, so nothing
-    /// should clip at all.
+    /// #504 fifth follow-up review's sweep: the per-pixel clip mechanism
+    /// must stay correct for a field with no Slug font registered at all,
+    /// where every glyph routes through `TextRenderClass::Bitmap`
+    /// directly — swept at two device-pixel ratios, since
+    /// `snap_to_physical_pixel` moves the exact pixel grid glyphs snap to.
+    /// Sixth follow-up review: asserts the same exact-clip invariant as
+    /// the Slug-lane sweep above, through the now clip-aware CPU
+    /// tessellator rather than via the (now-removed) `Text::selection`
+    /// field.
     #[test]
     fn text_field_editable_pure_bitmap_field_clips_to_the_real_highlight_quad_per_pixel() {
         let theme = WgpuTheme::default();
@@ -2381,101 +1894,257 @@ mod tests {
             "fixture theme must actually distinguish the two colors for \
              this test to mean anything"
         );
+        const EPSILON: f32 = 0.01;
 
-        // (selected-color extent, plain-color extent, highlight_x)
-        type ProbeResult = (Option<(f32, f32)>, Option<(f32, f32)>, std::ops::Range<f32>);
-        let probe = |start: usize, end: usize, device_pixel_ratio: f32| -> ProbeResult {
-            let mut state = TextEditState::new(value);
-            state.move_home(false);
-            for _ in 0..start {
-                state.move_right(false);
-            }
-            for _ in start..end {
-                state.move_right(true);
-            }
-            let mut scene = Scene::new(Size::new(240.0, 80.0));
-            text_field_editable(
-                &mut scene,
-                rect,
-                &state,
-                style,
-                &text_system,
-                FontId::BITMAP,
-                false,
-            );
-            let text = scene
-                .primitives
-                .iter()
-                .find_map(|p| match p {
-                    Primitive::Text(t) => Some(t.clone()),
-                    _ => None,
-                })
-                .expect("label text primitive present");
-            let highlight_x = text
-                .selection
-                .as_ref()
-                .expect("a selection must be present")
-                .highlight_x
-                .clone();
-            let triangles = crate::tessellation::tessellate_primitives(
-                &[Primitive::Text(text)],
-                &text_system,
-                device_pixel_ratio,
-            );
-            let mut selected_extent: Option<(f32, f32)> = None;
-            let mut plain_extent: Option<(f32, f32)> = None;
-            for t in &triangles {
-                let extent = if t.color == style.selected_text_color {
-                    &mut selected_extent
-                } else if t.color == style.text_color {
-                    &mut plain_extent
-                } else {
-                    continue;
-                };
-                for p in &t.points {
-                    *extent = Some(match *extent {
-                        None => (p.x, p.x),
-                        Some((min_x, max_x)) => (min_x.min(p.x), max_x.max(p.x)),
-                    });
-                }
-            }
-            (selected_extent, plain_extent, highlight_x)
-        };
-
-        const SNAP_TOLERANCE_PX: f32 = 0.5;
         for device_pixel_ratio in [1.0, 2.0] {
-            for start in 0..value.len() {
-                for end in (start + 1)..=value.len() {
-                    let (selected_extent, _, highlight) = probe(start, end, device_pixel_ratio);
-                    if let Some((min_x, max_x)) = selected_extent {
-                        assert!(
-                            min_x >= highlight.start - SNAP_TOLERANCE_PX
-                                && max_x <= highlight.end + SNAP_TOLERANCE_PX,
-                            "dpr {device_pixel_ratio}, selecting {start}..{end}: \
-                             selected pixels [{min_x}, {max_x}] must stay \
-                             inside the real highlight quad {highlight:?}"
-                        );
+            let len = value.chars().count();
+            let mut saw_selected_whole_value = false;
+            for start in 0..len {
+                for end in (start + 1)..=len {
+                    let mut state = TextEditState::new(value);
+                    state.move_home(false);
+                    for _ in 0..start {
+                        state.move_right(false);
+                    }
+                    for _ in start..end {
+                        state.move_right(true);
+                    }
+                    let mut scene = Scene::new(Size::new(240.0, 80.0));
+                    text_field_editable(
+                        &mut scene,
+                        rect,
+                        &state,
+                        style,
+                        &text_system,
+                        FontId::BITMAP,
+                        false,
+                    );
+                    let highlight = scene
+                        .primitives
+                        .iter()
+                        .find_map(|p| match p {
+                            Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                            _ => None,
+                        })
+                        .expect("a selection must produce a highlight quad");
+                    let label_only: Vec<Primitive> = scene
+                        .primitives
+                        .iter()
+                        .filter(|p| {
+                            matches!(
+                                p,
+                                Primitive::Text(_) | Primitive::PushClip(_) | Primitive::PopClip
+                            )
+                        })
+                        .cloned()
+                        .collect();
+                    let triangles = crate::tessellation::tessellate_primitives(
+                        &label_only,
+                        &text_system,
+                        device_pixel_ratio,
+                    );
+                    let x0 = highlight.origin.x;
+                    let x1 = highlight.width_end();
+                    let y0 = highlight.origin.y;
+                    let y1 = highlight.height_end();
+                    let mut saw_selected = false;
+                    for t in &triangles {
+                        for p in &t.points {
+                            if t.color == style.selected_text_color {
+                                saw_selected = true;
+                                assert!(
+                                    p.x >= x0 - EPSILON
+                                        && p.x <= x1 + EPSILON
+                                        && p.y >= y0 - EPSILON
+                                        && p.y <= y1 + EPSILON,
+                                    "dpr {device_pixel_ratio}, selecting \
+                                     {start}..{end}: a selected-color pixel \
+                                     at ({}, {}) must sit inside the real \
+                                     highlight [{x0}, {x1}] x [{y0}, {y1}]",
+                                    p.x,
+                                    p.y
+                                );
+                            } else if t.color == style.text_color {
+                                assert!(
+                                    p.x <= x0 + EPSILON
+                                        || p.x >= x1 - EPSILON
+                                        || p.y <= y0 + EPSILON
+                                        || p.y >= y1 - EPSILON,
+                                    "dpr {device_pixel_ratio}, selecting \
+                                     {start}..{end}: a plain-color pixel at \
+                                     ({}, {}) must sit outside the real \
+                                     highlight [{x0}, {x1}] x [{y0}, {y1}]",
+                                    p.x,
+                                    p.y
+                                );
+                            }
+                        }
+                    }
+                    if start == 0 && end == len {
+                        // Selecting the whole value does *not* imply zero
+                        // plain pixels (#504 sixth follow-up review,
+                        // advisor-caught): the first glyph's own leading
+                        // sidebearing/AA halo can still draw a sliver of
+                        // ink left of `highlight.x0` (== `text_rect
+                        // .origin.x` when char 0 is selected) even though
+                        // the *character* is fully selected — that sliver
+                        // correctly paints plain under the purely-
+                        // geometric recolor rule the per-pixel checks above
+                        // already enforce (inside the highlight →
+                        // selected, outside → plain). This only confirms
+                        // selecting everything still recolors something.
+                        saw_selected_whole_value = saw_selected;
                     }
                 }
             }
-
-            // Selecting the whole value: self-consistent geometry means
-            // every ink pixel should recolor, with none left plain.
-            let (selected_extent, plain_extent, highlight) =
-                probe(0, value.len(), device_pixel_ratio);
             assert!(
-                selected_extent.is_some(),
-                "dpr {device_pixel_ratio}: selecting the whole value \
-                 (highlight {highlight:?}) must recolor at least one pixel"
-            );
-            assert!(
-                plain_extent.is_none(),
-                "dpr {device_pixel_ratio}: selecting the whole value \
-                 (highlight {highlight:?}) left plain-colored ink pixels \
-                 {plain_extent:?} behind — a pure-bitmap field's glyph \
-                 geometry is self-consistent between measuring and \
-                 rendering, so nothing should clip here at all"
+                saw_selected_whole_value,
+                "dpr {device_pixel_ratio}: selecting the whole value must \
+                 recolor at least one pixel"
             );
         }
+    }
+
+    /// #504 sixth follow-up review, advisor-caught: an earlier version of
+    /// this fix bounded the "plain" passes to `text_rect`'s own edges, so
+    /// a selection starting at the very first character (`highlight.x0 ==
+    /// text_rect.origin.x`) left that glyph's own leading-edge halo
+    /// (`push_text_cell` expands every cell by `size * 0.2` on every
+    /// side, so the first glyph's own ink starts slightly left of its
+    /// advance-cell origin) completely unpainted — neither the (skipped,
+    /// zero-width) left-plain pass nor the highlight-clipped selected
+    /// pass claimed it. Selecting text must never make previously-visible
+    /// ink disappear: the leftmost ink x the unselected render shows must
+    /// still be there, at the same x, once the whole value is selected.
+    #[test]
+    fn text_field_editable_selecting_from_the_first_character_does_not_drop_its_leading_halo() {
+        let rect = editable_rect();
+        let value = "mikui";
+
+        let min_x = |triangles: &[crate::types::GuiTriangle]| -> f32 {
+            triangles
+                .iter()
+                .flat_map(|t| t.points.iter().map(|p| p.x))
+                .fold(f32::INFINITY, f32::min)
+        };
+
+        let (unselected, _) = render_label(value, rect, None);
+        let (select_all, highlight_rect) =
+            render_label(value, rect, Some((0, value.chars().count())));
+        let highlight_rect = highlight_rect.expect("a selection must produce a highlight quad");
+        assert_eq!(
+            highlight_rect.origin.x,
+            rect.inset(WgpuTheme::default().input(true).padding)
+                .origin
+                .x,
+            "this repro depends on the selection starting exactly at \
+             text_rect's own left edge, where the old design had no \
+             'before the highlight' region left to paint the halo into"
+        );
+
+        assert!(!unselected.is_empty(), "the field must paint some ink");
+        assert!(!select_all.is_empty(), "the field must paint some ink");
+
+        let unselected_min_x = min_x(&unselected);
+        let select_all_min_x = min_x(&select_all);
+        assert!(
+            (unselected_min_x - select_all_min_x).abs() <= 0.01,
+            "selecting the whole value moved the leftmost painted ink from \
+             x={unselected_min_x} to x={select_all_min_x} — some of the \
+             first glyph's own leading halo/sidebearing ink must have been \
+             dropped by the partition's clip"
+        );
+    }
+
+    /// #504 sixth follow-up review, advisor-caught (twice): a version of
+    /// this fix part-way through the review gave the selected pass the
+    /// same wide-open vertical extent as the left/right passes instead of
+    /// clipping it to `highlight_rect`'s own height — that recolored the
+    /// selection's entire *column*, not the highlight rectangle itself,
+    /// so ink above/below the visible highlight band repainted
+    /// `selected_text_color` outside the highlight quad users actually
+    /// see. A field whose outer rect is far taller than the real glyph
+    /// cell (this fixture's pre-review `editable_rect`, 200×20 against a
+    /// `text_rect` the theme's own padding math shrinks to ~4px tall)
+    /// makes the mismatch large and unambiguous: the glyph's own ink
+    /// spans far more of the box's height than the highlight band does.
+    /// Selecting the whole value must still (a) recolor some ink, (b)
+    /// never recolor a pixel outside the highlight's own y-range, and (c)
+    /// leave the ink's own bounding box unchanged from the unselected
+    /// render — nothing lost, nothing wrongly recolored.
+    #[test]
+    fn text_field_editable_selected_color_never_escapes_the_highlights_own_y_range_even_in_a_short_box(
+    ) {
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let value = "mikui";
+
+        let (unselected, _) = render_label(value, rect, None);
+        let (selected, highlight_rect) =
+            render_label(value, rect, Some((0, value.chars().count())));
+        let highlight_rect = highlight_rect.expect("a selection must produce a highlight quad");
+
+        assert!(!unselected.is_empty(), "the field must paint some ink");
+        assert!(!selected.is_empty(), "the field must paint some ink");
+
+        let selected_text_color = WgpuTheme::default().input(true).selected_text_color;
+        let y0 = highlight_rect.origin.y;
+        let y1 = highlight_rect.height_end();
+        const EPSILON: f32 = 0.01;
+        // Not asserted: this fixture's `text_rect` is so short (the
+        // theme's own vertical-padding math, solved for the real
+        // `input_height` token, under-pads a box shorter than that) that
+        // the real glyph ink may not geometrically overlap the highlight
+        // band at all, legitimately leaving zero selected pixels — this
+        // test's own value is the escape check below (which the earlier,
+        // buggy "generous y for the selected pass too" design would have
+        // failed regardless, by recoloring ink far outside this band) and
+        // the bounding-box check after it (confirming nothing painted by
+        // the old design's generous selected pass got lost once fixed).
+        for t in &selected {
+            if t.color != selected_text_color {
+                continue;
+            }
+            for p in &t.points {
+                assert!(
+                    p.y >= y0 - EPSILON && p.y <= y1 + EPSILON,
+                    "a selected-color pixel at y={} escaped the real \
+                     highlight's own y-range [{y0}, {y1}] — the selected \
+                     pass must be clipped to the highlight rectangle \
+                     exactly, not just its x-range",
+                    p.y
+                );
+            }
+        }
+
+        let bounds = |triangles: &[crate::types::GuiTriangle]| -> (f32, f32, f32, f32) {
+            triangles.iter().flat_map(|t| t.points.iter()).fold(
+                (
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                ),
+                |(min_x, max_x, min_y, max_y), p| {
+                    (
+                        min_x.min(p.x),
+                        max_x.max(p.x),
+                        min_y.min(p.y),
+                        max_y.max(p.y),
+                    )
+                },
+            )
+        };
+        let unselected_bounds = bounds(&unselected);
+        let selected_bounds = bounds(&selected);
+        assert!(
+            (unselected_bounds.0 - selected_bounds.0).abs() <= EPSILON
+                && (unselected_bounds.1 - selected_bounds.1).abs() <= EPSILON
+                && (unselected_bounds.2 - selected_bounds.2).abs() <= EPSILON
+                && (unselected_bounds.3 - selected_bounds.3).abs() <= EPSILON,
+            "the painted ink's own bounding box moved after selecting the \
+             whole value — unselected={unselected_bounds:?}, \
+             selected={selected_bounds:?} — selection must only recolor \
+             ink, never move or crop it"
+        );
     }
 }

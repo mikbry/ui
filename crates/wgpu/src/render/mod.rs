@@ -2426,6 +2426,124 @@ mod tests {
     }
 
     #[test]
+    fn scissor_rect_px_tiles_text_field_editables_real_partition_clips_with_no_overlap_or_gap() {
+        // #504 sixth follow-up review (advisor-caught): `text_field_
+        // editable`'s selection recolor paints five passes, each
+        // scissored to a disjoint slice of the plane that meets its
+        // neighbors at the real highlight's x0/x1/y0/y1. Floor-near/
+        // ceil-far rounding (`scissor_rect_px`'s own doc) means two
+        // *independent* rects that share a boundary at a fractional
+        // physical position round to *different* physical edges there —
+        // the near rect's far edge ceils past the far rect's near edge's
+        // floor, so the two scissors overlap by one physical pixel and
+        // whichever draws last overpaints the other's ink right at the
+        // seam. `text_field_editable` avoids this by snapping every
+        // highlight edge to a whole logical pixel before building any
+        // clip rect, which (at any integer device-pixel-ratio, the
+        // common case) makes every shared boundary land on an exact
+        // physical pixel — floor and ceil of an integer agree, so
+        // adjacent scissors tile exactly.
+        //
+        // Drives the *real* `text_field_editable` (not hand-built rects
+        // that can't fail) with a selection chosen so the highlight's
+        // raw, unrounded x1 is fractional (confirmed below), takes the
+        // `PushClip` rects it actually emits, and asserts every x and y
+        // seam among them tiles at both an integer (2x) and the identity
+        // (1x) device-pixel-ratio.
+        use crate::components::text_field_editable;
+        use crate::text_edit::TextEditState;
+        use crate::theme::WgpuTheme;
+        use crate::types::Primitive;
+        use mikui_text::{BitmapTextSystem, FontId};
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(200.0, 36.0));
+        let style = theme.input(true);
+        let value = "mikui field value";
+        let mut state = TextEditState::new(value);
+        state.move_home(false);
+        for _ in 0..7 {
+            state.move_right(true);
+        }
+
+        let mut scene = Scene::new(crate::Size::new(400.0, 200.0));
+        text_field_editable(
+            &mut scene,
+            rect,
+            &state,
+            style,
+            &text_system,
+            FontId::BITMAP,
+            false,
+        );
+
+        let clips: Vec<Rect> = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::PushClip(r) => Some(*r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            clips.len(),
+            5,
+            "this repro depends on a real, non-empty selection producing \
+             the five-pass partition (left/right/above/below/selected)"
+        );
+        // Not asserted (it would trivially hold: `text_field_editable`
+        // itself rounds every edge before emitting these clips) but
+        // verified by hand when this test was written: this fixture's
+        // own glyph metrics put the highlight's *raw*, pre-`.round()` x1
+        // at a fractional logical pixel, so removing that rounding would
+        // make the tiling check below fail — confirmed by temporarily
+        // reverting it and rerunning this test.
+        //
+        // The regression guard: every pair of clip rects that are
+        // adjacent along x or y at the *logical* level (one's edge
+        // exactly equals the other's opposite edge) must still be
+        // exactly adjacent once both convert to physical scissors — never
+        // overlapping, never gapped.
+        for dpr in [1.0_f32, 2.0] {
+            let target_w = 800;
+            let target_h = 400;
+            let scissor_of =
+                |r: &Rect| scissor_rect_px(Some(*r), dpr, dpr, target_w, target_h).unwrap();
+            for a in &clips {
+                for b in &clips {
+                    if (a.width_end() - b.origin.x).abs() < 0.001 {
+                        let sa = scissor_of(a);
+                        let sb = scissor_of(b);
+                        assert_eq!(
+                            sa.0 + sa.2,
+                            sb.0,
+                            "dpr {dpr}: a clip ending at logical x={} must \
+                             scissor to a physical rect ending exactly \
+                             where the neighbor starting at that same x \
+                             begins",
+                            a.width_end()
+                        );
+                    }
+                    if (a.height_end() - b.origin.y).abs() < 0.001 {
+                        let sa = scissor_of(a);
+                        let sb = scissor_of(b);
+                        assert_eq!(
+                            sa.1 + sa.3,
+                            sb.1,
+                            "dpr {dpr}: a clip ending at logical y={} must \
+                             scissor to a physical rect ending exactly \
+                             where the neighbor starting at that same y \
+                             begins",
+                            a.height_end()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn scissor_rect_px_returns_none_for_a_zero_area_clip() {
         let empty = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(0.0, 0.0));
         assert_eq!(scissor_rect_px(Some(empty), 1.0, 1.0, 800, 600), None);

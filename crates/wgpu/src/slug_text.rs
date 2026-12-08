@@ -32,9 +32,7 @@ use mikui_vector2d::{extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, S
 use mikui_vector2d_wgpu::PlacedSlugGlyph;
 
 use crate::tessellation::map_align;
-use crate::types::{
-    Color, Point, Primitive, Rect, Size, Text, TextAlign, TextSelection, TextStyle,
-};
+use crate::types::{Color, Point, Primitive, Rect, Size, Text, TextAlign, TextStyle};
 
 /// One glyph within a Slug-class run whose extraction into a
 /// [`PlacedSlugGlyph`] failed — the SFNT-to-Slug bridge
@@ -62,19 +60,6 @@ pub struct BitmapFallbackGlyph {
     /// Pen x-position of the glyph cell, already offset by the caller's
     /// `box_origin_px` and the run's origin — the same absolute coordinate
     /// frame as [`PlacedSlugGlyph::origin_px`].
-    ///
-    /// Fifth follow-up review: this struct no longer carries a
-    /// pre-resolved `color` — the caller (`expand_text_primitive`) only
-    /// resolves whether this glyph's *logical* position is selected at
-    /// all (`Text::selection_position_matches`), attaching a translated
-    /// `TextSelection` to the narrowed primitive rather than a flat
-    /// color. The actual per-pixel color is resolved later, downstream,
-    /// by `tessellation::tessellate_text`'s own per-output-pixel clip
-    /// against this glyph's *actual* bitmap-rendered cell (`pen_x_px`
-    /// plus the bitmap lane's own fixed advance, not the SFNT advance
-    /// `place_slug_run_with` tried to place it at) — resolving a flat
-    /// color here, against the wrong cell, was the root cause this round
-    /// fixed.
     pub pen_x_px: f32,
 }
 
@@ -128,32 +113,14 @@ pub fn place_slug_run(
     box_origin_px: [f32; 2],
     color: Color,
 ) -> SlugRunResult {
-    place_slug_run_with(text_system, cache, run, box_origin_px, |_glyph| color)
-}
-
-/// [`place_slug_run`], generalized to a per-glyph `color_for` (#504 review)
-/// instead of one flat [`Color`] for the whole run — `expand_text_primitive`
-/// is the one caller that needs this, to recolor just the glyphs a
-/// [`Text::selection`] range covers without a second, independently-laid-out
-/// run (see that field's own doc for why). [`place_slug_run`] itself stays a
-/// thin, signature-unchanged wrapper so the one other direct caller of this
-/// public API (`examples/text`) keeps compiling unchanged.
-fn place_slug_run_with(
-    text_system: &dyn TextSystem,
-    cache: &mut SlugBlobCache,
-    run: &LayoutRun,
-    box_origin_px: [f32; 2],
-    color_for: impl Fn(&mikui_text::LayoutGlyph) -> Color,
-) -> SlugRunResult {
     if run.render_class != TextRenderClass::Slug {
         return SlugRunResult::default();
     }
+    let rgba = [color.r, color.g, color.b, color.a];
     let mut result = SlugRunResult::default();
     let sfnt_face = text_system.sfnt_face(run.font_id);
 
     for glyph in &run.glyphs {
-        let color = color_for(glyph);
-        let rgba = [color.r, color.g, color.b, color.a];
         let blob_key = SlugGlyphKey::from_run(run, glyph.glyph_id, Affine2Fixed::IDENTITY);
         // Pen origin in screen space: the glyph's font-unit (0, 0) maps to the
         // baseline point at the glyph's advance position. The adapter applies
@@ -359,39 +326,6 @@ fn expand_text_primitive(
     let bmp_height =
         mikui_text::GLYPH_CELL_HEIGHT_PX * mikui_text::bitmap_scale(text.style.font_size_px);
 
-    // #504 follow-up review: computed once across *every* run in this
-    // line, not per run — the ellipsis can land in its own run, separate
-    // from the real glyphs that precede it (e.g. the last kept character
-    // before truncation is itself bitmap-class), so a per-run boundary
-    // would see that run as having no real glyph and wrongly default to
-    // `0`. Shared by both branches below, so an ellipsis glyph degrading
-    // through *either* the per-glyph extraction-failure path (Slug
-    // branch) or the whole-run bitmap path (the `else` branch) resolves
-    // its own selection coverage against the same boundary — see
-    // `Text::glyph_is_selected`'s own doc for what this means and why a
-    // synthesized glyph's `cluster` can't be compared against `range`
-    // directly.
-    //
-    // Third follow-up review: when truncation leaves *no* real glyph at
-    // all (the field is narrow enough that even the first kept character
-    // after the ellipsis doesn't fit), `run_truncation_boundary` returns
-    // `None` rather than a wrong line-local `0` — this lane's own
-    // `glyph.cluster` already indexes `text.content` directly (unlike the
-    // bitmap lane's, which is line-local and translates via its own
-    // `leading_ws_chars` — see `tessellation::tessellate_text`), so `0`
-    // would ignore any leading whitespace `wrap_paragraph_by_width`
-    // stripped before laying out the line at all, wrongly recoloring the
-    // ellipsis for a selection covering only that stripped whitespace and
-    // wrongly leaving it plain for a selection that starts right after it.
-    let leading_ws_chars = text
-        .content
-        .chars()
-        .take_while(|c| c.is_whitespace())
-        .count() as u32;
-    let truncation_boundary =
-        crate::types::run_truncation_boundary(runs.iter().flat_map(|run| run.glyphs.iter()))
-            .unwrap_or(leading_ws_chars);
-
     let chars: Vec<char> = text.content.chars().collect();
     let mut out = Vec::new();
     for run in &runs {
@@ -406,33 +340,12 @@ fn expand_text_primitive(
         // placement within the same line whenever that triggers.
         let origin_y = text.rect.origin.y + (run.line_y_baseline_px - bmp_height);
         if run.render_class == TextRenderClass::Slug {
-            // #504 review: per-glyph, not `text.style.color` flat for the
-            // whole run — resolves `text.selection` against each glyph's
-            // own `cluster`. Unlike the bitmap lane's own `tessellate_text`
-            // (which must translate its line-local `cluster` back to a
-            // `text.content`-char index first — see that function's own
-            // doc), this composite/Slug provider's `cluster` already *is*
-            // that index (see `TextSelection::range`'s own doc), so no
-            // translation is needed here.
-            let result = place_slug_run_with(
+            let result = place_slug_run(
                 text_system,
                 cache,
                 run,
                 [text.rect.origin.x, text.rect.origin.y],
-                |glyph| {
-                    let is_synthesized = glyph.fallback_char.is_some();
-                    text.glyph_color(
-                        glyph.cluster,
-                        is_synthesized,
-                        crate::types::synthesized_cell(
-                            is_synthesized,
-                            text.rect.origin.x,
-                            run.origin_x_px,
-                            glyph,
-                        ),
-                        truncation_boundary,
-                    )
-                },
+                text.style.color,
             );
             out.extend(result.glyphs.into_iter().map(Primitive::SlugGlyph));
             for fallback in result.bitmap_fallback {
@@ -446,47 +359,12 @@ fn expand_text_primitive(
                     .fallback_char
                     .or_else(|| chars.get(fallback.cluster as usize).copied());
                 if let Some(ch) = ch {
-                    // Fifth follow-up review: this glyph's own real
-                    // painted cell comes from the bitmap lane's own fixed
-                    // advance, not the SFNT one `place_slug_run_with`
-                    // measured it against — extraction failed precisely
-                    // because the SFNT outline couldn't become a Slug
-                    // blob, so a flat color resolved against that SFNT
-                    // cell can recolor past the real highlight (reported:
-                    // Lato "í" inside "íx", selecting only "í" produces a
-                    // highlight quad narrower than "í"'s own bitmap cell).
-                    // Only the char-index question is resolved here; a
-                    // narrowed, translated `TextSelection` (carrying the
-                    // same real `highlight_x`) is attached instead of a
-                    // flat color, deferring the pixel question to this
-                    // primitive's own recursive `tessellate_text` pass,
-                    // which clips per output pixel against its own real
-                    // painted geometry (see `TextSelection::highlight_x`'s
-                    // own doc).
-                    let is_synthesized = fallback.fallback_char.is_some();
-                    let selected = text.selection_position_matches(
-                        fallback.cluster,
-                        is_synthesized,
-                        truncation_boundary,
-                    );
-                    let selection = selected.then(|| {
-                        let parent = text.selection.as_ref().expect(
-                            "selection_position_matches only returns true when selection is Some",
-                        );
-                        TextSelection {
-                            range: 0..1,
-                            color: parent.color,
-                            highlight_x: parent.highlight_x.clone(),
-                        }
-                    });
                     out.push(bitmap_text_primitive(
                         text,
                         fallback.pen_x_px,
                         origin_y,
                         bmp_height,
                         ch.to_string(),
-                        text.style.color,
-                        selection,
                     ));
                 }
             }
@@ -506,17 +384,7 @@ fn expand_text_primitive(
             // Reconstructing from `chars[cluster]` instead would have
             // silently drawn whichever real character happened to sit at a
             // neighboring cluster in place of a dot.
-            //
-            // #504 follow-up review: also translates `text.selection` into
-            // this fresh span's own local char-index space — e.g. "M中"
-            // with an SFNT face mapping only "M": "中" lands here (an
-            // ordinary, non-synthesized glyph, since `SfntProvider::
-            // classify` only sets `fallback_char` for a synthesized
-            // ellipsis, never for a genuine unmapped character — see that
-            // method's own doc), and without this it always painted
-            // `text.style.color` flat, regardless of selection.
-            let (span, selection) =
-                bitmap_fallback_span_with_selection(text, &run.glyphs, truncation_boundary);
+            let span = bitmap_fallback_span(&run.glyphs);
             if !span.is_empty() {
                 out.push(bitmap_text_primitive(
                     text,
@@ -524,33 +392,11 @@ fn expand_text_primitive(
                     origin_y,
                     bmp_height,
                     span,
-                    text.style.color,
-                    selection,
                 ));
             }
         }
     }
     out
-}
-
-/// Each glyph's own literal character, alongside its local index within
-/// the span [`bitmap_fallback_span`]/[`bitmap_fallback_span_with_selection`]
-/// build from `glyphs` — shared so both stay in lockstep on which glyphs
-/// actually contribute a char (a glyph whose `glyph_id` isn't a valid
-/// `char` and has no `fallback_char` contributes none, so it must not
-/// consume a local index either).
-fn bitmap_fallback_chars(
-    glyphs: &[mikui_text::LayoutGlyph],
-) -> impl Iterator<Item = (u32, char, &mikui_text::LayoutGlyph)> + '_ {
-    glyphs
-        .iter()
-        .filter_map(|g| {
-            g.fallback_char
-                .or_else(|| char::from_u32(g.glyph_id))
-                .map(|ch| (ch, g))
-        })
-        .enumerate()
-        .map(|(i, (ch, g))| (i as u32, ch, g))
 }
 
 /// Reconstruct the literal text a Bitmap-class run's glyphs represent from
@@ -560,65 +406,11 @@ fn bitmap_fallback_chars(
 /// recovered from `glyph_id`, which `SfntProvider::classify` always sets to
 /// `normalize_bitmap_char` of the character it stands for — exact for a
 /// genuine per-character fallback, where it matches the source text 1:1.
-/// Test-only (#504 follow-up review): production code now always needs
-/// the selection translation too, via
-/// [`bitmap_fallback_span_with_selection`], but this stays as the direct,
-/// selection-agnostic regression check for the identity-reconstruction
-/// behavior on its own.
-#[cfg(test)]
 fn bitmap_fallback_span(glyphs: &[mikui_text::LayoutGlyph]) -> String {
-    bitmap_fallback_chars(glyphs).map(|(_, ch, _)| ch).collect()
-}
-
-/// [`bitmap_fallback_span`], plus translating `text.selection` into this
-/// fresh span's own local char-index space (#504 follow-up review) via
-/// [`Text::selection_position_matches`] — `glyphs`' own left-to-right order is
-/// preserved 1:1 into `span`'s own char positions, so the selected subset
-/// (if any) is still exactly one contiguous sub-range: `range` itself is
-/// contiguous, and this run's glyphs appear in the same left-to-right
-/// order as the source text they came from, so recoloring can only ever
-/// cover a prefix, a suffix, a middle span, or the whole thing — never a
-/// scattered subset a single `TextSelection` couldn't express.
-fn bitmap_fallback_span_with_selection(
-    text: &Text,
-    glyphs: &[mikui_text::LayoutGlyph],
-    truncation_boundary: u32,
-) -> (String, Option<TextSelection>) {
-    let mut span = String::new();
-    let mut selected_start: Option<u32> = None;
-    let mut selected_end: u32 = 0;
-    for (local_index, ch, glyph) in bitmap_fallback_chars(glyphs) {
-        span.push(ch);
-        let is_synthesized = glyph.fallback_char.is_some();
-        // Fifth follow-up review: only the char-index half is resolved
-        // here — the pixel question is deferred to this narrowed
-        // primitive's own recursive `tessellation::tessellate_text` pass,
-        // which clips per output pixel against `TextSelection::
-        // highlight_x` rather than per whole glyph (see that field's own
-        // doc for why: a bitmap-rendered glyph's own cell can be wider
-        // than this run's own glyph advance, the same class of mismatch
-        // the per-glyph Slug-fallback path has).
-        if text.selection_position_matches(glyph.cluster, is_synthesized, truncation_boundary) {
-            selected_start.get_or_insert(local_index);
-            selected_end = local_index + 1;
-        }
-    }
-    let selection = selected_start.map(|start| {
-        let parent = text
-            .selection
-            .as_ref()
-            .expect("glyph_is_selected only returns true when selection is Some");
-        TextSelection {
-            range: start..selected_end,
-            color: parent.color,
-            // Fourth follow-up review: the real highlight quad's own pixel
-            // span is unaffected by narrowing `range` into this span's own
-            // local char-index space above — it's the same real quad
-            // either way, so it's copied through unchanged.
-            highlight_x: parent.highlight_x.clone(),
-        }
-    });
-    (span, selection)
+    glyphs
+        .iter()
+        .filter_map(|g| g.fallback_char.or_else(|| char::from_u32(g.glyph_id)))
+        .collect()
 }
 
 /// Build a narrowed, `Start`-aligned bitmap [`Primitive::Text`] at
@@ -633,8 +425,6 @@ fn bitmap_text_primitive(
     origin_y_px: f32,
     line_height_px: f32,
     content: String,
-    color: Color,
-    selection: Option<TextSelection>,
 ) -> Primitive {
     let width = (text.rect.width_end() - origin_x_px).max(1.0);
     let line_height_px = line_height_px.max(1.0);
@@ -647,21 +437,8 @@ fn bitmap_text_primitive(
         style: TextStyle {
             align: TextAlign::Start,
             line_height_px,
-            color,
             ..text.style
         },
-        // #504 follow-up review: this narrows a Slug run's own
-        // bitmap-fallback span (a per-glyph SFNT-extraction failure, or a
-        // whole run the composite router itself routed to bitmap) into a
-        // brand-new, independent `content` string that no longer shares
-        // `text`'s own cluster numbering — `color`/`selection` are each
-        // caller's own already-translated resolution against *this*
-        // narrowed string's local index space (see
-        // `bitmap_fallback_span_with_selection`'s own doc for the
-        // multi-glyph case, and this function's call sites for the
-        // single-glyph one), not `text`'s own `style.color`/`selection`
-        // reused as-is via `..text.style`.
-        selection,
     })
 }
 
@@ -837,7 +614,6 @@ mod tests {
                 align: TextAlign::Start,
                 weight: crate::types::FontWeight::Regular,
             },
-            selection: None,
         };
         let primitives = vec![Primitive::Text(text.clone())];
         (text, primitives)
@@ -868,264 +644,6 @@ mod tests {
         );
     }
 
-    /// #504 review regression: `Text::selection` must recolor the right
-    /// glyph on the Slug lane too — the lane shadcn-parity's canvas pane
-    /// actually ships through (a registered SFNT face), not just the
-    /// bitmap-lane coverage in `components::text_field`'s own tests.
-    #[test]
-    fn selection_recolors_only_the_glyph_whose_cluster_is_in_range() {
-        let mut sys = CompositeTextSystem::new();
-        let font_id = sys
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .unwrap();
-        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-        let (mut text, _) = text_primitive("Mag", 16.0);
-        let selected_color = Color::rgb(1.0, 0.0, 0.0);
-        assert_ne!(
-            text.style.color, selected_color,
-            "fixture must actually distinguish the two colors for this \
-             test to mean anything"
-        );
-        // "M" is cluster 0; "a" and "g" (clusters 1, 2) stay plain.
-        // `highlight_x` is irrelevant here (consulted only for a
-        // synthesized glyph, and this fixture has none) — the full range
-        // keeps it a no-op rather than claiming a real quad this test
-        // never computes.
-        text.selection = Some(TextSelection {
-            range: 0..1,
-            color: selected_color,
-            highlight_x: f32::NEG_INFINITY..f32::INFINITY,
-        });
-        let primitives = vec![Primitive::Text(text.clone())];
-
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
-        let glyphs: Vec<&PlacedSlugGlyph> = expanded
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::SlugGlyph(g) => Some(g),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(glyphs.len(), 3, "M, a, g are each one drawable Slug glyph");
-
-        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
-        assert_eq!(
-            glyphs[0].color,
-            rgba(selected_color),
-            "\"M\" (cluster 0, in range) must recolor"
-        );
-        assert_eq!(
-            glyphs[1].color,
-            rgba(text.style.color),
-            "\"a\" (cluster 1, outside range) must stay plain"
-        );
-        assert_eq!(
-            glyphs[2].color,
-            rgba(text.style.color),
-            "\"g\" (cluster 2, outside range) must stay plain"
-        );
-    }
-
-    /// #504 review regression, end-to-end through the real call site:
-    /// `components::text_field_editable` builds `TextSelection::range` as a
-    /// plain char index into the field's own value (see that function's
-    /// own doc) — correct as-is for this (Slug/composite) lane, whose own
-    /// `cluster` already indexes the untouched source text, *unlike* the
-    /// bitmap lane, which needs its own translation (see
-    /// `tessellation::tessellate_text`'s doc). A value with its own
-    /// leading whitespace (`" ab"`) is the sharpest check: if this call
-    /// site ever grew a bitmap-lane-style compensation for leading
-    /// whitespace, it would silently break this lane instead.
-    #[test]
-    fn text_field_editable_selection_recolors_the_right_glyph_through_the_slug_lane() {
-        let mut sys = CompositeTextSystem::new();
-        let font_id = sys
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .unwrap();
-        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-
-        let theme = crate::theme::WgpuTheme::default();
-        let style = theme.input(true);
-        assert_ne!(
-            style.selected_text_color, style.text_color,
-            "fixture theme must actually distinguish the two colors for \
-             this test to mean anything"
-        );
-        let mut state = crate::text_edit::TextEditState::new(" ab");
-        state.move_home(false);
-        state.move_right(false); // past the leading space
-        state.move_right(true); // select "a" — byte/char range (1, 2)
-        assert_eq!(state.selection(), Some((1, 2)));
-
-        let mut scene = crate::types::Scene::new(Size::new(240.0, 80.0));
-        crate::components::text_field_editable(
-            &mut scene,
-            Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 20.0)),
-            &state,
-            style,
-            &sys,
-            font_id,
-            false,
-        );
-
-        let expanded = expand_slug_text(
-            &scene.primitives,
-            Some(font_id),
-            None,
-            None,
-            &sys,
-            &mut cache,
-        );
-        let mut glyphs: Vec<&PlacedSlugGlyph> = expanded
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::SlugGlyph(g) => Some(g),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(glyphs.len(), 2, "\"a\" and \"b\" are each one Slug glyph");
-        glyphs.sort_by(|a, b| a.origin_px[0].partial_cmp(&b.origin_px[0]).unwrap());
-
-        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
-        assert_eq!(
-            glyphs[0].color,
-            rgba(style.selected_text_color),
-            "\"a\" (the leftmost glyph) must recolor to selected_text_color"
-        );
-        assert_eq!(
-            glyphs[1].color,
-            rgba(style.text_color),
-            "\"b\" must stay in the plain text_color"
-        );
-    }
-
-    /// #504 follow-up review regression: a selection covering a character
-    /// that degrades to the bitmap lane *within* an otherwise-Slug run
-    /// (Abel maps "M" but not "中") must still recolor — reproduced
-    /// pre-fix as: selecting "M中" recolored "M" correctly but "中" lost
-    /// its selection color entirely, always painting the plain
-    /// `text.style.color` regardless of `text.selection`. "中" is an
-    /// *ordinary* glyph here (a real `cluster`, no `fallback_char` — see
-    /// `SfntProvider::classify`'s own doc: that field only ever marks a
-    /// layout-synthesized ellipsis, never a genuine unmapped character),
-    /// so it must resolve through the same `range.contains` path an
-    /// ordinary Slug glyph does, just by a different route (the
-    /// whole-run-routed-to-bitmap branch, not a per-glyph extraction
-    /// failure) — confirmed by asserting it actually lands there, not in
-    /// `SlugRunResult::bitmap_fallback`.
-    #[test]
-    fn selection_recolors_a_character_that_falls_back_to_bitmap_within_a_slug_run() {
-        let mut sys = CompositeTextSystem::new();
-        let font_id = sys
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .unwrap();
-        assert!(
-            sys.sfnt_face(font_id).unwrap().glyph_index('中').is_none(),
-            "fixture assumes Abel has no CJK coverage, so \"中\" falls back \
-             to bitmap — if this ever fails, the test needs a different \
-             uncovered character"
-        );
-        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-        let (mut text, _) = text_primitive("M中", 16.0);
-        let selected_color = Color::rgb(1.0, 0.0, 0.0);
-        assert_ne!(
-            text.style.color, selected_color,
-            "fixture must actually distinguish the two colors for this \
-             test to mean anything"
-        );
-        // "中" alone (cluster 1) is selected; "M" (cluster 0) stays plain —
-        // the sharper check: the pre-fix bug recolored "M" fine on its
-        // own, so a selection covering *only* "中" is what actually
-        // exercises the bitmap-fallback path's own color resolution.
-        // `highlight_x` is irrelevant here (consulted only for a
-        // synthesized glyph, and this fixture has none) — the full range
-        // keeps it a no-op rather than claiming a real quad this test
-        // never computes.
-        text.selection = Some(TextSelection {
-            range: 1..2,
-            color: selected_color,
-            highlight_x: f32::NEG_INFINITY..f32::INFINITY,
-        });
-        let primitives = vec![Primitive::Text(text.clone())];
-
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
-
-        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
-        let slug_glyphs: Vec<&PlacedSlugGlyph> = expanded
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::SlugGlyph(g) => Some(g),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(slug_glyphs.len(), 1, "\"M\" is the only Slug glyph");
-        assert_eq!(
-            slug_glyphs[0].color,
-            rgba(text.style.color),
-            "\"M\" (cluster 0, outside range) must stay plain"
-        );
-
-        let bitmap_texts: Vec<&Text> = expanded
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::Text(t) => Some(t),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            bitmap_texts.len(),
-            1,
-            "\"中\" degrades to exactly one narrowed bitmap Text primitive"
-        );
-        assert_eq!(bitmap_texts[0].content, "中");
-        assert_eq!(
-            bitmap_texts[0].selection,
-            Some(TextSelection {
-                range: 0..1,
-                color: selected_color,
-                // Cloned through unchanged from the parent `text.selection`
-                // above (`bitmap_fallback_span_with_selection`'s own doc).
-                highlight_x: f32::NEG_INFINITY..f32::INFINITY,
-            }),
-            "the narrowed primitive's own local-index selection must cover \
-             its one (translated) char"
-        );
-    }
-
-    /// [`selection_recolors_a_character_that_falls_back_to_bitmap_within_a_slug_run`],
-    /// but verified all the way through actual tessellated triangle
-    /// colors (not just the intermediate primitive's own `selection`
-    /// field) — confirms the narrowed primitive's translated, local-index
-    /// `TextSelection` survives `tessellate_text`'s own further
-    /// `leading_ws_chars` translation (a no-op here, since "中" has none,
-    /// but exercising the real downstream consumer rather than asserting
-    /// against an intermediate value is the sharper regression).
-    #[test]
-    fn selection_recolors_a_bitmap_fallback_character_end_to_end_through_tessellation() {
-        let mut sys = CompositeTextSystem::new();
-        let font_id = sys
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .unwrap();
-        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-        let (mut text, _) = text_primitive("M中", 16.0);
-        let selected_color = Color::rgb(1.0, 0.0, 0.0);
-        text.selection = Some(TextSelection {
-            range: 1..2,
-            color: selected_color,
-            highlight_x: f32::NEG_INFINITY..f32::INFINITY,
-        });
-        let primitives = vec![Primitive::Text(text.clone())];
-
-        let expanded = expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
-        let triangles = crate::tessellation::tessellate_primitives(&expanded, &sys, 1.0);
-
-        assert!(
-            triangles.iter().any(|t| t.color == selected_color),
-            "\"中\"'s own tessellated triangles must paint in the \
-             selected color, not just the plain text color"
-        );
-    }
-
     /// Build a bold-weight `Text` primitive — same shape as [`text_primitive`]
     /// but with `weight: FontWeight::Bold`, so #434's routing can be tested
     /// independently of the regular-weight helper's fixed `Regular`.
@@ -1142,7 +660,6 @@ mod tests {
                 align: TextAlign::Start,
                 weight: crate::types::FontWeight::Bold,
             },
-            selection: None,
         };
         vec![Primitive::Text(text)]
     }
@@ -1661,7 +1178,6 @@ mod tests {
             rect: text.rect,
             content: "中".to_string(),
             style: text.style,
-            selection: None,
         }));
         let reference_triangles = tessellate_scene_with_text(&reference_scene, &sys);
         let reference_min_y = reference_triangles
@@ -1773,285 +1289,5 @@ mod tests {
         let primitives = vec![quad.clone()];
         let expanded = expand_slug_text(&primitives, None, None, None, &sys, &mut cache);
         assert_eq!(expanded, vec![quad]);
-    }
-
-    /// #504 follow-up review regression: the Slug lane's synthesized
-    /// ellipsis glyph (`fallback_char: Some('…')`, `cluster` = the full
-    /// source text's own char count — an out-of-range sentinel, see
-    /// `Text::selection`'s own doc) must recolor exactly when `range`
-    /// straddles the truncation boundary (`range.contains(&boundary)`,
-    /// treating the ellipsis as an ordinary glyph sitting exactly at
-    /// that position) — not "some glyph in this run is selected" (which
-    /// excluded the ellipsis unconditionally pre-fix, regardless of
-    /// `range`), not "the selection reaches the full source text's own
-    /// length", and not merely "`range.end` reaches the boundary" either
-    /// (a selection whose `start` is itself past the boundary clamps
-    /// *both* of `components::text_field`'s own highlight-quad edges to
-    /// the same max-x, giving a zero-width quad that covers nothing —
-    /// `20..26` below; a selection whose `end` lands exactly on the
-    /// boundary touches the ellipsis's own left edge with zero overlap,
-    /// same as an ordinary glyph's `cluster == range.end` never matching
-    /// `contains` — `0..9` below). Reproduced pre-fix: selecting the
-    /// whole text (`abcdefghijklmnopqrstuvwxyz`, select-all) left the
-    /// ellipsis in the plain foreground color while that highlight
-    /// visually covered it.
-    ///
-    /// The 72px-wide fixture rect keeps exactly 9 real chars
-    /// ("abcdefghi") before the ellipsis at 16px with Abel — empirically
-    /// confirmed by a disposable probe that laid the same string out
-    /// directly and printed every glyph's own `cluster`/`fallback_char`;
-    /// re-derive this number the same way if the fixture ever changes
-    /// rather than trusting this comment to stay in sync.
-    #[test]
-    fn selection_recolors_the_slug_lanes_own_synthesized_ellipsis_when_it_reaches_the_truncation_boundary(
-    ) {
-        let mut sys = CompositeTextSystem::new();
-        let font_id = sys
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .unwrap();
-        let selected_color = Color::rgb(1.0, 0.0, 0.0);
-        let plain_color = text_primitive("abcdefghijklmnopqrstuvwxyz", 16.0)
-            .0
-            .style
-            .color;
-        assert_ne!(
-            plain_color, selected_color,
-            "fixture must actually distinguish the two colors for this \
-             test to mean anything"
-        );
-
-        let ellipsis_color = |range: std::ops::Range<u32>| -> [f32; 4] {
-            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-            let (mut text, _) = text_primitive("abcdefghijklmnopqrstuvwxyz", 16.0);
-            text.rect = Rect::new(Point::new(10.0, 10.0), Size::new(72.0, 20.0));
-            // Fourth follow-up review: `highlight_x` is deliberately the
-            // full range here, isolating the boundary term
-            // (`range.contains(&truncation_boundary)`) this test targets
-            // from the separate full-advance pixel-containment term — see
-            // `components::text_field`'s own
-            // `text_field_editable_ellipsis_recolors_only_when_the_real_
-            // quad_covers_its_full_advance` for that one.
-            text.selection = Some(TextSelection {
-                range,
-                color: selected_color,
-                highlight_x: f32::NEG_INFINITY..f32::INFINITY,
-            });
-            let primitives = vec![Primitive::Text(text)];
-            let expanded =
-                expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
-            let mut glyphs: Vec<&PlacedSlugGlyph> = expanded
-                .iter()
-                .filter_map(|p| match p {
-                    Primitive::SlugGlyph(g) => Some(g),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(
-                glyphs.len(),
-                10,
-                "9 real chars + the ellipsis glyph, all placeable through Slug"
-            );
-            glyphs.sort_by(|a, b| a.origin_px[0].partial_cmp(&b.origin_px[0]).unwrap());
-            // Rightmost by x-position — the ellipsis is always painted last.
-            glyphs.last().unwrap().color
-        };
-
-        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
-        assert_eq!(
-            ellipsis_color(0..26),
-            rgba(selected_color),
-            "select-all must recolor the ellipsis"
-        );
-        assert_eq!(
-            ellipsis_color(5..26),
-            rgba(selected_color),
-            "a selection straddling the boundary, even starting short of \
-             0, must recolor the ellipsis"
-        );
-        assert_eq!(
-            ellipsis_color(20..26),
-            rgba(plain_color),
-            "a selection whose start is itself past the boundary clamps \
-             both highlight-quad edges to the same max-x (zero width) \
-             and must leave the ellipsis plain"
-        );
-        assert_eq!(
-            ellipsis_color(0..9),
-            rgba(plain_color),
-            "a selection whose end lands exactly on the truncation \
-             boundary touches the ellipsis's own left edge with zero \
-             overlap and must leave it plain"
-        );
-        assert_eq!(
-            ellipsis_color(0..10),
-            rgba(selected_color),
-            "a selection whose end lands one past the truncation \
-             boundary must recolor the ellipsis"
-        );
-        assert_eq!(
-            ellipsis_color(0..8),
-            rgba(plain_color),
-            "a selection one char short of the truncation boundary must \
-             leave the ellipsis plain"
-        );
-        assert_eq!(
-            ellipsis_color(0..5),
-            rgba(plain_color),
-            "a selection well short of the truncation boundary must \
-             leave the ellipsis plain"
-        );
-    }
-
-    /// #504 follow-up review, round 2 (caught in review): `run_truncation_
-    /// boundary` must be computed across *every* run of a text together,
-    /// not one run at a time — the layout-synthesized ellipsis can land
-    /// in its own run, separate from the real glyphs it follows, whenever
-    /// the last kept character before truncation is itself bitmap-class
-    /// (Abel maps `…` but not CJK, so "ab中" truncating in a 40px box
-    /// here produces a `Slug` run for "ab", a `Bitmap` run for "中", then
-    /// a *separate* `Slug` run holding only the ellipsis — confirmed via
-    /// a disposable probe printing every run's own class/glyphs).
-    /// Computed per-run (the bug), that lone ellipsis run has no real
-    /// glyph of its own, so `run_truncation_boundary` would default to
-    /// `0` for it — wrongly recoloring the ellipsis for almost any
-    /// selection, including a selection that covers none of the visible
-    /// text at all (`0..1` below, which only reaches into "a").
-    #[test]
-    fn selection_recolors_the_ellipsis_using_the_whole_texts_boundary_even_when_the_ellipsis_lands_in_its_own_run(
-    ) {
-        let mut sys = CompositeTextSystem::new();
-        let font_id = sys
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .unwrap();
-        let selected_color = Color::rgb(1.0, 0.0, 0.0);
-        let plain_color = text_primitive("ab中中中中中中中中中中中中", 16.0)
-            .0
-            .style
-            .color;
-        assert_ne!(plain_color, selected_color);
-
-        let ellipsis_color = |range: std::ops::Range<u32>| -> [f32; 4] {
-            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-            let (mut text, _) = text_primitive("ab中中中中中中中中中中中中", 16.0);
-            text.rect = Rect::new(Point::new(10.0, 10.0), Size::new(40.0, 20.0));
-            // Fourth follow-up review: isolates the boundary term from the
-            // separate full-advance pixel-containment term — see
-            // `components::text_field`'s own
-            // `text_field_editable_ellipsis_recolors_only_when_the_real_
-            // quad_covers_its_full_advance`.
-            text.selection = Some(TextSelection {
-                range,
-                color: selected_color,
-                highlight_x: f32::NEG_INFINITY..f32::INFINITY,
-            });
-            let primitives = vec![Primitive::Text(text)];
-            let expanded =
-                expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
-            let mut glyphs: Vec<&PlacedSlugGlyph> = expanded
-                .iter()
-                .filter_map(|p| match p {
-                    Primitive::SlugGlyph(g) => Some(g),
-                    _ => None,
-                })
-                .collect();
-            glyphs.sort_by(|a, b| a.origin_px[0].partial_cmp(&b.origin_px[0]).unwrap());
-            glyphs.last().unwrap().color
-        };
-
-        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
-        assert_eq!(
-            ellipsis_color(0..1),
-            rgba(plain_color),
-            "a selection that only reaches into \"a\" — nowhere near the \
-             real truncation boundary (3, one past \"ab中\") — must leave \
-             the ellipsis plain, even though its own run has no real \
-             glyph to derive a (correct, nonzero) boundary from in \
-             isolation"
-        );
-        assert_eq!(
-            ellipsis_color(0..4),
-            rgba(selected_color),
-            "a selection straddling the real whole-text boundary (3) \
-             must recolor the ellipsis"
-        );
-    }
-
-    /// Third follow-up review: when truncation strips *every* real glyph
-    /// (the field is too narrow even for the first kept character after
-    /// the stripped leading whitespace — confirmed via a disposable probe
-    /// that this 18px-wide box keeps nothing but the ellipsis, cluster 28,
-    /// `fallback_char: Some('…')`, no real-cluster glyph in any run),
-    /// `run_truncation_boundary` returns `None` — this test pins the
-    /// correct non-`0` default `expand_text_primitive` must supply for
-    /// that case: `leading_ws_chars` (2, for this fixture's two leading
-    /// spaces), not `0`. `0` would wrongly recolor the ellipsis for a
-    /// selection that covers only the stripped leading whitespace itself
-    /// (`0..1` below) and wrongly leave it plain for a selection that
-    /// starts right after it (`2..28` below) — the exact inverse of each
-    /// case's correct answer.
-    #[test]
-    fn selection_recolors_the_ellipsis_using_leading_ws_chars_as_the_boundary_when_truncation_strips_every_real_glyph(
-    ) {
-        let mut sys = CompositeTextSystem::new();
-        let font_id = sys
-            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
-            .unwrap();
-        let selected_color = Color::rgb(1.0, 0.0, 0.0);
-        let plain_color = text_primitive("  abcdefghijklmnopqrstuvwxyz", 16.0)
-            .0
-            .style
-            .color;
-        assert_ne!(plain_color, selected_color);
-
-        let ellipsis_color = |range: std::ops::Range<u32>| -> [f32; 4] {
-            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
-            let (mut text, _) = text_primitive("  abcdefghijklmnopqrstuvwxyz", 16.0);
-            text.rect = Rect::new(Point::new(10.0, 10.0), Size::new(18.0, 20.0));
-            // Fourth follow-up review: isolates the boundary term from the
-            // separate full-advance pixel-containment term — see
-            // `components::text_field`'s own
-            // `text_field_editable_ellipsis_recolors_only_when_the_real_
-            // quad_covers_its_full_advance`.
-            text.selection = Some(TextSelection {
-                range,
-                color: selected_color,
-                highlight_x: f32::NEG_INFINITY..f32::INFINITY,
-            });
-            let primitives = vec![Primitive::Text(text)];
-            let expanded =
-                expand_slug_text(&primitives, Some(font_id), None, None, &sys, &mut cache);
-            let glyphs: Vec<&PlacedSlugGlyph> = expanded
-                .iter()
-                .filter_map(|p| match p {
-                    Primitive::SlugGlyph(g) => Some(g),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(
-                glyphs.len(),
-                1,
-                "this fixture must keep no real glyph at all, confirming \
-                 the no-real-glyph code path this test targets"
-            );
-            glyphs[0].color
-        };
-
-        let rgba = |c: Color| [c.r, c.g, c.b, c.a];
-        assert_eq!(
-            ellipsis_color(0..1),
-            rgba(plain_color),
-            "selecting only the first stripped leading-whitespace \
-             character must leave the ellipsis plain — the real \
-             boundary (2, past both stripped spaces) sits outside this \
-             selection"
-        );
-        assert_eq!(
-            ellipsis_color(2..28),
-            rgba(selected_color),
-            "selecting from right after the stripped leading whitespace \
-             through the rest of the (truncated-away) content must \
-             recolor the ellipsis — the real boundary (2) sits inside \
-             this selection"
-        );
     }
 }

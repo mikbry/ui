@@ -229,58 +229,10 @@ breaking changes can land on minor bumps).
   every channel, so the non-regression invariant that value's own pixel
   test guards (never tying or exceeding `card_fill`'s own composited
   byte) only gains margin.
-- **`mikui-wgpu`'s selected text lost its recolor when a character fell
-  back to the bitmap lane, and a selection reaching a truncated field's
-  own ellipsis left it unselected (#504 follow-up review); Outline/
-  Secondary buttons' hover fill read the wrong token family, compounded
-  by #504's own light-theme gap (#509).** Selecting "M中" (Abel maps "M"
-  but not "中") recolored "M" through the Slug lane but left "中" — a
-  character degrading to the bitmap lane, whether via a per-glyph
-  SFNT-extraction failure or the composite router's own layout-time
-  classification — always painting `text.style.color` flat, regardless
-  of `text.selection`. `slug_text::expand_text_primitive`'s bitmap
-  fallback paths now resolve each fallback glyph's own color (a single
-  resolved `Color` for a one-glyph fallback; a translated, local-index
-  `TextSelection` for a whole bitmap-class run's span,
-  `bitmap_fallback_span_with_selection`) instead of always inheriting
-  the plain color. Separately, `Text::glyph_color` excluded every
-  layout-synthesized glyph (an ellipsis) from `text.selection`
-  unconditionally, since its sentinel `cluster` (the full source text's
-  own char count) almost never falls inside a real `range` — so
-  selecting all the way to a field's own truncation point left the
-  ellipsis plain even though the highlight quad visually covered it.
-  `Text::glyph_is_selected` now treats the ellipsis as an ordinary glyph
-  sitting exactly at a new `run_truncation_boundary` (one past the last
-  real glyph a run actually painted before truncating, computed across
-  *every* run of a text together — an ellipsis can land in its own run
-  apart from the real glyphs it follows, e.g. when the last kept
-  character is itself bitmap-class, so a per-run boundary would see no
-  real glyph at all and wrongly default to zero) and recolors it when
-  *both* `range` straddles that boundary (`range.contains(&boundary)`
-  — neither is "some glyph in this run is selected" (the old, wrong
-  exclusion), "the selection reaches the source text's own full
-  length", nor merely "`range.end` reaches the boundary") *and*
-  `components::text_field`'s own real highlight quad
-  (`[x_for(range.start), x_for(range.end)]`, clamped to the field's own
-  right edge, threaded through as a new `TextSelection::highlight_x`
-  field) fully contains the ellipsis glyph's own advance cell, not
-  merely its leading edge (#504 fourth follow-up review). A selection
-  whose `start` is itself past the boundary clamps *both* quad edges to
-  the same max-x (zero width, covering nothing); a selection whose `end`
-  lands exactly on the boundary touches the ellipsis's own left edge
-  with zero overlap; and — the fourth round's own fix — a selection
-  whose quad only partially overlaps the ellipsis's own (possibly much
-  wider than one source character's) advance, even while fully covering
-  its leading edge, now leaves it plain too: with Abel in a 35×36 field
-  (`"  "` + repeated `i`), selecting just the first (truncated-away) `i`
-  produced a highlight quad only a few pixels wide, far short of the
-  single `…` glyph's own ~10px advance, but the leading-edge-only check
-  this round replaces had already recolored the whole glyph regardless.
-  One glyph still can't be *partially* recolored — it's all-or-nothing
-  based on whether its own full advance sits behind the quad, not based
-  on how much of that advance the quad happens to overlap. Separately, #509:
-  `ButtonVariant::Outline`'s
-  hover fill/label resolved to `tokens.primary`/`primary_foreground` —
+- **`ButtonVariant::Outline`/`Secondary` hover fill read the wrong token
+  family, compounded by #504's own light-theme gap (#509).**
+  `ButtonVariant::Outline`'s hover fill/label resolved to
+  `tokens.primary`/`primary_foreground` —
   real shadcn's own recipe for this variant, verified directly against
   the pinned SHA's source
   (`shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4`,
@@ -330,179 +282,75 @@ breaking changes can land on minor bumps).
   alike), so this isn't a new inconsistency introduced here, just not
   fixed here either; it would need `button_style` to know which theme
   it's resolving for, which it currently doesn't.
-- **`mikui-wgpu`'s selection-recoloring fix above still mis-resolved a
-  truncated field's ellipsis when stripped leading whitespace left the
-  line with *no* real glyph at all (#504 follow-up review).** Both
-  shipped layout providers' word-wrap helpers drop a line's own leading
-  whitespace before numbering glyphs; when truncation then also strips
-  every real character that follows (a field narrow enough that even the
-  first kept character after the ellipsis doesn't fit), `run_
-  truncation_boundary` had no real glyph to derive a boundary from and
-  defaulted to `0` — ignoring that stripped whitespace entirely. With
-  `"  abcdefghijklmnopqrstuvwxyz"` in a 35px field (Abel), that wrongly
-  recolored the ellipsis for a selection covering only the two stripped
-  leading spaces, and wrongly left it plain for a selection starting
-  right after them, covering the rest of the (truncated-away) value —
-  the exact inverse of each case's correct answer. `run_truncation_
-  boundary` now returns `Option<u32>`, `None` when no run has a real
-  glyph, rather than defaulting to `0` itself — each call site supplies
-  its own correct default instead: the bitmap lane's `cluster` is line-
-  local and already translates by `leading_ws_chars` either way, so its
-  `None` case is unchanged (`0 + leading_ws_chars`); the Slug lane's
-  `cluster` already indexes `Text::content` directly when a real glyph
-  survives, but now falls back to `leading_ws_chars` (not `0`) when none
-  does. New regression tests in `slug_text.rs` and `text_field.rs`
-  exercise this via the real `theme.input(true)` padded field and the
-  existing exhaustive-sweep methodology (every selection pair checked
-  against the real highlight quad's own geometry).
-- **`mikui-wgpu`'s ellipsis recoloring extended beyond the real selection
-  highlight background (#504 fourth follow-up review).** `Text::
-  glyph_is_selected` recolored a synthesized ellipsis glyph as soon as
-  the real highlight quad covered its *leading* edge, painting the
-  entire glyph in `selected_text_color` even when the quad's own width
-  fell far short of the glyph's own real advance — losing the selection
-  background's contrast behind the uncovered remainder. With Abel in a
-  35×36 field (`"  "` followed by repeated `i`), selecting just the
-  first (truncated-away) `i` produced a highlight quad only ~3px wide,
-  but the single `…` glyph (~10px advance in this fixture) recolored in
-  full regardless. `glyph_is_selected` now also requires a new
-  `TextSelection::highlight_x` field — the real highlight quad's own
-  absolute-pixel `[x0, x1)`, set by `text_field_editable` from the same
-  `x_for` values that paint the quad, so there is one source of truth —
-  to fully contain a synthesized glyph's own absolute advance cell
-  (`text.rect.origin.x + run.origin_x_px + glyph.x_px` through one
-  `x_advance_px` past it) before recoloring it; the boundary-straddle
-  check from the second/third follow-up reviews above still gates it
-  too. The Slug lane's own `color_for` closure (the only call site that
-  still resolves color this way after the fifth follow-up review below
-  replaced the bitmap path's own resolution with per-output-pixel
-  clipping) computes this cell from the glyph's own run origin before
-  resolving color. New regression tests cover the reviewer's own exact
-  repro (`text_field.rs`) and update the two existing ellipsis-selection
-  sweeps' own predicate from leading-edge to full-advance containment.
-- **`mikui-wgpu`'s bitmap-fallback glyphs inherited a color resolved
-  against the wrong geometry, recoloring past the real selection highlight
-  (#504 fifth follow-up review — same bug family as the fourth round's
-  ellipsis fix, in the per-glyph extraction-failure path instead of the
-  synthesized-glyph path).** `expand_text_primitive`'s Slug branch used
-  to resolve an ordinary glyph's color *before* knowing whether its SFNT
-  outline would extract into a Slug blob; when extraction failed and the
-  glyph degraded to the bitmap lane, what actually painted was that
-  lane's own fixed `GLYPH_ADVANCE_PX`-scaled cell, not the SFNT advance
-  `TextSelection::highlight_x` was measured against — a bitmap glyph can
-  render wider than its own real character's advance. With bundled Lato
-  (whose 'í' SFNT outline fails Slug extraction), a 150×36 field, and
-  `theme.input_for_viewport(true, 600.0)`'s resolved style, selecting
-  only "í" inside "íx" produced a highlight quad `22.0..25.84` (3.84px)
-  wide, but "í"'s own bitmap-lane advance cell (600px is below the `md:`
-  breakpoint, so this resolves `text-base`/16px, `bitmap_scale(16.0) ==
-  2`, `GLYPH_ADVANCE_PX * 2 == 11.6px`) recolored in full regardless.
+- **`mikui-wgpu`'s selected-text recoloring, rebuilt from scratch: five
+  prior rounds (#504) each patched one more glyph-type-specific case
+  (Slug/bitmap-fallback color resolution, a truncated field's own
+  ellipsis, stripped leading whitespace, partial-advance containment,
+  per-output-pixel clipping in the bitmap lane) that all traced back to
+  the same root cause — recoloring decided from *logical*
+  advance-cell/cluster-index math rather than from a glyph's *actual
+  rendered ink position*. This round removes that whole family of
+  special cases rather than adding a sixth: `text_field_editable` now
+  paints the label's value up to five times — plain passes open-ended
+  left, open-ended right, open-ended above (bounded to the highlight's
+  own x-range), and open-ended below (same x-range) of the real
+  selection highlight, plus a `selected_text_color` pass clipped to the
+  highlight rectangle exactly — each pass scoped by an ordinary
+  `Scene::push_clip`/`pop_clip` (#336) the GPU scissor (and, off the GPU
+  path, the CPU tessellator's own clip-aware triangle culling) resolves
+  per pixel. Recoloring is now purely a function of *where ink lands on
+  screen*, decoupled entirely from which glyph produced it — Slug,
+  bitmap, bitmap-fallback, a synthesized ellipsis, all paint through the
+  same four-plus-one partition with no per-type branch left anywhere in
+  the recoloring path. `Text` loses the `selection: Option<TextSelection>`
+  field the original round added (breaking, reverting that round's own
+  breaking change) — `TextSelection`/`glyph_is_selected`/`glyph_color`/
+  `run_truncation_boundary`/`pixel_falls_in_highlight` and every other
+  per-glyph-type recoloring helper are gone along with it, so an external
+  `Text { .. }` struct-literal construction (e.g. `examples/text`'s own
+  Slug demo, updated here) drops its `selection: None` field entirely
+  rather than supplying one.
 
-  Round 4's all-or-nothing fix for the Slug lane's own synthesized glyph
-  doesn't transfer cleanly here: that rule would make a *trailing*
-  bitmap-fallback glyph permanently unselectable whenever its own cell
-  is wider than any selection's highlight can ever reach (`highlight_x`
-  never extends past the field's own real text end). Fixed instead with
-  genuine per-output-*pixel* clipping in the bitmap lane specifically:
-  `tessellation::tessellate_text` now colors each individual output
-  pixel by whether its own x-center falls inside `highlight_x`, once a
-  new, pixel-geometry-free `Text::selection_position_matches` (the
-  char-index half `Text::glyph_is_selected` used to do inline) confirms
-  the glyph's logical position is selected at all. The per-glyph
-  bitmap-fallback call site in `expand_text_primitive`'s Slug branch,
-  and the whole-run `bitmap_fallback_span_with_selection`, both now only
-  resolve that logical, position-only question and attach a translated
-  `TextSelection` to the narrowed primitive, deferring the pixel
-  question to this same per-pixel check rather than resolving a flat
-  color against geometry that may not match what actually paints. The
-  Slug lane's own synthesized-glyph check (round 4, used only by its own
-  shader with no per-output-pixel path) is unchanged — `Text::
-  glyph_is_selected`/`glyph_color` still exist for it, now `#[cfg(feature
-  = "slug")]`-gated since the bitmap lane no longer calls either.
+  Two design flaws surfaced during review and were fixed before this
+  landed, not after: the first pass bounded the left/right plain passes
+  to the field's own padded text rect, which dropped ink that
+  legitimately overhangs past a glyph's own advance cell (e.g. a
+  descender's negative left sidebearing) whenever a selection starts at
+  the very first character — fixed by making those two passes open-ended
+  (a 10,000px clip margin) instead of rect-bounded. The fix for *that*
+  then over-corrected by giving the selected pass the same open-ended
+  *vertical* extent, which would have recolored a selection's entire
+  column rather than just the visible highlight band, catching an
+  ascender/descender/anti-aliasing halo that sits in the highlight's
+  x-range but outside its y-range — fixed by adding the two above/below
+  plain passes and clipping the selected pass to the highlight rectangle
+  on all four edges again, exactly. Separately, the GPU scissor
+  (`scissor_rect_px`) floors a clip's near edge and ceils its far edge by
+  design (#336 — "a clip never shaves a whole device pixel off content
+  that is genuinely unclipped"), which can make two adjacent passes'
+  scissors overlap by one physical pixel at a fractional physical
+  boundary, each then overpainting the other's ink there; the highlight
+  rectangle's edges are now snapped to whole *logical* pixels before any
+  pass's clip is built, which lands every seam on an exact physical pixel
+  at any integer device-pixel ratio (the overwhelming common case) — a
+  sub-physical-pixel residual can still remain at a genuinely fractional
+  ratio (e.g. 1.5x), an accepted, disclosed limitation. The caret's own
+  x/y are not snapped the same way, so it can sit up to 0.5px off the
+  highlight's edge in either axis — a pre-existing gap, unchanged by this
+  round.
 
-  Swept every other glyph-recoloring site in `slug_text.rs`/`types.rs`
-  for the same class of bug and found two more distinct cases, both now
-  covered by the same per-pixel mechanism: a *synthesized* ellipsis
-  glyph that also fails Slug extraction (confirmed via a probe: bundled
-  Lato maps '…' but fails to extract it for all three bundled weights,
-  landing in the same per-glyph bitmap-fallback path as an ordinary
-  character); and a whole-run `TextRenderClass::Bitmap` run (e.g. Abel's
-  "中" in "M中", which has no SFNT coverage at all) — already correct
-  before this round (self-consistent advance metric between the
-  measuring and rendering pass), confirmed to stay correct under the new
-  mechanism via a real-highlight-quad test rather than the unit tests'
-  usual `-inf..inf`. This codebase's SFNT path has no real text shaper
-  (1 character maps to exactly 1 glyph, confirmed via a grep for a
-  shaping library), so there is no ligature case to cover. A pure-bitmap
-  field with no Slug font registered at all (every glyph routing through
-  `TextRenderClass::Bitmap` directly) was also swept, now that the
-  per-pixel clip runs on every selected bitmap-lane glyph rather than
-  only extraction-failure fallbacks — already self-consistent before
-  this round, confirmed to stay so at two `device_pixel_ratio`s.
-
-  New regression tests cover all four cases, each sweeping every
-  selection pair over several fixture values rather than checking only
-  two fixed points. The "í" sweep (ordinary extraction failure) is
-  verified to fail against *both* a reverted flat-color resolution (the
-  original bug) and a reverted all-or-nothing containment check —
-  including a *solo trailing* "í" with nothing after it to stretch the
-  highlight past its own wider bitmap cell, the exact scenario an
-  all-or-nothing design (the first one tried, before this per-pixel
-  redesign) would have left permanently unselectable. The "…" sweep
-  (synthesized extraction failure) is narrower than that: in its
-  specific 40px fixture, every selection pair that reaches the ellipsis
-  at all already produces a highlight wide enough to cover its whole
-  bitmap cell, so it can't by itself distinguish per-pixel clipping from
-  all-or-nothing there — it is instead verified to fail against forcing
-  `is_synthesized = false` at the per-glyph fallback call site, guarding
-  that this case is routed through the boundary (not cluster) char-index
-  test; the per-pixel mechanism itself is covered by the "í" sweep and a
-  new direct unit test on `tessellation::pixel_falls_in_highlight`. The
-  "M中" and pure-bitmap tests are affirmative-only (both already pass on
-  pre-round-5 code, since this case needed no code change), not
-  break-and-confirm-fail regressions.
-- **`mikui-wgpu`'s selection highlight used the wrong/gray color in both
-  themes instead of shadcn's solid black/white blocks, and selected text
-  itself never recolored (#504).** `light_theme()` never overrode
-  `primary`/`primary_foreground`, so the canvas pane's light palette
-  silently inherited `WgpuTheme::default()`'s dark-mode pair; `theme.rs`
-  resolved the selection fill via `input_selection_fill.multiply_alpha
-  (0.4)` on that wrong token and never recolored the selected run at all.
-  `light_theme()` now sets the real shadcn light-mode pair (near-black
-  `primary`/near-white `primary_foreground`, inverted from dark mode);
-  `InputStyle::selection_fill` resolves solid (no alpha dampening), and a
-  new `InputStyle::selected_text_color` (`primary_foreground`) recolors
-  the selected glyphs. A first pass painted that recolored run as a
-  second, independently-laid-out `Text` primitive over the selected
-  substring; review caught two real bugs this could never avoid: a
-  selection past the visible/scrolled text handed that second run a
-  zero-width rect, which both `TextSystem` providers' `max_width_px`
-  treats as *unbounded* rather than zero, painting selected glyphs
-  straight through the field's own edge; and a shorter selected substring
-  laid out on its own could reach a different wrap/ellipsis decision than
-  the full value's own layout (the full value truncates to `"abcdefg..."`;
-  the second run painted `"abcdefghi"` over where the ellipsis belonged).
-  The shipped fix instead recolors glyphs the base label's own single
-  layout pass already placed: `Text` gains an `Option<TextSelection>`
-  field (a `range: Range<u32>` char-indexed into `Text::content`, plus a
-  `color`), and both rendering lanes — `tessellation::tessellate_text`
-  (bitmap) and `slug_text::expand_text_primitive`/`place_slug_run_with`
-  (Slug/composite) — resolve it per glyph against that glyph's own
-  `cluster`, so the overlay can never diverge from what the run actually
-  paints. The two lanes number `cluster` differently for the *same* text
-  (composite's own `cluster` indexes the untouched source text one-to-one;
-  the bitmap lane's own line-breaker strips a line's leading whitespace
-  before numbering, shifting its `cluster` behind the source index by
-  however many leading whitespace chars that line had) — `tessellate_text`
-  carries the one translation needed to keep both lanes agreeing on a
-  single, source-text-char-indexed contract; `text_field_editable` itself
-  stays lane-agnostic. Breaking: `mikui_wgpu::Text` gains a required
-  `selection: Option<TextSelection>` field, so any external `Text { .. }`
-  struct-literal construction (e.g. `examples/text`'s own Slug demo,
-  updated here) needs a matching `selection: None`. Known, deliberately
-  out-of-scope gap: selection
-  recoloring on multi-line bitmap text only accounts for the first line's
-  own leading-whitespace strip.
+  Verified structurally (CPU-only: every tessellated vertex checked
+  against the real highlight rect on both axes, across bitmap, Slug,
+  and bitmap-fallback lanes, plus a `scissor_rect_px` test driven by
+  `text_field_editable`'s own real clip rects rather than hand-built
+  ones) and, under the `gpu-tests` feature, against real rendered pixels
+  through the full `EmbeddedRenderer`/scissor dispatch (`render::capture`
+  — the same pipeline `examples/component-gallery`'s headless screenshot
+  capture, #354, uses) for a glyph (Lato's 'j') whose SFNT outline
+  overhangs its own advance cell, confirmed against that font/glyph's
+  real `ink_bounds` offline first. Each design flaw above was confirmed
+  to make its own regression test fail before the matching fix, and pass
+  after.
 - **`mikui-wgpu`'s keyboard-focus ring didn't match shadcn's additive
   `box-shadow` convention, a focused `TextField` painted no ring at all,
   and `ButtonVariant::Default`'s hover/press fill swapped to an unrelated

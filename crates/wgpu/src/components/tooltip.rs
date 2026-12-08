@@ -164,7 +164,6 @@ pub fn tooltip(scene: &mut Scene, rect: Rect, content: impl Into<String>, theme:
         rect: label_rect,
         content: content.into(),
         style: label_style,
-        selection: None,
     });
 }
 

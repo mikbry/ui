@@ -1630,7 +1630,6 @@ mod tests {
                         align: TextAlign::Start,
                         weight: FontWeight::Regular,
                     },
-                    selection: None,
                 });
                 scene
             }

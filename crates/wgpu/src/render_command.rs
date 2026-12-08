@@ -241,7 +241,6 @@ mod tests {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(50.0, 10.0)),
             content: "hi".to_string(),
             style: WgpuTheme::default().body_style(),
-            selection: None,
         })
     }
 
