@@ -414,18 +414,27 @@ fn light_theme() -> WgpuTheme {
     t.button_secondary_idle_fill = Color::rgba(0.93, 0.93, 0.92, 1.0);
     t.button_ghost_idle_fill = Color::rgba(0.93, 0.93, 0.92, 0.0);
     t.button_ghost_active_fill = Color::rgba(0.88, 0.88, 0.87, 1.0);
-    // #480: `WgpuTheme::default()`'s `button_default_active_fill`/
-    // `_active_label` mirror `primary`/`primary_foreground` (a
-    // near-white light gray, fine as the Default button's hover look
-    // against the default dark palette's own near-black `idle_fill`,
-    // since shadcn's real dark-mode `--primary` genuinely is that
-    // near-white). Against this light palette, that same near-white
-    // fill reads as a jarring swap away from `button_default_idle_fill`
-    // (left unoverridden, still dark) instead of shadcn's real
-    // `hover:bg-primary/90` recipe — the *same* color as the idle fill,
-    // just more translucent. `button_default_idle_label` is reused
-    // unchanged for the active label so hover text stays legible
-    // against this now-dark active fill.
+    // #522: `WgpuTheme::default()`'s `button_default_idle_fill`/
+    // `_idle_label` now equal `primary`/`primary_foreground` — but those
+    // two fields stay dark-mode-pinned even on this light palette (this
+    // function never overrides them; see `input_selection_fill`'s own
+    // doc comment for the same pre-existing, separately-tracked gap), so
+    // copying them here would hand this light pane shadcn's *dark*-mode
+    // `bg-primary` (near-white) against this pane's own near-white
+    // `surface`/`card_fill` — an invisible button. Real shadcn's
+    // *light*-mode `--primary`/`--primary-foreground` are the mode-
+    // swapped values instead: a near-black fill with a near-white label
+    // (the literal conversions `WgpuTheme::default()` already uses for
+    // `primary_foreground`/`body_foreground`'s own `oklch(0.205 0 0)`/
+    // `oklch(0.985 0 0)` — see that function's doc comments).
+    t.button_default_idle_fill = Color::rgba(0.0905, 0.0905, 0.0905, 1.0); // light-mode --primary: oklch(0.205 0 0)
+    t.button_default_idle_label = Color::rgba(0.9803, 0.9803, 0.9803, 1.0); // light-mode --primary-foreground: oklch(0.985 0 0)
+
+    // shadcn's real `hover:bg-primary/90` recipe — the *same* color as the
+    // idle fill, just more translucent. Deriving from `idle_fill` (set
+    // just above) rather than hardcoding a second literal keeps this in
+    // sync with it automatically. `button_default_idle_label` is reused
+    // unchanged for the active label — hover never recolors the label.
     t.button_default_active_fill = t.button_default_idle_fill.multiply_alpha(0.9);
     t.button_default_active_label = t.button_default_idle_label;
     t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
@@ -811,6 +820,45 @@ mod tests {
         assert_eq!(
             theme.tokens.input_focus_stroke, theme.tokens.primary_ring,
             "input_focus_stroke must track the corrected primary_ring"
+        );
+    }
+
+    /// #522 regression: pins `light_theme()`'s `ButtonVariant::Default`
+    /// idle/hover resolution against shadcn's real *light*-mode
+    /// `--primary`/`--primary-foreground` — near-black fill, near-white
+    /// label, the mode-swapped counterpart of `WgpuTheme::default()`'s own
+    /// dark-mode `primary`/`primary_foreground` (that pane's inherited
+    /// `primary`/`primary_foreground` fields stay dark-mode-pinned, so
+    /// aren't the right values to assert against here — see
+    /// `light_theme()`'s own `#522` doc comment).
+    #[test]
+    fn light_theme_button_default_idle_matches_shadcns_light_mode_primary() {
+        let theme = light_theme();
+        assert_eq!(
+            theme.tokens.button_default_idle_fill,
+            Color::rgba(0.0905, 0.0905, 0.0905, 1.0),
+            "light-mode --primary: oklch(0.205 0 0), not WgpuTheme::\
+             default()'s near-white dark-mode oklch(0.922 0 0)"
+        );
+        assert_eq!(
+            theme.tokens.button_default_idle_label,
+            Color::rgba(0.9803, 0.9803, 0.9803, 1.0),
+            "light-mode --primary-foreground: oklch(0.985 0 0), not \
+             WgpuTheme::default()'s near-black dark-mode oklch(0.205 0 0)"
+        );
+        // Regression guard against reordering `light_theme()`'s overrides:
+        // the active/hover pair must derive from *this* function's own
+        // idle_fill, not the dark-mode value it would still hold if the
+        // active-derivation line ran before the idle override above.
+        assert_eq!(
+            theme.tokens.button_default_active_fill,
+            theme.tokens.button_default_idle_fill.multiply_alpha(0.9),
+            "button_default_active_fill must be this theme's own idle_fill \
+             at 90% alpha"
+        );
+        assert_eq!(
+            theme.tokens.button_default_active_label, theme.tokens.button_default_idle_label,
+            "hover must not recolor the label, only fade the fill"
         );
     }
 
