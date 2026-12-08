@@ -861,6 +861,15 @@ try {
   // short-window growth check, which wants the opposite) is what actually
   // exercises this: at a viewport shorter than the content, `canvas.height`
   // and the real content height coincide, masking the bug entirely.
+  //
+  // #518 review round 2: `resultTop` is `contentHeight` minus
+  // `canvas_root()`'s own trailing `p-6` bottom padding (24px, #483, see
+  // webgpu.html's own comment on this), not `contentHeight` itself — that
+  // wrapper's own bottom edge sits 24px past the ScrollArea's own bottom
+  // edge, the actual last content in the tree. Check 24 below covers the
+  // *that* 24px specifically against an independent reference
+  // measurement; this check only needs to tolerate it here instead of
+  // asserting an exact match against the unadjusted `contentHeight`.
   {
     const dom = await dumpDom(chrome, base, { windowSize: '900,1000' });
     if (smokeState(dom) !== 'pass') {
@@ -874,14 +883,15 @@ try {
     if (resultTop === null) {
       throw new Error(`expected webgpu.html's own script to have written an inline style="top: …px" onto #result from data-content-height (#518), got none\n${dom}`);
     }
-    if (Math.abs(resultTop - contentHeight) > 1) {
-      throw new Error(`expected #result's top (${resultTop}px) to match the mounted content's own data-content-height (${contentHeight}px) within a px, got a ${Math.abs(resultTop - contentHeight)}px gap\n${dom}`);
+    const canvasRootBottomPaddingPx = 24; // canvas_root()'s own `p-6`, #483
+    if (Math.abs(resultTop - (contentHeight - canvasRootBottomPaddingPx)) > 1) {
+      throw new Error(`expected #result's top (${resultTop}px) to track the mounted content's own data-content-height (${contentHeight}px) minus canvas_root()'s ${canvasRootBottomPaddingPx}px bottom padding within a px, got a ${Math.abs(resultTop - (contentHeight - canvasRootBottomPaddingPx))}px gap\n${dom}`);
     }
     const size = canvasSize(dom);
     if (!size || resultTop >= size.height - 1) {
       throw new Error(`expected #result's top (${resultTop}px) to land well above the canvas's own backing-store height (${size?.height}px) -- content must be shorter than the viewport for this check to actually exercise #518's bug (a viewport-pinned canvas.height coinciding with the real content height otherwise)\n${dom}`);
     }
-    console.log(`PASS: #result's vertical position (top: ${resultTop}px) tracks the mounted content's actual height (${contentHeight}px), not the viewport/canvas.height (${size.height}px), at a 900x1000 window with shorter-than-viewport content`);
+    console.log(`PASS: #result's vertical position (top: ${resultTop}px) tracks the mounted content's actual height (${contentHeight}px) minus the wrapper's bottom padding, not the viewport/canvas.height (${size.height}px), at a 900x1000 window with shorter-than-viewport content`);
   }
 
   // 23. `#result` must stay reachable by scroll once its `top` became a
@@ -914,6 +924,51 @@ try {
       throw new Error(`expected #result (top: ${resultTop}px) to be reachable by scrolling the document to its own bottom -- got data-result-visible-after-scroll="${visibleAfterScroll}" (a 'position: fixed' #result would never move with page scroll and would fail this permanently)\n${dom}`);
     }
     console.log(`PASS: #result (top: ${resultTop}px, below the 500px viewport) scrolls into view when the document scrolls to its own bottom, instead of staying fixed in place`);
+  }
+
+  // 24. `#result` must land at the ScrollArea's own bottom edge, not
+  // `canvas_root()`'s wrapper's (#518 review round 2): `data-content-
+  // height` is that wrapper's own bottom edge, which includes its `p-6`
+  // bottom padding (24px, #483) past the ScrollArea -- positioning
+  // `#result` straight from it (no correction) leaves it 24px too low.
+  // Checking that against `data-content-height` itself (as check 22
+  // does) can't catch this: it's the same padded value on both sides of
+  // the comparison, so a consistently-wrong offset still "matches".
+  // Instead, compare a genuinely independent measurement from each
+  // page: shadcn.html's own self-check (`data-result-gap-from-scroll-
+  // area`) reads the REAL gap between `[data-slot="scroll-area"]`'s
+  // bottom border and `#result`'s top edge via `getBoundingClientRect()`
+  // -- the two panes' cards aren't offset-aligned to begin with (a
+  // pre-existing ~5px baseline difference unrelated to this issue), so
+  // this compares that RELATIVE gap against the canvas pane's own
+  // (`resultTop` minus the wrapper's bottom edge with its `p-6` padding
+  // subtracted back out), not an absolute y-coordinate.
+  {
+    const dom = await dumpDom(chrome, base, { windowSize: '900,1000' });
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`900x1000 run did not mount cleanly\n${dom}`);
+    }
+    const contentHeight = Number(dataAttr(dom, 'content-height'));
+    const resultTop = resultTopPx(dom);
+    if (!Number.isFinite(contentHeight) || resultTop === null) {
+      throw new Error(`expected both data-content-height and #result's inline top to be present\n${dom}`);
+    }
+    const canvasRootBottomPaddingPx = 24; // canvas_root()'s own `p-6`, #483
+    const canvasGap = resultTop - (contentHeight - canvasRootBottomPaddingPx);
+
+    const shadcnDom = await dumpDom(chrome, `http://127.0.0.1:${port}/shadcn.html`);
+    if (smokeState(shadcnDom) !== 'pass') {
+      throw new Error(`shadcn.html reference run did not mount cleanly\n${shadcnDom}`);
+    }
+    const domGap = Number(dataAttr(shadcnDom, 'result-gap-from-scroll-area'));
+    if (!Number.isFinite(domGap)) {
+      throw new Error(`expected shadcn.html's own self-check to have written a numeric data-result-gap-from-scroll-area\n${shadcnDom}`);
+    }
+
+    if (Math.abs(canvasGap - domGap) > 1) {
+      throw new Error(`expected the canvas pane's #result-to-ScrollArea gap (${canvasGap}px) to match shadcn.html's own reference gap (${domGap}px) within a px, got a ${Math.abs(canvasGap - domGap)}px difference -- #result is landing at the wrong distance from the ScrollArea's own bottom edge\n${dom}`);
+    }
+    console.log(`PASS: #result sits ${canvasGap}px from the ScrollArea's own bottom edge in the canvas pane, matching shadcn.html's reference gap (${domGap}px)`);
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

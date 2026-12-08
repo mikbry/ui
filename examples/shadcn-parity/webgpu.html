@@ -98,7 +98,10 @@
      rebuild_and_render's write, see that method's doc for why
      `canvas.height` itself can't be read for this instead), landing at
      the mounted content's own bottom edge the way shadcn.html's in-flow
-     `#result` does — not the viewport's.
+     `#result` does — not the viewport's. (Round 2: that script also
+     subtracts `canvas_root()`'s own trailing `p-6` bottom padding — see
+     its own comment — so this actually lands at the ScrollArea's bottom
+     edge, not 24px further down at this wrapper's own outer edge.)
 
      #518 review: `position: absolute`, not `#429`'s original `fixed` —
      `top` is now a *content*-relative coordinate (distance from
@@ -153,10 +156,24 @@
     // (`rebuild_and_render`'s own write, CSS px already — see that
     // method's doc comment) is the one value that actually carries this,
     // so this reads that instead of `canvas.height`/`getBoundingClientRect`.
+    // #518 review round 2: `contentHeight` is `canvas_root()`'s own
+    // bottom edge (`CanvasApp::rebuild_and_render`'s grow-to-content
+    // measurement) — and that wrapper is `.class("flex flex-col p-6")`
+    // (#483), so its own bottom edge sits a further 24px (`p-6`'s own
+    // bottom padding) past the ScrollArea's own bottom edge, the actual
+    // last real content in the tree. shadcn.html's own `#result` has no
+    // such gap: it's a plain sibling right after `[data-slot=
+    // "scroll-area"]` in that page's normal flow (`pre { margin: 0 }`,
+    // tokens.css) — `body`'s own `padding: 24px` (matching `p-6` exactly,
+    // #483's own doc comment) only applies *after* `#result` there, not
+    // before it. Subtracting this wrapper's own bottom inset lands
+    // `#result` at the ScrollArea's own bottom edge here too, instead of
+    // 24px further down at the canvas's own outer edge.
+    const CANVAS_ROOT_BOTTOM_PADDING_PX = 24;
     function positionResultFromContentHeight() {
       const contentHeight = Number(canvas.dataset.contentHeight);
       if (!Number.isFinite(contentHeight)) return;
-      result.style.top = `${contentHeight}px`;
+      result.style.top = `${contentHeight - CANVAS_ROOT_BOTTOM_PADDING_PX}px`;
       result.style.bottom = 'auto';
     }
     // `rebuild_and_render` writes `data-content-height` on every render
