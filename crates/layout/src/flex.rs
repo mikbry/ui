@@ -236,11 +236,18 @@ impl LayoutResult {
 /// to fill it, matching the canonical showcase tree's intent.
 pub fn compute_layout(tree: &AppTree, viewport: Size, measure: &dyn LeafMeasure) -> LayoutResult {
     let root_id = tree.root();
+    // #473: the real viewport width, threaded unchanged through every
+    // recursive call below (unlike `avail_width`, which narrows as layout
+    // descends) — `sm:`/`md:` are media queries against the actual
+    // viewport, not against whatever width an ancestor box happens to
+    // offer a descendant.
+    let viewport_width = viewport.width.max(0.0);
     let computed = layout_subtree(
         tree,
         measure,
+        viewport_width,
         root_id,
-        viewport.width.max(0.0),
+        viewport_width,
         Some(viewport.height.max(0.0)),
     );
 
@@ -453,11 +460,18 @@ fn is_scroll_area(tree: &AppTree, id: NodeId) -> bool {
 /// Whether `id` participates in layout at all. `false` for a hidden node or
 /// an overlay `Custom` node — neither gets a [`ComputedNode`], a rect, gap,
 /// or flex-basis contribution; it is as if it were not in the tree.
-fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> bool {
+///
+/// `viewport_width` (#473) resolves `node.resolved.hidden` against any
+/// `sm:`/`md:` override (see [`ResolvedStyle::at_viewport`]) — a node
+/// hidden by default but shown again at/above a breakpoint
+/// (`hidden sm:block`) gets a rect once the viewport is wide enough, the
+/// same way `mikui-wgpu`'s `WgpuTheme::input_for_viewport` (#437) already
+/// makes `Input`'s font size agree with the real viewport.
+fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, viewport_width: f32, id: NodeId) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
     };
-    if node.resolved.hidden {
+    if node.resolved.at_viewport(viewport_width).hidden {
         return false;
     }
     if let NodeKind::Custom { type_name, props } = &node.kind {
@@ -468,11 +482,16 @@ fn is_visible(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> bool {
     true
 }
 
-fn visible_children(tree: &AppTree, measure: &dyn LeafMeasure, node: &Node) -> Vec<NodeId> {
+fn visible_children(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+) -> Vec<NodeId> {
     node.children
         .iter()
         .copied()
-        .filter(|id| is_visible(tree, measure, *id))
+        .filter(|id| is_visible(tree, measure, viewport_width, *id))
         .collect()
 }
 
@@ -480,7 +499,12 @@ fn visible_children(tree: &AppTree, measure: &dyn LeafMeasure, node: &Node) -> V
 /// only to compute a Row container's children's flex basis — see the
 /// module docs' "Two measurement calls per subtree" section for why this
 /// has no Column-direction analogue.
-fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
+fn natural_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    id: NodeId,
+) -> f32 {
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
@@ -497,19 +521,23 @@ fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
                 };
             }
             let pad_x = padding_x_px(style);
-            let kids = visible_children(tree, measure, node);
-            let inner = match direction(style) {
+            let kids = visible_children(tree, measure, viewport_width, node);
+            // #473: direction is the one field here that can carry an
+            // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
+            // against `viewport_width` rather than `style` directly.
+            let dir = direction(node.resolved.at_viewport(viewport_width).as_ref());
+            let inner = match dir {
                 Direction::Row => {
                     let gap = gap_px(style, Direction::Row);
                     let sum: f32 = kids
                         .iter()
-                        .map(|id| natural_width(tree, measure, *id))
+                        .map(|id| natural_width(tree, measure, viewport_width, *id))
                         .sum();
                     sum + gap * kids.len().saturating_sub(1) as f32
                 }
                 Direction::Column => kids
                     .iter()
-                    .map(|id| natural_width(tree, measure, *id))
+                    .map(|id| natural_width(tree, measure, viewport_width, *id))
                     .fold(0.0_f32, f32::max),
             };
             let mut width = inner + pad_x * 2.0;
@@ -574,6 +602,7 @@ fn natural_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
 fn column_child_min_width_contribution(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     id: NodeId,
 ) -> f32 {
     if is_container(tree, id) {
@@ -586,7 +615,7 @@ fn column_child_min_width_contribution(
             }
         }
     }
-    min_content_width(tree, measure, id)
+    min_content_width(tree, measure, viewport_width, id)
 }
 
 /// A Row-direction child's contribution to its *parent's* min-content width
@@ -601,16 +630,21 @@ fn column_child_min_width_contribution(
 /// exists to keep nested recursion consistent with. A `ScrollArea` with no
 /// `shrink-0` (#328/#374) exists purely to absorb overflow, so it
 /// contributes `0.0`, the same floor `line_min` gives it directly.
-fn row_child_min_width_contribution(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
+fn row_child_min_width_contribution(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    id: NodeId,
+) -> f32 {
     let Some(style) = tree.get(id).map(|n| &n.resolved) else {
         return 0.0;
     };
     if style.shrink_0 {
-        natural_width(tree, measure, id)
+        natural_width(tree, measure, viewport_width, id)
     } else if is_scroll_area(tree, id) {
         0.0
     } else {
-        min_content_width(tree, measure, id)
+        min_content_width(tree, measure, viewport_width, id)
     }
 }
 
@@ -643,7 +677,12 @@ fn row_child_min_width_contribution(tree: &AppTree, measure: &dyn LeafMeasure, i
 /// re-flow mechanism this engine can drive, so — same as `natural_width`
 /// — its min-content width equals its max-content width: its own
 /// intrinsic/unwrapped size.
-fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f32 {
+fn min_content_width(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    id: NodeId,
+) -> f32 {
     let Some(node) = tree.get(id) else {
         return 0.0;
     };
@@ -651,8 +690,11 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
         NodeKind::Root | NodeKind::View(_) | NodeKind::Card(_) | NodeKind::ScrollArea(_) => {
             let style = &node.resolved;
             let pad_x = padding_x_px(style);
-            let kids = visible_children(tree, measure, node);
-            let inner = match direction(style) {
+            let kids = visible_children(tree, measure, viewport_width, node);
+            // #473: resolve direction against `viewport_width` — see
+            // `natural_width`'s matching comment.
+            let dir = direction(node.resolved.at_viewport(viewport_width).as_ref());
+            let inner = match dir {
                 // `flex-wrap` changes a Row's own min-content contribution:
                 // with it, a line break can always fall between any two
                 // children, so the narrowest this box can get is bounded
@@ -668,13 +710,15 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
                 // computation at every nesting depth, not just the top one.
                 Direction::Row if style.flex_wrap => kids
                     .iter()
-                    .map(|id| row_child_min_width_contribution(tree, measure, *id))
+                    .map(|id| row_child_min_width_contribution(tree, measure, viewport_width, *id))
                     .fold(0.0_f32, f32::max),
                 Direction::Row => {
                     let gap = gap_px(style, Direction::Row);
                     let sum: f32 = kids
                         .iter()
-                        .map(|id| row_child_min_width_contribution(tree, measure, *id))
+                        .map(|id| {
+                            row_child_min_width_contribution(tree, measure, viewport_width, *id)
+                        })
                         .sum();
                     sum + gap * kids.len().saturating_sub(1) as f32
                 }
@@ -694,7 +738,9 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
                 // compress — the #380 review's sibling-overlap regression.
                 Direction::Column => kids
                     .iter()
-                    .map(|id| column_child_min_width_contribution(tree, measure, *id))
+                    .map(|id| {
+                        column_child_min_width_contribution(tree, measure, viewport_width, *id)
+                    })
                     .fold(0.0_f32, f32::max),
             };
             let mut width = inner + pad_x * 2.0;
@@ -762,11 +808,21 @@ fn min_content_width(tree: &AppTree, measure: &dyn LeafMeasure, id: NodeId) -> f
 fn layout_subtree(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     id: NodeId,
     avail_width: f32,
     avail_height: Option<f32>,
 ) -> ComputedNode {
-    layout_subtree_inner(tree, measure, id, avail_width, avail_height, false, false)
+    layout_subtree_inner(
+        tree,
+        measure,
+        viewport_width,
+        id,
+        avail_width,
+        avail_height,
+        false,
+        false,
+    )
 }
 
 /// Like `layout_subtree`, but when `force_height` is true and
@@ -778,11 +834,21 @@ fn layout_subtree(
 fn layout_subtree_forced_height(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     id: NodeId,
     avail_width: f32,
     height: f32,
 ) -> ComputedNode {
-    layout_subtree_inner(tree, measure, id, avail_width, Some(height), false, true)
+    layout_subtree_inner(
+        tree,
+        measure,
+        viewport_width,
+        id,
+        avail_width,
+        Some(height),
+        false,
+        true,
+    )
 }
 
 /// Like `layout_subtree`, but `avail_width` wins outright over this node's
@@ -794,16 +860,28 @@ fn layout_subtree_forced_height(
 fn layout_subtree_forced_width(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     id: NodeId,
     width: f32,
     avail_height: Option<f32>,
 ) -> ComputedNode {
-    layout_subtree_inner(tree, measure, id, width, avail_height, true, false)
+    layout_subtree_inner(
+        tree,
+        measure,
+        viewport_width,
+        id,
+        width,
+        avail_height,
+        true,
+        false,
+    )
 }
 
+#[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; every argument is load-bearing layout state, same escape hatch `mikui-wgpu`'s `pointer::text_field_caret_hit` (#437) already uses for the same reason.
 fn layout_subtree_inner(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     id: NodeId,
     avail_width: f32,
     avail_height: Option<f32>,
@@ -818,6 +896,7 @@ fn layout_subtree_inner(
             layout_container(
                 tree,
                 measure,
+                viewport_width,
                 node,
                 avail_width,
                 avail_height,
@@ -932,9 +1011,11 @@ fn layout_subtree_inner(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // #473 added `viewport_width`; see `layout_subtree_inner`'s matching allow.
 fn layout_container(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     node: &Node,
     avail_width: f32,
     avail_height: Option<f32>,
@@ -986,7 +1067,9 @@ fn layout_container(
         })
     };
 
-    let dir = direction(style);
+    // #473: resolve direction against `viewport_width` — see
+    // `natural_width`'s matching comment.
+    let dir = direction(node.resolved.at_viewport(viewport_width).as_ref());
     let (mut children, content_height) = match dir {
         Direction::Row => {
             // An explicit `h-*` is a definite cross size for a *single*
@@ -1015,13 +1098,20 @@ fn layout_container(
             } else {
                 explicit.map(|h| (h - pad_y * 2.0).max(0.0))
             };
-            let (children, size) =
-                layout_row_children(tree, measure, node, inner_width, cross_override);
+            let (children, size) = layout_row_children(
+                tree,
+                measure,
+                viewport_width,
+                node,
+                inner_width,
+                cross_override,
+            );
             (children, size.height)
         }
         Direction::Column => {
             let budget = definite_target.map(|h| (h - pad_y * 2.0).max(0.0));
-            let (children, size) = layout_column_children(tree, measure, node, inner_width, budget);
+            let (children, size) =
+                layout_column_children(tree, measure, viewport_width, node, inner_width, budget);
             (children, size.height)
         }
     };
@@ -1072,8 +1162,13 @@ struct ChildPlan {
     mx_auto: bool,
 }
 
-fn plan_children(tree: &AppTree, measure: &dyn LeafMeasure, node: &Node) -> Vec<ChildPlan> {
-    visible_children(tree, measure, node)
+fn plan_children(
+    tree: &AppTree,
+    measure: &dyn LeafMeasure,
+    viewport_width: f32,
+    node: &Node,
+) -> Vec<ChildPlan> {
+    visible_children(tree, measure, viewport_width, node)
         .into_iter()
         .map(|id| {
             let style = &tree.get(id).expect("visible child must exist").resolved;
@@ -1231,6 +1326,7 @@ fn distribute_main_axis(
 fn layout_column_children(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     node: &Node,
     inner_width: f32,
     budget: Option<f32>,
@@ -1238,7 +1334,7 @@ fn layout_column_children(
     let style = &node.resolved;
     let gap = gap_px(style, Direction::Column);
     let align_mode = align(style);
-    let plans = plan_children(tree, measure, node);
+    let plans = plan_children(tree, measure, viewport_width, node);
 
     if plans.is_empty() {
         return (Vec::new(), Size::new(inner_width, 0.0));
@@ -1250,13 +1346,13 @@ fn layout_column_children(
         .iter()
         .map(|p| match align_mode {
             Align::Stretch => inner_width,
-            Align::Center => natural_width(tree, measure, p.id).min(inner_width),
+            Align::Center => natural_width(tree, measure, viewport_width, p.id).min(inner_width),
         })
         .collect();
     let mut computed: Vec<ComputedNode> = plans
         .iter()
         .zip(&child_widths)
-        .map(|(p, &w)| layout_subtree(tree, measure, p.id, w, None))
+        .map(|(p, &w)| layout_subtree(tree, measure, viewport_width, p.id, w, None))
         .collect();
 
     let margins: Vec<(f32, f32)> = plans
@@ -1323,7 +1419,14 @@ fn layout_column_children(
         // has the child agree with `heights[i]` on its own.
         for (i, (plan, &w)) in plans.iter().zip(&child_widths).enumerate() {
             if (heights[i] - computed[i].size.height).abs() > f32::EPSILON {
-                computed[i] = layout_subtree_forced_height(tree, measure, plan.id, w, heights[i]);
+                computed[i] = layout_subtree_forced_height(
+                    tree,
+                    measure,
+                    viewport_width,
+                    plan.id,
+                    w,
+                    heights[i],
+                );
             }
         }
     }
@@ -1374,6 +1477,7 @@ fn layout_column_children(
 fn layout_row_children(
     tree: &AppTree,
     measure: &dyn LeafMeasure,
+    viewport_width: f32,
     node: &Node,
     inner_width: f32,
     cross_override: Option<f32>,
@@ -1381,7 +1485,7 @@ fn layout_row_children(
     let style = &node.resolved;
     let gap = gap_px(style, Direction::Row);
     let align_mode = align(style);
-    let plans = plan_children(tree, measure, node);
+    let plans = plan_children(tree, measure, viewport_width, node);
 
     if plans.is_empty() {
         return (Vec::new(), Size::new(inner_width, 0.0));
@@ -1389,7 +1493,7 @@ fn layout_row_children(
 
     let basis: Vec<f32> = plans
         .iter()
-        .map(|p| natural_width(tree, measure, p.id))
+        .map(|p| natural_width(tree, measure, viewport_width, p.id))
         .collect();
 
     // Bucket into lines. `flex-wrap` only applies in Row direction (see
@@ -1458,7 +1562,7 @@ fn layout_row_children(
                     } else if p.shrink_to_zero {
                         0.0
                     } else {
-                        min_content_width(tree, measure, p.id)
+                        min_content_width(tree, measure, viewport_width, p.id)
                     }
                 })
                 .collect()
@@ -1492,7 +1596,9 @@ fn layout_row_children(
         let mut line_computed: Vec<ComputedNode> = line_plans
             .iter()
             .zip(&line_basis)
-            .map(|(p, &w)| layout_subtree_forced_width(tree, measure, p.id, w, None))
+            .map(|(p, &w)| {
+                layout_subtree_forced_width(tree, measure, viewport_width, p.id, w, None)
+            })
             .collect();
 
         let natural_line_height = line_computed
@@ -1514,6 +1620,7 @@ fn layout_row_children(
                     line_computed[idx] = layout_subtree_forced_width(
                         tree,
                         measure,
+                        viewport_width,
                         p.id,
                         line_basis[idx],
                         Some(line_height),

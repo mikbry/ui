@@ -1117,7 +1117,14 @@ fn walk_children(
         let Some(node) = tree.get(*child_id) else {
             continue;
         };
-        if node.resolved.hidden {
+        // #473: resolve against `ctx.viewport_width` — the same width
+        // `mikui_layout::flex::is_visible` already used to decide whether
+        // this node got a rect at all (`layout`, below). A raw
+        // `node.resolved.hidden` read here would disagree with the layout
+        // pass for a `hidden sm:block` node once the viewport is wide
+        // enough to show it — the same "layout and paint must agree"
+        // discipline #437 established for `Input`'s font size.
+        if node.resolved.at_viewport(ctx.viewport_width).hidden {
             continue;
         }
         let rect = node_rect(layout, node.id);
@@ -6448,6 +6455,36 @@ mod tests {
             .collect();
         assert!(contents.contains(&"visible"));
         assert!(!contents.contains(&"invisible"));
+    }
+
+    #[test]
+    fn sm_block_override_shows_a_hidden_node_at_and_above_the_sm_breakpoint() {
+        // #473: the general `sm:`/`md:` mechanism `mikui-runtime` just
+        // gained, exercised end to end through the walker's own paint-time
+        // hidden check (`walk_children`'s `node.resolved.at_viewport(...)
+        // .hidden`) — not just `mikui_layout`'s rect-producing pass. Below
+        // `sm:` (`mikui_runtime::BREAKPOINT_SM_PX`, 640px) the base
+        // `hidden` wins and the node must not be painted at all; at/above
+        // it, `sm:block` wins and it must be.
+        let core = CoreMikui::new().child(
+            CoreText::new("responsive")
+                .variant(TextVariant::Body)
+                .class("hidden sm:block"),
+        );
+
+        let narrow = walk_with_viewport(&core, Size::new(600.0, 400.0));
+        let narrow_contents: Vec<&str> = text_primitives(&narrow.scene)
+            .iter()
+            .map(|t| t.content.as_str())
+            .collect();
+        assert!(!narrow_contents.contains(&"responsive"));
+
+        let wide = walk_with_viewport(&core, Size::new(1024.0, 400.0));
+        let wide_contents: Vec<&str> = text_primitives(&wide.scene)
+            .iter()
+            .map(|t| t.content.as_str())
+            .collect();
+        assert!(wide_contents.contains(&"responsive"));
     }
 
     #[test]

@@ -486,6 +486,31 @@ impl AppTree {
         true
     }
 
+    /// Whether `id`, or any of its ancestors up to the root, resolves to
+    /// `hidden` at `viewport_width` (#473 review follow-up). `false` for a
+    /// stale/missing `id`.
+    ///
+    /// A backend calls this before trusting [`Self::focused_text_field`]
+    /// against a viewport that may have just changed — e.g. a resize that
+    /// crosses an `sm:`/`md:` breakpoint can hide the currently-focused
+    /// field (directly, or via a `hidden sm:block` ancestor) out from
+    /// under a live edit session. The parser's own `hidden`/`sm:`/`md:`
+    /// resolution (`crate::style::ResolvedStyle::at_viewport`) has no
+    /// notion of focus itself; this is the one place the two meet.
+    pub fn is_hidden_at_viewport(&self, id: NodeId, viewport_width: f32) -> bool {
+        let mut current = Some(id);
+        while let Some(node_id) = current {
+            let Some(node) = self.get(node_id) else {
+                return false;
+            };
+            if node.resolved.at_viewport(viewport_width).hidden {
+                return true;
+            }
+            current = node.parent;
+        }
+        false
+    }
+
     /// Look up a node by id. Returns `None` if the slot is empty or the id
     /// is stale (different generation).
     pub fn get(&self, id: NodeId) -> Option<&Node> {
@@ -1934,6 +1959,66 @@ mod tests {
         assert_eq!(tree.focused_text_field(), None);
         // Already blurred — no-op.
         assert!(!tree.blur_text_field());
+    }
+
+    #[test]
+    fn is_hidden_at_viewport_reads_the_node_itself() {
+        // #473 review follow-up: a `TextField` directly carrying
+        // `hidden sm:block` is hidden below `sm:` (640px), visible at/
+        // above it.
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(
+                tree.root(),
+                "a",
+                "",
+                "hidden sm:block",
+                false,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+
+        assert!(tree.is_hidden_at_viewport(field, 600.0));
+        assert!(!tree.is_hidden_at_viewport(field, 640.0));
+        assert!(!tree.is_hidden_at_viewport(field, 1200.0));
+    }
+
+    #[test]
+    fn is_hidden_at_viewport_reads_an_ancestors_override_too() {
+        // The field itself carries no responsive class, but its parent
+        // `View` does — "any ancestor" per the review's own wording.
+        let mut tree = AppTree::new();
+        let wrapper = tree.push_view(tree.root(), "hidden sm:block").unwrap();
+        let field = tree
+            .push_text_field(wrapper, "a", "", "", false, false, None, None)
+            .unwrap();
+
+        assert!(tree.is_hidden_at_viewport(field, 600.0));
+        assert!(!tree.is_hidden_at_viewport(field, 640.0));
+    }
+
+    #[test]
+    fn is_hidden_at_viewport_is_false_with_no_responsive_class_at_any_width() {
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(tree.root(), "a", "", "", false, false, None, None)
+            .unwrap();
+
+        assert!(!tree.is_hidden_at_viewport(field, 0.0));
+        assert!(!tree.is_hidden_at_viewport(field, 2000.0));
+    }
+
+    #[test]
+    fn is_hidden_at_viewport_is_false_for_a_stale_id() {
+        let mut tree = AppTree::new();
+        let field = tree
+            .push_text_field(tree.root(), "a", "", "", false, false, None, None)
+            .unwrap();
+        tree.remove_node(field);
+
+        assert!(!tree.is_hidden_at_viewport(field, 600.0));
     }
 
     #[test]

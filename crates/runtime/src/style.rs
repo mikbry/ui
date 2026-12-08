@@ -30,9 +30,11 @@
 //!   string still resolves normally — `StyleClass::parse` no longer
 //!   fails-fast on the first typo.
 //!
-//! `sm:*` (a responsive breakpoint, not a component state) and
-//! `transition-colors` remain documented no-ops: they parse cleanly and
-//! contribute nothing to `ResolvedStyle`, same as before #269.
+//! `transition-colors` remains a documented no-op: it parses cleanly and
+//! contributes nothing to `ResolvedStyle`, same as before #269. `sm:*`/
+//! `md:*` were a no-op through #269 too, but #473 (below) moved them off
+//! this list the same way #269 moved `hover:` etc. off it — they now
+//! resolve structurally.
 //!
 //! ## Backend wiring of state variants (#294)
 //!
@@ -99,8 +101,57 @@
 //!   `NodeId` a non-`Button` hover could ever observe. Widening hit-testing
 //!   to a non-interactive node like `Card` is its own design question, not
 //!   a mechanical copy of this pattern.
+//!
+//! ## `sm:`/`md:` responsive variants (#473)
+//!
+//! #437 threaded a real viewport width into `mikui-wgpu`'s `WgpuTheme`, but
+//! scoped it to `Input`'s font-size resolution only
+//! (`WgpuTheme::input_for_viewport`) — it left this parser's own `sm:*`
+//! documented no-op exactly as it was pre-#437, even though that no-op
+//! covers every component, not just `Input` (see the `## From an allowlist
+//! to scales (#269)` section above). This closes that gap the way #269
+//! closed it for `hover:`/`focus:`/`disabled:`/`active:`: `sm:`/`md:` now
+//! parse into [`ResponsiveOverride`] (see [`ResolvedStyle::sm`] /
+//! [`ResolvedStyle::md`]) instead of being silently dropped, and
+//! [`ResolvedStyle::at_viewport`] resolves the base style against them —
+//! the general twin of `WgpuTheme::input_for_viewport`'s width-conditional
+//! resolution, generalized from Input to any node.
+//!
+//! Kept to the same small field set [`StateStyle`] uses for state variants
+//! — only [`ResponsiveOverride::hidden`] and
+//! [`ResponsiveOverride::flex_column`], the two properties the codebase
+//! actually gates on a breakpoint today (`hidden sm:block` on the showcase
+//! header's subtitle, `flex-col sm:flex-row` on its footer — both in
+//! `examples/showcase-common/src/lib.rs`) — rather than a full nested
+//! `ResolvedStyle`. Each field is `Option<bool>`, not a plain `bool`: a
+//! responsive variant must be able to *clear* a base utility (`sm:block`
+//! turns `hidden` back off at/above `sm:`), not just set one the way a
+//! `hover:` color swap does, so `None` ("this breakpoint doesn't mention
+//! the property") has to stay distinguishable from an explicit
+//! `Some(false)`.
+//!
+//! `mikui_layout::flex` (the one consumer of `ResolvedStyle::hidden`/
+//! `flex_column` outside a backend's own paint step) threads a
+//! `viewport_width` through its recursive layout pass and calls
+//! [`ResolvedStyle::at_viewport`] at the two sites that read either field
+//! — `is_visible` and `direction` — so hidden/visible and row/column
+//! decisions agree with whatever width the box was actually laid out
+//! against, mirroring #437's "layout and paint must agree" discipline for
+//! `Input`'s font size. `mikui-wgpu`'s own paint-time `node.resolved.hidden`
+//! check in `walker.rs` resolves against the same `ctx.viewport_width`
+//! #437 already threaded through for `Input`.
+//!
+//! `mikui-console` has no real pixel viewport (a terminal's "width" is a
+//! column count the showcase's breakpoints were never designed against),
+//! so it stays genuinely unwired — same category as `focus:` on a
+//! `Button` above. `mikui-web` needs nothing: `crates/web/src/render.rs`
+//! already forwards `node.class.raw()` straight into `set_class_name`, so
+//! `sm:`/`md:` get real CSS media-query behavior from the browser itself,
+//! for free, the same documentation-only closure #294 gave it for
+//! `hover:`/`focus:`/`disabled:`/`active:`.
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::fmt;
 
 /// Raw utility-class string.
@@ -180,6 +231,47 @@ impl fmt::Display for StyleClass {
 pub struct StateStyle {
     pub background: Option<ColorRole>,
     pub foreground: Option<ColorRole>,
+}
+
+/// Tailwind's default `sm:` breakpoint — `40rem` at the 16px root, i.e.
+/// 640px. The same constant family #437's `WgpuTheme::INPUT_MD_BREAKPOINT_PX`
+/// belongs to; that one stays wgpu-local (it's Input-specific, not general),
+/// but both name the same Tailwind default.
+pub const BREAKPOINT_SM_PX: f32 = 640.0;
+
+/// Tailwind's default `md:` breakpoint — `48rem` at the 16px root, i.e.
+/// 768px. #437 pinned this exact value as `WgpuTheme::INPUT_MD_BREAKPOINT_PX`
+/// before this general mechanism existed; keep the two in sync if Tailwind's
+/// own default ever changes.
+pub const BREAKPOINT_MD_PX: f32 = 768.0;
+
+/// Structural override applied by an `sm:`/`md:` width-conditional variant
+/// on top of a node's base [`ResolvedStyle`] (#473) — see this module's
+/// `## sm:/md: responsive variants` doc section for why the field set is
+/// this small and why each field is `Option<bool>` rather than a plain
+/// `bool`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub struct ResponsiveOverride {
+    /// `sm:hidden` (`Some(true)`) or a visible display utility like
+    /// `sm:block` (`Some(false)`) — read by `mikui_layout::flex::is_visible`
+    /// and `mikui-wgpu`'s own paint-time hidden check.
+    pub hidden: Option<bool>,
+    /// `sm:flex-row` (`Some(false)`) or `sm:flex-col` (`Some(true)`) — main-
+    /// axis direction override, read by `mikui_layout::flex::direction`.
+    pub flex_column: Option<bool>,
+}
+
+impl ResponsiveOverride {
+    /// Apply this override's `Some` fields onto `out`, leaving any `None`
+    /// field of `self` untouched on `out`.
+    fn apply(&self, out: &mut ResolvedStyle) {
+        if let Some(hidden) = self.hidden {
+            out.hidden = hidden;
+        }
+        if let Some(flex_column) = self.flex_column {
+            out.flex_column = flex_column;
+        }
+    }
 }
 
 /// Parsed structural view of a class string.
@@ -275,9 +367,10 @@ pub struct ResolvedStyle {
     /// values, not raw hex.
     pub background: Option<ColorRole>,
     pub foreground: Option<ColorRole>,
-    /// Raw count of Tier 2 (no-op) tokens encountered — `sm:*` and
-    /// `transition-colors`. Lets parity tests assert that T2 was tolerated,
-    /// not silently dropped.
+    /// Raw count of Tier 2 (no-op) tokens encountered — `transition-colors`
+    /// today (`sm:`/`md:` moved off this list in #473: they resolve into
+    /// [`Self::sm`]/[`Self::md`] instead of being tolerated as inert). Lets
+    /// parity tests assert that T2 was tolerated, not silently dropped.
     pub tier2_count: u32,
     /// Count of tokens that matched neither a literal, a scale pattern, nor
     /// a state-variant color — dropped rather than panicking (#269). A
@@ -293,6 +386,14 @@ pub struct ResolvedStyle {
     pub disabled: Option<StateStyle>,
     /// `active:*` state-variant color override.
     pub active: Option<StateStyle>,
+    /// `sm:*` width-conditional override (#473) — `None` unless the class
+    /// string carried at least one recognised `sm:` token. See
+    /// [`Self::at_viewport`].
+    pub sm: Option<ResponsiveOverride>,
+    /// `md:*` width-conditional override (#473) — `None` unless the class
+    /// string carried at least one recognised `md:` token. See
+    /// [`Self::at_viewport`].
+    pub md: Option<ResponsiveOverride>,
 }
 
 impl ResolvedStyle {
@@ -340,6 +441,36 @@ impl ResolvedStyle {
     /// `AppTree::focused_text_field` from #312, is its first consumer).
     pub fn focus_colors(&self) -> Option<(Option<ColorRole>, Option<ColorRole>)> {
         self.focus.as_ref().map(|f| (f.background, f.foreground))
+    }
+
+    /// This style as it resolves at `viewport_width_px` (#473) — the general
+    /// twin of `WgpuTheme::input_for_viewport`'s width-conditional
+    /// resolution (#437), generalized from `Input` to any node.
+    ///
+    /// Applies [`Self::sm`] at and above [`BREAKPOINT_SM_PX`], then
+    /// [`Self::md`] at and above [`BREAKPOINT_MD_PX`] on top of whatever
+    /// `sm:` already changed — fixed precedence regardless of token order
+    /// in the source class string, mirroring real CSS: a `min-width` media
+    /// query that also matches at a wider viewport doesn't get undone by a
+    /// narrower one that matches too. Returns a borrowed `self` with no
+    /// allocation when neither variant is present — the common case for
+    /// every class string that carries no `sm:`/`md:` token at all.
+    pub fn at_viewport(&self, viewport_width_px: f32) -> Cow<'_, ResolvedStyle> {
+        if self.sm.is_none() && self.md.is_none() {
+            return Cow::Borrowed(self);
+        }
+        let mut effective = self.clone();
+        if viewport_width_px >= BREAKPOINT_SM_PX {
+            if let Some(sm) = &self.sm {
+                sm.apply(&mut effective);
+            }
+        }
+        if viewport_width_px >= BREAKPOINT_MD_PX {
+            if let Some(md) = &self.md {
+                md.apply(&mut effective);
+            }
+        }
+        Cow::Owned(effective)
     }
 }
 
@@ -423,12 +554,23 @@ fn apply_token(token: &str, out: &mut ResolvedStyle) {
         return;
     }
 
+    // Responsive variants (#473) — a width-conditional twin of the state
+    // variants above. The suffix resolves into a [`ResponsiveOverride`]
+    // rather than the base `ResolvedStyle`; [`ResolvedStyle::at_viewport`]
+    // applies it later, against a real viewport width a backend supplies.
+    if let Some(rest) = token.strip_prefix("sm:") {
+        apply_responsive_variant(token, rest, &mut out.sm, &mut out.unknown_count);
+        return;
+    }
+    if let Some(rest) = token.strip_prefix("md:") {
+        apply_responsive_variant(token, rest, &mut out.md, &mut out.unknown_count);
+        return;
+    }
+
     // Tier 2 — documented no-op tokens. Recognised so the parser does not
     // drop them as unknown; renderers (notably web) may still emit them as
-    // raw CSS classes via `StyleClass::raw`. `sm:*` is a responsive
-    // breakpoint, not a component state, so it stays a plain no-op rather
-    // than growing a variant slot like `hover:`/`focus:`/etc above.
-    if token.starts_with("sm:") || token == "transition-colors" {
+    // raw CSS classes via `StyleClass::raw`.
+    if token == "transition-colors" {
         out.tier2_count += 1;
         return;
     }
@@ -528,6 +670,58 @@ fn apply_state_variant(
     }
     if delta.foreground.is_some() {
         state.foreground = delta.foreground;
+    }
+}
+
+/// Resolve the suffix of an `sm:`/`md:` token into the given responsive
+/// slot (#473) — the width-conditional twin of [`apply_state_variant`]
+/// above. Unrecognised suffixes fall back to the same non-panicking
+/// drop-and-log policy as a top-level unknown token.
+fn apply_responsive_variant(
+    full_token: &str,
+    rest: &str,
+    slot: &mut Option<ResponsiveOverride>,
+    unknown_count: &mut u32,
+) {
+    let delta = match rest {
+        "hidden" => ResponsiveOverride {
+            hidden: Some(true),
+            flex_column: None,
+        },
+        // `block`: the one visible-display utility actually needed to
+        // pair with a base `hidden` (`hidden sm:block` — see the module
+        // doc section this function's own doc links to). Real Tailwind
+        // also has `sm:flex`/`sm:inline`/etc as distinct display values;
+        // only `block` has a showcase call site today, so only it is
+        // recognised — same "ship what's used" discipline `JUSTIFY_VALUES`
+        // follows.
+        "block" => ResponsiveOverride {
+            hidden: Some(false),
+            flex_column: None,
+        },
+        "flex-row" => ResponsiveOverride {
+            hidden: None,
+            flex_column: Some(false),
+        },
+        "flex-col" => ResponsiveOverride {
+            hidden: None,
+            flex_column: Some(true),
+        },
+        _ => {
+            *unknown_count += 1;
+            eprintln!(
+                "mikui-runtime: unrecognized class token `{full_token}` — dropped; the \
+                 element's other classes still apply (#269)"
+            );
+            return;
+        }
+    };
+    let override_ = slot.get_or_insert_with(ResponsiveOverride::default);
+    if delta.hidden.is_some() {
+        override_.hidden = delta.hidden;
+    }
+    if delta.flex_column.is_some() {
+        override_.flex_column = delta.flex_column;
     }
 }
 
@@ -798,10 +992,12 @@ mod tests {
     fn t2_tokens_parse_but_do_not_change_resolved() {
         // Tier 2 — documented no-ops. Must parse cleanly and bump the
         // tier2_count counter so parity tests can assert tolerance.
-        // `hover:*` moved off this list in #269 — it now resolves
-        // structurally (see `hover_state_variant_resolves_to_a_color_override`
-        // below) rather than being tolerated as inert.
-        let cases = ["sm:block", "sm:flex-row", "transition-colors"];
+        // `hover:*` moved off this list in #269, `sm:*`/`md:*` in #473 —
+        // both now resolve structurally (see
+        // `hover_state_variant_resolves_to_a_color_override` and
+        // `sm_hidden_block_resolves_to_a_responsive_override` below) rather
+        // than being tolerated as inert.
+        let cases = ["transition-colors"];
         for token in cases {
             let style = StyleClass::from_str(token);
             let resolved = style.parse().expect("T2 token must parse");
@@ -865,6 +1061,91 @@ mod tests {
             })
         );
         assert_eq!(r.unknown_count, 0);
+    }
+
+    #[test]
+    fn sm_hidden_block_resolves_to_a_responsive_override() {
+        // #473: the showcase header caption's real class string
+        // (`examples/showcase-common/src/lib.rs`) — `hidden` as the base
+        // (mobile-first) utility, `sm:block` overriding it at/above `sm:`.
+        let s = StyleClass::from_str("hidden sm:block");
+        let r = s.parse().unwrap();
+        assert!(r.hidden, "the base `hidden` token must still resolve");
+        assert_eq!(
+            r.sm,
+            Some(ResponsiveOverride {
+                hidden: Some(false),
+                flex_column: None,
+            })
+        );
+        assert_eq!(r.md, None);
+        assert_eq!(r.unknown_count, 0);
+        assert_eq!(r.tier2_count, 0, "sm: no longer counts as Tier 2 (#473)");
+
+        // Below `sm:`, the base `hidden` wins.
+        assert!(r.at_viewport(BREAKPOINT_SM_PX - 0.01).hidden);
+        // At and above `sm:`, the override wins.
+        assert!(!r.at_viewport(BREAKPOINT_SM_PX).hidden);
+        assert!(!r.at_viewport(1200.0).hidden);
+    }
+
+    #[test]
+    fn sm_flex_row_resolves_to_a_responsive_override() {
+        // #473: the showcase footer's real class string — `flex-col` as
+        // the base (mobile-first) direction, `sm:flex-row` overriding it
+        // at/above `sm:`.
+        let s = StyleClass::from_str("flex flex-col sm:flex-row");
+        let r = s.parse().unwrap();
+        assert!(r.flex_column);
+        assert_eq!(
+            r.sm,
+            Some(ResponsiveOverride {
+                hidden: None,
+                flex_column: Some(false),
+            })
+        );
+
+        assert!(r.at_viewport(BREAKPOINT_SM_PX - 0.01).flex_column);
+        assert!(!r.at_viewport(BREAKPOINT_SM_PX).flex_column);
+    }
+
+    #[test]
+    fn md_overrides_take_precedence_over_sm_above_the_md_breakpoint() {
+        // A node carrying both `sm:` and `md:` overrides on the same
+        // property: `md:` must win at/above its own breakpoint regardless
+        // of which token came first in the source string — fixed cascade
+        // precedence, not source order.
+        let s = StyleClass::from_str("md:flex-row sm:flex-col flex");
+        let r = s.parse().unwrap();
+
+        // Below `sm:`: neither override applies, base `flex` (Row) stands.
+        assert!(!r.at_viewport(BREAKPOINT_SM_PX - 0.01).flex_column);
+        // At `sm:` but below `md:`: `sm:flex-col` applies.
+        assert!(r.at_viewport(BREAKPOINT_SM_PX).flex_column);
+        assert!(r.at_viewport(BREAKPOINT_MD_PX - 0.01).flex_column);
+        // At/above `md:`: `md:flex-row` wins over `sm:flex-col`, even
+        // though `md:` appeared first in the source string.
+        assert!(!r.at_viewport(BREAKPOINT_MD_PX).flex_column);
+        assert!(!r.at_viewport(2000.0).flex_column);
+    }
+
+    #[test]
+    fn at_viewport_borrows_when_no_responsive_override_is_present() {
+        // The common case — no `sm:`/`md:` token at all — must not clone.
+        let r = StyleClass::from_str("flex items-center").parse().unwrap();
+        assert!(matches!(
+            r.at_viewport(1024.0),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn responsive_variant_with_unrecognised_suffix_is_dropped_not_panicking() {
+        let s = StyleClass::from_str("sm:not-a-real-utility md:not-a-real-utility");
+        let r = s.parse().unwrap();
+        assert_eq!(r.sm, None);
+        assert_eq!(r.md, None);
+        assert_eq!(r.unknown_count, 2);
     }
 
     #[test]

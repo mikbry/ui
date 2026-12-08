@@ -873,6 +873,36 @@ impl WgpuApp {
         if self.core.is_none() || self.registry.is_none() {
             return false;
         }
+        // #473 review follow-up: a resize (or any other rebuild) can cross
+        // an `sm:`/`md:` breakpoint and hide the currently-focused
+        // `TextField` — directly, or via a `hidden sm:block` ancestor —
+        // out from under a live edit session.
+        // `WgpuApp::apply_focused_text_field_key` has no visibility check
+        // of its own (only `!disabled`), so an invisible field kept
+        // accepting keystrokes until this ran. Reuses
+        // `WgpuApp::blur_focused_text_field` (#312/#388) — the same blur
+        // path Escape and clicking away already use — rather than
+        // inventing a second one. Checked against
+        // `self.scene.viewport.width`, the exact width this same rebuild's
+        // `WalkOptions` below resolves every node's `sm:`/`md:` override
+        // against (`mikui_layout::flex`'s `viewport_width` threading,
+        // `ResolvedStyle::at_viewport`), so this focus check and the
+        // layout/paint pass that follows it always agree on the same
+        // frame — never a stale width from the previous rebuild.
+        let hidden_focus = match self.core.as_ref() {
+            Some(core) => {
+                let core_ref = core.borrow();
+                let tree = core_ref.tree();
+                match tree.focused_text_field() {
+                    Some(id) => tree.is_hidden_at_viewport(id, self.scene.viewport.width),
+                    None => false,
+                }
+            }
+            None => false,
+        };
+        if hidden_focus {
+            self.blur_focused_text_field();
+        }
         // #294 review follow-up (PR #360): a rebuild's own `hit_tests` can
         // move a different control under a *stationary* cursor (a
         // wheel/keyboard scroll, an action-fired layout change, a resize,
@@ -6978,6 +7008,70 @@ mod tests {
         };
         assert_eq!(f.value, "abc");
         assert_eq!(f.caret, 3);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn resizing_below_an_sm_breakpoint_blurs_a_focused_field_that_becomes_hidden() {
+        // #473 review follow-up: reproduces the reviewer's exact scenario.
+        // Focus a `hidden sm:block` field while the viewport is wide
+        // enough for `sm:block` to win (field visible), then resize below
+        // `sm:` (640px) so the base `hidden` wins instead. Before the fix,
+        // `apply_focused_text_field_key` kept applying keystrokes to a
+        // field the walker/layout no longer paints or lays out at all.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab").class("hidden sm:block"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+
+        // `with_app_tree`'s default viewport is 1280x720 — at/above `sm:`,
+        // so the field starts out visible and focusable.
+        assert!(app.handle_text_field_focus_click(Some(field)));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(field)
+        );
+        assert!(app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyC), Some("c")));
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "abc");
+        }
+
+        // Resize below `sm:` — the field's `hidden` base utility now wins
+        // again, so this same rebuild must clear its focus.
+        app.resize_scene_viewport(Size::new(600.0, 720.0));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            None,
+            "a field hidden by crossing the sm: breakpoint must lose focus"
+        );
+
+        // With focus cleared, further keystrokes must not reach the
+        // now-invisible field — this is the reviewer's exact repro
+        // ('ab' -> 'abc' on an untyped-to field).
+        assert!(!app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyD), Some("d")));
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(
+            f.value, "abc",
+            "a keystroke after the hiding resize must not reach the field"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
