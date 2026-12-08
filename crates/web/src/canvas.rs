@@ -632,6 +632,25 @@ impl CanvasApp {
             return;
         }
         let viewport = Size::new(self.logical_size.0, self.logical_size.1);
+        // #473 review follow-up: this canvas pane walks the tree through
+        // the same `walk_app_tree`/`ResolvedStyle::at_viewport` resolution
+        // as the native `WgpuApp` (it is not the DOM path — that one gets
+        // `sm:`/`md:` for free from real CSS media queries), so it has the
+        // identical bug class: a resize crossing an `sm:`/`md:` breakpoint
+        // can hide the currently-focused `TextField` — directly, or via a
+        // `hidden sm:block` ancestor — out from under a live edit session.
+        // Mirrors `WgpuApp::try_rebuild_scene_from_tree`'s own #473 fix,
+        // reusing this module's `blur_focused_text_field` (#391/#457) the
+        // same way that one reuses `WgpuApp::blur_focused_text_field`.
+        let hidden_focus = match self.core.tree().focused_text_field() {
+            Some(id) => self.core.tree().is_hidden_at_viewport(id, viewport.width),
+            None => false,
+        };
+        if hidden_focus && blur_focused_text_field(self.core.tree_mut(), &mut self.focused_node) {
+            // #457: no fade to animate into idle chrome on this blur either.
+            self.focus_ring_fade_anchor_ms = None;
+            self.disarm_focus_ring_fade_frame();
+        }
         let hovered_node = self
             .pointer
             .hovered(&self.hit_tests, self.device_pixel_ratio);
@@ -4146,6 +4165,64 @@ mod tests {
         };
         assert_eq!(props.caret, 2);
         assert_eq!(props.anchor, Some(0));
+    }
+
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn resizing_below_an_sm_breakpoint_blurs_a_focused_field_that_becomes_hidden() {
+        // #473 review follow-up: canvas-pane mirror of the native
+        // `WgpuApp`'s own regression test. `rebuild_and_render`'s
+        // `CanvasApp`-level wiring can't be exercised end-to-end here —
+        // unlike that native test, nothing in this module constructs a
+        // real `CanvasApp` (it needs a live `HtmlCanvasElement`; every
+        // other test here, like `text_field_app` above, works against a
+        // bare `Mikui`/`AppTree` instead) — so this instead proves the
+        // same two pieces `rebuild_and_render` composes behave correctly
+        // together: `AppTree::is_hidden_at_viewport` agrees a `hidden
+        // sm:block` field crosses from visible to hidden at the `sm:`
+        // breakpoint, and this module's own `blur_focused_text_field`
+        // (reused, not reinvented) actually clears it, with keystrokes
+        // rejected afterward exactly like the reviewer's repro.
+        let (mut app, field) = text_field_app();
+        app.tree_mut().set_class(field, "hidden sm:block").unwrap();
+        app.tree_mut().focus_text_field(field);
+        assert!(apply_focused_text_field_key(
+            app.tree_mut(),
+            &Key::Char('c'),
+            false,
+            false,
+            false
+        ));
+        {
+            let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+                unreachable!()
+            };
+            assert_eq!(props.value, "hic");
+        }
+
+        // Visible at 1280px (>= sm:'s 640px) — not yet hidden.
+        assert!(!app.tree().is_hidden_at_viewport(field, 1280.0));
+        // Resize below `sm:` — the field's `hidden` base utility wins
+        // again, so `rebuild_and_render` must blur it on this same frame.
+        assert!(app.tree().is_hidden_at_viewport(field, 600.0));
+        let mut focused_node = Some(field);
+        assert!(blur_focused_text_field(app.tree_mut(), &mut focused_node));
+        assert_eq!(app.tree().focused_text_field(), None);
+        assert_eq!(focused_node, None);
+
+        assert!(!apply_focused_text_field_key(
+            app.tree_mut(),
+            &Key::Char('d'),
+            false,
+            false,
+            false
+        ));
+        let NodeKind::TextField(props) = &app.tree().get(field).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(
+            props.value, "hic",
+            "a keystroke after the hiding resize must not reach the field"
+        );
     }
 
     #[wasm_bindgen_test::wasm_bindgen_test]
