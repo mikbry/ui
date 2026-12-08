@@ -736,6 +736,56 @@ try {
     console.log('PASS: a runtime theme-toggle postMessage back to light removes the DOM .dark class AND reverts the canvas\'s own palette');
   }
 
+  // 19. Theme toggle fully delivered *during* the load window, before
+  // `canvas_start()` even starts (`?testThemeDuringLoad=dark`, #484 review
+  // round 2's original gap): webgpu.html dispatches this one before
+  // `await import(...)`/`await init()`/`canvas_start()`'s own
+  // `mount(...).await` — real async I/O that genuinely yields the event
+  // loop, long enough for the message to be fully delivered to this page's
+  // own listener (DOM) well before mount resolves, with nothing left
+  // in-flight by the time `canvas_start`'s own listener registers. Proves
+  // the reconciliation step's basic job: pick up a toggle the canvas's own
+  // listener missed entirely because it didn't exist yet.
+  {
+    const dom = await dumpDom(chrome, `${base}?testThemeDuringLoad=dark`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testThemeDuringLoad=dark run did not mount cleanly\n${dom}`);
+    }
+    if (!/<body[^>]*\bclass="[^"]*\bdark\b[^"]*"/.test(dom)) {
+      throw new Error(`expected a theme toggle delivered during the load window to apply the DOM .dark class, got none in the dumped DOM\n${dom}`);
+    }
+    if (canvasBackgroundIsDark(dom) !== true) {
+      throw new Error(`expected the post-mount reconciliation to pick up a theme toggle that landed during the load window and apply it to the canvas too (not just the DOM), got data-canvas-background-color="${dataAttr(dom, 'canvas-background-color')}"\n${dom}`);
+    }
+    console.log('PASS: a theme toggle delivered during the load window (before canvas_start even starts) reaches the DOM and, via reconciliation, the canvas');
+  }
+
+  // 20. Theme toggle still *in flight* (queued, undelivered) at the exact
+  // moment `canvas_start()` resolves (`?testThemeInFlightAtMount=dark`,
+  // #484 review round 4): webgpu.html dispatches this synchronously, in the
+  // same microtask continuation `await canvas_start()` resumes into,
+  // *before* the reconciliation call — so `lastRequestedTheme` is
+  // deliberately stale when reconciliation reads it, and the message is
+  // still undelivered (postMessage delivery is always a separate queued
+  // task). A round-3-shaped fix that replays via another `postMessage` here
+  // would race this real message and could land *after* it, silently
+  // reverting it back to whatever stale value reconciliation read — this
+  // checks the FINAL state (after everything has actually been delivered)
+  // matches the real, newer toggle, not the stale one reconciliation saw.
+  {
+    const dom = await dumpDom(chrome, `${base}?testThemeInFlightAtMount=dark`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testThemeInFlightAtMount=dark run did not mount cleanly\n${dom}`);
+    }
+    if (!/<body[^>]*\bclass="[^"]*\bdark\b[^"]*"/.test(dom)) {
+      throw new Error(`expected a theme toggle still in flight at mount completion to still end up applying the DOM .dark class, got none in the dumped DOM\n${dom}`);
+    }
+    if (canvasBackgroundIsDark(dom) !== true) {
+      throw new Error(`expected a theme toggle still in flight at the exact moment canvas_start() resolves to end up applied to the canvas too, not silently reverted by a stale reconciliation value (#484 review round 4), got data-canvas-background-color="${dataAttr(dom, 'canvas-background-color')}"\n${dom}`);
+    }
+    console.log('PASS: a theme toggle still in flight at the exact moment canvas_start() resolves is not clobbered by the post-mount reconciliation');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();

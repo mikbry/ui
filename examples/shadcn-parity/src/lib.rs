@@ -383,6 +383,38 @@ mod canvas_demo {
         })
     }
 
+    /// Reconcile the canvas's active theme to `value` (#484 review round 4)
+    /// — called once, directly, by `webgpu.html` right after `canvas_start`
+    /// (below) resolves. Deliberately a plain function call, **not**
+    /// another `postMessage` through the `window` 'message' channel
+    /// `canvas_start`'s own listener (below) already uses for every other
+    /// theme change: a correction step that re-enters that channel is
+    /// itself just another queued message, which a genuinely newer,
+    /// already-in-flight real toggle message can be ordered *after* —
+    /// silently reverting it (#484 review round 4's own repro: a toggle
+    /// sent right as `canvas_start` resolves, still queued-but-undelivered
+    /// the instant a `postMessage`-based replay reads the "last requested"
+    /// value, so the replay's own re-send — timed *after* the real one —
+    /// becomes the last write instead). A direct call can't: it either
+    /// applies the exact value `canvas_start`'s own initial
+    /// `theme_for(query_param("theme"))` already set (a harmless redundant
+    /// redraw — the common case, nothing arrived during the load at all),
+    /// or a stale value that a newer, already-in-flight real message then
+    /// naturally overwrites moments later via this module's own listener
+    /// (now registered) — either way, nothing here can end up as the
+    /// *last* write once a newer message exists, because it was never a
+    /// competing entry in that message queue to begin with. A no-op
+    /// (rather than a panic) before `canvas_start` has mounted, same
+    /// convention as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn set_canvas_theme(value: Option<String>) {
+        CANVAS_HANDLE.with(|cell| {
+            if let Some(handle) = cell.borrow().as_ref() {
+                handle.set_theme(theme_for(value.as_deref()));
+            }
+        });
+    }
+
     /// Test/debug introspection only (#484 review round 3) — see
     /// [`mikui_web::canvas::CanvasHandle::debug_background_color`]. Empty
     /// string (rather than a panic) before `canvas_start` has mounted,

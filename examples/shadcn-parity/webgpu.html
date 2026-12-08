@@ -121,23 +121,26 @@
     }
     setTheme(params.get('theme'));
 
-    // #484 review round 3: the most recently *requested* theme (query param
-    // at load, then whichever 'message' below arrives last) — tracked
-    // separately from the DOM, which `setTheme` above already updates
-    // synchronously. `canvas_start()`'s own Rust-side 'message' listener
-    // (below) only gets registered once its `mount(...).await` resolves —
-    // a real WebGPU adapter/device negotiation, several seconds of
-    // cross-process IPC (see webgpu-smoke.mjs's own retry-budget comment).
-    // A theme-toggle postMessage arriving anytime before that registration
-    // finishes is still caught by *this* page's own listener (registered
-    // synchronously, right here, well before any of that), which updates
-    // the DOM instantly — but it's never delivered to the canvas at all: a
-    // browser's `postMessage` dispatch isn't queued for listeners added
-    // later, so a toggle landing in that window would otherwise leave
-    // `CanvasApp` painting its stale *original* theme underneath an
-    // already-updated DOM status-text color, indefinitely (not just a
-    // dropped frame — nothing re-delivers it once the window has passed).
-    // Replayed after `canvas_start()` resolves, below.
+    // #484 review round 3 (staleness fixed round 4 — see `set_canvas_theme`'s
+    // own doc, `mikui_web`-example `lib.rs`, for why the fix below is a
+    // direct call and not another `postMessage`): the most recently
+    // *requested* theme (query param at load, then whichever 'message'
+    // below arrives last) — tracked separately from the DOM, which
+    // `setTheme` above already updates synchronously. `canvas_start()`'s
+    // own Rust-side 'message' listener (below) only gets registered once
+    // its `mount(...).await` resolves — a real WebGPU adapter/device
+    // negotiation, several seconds of cross-process IPC (see
+    // webgpu-smoke.mjs's own retry-budget comment). A theme-toggle
+    // postMessage arriving anytime before that registration finishes is
+    // still caught by *this* page's own listener (registered synchronously,
+    // right here, well before any of that), which updates the DOM instantly
+    // — but it's never delivered to the canvas at all: a browser's
+    // `postMessage` dispatch isn't queued for listeners added later, so a
+    // toggle landing in that window would otherwise leave `CanvasApp`
+    // painting its stale *original* theme underneath an already-updated DOM
+    // status-text color, indefinitely (not just a dropped frame — nothing
+    // re-delivers it once the window has passed). Reconciled directly
+    // (not replayed as a message) after `canvas_start()` resolves, below.
     let lastRequestedTheme = params.get('theme');
 
     // Test-observability only (#423 review round 2): an uncaught panic
@@ -163,8 +166,8 @@
     // (once mounted) that actually reacts to this message and redraws the
     // canvas; this listener additionally (#484 review) applies the same
     // theme to the DOM via `setTheme` above, records it as the
-    // most-recently-requested theme for the post-mount replay below, and
-    // mirrors it into a dataset attribute purely for test observability,
+    // most-recently-requested theme for the post-mount reconciliation below,
+    // and mirrors it into a dataset attribute purely for test observability,
     // since pixel readback from a WebGPU canvas is unreliable (`toDataURL`
     // often reports blank) and `webgpu-smoke.mjs` needs *something*
     // synchronous to assert against to confirm the real-time toggle
@@ -203,8 +206,24 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
+
+        // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
+        // round 2): dispatched here, *before* `canvas_start()` even starts —
+        // `await import(...)`/`await init()`/`canvas_start()`'s own
+        // `mount(...).await` (real WebGPU adapter/device IPC) all yield the
+        // event loop for real, long enough for this to be fully delivered —
+        // caught by this page's own listener above (updating the DOM and
+        // `lastRequestedTheme`), but *not* by `canvas_start`'s own listener,
+        // which doesn't exist yet. Exercises the original round-2 gap this
+        // reconciliation step exists for: a toggle that's fully landed
+        // before mount, with nothing left in flight by the time it resolves.
+        const themeDuringLoadTarget = params.get('testThemeDuringLoad');
+        if (themeDuringLoadTarget) {
+          window.postMessage({ type: 'theme', value: themeDuringLoadTarget }, '*');
+        }
+
         // `canvas_start` (Rust) looks up #mikui-canvas itself, reads this
         // page's own `?theme=` for its initial palette, and installs its
         // own 'message' listener for index.html's theme-toggle postMessage
@@ -214,37 +233,62 @@
         // real post-frame state, not a stale pre-render zero.
         await canvas_start();
 
-        // #484 review round 3: `canvas_start`'s own 'message' listener is
-        // only live from this point on — replay whatever theme was most
-        // recently requested (the `lastRequestedTheme` tracker above) so a
-        // toggle that arrived during the `await` just above (caught by
-        // this page's own earlier listener, which already updated the DOM,
-        // but missed entirely by the canvas since its listener didn't
-        // exist yet) still reaches the canvas now instead of being lost
-        // for the rest of the session. A no-op whenever nothing arrived
-        // during the load (the common case): `canvas_start`'s own initial
-        // `theme_for(query_param("theme"))` already set the exact same
-        // value, so `CanvasApp::set_theme` just redraws the same frame.
-        window.postMessage({ type: 'theme', value: lastRequestedTheme }, '*');
+        // `?testThemeInFlightAtMount=<theme>` (webgpu-smoke.mjs only, #484
+        // review round 4): dispatched here, synchronously, in the same
+        // microtask continuation as `await canvas_start()`'s own resumption
+        // — *before* the reconciliation call just below runs, and strictly
+        // before the browser can possibly deliver it (postMessage delivery
+        // is always a separate queued task, never synchronous). Reproduces
+        // round 4's exact repro deterministically: a real toggle message
+        // that's already queued-but-undelivered the instant
+        // `canvas_start`'s own listener becomes live and this reconciliation
+        // step reads `lastRequestedTheme` — which is still *stale* here,
+        // since this message hasn't reached that listener yet either.
+        const themeInFlightTarget = params.get('testThemeInFlightAtMount');
+        if (themeInFlightTarget) {
+          window.postMessage({ type: 'theme', value: themeInFlightTarget }, '*');
+        }
+
+        // #484 review round 3 (fixed round 4): `canvas_start`'s own
+        // 'message' listener is only live from this point on — reconcile
+        // whatever theme was most recently requested (the
+        // `lastRequestedTheme` tracker above) so a toggle that arrived
+        // during the `await` just above (caught by this page's own earlier
+        // listener, which already updated the DOM, but missed entirely by
+        // the canvas since its listener didn't exist yet) still reaches the
+        // canvas now instead of being lost for the rest of the session. A
+        // **direct call**, not another `postMessage` — see
+        // `set_canvas_theme`'s own doc (`examples/shadcn-parity/src/lib.rs`)
+        // for why round 3's first attempt (a `postMessage` replay here) was
+        // itself racy: it could be delivered *after* a genuinely newer,
+        // already-in-flight real toggle (`?testThemeInFlightAtMount=`
+        // above reproduces exactly that), silently reverting it. A no-op
+        // whenever nothing arrived during the load (the common case):
+        // `canvas_start`'s own initial `theme_for(query_param("theme"))`
+        // already set the exact same value, so this just redraws the same
+        // frame.
+        set_canvas_theme(lastRequestedTheme);
 
         // `?testThemeToggle=<theme>` (webgpu-smoke.mjs only, #484 review):
-        // dispatched here, *after* mount — the same `postMessage`
-        // index.html's real runtime theme-toggle sends, exercising the
-        // steady-state toggle path (the common case: a user flips the
-        // theme once the canvas is already live) through both this page's
-        // own listener (DOM) and `canvas_start`'s (the canvas's actual
-        // palette) in one go.
+        // dispatched here, *after* mount and reconciliation — the same
+        // `postMessage` index.html's real runtime theme-toggle sends,
+        // exercising the steady-state toggle path (the common case: a user
+        // flips the theme once the canvas is already live, with nothing
+        // left over from the loading window) through both this page's own
+        // listener (DOM) and `canvas_start`'s (the canvas's actual palette)
+        // in one go.
         const themeToggleTarget = params.get('testThemeToggle');
         if (themeToggleTarget) {
           window.postMessage({ type: 'theme', value: themeToggleTarget }, '*');
         }
 
-        // Both postMessage dispatches above are delivered asynchronously —
-        // a real queued browser task even for same-window delivery, same
-        // "yield a tick" rationale `?testClickThenFocusIn=1` below already
-        // documents for `windowErrors` — so their 'message' listeners
-        // (this page's own, and `canvas_start`'s Rust-side one) have
-        // actually run by the time anything below reads their result.
+        // Every postMessage dispatch above (`?testThemeDuringLoad=`,
+        // `?testThemeInFlightAtMount=`, `?testThemeToggle=`) is delivered
+        // asynchronously — a real queued browser task even for same-window
+        // delivery, same "yield a tick" rationale `?testClickThenFocusIn=1`
+        // below already documents for `windowErrors` — so their 'message'
+        // listeners (this page's own, and `canvas_start`'s Rust-side one)
+        // have actually run by the time anything below reads their result.
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         result.textContent = 'PASS';
