@@ -711,6 +711,21 @@ impl FontProvider for SfntProvider {
         let sfnt_ascent = metrics.ascender as f32 * sfnt_scale;
         let sfnt_descent = -(metrics.descender as f32) * sfnt_scale;
         let line_height = spec.line_height_px.max(1.0);
+        // #532: CSS distributes `line_height - (ascent + descent)` slack as
+        // "half-leading" split evenly *above* the ascent and *below* the
+        // descent — `line_baseline` below must add the top half to land the
+        // baseline where a browser would, not just `sfnt_ascent` from the
+        // line's top. Omitting it (the pre-#532 behavior) pinned every
+        // glyph's ink to the top of its line box with all the line-height
+        // slack sitting unused below the descent, rendering every line's
+        // text consistently higher than its CSS/DOM reference. Confirmed
+        // against shadcn's real `Input` recipe (`text-sm`: 14px font /
+        // 20px line-height) via Lato's own `hhea` metrics — ascent 13.8px +
+        // descent 3.0px leaves 1.6px of half-leading each side, matching
+        // (within anti-aliasing/pixel-snap noise) the ~2px vertical gap
+        // #532's own pixel measurement found between `shadcn.html` and
+        // `webgpu.html`'s canvas pane.
+        let half_leading = ((line_height - (sfnt_ascent + sfnt_descent)) / 2.0).max(0.0);
 
         let bmp_scale = bitmap_scale(spec.font_size_px);
         let bmp_advance = GLYPH_ADVANCE_PX * bmp_scale;
@@ -791,8 +806,9 @@ impl FontProvider for SfntProvider {
             };
             // Every line shares the same ascent/descent (one face, one size),
             // so each line's baseline is just the previous lines' total
-            // height plus this face's ascent above its own top.
-            let line_baseline = line_index as f32 * line_height + sfnt_ascent;
+            // height plus the half-leading plus this face's ascent above its
+            // own top.
+            let line_baseline = line_index as f32 * line_height + half_leading + sfnt_ascent;
 
             push_line_runs(
                 &mut runs,
@@ -814,8 +830,8 @@ impl FontProvider for SfntProvider {
             .map(|pending| {
                 // `line_top` recovers this run's line top from its baseline —
                 // exact because every line's baseline was built as
-                // `line_top + sfnt_ascent` above.
-                let line_top = (pending.line_y_baseline_px - sfnt_ascent).max(0.0);
+                // `line_top + half_leading + sfnt_ascent` above.
+                let line_top = (pending.line_y_baseline_px - half_leading - sfnt_ascent).max(0.0);
                 let bitmap_top_origin =
                     (pending.line_y_baseline_px - pending.line_ascent_px).max(0.0);
                 RoutedLayoutRun {
