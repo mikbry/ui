@@ -116,7 +116,7 @@ pub use image::{fit_uv, image};
 pub use info_list::info_list;
 pub use panel::{glass_panel, panel, titled_panel};
 pub use progress_bar::progress_bar;
-pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions};
+pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
 pub use segmented_select::segmented_select;
 pub use slider::{slider, slider_with_label, SliderRegions};

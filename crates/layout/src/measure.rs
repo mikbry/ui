@@ -103,4 +103,22 @@ pub trait LeafMeasure {
         let _ = (type_name, props);
         false
     }
+
+    /// Extra padding (px) a [`mikui_runtime::NodeKind::ScrollArea`] box
+    /// gets on every side, on top of whatever `padding`/`padding_x`/
+    /// `padding_y` class it was given — this crate has no border/padding-
+    /// box concept of its own (every other box is laid out and clipped
+    /// flush with its full, un-inset rect), so a `ScrollArea`'s own
+    /// painted border (a renderer-side concern, invisible to this crate)
+    /// would otherwise get its content positioned and sized against the
+    /// *outer* box rather than the space actually left inside the
+    /// border — the #513 review round 9 bug. Returning the renderer's
+    /// own border stroke width here folds that one, renderer-specific
+    /// case into the padding math every other container arm already
+    /// does, instead of teaching this crate a general border concept.
+    /// Default `0.0`: every other measurer (every test fake in this
+    /// crate) is unaffected.
+    fn scroll_area_inset(&self) -> f32 {
+        0.0
+    }
 }

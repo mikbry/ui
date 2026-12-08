@@ -258,9 +258,26 @@ impl ScrollState {
     /// proportional to [`Self::viewport_fraction`] but never smaller than
     /// `min_len` (so a very long document still leaves a grabbable thumb),
     /// and never larger than the track itself.
+    ///
+    /// When the proportional length already reaches `track_len` (content
+    /// doesn't overflow this track at all), returns `track_len` exactly,
+    /// ignoring `min_len` — a thumb that's the whole track needs no
+    /// minimum size, and more importantly no travel to leave room for.
+    /// Otherwise (content *does* overflow), `min_len` is capped to at most
+    /// 75% of `track_len`: a fixed `min_len` combined with an unusually
+    /// short track (#513 review round 5 — a compact `ScrollArea` whose
+    /// drawn track is also vertically margined for its container's
+    /// rounded corners) could otherwise clamp the thumb to fill the
+    /// *entire* track, leaving zero drag travel despite real overflowing
+    /// content — a dead, unscrollable-by-drag thumb is worse than one
+    /// smaller than the usual minimum.
     pub fn thumb_len(&self, track_len: f32, min_len: f32) -> f32 {
         let track_len = track_len.max(0.0);
-        (track_len * self.viewport_fraction()).max(min_len.min(track_len))
+        let proportional = track_len * self.viewport_fraction();
+        if proportional >= track_len {
+            return track_len;
+        }
+        proportional.max(min_len.min(track_len * 0.75))
     }
 
     /// The thumb's leading-edge position along a track of `track_len`
