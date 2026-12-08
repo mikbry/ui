@@ -498,7 +498,23 @@ mod canvas_demo {
         // (unchanged) selected-text color stays legible.
         t.input_selection_fill = Color::rgba(0.0905, 0.0905, 0.0905, 1.0);
         t.surface_sunken = Color::rgba(0.95, 0.95, 0.94, 1.0);
-        t.scrollbar_track = Color::rgba(0.0, 0.0, 0.0, 0.08);
+        // #485: this light-mode override pre-dates #426, which made
+        // `WgpuTheme::default()`'s own `scrollbar_track` fully transparent
+        // (shadcn's real track wrapper carries no background class at
+        // all) — but this pane's light palette kept re-overriding it back
+        // to a visible 8%-alpha black, undoing that fix for the "Light"
+        // toggle. Worse than just a visible track: `render_scroll_area`
+        // paints the track quad *underneath* the thumb quad at the same
+        // x-span, so the thumb's own translucent `border` fill (`t.border`
+        // above, 12%-alpha black) was compositing on top of this track's
+        // 8%-alpha black instead of the page background directly,
+        // stacking to a visibly darker/heavier thumb than shadcn's own
+        // (measured: rgb(202,202,200) here vs shadcn's rgb(229,229,229) —
+        // see `/examples/shadcn-parity/webgpu.html` vs `shadcn.html`).
+        // `Color::TRANSPARENT` matches `WgpuTheme::default()`'s dark-theme
+        // value (`dark_theme()` below never overrides this field) and
+        // shadcn's reference `ScrollArea`.
+        t.scrollbar_track = Color::TRANSPARENT;
         t.card_selected_fill = Color::rgba(0.90, 0.90, 0.89, 1.0);
         theme
     }
