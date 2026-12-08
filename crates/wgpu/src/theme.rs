@@ -16,7 +16,9 @@
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
 use crate::types::FontFaceId;
-use crate::types::{Color, FontWeight, Insets, Stroke, TextAlign, TextStyle};
+use crate::types::{
+    linear_alpha_for_srgb_blend, Color, FontWeight, Insets, Stroke, TextAlign, TextStyle,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelStyle {
@@ -32,6 +34,97 @@ pub struct ShadowStyle {
     pub color: Color,
     pub blur_radius: f32,
     pub spread: f32,
+}
+
+/// Material-style tonal elevation (#442): a literal black drop shadow is
+/// the wrong tool once the surface it is cast over is already dark — over
+/// a near-black `surface` (`WgpuTheme::default()`'s own `rgb(10, 10, 10)`),
+/// a black shadow's theoretical ceiling (fully opaque, pure black) is only
+/// `surface`'s own near-zero level, no matter how high its alpha goes; to
+/// a human eye it reads as no shadow at all. Material's dark-theme
+/// elevation guidance solves this the same way: switch to a **lighter**
+/// overlay once the surface crosses the midpoint, instead of a darker one.
+///
+/// `alpha` (the black branch's weight) is `card_shadow.color.a` as
+/// authored for a *light* `surface` (#430) — reused verbatim there. The
+/// white branch cannot reuse it: this renderer blends in linear light
+/// (the module-level color-space contract), where lightening a near-black
+/// background is far more visually potent than darkening a near-white one
+/// by the same nominal alpha — naively reusing `alpha` (effective, post
+/// blur-opacity-fudge, `0.21`) for a white fill over `surface` overshoots
+/// badly. `linear_alpha_for_srgb_blend` (#433) gives a surface-aware way
+/// to scale a much weaker *nominal* composite alpha down to the actual
+/// linear alpha this renderer needs.
+///
+/// `DARK_OVERLAY_NOMINAL_ALPHA` below was first tuned against a real
+/// headless-Chrome capture of `examples/shadcn-parity`'s actual WebGPU
+/// canvas pane — a sweep of nominal alphas against the default dark
+/// theme's real `surface`/`card_fill` pair measured the halo at
+/// on-screen byte 16 (page byte 10, `card_fill` byte ~22–23) for an
+/// initially-shipped `0.15`.
+///
+/// **That measurement was not trustworthy evidence of this function's
+/// real linear-space behavior.** Re-deriving the same sweep under the
+/// assumption that the web canvas blends in *display* (sRGB) space, not
+/// the linear space this module's own color-space contract specifies,
+/// reproduces every measured byte in the sweep exactly — the web canvas
+/// is evidently not blending where this renderer's docs say it does. On
+/// a genuinely linear-blending backend (confirmed on CI's Lavapipe
+/// harness, `card_shadow_vector_gpu.rs`'s dark-theme pixel test),
+/// `0.15` overshot *past* `card_fill`'s own composited tone there (real
+/// measured: `surface` byte 1, halo byte 7, `card_fill` byte 3) — a
+/// "bigger card" regression, not a quantization artifact.
+///
+/// **A second, more fundamental problem** (missed on the first retune):
+/// `card_fill` is only 92%-opaque, drawn directly over whatever sits
+/// behind the *entire* card footprint — including this shadow's own
+/// fill, which extends under the card, not just past its edges. So
+/// `card_fill`'s own composited byte is coupled to this function's
+/// output, not an independent ceiling to tune under: `card_byte =
+/// round(255 * (0.92 * card_fill_linear + 0.08 * halo_linear))`. Working
+/// that out against `surface`'s real byte (1): `card_byte` is `2` for
+/// every `halo_byte` in `1..=5`, then `3` for `6..=18`, and so on — it
+/// never sits *below* `halo_byte` once `halo_byte >= 2`. There is no
+/// alpha that lands the halo strictly between `surface` and `card_fill`
+/// on this backend; a second real CI run confirmed this exactly
+/// (`background=[1]`, `halo=[2]`, `card interior=[2]` — a tie, not a
+/// gap).
+///
+/// The only value in this coupled system where the halo doesn't tie or
+/// exceed `card_fill` is `halo_byte == surface`'s own byte (here `1`) —
+/// i.e. an alpha weak enough that the shadow is **not distinguishable
+/// from the background at all** on this backend. `DARK_OVERLAY_NOMINAL_
+/// ALPHA` below (`0.02`) is exactly that: picked with margin below the
+/// threshold where the halo would round up past `surface`'s own byte,
+/// confirmed against the same blend equation that matched all three
+/// real CI runs to the byte. This ships **no visible dark-theme shadow
+/// on this backend at all** — not a fix, just a confirmed non-regression
+/// (no worse than before #442) — and **no visible difference on the
+/// (sRGB-blending) web canvas either**: a fresh screenshot at this value
+/// measures browser byte 10, identical to the page background. The real
+/// fix needs the web canvas's blend space corrected, or more precision
+/// than this 8-bit linear budget gives near-black composites — #464's
+/// scope, not this token's. `card_shadow_vector_gpu.rs`'s dark-theme
+/// pixel test asserts `halo >= background` (a tie is fine here) and
+/// `halo < card_interior`
+/// (never allowed to tie or exceed — that's the real regression) to
+/// match this.
+fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
+    let luma = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
+    if luma < 0.5 {
+        // See this function's own doc for the analytic derivation of
+        // this value from CI's real Lavapipe readback.
+        const DARK_OVERLAY_NOMINAL_ALPHA: f32 = 0.02;
+        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        let target_linear_alpha =
+            linear_alpha_for_srgb_blend(white, surface, DARK_OVERLAY_NOMINAL_ALPHA);
+        // Undo the `* 0.6` blur-opacity fudge `components::shadow::emit_shadow`
+        // applies to `color.a` before the actual blend, so the *post-fudge*
+        // alpha lands on `target_linear_alpha`.
+        Color::rgba(1.0, 1.0, 1.0, target_linear_alpha / 0.6)
+    } else {
+        Color::rgba(0.0, 0.0, 0.0, alpha)
+    }
 }
 
 /// Glass panel/sheet chrome (#187): a translucent, backdrop-blurred panel
@@ -185,6 +278,16 @@ pub struct ThemeTokens {
     /// `glass_panel`/`toast_stack`, not a lightweight card): a card's
     /// chrome should read as a shallow lift off the page, not a hovering
     /// overlay. See [`WgpuTheme::card_elevated`].
+    ///
+    /// `color`'s RGB channels are a light-theme-tuned literal only —
+    /// [`WgpuTheme::card_elevated`] does not paint them verbatim. A
+    /// literal black shadow is structurally invisible once `surface`
+    /// itself is already near-black (#442: the theoretical ceiling is
+    /// `surface`'s own near-zero level, no matter how opaque the shadow
+    /// gets), so `card_elevated` re-derives the actual hue from
+    /// `surface`'s own luma each time, reusing only `color.a`,
+    /// `blur_radius`, and `spread` from this token verbatim. See
+    /// `elevation_shadow_color`.
     pub card_shadow: ShadowStyle,
     /// Translucent tint mixed over the real backdrop blur behind a glass
     /// panel (#187) — darker and lower-alpha than `surface`, since the blur
@@ -718,10 +821,18 @@ impl Default for WgpuTheme {
             // the dark default page background (`surface` here is
             // `rgb(10, 10, 10)`), a *black* shadow is inherently
             // low-contrast against an already-near-black backdrop no
-            // matter how opaque it's made — filed as a follow-up
-            // (dark-theme elevation needs a lighter overlay color, not a
-            // darker one, same as Material's dark-theme elevation
-            // convention) rather than solved here.
+            // matter how opaque it's made.
+            //
+            // #442: the `color` literal below is therefore only ever
+            // consumed for its alpha — `WgpuTheme::card_elevated` re-derives
+            // the actual hue from `surface`'s own luma
+            // (`elevation_shadow_color`), switching to a lighter overlay
+            // once `surface` is dark, same as Material's dark-theme
+            // elevation convention. The RGB channels stay `0.0, 0.0, 0.0`
+            // only because that is the correct literal hue for a
+            // light-theme `surface` (e.g. `examples/shadcn-parity`'s own
+            // `canvas_demo::light_theme`), not because they're painted
+            // verbatim here.
             card_shadow: ShadowStyle {
                 color: Color::rgba(0.0, 0.0, 0.0, 0.35),
                 blur_radius: 10.0,
@@ -830,9 +941,21 @@ impl WgpuTheme {
     /// `examples/shadcn-parity`'s canvas pane builds its fixture from — not
     /// by [`Self::card`]'s own list-row / inspector-row callers, which stay
     /// flat.
+    ///
+    /// #442: the shadow's actual color is re-derived from
+    /// `self.tokens.surface`'s own luma every call (see
+    /// `elevation_shadow_color`) rather than painted straight from
+    /// `tokens.card_shadow.color` — a single hardcoded hue cannot be right
+    /// for both a light and a dark surface. `card_shadow`'s own
+    /// `color.a`, `blur_radius`, and `spread` are still the real
+    /// per-theme knobs.
     pub fn card_elevated(&self) -> CardStyle {
+        let card_shadow = ShadowStyle {
+            color: elevation_shadow_color(self.tokens.surface, self.tokens.card_shadow.color.a),
+            ..self.tokens.card_shadow
+        };
         CardStyle {
-            shadow: Some(self.tokens.card_shadow),
+            shadow: Some(card_shadow),
             ..self.card()
         }
     }
@@ -1555,7 +1678,32 @@ mod tests {
     fn card_elevated_adds_the_card_shadow_token_and_nothing_else() {
         let theme = WgpuTheme::default();
         assert_eq!(theme.card().shadow, None);
-        assert_eq!(theme.card_elevated().shadow, Some(theme.tokens.card_shadow));
+        let shadow = theme
+            .card_elevated()
+            .shadow
+            .expect("card_elevated always sets a shadow");
+        // #442: the default theme's `surface` is near-black, so the
+        // elevation shadow must resolve to a *derived* white overlay, not
+        // `card_shadow`'s own stored (light-theme-tuned) black literal —
+        // see `elevation_shadow_color`. Its alpha (`DARK_OVERLAY_NOMINAL_
+        // ALPHA`) is tuned against CI's real Lavapipe readback (see that
+        // function's own doc for the full derivation, including why
+        // `card_fill`'s own composited byte is coupled to this value, not
+        // an independent ceiling) to keep this harness's linear-blend
+        // halo tied to `surface`'s own byte (1) rather than drifting
+        // toward or past `card_fill`'s (which the coupling makes
+        // unavoidable at any stronger alpha). ≈0.002852 here.
+        assert_eq!(shadow.color.r, 1.0);
+        assert_eq!(shadow.color.g, 1.0);
+        assert_eq!(shadow.color.b, 1.0);
+        assert!(
+            (shadow.color.a - 0.002852).abs() < 0.0003,
+            "card_elevated()'s derived white-overlay alpha drifted away \
+             from the analytically-tuned #442 target (~0.002852) — got {}",
+            shadow.color.a
+        );
+        assert_eq!(shadow.blur_radius, theme.tokens.card_shadow.blur_radius);
+        assert_eq!(shadow.spread, theme.tokens.card_shadow.spread);
         assert_eq!(
             CardStyle {
                 shadow: None,
@@ -1563,6 +1711,25 @@ mod tests {
             },
             theme.card(),
             "card_elevated must match card()'s own fill/stroke/corner_radius exactly"
+        );
+    }
+
+    /// #442: swap `surface` to a light-theme value (mirroring
+    /// `examples/shadcn-parity`'s own `canvas_demo::light_theme`) and the
+    /// elevation shadow must flip back to #430's already-correct black
+    /// overlay — proving the derivation is genuinely surface-aware, not a
+    /// one-off hardcoded flip for the default dark palette alone.
+    #[test]
+    fn card_elevated_shadow_flips_to_black_on_a_light_surface() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.surface = Color::rgba(0.98, 0.98, 0.97, 1.0);
+        let shadow = theme
+            .card_elevated()
+            .shadow
+            .expect("card_elevated always sets a shadow");
+        assert_eq!(
+            shadow.color,
+            Color::rgba(0.0, 0.0, 0.0, theme.tokens.card_shadow.color.a)
         );
     }
 
