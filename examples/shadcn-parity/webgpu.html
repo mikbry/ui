@@ -185,16 +185,16 @@
         if (params.get('testInput') === '1') {
           const rect = canvas.getBoundingClientRect();
           // Inside the card footer's "Cancel" button at this fixture's
-          // fixed layout and this test's fixed --window-size (#374: the
-          // parity fixture's real `mikui-wgpu` flex layout puts Cancel's
-          // rect at roughly x=24..92, y=140..176 at this canvas's logical
-          // size, not y=80 as it was before the fixture carried real
-          // layout utility classes). `examples/shadcn-parity`'s own
-          // host-side `canvas_walker_lays_out_the_footer_buttons_side_
-          // by_side_with_a_bounded_scroll_area` test asserts this exact
-          // point lands inside Cancel's rect on every `cargo test` run —
-          // update both there and here together if the layout moves it.
-          const x = rect.left + 40, y = rect.top + 155;
+          // fixed layout and this test's fixed --window-size (#483: the
+          // `canvas_root()` page-margin wrapper puts Cancel's rect at
+          // roughly x=48..122, y=161..197 at this canvas's logical size,
+          // 24px further in both axes than before that wrapper existed).
+          // `examples/shadcn-parity`'s own host-side `canvas_walker_lays_
+          // out_the_footer_buttons_side_by_side_with_a_bounded_scroll_area`
+          // test asserts this exact point lands inside Cancel's rect on
+          // every `cargo test` run — update both there and here together
+          // if the layout moves it.
+          const x = rect.left + 64, y = rect.top + 179;
           const fire = (type, button) => canvas.dispatchEvent(
             new PointerEvent(type, { clientX: x, clientY: y, button, bubbles: true }),
           );
@@ -252,8 +252,12 @@
         // actual scrollable ancestor element to observe moving.
         if (params.get('testWheelConsumption') === '1') {
           const rect = canvas.getBoundingClientRect();
+          // #483: the `canvas_root()` page-margin wrapper pushes the Card
+          // down to y=24 (it used to start at y=0), so this point moves by
+          // the same 24px to stay actually over the card rather than in
+          // the now-blank page margin above it.
           const overCardNotPrevented = canvas.dispatchEvent(new WheelEvent('wheel', {
-            clientX: rect.left + 40, clientY: rect.top + 20, deltaY: 100,
+            clientX: rect.left + 64, clientY: rect.top + 44, deltaY: 100,
             deltaMode: 0, bubbles: true, cancelable: true,
           }));
           document.documentElement.dataset.wheelOverCardNotPrevented = String(overCardNotPrevented);
@@ -527,13 +531,14 @@
         // the `error` event to actually fire, is what actually proves it.
         // Targets the "Email" field (this fixture's fixed layout at this
         // test's default --window-size: the row's logical rect is roughly
-        // y=285..302 at this canvas's logical size — `examples/
-        // shadcn-parity`'s own host-side layout tests don't pin this exact
-        // field, unlike `?testInput=1`'s Cancel button, so re-measure via
-        // a screenshot if this fixture's layout moves).
+        // y=309..326 at this canvas's logical size, 24px further down than
+        // before #483's `canvas_root()` page-margin wrapper existed —
+        // `examples/shadcn-parity`'s own host-side layout tests don't pin
+        // this exact field, unlike `?testInput=1`'s Cancel button, so
+        // re-measure via a screenshot if this fixture's layout moves).
         if (params.get('testClickThenFocusIn') === '1') {
           const rect = canvas.getBoundingClientRect();
-          const x = rect.left + 100, y = rect.top + 293;
+          const x = rect.left + 100, y = rect.top + 317;
           const fire = (type) => canvas.dispatchEvent(
             new PointerEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true }),
           );
