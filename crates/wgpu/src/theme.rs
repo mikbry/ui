@@ -587,6 +587,18 @@ pub struct ButtonStyle {
     /// single accent color regardless of button look, so a focused Outline
     /// button and a focused Default button draw the same ring.
     pub focus_ring_color: Color,
+    /// Backdrop `crate::components::disabled_dim` (#506, crate-private —
+    /// not an intra-doc link here since it's less visible than this public
+    /// field) solves the disabled-state alpha against, when this style is
+    /// used through the low-level, context-free `components::button`/
+    /// `button_with` API directly (no real ambient render context to read).
+    /// `card_fill` is only a best guess here (#506 review round 5: a real
+    /// app's disabled `Button` isn't always inside a `Card` — the page
+    /// itself, or a `bg-*` `View`, are just as real) — `walker::
+    /// render_button`, the path every actual app tree renders through,
+    /// ignores this field entirely and uses `WgpuRenderCtx::
+    /// current_background`'s real ambient value instead.
+    pub disabled_backdrop: Color,
 }
 
 /// Concrete, resolved slider look-and-feel.
@@ -1652,17 +1664,29 @@ impl WgpuTheme {
         };
 
         match variant {
+            // #506 review round 7: shadcn's real Default button has no
+            // border in any state — `.btn.parity-btn { border: none; ... }`
+            // in `examples/shadcn-parity/mikui.css`, with only
+            // `.btn-outline.parity-btn` adding `border: 1px solid`. This
+            // variant's `idle_stroke`/`active_stroke` previously painted a
+            // visible ring-colored border anyway (a pre-existing bug,
+            // predating this issue — `render_button`/`button_with` draw
+            // `style.*_stroke` unconditionally for every variant), so every
+            // Default button showed a faint border shadcn's reference never
+            // has. `Color::TRANSPARENT` mirrors `Link`'s own borderless
+            // convention just below.
             ButtonVariant::Default => ButtonStyle {
                 idle_fill: self.tokens.button_default_idle_fill,
-                idle_stroke: self.tokens.border.with_alpha(0.14),
+                idle_stroke: Color::TRANSPARENT,
                 idle_label: self.tokens.button_default_idle_label,
                 active_fill: self.tokens.button_default_active_fill,
-                active_stroke: self.tokens.primary_ring,
+                active_stroke: Color::TRANSPARENT,
                 active_label: self.tokens.button_default_active_label,
                 corner_radius,
                 stroke_width,
                 label_style,
                 focus_ring_color: self.tokens.primary_ring,
+                disabled_backdrop: self.tokens.card_fill,
             },
             ButtonVariant::Destructive => ButtonStyle {
                 idle_fill: self.tokens.destructive.multiply_alpha(0.6),
@@ -1675,6 +1699,7 @@ impl WgpuTheme {
                 stroke_width,
                 label_style,
                 focus_ring_color: self.tokens.primary_ring,
+                disabled_backdrop: self.tokens.card_fill,
             },
             // #482: real shadcn's outline recipe (`examples/shadcn-parity/
             // shadcn.html`'s `data-variant="outline"` button, mirrored by
@@ -1727,6 +1752,7 @@ impl WgpuTheme {
                     stroke_width,
                     label_style,
                     focus_ring_color: self.tokens.primary_ring,
+                    disabled_backdrop: self.tokens.card_fill,
                 }
             }
             ButtonVariant::Secondary => ButtonStyle {
@@ -1740,6 +1766,7 @@ impl WgpuTheme {
                 stroke_width,
                 label_style,
                 focus_ring_color: self.tokens.primary_ring,
+                disabled_backdrop: self.tokens.card_fill,
             },
             ButtonVariant::Ghost => ButtonStyle {
                 idle_fill: self.tokens.button_ghost_idle_fill,
@@ -1755,6 +1782,7 @@ impl WgpuTheme {
                 stroke_width,
                 label_style,
                 focus_ring_color: self.tokens.primary_ring,
+                disabled_backdrop: self.tokens.card_fill,
             },
             ButtonVariant::Link => ButtonStyle {
                 idle_fill: Color::TRANSPARENT,
@@ -1767,6 +1795,7 @@ impl WgpuTheme {
                 stroke_width: 0.0,
                 label_style,
                 focus_ring_color: self.tokens.primary_ring,
+                disabled_backdrop: self.tokens.card_fill,
             },
         }
     }

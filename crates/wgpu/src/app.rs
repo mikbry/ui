@@ -21,6 +21,8 @@ use mikui_text::FontId;
 use mikui_text::{BitmapTextSystem, TextSystem};
 
 use crate::bridge::WgpuRendererRegistry;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::components::BlendSpace;
 use crate::theme::WgpuTheme;
 use crate::types::{Scene, Size};
 
@@ -492,6 +494,25 @@ fn next_caret_blink_deadline(
     let periods_elapsed = elapsed.as_millis() / half_period_ms;
     let next_boundary_ms = (periods_elapsed + 1) * half_period_ms;
     anchor + std::time::Duration::from_millis(next_boundary_ms as u64)
+}
+
+/// `WalkOptions::root_backdrop` for this rebuild (#506 review round 6):
+/// `has_window` is `self.state.is_some()` — the winit-owned path, the
+/// only `WgpuApp` mode structurally guaranteed to render through this
+/// app's own `Renderer` (`state.renderer.render`, which really does
+/// clear to `native_clear_color` every frame). With no window, this
+/// method has no way to know what — if anything — will actually clear
+/// the frame: a host driving `WgpuApp` through `update_frame`/
+/// `set_surface_size` renders `scene()` through its own renderer, which
+/// this crate can't see, and the headless smoke walk (`resumed`'s
+/// `self.headless` branch) never renders at all. Both honestly return
+/// `None` rather than a false "known" value — exactly the unknowable
+/// case the #506 review round 6 identified for the embedded/web path,
+/// just on the native side too. Extracted to a free function so this
+/// decision has a regression test with no real window required.
+#[cfg(not(target_arch = "wasm32"))]
+fn root_backdrop_for_window_state(has_window: bool) -> Option<crate::types::Color> {
+    has_window.then(crate::render::native_clear_color)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1022,6 +1043,17 @@ impl WgpuApp {
                 caret_visible: self.state.is_none()
                     || mikui_runtime::animation::caret_visible(self.caret_blink_anchor.elapsed()),
                 focus_ring_fade_delta,
+                #[cfg(not(target_arch = "wasm32"))]
+                root_backdrop: root_backdrop_for_window_state(self.state.is_some()),
+                #[cfg(target_arch = "wasm32")]
+                root_backdrop: None,
+                // #506 review round 8: every `WgpuApp` mode (windowed,
+                // host-embedding, windowless `capture_scene_rgba`) paints
+                // through this crate's own native `Renderer`, which blends
+                // in physically-correct linear light (ADR 0006) — see
+                // `WalkOptions::blend_space`'s own doc for why this is
+                // unconditional here, unlike `root_backdrop` above.
+                blend_space: BlendSpace::Linear,
             };
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();
@@ -3416,6 +3448,29 @@ impl WgpuApp {
 mod tests {
     use super::*;
     use crate::Size;
+
+    /// #506 review round 6: `root_backdrop_for_window_state` is the real
+    /// wiring `WgpuApp::rebuild_scene_from_tree` actually uses to decide
+    /// `WalkOptions::root_backdrop` — a regression here, not a
+    /// hand-built `WalkOptions` in `walker.rs`'s own tests, is what would
+    /// catch someone flipping this condition (there's no way to exercise
+    /// the real winit-owned branch in a headless CI test, since that
+    /// needs a live window).
+    #[test]
+    fn root_backdrop_for_window_state_only_claims_the_real_clear_color_with_a_window() {
+        assert_eq!(
+            root_backdrop_for_window_state(true),
+            Some(crate::render::native_clear_color()),
+            "the winit-owned path always renders through this app's own Renderer, which \
+             really does clear to this color every frame"
+        );
+        assert_eq!(
+            root_backdrop_for_window_state(false),
+            None,
+            "with no window, this app can't know what (if anything) actually clears the \
+             frame a host-embedding caller or the headless smoke walk ends up with"
+        );
+    }
 
     /// Integration guard (#425): `WgpuApp` itself must agree with
     /// `mikui_runtime::animation::caret_visible` at the exact boundaries

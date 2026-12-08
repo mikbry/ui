@@ -131,6 +131,28 @@ pub struct WgpuRenderCtx<'a> {
     /// gets for free from the browser (issue #205). `render_text` uses
     /// this when the text node itself sets no foreground role.
     pub current_foreground: Color,
+    /// The real, fully-opaque ambient background color this node is
+    /// painted on top of (#506 review round 5): the nearest ancestor
+    /// `Card`'s own fill, or the nearest ancestor `View`'s `bg-*` class
+    /// fill, or — with no such ancestor — the theme's own page
+    /// background. Mirrors `current_foreground`'s own cascade, but for
+    /// what a disabled node's own group-opacity dimming blends toward,
+    /// instead of what an unstyled `Text` node paints with: a disabled
+    /// `Button` directly under the page and one inside a `Card` dim
+    /// toward two different real backdrops, and a theme-level constant
+    /// (this field's own pre-round-5 stand-in) gets either one wrong
+    /// whenever the button isn't where that constant assumed. Always
+    /// fully opaque (alpha `1.0`) — every ancestor transition composites
+    /// its own (possibly translucent) fill over the *inherited* value
+    /// before storing it here, so a later reader never has to resolve a
+    /// chain of translucent layers itself.
+    pub current_background: Color,
+    /// Mirrors [`crate::walker::WalkOptions::blend_space`] (#506 review
+    /// round 8) — which space a disabled node's dimming, and the
+    /// ambient-backdrop cascade feeding `current_background` above, must
+    /// blend in to match what this frame's real render pipeline actually
+    /// does.
+    pub blend_space: crate::components::BlendSpace,
     /// The text system `render_text` measures wrapped line counts against
     /// (#179 review follow-up) — the same one the later render pass
     /// tessellates glyphs with, so a `Text` node's reserved rect height
@@ -585,6 +607,7 @@ pub mod builtins {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::BlendSpace;
     use crate::theme::WgpuTheme;
     use crate::types::{Scene, Size};
     use mikui_runtime::{AppTree, NodeId};
@@ -684,6 +707,10 @@ mod tests {
             cursor_y: 0.0,
             content_x: 0.0,
             current_foreground: theme.body_style().color,
+            current_background: Color {
+                a: 1.0,
+                ..theme.tokens.surface
+            },
             text_system: &text_system,
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
@@ -693,6 +720,7 @@ mod tests {
             slug_font_id: None,
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
+            blend_space: BlendSpace::Linear,
         };
 
         let outcome = registry
@@ -757,6 +785,10 @@ mod tests {
             cursor_y: 0.0,
             content_x: 0.0,
             current_foreground: theme.body_style().color,
+            current_background: Color {
+                a: 1.0,
+                ..theme.tokens.surface
+            },
             text_system: &text_system,
             scroll_offsets: &HashMap::new(),
             scroll_content_lens: &HashMap::new(),
@@ -766,6 +798,7 @@ mod tests {
             slug_font_id: None,
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
+            blend_space: BlendSpace::Linear,
         };
 
         registry
@@ -808,6 +841,10 @@ mod tests {
             cursor_y: 10.0,
             content_x: 0.0,
             current_foreground: theme.body_style().color,
+            current_background: Color {
+                a: 1.0,
+                ..theme.tokens.surface
+            },
             text_system,
             scroll_offsets: empty_scroll_offsets(),
             scroll_content_lens: empty_scroll_offsets(),
@@ -817,6 +854,7 @@ mod tests {
             slug_font_id: None,
             caret_visible: true,
             focus_ring_fade_delta: 1.0,
+            blend_space: BlendSpace::Linear,
         }
     }
 

@@ -10,7 +10,7 @@
 //! `disabled` and `focused` are supplied by the caller each frame, the same
 //! immediate-mode contract as [`ButtonState`] and `text_field_editable`'s
 //! `caret_visible` — this module never tracks interaction state itself.
-//! `disabled` dims the resolved chrome/label by [`DISABLED_ALPHA_FACTOR`] so
+//! `disabled` dims the resolved chrome/label via [`disabled_dim`] (#506) so
 //! a disabled button reads as visually distinct regardless of variant, and
 //! both `button`/`button_with` return [`ButtonRegions`] whose `hit_rect` is
 //! `None` for a disabled button — a caller that only ever registers
@@ -53,7 +53,8 @@
 
 use crate::theme::{ButtonSize, ButtonState, ButtonStyle, ButtonVariant, WgpuTheme};
 use crate::types::{
-    Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle,
+    linear_to_srgb, srgb_to_linear, Color, CornerRadii, Point, Quad, Rect, Scene, Size, Stroke,
+    TextAlign, TextStyle,
 };
 
 #[cfg(feature = "slug")]
@@ -74,7 +75,172 @@ pub const MIN_TOUCH_TARGET_PX: f32 = 44.0;
 /// reads as visually distinct regardless of variant (#186). A widget-level
 /// geometry/look constant, not a themed color — same category as
 /// `DotSize::diameter` per the theme module's token-sourcing rule.
+///
+/// No longer used by `Button`'s own disabled dimming (#506: see
+/// [`disabled_dim`]/[`DISABLED_CSS_ALPHA_FACTOR`]) — this nominal alpha fed
+/// straight into this renderer's linear-light blend (ADR 0006) read far
+/// more washed-out than shadcn's `disabled:opacity-50`, the same
+/// linear-vs-sRGB divergence ADR 0006/#433 already fixed for `Input`'s
+/// idle fill. Still `render_text_field`'s own disabled dimming (#312) —
+/// unaffected by #506, a separate widget outside this issue's scope.
 pub(crate) const DISABLED_ALPHA_FACTOR: f32 = 0.45;
+
+/// The sRGB-space factor shadcn's own `disabled:opacity-50` composites a
+/// disabled element's chrome at (#506) — the *group* opacity [`disabled_dim`]
+/// applies, distinct from the pre-#506 [`DISABLED_ALPHA_FACTOR`] this
+/// renderer fed directly into its own linear-light blend.
+pub(crate) const DISABLED_CSS_ALPHA_FACTOR: f32 = 0.5;
+
+/// Which space resolving a layer's real, *enabled*-looking painted
+/// appearance (and the ambient-backdrop cascade feeding it) must blend in —
+/// the same space, and the same raw alpha, the render pipeline actually
+/// painting this element already uses when it paints the element enabled
+/// (#506 review round 8, correcting round 7's "sRGB unconditionally" claim,
+/// which was wrong for native). This does NOT govern `disabled_dim`'s
+/// separate, final group-opacity lerp, which always runs in
+/// [`SrgbDirect`](Self::SrgbDirect) regardless of this type (#506 review
+/// round 10) — see `disabled_dim`'s own doc for why that step is a
+/// document-level CSS semantic, not a pipeline-specific rendering detail.
+///
+/// A disabled-state bake's painted-appearance step (and the ambient-backdrop
+/// cascade, `WgpuRenderCtx::current_background`, threaded through
+/// `render_card`/`render_view`) must reproduce what's *really visible* at a
+/// point in the paint order, not a space this renderer picks independently
+/// of how that point actually gets painted. Two real paint pipelines
+/// disagree on that space in this codebase: this renderer's own native GPU
+/// blend (ADR 0006) composites in physically-correct linear light with the
+/// raw alpha as given — [`Linear`](Self::Linear); CSS/browser alpha
+/// compositing (and so the embedded/web canvas path's `EncodedUnorm`
+/// target, #506 review round 7's own ground truth) never linearizes —
+/// [`SrgbDirect`](Self::SrgbDirect). Baking a layer's real, enabled
+/// appearance with the wrong one produces a real, visible mismatch: a
+/// 50%-opaque white layer over black bakes to `128/255` under `SrgbDirect`
+/// but genuinely displays at `~188/255` wherever the paint pipeline is
+/// actually `Linear` — round 7's mistake was assuming the former is always
+/// "the CSS-correct answer," when a `Linear` pipeline's own real, enabled
+/// paint of that same layer is `~188/255`, not `128/255`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlendSpace {
+    /// This renderer's own physically-correct linear-light GPU blend (ADR
+    /// 0006) — every native `WgpuApp` mode (windowed, host-embedding,
+    /// windowless capture), and `components::button_with`'s own
+    /// context-free default (it has no renderer to ask).
+    Linear,
+    /// Direct sRGB-encoded blending, never linearized — CSS/browser alpha
+    /// compositing's own convention, and so the embedded/web canvas path's
+    /// `EncodedUnorm` target.
+    SrgbDirect,
+}
+
+/// One channel of `fg` (alpha `fg_a`) blended over one channel of `bg`, in
+/// `space`. The single primitive every blend in this module routes
+/// through — the ambient-backdrop cascade, fill-over-backdrop,
+/// stroke-over-fill, and label-over-fill all pass whichever `space` the
+/// render pipeline painting this frame actually uses; the final
+/// group-opacity lerp (#506 review round 10) always passes
+/// [`BlendSpace::SrgbDirect`] instead, since that step models a
+/// document-level CSS semantic, not a pipeline-specific rendering detail —
+/// see [`disabled_dim`]'s own doc. Routing both through this one primitive
+/// still means no call site re-derives its own blend-space math by hand.
+fn blend_channel(fg_c: f32, fg_a: f32, bg_c: f32, space: BlendSpace) -> f32 {
+    match space {
+        BlendSpace::SrgbDirect => fg_c * fg_a + bg_c * (1.0 - fg_a),
+        BlendSpace::Linear => {
+            let fg_linear = srgb_to_linear(fg_c);
+            let bg_linear = srgb_to_linear(bg_c);
+            linear_to_srgb(fg_linear * fg_a + bg_linear * (1.0 - fg_a))
+        }
+    }
+}
+
+/// The real, fully-opaque appearance `fg` (with its own alpha, however
+/// small) takes once painted on top of `bg`, in `space` — the same space
+/// (and the same raw alpha) the render pipeline that will actually paint
+/// `fg` there uses when it paints `fg` enabled (#506 review round 8; see
+/// [`BlendSpace`]'s own doc for why this isn't one fixed space).
+///
+/// Needed wherever a caller must know what's really visible at a point in
+/// the paint order, not just the raw color a later primitive happens to
+/// carry: a disabled button's border/label paint on top of its *fill*, not
+/// directly on the page/card behind the button, so dimming them correctly
+/// requires knowing the fill's real rendered look first — using the fill's
+/// raw `(r, g, b)` instead (ignoring its own alpha) was round 3's bug.
+pub(crate) fn composite_over(fg: Color, bg: Color, space: BlendSpace) -> Color {
+    Color {
+        r: blend_channel(fg.r, fg.a, bg.r, space),
+        g: blend_channel(fg.g, fg.a, bg.g, space),
+        b: blend_channel(fg.b, fg.a, bg.b, space),
+        a: 1.0,
+    }
+}
+
+/// Dims `color` to shadcn's `disabled:opacity-50` look (#506). Two distinct
+/// steps, two distinct spaces (#506 review round 10 — round 8's claim that
+/// *every* step follows `space` was itself wrong):
+///
+/// 1. What `color` actually looks like once really painted — `visible`,
+///    below — resolves in `space`, matching whichever space the render
+///    pipeline painting this frame actually blends in (see [`BlendSpace`]'s
+///    own doc). This models the renderer's own internal compositing of
+///    overlapping layers within a single frame, which genuinely does differ
+///    by pipeline (native's physically-correct linear light vs. the
+///    browser/`EncodedUnorm` path's direct sRGB).
+/// 2. The final 50% group-opacity lerp — `visible` toward `backdrop` — is a
+///    *document-level* CSS semantic (`opacity: 0.5`'s own alpha
+///    compositing), not an internal GPU rendering detail, and CSS alpha
+///    compositing is always direct sRGB, on every target, regardless of
+///    what pipeline produced the colors feeding into it. This step always
+///    runs in [`BlendSpace::SrgbDirect`], never `space`: an opaque black
+///    layer over an opaque white backdrop must land on sRGB 128/255 (CSS
+///    `opacity: 0.5`'s real result) on every renderer, not on native's own
+///    linear-light round-trip (~188/255), which is correct for compositing
+///    overlapping draw calls within a frame but wrong for this
+///    user-visible, pipeline-independent blend.
+///
+/// CSS `opacity` doesn't apply an independent alpha multiply to each layer
+/// of an element and then composite those layers — it renders the element's
+/// whole (opaque) subtree once, then blends that single already-rendered
+/// result toward whatever's really behind the *whole element* by ONE
+/// factor. Dimming each layer independently against its own immediate
+/// neighbor and composing them afterwards — this helper's own first four
+/// #506 review rounds — isn't equivalent: each round fixed a symptom (a
+/// wrong backdrop, a double conversion, an ignored backdrop alpha, a border
+/// resolved against the element's backdrop instead of the fill it actually
+/// paints over) without ever matching the real group model, and a review
+/// calculated real, visible mismatches each time.
+///
+/// `painted_over` is whatever `color` actually paints on top of in this
+/// element's own paint order — the fill, for a border or label; `backdrop`
+/// itself, for the fill — resolved internally via [`composite_over`], so
+/// every call site passes a raw theme color, never a half-computed
+/// intermediate. `backdrop` — the real page/card color behind the *whole*
+/// element, not necessarily the same as `painted_over` — is what the final
+/// 50% lerp blends toward; every layer in the same element dims toward the
+/// SAME `backdrop`, which is what makes this group opacity rather than N
+/// independent per-layer corrections.
+///
+/// Returns a fully opaque color — no further per-element alpha multiply;
+/// the dimming is already baked in. A `color` that's fully transparent by
+/// design (`Link`'s borderless fill, a variant with no stroke) stays fully
+/// transparent: an invisible layer is still invisible at any group
+/// opacity, so painting it as an opaque `backdrop`-colored rect here would
+/// be a visible regression, not a fix.
+pub(crate) fn disabled_dim(
+    color: Color,
+    painted_over: Color,
+    backdrop: Color,
+    space: BlendSpace,
+) -> Color {
+    if color.a <= 0.0 {
+        return color;
+    }
+    let visible = composite_over(color, painted_over, space);
+    composite_over(
+        visible.with_alpha(DISABLED_CSS_ALPHA_FACTOR),
+        backdrop,
+        BlendSpace::SrgbDirect,
+    )
+}
 
 /// Gap, in px, [`emit_inset_focus_ring`] leaves between the element's own
 /// edge and where its own stroke begins (#186/#390). Widget-intrinsic
@@ -139,9 +305,27 @@ pub fn button_with(
         ButtonState::Active => (style.active_fill, style.active_stroke, style.active_label),
     };
     if disabled {
-        fill = fill.multiply_alpha(DISABLED_ALPHA_FACTOR);
-        stroke_color = stroke_color.multiply_alpha(DISABLED_ALPHA_FACTOR);
-        label_color = label_color.multiply_alpha(DISABLED_ALPHA_FACTOR);
+        // #506 review round 5: `disabled_dim` now reproduces CSS group
+        // opacity directly (see its own doc comment). The fill paints
+        // directly on `disabled_backdrop`; the border and label paint on
+        // top of the *fill* (round 4's own bug: resolving the border
+        // against `disabled_backdrop` instead of the fill it actually
+        // sits on) — but every layer still dims toward the SAME
+        // `disabled_backdrop`, which is what makes this group opacity.
+        // `style.disabled_backdrop` is this low-level, context-free API's
+        // own best-guess fallback; `crate::walker::render_button` passes
+        // the real ambient backdrop from the live render context instead.
+        let backdrop = style.disabled_backdrop;
+        // This low-level, context-free API has no renderer to ask which
+        // space it's really painting in — `BlendSpace::Linear` matches
+        // this renderer's own native GPU blend (ADR 0006), the only
+        // pipeline any real caller of `button_with` actually paints
+        // through today (#506 review round 8; see `BlendSpace`'s own doc).
+        let space = BlendSpace::Linear;
+        let visible_fill = composite_over(fill, backdrop, space);
+        stroke_color = disabled_dim(stroke_color, visible_fill, backdrop, space);
+        label_color = disabled_dim(label_color, visible_fill, backdrop, space);
+        fill = disabled_dim(fill, backdrop, backdrop, space);
     }
     emit_chrome(
         scene,
@@ -421,6 +605,26 @@ mod tests {
     fn first_fill(scene: &Scene) -> Option<Color> {
         scene.primitives.iter().find_map(|p| match p {
             Primitive::VectorPath(v) => v.fill_color,
+            _ => None,
+        })
+    }
+
+    #[cfg(not(feature = "slug"))]
+    fn first_stroke_color(scene: &Scene) -> Option<Color> {
+        scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => q.stroke.as_ref(),
+                _ => None,
+            })
+            .map(|s| s.color)
+    }
+
+    #[cfg(feature = "slug")]
+    fn first_stroke_color(scene: &Scene) -> Option<Color> {
+        scene.primitives.iter().find_map(|p| match p {
+            Primitive::VectorPath(v) if v.stroke.is_some() => Some(v.stroke_color),
             _ => None,
         })
     }
@@ -711,6 +915,347 @@ mod tests {
             disabled.hit_rect.is_none(),
             "a disabled button must expose no hit rect, so a caller that \
              only registers `Some` hit rects can never fire its action"
+        );
+    }
+
+    /// #506 review round 4: CSS `opacity-50` renders the (opaque) element
+    /// once, then blends that single rendered result toward whatever's
+    /// really behind it by one factor, in sRGB space — not an independent
+    /// alpha multiply fed into this renderer's own linear-light blend
+    /// (ADR 0006), the pre-#506 `DISABLED_ALPHA_FACTOR` behavior, which
+    /// reads far more washed-out than shadcn's real composite. `color`
+    /// here is already fully opaque, so `disabled_dim` must land its
+    /// result (now itself fully opaque, not a further alpha to blend) on
+    /// a flat 50%-opacity sRGB-space lerp of `color` toward `backdrop`,
+    /// and must land closer to that target than the old raw multiply did.
+    /// `BlendSpace::SrgbDirect` here because this is explicitly modeling
+    /// "the look shadcn/a browser actually produces," not this renderer's
+    /// own native paint pipeline (#506 review round 8 — see `BlendSpace`'s
+    /// own doc for why that's a real, separate choice now).
+    #[test]
+    fn disabled_dim_matches_shadcn_opacity_50_srgb_composite_better_than_raw_multiply() {
+        use crate::types::{linear_to_srgb, srgb_to_linear};
+
+        let label = Color::from_srgb(0.92, 0.92, 0.92);
+        let backdrop = Color::from_srgb(0.12, 0.12, 0.12);
+
+        // shadcn's real target: a flat 50%-opacity sRGB-space composite of
+        // the label over its backdrop — the look `disabled:opacity-50`
+        // actually produces in a browser.
+        let target_srgb = label.r * 0.5 + backdrop.r * 0.5;
+
+        let dimmed = disabled_dim(label, backdrop, backdrop, BlendSpace::SrgbDirect);
+
+        // The pre-#506 behavior: `DISABLED_ALPHA_FACTOR` fed straight into
+        // this renderer's own linear blend, uncorrected (and, unlike the
+        // new `disabled_dim`, left translucent for the renderer to
+        // composite further at paint time).
+        let fg_linear = srgb_to_linear(label.r);
+        let bg_linear = srgb_to_linear(backdrop.r);
+        let naive_srgb = linear_to_srgb(
+            fg_linear * DISABLED_ALPHA_FACTOR + bg_linear * (1.0 - DISABLED_ALPHA_FACTOR),
+        );
+
+        assert_eq!(
+            dimmed.a, 1.0,
+            "disabled_dim now returns an already-resolved, fully opaque color — the \
+             dimming is baked into (r, g, b), not left as an alpha for the renderer to \
+             blend further"
+        );
+        assert!(
+            (dimmed.r - target_srgb).abs() < 0.02,
+            "disabled_dim should land on shadcn's opacity-50 sRGB target ({target_srgb}), \
+             got {}",
+            dimmed.r
+        );
+        assert!(
+            (dimmed.r - target_srgb).abs() < (naive_srgb - target_srgb).abs(),
+            "disabled_dim must land closer to shadcn's opacity-50 look than the raw \
+             DISABLED_ALPHA_FACTOR multiply did: corrected={}, naive={naive_srgb}, \
+             target={target_srgb}",
+            dimmed.r
+        );
+    }
+
+    /// #506 review round 4/5/8: CSS group opacity renders the fill, border,
+    /// and label *as if each were already fully opaque*, then blends each
+    /// of those already-rendered appearances toward the real backdrop by
+    /// ONE factor — not independently-corrected layers composited
+    /// afterwards (rounds 1-4's own approach, each of which a review
+    /// calculated a real, visible mismatch for). The fill paints directly
+    /// on the backdrop; the border and label paint on top of the *fill*
+    /// (round 4's own bug: resolving the border against the backdrop
+    /// directly). This independently recomputes that group-opacity target
+    /// from first principles (not by calling `disabled_dim`/`composite_over`
+    /// under test) for `Outline`'s fill — whose idle alpha is translucent
+    /// enough (~0.007 in the default dark theme) that treating its raw
+    /// `(r, g, b)` as already-opaque, the way a naive per-layer dim
+    /// would, lands nowhere near the real target — and checks the actual
+    /// painted fill/stroke/label colors against it. This exercises
+    /// `button_with`'s own context-free path, which bakes in
+    /// `BlendSpace::Linear` (round 8: this renderer's native GPU blend,
+    /// not sRGB — round 7's "unconditionally sRGB" claim was wrong for
+    /// native), so the independently-derived target below blends in
+    /// `Linear` too, via the same `blend_channel` primitive
+    /// `composite_over`/`disabled_dim` use internally.
+    #[test]
+    fn disabled_dim_matches_group_opacity_from_first_principles() {
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+        let backdrop = style.disabled_backdrop;
+        let k = 0.5_f32;
+        let space = BlendSpace::Linear;
+
+        // Independently-derived ground truth (not via `disabled_dim`/
+        // `composite_over`): resolve `color`'s real, fully-opaque
+        // rendered appearance over `painted_over`, then lerp that
+        // appearance toward `backdrop` by `k`, both in `space`.
+        let group_target = |color: Color, painted_over: Color| -> Color {
+            let visible = Color::from_srgb(
+                blend_channel(color.r, color.a, painted_over.r, space),
+                blend_channel(color.g, color.a, painted_over.g, space),
+                blend_channel(color.b, color.a, painted_over.b, space),
+            );
+            // Final group-opacity lerp: always direct sRGB (#506 review
+            // round 10), regardless of `space` — a document-level CSS
+            // semantic, not this pipeline's own internal blend.
+            Color::from_srgb(
+                blend_channel(visible.r, k, backdrop.r, BlendSpace::SrgbDirect),
+                blend_channel(visible.g, k, backdrop.g, BlendSpace::SrgbDirect),
+                blend_channel(visible.b, k, backdrop.b, BlendSpace::SrgbDirect),
+            )
+        };
+
+        // Sanity: `Outline`'s idle fill must actually be translucent
+        // enough that treating its raw `(r, g, b)` as opaque would miss
+        // badly, or this test can't distinguish the fix from that bug.
+        assert!(
+            style.idle_fill.a < 0.1,
+            "sanity: Outline's idle fill must be near-transparent for this test to \
+             exercise the group-opacity resolution, got alpha {}",
+            style.idle_fill.a
+        );
+
+        // The fill paints directly on `backdrop`; the visible, fully-
+        // opaque appearance that composite takes is what the border and
+        // label actually paint on top of, independently of `group_target`.
+        let visible_fill = {
+            Color::from_srgb(
+                blend_channel(style.idle_fill.r, style.idle_fill.a, backdrop.r, space),
+                blend_channel(style.idle_fill.g, style.idle_fill.a, backdrop.g, space),
+                blend_channel(style.idle_fill.b, style.idle_fill.a, backdrop.b, space),
+            )
+        };
+
+        let fill_target = group_target(style.idle_fill, backdrop);
+        let stroke_target = group_target(style.idle_stroke, visible_fill);
+        let label_target = group_target(style.idle_label, visible_fill);
+
+        let mut scene = Scene::new(Size::new(200.0, 80.0));
+        button_with(
+            &mut scene,
+            small_rect(),
+            "Cancel",
+            ButtonState::Idle,
+            true,
+            false,
+            &style,
+        );
+        let painted_fill = first_fill(&scene).expect("a disabled button must still paint a fill");
+        let painted_stroke =
+            first_stroke_color(&scene).expect("disabled Outline must still paint a visible border");
+        let painted_label_color = scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) => Some(t.style.color),
+                _ => None,
+            })
+            .expect("disabled button must still paint a label");
+
+        assert!(
+            (painted_fill.r - fill_target.r).abs() < 0.02
+                && (painted_fill.a - 1.0).abs() < f32::EPSILON,
+            "the painted disabled fill ({painted_fill:?}) must match the \
+             independently-derived group-opacity target ({fill_target:?})"
+        );
+        assert!(
+            (painted_stroke.r - stroke_target.r).abs() < 0.02
+                && (painted_stroke.a - 1.0).abs() < f32::EPSILON,
+            "the painted disabled border ({painted_stroke:?}) must match the \
+             independently-derived group-opacity target ({stroke_target:?}), resolved \
+             against the fill it actually paints over, not the backdrop directly"
+        );
+        assert!(
+            (painted_label_color.r - label_target.r).abs() < 0.02
+                && (painted_label_color.a - 1.0).abs() < f32::EPSILON,
+            "the painted disabled label ({painted_label_color:?}) must match the \
+             independently-derived group-opacity target ({label_target:?})"
+        );
+    }
+
+    /// #506 review round 7: shadcn's real Default button has no border in
+    /// any state (`.btn.parity-btn { border: none; ... }` in
+    /// `examples/shadcn-parity/mikui.css`, with only `.btn-outline` adding
+    /// one) — `WgpuTheme::button_style`'s `idle_stroke`/`active_stroke` for
+    /// `ButtonVariant::Default` are now `Color::TRANSPARENT`, not a
+    /// ring/border-colored swatch. `render_button`/`emit_chrome` always
+    /// construct a `Stroke` primitive regardless of variant (relying on its
+    /// color's own alpha to make it invisible, not skipping the draw), so
+    /// "no border" means the painted stroke color's alpha is 0 — checked
+    /// here for idle, active (hover/press), and disabled, since
+    /// `disabled_dim` must also leave a fully-transparent layer transparent
+    /// (its own documented invariant, exercised separately below for
+    /// `Link`).
+    #[test]
+    fn button_style_default_variant_paints_no_visible_border_in_any_state() {
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
+
+        for (state, disabled, state_desc) in [
+            (ButtonState::Idle, false, "idle"),
+            (ButtonState::Active, false, "active"),
+            (ButtonState::Idle, true, "disabled"),
+        ] {
+            let mut scene = Scene::new(Size::new(200.0, 80.0));
+            button_with(
+                &mut scene,
+                small_rect(),
+                "Save",
+                state,
+                disabled,
+                false,
+                &style,
+            );
+            let painted_stroke =
+                first_stroke_color(&scene).expect("Default must still paint a stroke primitive");
+            assert_eq!(
+                painted_stroke.a, 0.0,
+                "Default's {state_desc} border must be fully transparent \
+                 (shadcn's real Default has no border at all), got {painted_stroke:?}"
+            );
+        }
+    }
+
+    /// #506 review round 8 (corrects round 7's "always sRGB" claim, which
+    /// was wrong for native): `composite_over` must blend in whichever
+    /// `BlendSpace` it's asked for — `SrgbDirect` landing on a direct
+    /// sRGB-space lerp (CSS/browser alpha compositing, never linearized),
+    /// `Linear` landing on this renderer's own physically-correct
+    /// linear-light GPU blend (ADR 0006) — and the two must genuinely
+    /// disagree for a translucent `fg`, or this test can't tell a real bug
+    /// (the wrong space picked for a given pipeline) from a no-op. A fully
+    /// opaque `fg` can't distinguish them at all (alpha=1 makes the
+    /// backdrop irrelevant and the sRGB<->linear round-trip is its own
+    /// inverse at both channel endpoints) — exactly why the round-6/7
+    /// ground-truth checks against `WgpuTheme::default()`'s fully-opaque
+    /// `primary`/`primary_foreground` never actually exercised this
+    /// function; `fg` here is deliberately 50%-translucent, the same
+    /// translucency class as `Outline`'s idle fill in the tests above.
+    #[test]
+    fn composite_over_respects_the_requested_blend_space() {
+        let white_half = Color::from_srgb_a(1.0, 1.0, 1.0, 0.5);
+        let black = Color::from_srgb(0.0, 0.0, 0.0);
+
+        let srgb_result = composite_over(white_half, black, BlendSpace::SrgbDirect);
+        let direct_srgb = 1.0 * 0.5 + 0.0 * 0.5;
+        assert!(
+            (srgb_result.r - direct_srgb).abs() < 1.0 / 255.0,
+            "composite_over(white@0.5, black, SrgbDirect) must land on the direct \
+             sRGB-space lerp (~{}/255), got {} ({}/255)",
+            direct_srgb * 255.0,
+            srgb_result.r,
+            srgb_result.r * 255.0
+        );
+
+        let linear_result = composite_over(white_half, black, BlendSpace::Linear);
+        let fg_linear = crate::types::srgb_to_linear(1.0);
+        let bg_linear = crate::types::srgb_to_linear(0.0);
+        let linear_target = crate::types::linear_to_srgb(fg_linear * 0.5 + bg_linear * 0.5);
+        assert!(
+            (linear_result.r - linear_target).abs() < 1.0 / 255.0,
+            "composite_over(white@0.5, black, Linear) must land on the physically-correct \
+             linear-light lerp (~{}/255, the #506 review round 8 ground truth: a 50%-\
+             opaque white layer over black actually displays at ~188/255 on a pipeline \
+             that blends in linear light), got {} ({}/255)",
+            linear_target * 255.0,
+            linear_result.r,
+            linear_result.r * 255.0
+        );
+
+        assert!(
+            (srgb_result.r - linear_result.r).abs() > 0.1,
+            "sanity: SrgbDirect ({}) and Linear ({}) must genuinely disagree for a \
+             translucent fg, or this test can't tell a wrong-space bug from a no-op",
+            srgb_result.r,
+            linear_result.r
+        );
+    }
+
+    /// #506 review round 10: `disabled_dim`'s FINAL 50% group-opacity lerp
+    /// always runs in direct sRGB, even on the native `Linear` pipeline —
+    /// unlike `composite_over` itself (tested just above), which genuinely
+    /// does follow `space`. An opaque black layer on an opaque white
+    /// backdrop must land on CSS `opacity: 0.5`'s real result (~128/255,
+    /// direct sRGB), not native's own linear-light round-trip (~188/255) —
+    /// round 8's mistake was applying the per-pipeline space to this step
+    /// too, when it's a document-level CSS semantic, not an internal GPU
+    /// blend.
+    #[test]
+    fn disabled_dim_final_lerp_is_always_srgb_direct_even_on_the_native_linear_pipeline() {
+        let black = Color::from_srgb(0.0, 0.0, 0.0);
+        let white = Color::from_srgb(1.0, 1.0, 1.0);
+
+        let dimmed = disabled_dim(black, white, white, BlendSpace::Linear);
+
+        let srgb_direct_target = 0.0 * 0.5 + 1.0 * 0.5;
+        assert!(
+            (dimmed.r * 255.0 - srgb_direct_target * 255.0).abs() < 1.0,
+            "disabled_dim(black, white, white, Linear) must land on CSS opacity:0.5's \
+             real result (~{}/255), got {} ({}/255)",
+            srgb_direct_target * 255.0,
+            dimmed.r,
+            dimmed.r * 255.0
+        );
+
+        let wrong_linear_roundtrip = {
+            let fg_l = crate::types::srgb_to_linear(0.0);
+            let bg_l = crate::types::srgb_to_linear(1.0);
+            crate::types::linear_to_srgb(fg_l * 0.5 + bg_l * 0.5)
+        };
+        assert!(
+            (dimmed.r - wrong_linear_roundtrip).abs() > 0.1,
+            "sanity: the direct-sRGB target and the wrong linear round-trip (round 8's \
+             bug, ~{}/255) must differ enough for a 1/255 tolerance to tell them apart",
+            wrong_linear_roundtrip * 255.0
+        );
+    }
+
+    /// #506 review round 4: a layer that's fully transparent by design
+    /// (`Link`'s borderless fill/stroke) must stay fully transparent when
+    /// disabled — group opacity on an invisible layer is still invisible
+    /// (0 * k == 0). Painting it as an opaque `disabled_backdrop`-colored
+    /// rect instead would be a visible regression (a solid swatch behind
+    /// a `Link` button that was never there enabled).
+    #[test]
+    fn disabled_dim_keeps_a_fully_transparent_layer_transparent() {
+        let theme = WgpuTheme::default();
+        let style = theme.button_style(ButtonVariant::Link, ButtonSize::Default);
+        assert_eq!(
+            style.idle_fill.a, 0.0,
+            "sanity: Link's idle fill is fully transparent"
+        );
+
+        let dimmed = disabled_dim(
+            style.idle_fill,
+            style.disabled_backdrop,
+            style.disabled_backdrop,
+            BlendSpace::Linear,
+        );
+        assert_eq!(
+            dimmed.a, 0.0,
+            "a fully transparent layer must stay fully transparent once dimmed, not \
+             become an opaque backdrop-colored rect"
         );
     }
 

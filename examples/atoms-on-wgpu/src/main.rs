@@ -140,7 +140,8 @@ mod tests {
     use mikui_runtime::NodeKind;
     use mikui_text::BitmapTextSystem;
     use mikui_wgpu::{
-        tessellate_scene, walk_app_tree, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
+        tessellate_scene, walk_app_tree, BlendSpace, Size, WalkOptions, WgpuRendererRegistry,
+        WgpuTheme,
     };
 
     #[test]
@@ -187,6 +188,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         assert!(

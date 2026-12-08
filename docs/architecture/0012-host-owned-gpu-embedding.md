@@ -112,6 +112,22 @@ stays the documented path for apps that don't embed in a host.
   `gpu-tests` acceptance suite already runs it on the Vulkan/Lavapipe CI
   harness — satisfying the #173 tracker's cross-cutting "Linux/Vulkan stays
   viable" constraint for this issue.
+- A disabled `Button` dims toward its real backdrop (#506) by resolving
+  `mikui_wgpu::walker::WalkOptions::root_backdrop` — but this renderer never
+  clears the host's frame (`wgpu::LoadOp::Load`, never `Clear`; see
+  `crates/web/src/canvas.rs`'s own `WalkOptions` construction), so for a
+  `Button` sitting directly on the host's own page content (no ancestor
+  `Card`/`bg-*` `View`), what's really behind it is genuinely unknowable
+  here — a known, narrow limitation, not a bug: that case falls back to
+  `WgpuTheme::tokens.surface` as a best-effort guess, which may not match
+  the host page. `WgpuApp` only has the same real answer
+  (`render::native_clear_color`) while it owns its own winit window — the
+  one mode structurally guaranteed to render through its own `Renderer`,
+  which really does clear to that color every frame. `WgpuApp`'s other
+  modes (a host driving it through `update_frame`/`set_surface_size` and
+  rendering `scene()` through its own renderer, or the headless smoke
+  walk) hit the exact same unknowable case as the embedded/web path, just
+  on the native side, and fall back to the same guess.
 
 ## Alternatives considered
 

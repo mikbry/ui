@@ -128,6 +128,23 @@ pub enum EmbeddedColorSpace {
     EncodedUnorm,
 }
 
+impl From<EmbeddedColorSpace> for crate::components::BlendSpace {
+    /// `EncodedUnorm` draws through `fs_ui_triangles_encode_srgb` — the UI
+    /// pipeline's own fragment shader applies the sRGB OETF itself, on top
+    /// of a direct (never-linearized) alpha blend — so a disabled-state
+    /// bake must match that with [`BlendSpace::SrgbDirect`](crate::components::BlendSpace::SrgbDirect).
+    /// `Linear` draws through `fs_ui_triangles`, blending in linear light
+    /// like this crate's standalone `Renderer` (ADR 0006) —
+    /// [`BlendSpace::Linear`](crate::components::BlendSpace::Linear)
+    /// (#506 review round 8).
+    fn from(color_space: EmbeddedColorSpace) -> Self {
+        match color_space {
+            EmbeddedColorSpace::Linear => crate::components::BlendSpace::Linear,
+            EmbeddedColorSpace::EncodedUnorm => crate::components::BlendSpace::SrgbDirect,
+        }
+    }
+}
+
 impl EmbeddedColorSpace {
     /// Picks the UI fragment entry point for this color space. See the
     /// module docs' "Color space" section.
@@ -172,6 +189,12 @@ impl EmbeddedColorSpace {
 /// once per frame, recording into the host's own encoder and view.
 #[derive(Debug)]
 pub struct EmbeddedRenderer {
+    /// The [`EmbeddedColorSpace`] the host built this renderer with (#506
+    /// review round 8) — exposed via [`color_space`](Self::color_space) so
+    /// a host can map it to [`crate::components::BlendSpace`] for its own
+    /// [`crate::walker::WalkOptions::blend_space`], instead of guessing
+    /// which space the disabled-dim bake must match.
+    color_space: EmbeddedColorSpace,
     ui_pipeline: wgpu::RenderPipeline,
     /// Analytic signed-distance pipeline for `Primitive::Shadow` (#481
     /// round 8) — present unconditionally, unlike `render::image`/
@@ -273,6 +296,7 @@ impl EmbeddedRenderer {
             1,
         );
         Self {
+            color_space,
             ui_pipeline,
             shadow_pipeline,
             target_format,
@@ -295,6 +319,15 @@ impl EmbeddedRenderer {
     /// The host target format this renderer's pipeline was built against.
     pub fn target_format(&self) -> wgpu::TextureFormat {
         self.target_format
+    }
+
+    /// The [`EmbeddedColorSpace`] this renderer was built with (#506
+    /// review round 8) — the real space its own UI pipeline blends in,
+    /// for a host to map onto [`crate::components::BlendSpace`] when
+    /// building its [`crate::walker::WalkOptions`], instead of assuming
+    /// one.
+    pub fn color_space(&self) -> EmbeddedColorSpace {
+        self.color_space
     }
 
     /// Sum of the triangle-lane vertex buffer bytes [`render_into`](Self::render_into)
