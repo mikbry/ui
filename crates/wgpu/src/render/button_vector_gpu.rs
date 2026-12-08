@@ -20,9 +20,12 @@
 //! many-sided polygon instead of ignoring it, so the bounding rect's outer
 //! corner is now excluded on *both* lanes (the probe point sits ~2.6px
 //! outside the radius-8 arc, far past the faceted polygon's sub-pixel
-//! deviation from a true arc) — the remaining, still-genuine difference is
-//! that the triangulated lane's edges stay hard/binary while the vector
-//! lane's curved boundary is anti-aliased.
+//! deviation from a true arc). Since #496, the triangulated lane's edge is
+//! no longer flat-colored either — `ui_triangles.wgsl`'s analytic SDF
+//! coverage test anti-aliases it the same conceptual way the vector lane's
+//! Slug coverage pipeline already did, so this probe point (well past the
+//! AA feather) excludes cleanly on both lanes rather than exercising a
+//! lingering hard-edge difference.
 
 use bytemuck::cast_slice;
 use wgpu::util::DeviceExt;

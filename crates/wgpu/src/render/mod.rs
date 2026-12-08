@@ -75,7 +75,9 @@ use image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::types::Backdrop;
+use crate::types::QuadAA;
 use crate::types::Rect;
+use crate::CornerRadii;
 use crate::GuiTriangle;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{tessellate_primitives, Scene};
@@ -1722,16 +1724,41 @@ fn create_present_bind_group(
     })
 }
 
+/// #496: `local_pos`/`rect_size`/`corner_radii`/`stroke_width`/`aa_mode`
+/// feed `ui_triangles.wgsl`'s per-fragment rounded-rect SDF coverage test —
+/// see that shader's `quad_color` for how they combine, and
+/// [`QuadAA`](crate::types::QuadAA) for the CPU-side convention `gui_vertices`
+/// lowers below. `aa_mode == 0.0` (every triangle that isn't a rounded-rect
+/// `Quad` fill/stroke edge) skips the test entirely — those fields are then
+/// unused padding, same convention [`QuadAA::None`](crate::types::QuadAA::None)
+/// uses CPU-side. `stroke_color` (#502 review round 2) is the border's own
+/// color for a combined fill+stroke `Quad` — see
+/// [`QuadAA::FillStroke`](crate::types::QuadAA::FillStroke) — unused padding
+/// otherwise, same as `stroke_width`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Vertex {
     position: [f32; 3],
     color: [f32; 4],
+    local_pos: [f32; 2],
+    rect_size: [f32; 2],
+    corner_radii: [f32; 4],
+    stroke_width: f32,
+    stroke_color: [f32; 4],
+    aa_mode: f32,
 }
 
 impl Vertex {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
+    const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+        0 => Float32x3,
+        1 => Float32x4,
+        2 => Float32x2,
+        3 => Float32x2,
+        4 => Float32x4,
+        5 => Float32,
+        6 => Float32x4,
+        7 => Float32,
+    ];
 
     fn layout() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
@@ -1748,6 +1775,11 @@ impl Vertex {
 /// always the linear intermediate ([`INTERMEDIATE_FORMAT`]), never the sRGB
 /// surface — so there is no longer a target-format branch. See
 /// [`Color::to_linear_rgba`](crate::types::Color::to_linear_rgba).
+///
+/// #496: also lowers each triangle's [`QuadAA`] into the SDF attributes
+/// `fs_ui_triangles`/`fs_ui_triangles_encode_srgb` test against — `local_pos`
+/// is computed per vertex (`point` relative to the SDF reference rect's own
+/// origin), everything else is constant across a shape's vertices.
 pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -> Vec<Vertex> {
     let width = width.max(1.0);
     let height = height.max(1.0);
@@ -1755,13 +1787,51 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
         .iter()
         .flat_map(|triangle| {
             let color = triangle.color.to_linear_rgba();
-            triangle.points.into_iter().map(move |point| Vertex {
-                position: [
-                    (point.x / width) * 2.0 - 1.0,
-                    1.0 - (point.y / height) * 2.0,
-                    0.0,
-                ],
-                color,
+            let aa = triangle.aa;
+            triangle.points.into_iter().map(move |point| {
+                let (rect, radii, stroke_width, stroke_color, aa_mode) = match aa {
+                    QuadAA::None => (None, CornerRadii::all(0.0), 0.0, [0.0; 4], 0.0),
+                    QuadAA::Fill { rect, radii } => (Some(rect), radii, 0.0, [0.0; 4], 1.0),
+                    QuadAA::FillStroke {
+                        rect,
+                        radii,
+                        stroke_color,
+                        stroke_width,
+                    } => (
+                        Some(rect),
+                        radii,
+                        stroke_width,
+                        stroke_color.to_linear_rgba(),
+                        2.0,
+                    ),
+                };
+                let local_pos = match rect {
+                    Some(rect) => [point.x - rect.origin.x, point.y - rect.origin.y],
+                    None => [0.0, 0.0],
+                };
+                let rect_size = match rect {
+                    Some(rect) => [rect.size.width, rect.size.height],
+                    None => [0.0, 0.0],
+                };
+                Vertex {
+                    position: [
+                        (point.x / width) * 2.0 - 1.0,
+                        1.0 - (point.y / height) * 2.0,
+                        0.0,
+                    ],
+                    color,
+                    local_pos,
+                    rect_size,
+                    corner_radii: [
+                        radii.top_left,
+                        radii.top_right,
+                        radii.bottom_right,
+                        radii.bottom_left,
+                    ],
+                    stroke_width,
+                    stroke_color,
+                    aa_mode,
+                }
             })
         })
         .collect()
@@ -2069,14 +2139,14 @@ mod tests {
 
     #[test]
     fn gui_vertices_map_pixel_to_ndc() {
-        let triangle = GuiTriangle {
-            points: [
+        let triangle = GuiTriangle::solid(
+            [
                 crate::Point::new(0.0, 0.0),
                 crate::Point::new(100.0, 0.0),
                 crate::Point::new(0.0, 100.0),
             ],
-            color: crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
-        };
+            crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
+        );
         let vertices = gui_vertices(&[triangle], 100.0, 100.0);
         assert_eq!(vertices.len(), 3);
         // (0, 0) → (-1, 1, 0); (100, 0) → (1, 1, 0); (0, 100) → (-1, -1, 0).
@@ -2093,14 +2163,14 @@ mod tests {
         // primitive lands centered, not in the upper-left quadrant. The render
         // path now feeds `scene.viewport.{width,height}` (logical) here; this
         // test pins the math the call site depends on.
-        let triangle = GuiTriangle {
-            points: [
+        let triangle = GuiTriangle::solid(
+            [
                 crate::Point::new(200.0, 0.0),
                 crate::Point::new(200.0, 100.0),
                 crate::Point::new(300.0, 0.0),
             ],
-            color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
-        };
+            crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
+        );
         let vertices = gui_vertices(&[triangle], 800.0, 600.0);
         // x=200 in a 800-wide logical viewport → (200/800)*2 - 1 = -0.5,
         // independent of the physical surface size.
@@ -2112,14 +2182,14 @@ mod tests {
         // Real `Renderer::resize` already drops zero-size requests, but the
         // helper has to stay safe in case it's invoked with a stale config
         // mid-frame — division by zero would NaN every position.
-        let triangle = GuiTriangle {
-            points: [
+        let triangle = GuiTriangle::solid(
+            [
                 crate::Point::new(10.0, 10.0),
                 crate::Point::new(20.0, 10.0),
                 crate::Point::new(10.0, 20.0),
             ],
-            color: crate::Color::rgba(0.5, 0.5, 0.5, 1.0),
-        };
+            crate::Color::rgba(0.5, 0.5, 0.5, 1.0),
+        );
         let vertices = gui_vertices(&[triangle], 0.0, 0.0);
         for v in vertices {
             assert!(v.position[0].is_finite());
@@ -2328,20 +2398,110 @@ mod tests {
         // target-format branch is gone). A 50%-alpha mid-gray discriminates:
         // sRGB-space blending (the pre-Sprint-8 bug) would leave 0.5 in the
         // color channels; correct linearization yields ~0.214, alpha stays 0.5.
-        let triangle = GuiTriangle {
-            points: [
+        let triangle = GuiTriangle::solid(
+            [
                 crate::Point::new(0.0, 0.0),
                 crate::Point::new(1.0, 0.0),
                 crate::Point::new(0.0, 1.0),
             ],
-            color: crate::Color::from_srgb_a(0.5, 0.5, 0.5, 0.5),
-        };
+            crate::Color::from_srgb_a(0.5, 0.5, 0.5, 0.5),
+        );
         let vertices = gui_vertices(&[triangle], 1.0, 1.0);
         for v in &vertices {
             assert!((v.color[0] - 0.21404114).abs() < 1e-5);
             assert!((v.color[1] - 0.21404114).abs() < 1e-5);
             assert!((v.color[2] - 0.21404114).abs() < 1e-5);
             assert_eq!(v.color[3], 0.5, "alpha is a linear coverage weight");
+        }
+    }
+
+    #[test]
+    fn gui_vertices_disabled_aa_leaves_sdf_attributes_zeroed() {
+        // #496: a plain triangle (`QuadAA::None` — text/icon/shadow/straight
+        // quad edges) must not pick up stray SDF attributes that could flip
+        // `ui_triangles.wgsl`'s coverage test on by accident.
+        let triangle = GuiTriangle::solid(
+            [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
+        );
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        for v in &vertices {
+            assert_eq!(v.aa_mode, 0.0, "a plain triangle must disable the SDF test");
+            assert_eq!(v.local_pos, [0.0, 0.0]);
+            assert_eq!(v.rect_size, [0.0, 0.0]);
+            assert_eq!(v.corner_radii, [0.0, 0.0, 0.0, 0.0]);
+            assert_eq!(v.stroke_width, 0.0);
+        }
+    }
+
+    #[test]
+    fn gui_vertices_fill_aa_carries_local_pos_relative_to_the_rect_origin() {
+        // #496: `local_pos` must be `point - rect.origin` — the convention
+        // `ui_triangles.wgsl`'s `quad_color` re-centers against `rect_size`
+        // to get the box-relative coordinate the SDF test needs.
+        let rect = crate::Rect::new(crate::Point::new(10.0, 20.0), crate::Size::new(40.0, 30.0));
+        let radii = crate::CornerRadii::all(6.0);
+        let triangle = GuiTriangle {
+            points: [
+                crate::Point::new(10.0, 20.0),
+                crate::Point::new(50.0, 20.0),
+                crate::Point::new(10.0, 50.0),
+            ],
+            color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
+            aa: QuadAA::Fill { rect, radii },
+        };
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+
+        assert_eq!(vertices[0].local_pos, [0.0, 0.0]);
+        assert_eq!(vertices[1].local_pos, [40.0, 0.0]);
+        assert_eq!(vertices[2].local_pos, [0.0, 30.0]);
+        for v in &vertices {
+            assert_eq!(v.aa_mode, 1.0, "fill mode must be tagged 1.0");
+            assert_eq!(v.rect_size, [40.0, 30.0]);
+            assert_eq!(v.corner_radii, [6.0, 6.0, 6.0, 6.0]);
+            assert_eq!(v.stroke_width, 0.0, "fill mode carries no stroke width");
+        }
+    }
+
+    #[test]
+    fn gui_vertices_fill_stroke_aa_carries_the_outer_contour_width_and_stroke_color() {
+        // #502 review round 2: `FillStroke`'s `rect`/`radii` are the quad's
+        // own outer contour (unchanged by `width`) — the shader picks fill
+        // vs. stroke color and tests outer coverage from these, not a
+        // separately-clamped inner boundary. The fill color still travels
+        // as `GuiTriangle::color`; `stroke_color` is the new, separate
+        // vertex attribute carrying the border's own color.
+        let rect = crate::Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(20.0, 20.0));
+        let radii = crate::CornerRadii::all(4.0);
+        let triangle = GuiTriangle {
+            points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(20.0, 0.0),
+                crate::Point::new(0.0, 20.0),
+            ],
+            color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
+            aa: QuadAA::FillStroke {
+                rect,
+                radii,
+                stroke_color: crate::Color::rgba(0.0, 0.0, 1.0, 1.0),
+                stroke_width: 1.5,
+            },
+        };
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        for v in &vertices {
+            assert_eq!(v.aa_mode, 2.0, "fill+stroke mode must be tagged 2.0");
+            assert_eq!(v.rect_size, [20.0, 20.0]);
+            assert_eq!(v.corner_radii, [4.0, 4.0, 4.0, 4.0]);
+            assert_eq!(v.stroke_width, 1.5);
+            assert_eq!(
+                v.stroke_color,
+                [0.0, 0.0, 1.0, 1.0],
+                "stroke color is linearized the same way the fill color is"
+            );
         }
     }
 
@@ -2372,6 +2532,25 @@ mod tests {
         validator
             .validate(&module)
             .expect("present WGSL must pass naga validation");
+    }
+
+    #[test]
+    fn ui_triangles_wgsl_parses_and_validates() {
+        // #496: static naga validation for the SDF coverage math added to
+        // `ui_triangles.wgsl` — the same safety net
+        // `present_wgsl_parses_and_validates` already gives `present.wgsl`,
+        // catching a shader typo in the default `test` job rather than only
+        // on a GPU-gated path.
+        use wgpu::naga;
+        let module = naga::front::wgsl::parse_str(include_str!("ui_triangles.wgsl"))
+            .expect("ui_triangles WGSL must parse");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("ui_triangles WGSL must pass naga validation");
     }
 
     #[test]
