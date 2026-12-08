@@ -392,6 +392,24 @@ pub fn leaf_padding_px(style: &ResolvedStyle) -> (f32, f32) {
     (padding_x_px(style), padding_y_px(style))
 }
 
+/// A `ScrollArea`'s own border width (a renderer-side concern this crate
+/// otherwise knows nothing about), `0.0` for every other node kind — see
+/// `LeafMeasure::scroll_area_inset`'s own doc comment for why this gets
+/// folded into padding rather than taught as a general border concept.
+/// Every ScrollArea sizing computation must add this on top of
+/// `padding_x_px`/`padding_y_px` the same way `layout_container` does
+/// (#513 review round 9); factored out here so `natural_width` and
+/// `min_content_width`'s own ScrollArea arms (#513 review round 11) stay
+/// byte-for-byte consistent with it instead of risking a third, slightly
+/// different inline copy.
+fn scroll_area_inset_px(node: &Node, measure: &dyn LeafMeasure) -> f32 {
+    if matches!(node.kind, NodeKind::ScrollArea(_)) {
+        measure.scroll_area_inset()
+    } else {
+        0.0
+    }
+}
+
 fn margin_top_px(style: &ResolvedStyle) -> f32 {
     style
         .margin_top
@@ -520,7 +538,13 @@ fn natural_width(
                     None => w,
                 };
             }
-            let pad_x = padding_x_px(style);
+            // #513 review round 11: a `ScrollArea`'s own border inset must
+            // widen its auto-width basis the same way `layout_container`
+            // already widens its final box — otherwise an auto-width
+            // ScrollArea's intrinsic contribution to a Row parent stays at
+            // its children's un-inset width, and the border clips into
+            // content final layout correctly left room for.
+            let pad_x = padding_x_px(style) + scroll_area_inset_px(node, measure);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: direction is the one field here that can carry an
             // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
@@ -689,7 +713,10 @@ fn min_content_width(
     match &node.kind {
         NodeKind::Root | NodeKind::View(_) | NodeKind::Card(_) | NodeKind::ScrollArea(_) => {
             let style = &node.resolved;
-            let pad_x = padding_x_px(style);
+            // #513 review round 11: same ScrollArea border-inset widening
+            // as `natural_width`'s matching arm — a ScrollArea's shrink
+            // floor must leave room for its own border too.
+            let pad_x = padding_x_px(style) + scroll_area_inset_px(node, measure);
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: resolve direction against `viewport_width` — see
             // `natural_width`'s matching comment.
@@ -1023,8 +1050,9 @@ fn layout_container(
     force_height: bool,
 ) -> ComputedNode {
     let style = &node.resolved;
-    let pad_x = padding_x_px(style);
-    let pad_y = padding_y_px(style);
+    let scroll_area_inset = scroll_area_inset_px(node, measure);
+    let pad_x = padding_x_px(style) + scroll_area_inset;
+    let pad_y = padding_y_px(style) + scroll_area_inset;
 
     // Width's own definite-size precedence (#380) mirrors height's below:
     // an explicit `w-*` wins outright over whatever `avail_width` merely

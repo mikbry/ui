@@ -1337,6 +1337,23 @@ impl WgpuTheme {
         }
     }
 
+    /// `ScrollArea` container chrome (#505): shadcn's reference `ScrollArea`
+    /// paints only a `rounded-md` border inherited from its parent — no
+    /// background of its own, unlike [`Self::card`]'s opaque-ish
+    /// `card_fill`. Reuses [`Self::card`]'s border token/width/radius (the
+    /// same "default surface chrome" convention [`Self::image`]/
+    /// [`Self::card_selected`] already share) so a `ScrollArea`'s rounding
+    /// and stroke always match a sibling `Card`'s exactly, with
+    /// `fill: Color::TRANSPARENT` standing in for "no paint" (see
+    /// [`Color::TRANSPARENT`]'s own doc) so whatever sits behind the box —
+    /// typically its own scrolled content — still shows through.
+    pub fn scroll_area_container(&self) -> CardStyle {
+        CardStyle {
+            fill: Color::TRANSPARENT,
+            ..self.card()
+        }
+    }
+
     /// Selected variant of [`Self::card`] — brighter fill and border so the
     /// row reads as picked.
     pub fn card_selected(&self) -> CardStyle {
@@ -2469,6 +2486,32 @@ mod tests {
             },
             theme.card(),
             "card_elevated must match card()'s own fill/stroke/corner_radius exactly"
+        );
+    }
+
+    /// #505: `ScrollArea`'s container chrome must stroke a nonzero-radius
+    /// border — the regression this issue fixes was no border/corner
+    /// rounding being painted at all — matching `card()`'s own border
+    /// token/width/radius exactly, but with a fully transparent fill so
+    /// the box paints no background of its own (shadcn's reference
+    /// `ScrollArea` has none).
+    #[test]
+    fn scroll_area_container_strokes_a_nonzero_radius_border_with_no_fill() {
+        let theme = WgpuTheme::default();
+        let container = theme.scroll_area_container();
+        assert_eq!(container.fill, Color::TRANSPARENT);
+        assert!(
+            container.corner_radius > 0.0,
+            "scroll_area_container must round its corners, got {}",
+            container.corner_radius
+        );
+        assert_eq!(
+            CardStyle {
+                fill: Color::TRANSPARENT,
+                ..theme.card()
+            },
+            container,
+            "scroll_area_container must match card()'s own stroke/corner_radius exactly"
         );
     }
 
