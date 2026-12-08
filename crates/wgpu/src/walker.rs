@@ -530,7 +530,7 @@ impl WgpuLeafMeasure<'_> {
         weight: FontWeight,
     ) -> Measured {
         let font_size = text_font_size_px(variant, style);
-        let line_height = (font_size * 1.25).max(font_size + 2.0);
+        let line_height = leading_none_line_height_px(font_size, style);
         let align = if style.text_center {
             TextAlign::Center
         } else {
@@ -1760,7 +1760,7 @@ fn render_text(
 ) {
     let style = &node.resolved;
     let font_size = text_font_size_px(text.variant, style);
-    let line_height = (font_size * 1.25).max(font_size + 2.0);
+    let line_height = leading_none_line_height_px(font_size, style);
 
     let body_style = ctx.theme.body_style();
     // The node's own `text-*` class (e.g. `text-foreground`) wins; absent
@@ -2517,6 +2517,32 @@ fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
     }
 }
 
+/// #528: `ResolvedStyle::leading_none` (`leading-none`, Tailwind's
+/// `line-height: 1`) was parsed by `mikui_runtime::style::StyleClass` but
+/// had no consumer here — every `Text` line-height fell back to the generic
+/// `font_size * 1.25` ratio regardless. shadcn's real `CardTitle` recipe
+/// carries `leading-none` explicitly (not inherited, unlike its missing
+/// text-size utility), so a font-size-only fix left the canvas pane's title
+/// row taller than shadcn's (17.5px vs. an exact 14px at `text-sm`),
+/// shifting the description/footer rows below it down relative to shadcn's
+/// layout even once the glyph size itself matched.
+///
+/// Deliberately *not* factored into a shared `text_line_height_px(font_size)`
+/// helper here: #513 (open, unmerged) independently introduces a
+/// same-named, same-purpose free function with a different signature (a
+/// 14px-special-case lookup, no `style` parameter) at these same two call
+/// sites. Keeping this `leading_none` branch inlined avoids a hard
+/// same-identifier collision regardless of merge order — whichever PR lands
+/// second only has to fold this `if` around its own generic-ratio call, not
+/// pick between two conflicting definitions of one name.
+fn leading_none_line_height_px(font_size: f32, style: &ResolvedStyle) -> f32 {
+    if style.leading_none {
+        font_size
+    } else {
+        (font_size * 1.25).max(font_size + 2.0)
+    }
+}
+
 // allow: forward-compat scaffold — the runtime→theme `TextVariant` mapping is
 // not yet wired into the text render path (unlike its sibling
 // `map_button_variant`, which has a live consumer). Kept here so the mapping
@@ -2650,6 +2676,86 @@ mod tests {
         assert_eq!(texts.len(), 2);
         assert_eq!(texts[0].style.weight, FontWeight::Medium);
         assert_eq!(texts[1].style.weight, FontWeight::Regular);
+    }
+
+    /// #528: `leading-none` (Tailwind's `line-height: 1`) was parsed into
+    /// `ResolvedStyle::leading_none` but had no consumer in this walker —
+    /// every `Text` line-height fell back to the generic `font_size * 1.25`
+    /// ratio regardless. shadcn's real `CardTitle` recipe carries
+    /// `leading-none` explicitly, so matching its font-size alone (`text-sm`
+    /// → 14px) still left the canvas pane's line-height at 17.5px instead
+    /// of an exact 14px, growing the title row and shifting everything
+    /// below it down relative to shadcn's layout.
+    #[test]
+    fn leading_none_class_resolves_line_height_to_exactly_the_font_size() {
+        let core = CoreMikui::new()
+            .child(CoreText::new("Team members").class("text-sm leading-none"))
+            .child(CoreText::new("Invite teammates to collaborate.").class("text-sm"));
+        let out = walk(&core);
+        let texts = text_primitives(&out.scene);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(texts[0].style.font_size_px, 14.0);
+        assert_eq!(
+            texts[0].style.line_height_px, 14.0,
+            "leading-none must make line-height exactly the font-size, got {}",
+            texts[0].style.line_height_px
+        );
+        // Without `leading-none`, the generic ratio still applies — this
+        // guards against a future refactor accidentally making `leading_none`
+        // the unconditional default.
+        assert_eq!(
+            texts[1].style.line_height_px, 17.5,
+            "a text-sm node without leading-none should keep the generic \
+             1.25x ratio, got {}",
+            texts[1].style.line_height_px
+        );
+    }
+
+    /// #528: end-to-end header-layout coverage for the `leading-none` fix —
+    /// the title's own box shrinks to exactly its font-size (no longer
+    /// `font_size * 1.25`), so the description sits `title_line_height +
+    /// gap-2` below the header's top, not further down as the generic ratio
+    /// would place it.
+    #[test]
+    fn leading_none_title_shrinks_the_header_box_the_description_sits_in() {
+        let core = CoreMikui::new().child(
+            View::new()
+                .class("flex flex-col gap-2")
+                .child(CoreText::new("Team members").class("font-semibold text-sm leading-none"))
+                .child(CoreText::new("Invite teammates to collaborate.").class("text-sm")),
+        );
+        let out = walk(&core);
+        let node_for = |content: &str| -> NodeId {
+            out.layouts
+                .iter()
+                .find(|l| {
+                    core.tree().get(l.node).is_some_and(
+                        |n| matches!(&n.kind, NodeKind::Text(t) if t.content == content),
+                    )
+                })
+                .map(|l| l.node)
+                .unwrap_or_else(|| panic!("no layout for Text node with content {content:?}"))
+        };
+        let layout_for = |node: NodeId| {
+            out.layouts
+                .iter()
+                .find(|l| l.node == node)
+                .unwrap_or_else(|| panic!("no layout entry for {node:?}"))
+        };
+
+        let title_layout = layout_for(node_for("Team members"));
+        assert_eq!(
+            title_layout.rect.size.height, 14.0,
+            "leading-none title box must be exactly its 14px font-size tall"
+        );
+
+        let description_layout = layout_for(node_for("Invite teammates to collaborate."));
+        assert_eq!(
+            description_layout.rect.origin.y, 22.0,
+            "description must sit exactly title_height(14) + gap-2(8) below \
+             the header's top, got {}",
+            description_layout.rect.origin.y
+        );
     }
 
     /// #434 review follow-up: `render_button` always paints its label at

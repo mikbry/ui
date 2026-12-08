@@ -69,8 +69,17 @@ fn card() -> Card {
                 // shadcn actually renders, rather than changing
                 // `text_font_size_px`'s shared `TextVariant::Body` default
                 // (16px), which other non-parity-fixture consumers may rely
-                // on.
-                .child(Text::new("Team members").class("parity-card-title font-semibold text-sm"))
+                // on. `leading-none` (shadcn's real CardTitle *does* carry
+                // this one explicitly, not via inheritance) is added too —
+                // without it the canvas's generic `font_size * 1.25`
+                // line-height ratio makes the title row taller than
+                // shadcn's exact 1:1 `leading-none`, shifting the
+                // description/footer rows below it down relative to
+                // shadcn's layout even once the glyph size itself matches.
+                .child(
+                    Text::new("Team members")
+                        .class("parity-card-title font-semibold text-sm leading-none"),
+                )
                 .child(
                     Text::new("Invite teammates to collaborate.")
                         .class("parity-card-description text-sm text-muted-foreground"),
@@ -975,6 +984,14 @@ mod tests {
     /// `TextVariant::Body`'s 16px default instead of the 14px shadcn's real
     /// `CardTitle`/`CardContent` actually render (inherited from the page's
     /// `body { font-size: 14px }`, which the canvas has no equivalent of).
+    /// The title also needs `leading-none` — shadcn's real `CardTitle`
+    /// carries that one explicitly (not via inheritance) — or the canvas's
+    /// generic line-height ratio grows the title row and shifts the
+    /// description/footer below it down relative to shadcn's layout even
+    /// once the font-size itself matches (see `walker.rs`'s
+    /// `leading_none_class_resolves_line_height_to_exactly_the_font_size`
+    /// for the line-height-specific coverage this fixture-level test can't
+    /// reach, since it never runs the wgpu walker).
     #[test]
     fn card_title_and_content_carry_the_small_text_size_utility_class() {
         let app = fixture();
@@ -987,9 +1004,14 @@ mod tests {
         };
 
         let title_class = text_class("Team members");
+        let title_tokens: Vec<&str> = title_class.split_whitespace().collect();
         assert!(
-            title_class.split_whitespace().any(|c| c == "text-sm"),
+            title_tokens.contains(&"text-sm"),
             "card title must carry `text-sm`, got {title_class:?}"
+        );
+        assert!(
+            title_tokens.contains(&"leading-none"),
+            "card title must carry `leading-none`, got {title_class:?}"
         );
 
         let content_class = text_class("3 members · 2 pending invites");
