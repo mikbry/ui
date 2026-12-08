@@ -999,17 +999,30 @@ impl Default for WgpuTheme {
             // the live fixture; flagged on the issue itself and in this
             // PR's own description.
             //
-            // The issue's own Fix #2 also asked to verify the `blur_radius
-            // * 0.35` translation factor empirically rather than trust it
-            // by construction at this new, much smaller magnitude. Done:
-            // a real headless-Chrome render of the literal CSS (`0 1px 2px
-            // 0 rgb(0 0 0 / 0.05)` on a plain div, no Tailwind involved)
-            // was compared byte-for-byte against this renderer's own
-            // output at the same probe column, both one row at a time
-            // through the shifted edge. They agree to within ~1/255 at
-            // every row — the existing `* 0.35` conversion (already used
-            // by every other `blur_radius` in this crate) needed no
-            // retune at this magnitude. See this PR's own description for
+            // The issue's second fix item also asked to verify the
+            // `blur_radius * 0.35` translation factor empirically rather
+            // than trust it by construction at this new, much smaller
+            // magnitude. Done: a real headless-Chrome render of the
+            // literal CSS (`0 1px 2px 0 rgb(0 0 0 / 0.05)` on a plain div,
+            // no Tailwind involved) was compared byte-for-byte against
+            // this renderer's own GPU readback at the same probe column.
+            // The raw composited byte this renderer's linear intermediate
+            // target holds (what this file's own GPU tests read back, and
+            // — per #464 — what the web canvas also currently shows with
+            // no extra encode step) matches Chrome within ~1/255 at every
+            // row past the card's own edge; no retune needed there. But
+            // on this renderer's *correctly* linear-blending native
+            // target, the real present pass still applies a separate
+            // sRGB encode after that blend (ADR 0006) — doing so lightens
+            // this near-white, low-alpha result further (`linear_to_srgb`
+            // is non-linear near white too, not just near black), so the
+            // byte an end user actually sees on native reads measurably
+            // *weaker* than Chrome's render of the same CSS literal — a
+            // real, moderate gap, not a #507 regression: #464 already
+            // tracks the web canvas's sRGB-blending as a bug to fix, and
+            // fixing it will make `card_shadow` read this same amount
+            // weaker there too, at which point it (not this PR) is the
+            // right place to retune. See this PR's own description for
             // the full byte table and methodology.
             //
             // #442: the `color` literal below is therefore only ever

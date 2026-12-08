@@ -78,26 +78,6 @@
 //! Dual-gated like [`super::card_vector_gpu`] (`gpu-tests` + `slug`) —
 //! `card()`'s own fill/border is still slug-only `VectorPath` geometry;
 //! only the shadow half of what this file renders is feature-independent.
-//!
-//! #507's updated/added tests below were authored on a host with no
-//! Vulkan ICD, so none of this file's own `#[test]`s (locked to
-//! `wgpu::Backend::Vulkan` by [`harness`], matching CI's Lavapipe runner)
-//! could run there. The three rewritten/added tests'
-//! (`card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_
-//! symmetric_halo`, `card_shadow_never_ties_or_exceeds_the_card_on_the_
-//! dark_default_surface`, `card_shadow_falloff_is_a_real_gradient_not_a_
-//! second_flat_band`) specific byte assertions were spot-checked against
-//! a real GPU readback, by temporarily swapping `harness`'s backend for
-//! `wgpu::Backends::METAL` (macOS's native backend) in a scratch, never-
-//! committed test exercising the exact same scene construction each
-//! assertion reads. Metal and Lavapipe are different renderers — this
-//! doesn't guarantee byte-for-byte agreement with CI's own readback — but
-//! it replaced two genuinely wrong hand-derived predictions (a pixel-
-//! center rounding error, and this module's doc elsewhere on the real
-//! card's own border contaminating a probe row) with real measured
-//! values before they shipped. The falloff-sweep test and the device-
-//! pixel-ratio test below were not independently re-verified this way —
-//! their own logic doesn't depend on `card_shadow`'s specific magnitude.
 
 use super::offscreen::OffscreenRenderer;
 use super::shadow::{
@@ -319,9 +299,8 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
     // in now that #481's real falloff makes even a tiny token legible —
     // the issue's cited blur-radius is `2px`, giving `expand_amount =
     // 0.7px` at this renderer's existing `blur_radius * 0.35` falloff
-    // conversion — confirmed against a real headless-Chrome render of
-    // the same CSS literal (see this PR's own description for the
-    // byte-level comparison).
+    // conversion — see `theme.rs`'s `card_shadow` doc for the real-
+    // headless-Chrome comparison this falloff width was checked against.
     assert!(
         expand_amount < 2.0,
         "card_shadow's expand_amount regressed back toward #430's \
