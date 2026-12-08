@@ -715,6 +715,18 @@ impl CanvasApp {
             // traversal — see [`CanvasApp::apply_tab_press`]'s own doc
             // comment for how `self.focused_node` gets set.
             focused_node: self.focused_node,
+            // #506 review round 6: this renderer never clears the host's
+            // canvas (`EmbeddedRenderer`, ADR 0007 "borrowed, never
+            // owned" — `wgpu::LoadOp::Load`, nothing drawn) — whatever
+            // the host page painted behind it stays there, genuinely
+            // unknowable here. `None` lets `WalkOptions::root_backdrop`'s
+            // own fallback apply instead of guessing.
+            root_backdrop: None,
+            // #506 review round 8: the real space this renderer's own UI
+            // pipeline blends in — whatever `EmbeddedColorSpace` `mount`
+            // actually built `self.renderer` with (`surface_format.
+            // is_srgb()`, below) — not a hardcoded assumption.
+            blend_space: self.renderer.color_space().into(),
         };
         let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
             Ok(output) => output,
@@ -3636,6 +3648,7 @@ fn focus_ring_fade_frame_tick(app: &Rc<RefCell<CanvasApp>>, cell: &AnimationFram
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mikui_wgpu::BlendSpace;
 
     // `wasm_bindgen_test` is required (not plain `#[test]`) because this
     // whole crate target is `wasm32-unknown-unknown` when `webgpu` is
@@ -4749,6 +4762,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::SrgbDirect,
         };
         walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/Button/TextField tree must always walk")
@@ -5339,6 +5354,8 @@ mod tests {
             hovered_node: None,
             armed_node: None,
             focused_node,
+            root_backdrop: None,
+            blend_space: BlendSpace::SrgbDirect,
         };
         walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/ScrollArea/Button tree must always walk")

@@ -82,10 +82,26 @@ mod tooltip;
 
 pub use badge::badge;
 pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
-// Crate-private: `walker::render_button` reuses the exact same disabled-dim
-// factor `components::button` applies, instead of a second magic constant
-// (#245/#270).
+// Crate-private: `walker::render_text_field` dims its own disabled chrome
+// by this same nominal factor (#245/#270) — unaffected by #506's
+// sRGB-correct `disabled_dim` fix below, which only `Button` uses.
 pub(crate) use button::DISABLED_ALPHA_FACTOR;
+// Crate-private: `walker::render_button` reuses the exact same disabled-dim
+// helper `components::button::button_with` applies (#506), instead of a
+// second, independently-drifting copy of the correction.
+pub(crate) use button::disabled_dim;
+// Crate-private: `walker::render_card`/`render_view` need this to keep
+// `WgpuRenderCtx::current_background` (#506 review round 5) opaque at
+// every ancestor transition — a Card's own fill is itself translucent in
+// the default dark theme, so composing it over the *inherited* ambient
+// background (rather than using its raw `(r, g, b)`) is the same
+// backdrop-resolution step `disabled_dim` itself needs.
+pub(crate) use button::composite_over;
+// Public: `WalkOptions::blend_space`/`WgpuRenderCtx::blend_space` (#506
+// review round 8) are themselves public fields, so this enum — which
+// space `composite_over`/`disabled_dim` must blend in to match the render
+// pipeline painting this frame — has to be at least as visible.
+pub use button::BlendSpace;
 // Crate-private: `walker::render_text_field` paints its own additive
 // focus-ring halo with the exact same shape/alpha convention
 // `walker::render_button` already uses via `emit_focus_ring` (#480).
