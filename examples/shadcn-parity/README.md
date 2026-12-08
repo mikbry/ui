@@ -421,6 +421,21 @@ already resolves it; this issue's own contribution is the scrollbar/
 scene-primitive regression tests confirming the track sits at the box's
 own right edge, not the canvas's.
 
+**Focused `TextField` border almost invisible in the light theme (#424).**
+`WgpuTheme::input(active)`'s focus `stroke` resolved from `tokens.primary`,
+which `light_theme()` never overrode — the dark palette's near-white
+default against this palette's near-white `surface`/`card_fill`, a likely
+WCAG 1.4.11 non-text-contrast failure. `ThemeTokens` gained a dedicated
+`input_focus_stroke` token (split off `primary` so the many other, unrelated
+`primary` consumers — progress/slider fill, switch "on" state, checkbox
+fill, segmented-control active label — stay untouched); `light_theme()`
+overrides it to `primary_ring`, the focus-ring color every other
+focus-visible resolver in this file already uses. Confirmed via
+`screenshots/webgpu-light-input-focus-424-{before,after}.png` (the "Email"
+field clicked into focus with `?theme=light`): the before shot shows no
+perceptible border change on focus, the after shot shows a clear gray
+ring.
+
 **`ScrollArea.shrink-0` (#374 review round 2).** Real CSS-pixel-matched
 spacing on the card/button-row/input-row above the `ScrollArea` means that
 column's unshrinkable content (`layout_container`'s doc: a plain `View`/

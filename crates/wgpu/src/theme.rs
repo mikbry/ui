@@ -287,6 +287,22 @@ pub struct ThemeTokens {
     /// unchanged; a light-mode theme (e.g.
     /// `examples/shadcn-parity`'s `light_theme()`) sets this to `0.0`.
     pub input_idle_fill_opacity: f32,
+    /// Focused [`InputStyle`]'s `stroke` (#424) — split off `primary`
+    /// specifically so a theme can fix the focus-visible border's contrast
+    /// without recoloring `primary`'s many other, non-focus consumers
+    /// (progress/slider fill, switch/toggle "on" state, checkbox fill,
+    /// segmented-control active label — see `grep -n "tokens\.primary\b"`).
+    /// Every other focus-visible resolver in this file already draws its
+    /// ring from [`Self::primary_ring`] (`ButtonStyle::focus_ring_color`,
+    /// `ScrollAreaStyle::focus_ring_color`, `InputStyle::caret_color`) —
+    /// `WgpuTheme::input`'s focused `stroke` was the one holdout still
+    /// reusing `primary` directly. Defaults to `primary`'s own value so
+    /// `WgpuTheme::default()`'s dark palette (already high-contrast against
+    /// its dark surfaces) renders unchanged; `examples/shadcn-parity`'s
+    /// `light_theme()` overrides this to `primary_ring` instead, since its
+    /// near-white surfaces leave `primary`'s near-white default almost
+    /// invisible.
+    pub input_focus_stroke: Color,
     /// Recessed-surface tone shared by the slider and progress-bar track.
     pub surface_sunken: Color,
     pub scrollbar_track: Color,
@@ -799,6 +815,10 @@ impl Default for WgpuTheme {
             input_active_fill: Color::rgba(0.1733, 0.1733, 0.1733, 0.98),
             input: Color::rgba(1.0, 1.0, 1.0, 0.15), // --input: oklch(1 0 0 / 15%)
             input_idle_fill_opacity: 1.0, // dark mode: shadcn's `dark:bg-input/30` applies
+            // #424: matches `primary`'s own value, keeping this dark
+            // palette's focused-input border pixel-identical to its
+            // pre-#424 appearance.
+            input_focus_stroke: Color::rgba(0.898, 0.898, 0.898, 1.0),
             surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
             // #426: real shadcn's track wrapper carries no background class
             // at all (fully transparent) — mkui-web's DOM pane agrees in
@@ -1148,7 +1168,7 @@ impl WgpuTheme {
         if active {
             InputStyle {
                 fill: self.tokens.input_active_fill,
-                stroke: self.tokens.primary,
+                stroke: self.tokens.input_focus_stroke,
                 text_color: self.tokens.muted_foreground.with_alpha(1.0),
                 text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
@@ -1583,6 +1603,7 @@ mod tests {
             ("primary", tokens.primary),
             ("primary_foreground", tokens.primary_foreground),
             ("primary_ring", tokens.primary_ring),
+            ("input_focus_stroke", tokens.input_focus_stroke),
             ("muted", tokens.muted),
             ("muted_foreground", tokens.muted_foreground),
             ("secondary", tokens.secondary),
@@ -1930,6 +1951,7 @@ mod tests {
             input_active_fill: Color::rgba(0.85, 0.88, 0.98, 1.0),
             input: Color::rgba(0.70, 0.73, 0.85, 1.0),
             input_idle_fill_opacity: 0.5,
+            input_focus_stroke: Color::rgba(0.20, 0.60, 1.0, 1.0),
             surface_sunken: Color::rgba(0.80, 0.82, 0.90, 1.0),
             scrollbar_track: Color::rgba(0.75, 0.75, 0.80, 1.0),
             swatch_stroke: Color::rgba(0.30, 0.30, 0.35, 1.0),
@@ -2221,6 +2243,35 @@ mod tests {
     #[test]
     fn default_theme_keeps_dark_mode_idle_fill_at_full_opacity() {
         assert_eq!(WgpuTheme::default().tokens.input_idle_fill_opacity, 1.0);
+    }
+
+    /// #424: `input_focus_stroke` must default to `primary`'s own value so
+    /// splitting it off doesn't change `WgpuTheme::default()`'s (already
+    /// high-contrast) dark-palette appearance.
+    #[test]
+    fn default_theme_input_focus_stroke_matches_primary() {
+        let tokens = WgpuTheme::default().tokens;
+        assert_eq!(tokens.input_focus_stroke, tokens.primary);
+    }
+
+    /// #424: a focused `TextField`'s `stroke` must track
+    /// `tokens.input_focus_stroke`, not `tokens.primary` directly — the
+    /// whole point of the split is that a theme (e.g.
+    /// `examples/shadcn-parity`'s `light_theme()`) can override just the
+    /// focus-stroke color without recoloring `primary`'s many other
+    /// consumers (progress/slider fill, switch "on" state, checkbox fill,
+    /// segmented-control active label).
+    #[test]
+    fn input_active_stroke_tracks_input_focus_stroke_not_primary() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.input_focus_stroke = Color::rgba(0.2, 0.2, 0.2, 1.0);
+        let active = theme.input(true);
+        assert_eq!(active.stroke, theme.tokens.input_focus_stroke);
+        assert_ne!(
+            active.stroke, theme.tokens.primary,
+            "overriding input_focus_stroke alone must change the focused \
+             stroke even though primary is untouched"
+        );
     }
 
     /// #433 review (rendered-pixel check, not just an alpha-value
