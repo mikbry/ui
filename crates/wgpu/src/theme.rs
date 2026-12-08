@@ -703,8 +703,18 @@ pub struct InputStyle {
     pub stroke_width: f32,
     pub padding: Insets,
     /// Background of the selection highlight drawn behind selected text
-    /// (#185). Translucent so the text color remains legible on top.
+    /// (#185). #504: solid (no alpha-multiplier) like shadcn's real
+    /// `::selection` recipe (`selection:bg-primary`, no `/NN` opacity
+    /// suffix) — [`Self::selected_text_color`] is what keeps the
+    /// overlapped text legible now, not a translucent fill letting the
+    /// unchanged `text_color` show through.
     pub selection_fill: Color,
+    /// Color painted over the selected text itself (#504), mirroring
+    /// shadcn's paired `selection:text-primary-foreground` — without this,
+    /// selected text kept the plain `text_color` regardless of selection
+    /// state, so solid-izing `selection_fill` above alone would have made
+    /// selected glyphs *less* legible, not more.
+    pub selected_text_color: Color,
     /// Color of the caret bar and of the underline drawn beneath an
     /// in-progress IME composition (#185).
     pub caret_color: Color,
@@ -1540,7 +1550,10 @@ impl WgpuTheme {
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
                 padding,
-                selection_fill: self.tokens.input_selection_fill.multiply_alpha(0.4),
+                // #504: solid, not alpha-multiplied — shadcn's real
+                // `selection:bg-primary` has no opacity suffix.
+                selection_fill: self.tokens.input_selection_fill,
+                selected_text_color: self.tokens.primary_foreground,
                 caret_color: self.tokens.primary_ring,
             }
         } else {
@@ -1587,7 +1600,10 @@ impl WgpuTheme {
                 text_style,
                 corner_radius: self.tokens.spacing.radius_compact,
                 stroke_width: self.tokens.spacing.stroke_width_hairline,
-                selection_fill: self.tokens.input_selection_fill.multiply_alpha(0.4),
+                // #504: solid, not alpha-multiplied — see the `active`
+                // branch's own comment above.
+                selection_fill: self.tokens.input_selection_fill,
+                selected_text_color: self.tokens.primary_foreground,
                 caret_color: self.tokens.primary_ring,
                 padding,
             }
@@ -3057,16 +3073,54 @@ mod tests {
     fn input_selection_fill_tracks_input_selection_fill_token_not_primary() {
         let mut theme = WgpuTheme::default();
         theme.tokens.input_selection_fill = Color::rgba(0.1, 0.2, 0.3, 1.0);
-        let expected = theme.tokens.input_selection_fill.multiply_alpha(0.4);
+        let expected = theme.tokens.input_selection_fill;
         for active in [false, true] {
             let style = theme.input(active);
             assert_eq!(style.selection_fill, expected, "active={active}");
             assert_ne!(
-                style.selection_fill,
-                theme.tokens.primary.multiply_alpha(0.4),
+                style.selection_fill, theme.tokens.primary,
                 "active={active}: overriding input_selection_fill alone must \
                  change the resolved selection fill even though primary is \
                  untouched"
+            );
+        }
+    }
+
+    /// #504: the resolved selection fill must be the theme's selection
+    /// color *as-is* — no `multiply_alpha` dampening — matching shadcn's
+    /// real `selection:bg-primary` (a solid block, no opacity suffix).
+    /// Pre-#504 this resolved to `input_selection_fill.multiply_alpha(0.4)`,
+    /// a translucent gray wash rather than a solid highlight.
+    #[test]
+    fn selection_fill_is_solid_not_alpha_dampened() {
+        let theme = WgpuTheme::default();
+        for active in [false, true] {
+            let style = theme.input(active);
+            assert_eq!(
+                style.selection_fill, theme.tokens.input_selection_fill,
+                "active={active}: selection_fill must equal input_selection_fill \
+                 verbatim, not a dampened fraction of it"
+            );
+        }
+    }
+
+    /// #504: selected text must recolor to `primary_foreground` — shadcn's
+    /// paired `selection:text-primary-foreground` recipe — not keep
+    /// painting the field's plain, unchanged `text_color`.
+    #[test]
+    fn selected_text_color_tracks_primary_foreground() {
+        let mut theme = WgpuTheme::default();
+        theme.tokens.primary_foreground = Color::rgba(0.3, 0.4, 0.5, 1.0);
+        for active in [false, true] {
+            let style = theme.input(active);
+            assert_eq!(
+                style.selected_text_color, theme.tokens.primary_foreground,
+                "active={active}"
+            );
+            assert_ne!(
+                style.selected_text_color, style.text_color,
+                "active={active}: selected text must recolor away from the \
+                 field's plain text_color"
             );
         }
     }

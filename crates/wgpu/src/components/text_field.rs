@@ -338,6 +338,51 @@ pub fn text_field_editable(
 
     label(scene, text_rect, text, text_style);
 
+    // #504: shadcn's real `::selection` recipe recolors the selected glyphs
+    // themselves (`selection:text-primary-foreground`), not just the fill
+    // behind them — paint the selected run a second time, in
+    // `selected_text_color`, directly on top of the plain-colored label
+    // above. `x0` (not `text_rect.origin.x`) anchors this second run so its
+    // own `TextAlign::Start` layout starts exactly where the selection
+    // highlight (and the first run's own glyphs) already does; the
+    // available width is clamped to `max_x` the same way `x1` above is, so
+    // this run's layout never wraps/ellipsizes against a narrower box than
+    // the one `text` was just measured/painted against.
+    if let Some((start, end)) = state.selection() {
+        // Both shipped `TextSystem` providers' line-breakers strip a run's
+        // own *leading* whitespace unconditionally (see `glyph_offsets`'
+        // own doc above, and `wrap_paragraph`/`wrap_paragraph_by_width`) —
+        // feeding this second `label` call a selection that starts with
+        // whitespace (e.g. selecting `" world"` out of `"hello world"`)
+        // would have it silently drop that leading space from *this* run
+        // only, shifting its "w" one space-width left of the base run's
+        // own "w" underneath. Skip past the selection's own leading
+        // whitespace (mirroring `glyph_offsets`' own trim) so this run's
+        // start lines up with where its first real glyph already sits.
+        let leading_ws_bytes: usize = text[start..end]
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .map(char::len_utf8)
+            .sum();
+        let selected_start = start + leading_ws_bytes;
+        if selected_start < end {
+            let x0 = x_for(selected_start);
+            let selected_style = TextStyle {
+                color: style.selected_text_color,
+                ..text_style
+            };
+            label(
+                scene,
+                Rect::new(
+                    Point::new(x0, text_rect.origin.y),
+                    Size::new((max_x - x0).max(0.0), text_rect.size.height),
+                ),
+                &text[selected_start..end],
+                selected_style,
+            );
+        }
+    }
+
     if let Some((start, end)) = state.composing() {
         let x0 = x_for(start);
         let x1 = x_for(end);
@@ -491,6 +536,144 @@ mod tests {
             .expect("selection highlight quad present");
         assert!(selection_quad.rect.origin.x >= rect.origin.x);
         assert!(selection_quad.rect.size.width > 0.0);
+    }
+
+    /// #504 regression: selected text must repaint in `selected_text_color`
+    /// (a second `Text` primitive over the selected run), not just sit under
+    /// an unchanged-color label with a highlight quad behind it.
+    #[test]
+    fn text_field_editable_recolors_selected_text() {
+        let mut scene = Scene::new(Size::new(240.0, 80.0));
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let mut state = TextEditState::new("hello");
+        state.move_home(false);
+        state.move_right(true);
+        state.move_right(true);
+        let style = theme.input(true);
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+        text_field_editable(
+            &mut scene,
+            editable_rect(),
+            &state,
+            style,
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
+
+        let recolored_run = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Text(t)
+                    if t.content == "he" && t.style.color == style.selected_text_color =>
+                {
+                    Some(t)
+                }
+                _ => None,
+            })
+            .next()
+            .expect("selected substring repainted in selected_text_color");
+        assert_eq!(recolored_run.style.color, style.selected_text_color);
+
+        // The full, unselected label underneath must still be present and
+        // still carry the plain `text_color` — the base run is not itself
+        // recolored, only overlaid.
+        assert!(scene.primitives.iter().any(|p| matches!(
+            p,
+            Primitive::Text(t) if t.content == "hello" && t.style.color == style.text_color
+        )));
+    }
+
+    /// #504 review regression: a selection that starts on whitespace (e.g.
+    /// `" cd"` out of `"ab cd"`) must position the recolored overlay run at
+    /// the *trimmed* selection start, not the raw one — both shipped
+    /// `TextSystem` providers' line-breakers strip a run's own leading
+    /// whitespace unconditionally (see `glyph_offsets`' doc comment), so
+    /// handing `" cd"` straight to `label` would have placed its "c" one
+    /// space-width left of where the base run's own "c" actually sits.
+    #[test]
+    fn text_field_editable_recolored_run_skips_selections_leading_whitespace() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = editable_rect();
+        let style = theme.input(true);
+
+        let mut scene_with_leading_space = Scene::new(Size::new(240.0, 80.0));
+        let mut state_with_leading_space = TextEditState::new("ab cd");
+        state_with_leading_space.move_home(false);
+        state_with_leading_space.move_right(false);
+        state_with_leading_space.move_right(false);
+        state_with_leading_space.move_right(true);
+        state_with_leading_space.move_right(true);
+        state_with_leading_space.move_right(true);
+        assert_eq!(
+            state_with_leading_space.selection(),
+            Some((2, 5)),
+            "fixture must select \" cd\" (byte range 2..5) for this test to \
+             mean anything"
+        );
+        text_field_editable(
+            &mut scene_with_leading_space,
+            rect,
+            &state_with_leading_space,
+            style,
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
+
+        let mut scene_trimmed = Scene::new(Size::new(240.0, 80.0));
+        let mut state_trimmed = TextEditState::new("ab cd");
+        state_trimmed.move_home(false);
+        state_trimmed.move_right(false);
+        state_trimmed.move_right(false);
+        state_trimmed.move_right(false);
+        state_trimmed.move_right(true);
+        state_trimmed.move_right(true);
+        assert_eq!(
+            state_trimmed.selection(),
+            Some((3, 5)),
+            "fixture must select \"cd\" (byte range 3..5) for this test to \
+             mean anything"
+        );
+        text_field_editable(
+            &mut scene_trimmed,
+            rect,
+            &state_trimmed,
+            style,
+            &text_system,
+            FontId::BITMAP,
+            true,
+        );
+
+        let recolored_x = |scene: &Scene| -> f32 {
+            scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Text(t)
+                        if t.content == "cd" && t.style.color == style.selected_text_color =>
+                    {
+                        Some(t.rect.origin.x)
+                    }
+                    _ => None,
+                })
+                .next()
+                .expect("recolored \"cd\" run present")
+        };
+
+        assert_eq!(
+            recolored_x(&scene_with_leading_space),
+            recolored_x(&scene_trimmed),
+            "the recolored run must start at the same x whether the raw \
+             selection included a leading space or not"
+        );
     }
 
     #[test]
