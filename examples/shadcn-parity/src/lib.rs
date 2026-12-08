@@ -1739,25 +1739,35 @@ mod tests {
              margin, not just barely — box height={}, content length={content_len}",
             scroll_area_rect.size.height,
         );
-        // #505: each row's own spec is `.parity-scroll-item`'s `py-2 px-3`
-        // (0.5rem = 8px top/bottom padding) around `text-sm` (14px) content
-        // — whose real shadcn line-height is 20px (`--text-sm--line-
-        // height: calc(1.25 / 0.875)`, the same ratio `WgpuTheme::
-        // input_text_style_for_width`'s own desktop branch already
-        // documents), not a flat `font_size * 1.25` (17.5px). Each row's
-        // rect height is therefore `20.0 + 8.0 * 2.0` = 36px — content_len
-        // is ten of these back to back (border-bottom hairlines paint
-        // *inset* within a row's own rect, per `render_text_borders`, so
-        // they add no extra height of their own). #505's own regression
-        // was this row pitch landing at a too-tight 33.5px (17.5 + 16),
-        // visibly squeezing an extra row into the same 192px box.
-        const EXPECTED_ROW_HEIGHT_PX: f32 = 36.0;
-        let row_height = content_len / 10.0;
+        // #505 review round 1 fix: each row's own spec is
+        // `.parity-scroll-item`'s `py-2 px-3` (0.5rem = 8px top/bottom
+        // padding) around 14px content with *no* explicit line-height of
+        // its own — it inherits `tokens.css`'s `body { font-size: 14px;
+        // line-height: 1.5 }` baseline (a unitless ratio CSS recomputes
+        // per descendant, landing at `14.0 * 1.5 = 21.0`), not shadcn's
+        // Tailwind `text-sm` recipe's `20.0` (`--text-sm--line-height:
+        // calc(1.25 / 0.875)`, which only governs `WgpuTheme::
+        // input_text_style_for_width`'s own distinct `.text-field.parity-
+        // input` rule) nor the flat `font_size * 1.25` catch-all's `17.5`.
+        // A row's own box also carries its `border-b` hairline as *extra*
+        // height (CSS always grows an auto-height box by its border
+        // thickness — `text_border_insets_px`), so 9 of these 10 rows
+        // (every one but the last, which has no `border-b`) are taller
+        // than a plain `21.0 + 8.0 * 2.0 = 37.0`: `37.0 + 1.0 = 38.0`.
+        // content_len is 9 bordered rows + 1 unbordered one back to back:
+        // `9.0 * 38.0 + 37.0 = 379.0` — matching the reference's own
+        // measured total for this exact row count, not just a per-row
+        // formula checked in isolation. #505's own regression (both round
+        // 1's first attempt and the original bug) landed short of this:
+        // the original bug's flat 33.5px/row (17.5 + 16, no border
+        // contribution) totalled 335px; round 1's `20.0`-ratio fix without
+        // the border contribution totalled 360px.
+        const EXPECTED_CONTENT_LEN_PX: f32 = 379.0;
         assert!(
-            (row_height - EXPECTED_ROW_HEIGHT_PX).abs() < 0.5,
-            "row pitch must match the fixture's own `text-sm`/`py-2` spec \
-             ({EXPECTED_ROW_HEIGHT_PX}px/row), got {row_height}px/row \
-             (content_len={content_len})"
+            (content_len - EXPECTED_CONTENT_LEN_PX).abs() < 0.5,
+            "row pitch must match the fixture's own spec (9 × 38px \
+             bordered rows + 1 × 37px unbordered last row = \
+             {EXPECTED_CONTENT_LEN_PX}px total), got {content_len}px"
         );
 
         // Font (#374 root cause #2): every button label must survive as a

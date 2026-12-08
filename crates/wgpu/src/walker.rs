@@ -611,7 +611,17 @@ impl WgpuLeafMeasure<'_> {
         } else {
             TextAlign::Start
         };
-        self.measure_sized_text(content, font_size, line_height, align, max_width_px, weight)
+        let mut measured =
+            self.measure_sized_text(content, font_size, line_height, align, max_width_px, weight);
+        // #505 review follow-up: a CSS border always grows an auto-height
+        // box's total height (it sits outside the padding, not inside the
+        // content area) — `render_text_borders`' hairline paints *within*
+        // whatever rect it's handed, so without this the leaf's own
+        // reserved box never had room for it; see `text_border_insets_px`.
+        let (border_top, border_bottom) =
+            text_border_insets_px(style, self.theme.tokens.spacing.stroke_width_hairline);
+        measured.size.height += border_top + border_bottom;
+        measured
     }
 
     /// [`Self::measure_text_inner`]'s glyph-layout core, factored out (#437)
@@ -1952,9 +1962,21 @@ fn render_text(
     let inner_width = measured_content_width.unwrap_or_else(|| {
         (rect.size.width - pad_x * 2.0 + mikui_layout::WIDTH_RECOVERY_EPSILON_PX).max(0.0)
     });
+    // #505 review follow-up: `rect`'s own height was grown by
+    // `text_border_insets_px` (mirrored here, same theme-sourced hairline
+    // width) to make room for the border this leaf paints below — the
+    // content/glyph area must stay inset past *that* too, on top of the
+    // padding, or the glyphs would stretch into the space the border
+    // reserved rather than the border sitting outside the padding box the
+    // way CSS's own auto-height border-box model does.
+    let (border_top, border_bottom) =
+        text_border_insets_px(style, ctx.theme.tokens.spacing.stroke_width_hairline);
     let content_rect = Rect::new(
-        Point::new(rect.origin.x + pad_x, rect.origin.y + pad_y),
-        Size::new(inner_width, (rect.size.height - pad_y * 2.0).max(0.0)),
+        Point::new(rect.origin.x + pad_x, rect.origin.y + pad_y + border_top),
+        Size::new(
+            inner_width,
+            (rect.size.height - pad_y * 2.0 - border_top - border_bottom).max(0.0),
+        ),
     );
 
     // #179: `rect`'s height already reserves exactly as many lines as the
@@ -2642,23 +2664,49 @@ fn resolved_font_weight(style: &ResolvedStyle) -> FontWeight {
 }
 
 /// Resolves a generic `Text` leaf's line height from its font size (#505).
-/// `font_size * 1.25` is a reasonable catch-all, but shadcn's own
-/// `--text-sm--line-height: calc(1.25 / 0.875)` (`WgpuTheme::
-/// input_text_style_for_width`'s own documented desktop branch, 14px /
-/// 20px, carries the same ratio) is *not* a flat 1.25 — it lands at
-/// `20.0`, not `17.5`. Every `Text` leaf sized `text-sm` (`TextSize::Sm`)
-/// or `TextVariant::Caption`/`Label` resolves to this same 14px, so this
-/// special-cases exactly that font size rather than changing the
-/// catch-all ratio for every other size too (#505's own regression was a
-/// list row's `text-sm` line pitch, not headings/body copy, which stay on
-/// the pre-existing approximation).
+/// `font_size * 1.25` is a reasonable catch-all, but a plain `Text` leaf at
+/// 14px (`TextSize::Sm`, or `TextVariant::Caption`/`Label`) does *not* use
+/// shadcn's Tailwind `text-sm` recipe (`--text-sm--line-height: calc(1.25 /
+/// 0.875)`, 20px) — that ratio is specific to `WgpuTheme::
+/// input_text_style_for_width`'s own narrower `.text-field.parity-input`
+/// rule (#505 review round 1 conflated the two). A bare `Text` leaf instead
+/// inherits `examples/shadcn-parity/tokens.css`'s own `body { font-size:
+/// 14px; line-height: 1.5 }` baseline — a *unitless* line-height, which CSS
+/// recomputes against each descendant's own font-size rather than fixing it
+/// once at the ancestor's — landing at `14.0 * 1.5 = 21.0`, not `20.0` or
+/// the flat-1.25 catch-all's `17.5`. This special-cases exactly that font
+/// size rather than changing the catch-all ratio for every other size too
+/// (#505's own regression was a list row's line pitch, not headings/body
+/// copy, which stay on the pre-existing approximation).
 fn text_line_height_px(font_size_px: f32) -> f32 {
     const TEXT_SM_PX: f32 = 14.0;
-    const TEXT_SM_LINE_HEIGHT_PX: f32 = 20.0;
+    const TEXT_SM_LINE_HEIGHT_PX: f32 = 21.0;
     if (font_size_px - TEXT_SM_PX).abs() < f32::EPSILON {
         return TEXT_SM_LINE_HEIGHT_PX;
     }
     (font_size_px * 1.25).max(font_size_px + 2.0)
+}
+
+/// `(top_inset, bottom_inset)` a `Text` leaf's own `border`/`border-t`/
+/// `border-b` adds to its box's *total* height (#505 review follow-up):
+/// real CSS always grows an auto-height box by its border thickness (the
+/// border sits outside the padding, not inside the content area), so a
+/// bordered row is taller than an otherwise-identical unbordered one —
+/// `examples/shadcn-parity`'s own 10-row `ScrollArea` fixture is exactly
+/// this case (9 `border-b` rows + 1 last row with none). `style.border`
+/// (all sides) counts as both edges, mirroring `render_text_borders`'s own
+/// "`border` wins outright over the two directional flags" precedence.
+fn text_border_insets_px(style: &ResolvedStyle, hairline_px: f32) -> (f32, f32) {
+    if style.border {
+        return (hairline_px, hairline_px);
+    }
+    let top = if style.border_top { hairline_px } else { 0.0 };
+    let bottom = if style.border_bottom {
+        hairline_px
+    } else {
+        0.0
+    };
+    (top, bottom)
 }
 
 fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
@@ -3034,6 +3082,52 @@ mod tests {
         );
     }
 
+    /// #505 review follow-up: a bare 14px `Text` leaf's line height must
+    /// be `21.0` (`tokens.css`'s own inherited `body { line-height: 1.5 }`
+    /// baseline, `14.0 * 1.5`), not `20.0` (shadcn's Tailwind `text-sm`
+    /// recipe, which only governs `WgpuTheme::input_text_style_for_width`'s
+    /// own distinct rule) nor the flat-1.25 catch-all's `17.5`. Every other
+    /// font size must stay on that pre-existing catch-all, unaffected.
+    #[test]
+    fn text_line_height_px_special_cases_14px_to_the_body_baseline_ratio() {
+        assert_eq!(text_line_height_px(14.0), 21.0);
+        assert_eq!(
+            text_line_height_px(16.0),
+            20.0,
+            "16px stays on font_size * 1.25"
+        );
+        assert_eq!(
+            text_line_height_px(32.0),
+            40.0,
+            "32px stays on font_size * 1.25"
+        );
+    }
+
+    /// #505 review follow-up: `text_border_insets_px` must add the
+    /// hairline to exactly the edges a `Text` leaf's own `border-t`/
+    /// `border-b` name (and both, for the all-sides `border` flag), never
+    /// the other, and nothing at all when neither is set.
+    #[test]
+    fn text_border_insets_px_resolves_the_right_edges() {
+        let hairline = 1.0;
+        let mut style = ResolvedStyle::default();
+        assert_eq!(text_border_insets_px(&style, hairline), (0.0, 0.0));
+
+        style.border_bottom = true;
+        assert_eq!(text_border_insets_px(&style, hairline), (0.0, hairline));
+
+        style.border_bottom = false;
+        style.border_top = true;
+        assert_eq!(text_border_insets_px(&style, hairline), (hairline, 0.0));
+
+        style.border_top = false;
+        style.border = true;
+        assert_eq!(
+            text_border_insets_px(&style, hairline),
+            (hairline, hairline)
+        );
+    }
+
     fn texts_first_node(core: &CoreMikui) -> NodeId {
         let root = core.tree().get(core.tree().root()).expect("root");
         root.children[0]
@@ -3082,15 +3176,23 @@ mod tests {
         // based tests are where that stops holding — see the `Text` arm's
         // own doc comment). Height carries no such epsilon, so it stays
         // exact.
-        assert!(
-            (glyph_rect.size.width - (layout_rect.size.width - PAD_X * 2.0)).abs() < 0.1
-                && (glyph_rect.size.height - (layout_rect.size.height - PAD_Y * 2.0)).abs() < 0.01,
-            "the glyph rect must shrink by the padding on both axes too: \
-             layout={layout_rect:?}, glyph={glyph_rect:?}"
-        );
-
         let theme = WgpuTheme::default();
         let hairline = theme.tokens.spacing.stroke_width_hairline;
+        // #505 review follow-up: `border-b` now also grows the leaf's own
+        // laid-out box by `hairline` (a CSS auto-height box's border sits
+        // outside its padding, not inside the content area — see
+        // `text_border_insets_px`), so the glyph rect shrinks by the
+        // padding *and* this border inset, not padding alone.
+        assert!(
+            (glyph_rect.size.width - (layout_rect.size.width - PAD_X * 2.0)).abs() < 0.1
+                && (glyph_rect.size.height - (layout_rect.size.height - PAD_Y * 2.0 - hairline))
+                    .abs()
+                    < 0.01,
+            "the glyph rect must shrink by the padding (both axes) and the \
+             border-b inset (height only) too: layout={layout_rect:?}, \
+             glyph={glyph_rect:?}"
+        );
+
         let border_color = theme.tokens.border;
         let bottom_quad = out
             .scene
