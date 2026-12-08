@@ -132,7 +132,7 @@ use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings}
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
     card, emit_focus_ring, emit_inset_focus_ring, image as render_image_primitive, scroll_area,
-    DISABLED_ALPHA_FACTOR, MIN_TOUCH_TARGET_PX,
+    DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
@@ -2004,15 +2004,21 @@ fn render_button(
     // #388: the real keyboard Tab-focus cycle (`WgpuApp::apply_tab_press`)
     // threads its current node through `ctx.focused_node`, same pattern as
     // `hovered_node`/`armed_node` above — paint the variant's own
-    // `focus_ring_color` outset from the button exactly the way
-    // `components::button::button_with`'s caller-supplied `focused` flag
-    // already does (`emit_focus_ring`), just driven by this real signal
-    // instead. A disabled button is never in the Tab order
+    // `focus_ring_color`, at the shadcn `ring/50` halo alpha
+    // (`FOCUS_RING_HALO_ALPHA`, #480), flush outside the button exactly
+    // the way `components::button::button_with`'s caller-supplied
+    // `focused` flag already does (`emit_focus_ring`), just driven by
+    // this real signal instead. A disabled button is never in the Tab order
     // (`WgpuApp::focus_order` checks `ButtonProps::disabled` directly), but
     // the check is kept here too so this paint path can never show a ring a
     // disabled button structurally cannot have focused in the first place.
     if !button.disabled && ctx.focused_node == Some(node.id) {
-        emit_focus_ring(ctx.scene, rect, style.corner_radius, style.focus_ring_color);
+        emit_focus_ring(
+            ctx.scene,
+            rect,
+            style.corner_radius,
+            style.focus_ring_color.multiply_alpha(FOCUS_RING_HALO_ALPHA),
+        );
     }
 
     let label_style = TextStyle {
@@ -2084,6 +2090,17 @@ fn render_button(
         rect,
     });
 }
+
+/// Alpha shadcn's own invalid-and-focused `Input`/`TextField` ring is
+/// composited at (`aria-invalid:ring-destructive/20`, #394/#480) —
+/// distinct from [`FOCUS_RING_HALO_ALPHA`]'s plain `ring/50`: an invalid
+/// field's ring tints `destructive`, not `--ring`, and at a lower alpha.
+/// shadcn brightens this to 40% under `.dark`
+/// (`dark:aria-invalid:ring-destructive/40`, see `crates/web/styles.css`'s
+/// DOM twin) — `WgpuTheme` has no light/dark flag to pick between the two
+/// (see `ThemeTokens::input_idle_fill_opacity`'s doc comment), so
+/// [`render_text_field`] always uses this lower, light-mode value.
+const INPUT_INVALID_FOCUS_RING_ALPHA: f32 = 0.2;
 
 /// Renders [`mikui_runtime::NodeKind::TextField`] (#312): `mikui-wgpu` as a
 /// *renderer of the contract's representation*, reusing the exact
@@ -2198,6 +2215,35 @@ fn render_text_field(
         ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         show_caret,
     );
+
+    // #480: a focused field additively halos its own edge, the same shape
+    // `render_button` already draws via `emit_focus_ring` — matching
+    // shadcn's `focus-visible:border-ring focus-visible:ring-ring/50`
+    // convention (the *field's own* border-color switch, above in
+    // `style.stroke`, plus a separate outer ring — not a single flat
+    // border-color swap with no additive ring at all). An invalid field
+    // tints the ring `destructive` at `INPUT_INVALID_FOCUS_RING_ALPHA`
+    // instead (shadcn's `aria-invalid:ring-destructive/20`, #394's own
+    // DOM analogue in `crates/web/styles.css`), not the ordinary `--ring`
+    // color, so a focused invalid field never paints the ordinary ring on
+    // top of its destructive border. Scaled by `ctx.focus_ring_fade_delta`
+    // so the halo fades in alongside the border-color switch (#457)
+    // rather than snapping in a step the border itself doesn't.
+    if focused {
+        let (ring_color, ring_alpha) = if field.invalid {
+            (theme.tokens.destructive, INPUT_INVALID_FOCUS_RING_ALPHA)
+        } else {
+            (theme.tokens.primary_ring, FOCUS_RING_HALO_ALPHA)
+        };
+        emit_focus_ring(
+            ctx.scene,
+            rect,
+            style.corner_radius,
+            ring_color
+                .with_alpha(ring_alpha)
+                .multiply_alpha(ctx.focus_ring_fade_delta),
+        );
+    }
 
     // The placeholder is never part of `TextEditState` (#185's logical
     // model has no notion of one) — painted separately, only while the
@@ -4769,7 +4815,9 @@ mod tests {
 
     /// The caret only paints while the node is the tree's
     /// `focused_text_field` — matching a real `<input>` that draws no
-    /// caret once it loses focus.
+    /// caret once it loses focus. `walk`'s default `focus_ring_fade_delta`
+    /// (1.0, fully faded in) also means focusing adds the #480 halo ring
+    /// alongside the caret bar — two extra quads, not one.
     #[test]
     fn caret_paints_only_while_the_field_is_focused() {
         let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
@@ -4794,8 +4842,9 @@ mod tests {
 
         assert_eq!(
             focused_quads,
-            unfocused_quads + 1,
-            "focus must add exactly one quad (the caret bar) over the unfocused box"
+            unfocused_quads + 2,
+            "focus must add exactly two quads over the unfocused box: the \
+             caret bar and the #480 halo ring"
         );
     }
 
@@ -4897,9 +4946,158 @@ mod tests {
             .filter(|p| matches!(p, Primitive::Quad(_)))
             .count();
         assert_eq!(
-            quads, 1,
-            "a focused field must still omit the caret bar while the blink phase is off"
+            quads, 2,
+            "a focused field must still omit the caret bar while the blink phase is off \
+             (box + the #480 halo ring, no caret)"
         );
+    }
+
+    /// #480: a focused field additively halos its own edge — a second
+    /// `Quad` outside the field's own box — mirroring
+    /// `focused_node_paints_the_buttons_focus_ring`'s acceptance for
+    /// `Button`. An unfocused field never emits it.
+    #[test]
+    fn text_field_focus_ring_only_renders_when_focused() {
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let field = texts_first_node(&core);
+
+        let unfocused_out = walk(&core);
+        let box_rect = unfocused_out.hit_tests[0].rect;
+
+        core.tree_mut().focus_text_field(field);
+        let focused_out = walk(&core);
+
+        let ring = focused_out
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if q.rect != box_rect && q.fill == Color::TRANSPARENT => {
+                    Some(*q)
+                }
+                _ => None,
+            })
+            .expect("focused field must emit a ring Quad outside its own rect");
+        assert!(
+            ring.rect.origin.x < box_rect.origin.x && ring.rect.origin.y < box_rect.origin.y,
+            "the ring must be outset from the field, not drawn on top of it"
+        );
+        assert!(ring.stroke.is_some(), "the ring must stroke");
+
+        let unfocused_has_ring = unfocused_out
+            .scene
+            .primitives
+            .iter()
+            .any(|p| matches!(p, Primitive::Quad(q) if q.rect != box_rect && q.fill == Color::TRANSPARENT));
+        assert!(
+            !unfocused_has_ring,
+            "an unfocused field must never emit the halo ring"
+        );
+    }
+
+    /// #480/#394: a focused *invalid* field's ring tints `destructive` at
+    /// [`INPUT_INVALID_FOCUS_RING_ALPHA`], not the ordinary `--ring` color
+    /// a valid focused field's ring uses — shadcn's
+    /// `aria-invalid:ring-destructive/20` convention, distinct from the
+    /// destructive *border* `invalid_text_field_uses_the_destructive_
+    /// stroke_color` already covers (that one applies regardless of
+    /// focus; this is the additive ring, focus-only).
+    #[test]
+    fn text_field_focus_ring_tints_destructive_when_invalid() {
+        fn focused_ring_stroke(core: &mut CoreMikui) -> Stroke {
+            let field = texts_first_node(core);
+            core.tree_mut().focus_text_field(field);
+            let out = walk(core);
+            let box_rect = out.hit_tests[0].rect;
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.rect != box_rect && q.fill == Color::TRANSPARENT => {
+                        q.stroke
+                    }
+                    _ => None,
+                })
+                .expect("focused field must emit a ring")
+        }
+
+        let mut valid_core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let valid_ring = focused_ring_stroke(&mut valid_core);
+
+        let mut invalid_core =
+            CoreMikui::new().child(mikui_core::components::TextField::new("hi").invalid(true));
+        let invalid_ring = focused_ring_stroke(&mut invalid_core);
+
+        let theme = WgpuTheme::default();
+        assert_eq!(
+            valid_ring.color,
+            theme.tokens.primary_ring.with_alpha(FOCUS_RING_HALO_ALPHA),
+            "a valid focused field's ring must tint the ordinary --ring color"
+        );
+        assert_eq!(
+            invalid_ring.color,
+            theme
+                .tokens
+                .destructive
+                .with_alpha(INPUT_INVALID_FOCUS_RING_ALPHA),
+            "an invalid focused field's ring must tint destructive instead, \
+             matching shadcn's aria-invalid:ring-destructive/20"
+        );
+    }
+
+    /// #480: the halo ring fades in alongside the border-color switch
+    /// (#457) rather than snapping to full alpha the instant focus lands
+    /// — `0.0` must paint it fully transparent (same as not emitting a
+    /// ring at all, visually), `1.0` the full `FOCUS_RING_HALO_ALPHA`, and
+    /// a midpoint strictly between the two.
+    #[test]
+    fn text_field_focus_ring_alpha_scales_with_fade_delta() {
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let field = texts_first_node(&core);
+        core.tree_mut().focus_text_field(field);
+        let box_rect = walk(&core).hit_tests[0].rect;
+
+        let ring_alpha_at = |delta: f32| {
+            let registry = WgpuRendererRegistry::with_defaults();
+            let text_system = BitmapTextSystem::new();
+            let options = WalkOptions {
+                viewport: Size::new(800.0, 600.0),
+                theme: WgpuTheme::default(),
+                text_system: &text_system,
+                slug_font_id: None,
+                slug_font_id_bold: None,
+                slug_font_id_medium: None,
+                caret_visible: true,
+                focus_ring_fade_delta: delta,
+                scroll_offsets: &HashMap::new(),
+                hovered_node: None,
+                armed_node: None,
+                focused_node: None,
+            };
+            let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.rect != box_rect && q.fill == Color::TRANSPARENT => {
+                        q.stroke
+                    }
+                    _ => None,
+                })
+                .expect("focused field must emit a ring")
+                .color
+                .a
+        };
+
+        assert_eq!(
+            ring_alpha_at(0.0),
+            0.0,
+            "delta 0.0 is the fade's start: fully transparent"
+        );
+        let full_alpha = ring_alpha_at(1.0);
+        assert!(full_alpha > 0.0, "delta 1.0 must paint a visible ring");
+        let mid_alpha = ring_alpha_at(0.5);
+        assert!(mid_alpha > 0.0 && mid_alpha < full_alpha);
     }
 
     /// #351 regression: before the walker's `NodeKind::TextField` arm
