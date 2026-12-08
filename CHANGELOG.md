@@ -918,12 +918,14 @@ breaking changes can land on minor bumps).
   just the falloff beyond it) across multiple layers reconstructs the
   same alpha in ideal float math, but this renderer's real sequential
   8-bit blending doesn't always reconstruct what one step would have. A
-  fourth round's own pinned invariant (every shipped `card_shadow`/
+  pinned invariant added for that round (every shipped `card_shadow`/
   `shadow` — #463 — token, on both default theme surfaces, must never
   read fainter inside `spread` than `main`'s pre-#481 single layer did)
   confirmed this on real CI Lavapipe hardware for the light-theme
   `card_shadow` and `shadow` tokens specifically (dark theme passed both
-  times). The fix: the core is now `emit_shadow`'s own separate, single,
+  times, but vacuously — its own byte is already at this renderer's `1`
+  floor and can't move further regardless of layer count). The fix: the
+  core is now `emit_shadow`'s own separate, single,
   un-split layer at the full `effective_alpha` — bit-identical in
   mechanism to the pre-#481 `blur_radius: 0.0` shape, so it can no longer
   regress by construction — and only the falloff *beyond* `spread` is

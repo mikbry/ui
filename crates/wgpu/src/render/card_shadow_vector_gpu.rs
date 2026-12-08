@@ -464,18 +464,27 @@ fn render_shadow_only(shadow: Shadow, clear: wgpu::Color) -> Vec<u8> {
 /// largest ring count whose own per-ring alpha still clears an
 /// 8-bit-precision floor (3, for this exact `effective_alpha`, not the
 /// full 8), falling back to as few as one ring once more would each be
-/// too faint. (#481 round 4 later gave the *core* its own unconditional
-/// single-layer guarantee independent of this floor entirely — see
-/// `components::shadow::emit_shadow`'s own doc — so this floor now only
-/// ever protects the falloff gradient, never the core.)
+/// too faint.
 ///
 /// This is the actual GPU render + readback the review asked for, not
 /// just a reconstruction from emitted geometry — `shadow.rs`'s own
 /// CPU-only `composite_alpha_inside_the_spread_core_is_unaffected_by_a_
 /// small_blur_radius` test already covers round 1's "spread shouldn't
-/// taper with blur" regression at the geometry level; this one proves
-/// round 3's "a faint shadow shouldn't quietly vanish" fix survives this
-/// renderer's real 8-bit quantization, not just idealized float math.
+/// taper with blur" regression at the geometry level.
+///
+/// **#481 round 4 note**: both probe points below (`probe_x`/`probe_y`
+/// and `spread_edge_x`) sit at or inside `spread` (`2.0`), which after
+/// round 4's core/ring restructure is always covered by the core's own
+/// unconditional single, un-split layer — never by a ring, regardless of
+/// what `safe_layer_count` returns. So on real GPU hardware this test
+/// now only proves the *core* stays visible (true unconditionally, by
+/// construction, independent of this fix entirely) — it no longer
+/// exercises `safe_layer_count`'s own ring-floor logic at all. The actual
+/// evidence for that floor is `shadow.rs`'s CPU-only
+/// `safe_layer_count_falls_back_for_a_faint_shadow_but_not_a_loud_one`,
+/// which asserts the chosen ring count and per-ring alpha directly
+/// rather than reading back a point this renderer can no longer place
+/// outside the core.
 #[test]
 fn faint_shadow_stays_visible_across_the_blur_radius_zero_to_positive_transition() {
     let rect = test_rect();
@@ -715,26 +724,34 @@ fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surfa
 /// band with no gradient at all beyond `spread`. The four
 /// `layered_*_never_reads_fainter_...` tests above only probe points at
 /// or inside the core (they exist to pin the core, not the falloff); this
-/// one probes three points strictly beyond it, on the real light-theme
+/// one probes points strictly beyond it, on the real light-theme
 /// `card_shadow` token (`spread: 2.0, blur_radius: 10.0,
 /// effective_alpha: 0.21`, `layers: 8` — well above `safe_layer_count`'s
 /// floor, so every ring is active), to prove the falloff is still a real
-/// gradient, not a second flat band:
+/// gradient, not a second flat band.
 ///
-/// - `distance: 3` sits under 6 of the 8 rings (their own outer radii —
-///   `2 + 3.5 * (8-step)/8` for `step` 0..8 — are `[2.4375, 2.875,
-///   3.3125, 3.75, 4.1875, 4.625, 5.0625, 5.5]`; 6 of those 8 are `>= 3`).
-/// - `distance: 5` sits under only 2 of them (`5.0625`, `5.5`).
-/// - `distance: 6` sits beyond all 8 (`5.5` is the widest) — background,
-///   untouched.
+/// `texel(..., right_edge + distance, ...)` samples the *pixel* at that
+/// integer offset, whose own sampling center sits at `distance + 0.5`
+/// from the rect's own edge (`right_edge` itself lands exactly on a pixel
+/// boundary, per `test_rect`). The 8 rings' own outer radii — `2 + 3.5 *
+/// (8-step)/8` for `step` 0..8 — are `[2.4375, 2.875, 3.3125, 3.75,
+/// 4.1875, 4.625, 5.0625, 5.5]`, so:
+///
+/// - `distance: 3` → center `3.5`, under 5 of the 8 rings (`>= 3.5`).
+/// - `distance: 4` → center `4.5`, under only 3 of them (`>= 4.5`).
+/// - `distance: 6` → center `6.5`, beyond all 8 (`5.5` is the widest) —
+///   background, untouched. (`distance: 5`'s own center, `5.5`, lands
+///   exactly on the outermost ring's own edge — a half-covered,
+///   antialiased pixel — so it's deliberately not probed here.)
 ///
 /// A real gradient must read strictly darker at `distance: 3` than at
-/// `distance: 5` (more overlapping rings), strictly darker there than
+/// `distance: 4` (more overlapping rings), strictly darker there than
 /// `distance: 6` (background) — and, the direct falloff-vs-flat-band
-/// comparison, strictly *lighter* at `distance: 5` than the pre-#481
-/// single flat rect at the same point (that old shape was uniformly at
-/// the full `effective_alpha` everywhere out to `expand_amount`, with
-/// nothing lighter at its own edge than at its center).
+/// comparison, strictly *lighter* at `distance: 4` than the pre-#481
+/// single flat rect at the same point (that old shape's `expand_amount`,
+/// `5.5`, fully covers `distance: 4`'s own center at `4.5` too, at the
+/// *same* full `effective_alpha` it painted everywhere out to its own
+/// edge — nothing lighter near its edge than at its center).
 #[test]
 fn layered_card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
     let theme = light_surface_theme();
@@ -783,24 +800,25 @@ fn layered_card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
     let background = new_at(20); // far past even the old flat rect's own edge.
 
     let new3 = new_at(3);
-    let new5 = new_at(5);
+    let new4 = new_at(4);
     let new6 = new_at(6);
-    let old5 = old_at(5);
+    let old4 = old_at(4);
 
     eprintln!(
-        "falloff gradient: new@3={new3} new@5={new5} new@6={new6} old@5={old5} \
+        "falloff gradient: new@3={new3} new@4={new4} new@6={new6} old@4={old4} \
          background={background}"
     );
 
     assert!(
-        new3 < new5,
-        "distance 3 (under 6 rings) must read darker than distance 5 \
-         (under only 2) — got new@3={new3}, new@5={new5}"
+        new3 < new4,
+        "distance 3 (center 3.5, under 5 rings) must read darker than \
+         distance 4 (center 4.5, under only 3) — got new@3={new3}, \
+         new@4={new4}"
     );
     assert!(
-        new5 < new6,
-        "distance 5 (under 2 rings) must read darker than distance 6 \
-         (under none, background) — got new@5={new5}, new@6={new6}"
+        new4 < new6,
+        "distance 4 (under 3 rings) must read darker than distance 6 \
+         (under none, background) — got new@4={new4}, new@6={new6}"
     );
     assert_eq!(
         new6, background,
@@ -808,10 +826,10 @@ fn layered_card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
          read as plain background, got {new6}, background {background}"
     );
     assert!(
-        new5 > old5,
-        "the falloff at distance 5 must read *lighter* than the pre-#481 \
+        new4 > old4,
+        "the falloff at distance 4 must read *lighter* than the pre-#481 \
          flat rect did at the same point — a flat band has no falloff, so \
          this is the direct proof #481's own shape fix still holds — got \
-         new@5={new5}, old (flat) @5={old5}"
+         new@4={new4}, old (flat) @4={old4}"
     );
 }
