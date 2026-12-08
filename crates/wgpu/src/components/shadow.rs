@@ -60,10 +60,12 @@ pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
 /// one further out, which sits inside only the widest one or two. 8 is
 /// enough steps to read as a soft gradient rather than visible banding at
 /// typical card/panel/toast shadow sizes, without the triangle/path-count
-/// cost of a much higher count. `pub(crate)` so the call sites that assert
-/// an exact path count for an elevated/shadowed component (`card.rs`,
-/// `walker.rs`, `card_shadow_vector_gpu.rs`) can derive it from here
-/// instead of duplicating the literal `8`.
+/// cost of a much higher count. This is a ceiling, not always the actual
+/// count — see [`safe_layer_count`] for when fewer are used instead.
+/// `pub(crate)` so [`safe_layer_count`]/[`layer_count_for`] (the seam the
+/// call sites that assert an exact path count for an elevated/shadowed
+/// component — `card.rs`, `walker.rs`, `card_shadow_vector_gpu.rs` — use)
+/// can read the ceiling from here instead of duplicating the literal `8`.
 #[cfg(feature = "slug")]
 pub(crate) const BLUR_LAYERS: u32 = 8;
 
@@ -81,6 +83,72 @@ pub(crate) const BLUR_LAYERS: u32 = 8;
 #[cfg(feature = "slug")]
 fn layer_alpha(effective_alpha: f32, layers: u32) -> f32 {
     1.0 - (1.0 - effective_alpha).powf(1.0 / layers as f32)
+}
+
+/// Minimum per-layer alpha floor (#481 round 3, PR #490 review): the
+/// renderer composites into an 8-bit-per-channel target, which rounds
+/// every blend step to the nearest `1/255` — `round(255 * (1 - a))` only
+/// moves away from an untouched `255` destination once `a` clears roughly
+/// `0.5/255`. Splitting one visible `effective_alpha` across
+/// [`BLUR_LAYERS`] identically-sized layers can push every single layer's
+/// own alpha *below* that threshold even though the total, blended in one
+/// step, would have stayed visible — reproduced by the review for
+/// `effective_alpha ≈ 0.012` (`color.a: 0.02`): 8 equal layers each round
+/// away to nothing, while the same alpha in one step still visibly darkens
+/// the pixel. A full `1/255` — a whole unit of this format's own
+/// precision, double the bare rounding threshold — is the floor
+/// [`safe_layer_count`] holds every chosen layer's own alpha above. Same
+/// 8-bit-precision family as #464 (`INTERMEDIATE_FORMAT`'s broader linear
+/// precision wall, tracked separately); this floor only stops *this* fix's
+/// own layering from quietly erasing an otherwise-visible shadow.
+#[cfg(feature = "slug")]
+const MIN_LAYER_ALPHA: f32 = 1.0 / 255.0;
+
+/// The largest layer count in `1..=max_layers` whose own [`layer_alpha`]
+/// still clears [`MIN_LAYER_ALPHA`] — the most gradient steps
+/// `effective_alpha` can be safely split into before any single step
+/// rounds away to nothing on an 8-bit target (see [`MIN_LAYER_ALPHA`]).
+/// Always at least `1`: a single layer at the full `effective_alpha` is
+/// exactly what `emit_shadow` shipped before #481 (already calibrated,
+/// already proven visible by #430/#442's own CI pixel reads), so this
+/// never regresses below that historical floor no matter how faint
+/// `effective_alpha` is — the softer gradient #481 adds is only ever
+/// layered *on top of* that guarantee, never instead of it.
+///
+/// Solves `1 - (1 - effective_alpha)^(1/n) >= MIN_LAYER_ALPHA` for the
+/// largest integer `n`: taking logs of both sides of the rearranged `(1 -
+/// effective_alpha)^(1/n) <= 1 - MIN_LAYER_ALPHA` gives `n <= ln(1 -
+/// effective_alpha) / ln(1 - MIN_LAYER_ALPHA)` (both logs are negative, so
+/// the ratio itself is positive).
+#[cfg(feature = "slug")]
+fn safe_layer_count(effective_alpha: f32, max_layers: u32) -> u32 {
+    if effective_alpha <= 0.0 {
+        return 1;
+    }
+    let n = (1.0 - effective_alpha).ln() / (1.0 - MIN_LAYER_ALPHA).ln();
+    (n.floor() as u32).clamp(1, max_layers)
+}
+
+/// The number of `VectorPath` primitives [`emit_shadow`] pushes for a
+/// shadow with this `color_alpha`/`blur_radius` — mirroring that
+/// function's own branching exactly (its one `pub(crate)` seam), so a test
+/// asserting an exact path count for an elevated/shadowed component
+/// (`card.rs`, `walker.rs`, `card_shadow_vector_gpu.rs`) can compute the
+/// right number for whatever `ShadowStyle` it's actually exercising —
+/// `BLUR_LAYERS` only for a loud-enough shadow, fewer (down to `1`) for a
+/// faint one [`safe_layer_count`] steps around the 8-bit rounding floor
+/// for — rather than assuming every call site's shadow token is loud
+/// enough to always use the full `BLUR_LAYERS`. `#[cfg(test)]` too: every
+/// call site is itself test-only, so an ordinary (non-test) build of this
+/// crate never calls it — without `#[cfg(test)]` here, that build would
+/// flag it as dead code.
+#[cfg(feature = "slug")]
+#[cfg(test)]
+pub(crate) fn layer_count_for(color_alpha: f32, blur_radius: f32) -> u32 {
+    if blur_radius <= 0.0 {
+        return 1;
+    }
+    safe_layer_count(color_alpha * 0.6, BLUR_LAYERS)
 }
 
 /// Push one of [`emit_shadow`]'s rounded-rect fill layers: `shadow`'s own
@@ -158,12 +226,18 @@ fn push_shadow_layer(
 /// `expand_amount / BLUR_LAYERS` regardless of how big `hard_amount` was.
 /// Anchoring every layer's radius at `hard_amount` instead keeps every
 /// layer's radius `>= hard_amount` for *any* `blur_radius > 0.0`, so a
-/// point inside the spread core is covered by all `BLUR_LAYERS` layers
+/// point inside the spread core is covered by every layer actually emitted
 /// (reading the same [`layer_alpha`]-derived composite, continuous with the
 /// `blur_radius: 0.0` case above) no matter how small the blur is — only
 /// points *beyond* `hard_amount` see the layer count (and so the
 /// composited alpha) actually vary, which is the gradient CSS says
 /// `blur_radius` alone is responsible for.
+///
+/// The actual layer count is [`safe_layer_count`]'s, not always
+/// [`BLUR_LAYERS`] — see that function's own doc for why a faint enough
+/// `effective_alpha` gets fewer, larger-alpha layers instead (down to a
+/// guaranteed-safe `1`) rather than `BLUR_LAYERS` layers each too faint for
+/// this renderer's 8-bit target to register at all.
 #[cfg(feature = "slug")]
 pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
     let base = clamp_corner_radii(shadow.rect, shadow.corner_radii);
@@ -179,9 +253,10 @@ pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
     // `hard_amount` back out (rather than inlining `blur_radius * 0.35`
     // again here) keeps this the one place that formula is spelled out.
     let blur_extent = expand_amount(&shadow) - hard_amount;
-    let alpha = layer_alpha(effective_alpha, BLUR_LAYERS);
-    for step in 0..BLUR_LAYERS {
-        let amount = hard_amount + blur_extent * (BLUR_LAYERS - step) as f32 / BLUR_LAYERS as f32;
+    let layers = safe_layer_count(effective_alpha, BLUR_LAYERS);
+    let alpha = layer_alpha(effective_alpha, layers);
+    for step in 0..layers {
+        let amount = hard_amount + blur_extent * (layers - step) as f32 / layers as f32;
         push_shadow_layer(scene, shadow, base, amount, alpha);
     }
 }
@@ -375,6 +450,64 @@ mod tests {
         }
     }
 
+    /// #481 round 3 (PR #490 review): `safe_layer_count` must fall back
+    /// toward fewer layers once `effective_alpha` is faint enough that
+    /// `BLUR_LAYERS` equal layers would each round away to nothing on an
+    /// 8-bit target (see [`MIN_LAYER_ALPHA`]'s own doc for the exact
+    /// quantization math), while a comfortably loud shadow still gets the
+    /// full gradient.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn safe_layer_count_falls_back_for_a_faint_shadow_but_not_a_loud_one() {
+        // `color.a: 0.02` is the review's own reproduction case —
+        // `effective_alpha ≈ 0.012`. Splitting that across all 8
+        // `BLUR_LAYERS` would give each layer `1 - 0.988^(1/8) ≈ 0.0015`,
+        // under half of `MIN_LAYER_ALPHA` (`1/255 ≈ 0.00392`) — too faint
+        // to register. `safe_layer_count` instead picks the largest count
+        // that still clears the floor: 3 equal layers at `1 - 0.988^(1/3)
+        // ≈ 0.00402`, just over `MIN_LAYER_ALPHA`, not the single-layer
+        // floor (reserved for an `effective_alpha` fainter than even *two*
+        // layers could safely split).
+        let faint = safe_layer_count(0.02 * 0.6, BLUR_LAYERS);
+        assert_eq!(
+            faint, 3,
+            "a shadow this faint must fall back to fewer layers (not \
+             BLUR_LAYERS), each individually loud enough for an 8-bit \
+             target to register"
+        );
+
+        // `card_shadow`'s own real, long-calibrated light-theme token
+        // (`color.a: 0.35`, `effective_alpha: 0.21`) is loud enough that
+        // even `BLUR_LAYERS` equal layers each clear `MIN_LAYER_ALPHA` —
+        // must still get the full gradient, unaffected by this fallback.
+        let loud = safe_layer_count(0.35 * 0.6, BLUR_LAYERS);
+        assert_eq!(
+            loud, BLUR_LAYERS,
+            "a shadow this loud must still get the full BLUR_LAYERS gradient"
+        );
+
+        // Every layer `safe_layer_count` actually picks must clear
+        // `MIN_LAYER_ALPHA` itself — the property the whole function
+        // exists to guarantee, checked directly rather than only via the
+        // two example alphas above. Only `effective_alpha` values that
+        // themselves already clear `MIN_LAYER_ALPHA` are included: an
+        // `effective_alpha` fainter than that has no layer count (not even
+        // the guaranteed-safe `1`) that can satisfy the floor — a single
+        // layer's own alpha *is* `effective_alpha`, so it's bounded by how
+        // faint the token itself is, the same 8-bit-precision wall #464
+        // tracks separately, not something `safe_layer_count` can fix.
+        for effective_alpha in [0.005, 0.012, 0.05, 0.1, 0.21, 0.35, 0.5] {
+            let layers = safe_layer_count(effective_alpha, BLUR_LAYERS);
+            let alpha = layer_alpha(effective_alpha, layers);
+            assert!(
+                alpha >= MIN_LAYER_ALPHA - 1e-6,
+                "safe_layer_count({effective_alpha}, {BLUR_LAYERS}) picked \
+                 {layers} layers, whose own per-layer alpha {alpha} is \
+                 below MIN_LAYER_ALPHA ({MIN_LAYER_ALPHA})"
+            );
+        }
+    }
+
     /// Reconstructs the composited `src-over` alpha at `distance` pixels
     /// outside `emit_shadow`'s own (unexpanded) rect, from the real emitted
     /// layer geometry/alpha — not a hand-rolled duplicate of `emit_shadow`'s
@@ -420,45 +553,57 @@ mod tests {
     fn composite_alpha_inside_the_spread_core_is_unaffected_by_a_small_blur_radius() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 200.0));
         let spread = 20.0;
-        let color = Color::rgba(0.0, 0.0, 0.0, 0.35);
-        let effective_alpha = color.a * 0.6;
         // Comfortably inside `spread` (20px) on both sides of this
         // comparison — this is the solid core CSS says blur has no business
         // touching.
         let probe_distance = 12.0;
 
-        let zero_blur = Shadow {
-            rect,
-            blur_radius: 0.0,
-            spread,
-            color,
-            corner_radii: CornerRadii::all(0.0),
-        };
-        let mut s_zero = scene();
-        emit_shadow(&mut s_zero, zero_blur);
-        let alpha_zero_blur = composite_alpha_at(&s_zero.primitives, rect.origin.x, probe_distance);
+        // Two `color.a` values: `0.35` takes the full-`BLUR_LAYERS` path
+        // (`safe_layer_count` picks 8), `0.02` takes the stepped-down path
+        // (#481 round 3 — `safe_layer_count` picks 3) — proving round 1's
+        // "spread shouldn't taper with blur" fix holds on *both* sides of
+        // round 3's fallback, not just the loud case that happens not to
+        // exercise it.
+        for color_alpha in [0.35_f32, 0.02] {
+            let color = Color::rgba(0.0, 0.0, 0.0, color_alpha);
+            let effective_alpha = color.a * 0.6;
 
-        let tiny_blur = Shadow {
-            blur_radius: 0.01,
-            ..zero_blur
-        };
-        let mut s_tiny = scene();
-        emit_shadow(&mut s_tiny, tiny_blur);
-        let alpha_tiny_blur = composite_alpha_at(&s_tiny.primitives, rect.origin.x, probe_distance);
+            let zero_blur = Shadow {
+                rect,
+                blur_radius: 0.0,
+                spread,
+                color,
+                corner_radii: CornerRadii::all(0.0),
+            };
+            let mut s_zero = scene();
+            emit_shadow(&mut s_zero, zero_blur);
+            let alpha_zero_blur =
+                composite_alpha_at(&s_zero.primitives, rect.origin.x, probe_distance);
 
-        let eps = 1e-3;
-        assert!(
-            (alpha_zero_blur - effective_alpha).abs() < eps,
-            "blur_radius: 0.0 must read the full effective_alpha this deep \
-             inside spread, got {alpha_zero_blur}, expected ~{effective_alpha}"
-        );
-        assert!(
-            (alpha_tiny_blur - effective_alpha).abs() < eps,
-            "a tiny positive blur_radius must not change the composite alpha \
-             this deep inside spread's own hard-edged core — got \
-             {alpha_tiny_blur}, expected ~{effective_alpha} (same as \
-             blur_radius: 0.0)"
-        );
+            let tiny_blur = Shadow {
+                blur_radius: 0.01,
+                ..zero_blur
+            };
+            let mut s_tiny = scene();
+            emit_shadow(&mut s_tiny, tiny_blur);
+            let alpha_tiny_blur =
+                composite_alpha_at(&s_tiny.primitives, rect.origin.x, probe_distance);
+
+            let eps = 1e-3;
+            assert!(
+                (alpha_zero_blur - effective_alpha).abs() < eps,
+                "blur_radius: 0.0 must read the full effective_alpha this deep \
+                 inside spread, got {alpha_zero_blur}, expected \
+                 ~{effective_alpha} (color.a: {color_alpha})"
+            );
+            assert!(
+                (alpha_tiny_blur - effective_alpha).abs() < eps,
+                "a tiny positive blur_radius must not change the composite alpha \
+                 this deep inside spread's own hard-edged core — got \
+                 {alpha_tiny_blur}, expected ~{effective_alpha} (same as \
+                 blur_radius: 0.0, color.a: {color_alpha})"
+            );
+        }
     }
 
     /// The acceptance criterion at the structural level: a `Shadow`'s vector

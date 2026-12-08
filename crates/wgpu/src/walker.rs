@@ -3592,9 +3592,14 @@ mod tests {
     }
 
     /// Slug-lane counterpart: the shadow's own rounded-rect `VectorPath`(s)
-    /// (#279; #481 made it `BLUR_LAYERS` of them, since `card_elevated()`'s
-    /// token carries a positive `blur_radius`) plus the card's own fill +
-    /// border `VectorPath`s.
+    /// (#279; #481 made it one-or-more of them, per
+    /// `components::shadow::layer_count_for` — see that function's doc for
+    /// why it's not always `BLUR_LAYERS`) plus the card's own fill + border
+    /// `VectorPath`s. `walk` resolves against `WgpuTheme::default()` (the
+    /// *dark* palette), so this is the dark-theme-derived, re-tuned-tiny
+    /// `card_elevated()` shadow alpha (#442), not the light-theme literal —
+    /// which is exactly the low-alpha case `layer_count_for` steps the
+    /// layer count down for.
     #[cfg(feature = "slug")]
     #[test]
     fn card_node_paints_the_elevation_shadow() {
@@ -3606,7 +3611,12 @@ mod tests {
             .iter()
             .filter(|p| matches!(p, Primitive::VectorPath(_)))
             .count();
-        let shadow_layers = crate::components::shadow::BLUR_LAYERS as usize;
+        let shadow = WgpuTheme::default()
+            .card_elevated()
+            .shadow
+            .expect("card_elevated always sets a shadow");
+        let shadow_layers =
+            crate::components::shadow::layer_count_for(shadow.color.a, shadow.blur_radius) as usize;
         assert_eq!(
             path_count,
             shadow_layers + 2,

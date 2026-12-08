@@ -57,7 +57,7 @@ use super::offscreen::OffscreenRenderer;
 use super::{scene_vector_paths, vector_path_paints, INTERMEDIATE_FORMAT};
 use crate::components;
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Point, Rect, Scene, Size};
+use crate::types::{Color, CornerRadii, Point, Rect, Scene, Shadow, Size};
 use mikui_vector2d_wgpu::SlugAdapter;
 
 const W: u32 = 128;
@@ -97,17 +97,24 @@ fn test_rect() -> Rect {
 /// two.
 fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) -> Vec<u8> {
     let style = theme.card_elevated();
-    assert!(
-        style.shadow.is_some(),
-        "card_elevated() must always set a shadow (#415) — this test's whole premise"
-    );
+    let shadow = style
+        .shadow
+        .expect("card_elevated() must always set a shadow (#415) — this test's whole premise");
 
     let mut scene = Scene::new(Size::new(W as f32, H as f32));
     components::card(&mut scene, rect, style);
     let paths = scene_vector_paths(&scene.primitives);
+    // #481's layer count isn't always `BLUR_LAYERS` — see
+    // `components::shadow::layer_count_for`'s own doc: the dark-theme
+    // (#442) call of this helper carries a far fainter `color.a` than the
+    // light-theme one, and #481 round 3 steps the layer count down for
+    // exactly that case to avoid the faint shadow quietly rounding away to
+    // nothing on this renderer's 8-bit target.
+    let shadow_layers =
+        crate::components::shadow::layer_count_for(shadow.color.a, shadow.blur_radius) as usize;
     assert_eq!(
         paths.len(),
-        crate::components::shadow::BLUR_LAYERS as usize + 2,
+        shadow_layers + 2,
         "an elevated card must emit the shadow's layers plus its own fill + border paths (#415, #481)"
     );
     let paints = vector_path_paints(&paths);
@@ -389,4 +396,125 @@ fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
         "well past the shadow's own expand_amount, the background must be \
          untouched — got {beyond:?}, background {background:?}"
     );
+}
+
+/// #481 round 3 (PR #490 review): splitting one visible `effective_alpha`
+/// across `BLUR_LAYERS` identically-sized layers can round *every single
+/// one* of them away to nothing on this renderer's 8-bit intermediate
+/// target, even though the same total alpha blended in one step would
+/// have stayed visible — reproduced by the review's own simulated 8-bit
+/// blend model for `color.a: 0.02` (`effective_alpha ≈ 0.012`): splitting
+/// across all 8 `BLUR_LAYERS` rounds the composited pixel back to the
+/// untouched white background on *every single step*, while the identical
+/// alpha applied in one step (the pre-#481 `blur_radius: 0.0` shape) still
+/// visibly darkens it. `components::shadow::safe_layer_count` is the fix
+/// — it picks the largest layer count whose own per-layer alpha still
+/// clears an 8-bit-precision floor (3, for this exact `effective_alpha`,
+/// not the full 8), falling all the way back to the single pre-#481 layer
+/// (guaranteed visible — it's exactly what `theme.rs`'s own calibration
+/// already shipped and #430/#442's CI already proved visible) once even
+/// two layers would each be too faint.
+///
+/// This is the actual GPU render + readback the review asked for, not
+/// just a reconstruction from emitted geometry — `shadow.rs`'s own
+/// CPU-only `composite_alpha_inside_the_spread_core_is_unaffected_by_a_
+/// small_blur_radius` test already covers round 1's "spread shouldn't
+/// taper with blur" regression at the geometry level; this one proves
+/// round 3's "a faint shadow shouldn't quietly vanish" fix survives this
+/// renderer's real 8-bit quantization, not just idealized float math.
+#[test]
+fn faint_shadow_stays_visible_across_the_blur_radius_zero_to_positive_transition() {
+    let rect = test_rect();
+    // Deep inside the shadow's own (unexpanded) rect — every layer at
+    // every `blur_radius` below covers this point regardless of its own
+    // `amount` (even the smallest possible expansion still reaches the
+    // rect's own interior), so this probes the composited alpha directly
+    // without depending on exactly where the falloff band itself lands.
+    let probe_x = rect.origin.x as u32 + (rect.size.width as u32) / 2;
+    let probe_y = rect.origin.y as u32 + (rect.size.height as u32) / 2;
+    // Just outside the rect's own right edge, but still inside `spread`
+    // (2.0px) — every layer covers this too, regardless of `blur_radius`,
+    // since round 2 anchors every layer's radius at `>= hard_amount`. This
+    // is the actual boundary round 1's fix cares about (round 3's own
+    // `probe_x`/`probe_y` above never leaves the un-expanded rect at all).
+    let spread_edge_x = rect.origin.x as u32 + rect.size.width as u32 + 1;
+
+    for blur_radius in [0.0_f32, 0.01, 0.1, 1.0] {
+        let shadow = Shadow {
+            rect,
+            blur_radius,
+            spread: 2.0,
+            // The review's own reproduction value: `effective_alpha =
+            // 0.02 * 0.6 = 0.012`. Without `safe_layer_count`'s floor,
+            // splitting this across `BLUR_LAYERS` would give each layer
+            // `1 - 0.988^(1/8) ≈ 0.0015`, too faint for this 8-bit target
+            // to register even once, let alone 8 times independently.
+            color: Color::rgba(0.0, 0.0, 0.0, 0.02),
+            corner_radii: CornerRadii::all(0.0),
+        };
+
+        let mut scene = Scene::new(Size::new(W as f32, H as f32));
+        crate::components::shadow::emit_shadow(&mut scene, shadow);
+        let paths = scene_vector_paths(&scene.primitives);
+        let paints = vector_path_paints(&paths);
+
+        let renderer = harness();
+        let mut encoder =
+            renderer
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("faint-shadow-visibility test encoder"),
+                });
+        {
+            let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+            let prepared = adapter
+                .prepare_path_paints(
+                    renderer.device(),
+                    renderer.queue(),
+                    [W as f32, H as f32],
+                    1.0,
+                    &paints,
+                )
+                .expect("a faint shadow must still produce drawable geometry");
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("faint-shadow-visibility test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: renderer.view(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            adapter.draw(&mut pass, &prepared);
+        }
+        renderer.queue().submit(Some(encoder.finish()));
+        let pixels = renderer
+            .read_rgba()
+            .expect("offscreen readback must succeed");
+
+        let halo = texel(&pixels, probe_x, probe_y);
+        assert!(
+            halo[0] < 255 && halo[1] < 255 && halo[2] < 255,
+            "a shadow with color.a: 0.02 (effective_alpha ≈ 0.012) must \
+             stay visibly darker than the white background at \
+             blur_radius: {blur_radius} — got {halo:?}, exactly the \
+             untouched clear color"
+        );
+
+        let spread_edge = texel(&pixels, spread_edge_x, probe_y);
+        assert!(
+            spread_edge[0] < 255 && spread_edge[1] < 255 && spread_edge[2] < 255,
+            "a point inside `spread` but outside the shadow's own rect must \
+             also stay visibly darker than white at blur_radius: \
+             {blur_radius} — got {spread_edge:?}, exactly the untouched \
+             clear color"
+        );
+    }
 }

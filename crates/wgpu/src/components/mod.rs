@@ -68,8 +68,8 @@ mod scroll_area;
 mod scrollbar;
 mod segmented_select;
 // `pub(crate)`, not private: `walker.rs`'s own test for the real `Card`
-// node's elevation shadow (#481) needs `shadow::BLUR_LAYERS` to compute the
-// expected path count, and `walker` is a sibling of `components`, not a
+// node's elevation shadow (#481) needs `shadow::layer_count_for` to compute
+// the expected path count, and `walker` is a sibling of `components`, not a
 // descendant, so a private `mod shadow` would be out of its reach.
 pub(crate) mod shadow;
 mod slider;

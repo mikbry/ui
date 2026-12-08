@@ -582,15 +582,17 @@ mod tests {
     }
 
     /// Slug-lane counterpart: the shadow's own rounded-rect `VectorPath`(s)
-    /// (#279; #481 made it `BLUR_LAYERS` of them once `blur_radius` is
-    /// positive, as `card_elevated()`'s token is) must land before the
-    /// card's fill/border `VectorPath`s, not just be present among them.
+    /// (#279; #481 made it one-or-more of them, per
+    /// `shadow::layer_count_for` — see that function's doc for why it's not
+    /// always `BLUR_LAYERS`) must land before the card's fill/border
+    /// `VectorPath`s, not just be present among them.
     #[cfg(feature = "slug")]
     #[test]
     fn card_with_shadow_style_emits_extra_vector_paths_before_the_fill() {
         let mut scene = Scene::new(Size::new(200.0, 80.0));
         let theme = WgpuTheme::default();
         let style = theme.card_elevated();
+        let shadow = style.shadow.expect("card_elevated always sets a shadow");
         card(
             &mut scene,
             Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0)),
@@ -604,7 +606,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let shadow_layers = crate::components::shadow::BLUR_LAYERS as usize;
+        let shadow_layers =
+            crate::components::shadow::layer_count_for(shadow.color.a, shadow.blur_radius) as usize;
         assert_eq!(
             paths.len(),
             shadow_layers + 2,

@@ -895,7 +895,22 @@ breaking changes can land on minor bumps).
   unchanged — still the single flat rect it always was. The triangulated
   (non-`slug`) lane's `tessellate_shadow` keeps the same flat-rect shape,
   deferred to #488 per #279's own precedent of leaving that lane's geometry
-  bugs to the vector lane's fix alone.
+  bugs to the vector lane's fix alone. A second review round caught a
+  further bug in this same fix: splitting one visible `effective_alpha`
+  across all `BLUR_LAYERS` equal layers can round *every single one* of
+  them away to nothing on this renderer's 8-bit intermediate target, even
+  though the identical alpha blended in one step stays visible — for
+  `color.a: 0.02` (`effective_alpha ≈ 0.012`), each of 8 equal layers gets
+  alpha `≈ 0.0015`, under the roughly `0.5/255` an 8-bit blend step needs
+  to move a destination pixel at all, so a shadow that visibly darkened
+  the background at `blur_radius: 0.0` could vanish completely the moment
+  `blur_radius` went positive. `components::shadow::safe_layer_count`
+  fixes this by picking the largest layer count (down to a guaranteed-safe
+  `1`, bit-for-bit the pre-#481 shape) whose own per-layer alpha still
+  clears a full `1/255` floor, rather than always splitting into the full
+  `BLUR_LAYERS` regardless of how faint the shadow is — a narrower,
+  PR-scoped sibling of #464's broader `INTERMEDIATE_FORMAT` 8-bit
+  precision wall, not a fix for that wider issue.
 
 ### Fixed
 - **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/
