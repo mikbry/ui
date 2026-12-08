@@ -418,6 +418,17 @@ mod canvas_demo {
         t.button_ghost_idle_fill = Color::rgba(0.93, 0.93, 0.92, 0.0);
         t.button_ghost_active_fill = Color::rgba(0.88, 0.88, 0.87, 1.0);
         t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
+        // #424: `WgpuTheme::default()`'s `input_focus_stroke` mirrors
+        // `primary` (a near-white light-gray, fine against the default
+        // dark palette's dark surfaces) — against this light palette's
+        // near-white `surface`/`card_fill`, that same near-white stroke is
+        // almost invisible, making a focused `TextField`'s border a WCAG
+        // 1.4.11 non-text-contrast failure. `primary_ring` is this
+        // palette's existing focus-ring color everywhere else (`Button`'s
+        // `focus_ring_color`, `InputStyle::caret_color`) and already reads
+        // with real contrast here, so reuse it rather than hand-picking a
+        // third gray.
+        t.input_focus_stroke = t.primary_ring;
         t.surface_sunken = Color::rgba(0.95, 0.95, 0.94, 1.0);
         t.scrollbar_track = Color::rgba(0.0, 0.0, 0.0, 0.08);
         t.card_selected_fill = Color::rgba(0.90, 0.90, 0.89, 1.0);
