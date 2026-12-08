@@ -383,6 +383,20 @@ mod canvas_demo {
         })
     }
 
+    /// Test/debug introspection only (#484 review round 3) — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_background_color`]. Empty
+    /// string (rather than a panic) before `canvas_start` has mounted,
+    /// same convention as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn debug_background_color() -> String {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|h| h.debug_background_color())
+                .unwrap_or_default()
+        })
+    }
+
     /// `mikui-wgpu` ships no built-in light theme (`WgpuTheme::default()` is
     /// a dark palette) — pixel parity with shadcn's own light tokens is
     /// #278's DOM-path concern, not this pane's. This is a plausible,

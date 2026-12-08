@@ -2639,6 +2639,21 @@ impl CanvasHandle {
     pub fn debug_focused_node_is_some(&self) -> bool {
         self.inner.borrow().focused_node.is_some()
     }
+
+    /// Test/debug introspection only (#484 review round 3) — the active
+    /// theme's own canvas-background clear color, as `"r,g,b,a"` (each an
+    /// `f32` in `0.0..=1.0`; see [`CanvasApp::render`]'s own
+    /// `self.theme.tokens.surface` read). A WebGPU canvas's actual
+    /// *pixels* aren't reliably readable from outside the page (same
+    /// rationale as [`Self::debug_is_armed`]'s own doc) — this is the
+    /// theme state that clear color is painted from, readable
+    /// synchronously instead, so a smoke test can confirm the canvas's
+    /// own active theme (not just the DOM's `.dark` class) actually
+    /// followed a theme-toggle postMessage end-to-end.
+    pub fn debug_background_color(&self) -> String {
+        let c = self.inner.borrow().theme.tokens.surface;
+        format!("{},{},{},{}", c.r, c.g, c.b, c.a)
+    }
 }
 
 /// Mount a WebGPU canvas app (#277): negotiate a WebGPU adapter/device
