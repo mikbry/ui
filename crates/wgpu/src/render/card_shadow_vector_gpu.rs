@@ -107,8 +107,8 @@ fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) 
     let paths = scene_vector_paths(&scene.primitives);
     assert_eq!(
         paths.len(),
-        3,
-        "an elevated card must emit the shadow path plus its own fill + border paths (#415)"
+        crate::components::shadow::BLUR_LAYERS as usize + 2,
+        "an elevated card must emit the shadow's layers plus its own fill + border paths (#415, #481)"
     );
     let paints = vector_path_paints(&paths);
 

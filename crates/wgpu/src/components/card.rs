@@ -581,12 +581,13 @@ mod tests {
         );
     }
 
-    /// Slug-lane counterpart: the shadow's own rounded-rect `VectorPath`
-    /// (#279) must land before the card's fill/border `VectorPath`s, not
-    /// just be present among them.
+    /// Slug-lane counterpart: the shadow's own rounded-rect `VectorPath`(s)
+    /// (#279; #481 made it `BLUR_LAYERS` of them once `blur_radius` is
+    /// positive, as `card_elevated()`'s token is) must land before the
+    /// card's fill/border `VectorPath`s, not just be present among them.
     #[cfg(feature = "slug")]
     #[test]
-    fn card_with_shadow_style_emits_an_extra_vector_path_before_the_fill() {
+    fn card_with_shadow_style_emits_extra_vector_paths_before_the_fill() {
         let mut scene = Scene::new(Size::new(200.0, 80.0));
         let theme = WgpuTheme::default();
         let style = theme.card_elevated();
@@ -603,20 +604,23 @@ mod tests {
                 _ => None,
             })
             .collect();
+        let shadow_layers = crate::components::shadow::BLUR_LAYERS as usize;
         assert_eq!(
             paths.len(),
-            3,
-            "an elevated card must push the shadow's path plus its own fill and border paths"
+            shadow_layers + 2,
+            "an elevated card must push the shadow's layers plus its own fill and border paths"
         );
-        assert_ne!(
-            paths[0].fill_color,
-            Some(style.fill),
-            "the first path must be the shadow's, not the card's own fill"
-        );
+        for shadow_path in &paths[..shadow_layers] {
+            assert_ne!(
+                shadow_path.fill_color,
+                Some(style.fill),
+                "every shadow layer must come before the card's own fill, not be it"
+            );
+        }
         assert_eq!(
-            paths[1].fill_color,
+            paths[shadow_layers].fill_color,
             Some(style.fill),
-            "the card's own fill path must still come right after the shadow, unchanged"
+            "the card's own fill path must still come right after the shadow layers, unchanged"
         );
     }
 

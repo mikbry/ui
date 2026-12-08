@@ -41,36 +41,65 @@ fn expand_amount(shadow: &Shadow) -> f32 {
 /// `scene.shadow` — the pre-existing, still-`corner_radii`-blind
 /// `tessellate_shadow` path, unchanged (#279's scope: this issue doesn't
 /// fix the triangulated lane's bug, same as #140 didn't fix triangulated
-/// rendering's limitations for `Button`).
+/// rendering's limitations for `Button`; #481's blur-falloff fix is
+/// similarly left to a follow-up for that lane — see this crate's #481
+/// PR description).
 #[cfg(not(feature = "slug"))]
 pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
     scene.shadow(shadow);
 }
 
-/// On `slug`, a fill-only [`VectorPath`] rounded rect in place of the
-/// triangulated `Shadow` primitive: the same rect expansion
-/// [`expand_amount`] the triangulated lane uses, but with `corner_radii`
-/// *also* grown by that same amount — the CSS `box-shadow` spec's own
-/// spread semantics ("the corner radii of the resulting shape are also
-/// increased... by the spread distance, but never made negative"). Growing
-/// the radius instead of reusing the `Quad`'s own keeps every corner arc's
-/// *center* exactly where the paired `Quad`'s arc center is — only the
-/// radius differs, by exactly `expand_amount` — which is what makes the
-/// shadow's rounded corner actually track the fill's rounded corner instead
-/// of drifting away from it as spread/blur grows. A radius of `0.0` grows
-/// to `expand_amount` too, by the same spec wording (a square box's shadow
-/// still gains rounded corners once spread is positive).
-///
-/// `radii` is clamped against the *original* (un-expanded) rect first —
-/// matching how the paired `Quad`'s own radii are clamped against *its*
-/// rect — so the grown radius can never exceed half the *expanded* rect's
-/// shorter side either: `clamped <= original_dim / 2`, so `clamped +
-/// expand_amount <= original_dim / 2 + expand_amount == expanded_dim / 2`.
-/// No second clamp is needed after growing.
+/// Number of concentric, fully-overlapping rounded-rect fill layers
+/// [`emit_shadow`] stacks once `blur_radius` is positive, to approximate a
+/// soft falloff (#481) — a [`PlacedVectorPath`] fill is flat, with no
+/// per-pixel gradient, so a halo is built the same way a cheap box-blur
+/// approximation would: several progressively smaller, identically
+/// translucent layers painted on top of each other. Standard `src-over`
+/// compositing does the rest — a pixel nearer the shadow's own rect sits
+/// inside more of these nested layers (so it reads darker/lighter) than
+/// one further out, which sits inside only the widest one or two. 8 is
+/// enough steps to read as a soft gradient rather than visible banding at
+/// typical card/panel/toast shadow sizes, without the triangle/path-count
+/// cost of a much higher count. `pub(crate)` so the call sites that assert
+/// an exact path count for an elevated/shadowed component (`card.rs`,
+/// `walker.rs`, `card_shadow_vector_gpu.rs`) can derive it from here
+/// instead of duplicating the literal `8`.
 #[cfg(feature = "slug")]
-pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
-    let amount = expand_amount(&shadow);
-    let base = clamp_corner_radii(shadow.rect, shadow.corner_radii);
+pub(crate) const BLUR_LAYERS: u32 = 8;
+
+/// The per-layer alpha so that `layers` independently painted, fully
+/// overlapping layers reconstruct exactly `effective_alpha` wherever every
+/// one of them overlaps (the point nearest the shadow's own rect) —
+/// solving `1 - (1 - a)^layers == effective_alpha` for `a`, rather than
+/// dividing `effective_alpha` by `layers` outright, which would under-shoot
+/// (stacked `src-over` alpha compounds, it doesn't sum). This keeps the
+/// near-edge intensity exactly what a pre-#481 single flat rect at
+/// `effective_alpha` already painted there — `theme.rs`'s `card_shadow`/
+/// `shadow` token docs, and #442's three-real-CI-run dark-theme alpha
+/// tuning, are calibrated against that exact value and must not need
+/// retuning for this fix.
+#[cfg(feature = "slug")]
+fn layer_alpha(effective_alpha: f32, layers: u32) -> f32 {
+    1.0 - (1.0 - effective_alpha).powf(1.0 / layers as f32)
+}
+
+/// Push one of [`emit_shadow`]'s rounded-rect fill layers: `shadow`'s own
+/// rect and `base` (its pre-clamped `corner_radii`) expanded by `amount`,
+/// filled at `alpha`. `radii` is clamped against the *original*
+/// (un-expanded) rect first — matching how the paired `Quad`'s own radii
+/// are clamped against *its* rect — so the grown radius can never exceed
+/// half the *expanded* rect's shorter side either: `clamped <=
+/// original_dim / 2`, so `clamped + amount <= original_dim / 2 + amount ==
+/// expanded_dim / 2` for every layer's own (possibly smaller) `amount`, not
+/// just the largest. No second clamp is needed after growing.
+#[cfg(feature = "slug")]
+fn push_shadow_layer(
+    scene: &mut Scene,
+    shadow: Shadow,
+    base: CornerRadii,
+    amount: f32,
+    alpha: f32,
+) {
     let radii = CornerRadii {
         top_left: base.top_left + amount,
         top_right: base.top_right + amount,
@@ -86,10 +115,54 @@ pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
         stroke: None,
         // Ignored: `stroke` is `None`, so no stroke paint is ever read.
         stroke_color: Color::rgba(0.0, 0.0, 0.0, 0.0),
-        fill_color: Some(shadow.color.multiply_alpha(0.6)),
+        fill_color: Some(shadow.color.with_alpha(alpha)),
         origin_px: [rect.origin.x, rect.origin.y],
         scale_px_per_unit: 1.0,
     });
+}
+
+/// On `slug`, fill-only [`VectorPath`] rounded rect(s) in place of the
+/// triangulated `Shadow` primitive — the same rect expansion
+/// [`expand_amount`] the triangulated lane uses, but with `corner_radii`
+/// *also* grown by that same amount — the CSS `box-shadow` spec's own
+/// spread semantics ("the corner radii of the resulting shape are also
+/// increased... by the spread distance, but never made negative"). Growing
+/// the radius instead of reusing the `Quad`'s own keeps every corner arc's
+/// *center* exactly where the paired `Quad`'s arc center is — only the
+/// radius differs — which is what makes the shadow's rounded corner
+/// actually track the fill's rounded corner instead of drifting away from
+/// it as spread/blur grows. A radius of `0.0` grows too, by the same spec
+/// wording (a square box's shadow still gains rounded corners once spread
+/// is positive).
+///
+/// #481: a single rect at the full `expand_amount` painted a hard-edged
+/// band with no falloff at all between the shadow's own rect and the outer
+/// edge of its expansion. CSS draws the distinction at `blur_radius`: a
+/// pure `spread` (`blur_radius: 0.0`) is itself a hard-edged expansion with
+/// no blur, so that case still emits exactly the one rect it always did —
+/// unchanged, and still what `shadow_vector_gpu.rs`'s `blur_radius: 0.0`
+/// fixture pins. Once `blur_radius` is positive, [`BLUR_LAYERS`] concentric
+/// layers are stacked instead, from the full `expand_amount` (outermost,
+/// widest) down to `expand_amount / BLUR_LAYERS` (innermost, right against
+/// the shadow's own rect) — see [`layer_alpha`] for how each layer's own
+/// alpha is chosen so the near-edge intensity doesn't change, only the
+/// falloff beyond it.
+#[cfg(feature = "slug")]
+pub(crate) fn emit_shadow(scene: &mut Scene, shadow: Shadow) {
+    let base = clamp_corner_radii(shadow.rect, shadow.corner_radii);
+    let effective_alpha = shadow.color.a * 0.6;
+
+    if shadow.blur_radius <= 0.0 {
+        push_shadow_layer(scene, shadow, base, shadow.spread.max(0.0), effective_alpha);
+        return;
+    }
+
+    let total = expand_amount(&shadow);
+    let alpha = layer_alpha(effective_alpha, BLUR_LAYERS);
+    for step in 0..BLUR_LAYERS {
+        let amount = total * (BLUR_LAYERS - step) as f32 / BLUR_LAYERS as f32;
+        push_shadow_layer(scene, shadow, base, amount, alpha);
+    }
 }
 
 /// 4/3 × (√2 − 1): the standard circle-to-cubic-Bézier control-point
@@ -192,12 +265,15 @@ mod tests {
         Color::rgba(0.0, 0.0, 0.0, 0.3)
     }
 
+    /// A pure `spread` (`blur_radius: 0.0`) has no blur to fall off across —
+    /// CSS draws that distinction at `blur_radius`, not at `spread` — so
+    /// this is still the pre-#481 single fill-only path, unchanged.
     #[cfg(feature = "slug")]
     #[test]
-    fn on_slug_emits_exactly_one_fill_only_vector_path() {
+    fn on_slug_with_zero_blur_radius_emits_exactly_one_fill_only_vector_path() {
         let shadow = Shadow {
             rect: Rect::new(Point::new(10.0, 10.0), Size::new(60.0, 40.0)),
-            blur_radius: 6.0,
+            blur_radius: 0.0,
             spread: 2.0,
             color: shadow_color(),
             corner_radii: CornerRadii::all(8.0),
@@ -223,12 +299,73 @@ mod tests {
         );
     }
 
+    /// #481: once `blur_radius` is positive, a single flat rect no longer
+    /// approximates the blur — `BLUR_LAYERS` concentric, equally-translucent
+    /// layers must stack instead, each one reachable only through
+    /// `src-over` compositing with its neighbors (this test can't observe
+    /// that compositing directly — `card_shadow_vector_gpu.rs`'s GPU pixel
+    /// tests do — but it does pin the per-layer alpha `layer_alpha` must
+    /// produce, and that every layer is still a bare fill-only path).
+    #[cfg(feature = "slug")]
+    #[test]
+    fn on_slug_with_blur_emits_concentric_layers_approximating_a_soft_falloff() {
+        let shadow = Shadow {
+            rect: Rect::new(Point::new(10.0, 10.0), Size::new(60.0, 40.0)),
+            blur_radius: 6.0,
+            spread: 2.0,
+            color: shadow_color(),
+            corner_radii: CornerRadii::all(8.0),
+        };
+        let mut s = scene();
+        emit_shadow(&mut s, shadow);
+
+        assert_eq!(
+            s.primitives.len(),
+            BLUR_LAYERS as usize,
+            "a soft halo needs BLUR_LAYERS concentric layers, not the single \
+             flat rect the pre-#481 shape painted"
+        );
+        assert!(
+            !s.primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::Shadow(_))),
+            "slug-on must not also emit the triangulated Shadow primitive"
+        );
+
+        let effective_alpha = shadow.color.a * 0.6;
+        let expected_layer_alpha = layer_alpha(effective_alpha, BLUR_LAYERS);
+        for primitive in &s.primitives {
+            let placed = match primitive {
+                Primitive::VectorPath(v) => v,
+                other => panic!("expected a VectorPath primitive, got {other:?}"),
+            };
+            assert!(placed.stroke.is_none(), "a shadow layer has no stroke");
+            let alpha = placed
+                .fill_color
+                .expect("a shadow layer is always fill-only")
+                .a;
+            assert!(
+                (alpha - expected_layer_alpha).abs() < 1e-5,
+                "every layer shares the same per-layer alpha so stacking \
+                 (not summing) reconstructs the original effective alpha \
+                 where every layer overlaps — got {alpha}, expected \
+                 {expected_layer_alpha}"
+            );
+        }
+    }
+
     /// The acceptance criterion at the structural level: a `Shadow`'s vector
     /// corner arc must share its paired `Quad`'s own arc *center*, with a
-    /// radius larger by exactly the spread/blur expansion — proven here by
+    /// radius larger by exactly each layer's own expansion — proven here by
     /// reconstructing both lanes' expected geometry independently (not by
     /// calling `emit_shadow` for one side and `tessellation`'s helpers for
     /// the other, so the test can't pass by the two sides sharing a bug).
+    ///
+    /// #481 turned the single layer this test originally checked into
+    /// `BLUR_LAYERS` concentric ones — checked here for *every* layer, not
+    /// just the outermost: the arc-center invariant [`push_shadow_layer`]'s
+    /// own doc proves is independent of `amount`, so it must hold
+    /// regardless of which of the `BLUR_LAYERS` amounts a given layer uses.
     #[cfg(feature = "slug")]
     #[test]
     fn vector_corner_arc_shares_the_paired_quads_arc_center() {
@@ -241,7 +378,7 @@ mod tests {
         };
         let blur_radius = 10.0;
         let spread = 3.0;
-        let amount = spread + blur_radius * 0.35;
+        let total = spread + blur_radius * 0.35;
 
         let shadow = Shadow {
             rect,
@@ -252,36 +389,42 @@ mod tests {
         };
         let mut s = scene();
         emit_shadow(&mut s, shadow);
-        let placed = match &s.primitives[0] {
-            Primitive::VectorPath(v) => v,
-            other => panic!("expected a VectorPath primitive, got {other:?}"),
-        };
+        assert_eq!(s.primitives.len(), BLUR_LAYERS as usize);
 
         // The Quad's own top-left arc center (tessellation.rs convention):
         // `rect.origin + (radius, radius)`.
         let quad_center_x = rect.origin.x + quad_radii.top_left;
         let quad_center_y = rect.origin.y + quad_radii.top_left;
-
-        // The vector shadow's placed top-left arc center, in screen space:
-        // local (0, 0) is screen top-left (`origin_px`), so the arc center
-        // sits `grown_radius` away from `origin_px` on each axis —
-        // `origin_px` is itself the *expanded* rect's origin
-        // (`rect.origin - amount`), and `grown_radius` is
-        // `quad_radii.top_left + amount`, so the two offsetting `amount`
-        // terms cancel: the center must land exactly on the Quad's own
-        // arc center, not `amount` away from it.
-        let [ox, oy] = placed.origin_px;
-        let grown_tl = quad_radii.top_left + amount;
-        let shadow_center_x = ox + grown_tl;
-        let shadow_center_y = oy + grown_tl;
-
         let eps = 1e-4;
-        assert!(
-            (shadow_center_x - quad_center_x).abs() < eps
-                && (shadow_center_y - quad_center_y).abs() < eps,
-            "shadow arc center must exactly match the quad's own arc center: \
-             shadow ({shadow_center_x}, {shadow_center_y}), quad ({quad_center_x}, {quad_center_y})"
-        );
+
+        for (step, primitive) in s.primitives.iter().enumerate() {
+            let placed = match primitive {
+                Primitive::VectorPath(v) => v,
+                other => panic!("expected a VectorPath primitive, got {other:?}"),
+            };
+            let amount = total * (BLUR_LAYERS - step as u32) as f32 / BLUR_LAYERS as f32;
+
+            // The vector shadow's placed top-left arc center, in screen
+            // space: local (0, 0) is screen top-left (`origin_px`), so the
+            // arc center sits `grown_radius` away from `origin_px` on each
+            // axis — `origin_px` is itself this layer's *expanded* rect
+            // origin (`rect.origin - amount`), and `grown_radius` is
+            // `quad_radii.top_left + amount`, so the two offsetting
+            // `amount` terms cancel: the center must land exactly on the
+            // Quad's own arc center, not `amount` away from it, for every
+            // layer regardless of its own `amount`.
+            let [ox, oy] = placed.origin_px;
+            let grown_tl = quad_radii.top_left + amount;
+            let shadow_center_x = ox + grown_tl;
+            let shadow_center_y = oy + grown_tl;
+
+            assert!(
+                (shadow_center_x - quad_center_x).abs() < eps
+                    && (shadow_center_y - quad_center_y).abs() < eps,
+                "layer {step}'s shadow arc center must exactly match the quad's own arc center: \
+                 shadow ({shadow_center_x}, {shadow_center_y}), quad ({quad_center_x}, {quad_center_y})"
+            );
+        }
     }
 
     #[cfg(feature = "slug")]

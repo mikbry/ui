@@ -867,6 +867,26 @@ breaking changes can land on minor bumps).
   matches an uncached walk after each. `mkui-web` and `mkui-console` have
   no live re-render loop to make incremental yet (tracked separately in
   #296) — out of scope here.
+- **`mikui-wgpu`'s Card elevation shadow (and every other `Shadow`-consuming
+  chrome — `panel`/`glass_panel`/`toast_stack`) rendered as a hard-edged flat
+  rectangle, not a blurred halo, once `blur_radius` was positive (#481).**
+  `components::shadow::emit_shadow`'s `slug` lane painted a single
+  flat-alpha rounded rect at the full `spread + blur_radius * 0.35`
+  expansion — the same `expand_amount` #279's own docs already named, with
+  no actual falloff between the shadow's own rect and that outer edge; the
+  same bug class #430/#442 worked around by tuning the token's width/alpha
+  rather than fixing the shape. Once `blur_radius` is positive, `emit_shadow`
+  now stacks `BLUR_LAYERS` (8) concentric, fully-overlapping rounded-rect
+  fills instead of one — each layer's alpha solved so independently stacked
+  `src-over` compositing reconstructs exactly the pre-#481 `effective_alpha`
+  nearest the shadow's own rect (not retuning `theme.rs`'s `card_shadow`/
+  `shadow` tokens, including #442's three-real-CI-run dark-theme
+  calibration), fading toward fully transparent at the same outer edge as
+  before. A pure CSS `spread` (`blur_radius: 0.0`) has nothing to blur and
+  is unchanged — still the single flat rect it always was. The triangulated
+  (non-`slug`) lane's `tessellate_shadow` keeps the same flat-rect shape,
+  deferred to #488 per #279's own precedent of leaving that lane's geometry
+  bugs to the vector lane's fix alone.
 
 ### Fixed
 - **`ColorRole::Accent`/`AccentForeground` added so `bg-accent`/
