@@ -6,6 +6,7 @@
 //! [`LayoutRun`]s, then rasterizes each glyph into an `Alpha` `GlyphImage`
 //! and emits one quad per non-zero source pixel.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::f32::consts::PI;
 
 use mikui_text::{
@@ -19,21 +20,23 @@ use crate::types::{
 };
 
 /// Number of straight-line segments approximating each 90° corner arc of a
-/// rounded [`Quad`] (fill and stroke alike) — issue #212's "low-segment
-/// triangle fan per corner". Enough to read as rounded at typical UI radii
-/// (4-16px buttons/cards/badges) without inflating triangle counts for every
-/// quad on screen; the zero-radius fast path below pays none of this cost.
+/// rounded rect — issue #212's "low-segment triangle fan per corner".
+/// Since #496, `Quad`'s own fill/stroke no longer facets its corners this
+/// way (they're clipped analytically in `ui_triangles.wgsl` instead); the
+/// only remaining caller is `render::backdrop`'s clip-mask geometry, which
+/// is native-only (no `BackdropBlur` on the wasm/web canvas target), hence
+/// the matching `cfg` gate below.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const CORNER_ARC_SEGMENTS: usize = 8;
 
-/// Analytic-AA feather width, in px, `ui_triangles.wgsl`'s `quad_coverage`
-/// clamps its SDF band against (#496) — the same `clamp(0.5 - sdf, 0, 1)`
-/// one-unit feather `image.wgsl`'s `rounded_box_sdf` already uses for
-/// `Primitive::Image`, not a true per-physical-pixel `fwidth` feather (so
-/// behavior stays identical under MSAA and on the offscreen/Lavapipe
-/// harness, and doesn't depend on device pixel ratio). The rounded-rect
-/// fill/stroke geometry below pads its bounding quad by this amount so the
-/// feather's outward half has real geometry to shade, not just the SDF's
-/// own zero level set.
+/// Analytic-AA feather width, in local-pixel units, the rounded-rect
+/// fill/stroke geometry below pads its bounding quad by (#496) — enough
+/// room for the SDF's feather to have real geometry to shade on its
+/// outward half, not just the SDF's own zero level set. The feather's
+/// actual on-screen *width* is controlled by `ui_triangles.wgsl`'s
+/// `fwidth`-based divisor, not by this constant; this is purely a CPU-side
+/// geometry margin, sized to stay ≥ 1 physical pixel at any device pixel
+/// ratio ≥ 1.
 pub(crate) const QUAD_AA_FEATHER_PX: f32 = 1.0;
 
 /// Round `value_px` to the nearest physical pixel at `device_pixel_ratio`,
@@ -196,6 +199,7 @@ fn corner_radii_are_zero(radii: CornerRadii) -> bool {
 /// straight-edge case needs no special-casing in the walk itself — only the
 /// zero-triangle-count fast path in [`tessellate_quad`] above needs it, for
 /// performance.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rounded_rect_boundary(rect: Rect, radii: CornerRadii, segments: usize) -> Vec<Point> {
     let x0 = rect.origin.x;
     let y0 = rect.origin.y;
@@ -244,6 +248,7 @@ pub(crate) fn rounded_rect_boundary(rect: Rect, radii: CornerRadii, segments: us
 /// to `end_angle` (radians, standard `x`-right/`y`-down screen convention)
 /// around `center` at `radius`. `radius <= 0.0` degenerates every point to
 /// `center`, the sharp-corner case.
+#[cfg(not(target_arch = "wasm32"))]
 fn push_corner_arc(
     out: &mut Vec<Point>,
     center: Point,
@@ -979,6 +984,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn oversized_corner_radii_are_clamped_to_half_the_shorter_side() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(20.0, 10.0));
         let radii = clamp_corner_radii(rect, CornerRadii::all(1000.0));
@@ -995,6 +1001,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn asymmetric_corner_radii_only_round_the_requested_corners() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(40.0, 40.0));
         let radii = CornerRadii {
