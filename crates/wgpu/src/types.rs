@@ -334,7 +334,7 @@ pub struct GuiTriangle {
 impl GuiTriangle {
     /// A plain flat-color triangle with no SDF coverage test — the common
     /// case every call site outside `tessellation::push_rounded_rect_fill`/
-    /// `push_rounded_rect_stroke` wants.
+    /// `push_rounded_rect_fill_and_stroke` wants.
     pub fn solid(points: [Point; 3], color: Color) -> Self {
         Self {
             points,
@@ -359,21 +359,25 @@ pub enum QuadAA {
     /// Fill mode: `rect`/`radii` are the shape's own outer boundary, tested
     /// directly (negative inside, positive outside, zero on the boundary).
     Fill { rect: Rect, radii: CornerRadii },
-    /// Stroke mode: `rect`/`radii` are the quad's own *outer* boundary — the
-    /// same contour [`QuadAA::Fill`] would use for this `Quad` — and `width`
-    /// is the ring's thickness. The fragment shader builds the inner
-    /// boundary itself (`rect`/`radii` inset by `width`, clamped to a
-    /// minimum of zero) and bands `max(outer_sdf, -inner_sdf)` — mirroring
-    /// `components::card`'s own outer-minus-inner annulus construction
-    /// (#141 Codex round 2), not a precomputed centerline box: that keeps
-    /// the ring's outer edge *always* exactly the fill's own contour (never
-    /// a separately-clamped radius that could diverge from it at a large
-    /// `width`) and degenerates a collapsed inner hole to a solid fill
-    /// rather than a dim seam at the collapse point.
-    Stroke {
+    /// Fill + stroke combined into a single shape/draw (#502 review round
+    /// 2): a separate `Fill` draw underneath a separate `Stroke` draw would
+    /// double-composite their shared outer edge — two independently
+    /// alpha-blended ~50%-coverage draws of the same opaque color combine
+    /// to ~75% coverage, not 50%, visibly thickening/darkening a bordered
+    /// rounded corner even when fill and border share a color. So a `Quad`
+    /// with both a fill and a stroke gets exactly one draw, one outer-edge
+    /// coverage test, and this variant to pick fill vs. stroke color by
+    /// distance from that *same* outer contour. `rect`/`radii` are the
+    /// quad's own outer boundary (the same contour [`QuadAA::Fill`] would
+    /// use); `stroke_color`/`stroke_width` describe the border band — the
+    /// fill color still travels separately as [`GuiTriangle::color`], same
+    /// as every other variant. `stroke_width` is pre-clamped to half the
+    /// rect's shorter side, mirroring the old geometric ring's own clamp.
+    FillStroke {
         rect: Rect,
         radii: CornerRadii,
-        width: f32,
+        stroke_color: Color,
+        stroke_width: f32,
     },
 }
 

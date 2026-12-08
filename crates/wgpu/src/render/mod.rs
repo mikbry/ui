@@ -1726,12 +1726,15 @@ fn create_present_bind_group(
 
 /// #496: `local_pos`/`rect_size`/`corner_radii`/`stroke_width`/`aa_mode`
 /// feed `ui_triangles.wgsl`'s per-fragment rounded-rect SDF coverage test —
-/// see that shader's `quad_coverage` for how they combine, and
+/// see that shader's `quad_color` for how they combine, and
 /// [`QuadAA`](crate::types::QuadAA) for the CPU-side convention `gui_vertices`
 /// lowers below. `aa_mode == 0.0` (every triangle that isn't a rounded-rect
 /// `Quad` fill/stroke edge) skips the test entirely — those fields are then
 /// unused padding, same convention [`QuadAA::None`](crate::types::QuadAA::None)
-/// uses CPU-side.
+/// uses CPU-side. `stroke_color` (#502 review round 2) is the border's own
+/// color for a combined fill+stroke `Quad` — see
+/// [`QuadAA::FillStroke`](crate::types::QuadAA::FillStroke) — unused padding
+/// otherwise, same as `stroke_width`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Vertex {
@@ -1741,18 +1744,20 @@ pub(crate) struct Vertex {
     rect_size: [f32; 2],
     corner_radii: [f32; 4],
     stroke_width: f32,
+    stroke_color: [f32; 4],
     aa_mode: f32,
 }
 
 impl Vertex {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
         0 => Float32x3,
         1 => Float32x4,
         2 => Float32x2,
         3 => Float32x2,
         4 => Float32x4,
         5 => Float32,
-        6 => Float32,
+        6 => Float32x4,
+        7 => Float32,
     ];
 
     fn layout() -> wgpu::VertexBufferLayout<'static> {
@@ -1784,10 +1789,21 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
             let color = triangle.color.to_linear_rgba();
             let aa = triangle.aa;
             triangle.points.into_iter().map(move |point| {
-                let (rect, radii, stroke_width, aa_mode) = match aa {
-                    QuadAA::None => (None, CornerRadii::all(0.0), 0.0, 0.0),
-                    QuadAA::Fill { rect, radii } => (Some(rect), radii, 0.0, 1.0),
-                    QuadAA::Stroke { rect, radii, width } => (Some(rect), radii, width, 2.0),
+                let (rect, radii, stroke_width, stroke_color, aa_mode) = match aa {
+                    QuadAA::None => (None, CornerRadii::all(0.0), 0.0, [0.0; 4], 0.0),
+                    QuadAA::Fill { rect, radii } => (Some(rect), radii, 0.0, [0.0; 4], 1.0),
+                    QuadAA::FillStroke {
+                        rect,
+                        radii,
+                        stroke_color,
+                        stroke_width,
+                    } => (
+                        Some(rect),
+                        radii,
+                        stroke_width,
+                        stroke_color.to_linear_rgba(),
+                        2.0,
+                    ),
                 };
                 let local_pos = match rect {
                     Some(rect) => [point.x - rect.origin.x, point.y - rect.origin.y],
@@ -1813,6 +1829,7 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
                         radii.bottom_left,
                     ],
                     stroke_width,
+                    stroke_color,
                     aa_mode,
                 }
             })
@@ -2424,7 +2441,7 @@ mod tests {
     #[test]
     fn gui_vertices_fill_aa_carries_local_pos_relative_to_the_rect_origin() {
         // #496: `local_pos` must be `point - rect.origin` — the convention
-        // `ui_triangles.wgsl`'s `quad_coverage` re-centers against `rect_size`
+        // `ui_triangles.wgsl`'s `quad_color` re-centers against `rect_size`
         // to get the box-relative coordinate the SDF test needs.
         let rect = crate::Rect::new(crate::Point::new(10.0, 20.0), crate::Size::new(40.0, 30.0));
         let radii = crate::CornerRadii::all(6.0);
@@ -2451,11 +2468,13 @@ mod tests {
     }
 
     #[test]
-    fn gui_vertices_stroke_aa_carries_the_outer_contour_and_width() {
-        // #496: `Stroke`'s `rect`/`radii` are the quad's own outer contour
-        // (unchanged by `width`) — the shader derives the inner boundary
-        // itself (`components::card`'s annulus convention), not a
-        // precomputed centerline box.
+    fn gui_vertices_fill_stroke_aa_carries_the_outer_contour_width_and_stroke_color() {
+        // #502 review round 2: `FillStroke`'s `rect`/`radii` are the quad's
+        // own outer contour (unchanged by `width`) — the shader picks fill
+        // vs. stroke color and tests outer coverage from these, not a
+        // separately-clamped inner boundary. The fill color still travels
+        // as `GuiTriangle::color`; `stroke_color` is the new, separate
+        // vertex attribute carrying the border's own color.
         let rect = crate::Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(20.0, 20.0));
         let radii = crate::CornerRadii::all(4.0);
         let triangle = GuiTriangle {
@@ -2465,18 +2484,24 @@ mod tests {
                 crate::Point::new(0.0, 20.0),
             ],
             color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
-            aa: QuadAA::Stroke {
+            aa: QuadAA::FillStroke {
                 rect,
                 radii,
-                width: 1.5,
+                stroke_color: crate::Color::rgba(0.0, 0.0, 1.0, 1.0),
+                stroke_width: 1.5,
             },
         };
         let vertices = gui_vertices(&[triangle], 100.0, 100.0);
         for v in &vertices {
-            assert_eq!(v.aa_mode, 2.0, "stroke mode must be tagged 2.0");
+            assert_eq!(v.aa_mode, 2.0, "fill+stroke mode must be tagged 2.0");
             assert_eq!(v.rect_size, [20.0, 20.0]);
             assert_eq!(v.corner_radii, [4.0, 4.0, 4.0, 4.0]);
             assert_eq!(v.stroke_width, 1.5);
+            assert_eq!(
+                v.stroke_color,
+                [0.0, 0.0, 1.0, 1.0],
+                "stroke color is linearized the same way the fill color is"
+            );
         }
     }
 

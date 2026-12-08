@@ -390,3 +390,36 @@ fn card_border_preserves_the_outer_radius_when_stroke_width_is_large() {
     // Just inside the rounded corner's radius, in the border band: covered.
     assert_eq!(texel(&vector, 15, 15), GREEN);
 }
+
+/// #502 review round 2's own fix had a round-3 regression (advisor-caught,
+/// not shipped): `quad_color` compared the outer SDF directly against
+/// `stroke_width` with no floor, so when `stroke_width` consumes the whole
+/// shorter dimension (the "collapsed hole" case #141 Codex round 2 already
+/// fixed once for the then-separate stroke ring), the exact center line of
+/// an *even*-sized rect sits precisely on the level set where that compare
+/// crosses zero — blending fill and stroke 50/50 across the whole center
+/// row instead of reading as solid stroke color. This rect's height is
+/// *odd* (9, not 32/40 like the other tests here) specifically so a real
+/// pixel center lands exactly on that level set; an even height would let
+/// this test pass even unfixed (the level set falls between two pixel
+/// centers, missing it entirely).
+#[test]
+fn card_border_does_not_blend_fill_into_stroke_at_a_collapsed_hole() {
+    let rect = Rect::new(Point::new(16.0, 28.0), Size::new(32.0, 9.0));
+    let style = CardStyle {
+        fill: RED_COLOR,
+        stroke: GREEN_COLOR,
+        stroke_width: 100.0, // clamped to half the shorter side (4.5), collapsing the hole
+        corner_radius: 2.0,
+        shadow: None,
+    };
+
+    let triangulated = render_triangulated(rect, &style);
+
+    assert_eq!(
+        texel(&triangulated, 32, 32),
+        GREEN,
+        "a stroke_width wide enough to collapse the inner hole must leave the \
+         whole interior solid stroke color, not a 50/50 fill/stroke blend"
+    );
+}

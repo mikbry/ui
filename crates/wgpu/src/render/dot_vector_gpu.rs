@@ -43,7 +43,7 @@ use super::{
 };
 use crate::components::dot;
 use crate::theme::{DotSize, DotVariant, WgpuTheme};
-use crate::types::{CornerRadii, DotAnimation, Point, Quad, Rect, Scene, Size};
+use crate::types::{Color, CornerRadii, DotAnimation, Point, Quad, Rect, Scene, Size, Stroke};
 
 const W: u32 = 32;
 const H: u32 = 32;
@@ -344,4 +344,65 @@ fn dot_vector_vs_triangulated_coverage_area() {
          ~1.0 now both lanes approximate the same circle, got {ratio} \
          (vector_area={vector_area}, triangulated_area={triangulated_area})"
     );
+}
+
+#[test]
+fn rounded_quad_opaque_fill_with_identical_color_border_matches_plain_fill() {
+    // #502 review round 2: a rounded `Quad`'s fill and stroke must
+    // composite as ONE shape, not two separately-blended draws — two
+    // independently alpha-blended draws that each run their own outer-edge
+    // coverage test against the exact same contour double-count a shared
+    // ~50%-coverage fringe pixel (combining to ~75% coverage, not 50%),
+    // visibly thickening/darkening a bordered rounded corner even when the
+    // border is the exact same color as the fill. With an *opaque* fill and
+    // an opaque, identical-color border, the combined shape is
+    // mathematically indistinguishable from the fill alone at every pixel
+    // (mixing an opaque color with itself is a no-op) — so this renders
+    // both and requires a pixel-perfect (modulo float/8-bit roundoff) match
+    // everywhere, not just outside the border's own band, which a
+    // double-composited outer edge would fail.
+    let color = Color::rgb(0.2, 0.6, 0.9);
+    let rect = Rect::new(
+        Point::new(CENTER - RADIUS, CENTER - RADIUS),
+        Size::new(RADIUS * 2.0, RADIUS * 2.0),
+    );
+    let radii = CornerRadii::all(RADIUS);
+
+    let mut plain_scene = Scene::new(Size::new(W as f32, H as f32));
+    plain_scene.quad(Quad {
+        rect,
+        fill: color,
+        corner_radii: radii,
+        stroke: None,
+    });
+
+    let mut bordered_scene = Scene::new(Size::new(W as f32, H as f32));
+    bordered_scene.quad(Quad {
+        rect,
+        fill: color,
+        corner_radii: radii,
+        stroke: Some(Stroke { color, width: 1.5 }),
+    });
+
+    let plain = render_triangulated(&plain_scene);
+    let bordered = render_triangulated(&bordered_scene);
+
+    full_coverage_green(&plain);
+    full_coverage_green(&bordered);
+
+    for x in 0..W {
+        for y in 0..H {
+            let p = pixel(&plain, x, y);
+            let b = pixel(&bordered, x, y);
+            for channel in 0..4 {
+                assert!(
+                    (i32::from(p[channel]) - i32::from(b[channel])).abs() <= 1,
+                    "pixel ({x}, {y}) channel {channel} differs: plain={p:?} \
+                     bordered={b:?} — an identical-color opaque border must not \
+                     change the rendered shape at all, but a double-composited \
+                     outer edge would"
+                );
+            }
+        }
+    }
 }
