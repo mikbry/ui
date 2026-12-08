@@ -800,7 +800,13 @@ impl Default for WgpuTheme {
             input: Color::rgba(1.0, 1.0, 1.0, 0.15), // --input: oklch(1 0 0 / 15%)
             input_idle_fill_opacity: 1.0, // dark mode: shadcn's `dark:bg-input/30` applies
             surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
-            scrollbar_track: Color::rgba(0.03, 0.03, 0.03, 0.55),
+            // #426: real shadcn's track wrapper carries no background class
+            // at all (fully transparent) — mkui-web's DOM pane agrees in
+            // spirit (#413 tracks bringing its current `--muted` fill to the
+            // same transparent target). A painted track here was this
+            // backend's own holdover, not a deliberate alpha choice, so it's
+            // not "left exactly as it was pre-#366" like its neighbors.
+            scrollbar_track: Color::TRANSPARENT,
             swatch_stroke: Color::rgba(0.0, 0.0, 0.0, 0.35),
             backdrop: Color::rgba(0.0, 0.0, 0.0, 0.55),
             glass_tint: Color::rgba(0.0433, 0.0433, 0.0433, 0.42),
@@ -1230,11 +1236,16 @@ impl WgpuTheme {
         }
     }
 
-    /// Default scrollbar look. Pill thumb on a faint channel.
+    /// Default scrollbar look. Solid thumb on a transparent channel — #426:
+    /// matches mkui-web's DOM pane, which resolves the thumb from the same
+    /// `border` token with no extra alpha multiplier (shadcn's
+    /// `bg-border` thumb class is likewise un-faded). The unconditional
+    /// `.with_alpha(0.55)` this used to apply made the WGPU thumb visibly
+    /// more translucent than both references in the same theme/mode.
     pub fn scrollbar(&self) -> ScrollbarStyle {
         ScrollbarStyle {
             track_fill: self.tokens.scrollbar_track,
-            thumb_fill: self.tokens.border.with_alpha(0.55),
+            thumb_fill: self.tokens.border,
             min_thumb_len: 24.0,
             focus_ring_color: self.tokens.primary_ring,
         }
@@ -1608,6 +1619,27 @@ mod tests {
             tokens.primary_foreground.r < 0.15,
             "primary_foreground must be near-black like shadcn's oklch(0.205 0 0), got {}",
             tokens.primary_foreground.r
+        );
+    }
+
+    /// #426: the scrollbar track must be fully transparent (shadcn's track
+    /// wrapper carries no background class at all) and the thumb must
+    /// resolve straight from the `border` token, with no alpha override —
+    /// matching mkui-web's DOM pane (`var(--border)`, no extra multiplier)
+    /// in the same theme/mode instead of painting a flatter, always-visible
+    /// track and an always-more-translucent thumb independently of it.
+    #[test]
+    fn scrollbar_track_is_transparent_and_thumb_matches_border_token() {
+        let theme = WgpuTheme::default();
+        let style = theme.scrollbar();
+        assert_eq!(
+            style.track_fill.a, 0.0,
+            "scrollbar track must be transparent, got alpha {}",
+            style.track_fill.a
+        );
+        assert_eq!(
+            style.thumb_fill, theme.tokens.border,
+            "scrollbar thumb must resolve to the unmodified border token"
         );
     }
 
