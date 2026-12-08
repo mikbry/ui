@@ -72,10 +72,19 @@
      no effect on this element's own test-observability role (every check
      that reads it, `webgpu-smoke.mjs` included, reads `dataset`/DOM state
      via `--dump-dom`, never this element's layout position). */
+  /* #484: shadcn.html never styles its own `#result` — it only gets
+     Tailwind preflight's generic `code,kbd,samp,pre { font-size: 1em }`
+     rule (preflight.css), which resolves against `tokens.css`'s shared
+     `body { font-size: 14px }` (this page links the same `tokens.css`),
+     plus `color: var(--foreground)` inherited from `body` with no
+     background at all. This page has no Tailwind preflight to supply
+     that `font-size: 1em`, so it's set explicitly below instead of
+     falling back to this page's own prior smaller/lower-contrast/pilled
+     override. */
   #result {
     position: fixed; left: 0; bottom: 0;
-    padding: 4px 12px; font: 11px/1.4 monospace; color: var(--muted-foreground);
-    background: var(--background); pointer-events: none;
+    font-size: 1em;
+    pointer-events: none;
   }
 </style>
 <body>
