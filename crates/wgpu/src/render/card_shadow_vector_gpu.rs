@@ -1175,11 +1175,18 @@ fn card_shadow_falloff_is_a_real_gradient_not_a_second_flat_band() {
     // checks `new1` itself settles back to the real background, and
     // leaves the lighter-than-flat-rect proof to distance 0 alone (a
     // comfortable real-GPU-measured margin at this test's synthetic
-    // `alpha: 1.0` override).
-    assert!(
-        new1 <= background,
-        "distance 1 must read no darker than the real background — got \
-         new@1={new1}, background={background}"
+    // `alpha: 1.0` override). `assert_eq!`, not `<=`: `background` is a
+    // `u8` channel value that's always `255` here (pure-white `clear`,
+    // distance 10 is far past the shadow's own influence), against which
+    // `<=` can never fail regardless of `new1` — it would silently pass
+    // even if a regression made the shadow bleed wide enough to darken
+    // this pixel. Equality is the real claim: distance 1 must read as
+    // untouched background, not merely "no darker than" a ceiling no
+    // value can exceed.
+    assert_eq!(
+        new1, background,
+        "distance 1 must read as untouched background — got new@1={new1}, \
+         background={background}"
     );
     assert!(
         new0 > old0,
