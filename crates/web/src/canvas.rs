@@ -1213,6 +1213,7 @@ impl CanvasApp {
             self.text_system.as_ref(),
             self.slug_font_id.unwrap_or(FontId::BITMAP),
             &self.theme,
+            self.logical_size.0,
             armed,
             x,
         )?;
@@ -1240,6 +1241,7 @@ impl CanvasApp {
             self.text_system.as_ref(),
             self.slug_font_id.unwrap_or(FontId::BITMAP),
             &self.theme,
+            self.logical_size.0,
             Some(node_id),
             x,
         ) else {
@@ -3964,6 +3966,7 @@ mod tests {
             &text_system,
             FontId::BITMAP,
             &theme,
+            800.0,
             Some(field),
             text_rect.origin.x,
         )
@@ -4009,6 +4012,7 @@ mod tests {
             &text_system,
             FontId::BITMAP,
             &theme,
+            800.0,
             Some(field),
             text_rect.origin.x,
         )
@@ -4030,6 +4034,7 @@ mod tests {
             &text_system,
             FontId::BITMAP,
             &theme,
+            800.0,
             Some(node_id),
             text_rect.origin.x + text_rect.size.width + 100.0,
         )

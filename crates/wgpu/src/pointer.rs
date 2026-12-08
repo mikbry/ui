@@ -356,18 +356,26 @@ pub(crate) fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&
 /// Delegates the actual x → byte-offset math to
 /// [`crate::components::caret_for_x`] against the *same* `rect`/`style`
 /// shape `crate::walker`'s `render_text_field` paints that field with
-/// this frame — see that function's own doc for why `theme.input(true)`
-/// is safe to hard-code here regardless of the field's real
+/// this frame — see that function's own doc for why hard-coding
+/// `active: true` is safe regardless of the field's real
 /// focus/invalid/disabled state: [`crate::theme::InputStyle::padding`]/
 /// `text_style` (the only two fields that affect a glyph x-position)
 /// never vary across [`WgpuTheme::input`]'s `active`/invalid/disabled-
-/// dimming axes, only fill/stroke/text *colors* do.
+/// dimming axes, only fill/stroke/text *colors* do. `viewport_width`
+/// (#437) is *not* similarly safe to hard-code, though — it's exactly
+/// what picks between `text_style`'s two branches — so this takes the
+/// caller's real viewport width and resolves via
+/// [`WgpuTheme::input_for_viewport`] instead of the desktop-only
+/// [`WgpuTheme::input`], matching whatever width `render_text_field`
+/// painted this same field with.
+#[allow(clippy::too_many_arguments)] // #437 added `viewport_width`; every argument is load-bearing walk/host state, same escape hatch as `walker::render_view`/`components::button`.
 pub fn text_field_caret_hit(
     tree: &AppTree,
     hit_entries: &[HitTestEntry],
     text_system: &dyn TextSystem,
     font_id: FontId,
     theme: &WgpuTheme,
+    viewport_width: f32,
     target: Option<NodeId>,
     x: f32,
 ) -> Option<(NodeId, String, usize)> {
@@ -380,7 +388,7 @@ pub fn text_field_caret_hit(
         .iter()
         .find(|entry| entry.node == node_id)
         .map(|entry| entry.rect)?;
-    let style = theme.input(true);
+    let style = theme.input_for_viewport(true, viewport_width);
     let caret = caret_for_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, caret))
 }
@@ -785,6 +793,7 @@ mod tests {
             &text_system,
             FontId::BITMAP,
             &theme,
+            800.0,
             Some(field),
             text_rect.origin.x,
         )
@@ -800,11 +809,71 @@ mod tests {
             &text_system,
             FontId::BITMAP,
             &theme,
+            800.0,
             Some(field),
             text_rect.origin.x + text_rect.size.width + 100.0,
         )
         .expect("click on an enabled TextField resolves");
         assert_eq!(end_caret, "hi".len());
+    }
+
+    /// #437: `text_field_caret_hit` must resolve against
+    /// [`WgpuTheme::input_for_viewport`]'s real font size for the caller's
+    /// viewport, not always the desktop (`md:text-sm`) branch — a click at
+    /// the same pixel `x` lands on a different byte offset once the wider
+    /// `text-base` glyphs (narrow viewport) shift every later character's
+    /// x-position, compared to the narrower `text-sm` glyphs (desktop) this
+    /// function hard-coded pre-#437.
+    #[test]
+    fn text_field_caret_hit_resolves_against_the_callers_viewport_width() {
+        let app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let field = root.children[0];
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 20.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }];
+        let text_system = mikui_text::BitmapTextSystem::new();
+        let theme = crate::theme::WgpuTheme::default();
+        // Comfortably past the text origin, so the click lands mid-string
+        // rather than clamping to either end regardless of font size.
+        let click_x = rect.origin.x + theme.input(true).padding.left + 40.0;
+
+        let (_, _, narrow_caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            320.0,
+            Some(field),
+            click_x,
+        )
+        .expect("click on an enabled TextField resolves");
+        let (_, _, desktop_caret) = text_field_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            1024.0,
+            Some(field),
+            click_x,
+        )
+        .expect("click on an enabled TextField resolves");
+
+        assert_ne!(
+            narrow_caret, desktop_caret,
+            "the same click x must resolve to a different byte offset once the \
+             narrow-viewport text-base font's wider glyphs are the ones measured \
+             (narrow={narrow_caret}, desktop={desktop_caret})"
+        );
     }
 
     #[test]
@@ -829,6 +898,7 @@ mod tests {
             &text_system,
             FontId::BITMAP,
             &theme,
+            800.0,
             None,
             50.0,
         )
@@ -857,6 +927,7 @@ mod tests {
             &text_system,
             FontId::BITMAP,
             &theme,
+            800.0,
             Some(disabled_field),
             50.0,
         )
@@ -870,6 +941,7 @@ mod tests {
             &text_system,
             FontId::BITMAP,
             &theme,
+            800.0,
             Some(field),
             50.0,
         )
