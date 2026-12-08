@@ -996,8 +996,8 @@ impl Default for WgpuTheme {
             // `shadow-sm` name regardless (likely the v3 name, from
             // memory rather than this fixture) — followed here as written
             // per the issue's own explicit numbers, not re-derived from
-            // the live fixture; flagged on the issue itself and in this
-            // PR's own description.
+            // the live fixture; flagged on the issue itself and in #515's
+            // own PR description.
             //
             // The issue's second fix item also asked to verify the
             // `blur_radius * 0.35` translation factor empirically rather
@@ -1008,9 +1008,10 @@ impl Default for WgpuTheme {
             // this renderer's own GPU readback at the same probe column.
             // The raw composited byte this renderer's linear intermediate
             // target holds (what this file's own GPU tests read back, and
-            // — per #464 — what the web canvas also currently shows with
-            // no extra encode step) matches Chrome within ~1/255 at every
-            // row past the card's own edge; no retune needed there. But
+            // — per #464 — what the web canvas should currently show too,
+            // since it has no extra encode step of its own) matches
+            // Chrome within ~1/255 at every row past the card's own edge;
+            // no retune needed there. But
             // on this renderer's *correctly* linear-blending native
             // target, the real present pass still applies a separate
             // sRGB encode after that blend (ADR 0006) — doing so lightens
@@ -1021,8 +1022,8 @@ impl Default for WgpuTheme {
             // real, moderate gap, not a #507 regression: #464 already
             // tracks the web canvas's sRGB-blending as a bug to fix, and
             // fixing it will make `card_shadow` read this same amount
-            // weaker there too, at which point it (not this PR) is the
-            // right place to retune. See this PR's own description for
+            // weaker there too, at which point it (not #515) is the
+            // right place to retune. See #515's own PR description for
             // the full byte table and methodology.
             //
             // #442: the `color` literal below is therefore only ever
