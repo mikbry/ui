@@ -6,10 +6,12 @@
 //! they should:
 //!
 //! - the vector lane's corners are genuinely rounded with per-fragment AA;
-//!   since #212, `tessellate_quad` also facets `Quad::corner_radii` into a
-//!   many-sided polygon (hard, non-anti-aliased edges) rather than ignoring
-//!   it — the pre-#141/#212 "rounded" card was in fact a square-corner
-//!   approximation, but the triangulated lane is no longer that;
+//!   since #212, `tessellate_quad` also rounds `Quad::corner_radii` instead
+//!   of ignoring it — the pre-#141/#212 "rounded" card was in fact a
+//!   square-corner approximation, but the triangulated lane is no longer
+//!   that — and since #496 that rounded corner is itself analytically
+//!   anti-aliased (`ui_triangles.wgsl`'s SDF coverage test), not the #212
+//!   faceted polygon's hard edge;
 //! - the vector lane's border stays inset within the card's own rect, same
 //!   as the triangulated lane's border rects — a regression Codex round-1
 //!   review of #141 caught (a stroke centered on the fill's outer boundary
@@ -235,9 +237,11 @@ fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
 /// the border band is `16..20` (top/left) and `44..48` (bottom/right) on
 /// each axis, and the radius-8 corners clip a multi-pixel region at each
 /// corner. Every point below is checked on *both* lanes: the triangulated
-/// lane (rounded since #212, hard-edged — see `tessellate_quad`) is the
-/// independent reference the vector lane must match everywhere, including
-/// now at the corners, modulo the vector lane's anti-aliasing.
+/// lane (rounded since #212, analytically anti-aliased since #496 — see
+/// `tessellate_quad`) is the independent reference the vector lane must
+/// match everywhere, including now at the corners. Every probe point here
+/// sits comfortably outside either lane's ~1px AA feather, so both still
+/// read as the exact flat color asserted below.
 #[test]
 fn card_vector_vs_triangulated() {
     let triangulated = render_triangulated(test_rect(), &test_style());

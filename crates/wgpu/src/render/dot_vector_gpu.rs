@@ -13,23 +13,24 @@
 //!   real [`SlugAdapter`].
 //! - **triangulated**: the exact v0.10.0 quad `dot()` emits *off* the `slug`
 //!   feature — a `Quad` with `corner_radii` set to the full radius. Since
-//!   #212, the native tessellator facets that into a many-sided polygon
-//!   (`CORNER_ARC_SEGMENTS` segments per corner, 32 total at this radius),
-//!   not the plain square it used to be. Hand-built here because this test
-//!   binary is compiled *with* `slug`, so the real `dot()` only ever gives
-//!   this test the vector arm. Tessellated with the real
+//!   #212, the native tessellator rounds that corner geometrically (first a
+//!   many-sided faceted polygon, then — since #496 — one bounding-box quad
+//!   clipped by an analytic per-fragment SDF test), not the plain square it
+//!   used to be. Hand-built here because this test binary is compiled
+//!   *with* `slug`, so the real `dot()` only ever gives this test the
+//!   vector arm. Tessellated with the real
 //!   [`tessellate_scene`](crate::tessellate_scene) and drawn with the real
 //!   [`build_ui_pipeline`](super::build_ui_pipeline).
 //!
 //! The acceptance criterion (pre-#212) was that the vector circle is a true
 //! round shape with per-fragment AA coverage at its boundary, while the
-//! triangulated fallback is visibly polygonal (here: literally square). Now
-//! that the triangulated fallback also rounds its corners, the two shapes
-//! agree geometrically almost everywhere at this radius (4px) and segment
-//! count (32-gon inscribed in the circle) — the remaining, still-genuine
-//! difference is that the triangulated lane's edges stay hard/binary (no
-//! per-fragment AA; see `tessellation::tessellate_quad`'s flat-color
-//! triangles) while the vector lane's curved boundary is anti-aliased.
+//! triangulated fallback is visibly polygonal (here: literally square).
+//! #212 made the triangulated fallback round its corners too, and #496 gave
+//! it the same per-fragment analytic AA coverage the vector lane already
+//! had — the two lanes now agree geometrically *and* in anti-aliasing
+//! quality at this radius (4px), modulo the small remaining differences a
+//! box-SDF circle approximation and a Slug glyph-coverage circle can still
+//! have at a boundary this tight.
 
 use bytemuck::cast_slice;
 use wgpu::util::DeviceExt;
@@ -264,11 +265,13 @@ fn dot_vector_vs_triangulated_boundary_antialiasing() {
     // risks landing exactly on a dilated-quad texel edge (coverage 0 or 1,
     // no partial fragment) — fragile. Scanning the full target instead counts
     // every texel with *partial* coverage (strictly between background and
-    // the shape's own full-coverage value), which must be nonzero somewhere
-    // around a curved boundary and exactly zero around the triangulated
-    // quad's hard, binary edges — faceted into a 32-gon since #212, but
-    // still flat per-vertex color with no AA at all (`push_rounded_rect_fill`
-    // fans the same flat triangles `push_rect` always emitted).
+    // the shape's own full-coverage value), which must be nonzero around
+    // both lanes' curved boundary since #496 — the triangulated quad's
+    // rounded corner now clips through `ui_triangles.wgsl`'s analytic SDF
+    // coverage test, the same conceptual technique the vector lane's Slug
+    // coverage pipeline already used, rather than #212's flat-color faceted
+    // polygon (which had zero partial-coverage texels; that was the #496
+    // bug this test now guards against regressing to).
     let vector = render_vector(&vector_scene());
     let triangulated = render_triangulated(&triangulated_scene());
 
@@ -293,10 +296,10 @@ fn dot_vector_vs_triangulated_boundary_antialiasing() {
         "the circle boundary must show several partial-coverage \
          (anti-aliased) texels around its curved edge, got {vector_partial}"
     );
-    assert_eq!(
-        triangulated_partial, 0,
-        "the triangulated quad has a flat, binary edge — no partial-coverage \
-         texels, got {triangulated_partial}"
+    assert!(
+        triangulated_partial >= 4,
+        "#496: the triangulated quad's rounded corner must now show several \
+         partial-coverage (analytic-AA) texels too, got {triangulated_partial}"
     );
 }
 
@@ -328,11 +331,12 @@ fn dot_vector_vs_triangulated_coverage_area() {
     // Pre-#212 the triangulated quad was a plain (2*RADIUS)^2 = 64 px^2
     // square and the circle's pi*RADIUS^2 ~= 50.3 px^2 area gave a ratio of
     // pi/4 ~= 0.785. Since #212 the triangulated quad's full-radius corners
-    // make it a 32-gon inscribed in that same circle, so both areas should
-    // now track each other closely (ratio ~1.0) — the only expected gap is
-    // the triangulated lane's binary point-sampling at this small a radius
-    // versus the vector lane's fractional per-fragment AA coverage, hence
-    // the still-generous (not tight-analytic) band below.
+    // make it a 32-gon inscribed in that same circle, and since #496 its
+    // boundary gets the same analytic per-fragment AA coverage the vector
+    // lane's Slug pipeline already had — so both areas should now track
+    // each other closely (ratio ~1.0), with only a small residual gap from
+    // the box-SDF circle approximation vs. the Slug glyph-coverage circle,
+    // hence the still-generous (not tight-analytic) band below.
     let ratio = vector_area / triangulated_area;
     assert!(
         (0.8..=1.25).contains(&ratio),

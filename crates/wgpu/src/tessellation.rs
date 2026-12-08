@@ -14,7 +14,7 @@ use mikui_text::{
 };
 
 use crate::types::{
-    Color, CornerRadii, FontFaceId, FontWeight, GuiTriangle, Icon, Insets, Point, Primitive, Quad,
+    Color, CornerRadii, FontFaceId, FontWeight, GuiTriangle, Icon, Point, Primitive, Quad, QuadAA,
     Rect, Scene, Shadow, Size, Text, TextAlign, TextStyle,
 };
 
@@ -24,6 +24,17 @@ use crate::types::{
 /// (4-16px buttons/cards/badges) without inflating triangle counts for every
 /// quad on screen; the zero-radius fast path below pays none of this cost.
 pub(crate) const CORNER_ARC_SEGMENTS: usize = 8;
+
+/// Analytic-AA feather width, in px, `ui_triangles.wgsl`'s `quad_coverage`
+/// clamps its SDF band against (#496) — the same `clamp(0.5 - sdf, 0, 1)`
+/// one-unit feather `image.wgsl`'s `rounded_box_sdf` already uses for
+/// `Primitive::Image`, not a true per-physical-pixel `fwidth` feather (so
+/// behavior stays identical under MSAA and on the offscreen/Lavapipe
+/// harness, and doesn't depend on device pixel ratio). The rounded-rect
+/// fill/stroke geometry below pads its bounding quad by this amount so the
+/// feather's outward half has real geometry to shade, not just the SDF's
+/// own zero level set.
+pub(crate) const QUAD_AA_FEATHER_PX: f32 = 1.0;
 
 /// Round `value_px` to the nearest physical pixel at `device_pixel_ratio`,
 /// then convert back to logical pixels. A local copy of the same snap used
@@ -251,8 +262,13 @@ fn push_corner_arc(
     }
 }
 
-/// Fill a rounded rect by fanning triangles from its center out to each
-/// boundary edge — valid since [`rounded_rect_boundary`] is always convex.
+/// Fill a rounded rect via one bounding-box quad (not a faceted polygon),
+/// its fragments clipped to the true analytic circular-arc corners by
+/// `ui_triangles.wgsl`'s SDF coverage test (#496) rather than a flat-color
+/// many-sided approximation — the box is padded by [`QUAD_AA_FEATHER_PX`]
+/// on every side so the feather's outward half has real geometry to shade;
+/// `aa`'s own `rect`/`radii` stay the *unpadded* shape, the SDF's reference
+/// boundary.
 fn push_rounded_rect_fill(
     triangles: &mut Vec<GuiTriangle>,
     rect: Rect,
@@ -262,27 +278,27 @@ fn push_rounded_rect_fill(
     if rect.size.width <= 0.0 || rect.size.height <= 0.0 || color.a <= 0.0 {
         return;
     }
-    let boundary = rounded_rect_boundary(rect, radii, CORNER_ARC_SEGMENTS);
-    let center = Point::new(
-        rect.origin.x + rect.size.width * 0.5,
-        rect.origin.y + rect.size.height * 0.5,
+    push_quad(
+        triangles,
+        rect.expand(QUAD_AA_FEATHER_PX),
+        color,
+        QuadAA::Fill { rect, radii },
     );
-    let n = boundary.len();
-    for i in 0..n {
-        triangles.push(GuiTriangle {
-            points: [center, boundary[i], boundary[(i + 1) % n]],
-            color,
-        });
-    }
 }
 
-/// Stroke a rounded rect as a ring between its outer boundary and an inner
-/// boundary inset by `width` on every side (radii reduced by `width` too,
-/// then re-clamped) — so the stroke bends around the same corners the fill
-/// does, instead of the four straight edge strips the un-rounded case still
-/// uses. Outer and inner boundaries share the same per-corner segment count
-/// and angle sweep, so index `i` on one always corresponds to the same
-/// angular position on the other.
+/// Stroke a rounded rect as an analytic ring (#496): a single bounding-box
+/// quad (padded by [`QUAD_AA_FEATHER_PX`], same as [`push_rounded_rect_fill`])
+/// whose fragments `ui_triangles.wgsl`'s SDF coverage test bands via an
+/// outer-minus-inner annulus — `rect`/`radii` are the quad's own *outer*
+/// contour (the exact same one [`push_rounded_rect_fill`] would use),
+/// unchanged by `width`, mirroring `components::card`'s own annulus
+/// construction (#141 Codex round 2) rather than a precomputed centerline
+/// box: that keeps the ring's outer edge always exactly the fill's own
+/// contour, and degenerates a collapsed inner hole to a solid fill instead
+/// of a dim seam at the collapse point. `inset_amount` mirrors the old
+/// geometric ring's own clamp — a `width` wider than half the rect's
+/// shorter side still produces a sensible (if solid) shape instead of an
+/// inverted inner boundary.
 fn push_rounded_rect_stroke(
     triangles: &mut Vec<GuiTriangle>,
     rect: Rect,
@@ -294,31 +310,37 @@ fn push_rounded_rect_stroke(
         return;
     }
     let inset_amount = width.min(rect.size.width * 0.5).min(rect.size.height * 0.5);
-    let inner_rect = rect.inset(Insets::all(inset_amount));
-    let inner_radii = clamp_corner_radii(
-        inner_rect,
-        CornerRadii {
-            top_left: (radii.top_left - inset_amount).max(0.0),
-            top_right: (radii.top_right - inset_amount).max(0.0),
-            bottom_right: (radii.bottom_right - inset_amount).max(0.0),
-            bottom_left: (radii.bottom_left - inset_amount).max(0.0),
+    push_quad(
+        triangles,
+        rect.expand(QUAD_AA_FEATHER_PX),
+        color,
+        QuadAA::Stroke {
+            rect,
+            radii,
+            width: inset_amount,
         },
     );
+}
 
-    let outer = rounded_rect_boundary(rect, radii, CORNER_ARC_SEGMENTS);
-    let inner = rounded_rect_boundary(inner_rect, inner_radii, CORNER_ARC_SEGMENTS);
-    let n = outer.len();
-    for i in 0..n {
-        let j = (i + 1) % n;
-        triangles.push(GuiTriangle {
-            points: [outer[i], outer[j], inner[j]],
-            color,
-        });
-        triangles.push(GuiTriangle {
-            points: [outer[i], inner[j], inner[i]],
-            color,
-        });
-    }
+/// Two triangles covering `rect`'s four corners, every vertex tagged with
+/// `aa` — the shared geometry [`push_rounded_rect_fill`]/
+/// [`push_rounded_rect_stroke`] build on, one level below [`push_rect`]
+/// (which is just this with `aa` fixed to [`QuadAA::None`]).
+fn push_quad(triangles: &mut Vec<GuiTriangle>, rect: Rect, color: Color, aa: QuadAA) {
+    let top_left = rect.origin;
+    let top_right = Point::new(rect.width_end(), rect.origin.y);
+    let bottom_left = Point::new(rect.origin.x, rect.height_end());
+    let bottom_right = Point::new(rect.width_end(), rect.height_end());
+    triangles.push(GuiTriangle {
+        points: [top_left, top_right, bottom_right],
+        color,
+        aa,
+    });
+    triangles.push(GuiTriangle {
+        points: [top_left, bottom_right, bottom_left],
+        color,
+        aa,
+    });
 }
 
 fn tessellate_text(
@@ -497,19 +519,7 @@ fn push_rect(triangles: &mut Vec<GuiTriangle>, rect: Rect, color: Color) {
     if rect.size.width <= 0.0 || rect.size.height <= 0.0 || color.a <= 0.0 {
         return;
     }
-
-    let top_left = rect.origin;
-    let top_right = Point::new(rect.width_end(), rect.origin.y);
-    let bottom_left = Point::new(rect.origin.x, rect.height_end());
-    let bottom_right = Point::new(rect.width_end(), rect.height_end());
-    triangles.push(GuiTriangle {
-        points: [top_left, top_right, bottom_right],
-        color,
-    });
-    triangles.push(GuiTriangle {
-        points: [top_left, bottom_right, bottom_left],
-        color,
-    });
+    push_quad(triangles, rect, color, QuadAA::None);
 }
 
 #[cfg(test)]
@@ -924,37 +934,48 @@ mod tests {
     }
 
     #[test]
-    fn rounded_quad_fill_area_matches_the_analytic_rounded_rect_area() {
+    fn rounded_quad_fill_emits_one_feathered_bbox_quad_tagged_for_the_sdf_test() {
+        // #496: the faceted-fan fill (one triangle per boundary segment,
+        // flat-colored, hard-edged) is gone — a rounded `Quad`'s fill is now
+        // one bounding-box quad whose fragments `ui_triangles.wgsl`'s SDF
+        // coverage test clips to the true analytic circular-arc corners.
         let width = 80.0;
         let height = 40.0;
         let radius = 10.0;
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(width, height));
+        let radii = CornerRadii::all(radius);
         let quad = Quad {
-            rect: Rect::new(Point::new(0.0, 0.0), Size::new(width, height)),
+            rect,
             fill: Color::rgb(1.0, 1.0, 1.0),
-            corner_radii: CornerRadii::all(radius),
+            corner_radii: radii,
             stroke: None,
         };
         let mut triangles = Vec::new();
         tessellate_quad(&mut triangles, quad);
 
-        // 4 corners * (segments + 1) boundary points, fanned into that many
-        // triangles.
-        assert_eq!(triangles.len(), 4 * (CORNER_ARC_SEGMENTS + 1));
+        assert_eq!(
+            triangles.len(),
+            2,
+            "a rounded fill is one bounding-box quad (2 triangles), not a faceted fan"
+        );
 
         let area: f32 = triangles.iter().map(fill_triangle_area).sum();
-        // width*height, minus the 4 corner squares the radius carves away,
-        // plus the 4 quarter-circles it replaces them with. The faceted fan
-        // under-approximates a true quarter-circle sector by a tiny, fixed
-        // amount at this segment count, hence the generous-but-not-vacuous
-        // tolerance below.
-        let analytic = width * height - 4.0 * radius * radius + PI * radius * radius;
-        let relative_error = (area - analytic).abs() / analytic;
+        let expected_bbox_area =
+            (width + 2.0 * QUAD_AA_FEATHER_PX) * (height + 2.0 * QUAD_AA_FEATHER_PX);
         assert!(
-            relative_error < 0.01,
-            "faceted area {area} should track the analytic rounded-rect area \
-             {analytic} within 1% (segment count {CORNER_ARC_SEGMENTS}), got \
-             {relative_error}"
+            (area - expected_bbox_area).abs() < 1e-3,
+            "the bbox quad's own area {area} should match the feather-padded rect \
+             {expected_bbox_area}"
         );
+
+        for triangle in &triangles {
+            assert_eq!(
+                triangle.aa,
+                QuadAA::Fill { rect, radii },
+                "every vertex must carry the *un*padded rect/radii as the SDF's own \
+                 reference boundary"
+            );
+        }
     }
 
     #[test]
@@ -995,39 +1016,69 @@ mod tests {
     }
 
     #[test]
-    fn rounded_quad_stroke_forms_a_ring_between_outer_and_inner_boundaries() {
+    fn rounded_quad_stroke_emits_one_feathered_bbox_quad_tagged_for_the_sdf_ring_test() {
+        // #496: the stitched outer/inner-boundary ring (2 quads per
+        // segment, flat-colored) is gone — a rounded `Quad`'s stroke is now
+        // one bounding-box quad whose fragments `ui_triangles.wgsl`'s SDF
+        // coverage test bands via an outer-minus-inner annulus, mirroring
+        // `components::card`'s own construction (#141 Codex round 2) rather
+        // than a precomputed centerline box.
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 40.0));
         let radius = 10.0;
+        let radii = CornerRadii::all(radius);
         let width = 4.0;
         let mut triangles = Vec::new();
         push_rounded_rect_stroke(
             &mut triangles,
             rect,
-            CornerRadii::all(radius),
+            radii,
             width,
             Color::rgb(0.0, 0.0, 1.0),
         );
 
-        let n = 4 * (CORNER_ARC_SEGMENTS + 1);
         assert_eq!(
             triangles.len(),
-            2 * n,
-            "one quad (2 triangles) per boundary segment"
+            2,
+            "a rounded stroke is one bounding-box quad (2 triangles), not a stitched ring"
         );
 
-        let ring_area: f32 = triangles.iter().map(fill_triangle_area).sum();
-        let outer_area = 80.0 * 40.0 - 4.0 * radius * radius + PI * radius * radius;
-        let inner_radius = radius - width;
-        let inner_radius_sq = inner_radius * inner_radius;
-        let inner_w = 80.0 - 2.0 * width;
-        let inner_h = 40.0 - 2.0 * width;
-        let inner_area = inner_w * inner_h - 4.0 * inner_radius_sq + PI * inner_radius_sq;
-        let analytic_ring = outer_area - inner_area;
-        let relative_error = (ring_area - analytic_ring).abs() / analytic_ring;
-        assert!(
-            relative_error < 0.02,
-            "ring area {ring_area} should track outer-minus-inner area {analytic_ring} \
-             within 2%, got {relative_error}"
+        // The SDF's own ring reference: the quad's *own outer* contour —
+        // the same one a `Fill` at this `rect`/`radii` would use — plus the
+        // (clamped) ring thickness; the shader derives the inner boundary
+        // from these, never a separately-clamped radius.
+        for triangle in &triangles {
+            assert_eq!(
+                triangle.aa,
+                QuadAA::Stroke { rect, radii, width },
+                "the ring's SDF reference must be the quad's own outer contour"
+            );
+        }
+    }
+
+    #[test]
+    fn rounded_quad_stroke_clamps_width_to_half_the_shorter_side() {
+        // #496: `inset_amount`'s old geometric clamp still applies — a
+        // `width` wider than half the rect's shorter side must clamp rather
+        // than invert the (shader-side) inner boundary.
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(20.0, 10.0));
+        let mut triangles = Vec::new();
+        push_rounded_rect_stroke(
+            &mut triangles,
+            rect,
+            CornerRadii::all(2.0),
+            1000.0,
+            Color::rgb(0.0, 0.0, 1.0),
         );
+        for triangle in &triangles {
+            match triangle.aa {
+                QuadAA::Stroke { width, .. } => {
+                    assert_eq!(
+                        width, 5.0,
+                        "width must clamp to half the shorter side (10.0)"
+                    )
+                }
+                other => panic!("expected QuadAA::Stroke, got {other:?}"),
+            }
+        }
     }
 }

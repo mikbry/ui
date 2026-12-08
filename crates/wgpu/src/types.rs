@@ -323,6 +323,58 @@ pub struct Scene {
 pub struct GuiTriangle {
     pub points: [Point; 3],
     pub color: Color,
+    /// Analytic coverage-based anti-aliasing this triangle's fragments are
+    /// tested against (#496) — `None` for every triangle that isn't a
+    /// rounded-rect `Quad` fill/stroke edge (text glyphs, icons, shadows,
+    /// straight/zero-radius quad edges), which already render crisp
+    /// axis-aligned edges with no curve to alias.
+    pub aa: QuadAA,
+}
+
+impl GuiTriangle {
+    /// A plain flat-color triangle with no SDF coverage test — the common
+    /// case every call site outside `tessellation::push_rounded_rect_fill`/
+    /// `push_rounded_rect_stroke` wants.
+    pub fn solid(points: [Point; 3], color: Color) -> Self {
+        Self {
+            points,
+            color,
+            aa: QuadAA::None,
+        }
+    }
+}
+
+/// Analytic coverage-based anti-aliasing parameters for a [`GuiTriangle`]
+/// belonging to a rounded-rect [`Quad`]'s fill or stroke geometry (#496) —
+/// mirrors the SDF convention `render::image`'s `rounded_box_sdf` already
+/// established for `Primitive::Image`, generalized to independent per-corner
+/// radii ([`CornerRadii`]) since real `Quad`/`Shadow`/`Backdrop` callers
+/// (`components::shadow`, `render::backdrop`) actually use them, unlike
+/// `Image`'s single `corner_radius`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum QuadAA {
+    /// No SDF test — the fragment shader always treats the triangle as
+    /// fully covered.
+    None,
+    /// Fill mode: `rect`/`radii` are the shape's own outer boundary, tested
+    /// directly (negative inside, positive outside, zero on the boundary).
+    Fill { rect: Rect, radii: CornerRadii },
+    /// Stroke mode: `rect`/`radii` are the quad's own *outer* boundary — the
+    /// same contour [`QuadAA::Fill`] would use for this `Quad` — and `width`
+    /// is the ring's thickness. The fragment shader builds the inner
+    /// boundary itself (`rect`/`radii` inset by `width`, clamped to a
+    /// minimum of zero) and bands `max(outer_sdf, -inner_sdf)` — mirroring
+    /// `components::card`'s own outer-minus-inner annulus construction
+    /// (#141 Codex round 2), not a precomputed centerline box: that keeps
+    /// the ring's outer edge *always* exactly the fill's own contour (never
+    /// a separately-clamped radius that could diverge from it at a large
+    /// `width`) and degenerates a collapsed inner hole to a solid fill
+    /// rather than a dim seam at the collapse point.
+    Stroke {
+        rect: Rect,
+        radii: CornerRadii,
+        width: f32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
