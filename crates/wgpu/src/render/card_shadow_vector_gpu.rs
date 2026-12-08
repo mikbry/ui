@@ -32,7 +32,7 @@
 //! #442 adds the dark-theme counterpart: `WgpuTheme::card_elevated` now
 //! re-derives the shadow's color from `surface`'s own luma
 //! (`theme.rs`'s `elevation_shadow_color`), so
-//! `card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface`
+//! `card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface`
 //! clears to the real dark `surface` color and asserts the halo is never
 //! darker than the background and never ties or exceeds `card_fill`'s
 //! own tone — see that test's own doc comment for two real CI failures
@@ -273,7 +273,7 @@ fn card_shadow_paints_a_measurable_multi_pixel_halo() {
 /// to the real `WgpuTheme::default()` `surface` color instead of white,
 /// and asserts the halo is measurably *lighter*, not darker.
 #[test]
-fn card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface() {
+fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
     let rect = test_rect();
     let theme = WgpuTheme::default();
     let shadow = theme
@@ -320,27 +320,32 @@ fn card_shadow_is_a_measurably_lighter_halo_on_the_dark_default_surface() {
     // `elevation_shadow_color` computes, to the byte, across the entire
     // tuning sweep — the web canvas is evidently blending in
     // display/gamma space, not the linear space this renderer's own
-    // color-space contract (ADR 0006) specifies. A first retune (0.15 ->
-    // 0.035) assumed `card_interior` was an independent ceiling and
-    // landed exactly on CI's real byte 7 (overshooting the then-measured
-    // card byte 3) — then a *second* real CI run on the retuned value
-    // showed `background=[1], halo=[2], card_interior=[2]`: a tie, not a
-    // gap. `card_fill` is only 92%-opaque and the shadow's own fill
-    // extends under the whole card footprint, not just its visible
-    // fringe — so `card_interior` is coupled to this same alpha, not an
-    // independent target. Working through that coupling (see
-    // `elevation_shadow_color`'s own doc) shows `card_interior` never
-    // sits below the halo once the halo is distinguishable from
-    // `background` at all on this backend — the *only* value that
-    // doesn't tie-or-exceed `card_interior` is one weak enough that the
-    // halo also ties `background` exactly. `DARK_OVERLAY_NOMINAL_ALPHA`
-    // (0.02 shipped) is that value, with margin against floating-point
-    // drift. This asserts `>=` against `background` (a tie there is a
-    // non-regression, not a bug) and keeps `<` strict against
-    // `card_interior` (tying or exceeding it is the real "bigger card"
-    // regression that must never happen). The web-canvas color-space
-    // mismatch, and the fact that this ships barely any visible effect
-    // on either backend, are both still open — tracked in #464.
+    // color-space contract (ADR 0006) specifies. That first value
+    // (nominal 0.15) landed exactly on real CI's `background=[1],
+    // halo=[7], card_interior=[3]` — overshooting past `card_interior`.
+    // A first retune (0.15 -> 0.035) assumed `card_interior` was an
+    // independent ceiling to re-tune under; it isn't — `card_fill` is
+    // only 92%-opaque and the shadow's own fill extends under the whole
+    // card footprint, not just its visible fringe, so `card_interior` is
+    // coupled to this same alpha. A *second* real CI run on that retune
+    // showed `background=[1], halo=[2], card_interior=[2]`: a tie, not
+    // a gap. Working through that coupling (see `elevation_shadow_
+    // color`'s own doc) shows `card_interior` never sits below the halo
+    // once the halo is distinguishable from `background` at all on this
+    // backend — the *only* value that doesn't tie-or-exceed
+    // `card_interior` is one weak enough that the halo also ties
+    // `background` exactly. `DARK_OVERLAY_NOMINAL_ALPHA` (0.02 shipped)
+    // is that value, with margin against floating-point drift,
+    // confirmed by a third real CI run (`background=[1], halo=[1],
+    // card_interior=[2]`). This asserts `>=` against `background` (a
+    // tie there is a non-regression, not a bug) and keeps `<` strict
+    // against `card_interior` (tying or exceeding it is the real
+    // "bigger card" regression that must never happen). At this value
+    // the web canvas shows no visible difference either (browser byte
+    // 10, identical to the page). The web-canvas color-space mismatch,
+    // and the fact that neither backend gets an actual visible
+    // dark-theme shadow out of this value, are both still open —
+    // tracked in #464.
     let halo_near = texel(&pixels, right_edge + 1, probe_y);
     assert!(
         halo_near[0] >= background[0]

@@ -96,15 +96,17 @@ pub struct ShadowStyle {
 /// from the background at all** on this backend. `DARK_OVERLAY_NOMINAL_
 /// ALPHA` below (`0.02`) is exactly that: picked with margin below the
 /// threshold where the halo would round up past `surface`'s own byte,
-/// confirmed against the same blend equation that matched both prior CI
-/// runs to the byte. This ships **no visible dark-theme shadow on this
-/// backend at all** — not a fix, just a confirmed non-regression (no
-/// worse than before #442) — and barely anything stronger on the
-/// (sRGB-blending) web canvas either. The real fix needs the web
-/// canvas's blend space corrected, or more precision than this 8-bit
-/// linear budget gives near-black composites — #464's scope, not this
-/// token's. `card_shadow_vector_gpu.rs`'s dark-theme pixel test asserts
-/// `halo >= background` (a tie is fine here) and `halo < card_interior`
+/// confirmed against the same blend equation that matched all three
+/// real CI runs to the byte. This ships **no visible dark-theme shadow
+/// on this backend at all** — not a fix, just a confirmed non-regression
+/// (no worse than before #442) — and **no visible difference on the
+/// (sRGB-blending) web canvas either**: a fresh screenshot at this value
+/// measures browser byte 10, identical to the page background. The real
+/// fix needs the web canvas's blend space corrected, or more precision
+/// than this 8-bit linear budget gives near-black composites — #464's
+/// scope, not this token's. `card_shadow_vector_gpu.rs`'s dark-theme
+/// pixel test asserts `halo >= background` (a tie is fine here) and
+/// `halo < card_interior`
 /// (never allowed to tie or exceed — that's the real regression) to
 /// match this.
 fn elevation_shadow_color(surface: Color, alpha: f32) -> Color {
