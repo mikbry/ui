@@ -784,6 +784,25 @@ impl CanvasApp {
         // but not needed for this crate's own parity fixture's content
         // size today.
         let natural_height = mikui_wgpu::natural_content_height(self.core.tree(), &output.layouts);
+        // #518: expose the mounted tree's own natural (unclamped) content
+        // height to JS, in CSS px — `natural_height` is already in that
+        // unit (it's measured against `viewport` above, built straight
+        // from `self.logical_size`, the same CSS-px values `resize()`
+        // receives, never multiplied by `device_pixel_ratio`). A sibling
+        // DOM overlay positioned from `canvas.height` instead (the HTML
+        // attribute) gets this wrong whenever content is shorter than the
+        // viewport: that attribute is `max(viewport_height, content_
+        // height)` in *device* px (`growth_target`'s own doc below), so a
+        // short-content page reads back the viewport's height, not the
+        // content's. Written on every rebuild (unconditionally, not just
+        // when `growth_target` decides to grow the canvas itself) so it
+        // never goes stale relative to whatever this frame actually
+        // measured, the same "write DOM state directly from this method"
+        // pattern `self.canvas.style().set_property("height", …)` below
+        // already uses for the same reason.
+        let _ = self
+            .canvas
+            .set_attribute("data-content-height", &natural_height.to_string());
         // #374 review follow-up: `natural_height` has no ceiling of its
         // own, but a GPU surface does — `wgpu::Limits::
         // max_texture_dimension_2d` (commonly 8192 physical px, ~4096 CSS

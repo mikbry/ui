@@ -158,6 +158,7 @@
       const scrollViewport = document.querySelector('[data-slot="scroll-area-viewport"]');
       const scrollTrack = document.querySelector('[data-slot="scroll-area-scrollbar"]');
       const scrollThumb = document.querySelector('[data-slot="scroll-area-thumb"]');
+      const scrollAreaRoot = document.querySelector('[data-slot="scroll-area"]');
 
       assert(inputFocusTarget.matches('input[type="text"]'), 'input focus target is a plain text input');
       assert(disabledInput.matches('input[type="text"]'), 'disabled input is a plain text input');
@@ -263,6 +264,20 @@
           );
         }
       }
+
+      // #518 review round 2: webgpu-smoke.mjs's own canvas-pane
+      // regression check (that fixture's #result must land at the
+      // ScrollArea's own bottom edge, not its wrapper's) compares against
+      // this value instead of an absolute y-coordinate — the two panes'
+      // cards aren't offset-aligned to begin with (a pre-existing ~5px
+      // baseline difference between this page's card top and the canvas
+      // pane's own, unrelated to this gap), so only a RELATIVE distance
+      // is meaningful across both. Always set (not behind a `?` param) —
+      // cheap, synchronous, same convention as this page's own `smoke`
+      // flag.
+      document.documentElement.dataset.resultGapFromScrollArea = String(
+        result.getBoundingClientRect().top - scrollAreaRoot.getBoundingClientRect().bottom,
+      );
 
       result.textContent = 'PASS';
       document.documentElement.dataset.smoke = 'pass';

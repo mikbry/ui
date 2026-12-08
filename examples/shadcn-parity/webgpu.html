@@ -89,8 +89,38 @@
      reading as visibly misaligned against shadcn.html's reference, whose
      `body { padding: 24px }` gives its own `#result` the matching inset
      for free. */
+  /* #518: `bottom: 0` is only the pre-mount/unsupported-WebGPU fallback —
+     the position `#429`'s comment above justifies keeping this element
+     out of flow in the first place (no in-flow sibling, so no spurious
+     page-level scrollbar). Once a frame has actually mounted, this
+     page's own script overrides `top`/`bottom` from
+     `#mikui-canvas`'s `data-content-height` (CanvasApp::
+     rebuild_and_render's write, see that method's doc for why
+     `canvas.height` itself can't be read for this instead), landing at
+     the mounted content's own bottom edge the way shadcn.html's in-flow
+     `#result` does — not the viewport's. (Round 2: that script also
+     subtracts `canvas_root()`'s own trailing `p-6` bottom padding — see
+     its own comment — so this actually lands at the ScrollArea's bottom
+     edge, not 24px further down at this wrapper's own outer edge.)
+
+     #518 review: `position: absolute`, not `#429`'s original `fixed` —
+     `top` is now a *content*-relative coordinate (distance from
+     `#mikui-canvas`'s own top, which sits flush with the document's own
+     top: `body { margin: 0; padding: 0 }` above, and the canvas is the
+     first element in flow), not a viewport-relative one. A `fixed`
+     element never scrolls with the document, so whenever the mounted
+     content is *taller* than the viewport (the existing 1280x500
+     smoke-test window, for one) that `top` value lands below the visible
+     window permanently, with no way to scroll it into view. `absolute`
+     keeps this element out of flow the same way `fixed` did — still no
+     in-flow sibling, so `#429`'s original no-spurious-scrollbar concern
+     doesn't reapply — but resolves `top`/`left` against the document
+     (the initial containing block, since nothing above this element is
+     itself `position`ed) instead of the viewport, so it scrolls into
+     view with the rest of the page precisely when the content is taller
+     than the viewport, i.e. exactly the case this needs to handle. */
   #result {
-    position: fixed; left: 24px; bottom: 0;
+    position: absolute; left: 24px; bottom: 0;
     font-size: 1em;
     pointer-events: none;
   }
@@ -111,6 +141,51 @@
     const fallback = document.querySelector('#fallback');
     const result = document.querySelector('#result');
     const params = new URLSearchParams(location.search);
+
+    // #518: `#result` is out of flow (`position: absolute`, see the
+    // `#429`/`#518` comments above) so it has no normal in-flow way to
+    // land at the mounted content's own bottom edge the way shadcn.html's
+    // in-flow `#result` does — it must be positioned explicitly instead.
+    // `canvas.height` (the HTML attribute)
+    // can't be read for this: `#mikui-canvas` is `height: 100vh;
+    // min-height: 100vh` (`#374`'s own comment above), and
+    // `CanvasApp::rebuild_and_render`'s write to it is grow-only and never
+    // shrinks below the viewport, so whenever the mounted content is
+    // *shorter* than the viewport that attribute still reflects the
+    // viewport's height, not the content's. `data-content-height`
+    // (`rebuild_and_render`'s own write, CSS px already — see that
+    // method's doc comment) is the one value that actually carries this,
+    // so this reads that instead of `canvas.height`/`getBoundingClientRect`.
+    // #518 review round 2: `contentHeight` is `canvas_root()`'s own
+    // bottom edge (`CanvasApp::rebuild_and_render`'s grow-to-content
+    // measurement) — and that wrapper is `.class("flex flex-col p-6")`
+    // (#483), so its own bottom edge sits a further 24px (`p-6`'s own
+    // bottom padding) past the ScrollArea's own bottom edge, the actual
+    // last real content in the tree. shadcn.html's own `#result` has no
+    // such gap: it's a plain sibling right after `[data-slot=
+    // "scroll-area"]` in that page's normal flow (`pre { margin: 0 }`,
+    // tokens.css) — `body`'s own `padding: 24px` (matching `p-6` exactly,
+    // #483's own doc comment) only applies *after* `#result` there, not
+    // before it. Subtracting this wrapper's own bottom inset lands
+    // `#result` at the ScrollArea's own bottom edge here too, instead of
+    // 24px further down at the canvas's own outer edge.
+    const CANVAS_ROOT_BOTTOM_PADDING_PX = 24;
+    function positionResultFromContentHeight() {
+      const contentHeight = Number(canvas.dataset.contentHeight);
+      if (!Number.isFinite(contentHeight)) return;
+      result.style.top = `${contentHeight - CANVAS_ROOT_BOTTOM_PADDING_PX}px`;
+      result.style.bottom = 'auto';
+    }
+    // `rebuild_and_render` writes `data-content-height` on every render
+    // (mount's first frame included, and any later one a resize or input
+    // might trigger) — a `MutationObserver` on that one attribute keeps
+    // `#result` from ever drifting stale relative to whatever the most
+    // recent render actually measured, rather than a one-shot read right
+    // after `canvas_start()` below that would miss a later change.
+    new MutationObserver(positionResultFromContentHeight).observe(canvas, {
+      attributes: true,
+      attributeFilter: ['data-content-height'],
+    });
 
     // #484 review: `canvas_start` (Rust, below) reads this page's own
     // `?theme=` for its *own* initial GPU-canvas palette and installs its
@@ -320,6 +395,26 @@
         // in this frame, not just that `mount` was told to use one.
         document.documentElement.dataset.hasSlugFont = String(debug_has_slug_font());
         document.documentElement.dataset.lastFrameSlugBytes = String(debug_last_frame_slug_bytes());
+
+        // `?testResultScrollReachable=1` (webgpu-smoke.mjs only, #518 review):
+        // regression coverage for `#result`'s `position: absolute` (see the
+        // `#518` comment on that rule above) — scrolls the document to its
+        // own bottom and reads `#result`'s post-scroll
+        // `getBoundingClientRect()`. A `fixed` element never moves with
+        // page scroll, so whenever the mounted content is taller than the
+        // viewport (this test's own short `--window-size`, chosen so the
+        // canvas's content-driven grow-to-height write, #374 review round
+        // 5, actually pushes the document past the window) it would stay
+        // stuck below the fold permanently, with no amount of scrolling
+        // ever bringing it into `rect`'s positive-height intersection with
+        // the viewport; `absolute` scrolls into view with the rest of the
+        // page's content, same as shadcn.html's own in-flow `#result`.
+        if (params.get('testResultScrollReachable') === '1') {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          const rect = result.getBoundingClientRect();
+          document.documentElement.dataset.resultVisibleAfterScroll =
+            String(rect.bottom > 0 && rect.top < window.innerHeight);
+        }
 
         // `?testInput=1` (webgpu-smoke.mjs only): exercises two pointer-input
         // edge cases that need no prior page state and leave no visible
