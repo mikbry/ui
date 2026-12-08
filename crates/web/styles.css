@@ -24,7 +24,7 @@
        as `overflow-y: auto` above. Standard property first (Firefox,
        Safari 18.2+, Chrome 121+); the `::-webkit-scrollbar*` pair is the
        fallback for engines that don't read `scrollbar-color` yet. */
-    scrollbar-color: var(--border, #e4e4e7) var(--muted, #f4f4f5);
+    scrollbar-color: var(--border, #e4e4e7) transparent;
     /* #427: fades the `:focus-visible` border-color/box-shadow switch
        below over shadcn's own `--default-transition-duration` (.15s),
        matching `.btn.parity-btn`'s existing transition recipe instead of
@@ -55,7 +55,7 @@
   }
 
   :where(.scroll-area)::-webkit-scrollbar-track {
-    background-color: var(--muted, #f4f4f5);
+    background-color: transparent;
   }
 
   :where(.scroll-area)::-webkit-scrollbar-thumb {
