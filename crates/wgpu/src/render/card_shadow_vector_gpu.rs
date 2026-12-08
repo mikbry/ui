@@ -358,12 +358,22 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
     let top_edge = rect.origin.y as u32; // 32: the (un-shifted) rect's own top edge.
     let bottom_edge = rect.origin.y as u32 + rect.size.height as u32; // 80: the (un-shifted) rect's own bottom edge.
 
-    // One row above the rect's own top edge: with a downward offset, the
+    // A few rows above the rect's own top edge: with a downward offset, the
     // cast shadow box has moved *away* from this point (its own top edge
     // is now `offset_y` further down than the rect's real top edge), so
     // this must read as untouched background — not even the faint fringe
-    // a symmetric (pre-#507 non-offset) halo would still leave here.
-    let above = texel(&pixels, probe_x, top_edge - 1);
+    // a symmetric (pre-#507 non-offset) halo would still leave here. `-3`,
+    // not `-1`: #516's `blur_extent` retune (`blur_radius * 0.35` -> `*
+    // 0.7`) widens the falloff enough that `top_edge - 1` (only `1px`
+    // above the original edge, `offset_y(1) + 1 = 2px` from layer 0's own
+    // shifted edge) now sits *inside* that layer's falloff instead of past
+    // it — a real, expected consequence of the wider falloff, not a
+    // regression in the directional-offset claim this test actually makes.
+    // `-3` clears every token's own `blur_extent` (today's widest, layer
+    // 0's `2.1px`) plus `offset_y` with margin, mirroring the same kind of
+    // probe-distance bump every other falloff-shape test in this file
+    // needed when this conversion changed.
+    let above = texel(&pixels, probe_x, top_edge - 3);
     assert_eq!(
         above,
         [255, 255, 255, 255],
