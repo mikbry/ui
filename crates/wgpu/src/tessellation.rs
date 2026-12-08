@@ -157,12 +157,22 @@ pub fn tessellate_primitives(
 /// surface (#481 round 10 review) — restored verbatim from main, including
 /// its `corner_radii`-blind flat-rect shape (#488 stays open for this path;
 /// `render::shadow`'s analytic pipeline, used by every ordered-render-path
-/// caller, already fixed it there).
+/// caller, already fixed it there). #507: translated by `offset_x`/
+/// `offset_y` before expanding, same as `render::shadow::shadow_vertices`'s
+/// own quad placement — this flat-rect lane has no SDF to re-center, so the
+/// offset is applied directly to the rect it expands instead.
 fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
     let spread = shadow.spread.max(0.0) + shadow.blur_radius.max(0.0) * 0.35;
+    let rect = Rect::new(
+        Point::new(
+            shadow.rect.origin.x + shadow.offset_x,
+            shadow.rect.origin.y + shadow.offset_y,
+        ),
+        shadow.rect.size,
+    );
     push_rect(
         triangles,
-        shadow.rect.expand(spread),
+        rect.expand(spread),
         shadow.color.multiply_alpha(0.6),
     );
 }
@@ -840,6 +850,8 @@ mod tests {
             spread: 2.0,
             color: Color::rgba(0.0, 0.0, 0.0, 1.0),
             corner_radii: CornerRadii::all(8.0),
+            offset_x: 0.0,
+            offset_y: 0.0,
         });
 
         let triangles = tessellate_scene(&scene);

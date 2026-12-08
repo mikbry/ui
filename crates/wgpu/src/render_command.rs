@@ -343,6 +343,8 @@ mod tests {
             spread: 2.0,
             color: Color::rgba(0.0, 0.0, 0.0, 0.3),
             corner_radii: CornerRadii::all(8.0),
+            offset_x: 0.0,
+            offset_y: 0.0,
         })
     }
 

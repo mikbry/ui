@@ -56,6 +56,8 @@ pub fn card(scene: &mut Scene, rect: Rect, style: CardStyle) {
                 spread: shadow.spread,
                 color: shadow.color,
                 corner_radii: CornerRadii::all(style.corner_radius),
+                offset_x: shadow.offset_x,
+                offset_y: shadow.offset_y,
             },
         );
     }
