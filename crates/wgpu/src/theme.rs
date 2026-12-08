@@ -1423,7 +1423,20 @@ impl WgpuTheme {
         // focus states — the box never resizes when focus changes.
         let vertical_padding =
             ((self.tokens.spacing.input_height - text_style.line_height_px) / 2.0).max(0.0);
-        let padding = Insets::symmetric(12.0, vertical_padding);
+        // #532: shadcn's box model is `border: 1px` + `padding-left: 12px`
+        // (`px-3`), and the border sits *outside* the padding box (CSS
+        // border-box), so the real outer-edge-to-text-start distance is
+        // `stroke_width_hairline + 12px`, not a flat 12px. `input_box`
+        // (`components::text_field.rs`) draws that same border as an inward
+        // band of `stroke_width_hairline` within `rect` (`tessellate_quad`'s
+        // straight-edge lane), so skipping it here left text (and the caret/
+        // selection quads, which share this `padding`) starting one border-
+        // width too far left. Vertical is unaffected: the border eats
+        // equally from `input_height`'s top and bottom, so centering against
+        // the full box already lands text at the same vertical center as
+        // centering against the border-shrunk content box.
+        let horizontal_padding = 12.0 + self.tokens.spacing.stroke_width_hairline;
+        let padding = Insets::symmetric(horizontal_padding, vertical_padding);
         if active {
             InputStyle {
                 fill: self.tokens.input_active_fill,
@@ -2869,17 +2882,20 @@ mod tests {
         );
     }
 
-    /// #503: shadcn's reference `Input` uses `padding-left: 12px` (and the
-    /// same value on the right, via `Insets::symmetric`) — half that value
-    /// sat the typed/placeholder text visibly closer to the field's left
-    /// edge than the reference.
+    /// #503/#532: shadcn's reference `Input` is `border: 1px` +
+    /// `padding-left: 12px` (and the same on the right, via
+    /// `Insets::symmetric`) in a border-box model, so the real outer-edge-
+    /// to-text-start distance is `stroke_width_hairline + 12px`, not a flat
+    /// 12px — #503 fixed the padding component; #532 added the missing
+    /// border component.
     #[test]
     fn input_horizontal_padding_matches_shadcn_reference() {
         let theme = WgpuTheme::default();
+        let expected = theme.tokens.spacing.stroke_width_hairline + 12.0;
         for active in [true, false] {
             let padding = theme.input(active).padding;
-            assert_eq!(padding.left, 12.0, "active={active}");
-            assert_eq!(padding.right, 12.0, "active={active}");
+            assert_eq!(padding.left, expected, "active={active}");
+            assert_eq!(padding.right, expected, "active={active}");
         }
     }
 
