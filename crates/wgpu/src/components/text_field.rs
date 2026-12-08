@@ -367,6 +367,13 @@ pub fn text_field_editable(
         selection: state.selection().map(|(start, end)| TextSelection {
             range: char_index(text, start) as u32..char_index(text, end) as u32,
             color: style.selected_text_color,
+            // Fourth follow-up review: the *real* highlight quad's own
+            // pixel span, already clamped to `max_x` above — reused as-is
+            // rather than re-derived from `range`, since `Text::
+            // glyph_is_selected` needs the actual quad (not a char-index
+            // approximation of it) to decide whether a synthesized
+            // ellipsis glyph's own full advance sits behind it.
+            highlight_x: x_for(start)..x_for(end),
         }),
     });
 
@@ -903,21 +910,22 @@ mod tests {
     /// pair rather than a hand-picked list (so this doesn't depend on
     /// first probing this exact fixture's own truncation boundary `K`).
     ///
-    /// The geometric predicate below — "covered" = the quad's own left
-    /// edge sits at or before the ellipsis's own left edge, *and* its
-    /// right edge sits strictly past it (`x0 <= ellipsis_x && x1 >
-    /// ellipsis_x`, not just the right-edge half of that) — is exactly
-    /// what `glyph_is_selected`'s straddle rule tracks: since `x_for` is
-    /// monotonic and `x_for(truncation_boundary) == ellipsis_x`, this is
-    /// equivalent to `range.contains(&truncation_boundary)` for every
-    /// selection, including a selection that starts *inside* the
-    /// ellipsis's own painted width (which partially overlaps it
-    /// pixel-wise but can't partially recolor one glyph, so production
-    /// correctly leaves it plain — a predicate checking only the right
-    /// edge would wrongly call that "covered" too). This test fails if
-    /// the geometric predicate and the production color ever disagree,
-    /// independent of either side's own arithmetic being right in
-    /// isolation.
+    /// The geometric predicate below — "covered" = the real highlight
+    /// quad's own `[x0, x1)` fully contains the ellipsis glyph's own
+    /// `[ellipsis_x, ellipsis_x + ellipsis_advance)` — is exactly what
+    /// `glyph_is_selected` checks for a synthesized glyph as of the
+    /// fourth follow-up review: `range.contains(&truncation_boundary)`
+    /// (so `x0 <= ellipsis_x`, since `x_for(truncation_boundary) ==
+    /// ellipsis_x`) *and* `highlight_x` fully contains the glyph's own
+    /// advance cell. A selection that starts inside the ellipsis's own
+    /// painted width, or ends before its trailing edge, only partially
+    /// overlaps it pixel-wise and must leave it plain — this is the
+    /// reviewer's own fourth-round finding: the pre-fix leading-edge-only
+    /// check painted the *whole* glyph as soon as the quad merely touched
+    /// its left edge, even when the quad's own width fell far short of
+    /// the glyph's real advance. This test fails if the geometric
+    /// predicate and the production color ever disagree, independent of
+    /// either side's own arithmetic being right in isolation.
     ///
     /// `#[cfg(feature = "slug")]`: unlike this file's other
     /// `CompositeTextSystem` tests (which only exercise its *shaping*,
@@ -950,10 +958,13 @@ mod tests {
              this test to mean anything"
         );
 
-        // Returns the Slug lane's own placed ellipsis glyph's color and
-        // origin x, plus the real selection highlight quad
+        // Returns the Slug lane's own placed ellipsis glyph's color,
+        // origin x, and own real advance width (independently re-derived
+        // via a fresh layout of this same scene's own `Text` primitive,
+        // mirroring `expand_text_primitive`'s own spec — fourth follow-up
+        // review), plus the real selection highlight quad
         // `text_field_editable` itself paints for this selection.
-        let probe = |start: usize, end: usize| -> ([f32; 4], f32, Rect) {
+        let probe = |start: usize, end: usize| -> ([f32; 4], f32, f32, Rect) {
             let mut state = TextEditState::new(value);
             state.move_home(false);
             for _ in 0..start {
@@ -990,7 +1001,7 @@ mod tests {
                 .expect("label text primitive present");
             let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
             let expanded = crate::slug_text::expand_slug_text(
-                &[Primitive::Text(text)],
+                &[Primitive::Text(text.clone())],
                 Some(font_id),
                 None,
                 None,
@@ -1006,7 +1017,32 @@ mod tests {
                 .collect();
             glyphs.sort_by(|a, b| a.origin_px[0].partial_cmp(&b.origin_px[0]).unwrap());
             let ellipsis = glyphs.last().expect("at least the ellipsis glyph placed");
-            (ellipsis.color, ellipsis.origin_px[0], quad)
+
+            let spec = LayoutSpec {
+                font_id,
+                font_generation: 0,
+                font_size_px: text.style.font_size_px,
+                line_height_px: text.style.line_height_px.max(text.style.font_size_px),
+                align: map_align(TextAlign::Start),
+                max_lines: Some(1),
+                hinting: HintingMode::None,
+                variations: VariationSettings::empty(),
+                synthesis_flags: 0,
+            };
+            let runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));
+            let ellipsis_advance = runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter())
+                .find(|g| g.fallback_char.is_some())
+                .expect("a run has a synthesized ellipsis glyph")
+                .x_advance_px;
+
+            (
+                ellipsis.color,
+                ellipsis.origin_px[0],
+                ellipsis_advance,
+                quad,
+            )
         };
 
         let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
@@ -1016,30 +1052,40 @@ mod tests {
 
         let mut saw_covered = false;
         let mut saw_uncovered = false;
+        let mut saw_leading_edge_covered_but_advance_not = false;
         for start in 0..value.len() {
             for end in (start + 1)..=value.len() {
-                let (color, ellipsis_x, quad) = probe(start, end);
+                let (color, ellipsis_x, ellipsis_advance, quad) = probe(start, end);
                 let quad_x0 = quad.origin.x;
                 let quad_x1 = quad.origin.x + quad.size.width;
-                let geometrically_covered =
+                let leading_edge_covered =
                     quad_x0 <= ellipsis_x + EPSILON && quad_x1 > ellipsis_x + EPSILON;
+                let geometrically_covered = quad_x0 <= ellipsis_x + EPSILON
+                    && quad_x1 >= ellipsis_x + ellipsis_advance - EPSILON;
+                if leading_edge_covered && !geometrically_covered {
+                    saw_leading_edge_covered_but_advance_not = true;
+                }
                 if geometrically_covered {
                     saw_covered = true;
                     assert_eq!(
-                        color, selected_color,
+                        color,
+                        selected_color,
                         "selection {start}..{end}: the real highlight quad \
-                         {quad:?} covers the ellipsis's own left edge at \
-                         x={ellipsis_x}, so it must be painted in \
-                         selected_text_color"
+                         {quad:?} fully contains the ellipsis's own advance \
+                         cell [{ellipsis_x}, {}), so it must be painted in \
+                         selected_text_color",
+                        ellipsis_x + ellipsis_advance
                     );
                 } else {
                     saw_uncovered = true;
                     assert_eq!(
-                        color, plain_color,
+                        color,
+                        plain_color,
                         "selection {start}..{end}: the real highlight quad \
-                         {quad:?} does not cover the ellipsis's own left \
-                         edge at x={ellipsis_x}, so it must stay in the \
-                         plain text_color"
+                         {quad:?} does not fully contain the ellipsis's own \
+                         advance cell [{ellipsis_x}, {}), so it must stay in \
+                         the plain text_color",
+                        ellipsis_x + ellipsis_advance
                     );
                 }
             }
@@ -1049,6 +1095,12 @@ mod tests {
             "fixture must actually exercise both outcomes across this \
              sweep for the test to mean anything (covered={saw_covered}, \
              uncovered={saw_uncovered})"
+        );
+        assert!(
+            saw_leading_edge_covered_but_advance_not,
+            "fixture must exercise the partial-coverage case this round's \
+             fix targets: a selection whose quad covers the ellipsis's own \
+             leading edge but not its full advance"
         );
     }
 
@@ -1589,7 +1641,7 @@ mod tests {
              this test to mean anything"
         );
 
-        let probe = |start: usize, end: usize| -> ([f32; 4], f32, Rect) {
+        let probe = |start: usize, end: usize| -> ([f32; 4], f32, f32, Rect) {
             let mut state = TextEditState::new(value);
             state.move_home(false);
             for _ in 0..start {
@@ -1626,7 +1678,7 @@ mod tests {
                 .expect("label text primitive present");
             let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
             let expanded = crate::slug_text::expand_slug_text(
-                &[Primitive::Text(text)],
+                &[Primitive::Text(text.clone())],
                 Some(font_id),
                 None,
                 None,
@@ -1648,7 +1700,35 @@ mod tests {
                  test targets"
             );
             let ellipsis = &glyphs[0];
-            (ellipsis.color, ellipsis.origin_px[0], quad)
+
+            // Fourth follow-up review: the ellipsis's own real advance
+            // width, independently re-derived the same way the sibling
+            // 72px-fixture test does.
+            let spec = LayoutSpec {
+                font_id,
+                font_generation: 0,
+                font_size_px: text.style.font_size_px,
+                line_height_px: text.style.line_height_px.max(text.style.font_size_px),
+                align: map_align(TextAlign::Start),
+                max_lines: Some(1),
+                hinting: HintingMode::None,
+                variations: VariationSettings::empty(),
+                synthesis_flags: 0,
+            };
+            let runs = text_system.layout(&text.content, &spec, Some(text.rect.size.width));
+            let ellipsis_advance = runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter())
+                .find(|g| g.fallback_char.is_some())
+                .expect("a run has a synthesized ellipsis glyph")
+                .x_advance_px;
+
+            (
+                ellipsis.color,
+                ellipsis.origin_px[0],
+                ellipsis_advance,
+                quad,
+            )
         };
 
         let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
@@ -1658,30 +1738,40 @@ mod tests {
 
         let mut saw_covered = false;
         let mut saw_uncovered = false;
+        let mut saw_leading_edge_covered_but_advance_not = false;
         for start in 0..value.len() {
             for end in (start + 1)..=value.len() {
-                let (color, ellipsis_x, quad) = probe(start, end);
+                let (color, ellipsis_x, ellipsis_advance, quad) = probe(start, end);
                 let quad_x0 = quad.origin.x;
                 let quad_x1 = quad.origin.x + quad.size.width;
-                let geometrically_covered =
+                let leading_edge_covered =
                     quad_x0 <= ellipsis_x + EPSILON && quad_x1 > ellipsis_x + EPSILON;
+                let geometrically_covered = quad_x0 <= ellipsis_x + EPSILON
+                    && quad_x1 >= ellipsis_x + ellipsis_advance - EPSILON;
+                if leading_edge_covered && !geometrically_covered {
+                    saw_leading_edge_covered_but_advance_not = true;
+                }
                 if geometrically_covered {
                     saw_covered = true;
                     assert_eq!(
-                        color, selected_color,
+                        color,
+                        selected_color,
                         "selection {start}..{end}: the real highlight quad \
-                         {quad:?} covers the ellipsis's own left edge at \
-                         x={ellipsis_x}, so it must be painted in \
-                         selected_text_color"
+                         {quad:?} fully contains the ellipsis's own advance \
+                         cell [{ellipsis_x}, {}), so it must be painted in \
+                         selected_text_color",
+                        ellipsis_x + ellipsis_advance
                     );
                 } else {
                     saw_uncovered = true;
                     assert_eq!(
-                        color, plain_color,
+                        color,
+                        plain_color,
                         "selection {start}..{end}: the real highlight quad \
-                         {quad:?} does not cover the ellipsis's own left \
-                         edge at x={ellipsis_x}, so it must stay in the \
-                         plain text_color"
+                         {quad:?} does not fully contain the ellipsis's own \
+                         advance cell [{ellipsis_x}, {}), so it must stay in \
+                         the plain text_color",
+                        ellipsis_x + ellipsis_advance
                     );
                 }
             }
@@ -1691,6 +1781,118 @@ mod tests {
             "fixture must actually exercise both outcomes across this \
              sweep for the test to mean anything (covered={saw_covered}, \
              uncovered={saw_uncovered})"
+        );
+        assert!(
+            saw_leading_edge_covered_but_advance_not,
+            "fixture must exercise the partial-coverage case this round's \
+             fix targets: a selection whose quad covers the ellipsis's own \
+             leading edge but not its full advance"
+        );
+    }
+
+    /// Fourth follow-up review: the reviewer's own exact reported repro —
+    /// ellipsis recoloring extending beyond the real selection highlight
+    /// background. With Abel, a 35×36 input containing two leading spaces
+    /// then repeated `i` characters, selecting just the first `i`
+    /// produces a highlight quad only a few pixels wide (far short of the
+    /// ellipsis glyph's own ~10px advance in this fixture), but the
+    /// pre-fix leading-edge-only check recolored the *entire* ellipsis
+    /// glyph regardless. Distinct from the sibling leading-edge tests
+    /// above/in `slug_text.rs`: this asserts the specific partial-
+    /// coverage outcome by its own exact numbers, not via a full sweep.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn text_field_editable_ellipsis_recolors_only_when_the_real_quad_covers_its_full_advance() {
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+        use mikui_vector2d_wgpu::PlacedSlugGlyph;
+
+        const ABEL: &[u8] = include_bytes!("../../../text/tests/fixtures/abel/Abel-Regular.ttf");
+
+        let theme = WgpuTheme::default();
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(35.0, 36.0));
+        let style = theme.input(true);
+        let value = "  iiiiiiiiiiiiiiiiiiiiiiiiiii";
+        assert_ne!(
+            style.selected_text_color, style.text_color,
+            "fixture theme must actually distinguish the two colors for \
+             this test to mean anything"
+        );
+
+        let probe = |start: usize, end: usize| -> [f32; 4] {
+            let mut state = TextEditState::new(value);
+            state.move_home(false);
+            for _ in 0..start {
+                state.move_right(false);
+            }
+            for _ in start..end {
+                state.move_right(true);
+            }
+            let mut scene = Scene::new(Size::new(240.0, 80.0));
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                style,
+                &text_system,
+                font_id,
+                false,
+            );
+            let text = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) => Some(t.clone()),
+                    _ => None,
+                })
+                .expect("label text primitive present");
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let expanded = crate::slug_text::expand_slug_text(
+                &[Primitive::Text(text)],
+                Some(font_id),
+                None,
+                None,
+                &text_system,
+                &mut cache,
+            );
+            let glyphs: Vec<&PlacedSlugGlyph> = expanded
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::SlugGlyph(g) => Some(g),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                glyphs.len(),
+                1,
+                "this fixture must keep no real glyph at all (just the \
+                 ellipsis) — confirmed via a disposable probe earlier \
+                 this round"
+            );
+            glyphs[0].color
+        };
+
+        let rgba = |c: crate::types::Color| [c.r, c.g, c.b, c.a];
+        let selected_color = rgba(style.selected_text_color);
+        let plain_color = rgba(style.text_color);
+
+        assert_eq!(
+            probe(2, 3),
+            plain_color,
+            "selecting just the first 'i' (reviewer's own repro: a ~3px \
+             quad) must leave the ellipsis plain — its own advance is far \
+             wider than this quad"
+        );
+        assert_eq!(
+            probe(2, value.len()),
+            selected_color,
+            "selecting from the first 'i' through the end of the value — \
+             a quad that fully covers the ellipsis's own advance — must \
+             recolor it"
         );
     }
 }

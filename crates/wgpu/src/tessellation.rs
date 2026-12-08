@@ -495,9 +495,15 @@ fn tessellate_text(
             // #504 review: resolved per glyph (not once for the whole run)
             // so `text.selection` can recolor just the glyphs whose own
             // `cluster` falls in its range — see `Text::glyph_color`'s doc.
+            let synthesized_cell = crate::types::synthesized_cell(
+                glyph.fallback_char.is_some(),
+                text.rect.origin.x,
+                run.origin_x_px,
+                glyph,
+            );
             let color = text.glyph_color(
                 glyph.cluster + leading_ws_chars,
-                glyph.fallback_char.is_some(),
+                synthesized_cell,
                 truncation_boundary,
             );
             for oy in 0..image.height_px {

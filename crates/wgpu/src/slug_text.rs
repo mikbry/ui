@@ -63,6 +63,16 @@ pub struct BitmapFallbackGlyph {
     /// `box_origin_px` and the run's origin — the same absolute coordinate
     /// frame as [`PlacedSlugGlyph::origin_px`].
     pub pen_x_px: f32,
+    /// This glyph's own already-resolved fill color, from the same
+    /// `color_for` call `place_slug_run_with` made while still trying to
+    /// place this glyph as a real [`PlacedSlugGlyph`] (fourth follow-up
+    /// review) — the caller reads this back instead of resolving color a
+    /// *second* time for the same glyph. Threading it through here rather
+    /// than recomputing matters for a synthesized (ellipsis) glyph
+    /// specifically: `Text::glyph_color` resolves it against this glyph's
+    /// own absolute pixel position, and that resolution must happen
+    /// exactly once per physical glyph to stay correct.
+    pub color: Color,
 }
 
 /// Output of [`place_slug_run`]: successfully placed Slug glyphs, plus any
@@ -193,6 +203,7 @@ fn place_slug_run_with(
                     cluster: glyph.cluster,
                     fallback_char: glyph.fallback_char,
                     pen_x_px: pen_x,
+                    color,
                 });
             }
             None => {}
@@ -409,7 +420,12 @@ fn expand_text_primitive(
                 |glyph| {
                     text.glyph_color(
                         glyph.cluster,
-                        glyph.fallback_char.is_some(),
+                        crate::types::synthesized_cell(
+                            glyph.fallback_char.is_some(),
+                            text.rect.origin.x,
+                            run.origin_x_px,
+                            glyph,
+                        ),
                         truncation_boundary,
                     )
                 },
@@ -431,18 +447,19 @@ fn expand_text_primitive(
                     // than a `TextSelection` range) is enough — unlike the
                     // `else` branch's whole-run span below, there's no
                     // "which part of several chars" question here.
-                    let color = text.glyph_color(
-                        fallback.cluster,
-                        fallback.fallback_char.is_some(),
-                        truncation_boundary,
-                    );
+                    //
+                    // Fourth follow-up review: `fallback.color` was already
+                    // resolved once by `place_slug_run_with`'s own call into
+                    // `color_for`, against this same glyph's own absolute
+                    // pixel cell — reused as-is rather than resolved a
+                    // second time here.
                     out.push(bitmap_text_primitive(
                         text,
                         fallback.pen_x_px,
                         origin_y,
                         bmp_height,
                         ch.to_string(),
-                        color,
+                        fallback.color,
                         None,
                     ));
                 }
@@ -472,8 +489,12 @@ fn expand_text_primitive(
             // ellipsis, never for a genuine unmapped character — see that
             // method's own doc), and without this it always painted
             // `text.style.color` flat, regardless of selection.
-            let (span, selection) =
-                bitmap_fallback_span_with_selection(text, &run.glyphs, truncation_boundary);
+            let (span, selection) = bitmap_fallback_span_with_selection(
+                text,
+                &run.glyphs,
+                run.origin_x_px,
+                truncation_boundary,
+            );
             if !span.is_empty() {
                 out.push(bitmap_text_primitive(
                     text,
@@ -539,6 +560,7 @@ fn bitmap_fallback_span(glyphs: &[mikui_text::LayoutGlyph]) -> String {
 fn bitmap_fallback_span_with_selection(
     text: &Text,
     glyphs: &[mikui_text::LayoutGlyph],
+    run_origin_x_px: f32,
     truncation_boundary: u32,
 ) -> (String, Option<TextSelection>) {
     let mut span = String::new();
@@ -546,22 +568,31 @@ fn bitmap_fallback_span_with_selection(
     let mut selected_end: u32 = 0;
     for (local_index, ch, glyph) in bitmap_fallback_chars(glyphs) {
         span.push(ch);
-        if text.glyph_is_selected(
-            glyph.cluster,
+        let synthesized_cell = crate::types::synthesized_cell(
             glyph.fallback_char.is_some(),
-            truncation_boundary,
-        ) {
+            text.rect.origin.x,
+            run_origin_x_px,
+            glyph,
+        );
+        if text.glyph_is_selected(glyph.cluster, synthesized_cell, truncation_boundary) {
             selected_start.get_or_insert(local_index);
             selected_end = local_index + 1;
         }
     }
-    let selection = selected_start.map(|start| TextSelection {
-        range: start..selected_end,
-        color: text
+    let selection = selected_start.map(|start| {
+        let parent = text
             .selection
             .as_ref()
-            .expect("glyph_is_selected only returns true when selection is Some")
-            .color,
+            .expect("glyph_is_selected only returns true when selection is Some");
+        TextSelection {
+            range: start..selected_end,
+            color: parent.color,
+            // Fourth follow-up review: the real highlight quad's own pixel
+            // span is unaffected by narrowing `range` into this span's own
+            // local char-index space above — it's the same real quad
+            // either way, so it's copied through unchanged.
+            highlight_x: parent.highlight_x.clone(),
+        }
     });
     (span, selection)
 }
@@ -832,9 +863,14 @@ mod tests {
              test to mean anything"
         );
         // "M" is cluster 0; "a" and "g" (clusters 1, 2) stay plain.
+        // `highlight_x` is irrelevant here (consulted only for a
+        // synthesized glyph, and this fixture has none) — the full range
+        // keeps it a no-op rather than claiming a real quad this test
+        // never computes.
         text.selection = Some(TextSelection {
             range: 0..1,
             color: selected_color,
+            highlight_x: f32::NEG_INFINITY..f32::INFINITY,
         });
         let primitives = vec![Primitive::Text(text.clone())];
 
@@ -977,9 +1013,14 @@ mod tests {
         // the sharper check: the pre-fix bug recolored "M" fine on its
         // own, so a selection covering *only* "中" is what actually
         // exercises the bitmap-fallback path's own color resolution.
+        // `highlight_x` is irrelevant here (consulted only for a
+        // synthesized glyph, and this fixture has none) — the full range
+        // keeps it a no-op rather than claiming a real quad this test
+        // never computes.
         text.selection = Some(TextSelection {
             range: 1..2,
             color: selected_color,
+            highlight_x: f32::NEG_INFINITY..f32::INFINITY,
         });
         let primitives = vec![Primitive::Text(text.clone())];
 
@@ -1018,6 +1059,9 @@ mod tests {
             Some(TextSelection {
                 range: 0..1,
                 color: selected_color,
+                // Cloned through unchanged from the parent `text.selection`
+                // above (`bitmap_fallback_span_with_selection`'s own doc).
+                highlight_x: f32::NEG_INFINITY..f32::INFINITY,
             }),
             "the narrowed primitive's own local-index selection must cover \
              its one (translated) char"
@@ -1044,6 +1088,7 @@ mod tests {
         text.selection = Some(TextSelection {
             range: 1..2,
             color: selected_color,
+            highlight_x: f32::NEG_INFINITY..f32::INFINITY,
         });
         let primitives = vec![Primitive::Text(text.clone())];
 
@@ -1755,9 +1800,17 @@ mod tests {
             let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
             let (mut text, _) = text_primitive("abcdefghijklmnopqrstuvwxyz", 16.0);
             text.rect = Rect::new(Point::new(10.0, 10.0), Size::new(72.0, 20.0));
+            // Fourth follow-up review: `highlight_x` is deliberately the
+            // full range here, isolating the boundary term
+            // (`range.contains(&truncation_boundary)`) this test targets
+            // from the separate full-advance pixel-containment term — see
+            // `components::text_field`'s own
+            // `text_field_editable_ellipsis_recolors_only_when_the_real_
+            // quad_covers_its_full_advance` for that one.
             text.selection = Some(TextSelection {
                 range,
                 color: selected_color,
+                highlight_x: f32::NEG_INFINITY..f32::INFINITY,
             });
             let primitives = vec![Primitive::Text(text)];
             let expanded =
@@ -1857,9 +1910,15 @@ mod tests {
             let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
             let (mut text, _) = text_primitive("ab中中中中中中中中中中中中", 16.0);
             text.rect = Rect::new(Point::new(10.0, 10.0), Size::new(40.0, 20.0));
+            // Fourth follow-up review: isolates the boundary term from the
+            // separate full-advance pixel-containment term — see
+            // `components::text_field`'s own
+            // `text_field_editable_ellipsis_recolors_only_when_the_real_
+            // quad_covers_its_full_advance`.
             text.selection = Some(TextSelection {
                 range,
                 color: selected_color,
+                highlight_x: f32::NEG_INFINITY..f32::INFINITY,
             });
             let primitives = vec![Primitive::Text(text)];
             let expanded =
@@ -1924,9 +1983,15 @@ mod tests {
             let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
             let (mut text, _) = text_primitive("  abcdefghijklmnopqrstuvwxyz", 16.0);
             text.rect = Rect::new(Point::new(10.0, 10.0), Size::new(18.0, 20.0));
+            // Fourth follow-up review: isolates the boundary term from the
+            // separate full-advance pixel-containment term — see
+            // `components::text_field`'s own
+            // `text_field_editable_ellipsis_recolors_only_when_the_real_
+            // quad_covers_its_full_advance`.
             text.selection = Some(TextSelection {
                 range,
                 color: selected_color,
+                highlight_x: f32::NEG_INFINITY..f32::INFINITY,
             });
             let primitives = vec![Primitive::Text(text)];
             let expanded =

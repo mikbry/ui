@@ -255,22 +255,30 @@ breaking changes can land on minor bumps).
   *every* run of a text together — an ellipsis can land in its own run
   apart from the real glyphs it follows, e.g. when the last kept
   character is itself bitmap-class, so a per-run boundary would see no
-  real glyph at all and wrongly default to zero) and runs the same
-  `range.contains` check against it — recoloring when `range` straddles
-  that boundary (`range.contains(&boundary)`), tracking whether
-  `components::text_field`'s own highlight quad
+  real glyph at all and wrongly default to zero) and recolors it when
+  *both* `range` straddles that boundary (`range.contains(&boundary)`
+  — neither is "some glyph in this run is selected" (the old, wrong
+  exclusion), "the selection reaches the source text's own full
+  length", nor merely "`range.end` reaches the boundary") *and*
+  `components::text_field`'s own real highlight quad
   (`[x_for(range.start), x_for(range.end)]`, clamped to the field's own
-  right edge) covers the ellipsis's own *leading* edge: a selection
+  right edge, threaded through as a new `TextSelection::highlight_x`
+  field) fully contains the ellipsis glyph's own advance cell, not
+  merely its leading edge (#504 fourth follow-up review). A selection
   whose `start` is itself past the boundary clamps *both* quad edges to
-  the same max-x (zero width, covering nothing), and a selection whose
-  `end` lands exactly on the boundary touches the ellipsis's own left
-  edge with zero overlap — neither is "some glyph in this run is
-  selected" (the old, wrong exclusion), "the selection reaches the
-  source text's own full length", nor merely "`range.end` reaches the
-  boundary". One glyph can't be half-recolored, so a selection starting
-  partway *into* the ellipsis's own painted width still leaves it plain
-  despite the partial pixel overlap — the same all-or-nothing limit an
-  ordinary glyph already has at its own edges. Separately, #509:
+  the same max-x (zero width, covering nothing); a selection whose `end`
+  lands exactly on the boundary touches the ellipsis's own left edge
+  with zero overlap; and — the fourth round's own fix — a selection
+  whose quad only partially overlaps the ellipsis's own (possibly much
+  wider than one source character's) advance, even while fully covering
+  its leading edge, now leaves it plain too: with Abel in a 35×36 field
+  (`"  "` + repeated `i`), selecting just the first (truncated-away) `i`
+  produced a highlight quad only a few pixels wide, far short of the
+  single `…` glyph's own ~10px advance, but the leading-edge-only check
+  this round replaces had already recolored the whole glyph regardless.
+  One glyph still can't be *partially* recolored — it's all-or-nothing
+  based on whether its own full advance sits behind the quad, not based
+  on how much of that advance the quad happens to overlap. Separately, #509:
   `ButtonVariant::Outline`'s
   hover fill/label resolved to `tokens.primary`/`primary_foreground` —
   real shadcn's own recipe for this variant, verified directly against
@@ -347,6 +355,38 @@ breaking changes can land on minor bumps).
   exercise this via the real `theme.input(true)` padded field and the
   existing exhaustive-sweep methodology (every selection pair checked
   against the real highlight quad's own geometry).
+- **`mikui-wgpu`'s ellipsis recoloring extended beyond the real selection
+  highlight background (#504 fourth follow-up review).** `Text::
+  glyph_is_selected` recolored a synthesized ellipsis glyph as soon as
+  the real highlight quad covered its *leading* edge, painting the
+  entire glyph in `selected_text_color` even when the quad's own width
+  fell far short of the glyph's own real advance — losing the selection
+  background's contrast behind the uncovered remainder. With Abel in a
+  35×36 field (`"  "` followed by repeated `i`), selecting just the
+  first (truncated-away) `i` produced a highlight quad only ~3px wide,
+  but the single `…` glyph (~10px advance in this fixture) recolored in
+  full regardless. `glyph_is_selected` now also requires a new
+  `TextSelection::highlight_x` field — the real highlight quad's own
+  absolute-pixel `[x0, x1)`, set by `text_field_editable` from the same
+  `x_for` values that paint the quad, so there is one source of truth —
+  to fully contain a synthesized glyph's own absolute advance cell
+  (`text.rect.origin.x + run.origin_x_px + glyph.x_px` through one
+  `x_advance_px` past it) before recoloring it; the boundary-straddle
+  check from the second/third follow-up reviews above still gates it
+  too. Each rendering lane's own per-glyph color resolution (the Slug
+  branch's `color_for` closure, its per-glyph bitmap-fallback path, the
+  whole-run `bitmap_fallback_span_with_selection`, and the bitmap lane's
+  `tessellate_text`, where this is inert today since `BitmapTextSystem`
+  never marks a glyph synthesized) now computes this cell from the
+  glyph's own run origin before resolving color. `BitmapFallbackGlyph`
+  gains a new public `color` field — a per-glyph fallback's own color is
+  now resolved exactly once (by `place_slug_run_with`'s own call into
+  `color_for`) and threaded through rather than re-resolved by the
+  caller; external code matching this struct's fields exhaustively or
+  constructing it directly needs updating for the new field. New
+  regression tests cover the reviewer's own exact repro (`text_field.rs`)
+  and update the two existing ellipsis-selection sweeps' own predicate
+  from leading-edge to full-advance containment.
 - **`mikui-wgpu`'s selection highlight used the wrong/gray color in both
   themes instead of shadcn's solid black/white blocks, and selected text
   itself never recolored (#504).** `light_theme()` never overrode

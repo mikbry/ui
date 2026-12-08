@@ -184,6 +184,19 @@ pub struct Text {
 pub struct TextSelection {
     pub range: std::ops::Range<u32>,
     pub color: Color,
+    /// Absolute-pixel `[x0, x1)` of the real highlight quad
+    /// `text_field_editable` paints for this selection — the *actual*,
+    /// already-clamped-to-the-field's-own-right-edge pixel span, not
+    /// something `Text::glyph_is_selected` re-derives from `range` alone
+    /// (fourth follow-up review). Needed only for a synthesized ellipsis
+    /// glyph, whose own real pixel width (one SFNT glyph, or a bitmap
+    /// lane's own built-in glyph) has no fixed relationship to how far
+    /// `range` extends in char-index terms — see
+    /// `Text::glyph_is_selected`'s own doc for why comparing `range`
+    /// against `truncation_boundary` alone isn't enough to answer "is this
+    /// glyph's own full advance behind the highlight". An ordinary glyph
+    /// never consults this field at all.
+    pub highlight_x: std::ops::Range<f32>,
 }
 
 /// One past the last **real** (non-synthesized) glyph's own `cluster`
@@ -219,57 +232,88 @@ pub(crate) fn run_truncation_boundary<'a>(
         .max()
 }
 
+/// This glyph's own absolute-pixel advance cell `(left, right)`, for
+/// [`Text::glyph_is_selected`]'s `synthesized_cell` parameter (fourth
+/// follow-up review) — `None` for an ordinary (non-synthesized) glyph,
+/// which never consults it. `rect_origin_x`/`run_origin_x_px` are
+/// `text.rect.origin.x`/`run.origin_x_px`, the same two terms every
+/// placement call site (`place_slug_run_with`'s own pen math,
+/// `tessellate_text`'s `base_x`) already adds to a glyph's own `x_px`
+/// to get its absolute screen position — `left` is exactly that, and
+/// `right` is one `x_advance_px` past it, the glyph's own full advance
+/// width (not its ink/bounding-box width, which `x_advance_px` can
+/// over- or under-shoot for a hinted/kerned glyph — advance is what
+/// `TextSelection::highlight_x`, built from the same `x_for` advance-
+/// sum math, is comparable against).
+pub(crate) fn synthesized_cell(
+    is_synthesized: bool,
+    rect_origin_x: f32,
+    run_origin_x_px: f32,
+    glyph: &mikui_text::LayoutGlyph,
+) -> Option<(f32, f32)> {
+    if !is_synthesized {
+        return None;
+    }
+    let left = rect_origin_x + run_origin_x_px + glyph.x_px;
+    Some((left, left + glyph.x_advance_px))
+}
+
 impl Text {
     /// Whether a glyph with this `cluster` should paint `selection.color`
-    /// rather than `style.color` (#504 follow-up review). `is_synthesized`
-    /// is a layout-synthesized glyph's own `fallback_char.is_some()` (see
-    /// [`Self::selection`]'s doc); `truncation_boundary` is this text's own
-    /// whole-text [`run_truncation_boundary`] (computed across every run,
-    /// not just this glyph's own — see that function's own doc for why),
-    /// already translated into this same cluster space — only consulted
-    /// when `is_synthesized` is true.
+    /// rather than `style.color` (#504 follow-up review). `truncation_boundary`
+    /// is this text's own whole-text [`run_truncation_boundary`] (computed
+    /// across every run, not just this glyph's own — see that function's
+    /// own doc for why), already translated into this same cluster space.
     ///
-    /// An ordinary glyph's `cluster` names a real position in
-    /// `Text::content`, so it compares directly against `range`. A
-    /// synthesized glyph (an ellipsis dot/character) carries an
-    /// out-of-range sentinel `cluster` instead — `range.contains` would
-    /// almost never match it, since the sentinel sits past every real
-    /// range a caller constructs from `Text::content`'s own char count —
-    /// so this instead treats the ellipsis as if it were an ordinary
-    /// glyph sitting exactly at `truncation_boundary` (one past the last
-    /// real glyph this run painted before truncating) and runs the same
-    /// `range.contains` check against that position — i.e. recolors when
-    /// `range.contains(&truncation_boundary)`. `text_field_editable`'s own
-    /// highlight quad is `[x_for(range.start), x_for(range.end)]` (clamped
-    /// to the field's own right edge), and `x_for(truncation_boundary)` is
-    /// the ellipsis's own left edge, so this tracks whether the quad
-    /// covers that *leading* edge — not merely whether `range.end` alone
-    /// reaches the boundary (a selection entirely past the visible text,
-    /// e.g. `range.start` itself past the boundary, clamps *both* quad
-    /// edges to the same max-x and so has zero width, covering nothing; a
-    /// selection ending exactly at the boundary touches the ellipsis's own
-    /// left edge with zero overlap, same as an ordinary glyph's
-    /// `cluster == range.end` not matching `contains`). One glyph can't be
-    /// half-recolored: a selection that starts *inside* the ellipsis's own
-    /// painted width (`range.start` one past the boundary, short of the
-    /// real end of its glyph cell) still partially overlaps it pixel-wise
-    /// but leaves it plain here, the same all-or-nothing limitation an
-    /// ordinary glyph already has at its own edges.
+    /// `synthesized_cell` is `None` for an ordinary glyph — its `cluster`
+    /// names a real position in `Text::content`, so it compares directly
+    /// against `range`. For a layout-synthesized glyph (an ellipsis
+    /// dot/character, whose own `cluster` is an out-of-range sentinel
+    /// `range.contains` would almost never match), it instead carries that
+    /// glyph's own absolute-pixel advance cell `(left, right)` —
+    /// `text.rect.origin.x + run.origin_x_px + glyph.x_px` and `left +
+    /// glyph.x_advance_px`.
+    ///
+    /// Fourth follow-up review: a synthesized glyph recolors only when
+    /// *both* hold: `range` straddles `truncation_boundary` (same
+    /// `range.contains(&truncation_boundary)` check an ordinary glyph's
+    /// own `cluster` gets, i.e. this glyph sits at or after wherever
+    /// truncation started), **and** `selection.highlight_x` — the real
+    /// highlight quad `text_field_editable` actually painted, not
+    /// something re-derived from `range` here — fully contains this
+    /// glyph's own `(left, right)` cell. The first condition alone (this
+    /// function's pre-fourth-round behavior) is not sufficient: an
+    /// ellipsis's own real pixel width has no fixed relationship to how
+    /// many char-index positions `range` extends past the boundary — one
+    /// SFNT `…` glyph, or a bitmap-lane fallback glyph, can be wider than
+    /// the advance of whatever real (truncated-away) character `range`'s
+    /// own extra char-index units would otherwise correspond to.
+    /// Reproduced: Abel in a 35px field, `"  "` + 27 `i`s — selecting just
+    /// the first (stripped-then-truncated) `i` produces a real quad only
+    /// ~3px wide, far short of the single `…` glyph's own ~10px advance,
+    /// but the boundary-only check alone already recolored the whole
+    /// glyph. One glyph can't be half-recolored: a highlight quad that
+    /// only partially overlaps this glyph's own cell (on either edge)
+    /// leaves it plain — including a trailing-edge-only partial overlap,
+    /// which the pre-fourth-round, boundary-only check used to recolor.
     pub(crate) fn glyph_is_selected(
         &self,
         cluster: u32,
-        is_synthesized: bool,
+        synthesized_cell: Option<(f32, f32)>,
         truncation_boundary: u32,
     ) -> bool {
         let Some(selection) = &self.selection else {
             return false;
         };
-        let effective_cluster = if is_synthesized {
-            truncation_boundary
-        } else {
-            cluster
-        };
-        selection.range.contains(&effective_cluster)
+        match synthesized_cell {
+            None => selection.range.contains(&cluster),
+            Some((left, right)) => {
+                const EPSILON: f32 = 0.01;
+                selection.range.contains(&truncation_boundary)
+                    && selection.highlight_x.start <= left + EPSILON
+                    && right <= selection.highlight_x.end + EPSILON
+            }
+        }
     }
 
     /// Per-glyph fill color for `tessellation::tessellate_text` and
@@ -280,10 +324,10 @@ impl Text {
     pub(crate) fn glyph_color(
         &self,
         cluster: u32,
-        is_synthesized: bool,
+        synthesized_cell: Option<(f32, f32)>,
         truncation_boundary: u32,
     ) -> Color {
-        if self.glyph_is_selected(cluster, is_synthesized, truncation_boundary) {
+        if self.glyph_is_selected(cluster, synthesized_cell, truncation_boundary) {
             // `glyph_is_selected` only returns `true` when `self.selection`
             // is `Some`.
             self.selection.as_ref().unwrap().color
