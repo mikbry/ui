@@ -313,10 +313,13 @@ pub struct ThemeTokens {
     pub button_ghost_active_fill: Color,
     /// Dark caption color painted on top of an active/primary fill.
     pub caption_on_primary: Color,
-    /// Brighter fill used by a selected [`CardStyle`] and an active
-    /// [`InputStyle`] — an "elevated surface" tone.
+    /// Brighter fill used by a selected [`CardStyle`] — an "elevated
+    /// surface" tone. `InputStyle` no longer has a focus-only fill variant
+    /// (#540): shadcn's real `Input` recipe never conditions its
+    /// `dark:bg-input/30` background on `focus-visible`, only the border/
+    /// ring do, so painting a brighter fill on focus was this renderer's
+    /// own invention, not a shadcn behavior to preserve.
     pub card_selected_fill: Color,
-    pub input_active_fill: Color,
     /// shadcn's `--input` token (#433) — a separate, slightly stronger
     /// color than [`Self::border`] (shadcn's real pinned dark theme: 15%
     /// vs 10% white alpha) used for `border-input` and as the base of the
@@ -925,8 +928,8 @@ impl Default for WgpuTheme {
         // choice for this backend's HUD-style overlay panels, orthogonal
         // to the hue/lightness mismatch #366 fixes) except where noted.
         // Tokens with no shadcn CSS-variable analogue (the `button_*`
-        // composite fills, `card_selected_fill`, `input_active_fill`,
-        // `surface_sunken`, `scrollbar_track`, `glass_*`, `caption_on_primary`)
+        // composite fills, `card_selected_fill`, `surface_sunken`,
+        // `scrollbar_track`, `glass_*`, `caption_on_primary`)
         // keep their original per-token lightness ladder, desaturated to
         // true gray (R=G=B, the per-channel average of the old warm-tinted
         // value) so they read as the same neutral family as the shadcn-
@@ -974,7 +977,6 @@ impl Default for WgpuTheme {
             button_ghost_active_fill: Color::rgba(0.22, 0.22, 0.22, 0.96),
             caption_on_primary: Color::rgba(0.10, 0.10, 0.10, 1.0),
             card_selected_fill: Color::rgba(0.1767, 0.1767, 0.1767, 0.96),
-            input_active_fill: Color::rgba(0.1733, 0.1733, 0.1733, 0.98),
             input: Color::rgba(1.0, 1.0, 1.0, 0.15), // --input: oklch(1 0 0 / 15%)
             input_idle_fill_opacity: 1.0, // dark mode: shadcn's `dark:bg-input/30` applies
             // #520: equals `primary_ring`'s own literal above —
@@ -1547,9 +1549,48 @@ impl WgpuTheme {
         // centering against the border-shrunk content box.
         let horizontal_padding = 12.0 + self.tokens.spacing.stroke_width_hairline;
         let padding = Insets::symmetric(horizontal_padding, vertical_padding);
+        // shadcn's `dark:bg-input/30` (#433): `color-mix(in oklab,
+        // var(--input) 30%, transparent)` scales `--input`'s own alpha
+        // rather than overriding it — see `ThemeTokens::input`'s doc
+        // comment for the compiled-CSS evidence. That's the literal
+        // *sRGB-space* alpha a browser would composite; this renderer
+        // blends in linear light (ADR 0006, correct for anti-aliased
+        // text), which makes the same nominal alpha read visibly
+        // brighter against a dark surface (a fresh #433 review measured
+        // this fill rendering as `rgb(64,64,64)` here vs. the
+        // `rgb(32,32,32)` a browser would show for the same alpha).
+        // `linear_alpha_for_srgb_blend` solves for the linear alpha that
+        // reproduces shadcn's sRGB-composited look through this
+        // renderer's own (unchanged) linear pipeline instead, given the
+        // background the fill actually sits on. That's `card_fill`, not
+        // the bare page `surface` (a later review follow-up confirmed:
+        // every real `TextField` in `examples/showcase-common`'s
+        // gallery/showcase scenes — the ones `component-gallery-
+        // input.png` captures — is a `.child()` of a `Card`, so it
+        // renders on `card_fill`).
+        //
+        // #540: this fill is computed once and reused for both focus
+        // states — shadcn's real `Input` recipe never conditions
+        // `dark:bg-input/30` on `focus-visible`, only the border/ring do
+        // (`input_focus_stroke` below), so a prior `input_active_fill`
+        // token that brightened this fill on focus was diverging from
+        // shadcn's actually-flat look, not preserving it.
+        let idle_fill_css_alpha = self.tokens.input.a * 0.30;
+        let idle_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
+            self.tokens.input,
+            self.tokens.card_fill,
+            idle_fill_css_alpha,
+        );
+        // shadcn's `dark:bg-input/30` is a dark-mode-*only* variant —
+        // the base recipe is `bg-transparent` (#433 review follow-up:
+        // see `ThemeTokens::input_idle_fill_opacity`'s doc comment). A
+        // light-palette theme sets that multiplier to `0.0`, making
+        // this fully transparent rather than a lighter tint.
+        let idle_fill_alpha = idle_fill_alpha * self.tokens.input_idle_fill_opacity;
+        let fill = self.tokens.input.with_alpha(idle_fill_alpha);
         if active {
             InputStyle {
-                fill: self.tokens.input_active_fill,
+                fill,
                 stroke: self.tokens.input_focus_stroke,
                 // #503: typed text must read as distinct from placeholder
                 // text (`muted_foreground`, `walker.rs`'s placeholder
@@ -1567,39 +1608,8 @@ impl WgpuTheme {
                 caret_color: self.tokens.primary_ring,
             }
         } else {
-            // shadcn's `dark:bg-input/30` (#433): `color-mix(in oklab,
-            // var(--input) 30%, transparent)` scales `--input`'s own alpha
-            // rather than overriding it — see `ThemeTokens::input`'s doc
-            // comment for the compiled-CSS evidence. That's the literal
-            // *sRGB-space* alpha a browser would composite; this renderer
-            // blends in linear light (ADR 0006, correct for anti-aliased
-            // text), which makes the same nominal alpha read visibly
-            // brighter against a dark surface (a fresh #433 review measured
-            // this fill rendering as `rgb(64,64,64)` here vs. the
-            // `rgb(32,32,32)` a browser would show for the same alpha).
-            // `linear_alpha_for_srgb_blend` solves for the linear alpha that
-            // reproduces shadcn's sRGB-composited look through this
-            // renderer's own (unchanged) linear pipeline instead, given the
-            // background the fill actually sits on. That's `card_fill`, not
-            // the bare page `surface` (a later review follow-up confirmed:
-            // every real `TextField` in `examples/showcase-common`'s
-            // gallery/showcase scenes — the ones `component-gallery-
-            // input.png` captures — is a `.child()` of a `Card`, so it
-            // renders on `card_fill`).
-            let idle_fill_css_alpha = self.tokens.input.a * 0.30;
-            let idle_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
-                self.tokens.input,
-                self.tokens.card_fill,
-                idle_fill_css_alpha,
-            );
-            // shadcn's `dark:bg-input/30` is a dark-mode-*only* variant —
-            // the base recipe is `bg-transparent` (#433 review follow-up:
-            // see `ThemeTokens::input_idle_fill_opacity`'s doc comment). A
-            // light-palette theme sets that multiplier to `0.0`, making
-            // this fully transparent rather than a lighter tint.
-            let idle_fill_alpha = idle_fill_alpha * self.tokens.input_idle_fill_opacity;
             InputStyle {
-                fill: self.tokens.input.with_alpha(idle_fill_alpha),
+                fill,
                 // Full-strength `--input` (#433), not `border` — shadcn's
                 // real `Input` is `border-input`, a distinct (slightly
                 // stronger) token from the generic `border`, at full
@@ -2682,7 +2692,6 @@ mod tests {
             button_ghost_active_fill: Color::rgba(0.55, 0.60, 0.80, 1.0),
             caption_on_primary: Color::rgba(1.0, 1.0, 1.0, 1.0),
             card_selected_fill: Color::rgba(0.75, 0.80, 0.95, 1.0),
-            input_active_fill: Color::rgba(0.85, 0.88, 0.98, 1.0),
             input: Color::rgba(0.70, 0.73, 0.85, 1.0),
             input_idle_fill_opacity: 0.5,
             input_focus_stroke: Color::rgba(0.20, 0.60, 1.0, 1.0),
@@ -3162,6 +3171,28 @@ mod tests {
              composited look {shadcn_srgb} within rounding, not the \
              brighter linear-blend result the naive alpha would have given"
         );
+    }
+
+    /// #540: shadcn's real `Input` recipe never conditions its
+    /// `dark:bg-input/30` background on `focus-visible` — only the
+    /// border/ring do (`input_focus_stroke`, `InputStyle::caret_color`'s
+    /// halo). A prior `input_active_fill` token brightened the fill on
+    /// focus (`rgb(44,44,44)`-ish vs. the idle `rgb(12,12,12)`-ish look)
+    /// where shadcn's own fill stays flat regardless of focus. Checked
+    /// against both `default()` and `alt_theme()` (distinct `input`/
+    /// `card_fill`/`input_idle_fill_opacity` values) so the invariant
+    /// holds for any token set, not just the one it was originally
+    /// observed on.
+    #[test]
+    fn input_fill_is_focus_invariant() {
+        for theme in [WgpuTheme::default(), alt_theme()] {
+            assert_eq!(
+                theme.input(true).fill,
+                theme.input(false).fill,
+                "focused and idle fill must be identical — shadcn's Input \
+                 background doesn't change on focus"
+            );
+        }
     }
 
     /// #433: the idle stroke must be the full-strength `--input` token
