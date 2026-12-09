@@ -16,7 +16,18 @@ impl WebApp {
         let cached_theme_class = Some(color_theme.to_class().to_string());
         let mut app = Self {
             renderer: WebRenderer::new(root_id)?,
-            theme_mode: ThemeMode::System,
+            // #550: the actual default (when nothing's been saved to
+            // `localStorage` yet) must be `Light`, matching shadcn's own
+            // `:root`-first convention and `mikui-wgpu`'s own default flip
+            // (#549) — `System` here meant a brand-new app on a dark-OS
+            // machine added the `.dark` body class unconditionally,
+            // making styles.css's light-palette fallback literals (this
+            // same issue's other half) moot, since those only resolve
+            // once `.dark` ISN'T applied. `load_theme_preferences` below
+            // still overwrites this with an explicitly saved choice
+            // (including a saved `"system"`) — this only changes the
+            // *no-preference-saved* starting point.
+            theme_mode: ThemeMode::Light,
             color_theme,
             cached_theme_class,
         };
@@ -167,7 +178,13 @@ impl WebApp {
                     "light" => ThemeMode::Light,
                     "dark" => ThemeMode::Dark,
                     "system" => ThemeMode::System,
-                    _ => ThemeMode::System,
+                    // #550: an unrecognized stored value (corrupted data —
+                    // `save_theme_preferences` never writes anything but
+                    // the three arms above) is not an explicitly-saved
+                    // preference either; falls back to the same `Light`
+                    // default as the no-key-at-all case `WebApp::new`
+                    // starts from, not `System`.
+                    _ => ThemeMode::Light,
                 };
             }
 
