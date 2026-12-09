@@ -343,12 +343,13 @@ breaking changes can land on minor bumps).
   logical boundary resolve it to the *same* physical pixel regardless of
   device-pixel ratio — floor and ceil can disagree on a fractional value,
   but the same function applied to the same input never does. Scoped to
-  this one call site rather than changed globally in `scissor_rect_px`:
-  the old floor-near/ceil-far behavior stays the default for every other
-  clip (`ScrollArea`'s own single, isolated scope among them), which
-  genuinely relies on never shaving a device pixel off content that sits
-  right at its own boundary — a guarantee nearest-rounding does not carry
-  and an isolated clip has no sibling to need it for.
+  this one call site rather than changing every clip's own rounding
+  mode: the old floor-near/ceil-far behavior (`ClipRounding::Outward`)
+  stays the default for every other clip (`ScrollArea`'s own single,
+  isolated scope among them), which genuinely relies on never shaving a
+  device pixel off content that sits right at its own boundary — a
+  guarantee nearest-rounding does not carry and an isolated clip has no
+  sibling to need it for.
 
   A second, independent gap surfaced while implementing this: narrowing
   a pushed clip against its active ancestor used to happen in *logical*
@@ -384,6 +385,40 @@ breaking changes can land on minor bumps).
   apply_clip_primitive`), so the `PushClipExact → ClipRounding::Nearest`
   mapping can only be wrong in one place.
 
+  **A third, review-reported gap** in that same tagging rule: tying the
+  narrowed result to "the ancestor's, when its edge is the binding one"
+  above still fell through to the *child's* mode on an exact tie — when
+  a child's own edge is numerically *equal* to its ancestor's, not
+  strictly inside it. Not a rare case: `text_field_editable` has no
+  `CLIP_MARGIN` widening on the side bordering the field's real content,
+  so a field that fills its container exactly (no padding) ties a
+  selection pass's edge against the container's. At `x = 23`, `23 * 1.25
+  = 28.75`: the container's own `Outward` scissor floors this to 28, a
+  tied child's `Nearest` mode rounds it to 29 — a real, observable
+  one-column gap between a selection pass and the container clipping it,
+  dropping a drawable column and potentially cropping glyph overhang.
+  Fixed by changing the tie-break itself: on an exact tie, the
+  ancestor's value *and* mode win outright, collapsed into one function
+  (`render::apply_clip_primitive`'s `narrow_edge`, parameterized only by
+  near-vs-far direction) so the rule can't independently diverge between
+  the x and y axes or between the near and far edge — exactly the kind
+  of drift that produced this report. Doesn't reopen the sibling-tiling
+  case the second gap's fix exists to close: two sibling `PushClipExact`
+  passes can only tie with the same ancestor edge from opposite sides if
+  the ancestor's own box has zero extent there, which narrows both to
+  the empty sentinel rather than two live, disagreeing siblings.
+
+  **Flagged, not fixed:** a `PushClip` (`Outward`) child *strictly*
+  inside a `PushClipExact` (`Nearest`) ancestor, with no tied edge, can
+  still exit the ancestor's own physical box by a pixel (ancestor edge
+  `23.0` rounds to 29; a child strictly inside at `23.1` rounds to 28,
+  one pixel outside its own ancestor) — a containment gap, not a
+  shared-boundary rounding gap, and fixing it would mean resolving
+  physical edges at push time and clamping to the ancestor's own box.
+  Confirmed unreachable today (nothing in this crate pushes a plain
+  `PushClip` inside a `PushClipExact` scope), so no real call site is
+  affected yet.
+
   The highlight rectangle's edges are still snapped to whole logical
   pixels, now solely so the open-ended plain passes' `± 10,000px` margin
   arithmetic stays numerically exact in `f32`, independent of how the
@@ -414,10 +449,21 @@ breaking changes can land on minor bumps).
   emptiness invariant directly — a child clip whose far edge exactly
   equals its ancestor's near edge (touching, not overlapping), at a
   fractional device-pixel ratio, must still narrow to "nothing to draw";
-  a fourth driving the real five-pass fixture under an ancestor whose
-  own edge is the binding constraint, asserting every bound pass's
-  physical edge matches the ancestor's own unnarrowed scissor exactly
-  (pinning the rounding-mode-provenance fix above); and, under the
+  a fourth and fifth driving the real five-pass fixture (near edge) and
+  a synthetic pair (far edge) under an ancestor whose own edge is the
+  *strictly* binding constraint, asserting every bound pass's physical
+  edge matches the ancestor's own unnarrowed scissor exactly (pinning
+  the second gap's rounding-mode-provenance fix); a sixth driving the
+  real fixture under an ancestor whose edge *ties* (not strictly binds)
+  three of its five passes' own left edge at the field's real content
+  edge, asserting the tied physical edge matches the ancestor's own
+  (pinning the third gap's fix above, the review's own reproduction); a
+  seventh sweeping every `PushClip`/`PushClipExact` ancestor/child
+  combination through a tied near and far edge on both axes under a
+  non-uniform ratio, confirmed to fail independently whichever half of
+  the tie rule regresses; an eighth pinning that containment still holds
+  for the three mode pairings real code can reach, documenting (not
+  fixing) the flagged gap above; and, under the
   `gpu-tests` feature, against real rendered pixels through the full
   `EmbeddedRenderer`/scissor dispatch (`render::capture` — the same
   pipeline `examples/component-gallery`'s headless screenshot capture,

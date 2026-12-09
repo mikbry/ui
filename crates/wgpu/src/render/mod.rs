@@ -1505,17 +1505,29 @@ fn scissor_box_from_edges(
 ///   rather than a spurious 1px sliver.
 ///
 /// Each edge of the narrowed result keeps the [`ClipRounding`] of
-/// *whichever side's value won* the `max`/`min` comparison (the
-/// ancestor's, if its edge was the tighter one; the child's otherwise,
-/// including ties) — not unconditionally the mode of the clip being
-/// pushed. A `TextField`'s `PushClipExact` (`Nearest`) passes nested
-/// inside a `ScrollArea`'s plain `PushClip` (`Outward`) must still round
-/// *that ancestor's* edge with `Outward` when it's the binding one, the
-/// same way the `ScrollArea`'s own, unnarrowed scissor already does —
-/// otherwise the exact same logical boundary would round two different
-/// ways depending on which descendant asks, which is the seam bug this
-/// whole mechanism exists to close, just reopened one level up the clip
-/// stack.
+/// *whichever side's value won* the `max`/`min` comparison (`narrow_edge`,
+/// below) — **including ties**: when a child's own edge is numerically
+/// equal to its ancestor's, the ancestor's value *and* rounding mode win,
+/// never the child's. A `TextField`'s `PushClipExact` (`Nearest`) passes
+/// nested inside a `ScrollArea`'s plain `PushClip` (`Outward`) must still
+/// round *that ancestor's* edge with `Outward` whenever it's the binding
+/// one — including the ordinary case where the field fills its
+/// `ScrollArea` exactly, so a selection pass's own edge coincides with
+/// the `ScrollArea`'s edge rather than falling strictly inside it — the
+/// same way the `ScrollArea`'s own, unnarrowed scissor already rounds it.
+/// Tying the result to the *child's* mode instead (an earlier version of
+/// this function, #504 sixth follow-up review, second round) is wrong:
+/// at 1.25x, a shared edge at logical `x = 23` rounds to physical `28`
+/// under `Outward` (`floor(23 * 1.25) = floor(28.75) = 28`) but `29`
+/// under `Nearest` (`round(28.75) = 29`) — review-caught as a real,
+/// one-column gap between a selection pass and the `ScrollArea` clipping
+/// it, not merely a seam between two selection passes. Resolving ties
+/// toward the ancestor instead doesn't reopen the original sibling-tiling
+/// bug this mechanism exists to close: two sibling `PushClipExact` passes
+/// can only tie with the *same* ancestor edge on opposite sides (one's
+/// near edge, the other's far edge) if the ancestor's own box has zero
+/// width or height there, which narrows to the empty sentinel below for
+/// both — never two non-empty siblings disagreeing on a shared boundary.
 ///
 /// A push that narrows to nothing (`x1 <= x0` or `y1 <= y0` against the
 /// ancestor, or against its own edges when there is no ancestor) stores
@@ -1558,24 +1570,63 @@ pub(crate) fn apply_clip_primitive(
                 rect.width_end(),
                 rect.height_end(),
             );
-            // Near edges (x0, y0): the *larger* value wins — ties go to
-            // the child (`>=`), matching "no ancestor" below falling
-            // through to the child's own edge.
-            let near = |own: f32, parent: Option<(f32, ClipRounding)>| match parent {
-                Some((px, p_rounding)) if px > own => (px, p_rounding),
-                _ => (own, own_rounding),
-            };
-            // Far edges (x1, y1): the *smaller* value wins — ties go to
-            // the child (`<=`), by the same reasoning.
-            let far = |own: f32, parent: Option<(f32, ClipRounding)>| match parent {
-                Some((px, p_rounding)) if px < own => (px, p_rounding),
-                _ => (own, own_rounding),
-            };
+            // One function for both near and far edges, and for any pair of
+            // clips that might need to share a boundary — ancestor-vs-child
+            // today, possibly some other relationship tomorrow (#504 sixth
+            // follow-up review, third round). `direction` alone picks the
+            // comparison (`Near`: a *larger* ancestor value is more
+            // restrictive; `Far`: a *smaller* one is) — the non-strict
+            // "ties go to the ancestor" rule lives inside `narrow_edge`
+            // itself, exactly once per direction, not restated at each of
+            // the four call sites below, so near and far (or x and y)
+            // cannot independently drift back to a strict comparison. See
+            // this function's own doc comment for why a strict `>`/`<`
+            // (ties go to the child, the pre-third-round rule) was wrong.
+            #[derive(Clone, Copy)]
+            enum EdgeDirection {
+                Near,
+                Far,
+            }
+            fn narrow_edge(
+                own: f32,
+                own_rounding: ClipRounding,
+                parent: Option<(f32, ClipRounding)>,
+                direction: EdgeDirection,
+            ) -> (f32, ClipRounding) {
+                let parent_wins = |px: f32| match direction {
+                    EdgeDirection::Near => px >= own,
+                    EdgeDirection::Far => px <= own,
+                };
+                match parent {
+                    Some((px, p_rounding)) if parent_wins(px) => (px, p_rounding),
+                    _ => (own, own_rounding),
+                }
+            }
             let parent = clip_stack.last().copied();
-            let (nx0, nx0_rounding) = near(ox0, parent.map(|p| (p.x0, p.x0_rounding)));
-            let (ny0, ny0_rounding) = near(oy0, parent.map(|p| (p.y0, p.y0_rounding)));
-            let (nx1, nx1_rounding) = far(ox1, parent.map(|p| (p.x1, p.x1_rounding)));
-            let (ny1, ny1_rounding) = far(oy1, parent.map(|p| (p.y1, p.y1_rounding)));
+            let (nx0, nx0_rounding) = narrow_edge(
+                ox0,
+                own_rounding,
+                parent.map(|p| (p.x0, p.x0_rounding)),
+                EdgeDirection::Near,
+            );
+            let (ny0, ny0_rounding) = narrow_edge(
+                oy0,
+                own_rounding,
+                parent.map(|p| (p.y0, p.y0_rounding)),
+                EdgeDirection::Near,
+            );
+            let (nx1, nx1_rounding) = narrow_edge(
+                ox1,
+                own_rounding,
+                parent.map(|p| (p.x1, p.x1_rounding)),
+                EdgeDirection::Far,
+            );
+            let (ny1, ny1_rounding) = narrow_edge(
+                oy1,
+                own_rounding,
+                parent.map(|p| (p.y1, p.y1_rounding)),
+                EdgeDirection::Far,
+            );
             let narrowed = if nx0 < nx1 && ny0 < ny1 {
                 ClipEdges {
                     x0: nx0,
@@ -3285,13 +3336,14 @@ mod tests {
 
     /// #504 sixth follow-up review, second round: the near-edge case above
     /// (`apply_clip_primitive_rounds_an_ancestors_binding_edge_with_the_
-    /// ancestors_own_mode`) only exercises `apply_clip_primitive`'s `near`
-    /// closure — the far-edge `far` closure has its own, separate branch
-    /// and needs its own coverage. A synthetic child/ancestor pair is
-    /// enough here: the near-edge test already proves the mechanism
-    /// against the real fixture, so this one isolates the far edge
-    /// specifically. `300.3 * 1.25 = 375.375`: `ceil` gives 376, `round`
-    /// gives 375 — a real, observable one-pixel disagreement.
+    /// ancestors_own_mode`) only exercises `apply_clip_primitive`'s
+    /// `narrow_edge` helper with `EdgeDirection::Near` — `EdgeDirection::
+    /// Far` has its own, separate comparison and needs its own coverage.
+    /// A synthetic child/ancestor pair is enough here: the near-edge test
+    /// already proves the mechanism against the real fixture, so this one
+    /// isolates the far edge specifically. `300.3 * 1.25 = 375.375`:
+    /// `ceil` gives 376, `round` gives 375 — a real, observable one-pixel
+    /// disagreement.
     #[test]
     fn apply_clip_primitive_rounds_an_ancestors_binding_far_edge_with_the_ancestors_own_mode() {
         use crate::types::Primitive;
@@ -3334,6 +3386,324 @@ mod tests {
              mode applied to the ancestor's value, which would disagree \
              by a pixel here (ceil(375.375) = 376 vs round(375.375) = 375)"
         );
+    }
+
+    /// #504 sixth follow-up review, third round: the two tests above only
+    /// exercise a *strictly* binding ancestor edge. The review's own
+    /// repro is a *tied* one — a selection pass that fills its `ScrollArea`
+    /// exactly, so the pass's own edge is numerically equal to the
+    /// ancestor's, not strictly inside it. Drives the real
+    /// `text_field_editable` fixture (same setup as the near-edge test
+    /// above): its five clips' real edges include `x0 = 23` (three
+    /// passes, the field's own left content edge) — confirmed by
+    /// inspection, not assumed — so an ancestor clip whose own left edge
+    /// is exactly `23.0` ties with those edges rather than strictly
+    /// binding them. Before this round's fix, a tie fell through to the
+    /// *child's* own rounding (`ClipRounding::Nearest`) instead of the
+    /// ancestor's (`Outward`): `23.0 * 1.25 = 28.75`, `floor` gives 28,
+    /// `round` gives 29 — a real, observable one-column gap between a
+    /// selection pass and the `ScrollArea` clipping it, not a seam between
+    /// two selection passes.
+    #[test]
+    fn apply_clip_primitive_ties_a_selection_edge_to_its_ancestors_own_rounding_not_the_childs() {
+        use crate::components::text_field_editable;
+        use crate::text_edit::TextEditState;
+        use crate::theme::WgpuTheme;
+        use crate::types::Primitive;
+        use mikui_text::{BitmapTextSystem, FontId};
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(200.0, 36.0));
+        let style = theme.input(true);
+        let value = "mikui field value";
+        let mut state = TextEditState::new(value);
+        state.move_home(false);
+        for _ in 0..7 {
+            state.move_right(true);
+        }
+        let mut scene = Scene::new(crate::Size::new(400.0, 200.0));
+        text_field_editable(
+            &mut scene,
+            rect,
+            &state,
+            style,
+            &text_system,
+            FontId::BITMAP,
+            false,
+        );
+        let clips: Vec<Rect> = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::PushClipExact(r) => Some(*r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(clips.len(), 5, "same precondition as the tests above");
+
+        let target_w = 800;
+        let target_h = 400;
+        let dpr_x = 1.25_f32;
+        let dpr_y = 1.25_f32;
+        let ancestor = Rect::new(
+            crate::Point::new(23.0, -10_000.0),
+            crate::Size::new(20_000.0, 20_000.0),
+        );
+        let tied_near_edge: Vec<Rect> = clips
+            .iter()
+            .copied()
+            .filter(|r| r.origin.x == ancestor.origin.x)
+            .collect();
+        assert_eq!(
+            tied_near_edge.len(),
+            3,
+            "expected exactly three passes whose own left edge coincides \
+             with the field's real left content edge (23.0) — if this \
+             count changed, the fixture's geometry changed and this \
+             test's premise needs re-checking"
+        );
+        // Note: the plain-left pass's own *right* edge also sits at 23.0
+        // (it spans the open-ended margin up to the field's content), but
+        // that's a shared boundary *within* the same clip's own rect under
+        // this ancestor, not a separate ancestor/child tie worth covering
+        // here — narrowing it under this ancestor correctly collapses it
+        // to empty (the ancestor's near edge and the pass's own far edge
+        // coincide, so there's nothing left of this pass once clipped),
+        // which is already covered by
+        // `apply_clip_primitive_narrows_a_child_that_only_touches_its_ancestor_to_nothing`.
+        // The far-edge tie direction (ancestor's *own* far edge tied with
+        // a child's) is covered by the synthetic table test below instead:
+        // this fixture's real x edges (23, 64) don't exercise a far-edge
+        // rounding disagreement at 1.25x (`23.0 * 1.25 = 28.75` disagrees
+        // under floor-vs-round, but *agrees* under ceil-vs-round; `64.0 *
+        // 1.25 = 80.0` is an exact integer, no rounding mode disagrees with
+        // another there at all) — not independently checked for the y
+        // edges, which this test's ancestor never varies.
+
+        let ancestor_only_scissor = {
+            let mut clip_stack = Vec::new();
+            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
+            resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h).unwrap()
+        };
+        for r in &tied_near_edge {
+            let mut clip_stack = Vec::new();
+            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
+            apply_clip_primitive(&Primitive::PushClipExact(*r), &mut clip_stack);
+            let scissor =
+                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
+                    .unwrap();
+            assert_eq!(
+                scissor.0, ancestor_only_scissor.0,
+                "clip {r:?}: tied with the ancestor's own left edge, this \
+                 pass's physical left edge must equal the ancestor's own \
+                 (both floored, 28) — not the child's `Nearest` mode \
+                 applied to the same value, which rounds to 29 and drops \
+                 a drawable column"
+            );
+        }
+    }
+
+    /// #504 sixth follow-up review, third round: the real-fixture test
+    /// above only exercises one mode pairing (ancestor `Outward` via
+    /// `PushClip`, child `Nearest` via `PushClipExact`) because that's the
+    /// only pairing `text_field_editable` itself ever produces. This table
+    /// drives `apply_clip_primitive` directly with every combination
+    /// `Primitive::PushClip`/`PushClipExact` can produce for an
+    /// ancestor/child pair tied on a shared edge, including the
+    /// combination no real call site reaches today (`PushClip` nested
+    /// inside `PushClipExact` — confirmed unreachable by grep: nothing in
+    /// this crate ever pushes a plain clip inside a `push_clip_exact`
+    /// scope), to pin that the tie rule is genuinely relationship- and
+    /// mode-independent: the ancestor's own edge always wins a tie,
+    /// regardless of which `ClipRounding` either side carries. Covers both
+    /// near and far edges, at a uniform fractional ratio and a non-uniform
+    /// one.
+    #[test]
+    fn apply_clip_primitive_tie_resolution_is_the_same_function_for_every_mode_pairing() {
+        use crate::types::Primitive;
+
+        type PushCtor = fn(Rect) -> Primitive;
+        let combinations: [(PushCtor, PushCtor, &str); 4] = [
+            (Primitive::PushClip, Primitive::PushClip, "Outward/Outward"),
+            (
+                Primitive::PushClip,
+                Primitive::PushClipExact,
+                "Outward/Nearest (the review's own repro)",
+            ),
+            (
+                Primitive::PushClipExact,
+                Primitive::PushClipExact,
+                "Nearest/Nearest",
+            ),
+            (
+                Primitive::PushClipExact,
+                Primitive::PushClip,
+                "Nearest/Outward (synthetic — no real call site nests a \
+                 plain PushClip inside a PushClipExact scope today)",
+            ),
+        ];
+        // A single (dpr_x, dpr_y) pair with *different* ratios on each
+        // axis — a non-uniform device-pixel ratio is a real, reachable
+        // case (#374), and tying both axes' edges to the same numeric
+        // value in one rect pair, rather than retesting x twice, actually
+        // exercises the y axis under its own ratio instead of silently
+        // reusing the x-axis assertion for it.
+        let dpr_x = 1.25_f32;
+        let dpr_y = 1.5_f32;
+        let target_w = 800;
+        let target_h = 800;
+        for (ancestor_ctor, child_ctor, label) in combinations {
+            // Near edge: ancestor and child tie at x0 = y0 = 23 — chosen
+            // so the near-edge check disagrees under both axes' ratios:
+            // `23 * 1.25 = 28.75` (floor 28 / round 29) and `23 * 1.5 =
+            // 34.5` (floor 34 / round 35). Both span well past each other
+            // everywhere else so only this one edge, per axis, is ever in
+            // question.
+            let ancestor = Rect::new(
+                crate::Point::new(23.0, 23.0),
+                crate::Size::new(20_000.0, 20_000.0),
+            );
+            let child = Rect::new(
+                crate::Point::new(23.0, 23.0),
+                crate::Size::new(10_000.0, 10_000.0),
+            );
+            let ancestor_only = {
+                let mut clip_stack = Vec::new();
+                apply_clip_primitive(&ancestor_ctor(ancestor), &mut clip_stack);
+                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
+                    .unwrap()
+            };
+            let narrowed = {
+                let mut clip_stack = Vec::new();
+                apply_clip_primitive(&ancestor_ctor(ancestor), &mut clip_stack);
+                apply_clip_primitive(&child_ctor(child), &mut clip_stack);
+                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
+                    .unwrap()
+            };
+            assert_eq!(
+                narrowed.0, ancestor_only.0,
+                "{label}: tied near x edge must resolve to the ancestor's \
+                 own physical edge regardless of which side's \
+                 `ClipRounding` differs"
+            );
+            assert_eq!(
+                narrowed.1, ancestor_only.1,
+                "{label}: tied near y edge (its own ratio, {dpr_y}x) must \
+                 resolve to the ancestor's own physical edge regardless of \
+                 which side's `ClipRounding` differs"
+            );
+
+            // Far edge: same shared-boundary tie, mirrored to x1/y1. Uses
+            // 300.3 rather than 23.0 — `23.0 * 1.25 = 28.75` disagrees
+            // under floor-vs-round (the near-edge case above) but
+            // *agrees* under ceil-vs-round (both give 29), so it wouldn't
+            // actually exercise the far-edge branch; `300.3 * 1.25 =
+            // 375.375` (ceil 376 / round 375) and `300.3 * 1.5 = 450.45`
+            // (ceil 451 / round 450) both disagree, matching the far-edge
+            // provenance test above.
+            let ancestor_far = Rect::new(
+                crate::Point::new(-10_000.0, -10_000.0),
+                crate::Size::new(10_300.3, 10_300.3),
+            );
+            let child_far = Rect::new(
+                crate::Point::new(-5_000.0, -5_000.0),
+                crate::Size::new(5_300.3, 5_300.3),
+            );
+            let ancestor_far_only = {
+                let mut clip_stack = Vec::new();
+                apply_clip_primitive(&ancestor_ctor(ancestor_far), &mut clip_stack);
+                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
+                    .unwrap()
+            };
+            let narrowed_far = {
+                let mut clip_stack = Vec::new();
+                apply_clip_primitive(&ancestor_ctor(ancestor_far), &mut clip_stack);
+                apply_clip_primitive(&child_ctor(child_far), &mut clip_stack);
+                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
+                    .unwrap()
+            };
+            assert_eq!(
+                narrowed_far.0 + narrowed_far.2,
+                ancestor_far_only.0 + ancestor_far_only.2,
+                "{label}: tied far x edge must resolve to the ancestor's \
+                 own physical edge regardless of which side's \
+                 `ClipRounding` differs"
+            );
+            assert_eq!(
+                narrowed_far.1 + narrowed_far.3,
+                ancestor_far_only.1 + ancestor_far_only.3,
+                "{label}: tied far y edge (its own ratio, {dpr_y}x) must \
+                 resolve to the ancestor's own physical edge regardless of \
+                 which side's `ClipRounding` differs"
+            );
+        }
+    }
+
+    /// #504 sixth follow-up review, third round (advisor-caught, not
+    /// fixed in this round — out of the review's own scope, which asked
+    /// only to unify *shared-boundary* rounding, not full containment):
+    /// a `PushClip` (`Outward`) child *strictly* inside a `PushClipExact`
+    /// (`Nearest`) ancestor, with no tied edge, can still exit the
+    /// ancestor's own physical box by one pixel — e.g. ancestor x0 = 23.0
+    /// rounds to 29 (`round(28.75)`), a child at x0 = 23.1 rounds to 28
+    /// (`floor(28.875)`), one pixel *outside* the ancestor. This is a
+    /// containment gap, not a shared-boundary rounding gap, and fixing it
+    /// would need resolving physical edges at push time and clamping to
+    /// the ancestor's own box — out of scope here. Confirmed unreachable
+    /// in this crate today (nothing nests a plain `push_clip` inside a
+    /// `push_clip_exact` scope — grepped, not assumed), so this test only
+    /// pins that containment *does* hold for the three mode pairings that
+    /// are reachable, to catch a future regression if that ever changes.
+    #[test]
+    fn apply_clip_primitive_child_stays_contained_in_its_ancestor_for_every_reachable_mode_pairing()
+    {
+        use crate::types::Primitive;
+
+        type PushCtor = fn(Rect) -> Primitive;
+        let reachable: [(PushCtor, PushCtor, &str); 3] = [
+            (Primitive::PushClip, Primitive::PushClip, "Outward/Outward"),
+            (
+                Primitive::PushClip,
+                Primitive::PushClipExact,
+                "Outward/Nearest",
+            ),
+            (
+                Primitive::PushClipExact,
+                Primitive::PushClipExact,
+                "Nearest/Nearest",
+            ),
+        ];
+        let dpr_x = 1.25_f32;
+        let dpr_y = 1.25_f32;
+        let target_w = 800;
+        let target_h = 800;
+        let ancestor = Rect::new(
+            crate::Point::new(23.0, 0.0),
+            crate::Size::new(20_000.0, 800.0),
+        );
+        // Strictly inside the ancestor on every edge — no tie.
+        let child = Rect::new(crate::Point::new(23.5, 100.0), crate::Size::new(1.0, 1.0));
+        for (ancestor_ctor, child_ctor, label) in reachable {
+            let ancestor_only = {
+                let mut clip_stack = Vec::new();
+                apply_clip_primitive(&ancestor_ctor(ancestor), &mut clip_stack);
+                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
+                    .unwrap()
+            };
+            let narrowed = {
+                let mut clip_stack = Vec::new();
+                apply_clip_primitive(&ancestor_ctor(ancestor), &mut clip_stack);
+                apply_clip_primitive(&child_ctor(child), &mut clip_stack);
+                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
+                    .unwrap()
+            };
+            assert!(
+                narrowed.0 >= ancestor_only.0,
+                "{label}: a child strictly inside its ancestor must not \
+                 resolve to a physical left edge left of the ancestor's own"
+            );
+        }
     }
 
     #[test]
