@@ -144,7 +144,7 @@ jobs:
       # would otherwise enable all three at once and trip the one-backend
       # `compile_error!` guard (#102). They build package-aware (see the
       # `mikui-examples` job + ADR 0006). #105 owns the wider feature matrix.
-      - run: cargo clippy --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --all-targets --locked -- -D warnings
       # `mikui-wgpu`'s own crate default now includes `slug` (2026-11-17
       # promotion, see its Cargo.toml) — the `--workspace` build above no
       # longer lints `mikui-wgpu`'s `cfg(not(feature = "slug"))` path at all
@@ -212,7 +212,7 @@ jobs:
           # into one build under the #102 one-backend guard; the `mikui-examples`
           # job covers them package-aware.
           - name: workspace-default
-            args: --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery
+            args: --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase
           # Compatible crates: `--all-features` per-crate.
           - name: mikui-core
             args: -p mikui-core --all-features
@@ -538,8 +538,8 @@ jobs:
       # GPU-resource crate `mikui-wgpu` only pulls in when its `slug` feature
       # is active, is present) catches that. Pure manifest/lockfile
       # resolution, no compilation involved, immune to build-cache warmth —
-      # mirrors the `mikui-examples` job's `component-gallery`/
-      # `native-showcase` assertions from #311/#330.
+      # mirrors the `mikui-examples` job's `native-showcase` assertions
+      # from #311.
       - name: Assert atoms-on-wgpu --features slug resolves the Slug lane ON
         run: |
           set -euo pipefail
@@ -654,10 +654,6 @@ jobs:
     # parity, not new coverage. The actual `wasm32-unknown-unknown` build of
     # the web path lives in the dedicated `wasm32` job below (#121) — kept
     # separate so this job's cache key and native toolchain stay untouched.
-    #
-    # `component-gallery` (#310) joins `native-showcase` here: it pins the
-    # same `wgpu` backend, so it's excluded from the aggregate jobs above for
-    # the identical reason and needs the same package-aware build.
     name: mikui-examples
     needs: changes
     if: needs.changes.outputs.code != 'false'
@@ -677,28 +673,6 @@ jobs:
             ${{ runner.os }}-cargo-mikui-examples-
       - name: Build console-showcase (console backend)
         run: cargo build -p console-showcase --locked
-      - name: Build component-gallery (wgpu backend, Slug default, #310/#330)
-        run: cargo build -p component-gallery --locked
-      # Slug promoted to component-gallery's own default (#330, mirroring
-      # #311's native-showcase treatment): keeps the explicit
-      # bitmap-fallback opt-out path from silently rotting now that
-      # nothing hits it by accident.
-      - name: Build component-gallery (wgpu backend, --no-default-features)
-        run: cargo build -p component-gallery --no-default-features --features wgpu --locked
-      - name: Assert component-gallery default resolves the Slug lane ON
-        run: |
-          set -euo pipefail
-          if ! cargo tree -p component-gallery --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::component-gallery's default build no longer resolves mikui-wgpu's slug feature — mikui-vector2d-wgpu missing from the graph (#330 regressed)"
-            exit 1
-          fi
-      - name: Assert component-gallery --no-default-features resolves the Slug lane OFF
-        run: |
-          set -euo pipefail
-          if cargo tree -p component-gallery --no-default-features --features wgpu --locked | grep -q 'mikui-vector2d-wgpu'; then
-            echo "::error::slug leaked into component-gallery's --no-default-features --features wgpu build (bitmap opt-out path broken)"
-            exit 1
-          fi
       - name: Build native-showcase (wgpu backend, Slug default)
         run: cargo build -p native-showcase --locked
       # Slug promoted to native-showcase's own default (#311): keeps the
@@ -718,9 +692,9 @@ jobs:
       # verbose build log for `mikui-wgpu`'s rustc invocation: that approach
       # went stale as soon as a cache-warm runner let cargo skip
       # recompiling `mikui-wgpu` entirely (it was already built with the
-      # exact same resolved features by the `component-gallery` step
-      # above), so no `Running \`rustc\`` line for it ever appeared to grep
-      # for, regardless of what was actually resolved. `cargo tree -e
+      # exact same resolved features by an earlier wgpu-backend step in the
+      # same job), so no `Running \`rustc\`` line for it ever appeared to
+      # grep for, regardless of what was actually resolved. `cargo tree -e
       # features` was tried first but doesn't reliably surface a
       # weak-dependency feature activation (`mikui-wgpu?/slug`) as an edge
       # either, so it can't be used for this check.
@@ -834,7 +808,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-test-doc-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
-      - run: cargo test --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery --doc --locked
+      - run: cargo test --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --doc --locked
 
   cargo-doc:
     # Closes the rustdoc-link drift gap (#127): `test-doc` above runs doctests
@@ -872,7 +846,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-doc-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
-      - run: cargo doc --workspace --no-deps --locked --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery
+      - run: cargo doc --workspace --no-deps --locked --exclude console-showcase --exclude web-showcase --exclude native-showcase
       # `examples/host-embed-wgpu` defaults its own `slug` feature on (#259),
       # which unifies `mikui-wgpu`'s `slug` feature ON across the whole
       # `--workspace` build above — so that invocation no longer builds
@@ -903,7 +877,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-build-release-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
-      - run: cargo build --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery --release --locked
+      - run: cargo build --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --release --locked
 
   msrv:
     # MSRV gate: `Cargo.toml` declares the workspace's minimum supported Rust
@@ -940,7 +914,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-msrv-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
-      - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --exclude component-gallery --locked
+      - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
 
   mikui-py-bindings:
     # The interpreter-LINKED Python binding tests. Two suites live under

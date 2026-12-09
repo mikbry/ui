@@ -24,7 +24,6 @@ members = [
     "examples/native-window",  # Native winit + wgpu window
     "examples/atoms-on-wgpu",  # Wgpu badge + dot atoms via AppTree (Sprint 5)
     "examples/native-showcase", # Cross-binding showcase on the wgpu backend (Sprint 5)
-    "examples/component-gallery", # Native catalogue of every contract-level component (#310)
     "examples/text",           # Minimal Slug + bitmap text smoke binary (Sprint 7 #67)
     "examples/vector-showcase", # Sprint 8 Wave 2: vector-primitives showcase (#143)
     "examples/host-embed-wgpu", # Host-owned GPU and frame: lit 3D scene + mikui HUD in one submission (#175)
@@ -45,10 +44,6 @@ members = [
 # `--workspace` CI jobs pass `--exclude` for each of them. #105 owns the
 # wider package-aware feature matrix; this list only keeps the default build
 # green under the one-backend invariant.
-#
-# `examples/component-gallery` (#310) joins this list too: it pins `wgpu` the
-# same way `native-showcase` does, so unifying it with `console-showcase` /
-# `web-showcase` in one build trips the same guard.
 default-members = [
     "crates/runtime",
     "crates/core",
