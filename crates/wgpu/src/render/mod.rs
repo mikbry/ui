@@ -3188,8 +3188,11 @@ mod tests {
     /// one-pixel disagreement, not a theoretical one. Drives the real
     /// `text_field_editable` fixture (not a synthetic rect) nested under
     /// an ancestor whose left edge sits inside the fixture's own
-    /// `CLIP_MARGIN`-widened open-ended passes, so every one of the five
-    /// real clips is actually bound by the ancestor on this edge.
+    /// `CLIP_MARGIN`-widened open-ended reach — only the plain-left pass's
+    /// own edge extends that far, so only that one clip is actually bound
+    /// by the ancestor on this axis; the other four's own edges sit at
+    /// the field's real content and would win the comparison regardless
+    /// of rounding mode, so checking them here wouldn't test anything.
     #[test]
     fn apply_clip_primitive_rounds_an_ancestors_binding_edge_with_the_ancestors_own_mode() {
         use crate::components::text_field_editable;
@@ -3278,6 +3281,59 @@ mod tests {
                  clipped content against the scroll boundary clipping it"
             );
         }
+    }
+
+    /// #504 sixth follow-up review, second round: the near-edge case above
+    /// (`apply_clip_primitive_rounds_an_ancestors_binding_edge_with_the_
+    /// ancestors_own_mode`) only exercises `apply_clip_primitive`'s `near`
+    /// closure — the far-edge `far` closure has its own, separate branch
+    /// and needs its own coverage. A synthetic child/ancestor pair is
+    /// enough here: the near-edge test already proves the mechanism
+    /// against the real fixture, so this one isolates the far edge
+    /// specifically. `300.3 * 1.25 = 375.375`: `ceil` gives 376, `round`
+    /// gives 375 — a real, observable one-pixel disagreement.
+    #[test]
+    fn apply_clip_primitive_rounds_an_ancestors_binding_far_edge_with_the_ancestors_own_mode() {
+        use crate::types::Primitive;
+
+        let dpr_x = 1.25_f32;
+        let dpr_y = 1.25_f32;
+        let target_w = 800;
+        let target_h = 600;
+        // Ancestor's right edge (300.3) is tighter than the child's own
+        // (10_000.0), so the ancestor wins the far-edge comparison; the
+        // ancestor's left edge (-10_000.0) is looser than the child's own
+        // (0.0), so the child wins the near-edge comparison — isolating
+        // the far edge specifically.
+        let ancestor = Rect::new(
+            crate::Point::new(-10_000.0, -10_000.0),
+            crate::Size::new(10_300.3, 20_000.0),
+        );
+        let child = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::Size::new(10_000.0, 100.0),
+        );
+        let ancestor_only_scissor = {
+            let mut clip_stack = Vec::new();
+            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
+            resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h).unwrap()
+        };
+        let narrowed_scissor = {
+            let mut clip_stack = Vec::new();
+            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
+            apply_clip_primitive(&Primitive::PushClipExact(child), &mut clip_stack);
+            resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h).unwrap()
+        };
+        assert_eq!(
+            narrowed_scissor.0 + narrowed_scissor.2,
+            ancestor_only_scissor.0 + ancestor_only_scissor.2,
+            "narrowed under an ancestor whose right edge is the binding \
+             constraint, the child's own physical right edge must equal \
+             the ancestor's own physical right edge (both rounded with \
+             the ancestor's `Outward` mode) — not the child's `Nearest` \
+             mode applied to the ancestor's value, which would disagree \
+             by a pixel here (ceil(375.375) = 376 vs round(375.375) = 375)"
+        );
     }
 
     #[test]
