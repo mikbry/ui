@@ -2614,15 +2614,29 @@ fn render_text_field(
     // out against, not always the desktop (`md:text-sm`) branch — matching
     // whatever width `WgpuLeafMeasure::measure_text_field` reserved this
     // node's box against.
+    // #546: the idle fill's correct alpha depends on which `BlendSpace`
+    // this frame's actual render target composites in (`input_resolve`'s
+    // own doc comment) — `ctx.blend_space` is this walk's real answer
+    // (`WalkOptions::blend_space`, threaded from `EmbeddedRenderer::
+    // color_space` on the browser-canvas path), not always
+    // `BlendSpace::Linear`.
     let (idle_style, active_style) = if field.invalid {
         (
-            theme.input_invalid_for_viewport(false, ctx.viewport_width),
-            theme.input_invalid_for_viewport(true, ctx.viewport_width),
+            theme.input_invalid_for_viewport_and_blend_space(
+                false,
+                ctx.viewport_width,
+                ctx.blend_space,
+            ),
+            theme.input_invalid_for_viewport_and_blend_space(
+                true,
+                ctx.viewport_width,
+                ctx.blend_space,
+            ),
         )
     } else {
         (
-            theme.input_for_viewport(false, ctx.viewport_width),
-            theme.input_for_viewport(true, ctx.viewport_width),
+            theme.input_for_viewport_and_blend_space(false, ctx.viewport_width, ctx.blend_space),
+            theme.input_for_viewport_and_blend_space(true, ctx.viewport_width, ctx.blend_space),
         )
     };
     // #457: fade the ring/stroke color from idle to focused chrome over
