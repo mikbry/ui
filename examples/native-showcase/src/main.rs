@@ -130,6 +130,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // #552: a live light/dark toggle, sourced from mikui-style's token
+    // catalog (#548) via WgpuTheme::default()/::dark() (#549) — the same
+    // toggle shape examples/shadcn-parity's own webgpu.html pane already
+    // demonstrates on the web backend, here reached through F6 instead of
+    // a DOM button (native-showcase has no host chrome of its own to put
+    // one in).
+    let app = app.with_theme_toggle(true);
+    println!(
+        "Press F6 (Fn+F6 on a Mac laptop keyboard, where the bare F-row sends media keys) \
+         to toggle between the light and dark theme."
+    );
+
     match app.run() {
         Ok(()) => Ok(()),
         Err(e) => {

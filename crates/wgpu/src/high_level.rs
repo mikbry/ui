@@ -73,6 +73,22 @@ pub struct Mikui {
     /// `.run()` via [`WgpuApp::set_platform_host`] — `None` keeps
     /// `WgpuApp`'s own default ([`mikui_core::platform::NoopPlatformHost`]).
     platform_host: Option<Rc<dyn mikui_core::platform::PlatformHost>>,
+    /// Opt-in F6 light/dark theme-toggle keybinding (#552), set via
+    /// [`Mikui::with_theme_toggle`]. Threaded into the `WgpuApp` on
+    /// `.run()` via [`WgpuApp::set_theme_toggle_enabled`] — `false` keeps
+    /// `WgpuApp`'s own default (no keybinding armed). Stored as its own
+    /// field rather than set directly on `self.app`, same reasoning as
+    /// `platform_host`/`text_system`/`slug_font_id` above: the
+    /// declarative construction path's `into_app` builds a *fresh*
+    /// `WgpuApp` via `WgpuApp::with_app_tree[_and_text_system]`,
+    /// discarding `self.app` entirely, so a flag set directly on it
+    /// would silently not survive `run` on that path.
+    ///
+    /// Read only by [`Mikui::into_app`], which (like `text_system` above)
+    /// is native-only — a wasm32 host drives its own canvas loop instead
+    /// of `Mikui::run`, so this field is legitimately write-only there.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    theme_toggle_enabled: bool,
 }
 
 impl Mikui {
@@ -85,6 +101,7 @@ impl Mikui {
             #[cfg(feature = "slug")]
             slug_font_id: None,
             platform_host: None,
+            theme_toggle_enabled: false,
         })
     }
 
@@ -102,6 +119,7 @@ impl Mikui {
             #[cfg(feature = "slug")]
             slug_font_id: None,
             platform_host: None,
+            theme_toggle_enabled: false,
         })
     }
 
@@ -128,6 +146,7 @@ impl Mikui {
             #[cfg(feature = "slug")]
             slug_font_id: None,
             platform_host: None,
+            theme_toggle_enabled: false,
         })
     }
 
@@ -177,6 +196,21 @@ impl Mikui {
         self
     }
 
+    /// Arm the F6 light/dark theme-toggle keybinding (#552). `run` threads
+    /// it into the live [`WgpuApp`] via
+    /// [`WgpuApp::set_theme_toggle_enabled`]; leaving it unset (`false`,
+    /// the default) keeps `WgpuApp`'s own no-keybinding-armed default —
+    /// same "host decides" shape as [`Mikui::with_platform_host`]. When
+    /// armed, pressing F6 swaps the active theme between
+    /// [`crate::theme::WgpuTheme::default`] (light, #549) and
+    /// [`crate::theme::WgpuTheme::dark`] via [`WgpuApp::toggle_theme`] —
+    /// the native equivalent of `examples/shadcn-parity`'s own
+    /// `set_canvas_theme` toggle.
+    pub fn with_theme_toggle(mut self, enabled: bool) -> Self {
+        self.theme_toggle_enabled = enabled;
+        self
+    }
+
     /// Build a `Mikui` from a pre-built [`Scene`] of raw render primitives.
     ///
     /// This is the **low-level escape hatch** for renderer tests, custom
@@ -199,6 +233,7 @@ impl Mikui {
             #[cfg(feature = "slug")]
             slug_font_id: None,
             platform_host: None,
+            theme_toggle_enabled: false,
         }
     }
 
@@ -309,6 +344,7 @@ impl Mikui {
             if let Some(host) = self.platform_host.take() {
                 app.set_platform_host(host);
             }
+            app.set_theme_toggle_enabled(self.theme_toggle_enabled);
             app
         } else {
             let mut app = self.app;
@@ -320,6 +356,7 @@ impl Mikui {
             if let Some(host) = self.platform_host.take() {
                 app.set_platform_host(host);
             }
+            app.set_theme_toggle_enabled(self.theme_toggle_enabled);
             app
         }
     }
@@ -556,5 +593,26 @@ mod tests {
             *scene_host.calls.borrow(),
             vec!["via with_scene".to_string()]
         );
+    }
+
+    /// #552: `with_theme_toggle` must thread through `into_app` on both
+    /// construction paths, same "the escape hatch must not silently drop
+    /// it" concern as `with_platform_host_threads_through_into_app_on_both_construction_paths`
+    /// above — the declarative path's `into_app` builds a fresh `WgpuApp`
+    /// that discards `self.app` entirely, so a flag set directly on
+    /// `self.app` (instead of its own `Mikui` field) would silently not
+    /// survive `run` on that path.
+    #[test]
+    fn with_theme_toggle_threads_through_into_app_on_both_construction_paths() {
+        let declarative_app = Mikui::new()
+            .expect("Mikui::new")
+            .with_theme_toggle(true)
+            .into_app();
+        assert!(declarative_app.theme_toggle_enabled());
+
+        let scene_app = Mikui::with_scene(Scene::new(Size::new(640.0, 480.0)))
+            .with_theme_toggle(true)
+            .into_app();
+        assert!(scene_app.theme_toggle_enabled());
     }
 }

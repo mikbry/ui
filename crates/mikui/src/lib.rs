@@ -355,6 +355,24 @@ impl Mikui {
             inner: self.inner.with_platform_host(host),
         }
     }
+
+    /// Arm the F6 light/dark theme-toggle keybinding (#552) — forwards to
+    /// the wgpu backend's own `Mikui::with_theme_toggle`. Pressing F6
+    /// swaps the active theme between `WgpuTheme::default()` (light,
+    /// #549) and `WgpuTheme::dark()`, the same catalog-sourced pair
+    /// `examples/shadcn-parity`'s own `set_canvas_theme` toggle switches
+    /// between on the web backend.
+    ///
+    /// wgpu-only, like [`Mikui::with_platform_host`]: the native winit
+    /// keyboard-shortcut interception this seam feeds lives in
+    /// `mikui-wgpu`'s `WgpuApp` — there is no console/web equivalent to
+    /// forward to.
+    #[cfg(feature = "wgpu")]
+    pub fn with_theme_toggle(self, enabled: bool) -> Self {
+        Self {
+            inner: self.inner.with_theme_toggle(enabled),
+        }
+    }
 }
 
 /// Convert a `JsValue` from the web backend into a typed `MikuiError`.
