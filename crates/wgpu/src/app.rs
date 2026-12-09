@@ -511,19 +511,23 @@ fn next_caret_blink_deadline(
 /// `has_window` is `self.state.is_some()` — the winit-owned path, the
 /// only `WgpuApp` mode structurally guaranteed to render through this
 /// app's own `Renderer` (`state.renderer.render`, which really does
-/// clear to `native_clear_color` every frame). With no window, this
-/// method has no way to know what — if anything — will actually clear
-/// the frame: a host driving `WgpuApp` through `update_frame`/
-/// `set_surface_size` renders `scene()` through its own renderer, which
-/// this crate can't see, and the headless smoke walk (`resumed`'s
-/// `self.headless` branch) never renders at all. Both honestly return
-/// `None` rather than a false "known" value — exactly the unknowable
-/// case the #506 review round 6 identified for the embedded/web path,
-/// just on the native side too. Extracted to a free function so this
-/// decision has a regression test with no real window required.
+/// clear to `surface` every frame as of #549 — see `Renderer::
+/// clear_color`'s own doc comment). With no window, this method has no
+/// way to know what — if anything — will actually clear the frame: a
+/// host driving `WgpuApp` through `update_frame`/`set_surface_size`
+/// renders `scene()` through its own renderer, which this crate can't
+/// see, and the headless smoke walk (`resumed`'s `self.headless`
+/// branch) never renders at all. Both honestly return `None` rather
+/// than a false "known" value — exactly the unknowable case the #506
+/// review round 6 identified for the embedded/web path, just on the
+/// native side too. Extracted to a free function so this decision has
+/// a regression test with no real window required.
 #[cfg(not(target_arch = "wasm32"))]
-fn root_backdrop_for_window_state(has_window: bool) -> Option<crate::types::Color> {
-    has_window.then(crate::render::native_clear_color)
+fn root_backdrop_for_window_state(
+    has_window: bool,
+    surface: crate::types::Color,
+) -> Option<crate::types::Color> {
+    has_window.then_some(crate::types::Color { a: 1.0, ..surface })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -730,6 +734,15 @@ impl WgpuApp {
             return;
         }
         self.theme = theme;
+        // #549 review: keep a live window's real clear color (and the
+        // disabled-dim root backdrop it feeds — see
+        // `root_backdrop_for_window_state`) tracking whatever theme is
+        // actually active now, not whichever theme was active when the
+        // window/`Renderer` was first constructed.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(state) = self.state.as_mut() {
+            state.renderer.set_clear_color(self.theme.tokens.surface);
+        }
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
         }
@@ -1057,7 +1070,10 @@ impl WgpuApp {
                     || mikui_runtime::animation::caret_visible(self.caret_blink_anchor.elapsed()),
                 focus_ring_fade_delta,
                 #[cfg(not(target_arch = "wasm32"))]
-                root_backdrop: root_backdrop_for_window_state(self.state.is_some()),
+                root_backdrop: root_backdrop_for_window_state(
+                    self.state.is_some(),
+                    self.theme.tokens.surface,
+                ),
                 #[cfg(target_arch = "wasm32")]
                 root_backdrop: None,
                 // #506 review round 8: every `WgpuApp` mode (windowed,
@@ -3099,6 +3115,12 @@ impl ApplicationHandler for WgpuApp {
                     renderer.set_slug_font(self.slug_font_id);
                     renderer
                 };
+                // #549 review: sync the freshly constructed renderer's clear
+                // color to the active theme's own `surface` right away,
+                // rather than leaving it on the fixed `native_clear_color`
+                // default — see `Renderer::clear_color`'s own doc comment.
+                let mut renderer = renderer;
+                renderer.set_clear_color(self.theme.tokens.surface);
                 self.state = Some(WgpuAppState { window, renderer });
                 if self.core.is_some() {
                     // Re-derive the viewport from the window's real
@@ -3541,17 +3563,21 @@ mod tests {
     /// hand-built `WalkOptions` in `walker.rs`'s own tests, is what would
     /// catch someone flipping this condition (there's no way to exercise
     /// the real winit-owned branch in a headless CI test, since that
-    /// needs a live window).
+    /// needs a live window). #549 review: the claimed color is now the
+    /// theme's own `surface` (forced opaque), not the fixed
+    /// `native_clear_color` — `WgpuApp`'s real `Renderer` clears to
+    /// `surface` too as of this PR (`Renderer::clear_color`'s own doc).
     #[test]
     fn root_backdrop_for_window_state_only_claims_the_real_clear_color_with_a_window() {
+        let surface = crate::types::Color::rgba(0.2, 0.3, 0.4, 0.9);
         assert_eq!(
-            root_backdrop_for_window_state(true),
-            Some(crate::render::native_clear_color()),
+            root_backdrop_for_window_state(true, surface),
+            Some(crate::types::Color::rgba(0.2, 0.3, 0.4, 1.0)),
             "the winit-owned path always renders through this app's own Renderer, which \
-             really does clear to this color every frame"
+             really does clear to the theme's own (forced-opaque) surface every frame"
         );
         assert_eq!(
-            root_backdrop_for_window_state(false),
+            root_backdrop_for_window_state(false, surface),
             None,
             "with no window, this app can't know what (if anything) actually clears the \
              frame a host-embedding caller or the headless smoke walk ends up with"

@@ -1270,7 +1270,8 @@ impl WgpuTheme {
     /// tokens.css`'s `.dark` block) — explicit opt-in as of #549, now that
     /// [`Self::light`] is the library default. The shadcn-mapped tokens
     /// below are converted from [`mikui_style::ColorTokens::dark`]'s oklch
-    /// catalog via [`oklch_to_color`] rather than hand-picked literals;
+    /// catalog via this module's own `oklch_to_color` rather than
+    /// hand-picked literals;
     /// each one's *alpha* is still this backend's own pre-#366 translucency
     /// choice where it diverges from the catalog's own (a HUD-style-
     /// overlay-panel decision, orthogonal to hue/lightness, preserved
@@ -1371,12 +1372,18 @@ impl WgpuTheme {
     /// `examples/shadcn-parity`'s own `theme_for(None)`, which already
     /// dispatched to a light palette before this crate had a first-class
     /// light constructor of its own). The shadcn-mapped tokens below are
-    /// converted from [`mikui_style::ColorTokens::light`] via
-    /// [`oklch_to_color`] at the catalog's own alpha, with no backend
+    /// converted from [`mikui_style::ColorTokens::light`] via this module's
+    /// own `oklch_to_color` at the catalog's own alpha, with no backend
     /// override — unlike dark mode, shadcn's light-mode `--border`/
     /// `--input` carry no translucency at all. Tokens with no shadcn
     /// CSS-variable analogue reuse the same hand-picked values
-    /// `examples/shadcn-parity`'s pre-#549 `light_theme()` shipped.
+    /// `examples/shadcn-parity`'s pre-#549 `light_theme()` shipped, except
+    /// `glass_tint`/`glass_solid_fill` — that pre-#549 fixture never set
+    /// either (silently inheriting whatever `WgpuTheme::default()` was,
+    /// then always dark), so copying them verbatim here would have kept
+    /// the dark glass panel's near-black tone under the *light* theme too,
+    /// unreadable against light mode's own near-black text. Given its own
+    /// light-compatible tone instead (see that field's own comment below).
     pub fn light() -> Self {
         let colors = ColorTokens::light();
         let primary = oklch_to_color(colors.primary);
@@ -1435,8 +1442,17 @@ impl WgpuTheme {
             scrollbar_track: Color::TRANSPARENT,
             swatch_stroke: Color::rgba(0.0, 0.0, 0.0, 0.35),
             backdrop: Color::rgba(0.0, 0.0, 0.0, 0.55),
-            glass_tint: Color::rgba(0.0433, 0.0433, 0.0433, 0.42),
-            glass_solid_fill: Color::rgba(0.0933, 0.0933, 0.0933, 1.0),
+            // #549 fix: `dark()`'s `glass_tint`/`glass_solid_fill` are a
+            // near-black frost — carried over unchanged here pre-fix, this
+            // made `GlassMode::Solid`'s opaque fallback (and the frosted
+            // tint) near-black under the *light* theme too, almost
+            // unreadable against `body_foreground`'s now-near-black text
+            // (e.g. `host-embed-wgpu`'s pause/settings overlay, which uses
+            // the library default). Light-mode glass gets its own
+            // light-compatible tone instead, mirroring `surface_sunken`'s
+            // neutral-panel lightness.
+            glass_tint: Color::rgba(0.95, 0.95, 0.94, 0.42),
+            glass_solid_fill: Color::rgba(0.97, 0.97, 0.96, 1.0),
             shadow: floating_shadow_tokens(),
             card_shadow: card_shadow_tokens(),
             spacing: spacing_tokens(),
@@ -3555,6 +3571,51 @@ mod tests {
             style.tint.a < 1.0,
             "glass_tint is the blur-mode mix color and must stay translucent"
         );
+    }
+
+    /// #549 review: `light()`'s `glass_solid_fill` once stayed `dark()`'s
+    /// near-black literal (the pre-#549 `examples/shadcn-parity` fixture
+    /// never overrode `glass_tint`/`glass_solid_fill` either, silently
+    /// inheriting whatever `WgpuTheme::default()` was — always dark, until
+    /// this PR), painting near-black `title_style`/`body_style` text on a
+    /// near-black `GlassMode::Solid` panel under the new light default
+    /// (e.g. `host-embed-wgpu`'s pause/settings overlay). WCAG's relative-
+    /// luminance contrast ratio over both themes' real token values is a
+    /// cheap, theme-palette-agnostic guard against this whole bug class
+    /// recurring for any token pair rendered on top of each other.
+    fn wcag_contrast_ratio(a: Color, b: Color) -> f32 {
+        fn relative_luminance(c: Color) -> f32 {
+            fn channel(c: f32) -> f32 {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            }
+            0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+        }
+        let (l1, l2) = (relative_luminance(a), relative_luminance(b));
+        let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    #[test]
+    fn glass_solid_fill_contrasts_with_its_own_themes_text() {
+        const WCAG_AA_NORMAL_TEXT: f32 = 4.5;
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            let solid_fill = theme.glass_panel_style().solid_fill;
+            for (label, text_color) in [
+                ("title_style", theme.title_style().color),
+                ("body_style", theme.body_style().color),
+            ] {
+                let ratio = wcag_contrast_ratio(solid_fill, text_color);
+                assert!(
+                    ratio >= WCAG_AA_NORMAL_TEXT,
+                    "{label}'s text color must contrast with glass_solid_fill \
+                     (got ratio {ratio}, need >= {WCAG_AA_NORMAL_TEXT})"
+                );
+            }
+        }
     }
 
     /// #433: the idle (unfocused) `Input` fill must be a faint tint, not

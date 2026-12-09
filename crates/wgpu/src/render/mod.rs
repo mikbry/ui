@@ -563,6 +563,16 @@ pub struct Renderer {
     /// Present bind group binding the current [`Self::intermediate_view`].
     /// Rebuilt whenever the intermediate view is recreated (resize).
     present_bind_group: wgpu::BindGroup,
+    /// Linearized window-clear color actually cleared every frame (#549
+    /// review): defaults to [`native_clear_color`]'s fixed authored
+    /// backdrop, but [`WgpuApp`](crate::app::WgpuApp) overrides this to the
+    /// active theme's own `surface` right after construction (and on every
+    /// [`WgpuApp::set_theme`](crate::app::WgpuApp::set_theme) call) — so a
+    /// real window clears to a color that actually matches whatever the
+    /// app's theme paints, rather than an unrelated fixed brand color that
+    /// only coincidentally matched when every built-in `WgpuTheme` shipped
+    /// dark. See [`Self::set_clear_color`].
+    clear_color: wgpu::Color,
     /// Multisampled color attachment the UI pass renders into when
     /// `sample_count > 1`. Resolves into the **linear intermediate** target at
     /// end-of-pass. `None` on the 1× fallback, where the UI pass writes the
@@ -747,6 +757,7 @@ impl Renderer {
             present_sampler,
             present_flags_buffer,
             present_bind_group,
+            clear_color: clear_color(),
             msaa_color_view,
             backdrop_blur,
             image_pipeline,
@@ -851,6 +862,20 @@ impl Renderer {
         );
     }
 
+    /// Override the color this renderer clears to every frame (#549
+    /// review — see [`Self::clear_color`]'s own doc). `color`'s alpha is
+    /// ignored (forced opaque): a window's clear is never translucent,
+    /// same as [`native_clear_color`]'s own authored literal.
+    pub(crate) fn set_clear_color(&mut self, color: crate::types::Color) {
+        let [r, g, b, _] = crate::types::Color { a: 1.0, ..color }.to_linear_rgba();
+        self.clear_color = wgpu::Color {
+            r: r as f64,
+            g: g as f64,
+            b: b as f64,
+            a: 1.0,
+        };
+    }
+
     /// Tessellate `scene` against the supplied text system, upload the
     /// resulting triangles, issue the UI draw call and present.
     pub fn render(
@@ -875,8 +900,9 @@ impl Renderer {
         // The UI pass now clears + composites into the linear intermediate, so
         // the authored backdrop is linearized unconditionally (the target is
         // always linear, never the sRGB surface). The present pass handles the
-        // sRGB encode.
-        let clear = clear_color();
+        // sRGB encode. `self.clear_color` (not the fixed `clear_color()`
+        // free function) — see that field's own doc comment (#549 review).
+        let clear = self.clear_color;
 
         let mut encoder = self
             .device
