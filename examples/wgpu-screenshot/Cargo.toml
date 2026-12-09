@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+# #542: `src/bin/shadcn-parity-screenshot.rs` made `cargo run -p
+# wgpu-screenshot` ambiguous between it and `src/main.rs`'s own
+# `wgpu-screenshot` binary — pin the pre-#542, still-documented bare
+# `cargo run -p wgpu-screenshot --release --features offscreen` command
+# (README.md's "Build and run") to the original gallery-section capture;
+# the new one is always invoked explicitly via `--bin
+# shadcn-parity-screenshot` (same README, its own section).
+default-run = "wgpu-screenshot"
 
 [features]
 # Slug default ON, mirroring `component-gallery`'s own default (#330) — a
@@ -33,5 +41,17 @@ showcase-common = { path = "../showcase-common" }
 mikui-core = { path = "../../crates/core" }
 mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
 mikui-text = { path = "../../crates/text" }
+# `AppTree`, for `src/bin/shadcn-parity-screenshot.rs`'s own `capture_theme`
+# signature (`mikui_wgpu::walk_app_tree`'s first param) — not needed by
+# `main.rs`, which never calls `walk_app_tree` directly.
+mikui-runtime = { path = "../../crates/runtime" }
+# #542: `shadcn-parity`'s `canvas_root()`/`light_theme()`/`dark_theme()`
+# fixture builders, `pub` for a native target behind this feature — see
+# that crate's own Cargo.toml doc comment on `native-screenshot`. Mirrors
+# this crate's existing `showcase-common` path dependency above, just for a
+# different example crate's own section/fixture builders.
+shadcn-parity = { path = "../shadcn-parity", default-features = false, features = [
+    "native-screenshot",
+] }
 wgpu = { workspace = true }
 png = { workspace = true }

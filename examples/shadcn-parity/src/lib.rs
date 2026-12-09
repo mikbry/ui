@@ -10,13 +10,13 @@
 //! assert node kinds/variants/disabled flags without a wasm runtime, while
 //! `start()` feeds the identical shape into `mikui_web::Mikui` to produce the
 //! actual DOM `shadcn.html`'s hand-written markup is compared against.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
 /// Card: header (title + description), content, and a two-button footer —
 /// the shadcn `Card`/`CardHeader`/`CardTitle`/`CardDescription`/
 /// `CardContent`/`CardFooter` slots, mirrored in `shadcn.html`.
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 // #374: every semantic `parity-*` class below also carries `mikui-layout`'s
 // own Tailwind-shaped utility tokens (`flex`, `gap-*`, `items-center`, …) —
 // pixel-matched to this same class's rule in `mikui.css` (e.g. `gap-6` here
@@ -30,7 +30,7 @@ use mikui_core::prelude::*;
 // lays out against them. Without these, the canvas pane block-stacks every
 // node top to bottom in raw tree order regardless of what the semantic
 // class *means* on the DOM/CSS side — mikui-wgpu has no stylesheet concept.
-fn card() -> Card {
+pub fn card() -> Card {
     Card::new()
         // `py-6` = `mikui.css`'s `padding-block: 1.5rem` (top/bottom only —
         // the card's own left/right inset comes from each child row's own
@@ -118,8 +118,8 @@ fn card() -> Card {
 /// disabled, and a fourth button both `mikui.html` and `shadcn.html` give
 /// programmatic keyboard focus on load so every screenshot already shows
 /// the `:focus-visible` ring (see README.md's screenshot workflow).
-#[cfg(any(test, target_arch = "wasm32"))]
-fn buttons() -> View {
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn buttons() -> View {
     // `mt-6` = `mikui.css`'s `.parity-button-row { margin-top: 1.5rem }` —
     // read off this node's own style regardless of container kind (see
     // `crates/layout/src/flex.rs`'s column-children margin handling), so
@@ -155,8 +155,8 @@ fn buttons() -> View {
 /// `?focus=input` — the #353 "focused" state, mirroring exactly how the
 /// button row's fourth button already covers `?focus=button` (the default,
 /// see `buttons()` above and README.md's screenshot workflow).
-#[cfg(any(test, target_arch = "wasm32"))]
-fn inputs() -> View {
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn inputs() -> View {
     // `mt-6` = `mikui.css`'s `.parity-input-row { margin-top: 1.5rem }`.
     // `max-w-80` = 320px = that same rule's `max-width: 20rem` (#380).
     View::new()
@@ -192,8 +192,8 @@ fn inputs() -> View {
 /// instead asserts `scrollHeight > clientHeight`, which is what actually
 /// proves the box is bounded (see README.md's comparison table for the
 /// scrollbar-chrome gap this leaves undocumented-by-screenshot).
-#[cfg(any(test, target_arch = "wasm32"))]
-fn scroll_area() -> ScrollArea {
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn scroll_area() -> ScrollArea {
     // `h-48` = 192px = `mikui.css`'s `.scroll-area.parity-scroll { height:
     // 12rem }` — without a bounded height the canvas pane's `ScrollArea`
     // has nothing to clip against, so all 10 rows render unclipped (#374).
@@ -287,9 +287,16 @@ fn scroll_area() -> ScrollArea {
 /// `webgpu-canvas`) would otherwise compile this with no caller and fail
 /// `cargo clippy --target wasm32-unknown-unknown -p shadcn-parity --lib
 /// --locked -- -D warnings`'s `-D warnings` on "never used" (review round
-/// 1).
-#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
-fn canvas_root() -> View {
+/// 1). #542: also compiled `pub` for a native target under
+/// `native-screenshot`, so `examples/wgpu-screenshot`'s native-GPU capture
+/// binary can build this exact tree, `canvas_demo::canvas_start`'s own
+/// `#[wasm_bindgen(start)]` shape included.
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "webgpu-canvas"),
+    feature = "native-screenshot"
+))]
+pub fn canvas_root() -> View {
     View::new()
         .class("flex flex-col p-6")
         .child(card())
@@ -330,8 +337,14 @@ mod web {
 // `[dev-dependencies]`'s own unconditional `mikui-wgpu` (Cargo.toml) is what
 // makes this crate available in test builds even when `webgpu-canvas` (the
 // *real*, optional, feature-gated dependency these same functions ship
-// behind) is off.
-#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
+// behind) is off. #542: `native-screenshot` is a third way to pull in that
+// same optional `dep:mikui-wgpu` (Cargo.toml), for a native (non-wasm32)
+// target this time.
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "webgpu-canvas"),
+    feature = "native-screenshot"
+))]
 use mikui_wgpu::{Color, WgpuTheme};
 
 /// `mikui-wgpu` ships no built-in light theme (`WgpuTheme::default()` is
@@ -344,8 +357,12 @@ use mikui_wgpu::{Color, WgpuTheme};
 /// pixel-verified mismatches against shadcn's actual computed colors, not
 /// a stylistic choice, so those four are derived from shadcn's real
 /// `tokens.css` values below rather than hand-picked.
-#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
-fn light_theme() -> WgpuTheme {
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "webgpu-canvas"),
+    feature = "native-screenshot"
+))]
+pub fn light_theme() -> WgpuTheme {
     let mut theme = WgpuTheme::default();
     let t = &mut theme.tokens;
     // Pure white, matching both `tokens.css`'s `--background: oklch(1 0
@@ -521,13 +538,21 @@ fn light_theme() -> WgpuTheme {
     theme
 }
 
-#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
-fn dark_theme() -> WgpuTheme {
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "webgpu-canvas"),
+    feature = "native-screenshot"
+))]
+pub fn dark_theme() -> WgpuTheme {
     WgpuTheme::default()
 }
 
-#[cfg(any(test, all(target_arch = "wasm32", feature = "webgpu-canvas")))]
-fn theme_for(value: Option<&str>) -> WgpuTheme {
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "webgpu-canvas"),
+    feature = "native-screenshot"
+))]
+pub fn theme_for(value: Option<&str>) -> WgpuTheme {
     match value {
         Some("dark") => dark_theme(),
         _ => light_theme(),
