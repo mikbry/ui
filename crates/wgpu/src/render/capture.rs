@@ -64,10 +64,13 @@ use crate::{Primitive, Scene};
 /// component's text on the bitmap lane; ignored entirely when this crate's
 /// `slug` feature is off.
 ///
-/// Clears to the same dark app background the windowed path clears to
-/// ([`super::clear_color`]) before either lane draws, so a capture's
-/// background matches what a real window shows underneath any themed
-/// content.
+/// Clears to the library default theme's own `surface` (#549 follow-up
+/// review: this crate's internal `default_theme_surface`, same default
+/// [`super::Renderer::new`] now uses) before either lane draws, so a
+/// capture's background matches what a real window shows underneath any
+/// themed content. Pass an explicit `clear_color` via
+/// [`capture_scene_rgba_with_slug_weights`] to match some other theme
+/// instead.
 pub fn capture_scene_rgba(
     offscreen: &OffscreenRenderer,
     scene: &Scene,
@@ -99,7 +102,7 @@ pub fn capture_scene_rgba(
 /// contract applies identically to `slug_font_id_bold`/`slug_font_id_medium`.
 ///
 /// `clear_color`: the sRGB color (linearized internally the same way
-/// [`super::native_clear_color`] already is) `offscreen` clears to before
+/// `offscreen`'s own clear color is elsewhere) `offscreen` clears to before
 /// either lane draws, or `None` for [`capture_scene_rgba`]'s own default —
 /// the library default theme's own `tokens.surface` (#549 follow-up
 /// review: this used to fall back to this crate's unrelated, fixed,
