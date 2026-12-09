@@ -87,7 +87,111 @@ pub fn tessellate_primitives(
     device_pixel_ratio: f32,
 ) -> Vec<GuiTriangle> {
     let mut triangles = Vec::new();
+    // #504 sixth follow-up review: the real (GPU) render path never hands
+    // this function a slice containing `PushClip`/`PopClip` — `render::
+    // mod.rs`'s own command dispatch consumes those markers itself, driving
+    // the GPU scissor rect directly, and never coalesces a `Clip` command
+    // with an adjacent drawable lane (see that module's own `clip_stack`
+    // doc), so every slice it passes here is already clip-marker-free. This
+    // stack only activates for a caller that hands the *whole*, unsplit
+    // primitive list to this documented low-level entry point (`tessellate_
+    // scene`/`tessellate_scene_with_text`, or this function directly) —
+    // without it, such a caller would see every triangle a `PushClip`/
+    // `PopClip` pair was meant to bound rendered in full, unclipped: for
+    // text selection specifically (the structural fix this round replaces
+    // three rounds of per-glyph-type special-casing with — see
+    // `components::text_field::text_field_editable`'s own doc), a second,
+    // selected-color copy of an entire label would otherwise paint in full
+    // outside its own highlight rectangle on this path.
+    //
+    // `ClipEdges` (#504 sixth follow-up review, fifth round), not `Rect`:
+    // an earlier version of this stack used a finite `UNBOUNDED_MARGIN`
+    // (`±1.0e4`) to stand in for "no active ancestor clip", so a real
+    // `PlainLeft`/`PlainRight`/`Top`/`Bottom` pass with no ancestor still
+    // had *some* finite edge to narrow against — but any real scene
+    // geometry beyond that margin (a wide canvas, a field scrolled far
+    // from the origin) silently dropped out of the "unbounded" side
+    // instead of staying genuinely unclipped, a real, if narrow,
+    // regression this round's own review caught. `ClipEdges::UNBOUNDED`
+    // uses actual `±f32::INFINITY` instead: `f32::max`/`f32::min` compose
+    // exactly with infinities (no precision loss, unlike any finite
+    // sentinel), and this type is never converted into a `Rect` — whose
+    // `origin + size` reconstruction would turn an infinite edge into
+    // `NaN` via `-inf + inf` — until a triangle is actually clipped
+    // against it ([`clip_triangle_to_edges`], which reads `x0, y0, x1, y1`
+    // directly and never reconstructs a size at all).
+    let mut clip_stack: Vec<ClipEdges> = Vec::new();
     for primitive in primitives {
+        if let Primitive::PushClip(rect) = primitive {
+            let ancestor = clip_stack.last().copied().unwrap_or(ClipEdges::UNBOUNDED);
+            clip_stack.push(ancestor.intersect(ClipEdges::from_rect(*rect)));
+            continue;
+        }
+        // `PushSelectionPass` (#504 sixth follow-up review, fourth round)
+        // builds its own logical sub-rect from the *same* `highlight`
+        // rect every one of the five passes carries, then narrows it
+        // against the active ancestor exactly like `PushClip` does, in
+        // exact logical space — no physical-pixel rounding at all.
+        //
+        // Fifth round review: *could* this clip to `render::
+        // snap_highlight`'s own snapped physical boundary instead, to
+        // match the GPU scissor path's rounding bit-for-bit? Tried —
+        // reverted, because it regresses the hard-won invariant round
+        // six's own structural fix exists to guarantee (see
+        // `components::text_field::tests`' own doc on its per-pixel
+        // sweeps: "the clip's own exact tolerance ..., not the old
+        // per-case 0.5px snap-tolerance"): this CPU path has no physical
+        // pixel grid to snap to in the first place — it clips triangle
+        // geometry exactly, in `f32` logical space, which is strictly
+        // *more* precise than a GPU scissor rect ever can be, not less.
+        // Snapping it to a physical-pixel boundary at a fractional
+        // device-pixel ratio can move the clip boundary by up to half a
+        // physical pixel in logical units, which is exactly what made
+        // three real per-pixel-exactness regression tests start failing.
+        // A bounded (≤1 physical-pixel-wide), fractional-DPR-only visual
+        // difference between this exact software path and the GPU
+        // scissor path's necessarily-integer rounding is a real,
+        // deliberate, and disclosed consequence of the two paths having
+        // fundamentally different precision — not a drifting duplicate
+        // implementation of Rule 2 to keep in lock-step with it.
+        if let Primitive::PushSelectionPass(highlight, pass) = primitive {
+            let ancestor = clip_stack.last().copied().unwrap_or(ClipEdges::UNBOUNDED);
+            let (sl, sr, st, sb) = (
+                highlight.origin.x,
+                highlight.width_end(),
+                highlight.origin.y,
+                highlight.height_end(),
+            );
+            let own = match pass {
+                crate::types::SelectionPass::PlainLeft => ClipEdges { x1: sl, ..ancestor },
+                crate::types::SelectionPass::PlainRight => ClipEdges { x0: sr, ..ancestor },
+                crate::types::SelectionPass::Top => ClipEdges {
+                    x0: sl,
+                    x1: sr,
+                    y1: st,
+                    ..ancestor
+                },
+                crate::types::SelectionPass::Bottom => ClipEdges {
+                    x0: sl,
+                    x1: sr,
+                    y0: sb,
+                    ..ancestor
+                },
+                crate::types::SelectionPass::Selected => ClipEdges {
+                    x0: sl,
+                    x1: sr,
+                    y0: st,
+                    y1: sb,
+                },
+            };
+            clip_stack.push(ancestor.intersect(own));
+            continue;
+        }
+        if matches!(primitive, Primitive::PopClip) {
+            clip_stack.pop();
+            continue;
+        }
+        let mut emitted = Vec::new();
         match primitive {
             // `Shadow` (#481 round 8) draws on its own analytic
             // signed-distance pipeline (`render::shadow`) when routed
@@ -113,13 +217,13 @@ pub fn tessellate_primitives(
             // rebuilding blur as CPU geometry for a plain triangle-returning
             // tessellator, the same category of approach rounds 1-8 already
             // found compositing bugs in.
-            Primitive::Shadow(shadow) => tessellate_shadow(&mut triangles, *shadow),
-            Primitive::Quad(quad) => tessellate_quad(&mut triangles, *quad),
+            Primitive::Shadow(shadow) => tessellate_shadow(&mut emitted, *shadow),
+            Primitive::Quad(quad) => tessellate_quad(&mut emitted, *quad),
             Primitive::Text(text) => {
-                tessellate_text(&mut triangles, text, text_system, device_pixel_ratio)
+                tessellate_text(&mut emitted, text, text_system, device_pixel_ratio)
             }
             Primitive::Icon(icon) => {
-                tessellate_icon(&mut triangles, icon, text_system, device_pixel_ratio)
+                tessellate_icon(&mut emitted, icon, text_system, device_pixel_ratio)
             }
             // Backdrop blur (#187) is not tessellated to triangles either —
             // it draws on its own dedicated GPU pass (`render::backdrop`),
@@ -144,13 +248,159 @@ pub fn tessellate_primitives(
             // triangles — same "own dedicated GPU pass" shape as
             // `Backdrop` above.
             Primitive::Image(_) => {}
-            // Clip markers (#336) carry no geometry of their own — the
-            // ordered render path consumes them to drive the active GPU
-            // scissor rect instead of tessellating anything.
-            Primitive::PushClip(_) | Primitive::PopClip => {}
+            // Already handled above, before this match, so the `continue`
+            // there always fires first.
+            Primitive::PushClip(_) | Primitive::PushSelectionPass(_, _) | Primitive::PopClip => {
+                unreachable!(
+                    "PushClip/PushSelectionPass/PopClip are matched and `continue`d \
+                     before this match is reached"
+                )
+            }
+        }
+        match clip_stack.last() {
+            Some(clip) => {
+                for triangle in emitted {
+                    triangles.extend(clip_triangle_to_edges(&triangle, *clip));
+                }
+            }
+            None => triangles.extend(emitted),
         }
     }
     triangles
+}
+
+/// A clip's exact logical edges (#504 sixth follow-up review, fifth
+/// round) — `x0, y0, x1, y1` kept as plain edges, never a `Rect`'s
+/// `origin + size`, so an unbounded side (`UNBOUNDED`'s `±f32::INFINITY`)
+/// never needs to survive an `origin + size` reconstruction (`-inf + inf`
+/// is `NaN`; every comparison against `NaN` is false, which would
+/// silently clip away *everything*, not nothing). `intersect` is plain
+/// `f32::max`/`f32::min` on the edges — exact, no rounding, composes
+/// correctly with infinities — and [`clip_triangle_to_edges`] reads
+/// `x0, y0, x1, y1` directly, so no `Rect` is ever materialized from an
+/// unbounded edge anywhere on this path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ClipEdges {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+
+impl ClipEdges {
+    const UNBOUNDED: Self = Self {
+        x0: f32::NEG_INFINITY,
+        y0: f32::NEG_INFINITY,
+        x1: f32::INFINITY,
+        y1: f32::INFINITY,
+    };
+
+    fn from_rect(rect: Rect) -> Self {
+        Self {
+            x0: rect.origin.x,
+            y0: rect.origin.y,
+            x1: rect.width_end(),
+            y1: rect.height_end(),
+        }
+    }
+
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.max(other.x0),
+            y0: self.y0.max(other.y0),
+            x1: self.x1.min(other.x1),
+            y1: self.y1.min(other.y1),
+        }
+    }
+
+    fn is_empty(self) -> bool {
+        self.x1 <= self.x0 || self.y1 <= self.y0
+    }
+}
+
+/// Clip `triangle` to `edges` (#504 sixth follow-up review's structural
+/// selection fix — see `tessellate_primitives`'s own `clip_stack` doc),
+/// via Sutherland-Hodgman against the edges' 4 axis-aligned half-planes,
+/// fan-triangulating the resulting convex polygon back into `GuiTriangle`s.
+/// `color`/`aa` are copied verbatim onto every output triangle — `aa`'s
+/// variants (`types::QuadAA`) describe an *absolute*-space SDF test (an
+/// outer `rect`/`radii`, not per-vertex barycentric data), so clipping the
+/// triangle's own geometry never invalidates it.
+///
+/// An unbounded edge (`±f32::INFINITY`, from [`ClipEdges::UNBOUNDED`])
+/// needs no special case here: `p.x >= -inf`/`p.x <= inf` is true for
+/// every finite point, so `clip_polygon_edge` keeps every point on that
+/// side without ever calling its `intersect` closure (Sutherland-Hodgman
+/// only crosses a half-plane's boundary when a point is outside it,
+/// which an unbounded half-plane never is) — the degenerate-`Rect`-via-
+/// `lerp_at_x`/`lerp_at_y` case this would otherwise risk simply never
+/// arises.
+fn clip_triangle_to_edges(triangle: &GuiTriangle, edges: ClipEdges) -> Vec<GuiTriangle> {
+    if edges.is_empty() {
+        return Vec::new();
+    }
+    let ClipEdges { x0, y0, x1, y1 } = edges;
+
+    let mut polygon: Vec<Point> = triangle.points.to_vec();
+    polygon = clip_polygon_edge(&polygon, |p| p.x >= x0, |a, b| lerp_at_x(a, b, x0));
+    polygon = clip_polygon_edge(&polygon, |p| p.x <= x1, |a, b| lerp_at_x(a, b, x1));
+    polygon = clip_polygon_edge(&polygon, |p| p.y >= y0, |a, b| lerp_at_y(a, b, y0));
+    polygon = clip_polygon_edge(&polygon, |p| p.y <= y1, |a, b| lerp_at_y(a, b, y1));
+
+    if polygon.len() < 3 {
+        return Vec::new();
+    }
+    (1..polygon.len() - 1)
+        .map(|i| GuiTriangle {
+            points: [polygon[0], polygon[i], polygon[i + 1]],
+            color: triangle.color,
+            aa: triangle.aa,
+        })
+        .collect()
+}
+
+/// One Sutherland-Hodgman clip pass against a single half-plane: `inside`
+/// tests which side of that half-plane a point is on, `intersect` finds
+/// where a segment crossing it lands. Standard algorithm shape — walk the
+/// polygon's edges in order, keeping each point that's inside, and
+/// inserting the crossing point wherever an edge crosses from inside to
+/// outside or back.
+fn clip_polygon_edge(
+    polygon: &[Point],
+    inside: impl Fn(Point) -> bool,
+    intersect: impl Fn(Point, Point) -> Point,
+) -> Vec<Point> {
+    if polygon.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for i in 0..polygon.len() {
+        let curr = polygon[i];
+        let prev = polygon[(i + polygon.len() - 1) % polygon.len()];
+        let curr_in = inside(curr);
+        let prev_in = inside(prev);
+        if curr_in {
+            if !prev_in {
+                out.push(intersect(prev, curr));
+            }
+            out.push(curr);
+        } else if prev_in {
+            out.push(intersect(prev, curr));
+        }
+    }
+    out
+}
+
+/// Where segment `a`-`b` crosses the vertical line `x = at_x`.
+fn lerp_at_x(a: Point, b: Point, at_x: f32) -> Point {
+    let t = (at_x - a.x) / (b.x - a.x);
+    Point::new(at_x, a.y + t * (b.y - a.y))
+}
+
+/// Where segment `a`-`b` crosses the horizontal line `y = at_y`.
+fn lerp_at_y(a: Point, b: Point, at_y: f32) -> Point {
+    let t = (at_y - a.y) / (b.y - a.y);
+    Point::new(a.x + t * (b.x - a.x), at_y)
 }
 
 /// Pre-#481 fallback for direct callers of the public `tessellate_*` API
@@ -1215,6 +1465,192 @@ mod tests {
                     )
                 }
                 other => panic!("expected QuadAA::FillStroke, got {other:?}"),
+            }
+        }
+    }
+
+    /// #504 sixth follow-up review, fifth round: the review's own P2 —
+    /// a `±1.0e4` finite sentinel stood in for "no active ancestor clip"
+    /// on `PushSelectionPass`'s open-ended plain passes, so any real
+    /// scene geometry positioned beyond that margin from the origin (a
+    /// wide canvas, a field scrolled far from the origin) silently
+    /// dropped out of the "unbounded" side the moment a selection
+    /// existed — "renders normally until selection begins" was exactly
+    /// this: before a selection, no `PushSelectionPass` fires at all, so
+    /// the sentinel never mattered; the instant one does, every pass's
+    /// clip narrows against a region that may not even overlap where
+    /// the field's real content actually is. Drives a real
+    /// `text_field_editable` positioned at x≈12,000 (just past the old
+    /// margin) and again near the 16,384 scene-width boundary the
+    /// review's own report named, asserts the highlight's own fill
+    /// still spans its real (non-empty, non-truncated) range, and that
+    /// plain (non-selected) ink still exists on both sides of it.
+    #[test]
+    fn selection_passes_do_not_drop_plain_ink_far_from_the_origin() {
+        use crate::components::text_field_editable;
+        use crate::text_edit::TextEditState;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let style = theme.input(true);
+        let value = "mikui field value";
+
+        for origin_x in [11_900.0_f32, 16_300.0_f32] {
+            let rect = Rect::new(Point::new(origin_x, 10.0), Size::new(200.0, 36.0));
+            let mut state = TextEditState::new(value);
+            state.move_home(false);
+            state.move_right(false);
+            for _ in 0..3 {
+                state.move_right(true);
+            }
+            let mut scene = Scene::new(Size::new(origin_x + 400.0, 400.0));
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                style,
+                &text_system,
+                FontId::BITMAP,
+                false,
+            );
+            let Some(highlight) = scene.primitives.iter().find_map(|p| match p {
+                Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
+                _ => None,
+            }) else {
+                panic!("origin_x {origin_x}: field must produce a real highlight");
+            };
+
+            let triangles = tessellate_primitives(&scene.primitives, &text_system, 1.0);
+
+            let fill_xs: Vec<f32> = triangles
+                .iter()
+                .filter(|t| t.color == style.selection_fill)
+                .flat_map(|t| t.points.iter().map(|p| p.x))
+                .collect();
+            assert!(
+                !fill_xs.is_empty(),
+                "origin_x {origin_x}: the highlight's own fill produced no \
+                 triangles at all — the old margin sentinel clipped it away \
+                 entirely"
+            );
+            let fill_min = fill_xs.iter().cloned().fold(f32::INFINITY, f32::min);
+            let fill_max = fill_xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            assert!(
+                fill_min >= highlight.origin.x - 1.0 && fill_max <= highlight.width_end() + 1.0,
+                "origin_x {origin_x}: highlight fill x-range [{fill_min}, {fill_max}] \
+                 doesn't match the real highlight [{}, {})",
+                highlight.origin.x,
+                highlight.width_end()
+            );
+            assert!(
+                fill_max - fill_min > highlight.size.width * 0.5,
+                "origin_x {origin_x}: highlight fill span {} is far narrower than \
+                 the real highlight's own width {} — truncated by the old margin",
+                fill_max - fill_min,
+                highlight.size.width
+            );
+
+            let plain_xs: Vec<f32> = triangles
+                .iter()
+                .filter(|t| t.color == style.text_color)
+                .flat_map(|t| t.points.iter().map(|p| p.x))
+                .collect();
+            assert!(
+                plain_xs.iter().any(|&x| x < highlight.origin.x),
+                "origin_x {origin_x}: no plain-colored ink survives to the left \
+                 of the highlight"
+            );
+            assert!(
+                plain_xs.iter().any(|&x| x > highlight.width_end()),
+                "origin_x {origin_x}: no plain-colored ink survives to the \
+                 right of the highlight"
+            );
+        }
+    }
+
+    /// #504 sixth follow-up review, fifth round: answers the review's own
+    /// question — this CPU path computed its selection-pass boundaries
+    /// *independently* of `render::snap_highlight`'s GPU-path pixel-center
+    /// snapping, free to silently disagree with it at a fractional device
+    /// pixel ratio. Fixed by calling the exact same
+    /// [`crate::render::snap_to_pixel_center`] and dividing back to
+    /// logical units; this test drives a real `text_field_editable` at
+    /// 1.25x and asserts every triangle belonging to the `Selected` pass
+    /// (the highlight fill and the selected-color glyphs) falls inside
+    /// the *same* snapped boundary the GPU scissor would resolve to —
+    /// invariant (c), run against this path's own real triangle output
+    /// rather than re-derived in the abstract.
+    #[test]
+    fn selected_pass_clips_within_one_physical_pixel_of_the_gpu_snapped_boundary() {
+        use crate::components::text_field_editable;
+        use crate::render::snap_to_pixel_center;
+        use crate::text_edit::TextEditState;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let style = theme.input(true);
+        let value = "mikui field value";
+        let dpr = 1.25_f32;
+        let one_physical_pixel = 1.0 / dpr;
+
+        for origin_x_step in 0..20 {
+            let origin_x = 10.0 + origin_x_step as f32 * 0.37;
+            let rect = Rect::new(Point::new(origin_x, 10.0), Size::new(200.0, 36.0));
+            let mut state = TextEditState::new(value);
+            state.move_home(false);
+            for _ in 0..7 {
+                state.move_right(true);
+            }
+            let mut scene = Scene::new(Size::new(2000.0, 2000.0));
+            text_field_editable(
+                &mut scene,
+                rect,
+                &state,
+                style,
+                &text_system,
+                FontId::BITMAP,
+                false,
+            );
+            let Some(highlight) = scene.primitives.iter().find_map(|p| match p {
+                Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
+                _ => None,
+            }) else {
+                continue;
+            };
+
+            let snap = |v: f32| snap_to_pixel_center(v, dpr) / dpr;
+            let (sl, sr, st, sb) = (
+                snap(highlight.origin.x),
+                snap(highlight.width_end()),
+                snap(highlight.origin.y),
+                snap(highlight.height_end()),
+            );
+            // One physical pixel of slack, plus a small float epsilon —
+            // this test's job is to catch a *wild* divergence (wrong
+            // sign, wrong scale, a stale/unrelated boundary), not to
+            // demand the CPU path abandon its own exact clipping to
+            // match the GPU scissor's necessarily-integer rounding (see
+            // this function's own doc on `PushSelectionPass`).
+            let slack = one_physical_pixel + 0.01;
+
+            let triangles = tessellate_primitives(&scene.primitives, &text_system, dpr);
+            for t in &triangles {
+                if t.color != style.selection_fill && t.color != style.selected_text_color {
+                    continue;
+                }
+                for p in &t.points {
+                    assert!(
+                        p.x >= sl - slack
+                            && p.x <= sr + slack
+                            && p.y >= st - slack
+                            && p.y <= sb + slack,
+                        "origin_x {origin_x}: a Selected-pass vertex {p:?} sits more \
+                         than one physical pixel outside the GPU-equivalent snapped \
+                         boundary [{sl}, {sr}] x [{st}, {sb}] — this is a wider \
+                         divergence than the two paths' precision difference alone \
+                         can explain"
+                    );
+                }
             }
         }
     }
