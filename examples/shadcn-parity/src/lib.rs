@@ -437,7 +437,6 @@ fn light_theme() -> WgpuTheme {
     // unchanged for the active label — hover never recolors the label.
     t.button_default_active_fill = t.button_default_idle_fill.multiply_alpha(0.9);
     t.button_default_active_label = t.button_default_idle_label;
-    t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
     // #424/#520: `WgpuTheme::default()`'s own `input_focus_stroke` is now
     // `primary_ring` too (#520), but this light palette still needs its
     // own override here — this function sets `primary_ring` (just above,
@@ -453,7 +452,8 @@ fn light_theme() -> WgpuTheme {
     // #471: `WgpuTheme::default()`'s `input_selection_fill` mirrors
     // `primary` (a near-white light-gray, fine as a 0.4-alpha highlight
     // against the dark palette's own dark `card_fill`); against this
-    // light palette's near-white `input_active_fill`, that same
+    // light palette's own near-white `surface`/`card_fill` (shown through
+    // the Input's transparent `bg-transparent` fill, #540), that same
     // near-white tint stays invisible even mid-selection — the same
     // symptom #424 fixed for the focus-stroke border. Unlike #424's
     // fix, this does *not* reuse `primary_ring`: real shadcn's
