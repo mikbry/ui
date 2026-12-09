@@ -4713,6 +4713,22 @@ mod tests {
     /// past the #505 container's larger 8px corner rounding there.
     /// Checked at both extremes, since the reviewer noted the bottom one
     /// has the same issue as the top.
+    ///
+    /// #539: the margin that keeps the thumb clear of the corner was
+    /// tightened from the full container `corner_radius` down to
+    /// `corner_radius - track_width * 0.5` (the minimal margin the
+    /// geometry actually needs — see `scroll_area_regions`'s doc
+    /// comment), so a flat `thumb.y >= box.top + corner_radius` check no
+    /// longer holds and would wrongly fail on the new, correctly-tighter
+    /// margin. Checking the real invariant instead of a specific margin
+    /// value: the thumb's own rounded corner is a circle of radius
+    /// `track_width * 0.5`, and it must stay fully inside the container
+    /// border's inner rounded corner — a circle of radius
+    /// `corner_radius - hairline_border_width` sharing the exact same
+    /// center as the container's outer corner (inset by the border width
+    /// in both x and y cancels out to the same center point). Circle A
+    /// (center `a`, radius `r_a`) sits fully inside circle B (center `b`,
+    /// radius `r_b`) iff `dist(a, b) + r_a <= r_b`.
     #[test]
     fn scrollbar_thumb_stays_clear_of_the_rounded_container_corners_at_both_scroll_extremes() {
         fn thumb_quad(out: &WalkOutput, theme: &WgpuTheme) -> Quad {
@@ -4729,6 +4745,27 @@ mod tests {
                     _ => None,
                 })
                 .expect("a scrollable ScrollArea must paint a thumb quad")
+        }
+
+        fn assert_corner_circle_contained(
+            thumb_corner_center: Point,
+            container_corner_center: Point,
+            inner_radius: f32,
+            thumb_radius: f32,
+            label: &str,
+        ) {
+            let dist = ((thumb_corner_center.x - container_corner_center.x).powi(2)
+                + (thumb_corner_center.y - container_corner_center.y).powi(2))
+            .sqrt();
+            assert!(
+                dist + thumb_radius <= inner_radius + 0.01,
+                "at the {label} scroll extreme the thumb's own rounded corner \
+                 (center {thumb_corner_center:?}, radius {thumb_radius}) must stay \
+                 fully inside the container's inner rounded corner (center \
+                 {container_corner_center:?}, radius {inner_radius}): got \
+                 dist {dist} + thumb_radius {thumb_radius} = {}",
+                dist + thumb_radius
+            );
         }
 
         let fixture = || {
@@ -4749,6 +4786,9 @@ mod tests {
             corner_radius > 0.0,
             "precondition: the container style itself must carry a nonzero radius"
         );
+        let hairline = theme.tokens.spacing.stroke_width_hairline;
+        let inner_radius = (corner_radius - hairline).max(0.0);
+        let thumb_radius = SCROLLBAR_TRACK_WIDTH_PX * 0.5;
 
         let core_top = fixture();
         let scroll_id = core_top
@@ -4764,10 +4804,20 @@ mod tests {
             .expect("ScrollArea has a layout rect")
             .rect;
         let thumb_top = thumb_quad(&out_top, &theme);
-        assert!(
-            thumb_top.rect.origin.y >= scroll_rect.origin.y + corner_radius - 0.01,
-            "at the top scroll extreme the thumb must not reach into the \
-             top corner band: thumb {thumb_top:?} vs box {scroll_rect:?}"
+        let top_right_corner_center = Point::new(
+            scroll_rect.width_end() - corner_radius,
+            scroll_rect.origin.y + corner_radius,
+        );
+        let thumb_top_corner_center = Point::new(
+            thumb_top.rect.width_end() - thumb_radius,
+            thumb_top.rect.origin.y + thumb_radius,
+        );
+        assert_corner_circle_contained(
+            thumb_top_corner_center,
+            top_right_corner_center,
+            inner_radius,
+            thumb_radius,
+            "top",
         );
 
         let core_bottom = fixture();
@@ -4780,10 +4830,20 @@ mod tests {
         offsets.insert(scroll_id_bottom, 10_000.0);
         let out_bottom = walk_with_scroll_offsets(&core_bottom, &offsets);
         let thumb_bottom = thumb_quad(&out_bottom, &theme);
-        assert!(
-            thumb_bottom.rect.height_end() <= scroll_rect.height_end() - corner_radius + 0.01,
-            "at the bottom scroll extreme the thumb must not reach into \
-             the bottom corner band: thumb {thumb_bottom:?} vs box {scroll_rect:?}"
+        let bottom_right_corner_center = Point::new(
+            scroll_rect.width_end() - corner_radius,
+            scroll_rect.height_end() - corner_radius,
+        );
+        let thumb_bottom_corner_center = Point::new(
+            thumb_bottom.rect.width_end() - thumb_radius,
+            thumb_bottom.rect.height_end() - thumb_radius,
+        );
+        assert_corner_circle_contained(
+            thumb_bottom_corner_center,
+            bottom_right_corner_center,
+            inner_radius,
+            thumb_radius,
+            "bottom",
         );
     }
 
@@ -5010,13 +5070,20 @@ mod tests {
         let scroll_offsets = HashMap::from([(inner_id, 1_000_000.0_f32)]);
         let out = walk_with_scroll_offsets(&core, &scroll_offsets);
 
-        // #513 review follow-up: the track is now drawn against a
-        // vertically inset viewport (margined by the #505 container's own
-        // corner radius on both ends, so the thumb never pokes past a
-        // rounded corner) — its painted height is shorter than the box's
-        // own by twice that margin, not equal to it.
+        // #513 review follow-up: the track is drawn against a vertically
+        // inset viewport (margined on both ends, so the thumb never pokes
+        // past a rounded corner) — its painted height is shorter than the
+        // box's own, not equal to it. #539: the margin is
+        // `corner_radius - SCROLLBAR_TRACK_WIDTH_PX * 0.5` against the
+        // *border-inset* viewport (`scroll_area.rs`'s `scroll_area_regions`
+        // doc comment has the geometry), not the full container
+        // `corner_radius` against the outer box — but the border-inset
+        // subtracted from the viewport and added back to its corner radius
+        // cancel exactly, leaving `outer - 2*corner_radius +
+        // SCROLLBAR_TRACK_WIDTH_PX` regardless of border width.
         let corner_radius = WgpuTheme::default().scroll_area_container().corner_radius;
-        let expected_track_height = outer_rect.size.height - corner_radius * 2.0;
+        let expected_track_height =
+            outer_rect.size.height - corner_radius * 2.0 + SCROLLBAR_TRACK_WIDTH_PX;
         let outer_track_exists = out.scene.primitives.iter().any(|p| {
             matches!(p, Primitive::Quad(q) if
                 (q.rect.size.width - SCROLLBAR_TRACK_WIDTH_PX).abs() < 0.5
