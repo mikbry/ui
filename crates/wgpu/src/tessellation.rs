@@ -105,17 +105,74 @@ pub fn tessellate_primitives(
     // outside its own highlight rectangle on this path.
     let mut clip_stack: Vec<Rect> = Vec::new();
     for primitive in primitives {
-        // `PushClipExact` (#504 sixth follow-up review, second round)
-        // differs from `PushClip` only in how the *physical* GPU scissor
-        // rounds — this CPU tessellator clips triangle geometry exactly in
-        // logical space either way (`clip_triangle_to_rect` below), so the
-        // distinction is a no-op here.
-        if let Primitive::PushClip(rect) | Primitive::PushClipExact(rect) = primitive {
+        if let Primitive::PushClip(rect) = primitive {
             let narrowed = match clip_stack.last() {
                 Some(parent) => parent.intersect(*rect),
                 None => *rect,
             };
             clip_stack.push(narrowed);
+            continue;
+        }
+        // `PushSelectionPass` (#504 sixth follow-up review, fourth round)
+        // builds its own logical sub-rect from the *same* `highlight` rect
+        // every one of the five passes carries, then narrows it against
+        // the active ancestor exactly like `PushClip` does — this CPU
+        // tessellator clips triangle geometry exactly in logical space
+        // (`clip_triangle_to_rect` below), with no physical-pixel rounding
+        // at all, so there's no separate "rounding rule" to apply here;
+        // see `render::apply_clip_primitive`'s doc for the GPU path's
+        // equivalent (and why it needs one).
+        //
+        // Computed directly in edge form (`ax0, ay0, ax1, ay1`), narrowed
+        // via plain `max`/`min` into `nx0, ny0, nx1, ny1`, and only turned
+        // into a `Rect` (`origin + size`) once, right at the end — *not*
+        // by building each pass's own unnarrowed `Rect` first (so its
+        // `size` is a subtraction against `UNBOUNDED`'s edge) and then
+        // narrowing via `Rect::intersect` (which reconstructs `width_end`/
+        // `height_end` from that already-lossy size *again*). `UNBOUNDED`
+        // stands in for "no active ancestor clip" the same way the GPU
+        // path treats an empty `clip_stack` as the full render target —
+        // this path has no target size to fall back on, so it uses a
+        // margin large enough that real scene geometry never reaches it,
+        // but still small enough that `f32` addition/subtraction against
+        // it stays exact for any realistic scene coordinate: at `1.0e9`
+        // (an earlier version of this margin) the `f32` gap between
+        // adjacent representable values is already ~119, so adding a
+        // real edge like `23.0` to it silently rounds back down to
+        // `1.0e9` — losing the real edge entirely. `1.0e4`'s own gap is
+        // ~0.0012, negligible next to any on-screen distance.
+        if let Primitive::PushSelectionPass(highlight, pass) = primitive {
+            const UNBOUNDED_MARGIN: f32 = 1.0e4;
+            let (ax0, ay0, ax1, ay1) = match clip_stack.last() {
+                Some(a) => (a.origin.x, a.origin.y, a.width_end(), a.height_end()),
+                None => (
+                    -UNBOUNDED_MARGIN,
+                    -UNBOUNDED_MARGIN,
+                    UNBOUNDED_MARGIN,
+                    UNBOUNDED_MARGIN,
+                ),
+            };
+            let (hx0, hy0, hx1, hy1) = (
+                highlight.origin.x,
+                highlight.origin.y,
+                highlight.width_end(),
+                highlight.height_end(),
+            );
+            let (ox0, oy0, ox1, oy1) = match pass {
+                crate::types::SelectionPass::PlainLeft => (ax0, ay0, hx0, ay1),
+                crate::types::SelectionPass::PlainRight => (hx1, ay0, ax1, ay1),
+                crate::types::SelectionPass::Top => (hx0, ay0, hx1, hy0),
+                crate::types::SelectionPass::Bottom => (hx0, hy1, hx1, ay1),
+                crate::types::SelectionPass::Selected => (hx0, hy0, hx1, hy1),
+            };
+            let nx0 = ox0.max(ax0);
+            let ny0 = oy0.max(ay0);
+            let nx1 = ox1.min(ax1);
+            let ny1 = oy1.min(ay1);
+            clip_stack.push(Rect::new(
+                Point::new(nx0, ny0),
+                Size::new((nx1 - nx0).max(0.0), (ny1 - ny0).max(0.0)),
+            ));
             continue;
         }
         if matches!(primitive, Primitive::PopClip) {
@@ -181,9 +238,9 @@ pub fn tessellate_primitives(
             Primitive::Image(_) => {}
             // Already handled above, before this match, so the `continue`
             // there always fires first.
-            Primitive::PushClip(_) | Primitive::PushClipExact(_) | Primitive::PopClip => {
+            Primitive::PushClip(_) | Primitive::PushSelectionPass(_, _) | Primitive::PopClip => {
                 unreachable!(
-                    "PushClip/PushClipExact/PopClip are matched and `continue`d \
+                    "PushClip/PushSelectionPass/PopClip are matched and `continue`d \
                      before this match is reached"
                 )
             }

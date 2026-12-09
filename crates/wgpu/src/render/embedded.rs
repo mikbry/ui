@@ -566,9 +566,9 @@ impl EmbeddedRenderer {
         // invariant this relies on (a `Clip` command never coalesces with
         // an adjacent drawable lane, so every primitive in one
         // `pending_triangles` flush was pushed under the same clip). Each
-        // entry is still-logical `ClipEdges` — see
+        // entry is already-physical `PhysEdges` — see
         // `super::apply_clip_primitive`'s own doc for why.
-        let mut clip_stack: Vec<super::ClipEdges> = Vec::new();
+        let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -583,7 +583,14 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     for primitive in &primitives[range] {
-                        apply_clip_primitive(primitive, &mut clip_stack);
+                        apply_clip_primitive(
+                            primitive,
+                            &mut clip_stack,
+                            device_pixel_ratio,
+                            device_pixel_ratio_y,
+                            target_width,
+                            target_height,
+                        );
                     }
                 }
                 RenderCommand::SlugGlyphs(_) => {
@@ -721,13 +728,9 @@ impl EmbeddedRenderer {
             // sets its own scissor rect explicitly, even back to the full
             // target for an unclipped one, since the state persists across
             // draws within this one pass.
-            let Some((x, y, width, height)) = resolved_scissor(
-                draw.clip(),
-                device_pixel_ratio,
-                device_pixel_ratio_y,
-                target_width,
-                target_height,
-            ) else {
+            let Some((x, y, width, height)) =
+                resolved_scissor(draw.clip(), target_width, target_height)
+            else {
                 continue;
             };
             pass.set_scissor_rect(x, y, width, height);

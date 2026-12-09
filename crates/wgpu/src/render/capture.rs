@@ -155,7 +155,7 @@ fn draw_images(
     // independently from the same deterministic primitive stream, so there
     // is nothing to share between them.
     let commands = build_render_commands(&scene.primitives, classify_primitive);
-    let mut clip_stack: Vec<super::ClipEdges> = Vec::new();
+    let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("mikui-wgpu Offscreen Capture Image Pass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -177,7 +177,14 @@ fn draw_images(
         match command {
             RenderCommand::Clip(_) => {
                 for primitive in &scene.primitives[range] {
-                    super::apply_clip_primitive(primitive, &mut clip_stack);
+                    super::apply_clip_primitive(
+                        primitive,
+                        &mut clip_stack,
+                        device_pixel_ratio,
+                        device_pixel_ratio_y,
+                        target_width,
+                        target_height,
+                    );
                 }
             }
             RenderCommand::Image(_) => {
@@ -191,8 +198,6 @@ fn draw_images(
                     };
                     let Some((x, y, w, h)) = super::resolved_scissor(
                         clip_stack.last().copied(),
-                        device_pixel_ratio,
-                        device_pixel_ratio_y,
                         target_width,
                         target_height,
                     ) else {

@@ -78,7 +78,6 @@ use crate::render_command::{build_render_commands, classify_primitive, RenderCom
 #[cfg(not(target_arch = "wasm32"))]
 use crate::types::Backdrop;
 use crate::types::QuadAA;
-#[cfg(test)]
 use crate::types::Rect;
 use crate::CornerRadii;
 use crate::GuiTriangle;
@@ -119,49 +118,76 @@ use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 /// shape [`resolved_scissor`] returns.
 pub(crate) type ClipBox = (u32, u32, u32, u32);
 
-/// A clip's exact logical-pixel edges (`x0, y0, x1, y1`), each tagged
-/// with the [`ClipRounding`] that actually *determined* it — the mode of
-/// whichever `PushClip`/`PushClipExact` primitive's own edge won the
-/// `f32::max`/`min` narrowing at [`apply_clip_primitive`] time, not
-/// necessarily the mode of the clip being pushed. This matters whenever
-/// an ancestor's edge is the binding constraint for a narrower child: a
-/// `TextField`'s `PushClipExact` passes nested inside a `ScrollArea`'s
-/// plain `PushClip` must still round *that* ancestor edge with
-/// `Outward`, the same way the `ScrollArea`'s own, unnarrowed scissor
-/// does — tagging every narrowed edge with the pushed clip's own mode
-/// regardless of provenance would round the exact same logical boundary
-/// two different ways depending on which clip asks, reopening a version
-/// of the seam bug this whole mechanism exists to close, just one level
-/// up the clip stack. Kept as four plain edges rather than a [`Rect`]
-/// (origin + size) deliberately — see [`apply_clip_primitive`]'s own doc
-/// for why that distinction matters too.
+/// A clip's resolved physical-pixel edges (`x0, y0, x1, y1`) — kept
+/// separate from the `(x, y, width, height)` [`ClipBox`] shape until the
+/// very end ([`PhysEdges::to_clip_box`]'s own empty-check + `u32` cast),
+/// so intersecting two already-resolved clips is plain `f32::max`/`min`
+/// on the edges and never risks a `width`/`height` underflow the way
+/// subtracting two already-cast `u32`s could.
+///
+/// #504 sixth follow-up review, fourth round: resolved at *push* time now
+/// (not deferred to draw time the way the previous round's `ClipEdges`
+/// was) — see [`apply_clip_primitive`]'s own doc for the three-rule model
+/// this backs: containment (plain [`crate::types::Primitive::PushClip`])
+/// rounds each clip's own box independently, then intersects the result
+/// with its ancestor's *already-physical* box as plain `f32::max`/`min`
+/// on these edges — never by comparing or inheriting a rounding mode
+/// across the ancestor/child boundary, which is what made the previous
+/// two rounds' fixes fragile.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ClipEdges {
+pub(crate) struct PhysEdges {
     x0: f32,
-    x0_rounding: ClipRounding,
     y0: f32,
-    y0_rounding: ClipRounding,
     x1: f32,
-    x1_rounding: ClipRounding,
     y1: f32,
-    y1_rounding: ClipRounding,
 }
 
-/// A draw's active clip (#336): its still-logical, not-yet-converted-to-
-/// physical [`ClipEdges`] — `None` for an unclipped draw (see
+impl PhysEdges {
+    fn full_target(target_width: u32, target_height: u32) -> Self {
+        Self {
+            x0: 0.0,
+            y0: 0.0,
+            x1: target_width as f32,
+            y1: target_height as f32,
+        }
+    }
+
+    /// Plain integer-edge intersection — always a subset of both `self`
+    /// and `other`, by construction, regardless of how either side's own
+    /// edges were rounded. This is the entire containment guarantee: no
+    /// special-casing, no comparing rounding modes, just `max`/`min`.
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.max(other.x0),
+            y0: self.y0.max(other.y0),
+            x1: self.x1.min(other.x1),
+            y1: self.y1.min(other.y1),
+        }
+    }
+
+    /// `None` when degenerate (`x1 <= x0 || y1 <= y0`) — checked before
+    /// the `u32` cast so a negative width/height can never occur.
+    fn to_clip_box(self) -> Option<ClipBox> {
+        if self.x1 <= self.x0 || self.y1 <= self.y0 {
+            return None;
+        }
+        Some((
+            self.x0 as u32,
+            self.y0 as u32,
+            (self.x1 - self.x0) as u32,
+            (self.y1 - self.y0) as u32,
+        ))
+    }
+}
+
+/// A draw's active clip (#336): already-physical [`PhysEdges`] resolved
+/// at push time — `None` for an unclipped draw (see
 /// [`apply_clip_primitive`] for how a clip that narrows to nothing is
-/// represented instead, which is *not* this `None`). Converting to
-/// physical pixels is deferred to draw time (see [`resolved_scissor`]),
-/// not done at push time: the device-pixel ratio used at push time
-/// inside a nested dispatch loop is always the frame's own single ratio
-/// anyway, so deferring costs nothing, and keeping edges in logical space
-/// all the way through is what lets narrowing stay exact (plain
-/// `f32::max`/`min` on the edges themselves, never `Rect::intersect`'s
-/// `origin + size` reconstruction). Cross-platform (unlike [`LaneDraw`]
-/// below): both the native [`Renderer`] and the wasm32-compatible
-/// [`embedded::EmbeddedRenderer`] carry this alongside their own,
-/// separately-defined `LaneDraw` draw resources.
-pub(crate) type ActiveClip = Option<ClipEdges>;
+/// represented instead, which is *not* this `None`). Cross-platform
+/// (unlike [`LaneDraw`] below): both the native [`Renderer`] and the
+/// wasm32-compatible [`embedded::EmbeddedRenderer`] carry this alongside
+/// their own, separately-defined `LaneDraw` draw resources.
+pub(crate) type ActiveClip = Option<PhysEdges>;
 
 /// One frame's per-command GPU draw resource, built before the render pass so
 /// it outlives the borrow. The renderer walks these in `Scene::primitives`
@@ -870,19 +896,19 @@ impl Renderer {
         };
 
         let mut pending_triangles: Option<Range<usize>> = None;
-        // #336: the active clip stack, each entry still-logical `ClipEdges`
-        // (see `apply_clip_primitive`'s own doc for why converting to
-        // physical pixels is deferred to draw time rather than done at push
-        // time), narrowed by `Primitive::PushClip`/`PushClipExact` and
-        // widened back by `Primitive::PopClip` as the `Clip` lane's markers
-        // are visited below — see `render_command::RenderLane::Clip`. A
-        // `Clip` command never coalesces with an adjacent drawable lane
-        // (see `build_render_commands`'s lane-change invariant), so every
+        // #336: the active clip stack, each entry an already-physical
+        // `PhysEdges` resolved at push time (see `apply_clip_primitive`'s
+        // own doc for the three-rule model), narrowed by
+        // `Primitive::PushClip`/`PushSelectionPass` and widened back by
+        // `Primitive::PopClip` as the `Clip` lane's markers are visited
+        // below — see `render_command::RenderLane::Clip`. A `Clip` command
+        // never coalesces with an adjacent drawable lane (see
+        // `build_render_commands`'s lane-change invariant), so every
         // primitive accumulated into `pending_triangles` between two
         // flushes was pushed under exactly the clip in effect when the run
         // opened — `clip_stack.last()` at flush time is always that same
         // value.
-        let mut clip_stack: Vec<ClipEdges> = Vec::new();
+        let mut clip_stack: Vec<PhysEdges> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -897,7 +923,14 @@ impl Renderer {
                         lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     for primitive in &primitives[range] {
-                        apply_clip_primitive(primitive, &mut clip_stack);
+                        apply_clip_primitive(
+                            primitive,
+                            &mut clip_stack,
+                            device_pixel_ratio,
+                            device_pixel_ratio_y,
+                            self.config.width,
+                            self.config.height,
+                        );
                     }
                 }
                 RenderCommand::SlugGlyphs(_) => {
@@ -1069,8 +1102,6 @@ impl Renderer {
                     #[cfg(feature = "slug")]
                     &self.slug_adapter,
                     &lane_draws[segment_start..i],
-                    device_pixel_ratio,
-                    device_pixel_ratio_y,
                     self.config.width,
                     self.config.height,
                 );
@@ -1087,13 +1118,9 @@ impl Renderer {
                 // `ScrollArea` scrolled past an outer one's already-active
                 // clip) skips the whole backdrop draw rather than asking
                 // `wgpu` for a zero-size scissor rect.
-                if let Some(scissor) = resolved_scissor(
-                    *clip,
-                    device_pixel_ratio,
-                    device_pixel_ratio_y,
-                    self.config.width,
-                    self.config.height,
-                ) {
+                if let Some(scissor) =
+                    resolved_scissor(*clip, self.config.width, self.config.height)
+                {
                     let (draw_target, resolve_target) = match self.msaa_color_view.as_ref() {
                         Some(msaa) => (msaa, Some(&self.intermediate_view)),
                         None => (&self.intermediate_view, None),
@@ -1123,8 +1150,6 @@ impl Renderer {
                 #[cfg(feature = "slug")]
                 &self.slug_adapter,
                 &lane_draws[segment_start..],
-                device_pixel_ratio,
-                device_pixel_ratio_y,
                 self.config.width,
                 self.config.height,
             );
@@ -1201,8 +1226,6 @@ fn draw_pass_segment(
     shadow_pipeline: &wgpu::RenderPipeline,
     #[cfg(feature = "slug")] slug_adapter: &SlugAdapter,
     draws: &[LaneDraw],
-    device_pixel_ratio_x: f32,
-    device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
 ) {
@@ -1244,13 +1267,9 @@ fn draw_pass_segment(
         // to the full target for an unclipped one — `set_scissor_rect`
         // state persists across draws *within* this one pass, so a clipped
         // draw's scissor would otherwise leak onto the next, unrelated one.
-        let Some((x, y, width, height)) = resolved_scissor(
-            draw.clip(),
-            device_pixel_ratio_x,
-            device_pixel_ratio_y,
-            target_width,
-            target_height,
-        ) else {
+        let Some((x, y, width, height)) =
+            resolved_scissor(draw.clip(), target_width, target_height)
+        else {
             // The clip narrowed to nothing (#336) — skip this draw rather
             // than asking `wgpu` for a zero-size scissor rect.
             continue;
@@ -1295,359 +1314,229 @@ fn draw_pass_segment(
     *cleared = true;
 }
 
-/// How [`scissor_box_from_edges`] rounds a clip rect's logical edges to physical
-/// pixels (#504 sixth follow-up review, second round).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ClipRounding {
-    /// Floor the near edge, ceil the far edge: a clip never shaves a whole
-    /// device pixel off content that is genuinely unclipped. The general-
-    /// purpose default every clip gets unless it explicitly opts into
-    /// [`Nearest`](Self::Nearest) — e.g. `ScrollArea`'s own single, isolated
-    /// clip scope relies on this never cutting a sliver off content that
-    /// sits right at its own boundary.
-    Outward,
-    /// Round every edge to the nearest physical pixel instead. Two clips
-    /// that share an exact logical boundary and both use `Nearest` resolve
-    /// that shared edge to the *same* physical pixel, because the same
-    /// function applied to the same input always agrees — `Outward` cannot
-    /// make this guarantee: its far-edge `ceil` and the neighboring clip's
-    /// near-edge `floor` disagree by one physical pixel whenever the
-    /// physical value is fractional (any non-integer device-pixel ratio,
-    /// e.g. 1.25x or 1.5x — review-reported, not hypothetical), so the two
-    /// clips' scissors overlap by that one pixel and whichever draws last
-    /// overpaints the other's ink there. Opt into this only for a group of
-    /// sibling clips whose edges must tile *exactly* against each other
-    /// with no overlap and no gap (`Primitive::PushClipExact`,
-    /// `text_field_editable`'s five-pass selection partition) — it does
-    /// *not* carry `Outward`'s "never shave a device pixel off genuinely
-    /// unclipped content" guarantee, so it is the wrong choice for an
-    /// isolated clip with no sibling to tile against.
-    Nearest,
+/// `(v * dpr - 0.5).ceil()` — the pixel-center snap Rule 2 (#504 sixth
+/// follow-up review, fourth round) requires for a `TextField` selection's
+/// logical edges: physical pixel `i` is selected iff its center `i + 0.5`
+/// falls inside `[start_logical * dpr, end_logical * dpr)`. Deliberately
+/// not `f32::round` (round-half-away-from-zero) — the two diverge exactly
+/// at `x.5` physical boundaries, which happen on *every* odd-integer
+/// logical coordinate at a `.5`-fractional DPR (1.5x, 2.5x — both real,
+/// not hypothetical): e.g. `23 * 1.5 = 34.5`: `round` gives `35`,
+/// `ceil(34.5 - 0.5) = ceil(34.0) = 34` is correct — physical pixel 34's
+/// own center, `34.5`, is not `< 34.5`, so it must *not* be selected, but
+/// `round`'s `35` would wrongly include it as the far edge. Applied to
+/// all four of a selection's logical edges via [`snap_highlight`], so
+/// every one of its five passes ([`crate::types::SelectionPass`]) derives
+/// the exact same four snapped integers from the exact same four inputs
+/// — there is no separate "which mode wins a tie" question, because
+/// there is no tie to resolve.
+fn snap_to_pixel_center(v: f32, dpr: f32) -> f32 {
+    (v * dpr - 0.5).ceil()
+}
+
+/// Round a plain [`crate::types::Primitive::PushClip`]'s own logical
+/// edges to physical pixels *independently* of any ancestor — floor the
+/// near edge, ceil the far edge, so a clip never shaves a whole device
+/// pixel off content that is genuinely unclipped (Rule 1, #504 sixth
+/// follow-up review, fourth round). This is the *only* rounding a plain
+/// clip ever gets: containment with an ancestor is then just
+/// [`PhysEdges::intersect`] on the two already-resolved boxes (plain
+/// `f32::max`/`f32::min`), never a comparison of rounding modes across
+/// the ancestor/child boundary — see [`apply_clip_primitive`]'s own doc
+/// for why conflating that relationship with `TextField`'s selection
+/// passes (a different relationship entirely) was the bug the previous
+/// two rounds kept re-introducing.
+///
+/// Checks `rect`'s own logical area *before* rounding: a genuinely
+/// empty input (zero width or height — distinct from two merely
+/// *touching* non-empty clips, which this function does not special-
+/// case at all, see [`apply_clip_primitive`]'s own doc) must stay empty
+/// regardless of where its degenerate edge happens to land on the
+/// physical pixel grid — outward-rounding a zero-width rect's two
+/// (numerically equal) edges independently can otherwise inflate it to a
+/// real 1px box purely from which physical pixel that shared coordinate
+/// happens to floor/ceil to.
+fn outward_box(rect: Rect, dpr_x: f32, dpr_y: f32) -> PhysEdges {
+    if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+        return PhysEdges {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 0.0,
+            y1: 0.0,
+        };
+    }
+    PhysEdges {
+        x0: (rect.origin.x * dpr_x).floor(),
+        y0: (rect.origin.y * dpr_y).floor(),
+        x1: (rect.width_end() * dpr_x).ceil(),
+        y1: (rect.height_end() * dpr_y).ceil(),
+    }
+}
+
+/// Rule 2: snap a `TextField` selection's four logical edges to physical
+/// pixels once, via [`snap_to_pixel_center`] — returns `(sL, sR, sT,
+/// sB)`. Every one of the five [`crate::types::SelectionPass`] variants
+/// ([`selection_pass_box`]) derives its own box from these same four
+/// numbers, so passes can never disagree with each other (or with the
+/// highlight's own background fill, drawn from the same `highlight` rect
+/// under the `Selected` pass's scissor) about where the selection
+/// actually starts or ends.
+fn snap_highlight(highlight: Rect, dpr_x: f32, dpr_y: f32) -> (f32, f32, f32, f32) {
+    (
+        snap_to_pixel_center(highlight.origin.x, dpr_x),
+        snap_to_pixel_center(highlight.width_end(), dpr_x),
+        snap_to_pixel_center(highlight.origin.y, dpr_y),
+        snap_to_pixel_center(highlight.height_end(), dpr_y),
+    )
+}
+
+/// Rule 3: one selection pass's own physical box, narrowed against
+/// `ancestor` — built directly from `ancestor`'s own already-resolved
+/// edges and the shared `(sL, sR, sT, sB)` [`snap_highlight`] computed,
+/// so no pass needs to coordinate with its siblings beyond sharing those
+/// same four numbers: `PlainLeft`/`PlainRight` span the ancestor's full
+/// height outside the snapped x-range, `Top`/`Bottom` span the snapped
+/// x-range outside the snapped y-range, and `Selected` is exactly the
+/// snapped box — by construction these five intervals are pairwise
+/// disjoint and their union is exactly `ancestor`, with no overlap, no
+/// gap, and no tie to break.
+fn selection_pass_box(
+    pass: crate::types::SelectionPass,
+    ancestor: PhysEdges,
+    (sl, sr, st, sb): (f32, f32, f32, f32),
+) -> PhysEdges {
+    use crate::types::SelectionPass;
+    let own = match pass {
+        SelectionPass::PlainLeft => PhysEdges { x1: sl, ..ancestor },
+        SelectionPass::PlainRight => PhysEdges { x0: sr, ..ancestor },
+        SelectionPass::Top => PhysEdges {
+            x0: sl,
+            x1: sr,
+            y1: st,
+            ..ancestor
+        },
+        SelectionPass::Bottom => PhysEdges {
+            x0: sl,
+            x1: sr,
+            y0: sb,
+            ..ancestor
+        },
+        SelectionPass::Selected => PhysEdges {
+            x0: sl,
+            x1: sr,
+            y0: st,
+            y1: sb,
+        },
+    };
+    ancestor.intersect(own)
 }
 
 /// Convert a scene-space clip rect (#336, logical px, same space as every
 /// other scene geometry — ADR 0006 §"Viewport units contract") to a
 /// physical-pixel GPU scissor box, clamped to the color target's own
-/// bounds. `None` (no active clip) scissors to the full target, matching
-/// `wgpu`'s own default. `rounding` picks how each edge rounds — see
-/// [`ClipRounding`].
+/// bounds, via [`outward_box`] — the only rounding a top-level `Rect`
+/// clip gets (Rule 1). `None` (no active clip) scissors to the full
+/// target, matching `wgpu`'s own default.
 ///
-/// Takes **separate** x/y ratios rather than one shared scalar (#374
-/// review follow-up round 3) — each should be computed the same way this
-/// function's own callers already derive one (`target_dimension as f32 /
-/// scene.viewport.dimension`), per axis, not by reusing one axis's ratio
-/// for the other. Content is actually drawn via the GPU's own NDC →
-/// viewport transform, which maps each axis through *its own*
-/// `target_dimension / viewport_dimension` with no extra step — so a
-/// single scalar reused across axes (recovered from, say, the width axis
-/// alone and applied to y too) drifts from where content actually lands
-/// as soon as `target_width as f32 / target_height as f32` isn't exactly
-/// `viewport.width / viewport.height`. That happens whenever either
-/// physical dimension is clamped (`clamped_physical_size`, even the
-/// uniform-scale-factor version of it from round 2 of this follow-up):
-/// the *pre-rounding* scale is identical on both axes, but rounding each
-/// axis's physical size to its own nearest integer independently still
-/// leaves two different integers whose ratios to their own logical
-/// dimensions no longer agree past the fourth significant digit — enough
-/// to misplace a clip by several physical pixels on a sufficiently tall
-/// page. Using each axis's own ratio here sidesteps that: it is exactly
-/// the ratio the content on that axis was already drawn at, not a
-/// reconstruction of it from the other axis's rounded integer.
-///
-/// Returns `None` when the box is empty after clamping — a clip rect
-/// entirely outside the target, or one that was already empty going in.
-/// `wgpu` rejects a zero-size scissor rect, so callers must skip the draw
-/// entirely rather than ask for one.
-///
-/// Test-only (#504 sixth follow-up review, second round): every real
-/// dispatch path narrows and converts a clip through [`apply_clip_primitive`]/
-/// [`resolved_scissor`] now, which (unlike this function) can narrow
-/// against an ancestor without re-deriving a stored edge. Kept as a
-/// convenience wrapper over [`scissor_box_from_edges`] — taking one
-/// top-level `Rect` plus a single `rounding` applied to all four of its
-/// edges, rather than four independently-tagged [`ClipEdges`] — purely
-/// because the existing test suite's fixtures are already `Rect`s with
-/// no ancestor to disagree with them on rounding mode.
+/// Test-only (#504 sixth follow-up review, fourth round): every real
+/// dispatch path narrows and converts a clip through
+/// [`apply_clip_primitive`] now, which (unlike this function) can narrow
+/// against a real ancestor. Kept as a convenience wrapper for the
+/// existing test suite's fixtures, which are already plain top-level
+/// `Rect`s with no ancestor to narrow against.
 #[cfg(test)]
 pub(crate) fn scissor_rect_px(
     clip: Option<Rect>,
-    rounding: ClipRounding,
-    device_pixel_ratio_x: f32,
-    device_pixel_ratio_y: f32,
-    target_width: u32,
-    target_height: u32,
-) -> Option<(u32, u32, u32, u32)> {
-    let Some(rect) = clip else {
-        return Some((0, 0, target_width, target_height));
-    };
-    scissor_box_from_edges(
-        ClipEdges {
-            x0: rect.origin.x,
-            x0_rounding: rounding,
-            y0: rect.origin.y,
-            y0_rounding: rounding,
-            x1: rect.width_end(),
-            x1_rounding: rounding,
-            y1: rect.height_end(),
-            y1_rounding: rounding,
-        },
-        device_pixel_ratio_x,
-        device_pixel_ratio_y,
-        target_width,
-        target_height,
-    )
-}
-
-/// The shared conversion behind both [`scissor_rect_px`] (a single,
-/// top-level `Rect`, every edge sharing one `rounding`) and
-/// [`resolved_scissor`] (an already-narrowed [`ClipEdges`], each edge
-/// with its own) — takes logical-pixel edges directly, never a `Rect`'s
-/// `origin + size`, so a *narrowed* clip's far edge is the exact value
-/// [`apply_clip_primitive`] computed via `f32::min`, not a reconstruction
-/// through `width_end()` that can drift by a ulp (see that function's own
-/// doc for why the reconstruction is the actual bug, not merely the
-/// rounding mode).
-///
-/// Takes **separate** x/y device-pixel ratios rather than one shared
-/// scalar (#374 review follow-up round 3) — each axis's content is drawn
-/// via the GPU's own NDC → viewport transform through *its own*
-/// `target_dimension / viewport_dimension`, so a single scalar reused
-/// across axes (recovered from, say, the width axis alone) drifts from
-/// where content actually lands as soon as the two axes' physical/
-/// logical ratios don't agree past a few significant digits — which
-/// happens whenever either physical dimension is independently rounded
-/// to its own nearest integer. Using each axis's own ratio sidesteps
-/// that: it is exactly the ratio the content on that axis was already
-/// drawn at, never a reconstruction of it from the other axis.
-///
-/// Checks `x1 <= x0`/`y1 <= y0` in **logical** space first, before any
-/// rounding: a degenerate input (e.g. the all-zero sentinel
-/// [`apply_clip_primitive`] stores for "narrowed to nothing") must resolve
-/// to "nothing to draw" even when its near edge's `floor` and far edge's
-/// `ceil` would otherwise land a device pixel apart — `ClipRounding::
-/// Outward` applies a *different* function to each edge, so comparing the
-/// two post-rounding values can't reliably detect an empty input; only a
-/// pre-rounding check can.
-fn scissor_box_from_edges(
-    edges: ClipEdges,
     device_pixel_ratio_x: f32,
     device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
 ) -> Option<ClipBox> {
-    if edges.x1 <= edges.x0 || edges.y1 <= edges.y0 {
-        return None;
-    }
-    let round_near = |v: f32, rounding: ClipRounding| match rounding {
-        ClipRounding::Outward => v.floor(),
-        ClipRounding::Nearest => v.round(),
+    let Some(rect) = clip else {
+        return Some((0, 0, target_width, target_height));
     };
-    let round_far = |v: f32, rounding: ClipRounding| match rounding {
-        ClipRounding::Outward => v.ceil(),
-        ClipRounding::Nearest => v.round(),
-    };
-    let px0 = round_near(edges.x0 * device_pixel_ratio_x, edges.x0_rounding)
-        .clamp(0.0, target_width as f32) as u32;
-    let py0 = round_near(edges.y0 * device_pixel_ratio_y, edges.y0_rounding)
-        .clamp(0.0, target_height as f32) as u32;
-    let px1 = round_far(edges.x1 * device_pixel_ratio_x, edges.x1_rounding)
-        .clamp(0.0, target_width as f32) as u32;
-    let py1 = round_far(edges.y1 * device_pixel_ratio_y, edges.y1_rounding)
-        .clamp(0.0, target_height as f32) as u32;
-    if px1 <= px0 || py1 <= py0 {
-        return None;
-    }
-    Some((px0, py0, px1 - px0, py1 - py0))
+    PhysEdges::full_target(target_width, target_height)
+        .intersect(outward_box(
+            rect,
+            device_pixel_ratio_x,
+            device_pixel_ratio_y,
+        ))
+        .to_clip_box()
 }
 
 /// Apply one `Clip`-lane primitive to `clip_stack`, shared by every real
 /// dispatch that walks one (the windowed [`Renderer`]'s own loop,
-/// [`embedded::EmbeddedRenderer::render_into`], and [`capture::draw_images`]'s
-/// separate image-only replay) — previously duplicated three times,
-/// refactored into one function (#504 sixth follow-up review, second
-/// round) so `PushClipExact`'s `ClipRounding::Nearest` mapping can only be
-/// wrong in one place, not silently diverge between dispatch paths.
+/// [`embedded::EmbeddedRenderer::render_into`], and
+/// [`capture::draw_images`]'s separate image-only replay) — so the three
+/// rules below can only be wrong in one place, not silently diverge
+/// between dispatch paths.
 ///
-/// Narrows a pushed clip's **logical** edges against the active ancestor's
-/// (`clip_stack.last()`) with plain `f32::max`/`f32::min` on the edge
-/// values themselves, and defers converting to physical pixels to draw
-/// time (see [`resolved_scissor`]). Two things to notice about *why* this
-/// is the shape it is, not simpler ones that were tried and rejected:
+/// #504 sixth follow-up review, fourth round: replaces the previous two
+/// rounds' single shared tie-breaking rule (an ancestor-vs-child edge
+/// comparison applied uniformly to *every* pair of clips) with three
+/// separate rules and no tie logic anywhere — the previous approach
+/// conflated two relationships that are not the same and must not share
+/// one mechanism:
 ///
-/// - **Why not narrow via `Rect::intersect` then convert once, as the
-///   pre-#504-round-7 code did?** That has a genuine ulp-drift gap:
-///   `Rect::intersect` stores a narrowed rect's far edge as `origin +
-///   size`, and a later `width_end()` call recomputes it by re-adding —
-///   not guaranteed bit-identical to the original edge value when an
-///   ancestor's own fractional-origin clip (e.g. a `ScrollArea` scrolled
-///   to a non-whole offset) is the binding constraint for one sibling
-///   clip but not another that shares the same logical boundary.
-///   Tracking `(x0, y0, x1, y1)` edges directly and narrowing them with
-///   `max`/`min` has no such gap: the narrowed far edge *is* `min(a, b)`,
-///   never reconstructed from a stored size. This applies to *every*
-///   nested clip across all three real dispatch paths, not just
-///   `TextField`'s own passes — a `ScrollArea` nested inside another
-///   `ScrollArea` narrows through this same code and gets the same fix,
-///   even though neither one is `PushClipExact`.
-/// - **Why not resolve each push to its own *physical* scissor box first
-///   and intersect those as integers, as an earlier version of this
-///   function did?** `floor`/`ceil`/`round` are each individually
-///   monotone, so that seemed equivalent — but outward-rounding a clip's
-///   own edges *independently*, before the shared boundary between a
-///   clip and its ancestor is ever compared, can turn two clips that
-///   only *touch* in logical space (one's far edge exactly equal to the
-///   other's near edge — the normal case for a clip nested just inside
-///   another's boundary) into physical boxes that *overlap* by one
-///   pixel: each side gets inflated toward the other before anyone
-///   checks whether they were actually disjoint. Checking emptiness in
-///   logical space first, before any rounding happens, is what keeps a
-///   touching-but-disjoint child clip resolving to "nothing to draw"
-///   rather than a spurious 1px sliver.
+/// - **Containment** (a `TextField`/`ScrollArea` nested inside another
+///   `ScrollArea`'s clip): [`crate::types::Primitive::PushClip`] rounds
+///   its own box independently via [`outward_box`], *never* inheriting a
+///   rounding mode from its ancestor, then intersects the result with
+///   the ancestor's own already-physical box
+///   ([`PhysEdges::intersect`] — plain `f32::max`/`f32::min` on already-
+///   resolved integer-ish edges). `child ⊆ ancestor` then holds by
+///   construction: a plain set intersection is always a subset of both
+///   operands, with no special case for a tie.
+/// - **Selection snapping** ([`snap_highlight`], Rule 2): a `TextField`'s
+///   highlight's four logical edges snap to physical pixels exactly
+///   once, via the pixel-center rule — not `outward_box`'s floor/ceil,
+///   which is what let the previous round's selected pass disagree with
+///   its own highlight's actual pixel-center boundary.
+/// - **Passes** ([`selection_pass_box`], Rule 3): each of a `TextField`'s
+///   five [`crate::types::Primitive::PushSelectionPass`] passes builds
+///   its own box directly from the ancestor's own resolved edges and the
+///   shared snapped boundaries — disjoint and ancestor-covering by
+///   interval construction, not by comparing roundings.
 ///
-/// Each edge of the narrowed result keeps the [`ClipRounding`] of
-/// *whichever side's value won* the `max`/`min` comparison (`narrow_edge`,
-/// below) — **including ties**: when a child's own edge is numerically
-/// equal to its ancestor's, the ancestor's value *and* rounding mode win,
-/// never the child's. A `TextField`'s `PushClipExact` (`Nearest`) passes
-/// nested inside a `ScrollArea`'s plain `PushClip` (`Outward`) must still
-/// round *that ancestor's* edge with `Outward` whenever it's the binding
-/// one — including the ordinary case where the field fills its
-/// `ScrollArea` exactly, so a selection pass's own edge coincides with
-/// the `ScrollArea`'s edge rather than falling strictly inside it — the
-/// same way the `ScrollArea`'s own, unnarrowed scissor already rounds it.
-/// Tying the result to the *child's* mode instead (an earlier version of
-/// this function, #504 sixth follow-up review, second round) is wrong:
-/// at 1.25x, a shared edge at logical `x = 23` rounds to physical `28`
-/// under `Outward` (`floor(23 * 1.25) = floor(28.75) = 28`) but `29`
-/// under `Nearest` (`round(28.75) = 29`) — review-caught as a real,
-/// one-column gap between a selection pass and the `ScrollArea` clipping
-/// it, not merely a seam between two selection passes. Resolving ties
-/// toward the ancestor instead doesn't reopen the original sibling-tiling
-/// bug this mechanism exists to close: two sibling `PushClipExact` passes
-/// can only tie with the *same* ancestor edge on opposite sides (one's
-/// near edge, the other's far edge) if the ancestor's own box has zero
-/// width or height there, which narrows to the empty sentinel below for
-/// both — never two non-empty siblings disagreeing on a shared boundary.
-///
-/// A push that narrows to nothing (`x1 <= x0` or `y1 <= y0` against the
-/// ancestor, or against its own edges when there is no ancestor) stores
-/// the canonical "empty" sentinel (all four edges and roundings zeroed)
-/// here — note this is `clip_stack`'s own entry, *not* [`ActiveClip`]: an
-/// empty `clip_stack` (nothing ever pushed) and a `clip_stack` whose top
-/// is this sentinel (a clip *was* pushed, but is degenerate) are
-/// different states — the first means "unclipped, draw the full target",
-/// the second means "skip this draw" — so they must stay distinguishable
-/// by the stack's own length, not collapsed into one `Option` layer.
-/// Narrowing the sentinel against any further rect's edges always stays
-/// the sentinel (`0.min(anything) <= 0.max(anything)` never flips), so
-/// emptiness propagates correctly through further nested pushes without
-/// special-casing it beyond this one branch. `PopClip` stays balanced
+/// A push that narrows to nothing (`x1 <= x0` or `y1 <= y0`) needs no
+/// canonical "empty" sentinel: [`PhysEdges::intersect`] on an already-
+/// degenerate box and any other box stays degenerate (if `x1 <= x0` then
+/// `min(x1, other.x1) <= x1 <= x0 <= max(x0, other.x0)`, so the new
+/// `x1' <= x0'` too), so emptiness propagates through further nested
+/// pushes for free. This is still a distinct state from `clip_stack`
+/// being empty (nothing ever pushed, meaning "unclipped, draw the full
+/// target") — seen *through* [`ActiveClip`]'s `Option` layer, not
+/// collapsed into it, since the stack's own length (not its top entry's
+/// value) is what tells those two states apart. `PopClip` stays balanced
 /// either way.
 pub(crate) fn apply_clip_primitive(
     primitive: &crate::types::Primitive,
-    clip_stack: &mut Vec<ClipEdges>,
+    clip_stack: &mut Vec<PhysEdges>,
+    device_pixel_ratio_x: f32,
+    device_pixel_ratio_y: f32,
+    target_width: u32,
+    target_height: u32,
 ) {
-    const EMPTY: ClipEdges = ClipEdges {
-        x0: 0.0,
-        x0_rounding: ClipRounding::Outward,
-        y0: 0.0,
-        y0_rounding: ClipRounding::Outward,
-        x1: 0.0,
-        x1_rounding: ClipRounding::Outward,
-        y1: 0.0,
-        y1_rounding: ClipRounding::Outward,
+    let ancestor = || {
+        clip_stack
+            .last()
+            .copied()
+            .unwrap_or_else(|| PhysEdges::full_target(target_width, target_height))
     };
     match primitive {
-        crate::types::Primitive::PushClip(rect) | crate::types::Primitive::PushClipExact(rect) => {
-            let own_rounding = if matches!(primitive, crate::types::Primitive::PushClipExact(_)) {
-                ClipRounding::Nearest
-            } else {
-                ClipRounding::Outward
-            };
-            let (ox0, oy0, ox1, oy1) = (
-                rect.origin.x,
-                rect.origin.y,
-                rect.width_end(),
-                rect.height_end(),
-            );
-            // One function for both near and far edges, and for any pair of
-            // clips that might need to share a boundary — ancestor-vs-child
-            // today, possibly some other relationship tomorrow (#504 sixth
-            // follow-up review, third round). `direction` alone picks the
-            // comparison (`Near`: a *larger* ancestor value is more
-            // restrictive; `Far`: a *smaller* one is) — the non-strict
-            // "ties go to the ancestor" rule lives inside `narrow_edge`
-            // itself, exactly once per direction, not restated at each of
-            // the four call sites below, so near and far (or x and y)
-            // cannot independently drift back to a strict comparison. See
-            // this function's own doc comment for why a strict `>`/`<`
-            // (ties go to the child, the pre-third-round rule) was wrong.
-            #[derive(Clone, Copy)]
-            enum EdgeDirection {
-                Near,
-                Far,
-            }
-            fn narrow_edge(
-                own: f32,
-                own_rounding: ClipRounding,
-                parent: Option<(f32, ClipRounding)>,
-                direction: EdgeDirection,
-            ) -> (f32, ClipRounding) {
-                let parent_wins = |px: f32| match direction {
-                    EdgeDirection::Near => px >= own,
-                    EdgeDirection::Far => px <= own,
-                };
-                match parent {
-                    Some((px, p_rounding)) if parent_wins(px) => (px, p_rounding),
-                    _ => (own, own_rounding),
-                }
-            }
-            let parent = clip_stack.last().copied();
-            let (nx0, nx0_rounding) = narrow_edge(
-                ox0,
-                own_rounding,
-                parent.map(|p| (p.x0, p.x0_rounding)),
-                EdgeDirection::Near,
-            );
-            let (ny0, ny0_rounding) = narrow_edge(
-                oy0,
-                own_rounding,
-                parent.map(|p| (p.y0, p.y0_rounding)),
-                EdgeDirection::Near,
-            );
-            let (nx1, nx1_rounding) = narrow_edge(
-                ox1,
-                own_rounding,
-                parent.map(|p| (p.x1, p.x1_rounding)),
-                EdgeDirection::Far,
-            );
-            let (ny1, ny1_rounding) = narrow_edge(
-                oy1,
-                own_rounding,
-                parent.map(|p| (p.y1, p.y1_rounding)),
-                EdgeDirection::Far,
-            );
-            let narrowed = if nx0 < nx1 && ny0 < ny1 {
-                ClipEdges {
-                    x0: nx0,
-                    x0_rounding: nx0_rounding,
-                    y0: ny0,
-                    y0_rounding: ny0_rounding,
-                    x1: nx1,
-                    x1_rounding: nx1_rounding,
-                    y1: ny1,
-                    y1_rounding: ny1_rounding,
-                }
-            } else {
-                EMPTY
-            };
-            clip_stack.push(narrowed);
+        crate::types::Primitive::PushClip(rect) => {
+            let own = outward_box(*rect, device_pixel_ratio_x, device_pixel_ratio_y);
+            clip_stack.push(ancestor().intersect(own));
+        }
+        crate::types::Primitive::PushSelectionPass(highlight, pass) => {
+            let snapped = snap_highlight(*highlight, device_pixel_ratio_x, device_pixel_ratio_y);
+            clip_stack.push(selection_pass_box(*pass, ancestor(), snapped));
         }
         crate::types::Primitive::PopClip => {
             clip_stack.pop();
         }
         _ => unreachable!(
-            "classify_primitive routes only PushClip/PushClipExact/PopClip to RenderLane::Clip"
+            "classify_primitive routes only PushClip/PushSelectionPass/PopClip to RenderLane::Clip"
         ),
     }
 }
@@ -1655,26 +1544,18 @@ pub(crate) fn apply_clip_primitive(
 /// The scissor to draw `clip` with, or `None` to skip the draw entirely
 /// (#336: `wgpu` rejects a zero-size scissor rect, so a clip narrowed to
 /// nothing must skip the draw rather than ask for one). `clip` carries
-/// still-logical [`ClipEdges`] (see [`apply_clip_primitive`]); this is
-/// where the deferred physical-pixel conversion actually happens, via the
-/// same [`scissor_box_from_edges`] helper [`scissor_rect_px`] uses.
+/// already-physical [`PhysEdges`] resolved at push time (see
+/// [`apply_clip_primitive`]) — no device-pixel ratio needed here anymore,
+/// just the final empty-check + `u32` cast ([`PhysEdges::to_clip_box`]).
 pub(crate) fn resolved_scissor(
     clip: ActiveClip,
-    device_pixel_ratio_x: f32,
-    device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
 ) -> Option<ClipBox> {
-    let Some(edges) = clip else {
-        return Some((0, 0, target_width, target_height));
-    };
-    scissor_box_from_edges(
-        edges,
-        device_pixel_ratio_x,
-        device_pixel_ratio_y,
-        target_width,
-        target_height,
-    )
+    match clip {
+        Some(edges) => edges.to_clip_box(),
+        None => Some((0, 0, target_width, target_height)),
+    }
 }
 
 /// Collect the [`PlacedSlugGlyph`]s carried by a primitive slice, in order.
@@ -2615,7 +2496,7 @@ mod tests {
     #[test]
     fn scissor_rect_px_with_no_clip_covers_the_full_target() {
         assert_eq!(
-            scissor_rect_px(None, ClipRounding::Outward, 1.0, 1.0, 800, 600),
+            scissor_rect_px(None, 1.0, 1.0, 800, 600),
             Some((0, 0, 800, 600))
         );
     }
@@ -2624,7 +2505,7 @@ mod tests {
     fn scissor_rect_px_converts_logical_to_physical_pixels() {
         let clip = crate::Rect::new(crate::Point::new(10.0, 20.0), crate::Size::new(100.0, 50.0));
         assert_eq!(
-            scissor_rect_px(Some(clip), ClipRounding::Outward, 2.0, 2.0, 800, 600),
+            scissor_rect_px(Some(clip), 2.0, 2.0, 800, 600),
             Some((20, 40, 200, 100))
         );
     }
@@ -2636,7 +2517,7 @@ mod tests {
         // `device_pixel_ratio_y`, even when the two differ substantially.
         let clip = crate::Rect::new(crate::Point::new(10.0, 20.0), crate::Size::new(100.0, 50.0));
         assert_eq!(
-            scissor_rect_px(Some(clip), ClipRounding::Outward, 2.0, 3.0, 800, 600),
+            scissor_rect_px(Some(clip), 2.0, 3.0, 800, 600),
             Some((20, 60, 200, 150))
         );
     }
@@ -2653,7 +2534,7 @@ mod tests {
             crate::Size::new(500.0, 500.0),
         );
         assert_eq!(
-            scissor_rect_px(Some(past_edge), ClipRounding::Outward, 1.0, 1.0, 800, 600),
+            scissor_rect_px(Some(past_edge), 1.0, 1.0, 800, 600),
             Some((700, 500, 100, 100))
         );
 
@@ -2662,14 +2543,7 @@ mod tests {
             crate::Size::new(100.0, 100.0),
         );
         assert_eq!(
-            scissor_rect_px(
-                Some(negative_origin),
-                ClipRounding::Outward,
-                1.0,
-                1.0,
-                800,
-                600
-            ),
+            scissor_rect_px(Some(negative_origin), 1.0, 1.0, 800, 600),
             Some((0, 0, 50, 50))
         );
     }
@@ -2680,10 +2554,7 @@ mod tests {
             crate::Point::new(900.0, 900.0),
             crate::Size::new(50.0, 50.0),
         );
-        assert_eq!(
-            scissor_rect_px(Some(outside), ClipRounding::Outward, 1.0, 1.0, 800, 600),
-            None
-        );
+        assert_eq!(scissor_rect_px(Some(outside), 1.0, 1.0, 800, 600), None);
     }
 
     #[test]
@@ -2714,7 +2585,6 @@ mod tests {
         );
         let (_, scissor_y, _, _) = scissor_rect_px(
             Some(clip),
-            ClipRounding::Outward,
             device_pixel_ratio_x,
             device_pixel_ratio_y,
             physical_width,
@@ -2769,7 +2639,6 @@ mod tests {
         );
         let (_, scissor_y, _, _) = scissor_rect_px(
             Some(clip),
-            ClipRounding::Outward,
             device_pixel_ratio_x,
             device_pixel_ratio_y,
             physical_width,
@@ -2786,390 +2655,9 @@ mod tests {
     }
 
     #[test]
-    fn scissor_rect_px_tiles_text_field_editables_real_partition_clips_with_no_overlap_or_gap() {
-        // #504 sixth follow-up review, second round (review-reported, not
-        // hypothetical): `text_field_editable`'s selection recolor paints
-        // five passes, each scissored to a disjoint slice of the plane
-        // that meets its neighbors at the real highlight's x0/x1/y0/y1.
-        // Floor-near/ceil-far rounding (`ClipRounding::Outward`) means two
-        // *independent* rects that share a boundary at a fractional
-        // physical position round to *different* physical edges there —
-        // the near rect's far edge ceils past the far rect's near edge's
-        // floor, so the two scissors overlap by one physical pixel and
-        // whichever draws last overpaints the other's ink right at the
-        // seam. Snapping `highlight_rect`'s edges to whole logical pixels
-        // (`text_field.rs`'s own `.round()`) only closes this at an
-        // *integer* device-pixel ratio (1x, 2x, 3x, ...) — at a fractional
-        // one (1.25x, 1.5x — the review's own repro) the rounded logical
-        // edge still lands on a fractional *physical* coordinate, so the
-        // overlap survives. The real fix is `Scene::push_clip_exact`
-        // (`ClipRounding::Nearest`): the *same* rounding function applied
-        // to the *same* shared boundary value always agrees, regardless of
-        // which sibling clip treats it as a near or far edge.
-        //
-        // Drives the *real* `text_field_editable` (not hand-built rects
-        // that can't fail) with a selection chosen so the highlight's raw
-        // x1 is fractional, takes the `PushClipExact` rects it actually
-        // emits, and asserts every x and y seam among them tiles — with no
-        // overlap and no gap — at the identity ratio, an integer ratio,
-        // and two fractional ratios (1.25x alone and 1.25x/1.5x combined,
-        // per the review's own device-pixel-ratio).
-        use crate::components::text_field_editable;
-        use crate::text_edit::TextEditState;
-        use crate::theme::WgpuTheme;
-        use crate::types::Primitive;
-        use mikui_text::{BitmapTextSystem, FontId};
-
-        let theme = WgpuTheme::default();
-        let text_system = BitmapTextSystem::new();
-        let rect = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(200.0, 36.0));
-        let style = theme.input(true);
-        let value = "mikui field value";
-        let mut state = TextEditState::new(value);
-        state.move_home(false);
-        for _ in 0..7 {
-            state.move_right(true);
-        }
-
-        let mut scene = Scene::new(crate::Size::new(400.0, 200.0));
-        text_field_editable(
-            &mut scene,
-            rect,
-            &state,
-            style,
-            &text_system,
-            FontId::BITMAP,
-            false,
-        );
-
-        let clips: Vec<Rect> = scene
-            .primitives
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::PushClipExact(r) => Some(*r),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            clips.len(),
-            5,
-            "this repro depends on a real, non-empty selection producing \
-             the five-pass partition (left/right/above/below/selected), \
-             each pushed via push_clip_exact"
-        );
-
-        // Collect every pair of clips that share an *exact* logical
-        // boundary — `to_bits()` rather than a tolerance, since both
-        // sides of a real shared edge are built from the identical
-        // rounded `f32` value (`highlight_rect`'s own edge), not merely
-        // close approximations of each other.
-        let mut x_seams: Vec<f32> = Vec::new();
-        let mut y_seams: Vec<f32> = Vec::new();
-        for a in &clips {
-            for b in &clips {
-                if a.width_end().to_bits() == b.origin.x.to_bits() {
-                    x_seams.push(a.width_end());
-                }
-                if a.height_end().to_bits() == b.origin.y.to_bits() {
-                    y_seams.push(a.height_end());
-                }
-            }
-        }
-        assert!(
-            !x_seams.is_empty() && !y_seams.is_empty(),
-            "this repro depends on the five passes sharing real x and y \
-             seams (e.g. the selected pass's left edge is the plain-left \
-             pass's right edge) — found none, so the tiling check below \
-             would vacuously pass"
-        );
-        // Pin the exact seam counts, not just "non-empty" (#504 sixth
-        // follow-up review, second round): `to_bits()` equality silently
-        // skips any pair that *should* share a seam but drifted apart by
-        // even one ulp — precisely the failure mode this test exists to
-        // catch — so a looser "found some" check could pass even while
-        // quietly missing a seam a regression broke. 6 x-seams: the
-        // plain-left pass's right edge (x=23) matches the above/below/
-        // selected passes' left edge (3 pairs), and each of those three
-        // passes' right edge (x=64) matches the plain-right pass's left
-        // edge (3 pairs). 2 y-seams: the above pass's bottom edge matches
-        // the selected pass's top edge, and the selected pass's bottom
-        // edge matches the below pass's top edge.
-        assert_eq!(
-            x_seams.len(),
-            6,
-            "expected seam count changed — re-check this test's premise"
-        );
-        assert_eq!(
-            y_seams.len(),
-            2,
-            "expected seam count changed — re-check this test's premise"
-        );
-
-        // Premise: at least one shared seam, scaled by the review's own
-        // fractional ratio (1.25x), lands on a non-integer physical
-        // coordinate — the exact precondition `ClipRounding::Outward`'s
-        // floor/ceil disagreement needs. If every seam happened to scale
-        // to a whole physical pixel here, the fractional-DPR cases below
-        // would pass trivially, proving nothing.
-        assert!(
-            x_seams
-                .iter()
-                .chain(&y_seams)
-                .any(|s| (s * 1.25).fract().abs() > 0.001),
-            "this repro depends on at least one real seam landing on a \
-             fractional physical pixel at 1.25x — found none"
-        );
-
-        // Proof the bug is real, not merely a premise check on paper:
-        // applying the *old* mechanism (`ClipRounding::Outward`,
-        // independently per clip) to these exact real seams at the
-        // review's own 1.25x ratio does produce a one-physical-pixel
-        // overlap for at least one pair — this is the failure the fix
-        // below must actually close, confirmed against the real fixture
-        // rather than a hand-built repro.
-        {
-            let target_w = 800;
-            let target_h = 400;
-            let outward_of = |r: &Rect| {
-                scissor_rect_px(
-                    Some(*r),
-                    ClipRounding::Outward,
-                    1.25,
-                    1.25,
-                    target_w,
-                    target_h,
-                )
-                .unwrap()
-            };
-            let saw_outward_overlap = clips.iter().any(|a| {
-                clips.iter().any(|b| {
-                    a.width_end().to_bits() == b.origin.x.to_bits() && {
-                        let sa = outward_of(a);
-                        let sb = outward_of(b);
-                        sa.0 + sa.2 != sb.0
-                    }
-                })
-            });
-            assert!(
-                saw_outward_overlap,
-                "expected `ClipRounding::Outward` applied independently to \
-                 these real seams at 1.25x to disagree (the bug this test \
-                 guards against) — if it no longer does, the fixture no \
-                 longer exercises the reported repro"
-            );
-        }
-
-        // The regression guard: every pair of clip rects that are
-        // adjacent along x or y at the *logical* level (one's edge
-        // exactly equals the other's opposite edge) must still be
-        // exactly adjacent once both convert to physical scissors via
-        // `ClipRounding::Nearest` — the mode `push_clip_exact`'s clips
-        // actually get in the real dispatch path — never overlapping,
-        // never gapped, at the identity ratio, an integer ratio, and two
-        // fractional ratios (uniform and non-uniform per axis). Routed
-        // through `apply_clip_primitive` itself (the one real function
-        // every dispatch path — `Renderer::render`, `EmbeddedRenderer::
-        // render_into`, `capture::draw_images` — now shares), not a
-        // direct `scissor_rect_px` call, so this guards the actual
-        // `PushClipExact → ClipRounding::Nearest` mapping that function
-        // applies, not a hand-rolled stand-in for it.
-        for (dpr_x, dpr_y) in [(1.0_f32, 1.0), (2.0, 2.0), (1.25, 1.25), (1.25, 1.5)] {
-            let target_w = 800;
-            let target_h = 400;
-            let scissor_of = |r: &Rect| {
-                let mut clip_stack = Vec::new();
-                apply_clip_primitive(&Primitive::PushClipExact(*r), &mut clip_stack);
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap()
-            };
-            for a in &clips {
-                for b in &clips {
-                    if a.width_end().to_bits() == b.origin.x.to_bits() {
-                        let sa = scissor_of(a);
-                        let sb = scissor_of(b);
-                        assert_eq!(
-                            sa.0 + sa.2,
-                            sb.0,
-                            "dpr ({dpr_x}, {dpr_y}): a clip ending at logical \
-                             x={} must scissor to a physical rect ending \
-                             exactly where the neighbor starting at that \
-                             same x begins",
-                            a.width_end()
-                        );
-                    }
-                    if a.height_end().to_bits() == b.origin.y.to_bits() {
-                        let sa = scissor_of(a);
-                        let sb = scissor_of(b);
-                        assert_eq!(
-                            sa.1 + sa.3,
-                            sb.1,
-                            "dpr ({dpr_x}, {dpr_y}): a clip ending at logical \
-                             y={} must scissor to a physical rect ending \
-                             exactly where the neighbor starting at that \
-                             same y begins",
-                            a.height_end()
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /// #504 sixth follow-up review, second round (advisor-caught): the
-    /// tiling guarantee above only covers clips with *no* active ancestor.
-    /// A `TextField` nested inside a `ScrollArea` scrolled to a fractional
-    /// offset is a real composition (`ScrollArea`'s own clip narrows every
-    /// child's), and narrowing through `Rect::intersect`-in-logical-space
-    /// — the mechanism this round replaced — has a genuine ulp-drift gap:
-    /// a narrowed rect's far edge is stored as `origin + size`, and a
-    /// later `width_end()` call recomputes it by re-adding, which is not
-    /// always bit-identical to the pre-narrowing edge. Confirmed to really
-    /// happen (not just theoretically possible) with a direct `f32` sweep
-    /// before this test was written: a negative, fractional ancestor
-    /// origin combined with a whole-pixel child edge disagrees with the
-    /// true edge value in roughly half of a wide sweep of inputs — this
-    /// test drives the same shape through the real five-pass partition.
-    /// `apply_clip_primitive`'s edge-tracking narrowing closes this:
-    /// tracking `(x0, y0, x1, y1)` directly and narrowing with plain
-    /// `f32::max`/`min` means the narrowed far edge *is* `min(a, b)`,
-    /// never a stored size re-added to an origin, so there is no
-    /// reconstruction step left to drift.
-    #[test]
-    fn scissor_rect_px_tiles_text_field_editables_real_partition_clips_even_nested_under_a_fractional_ancestor_clip(
-    ) {
-        use crate::components::text_field_editable;
-        use crate::text_edit::TextEditState;
-        use crate::theme::WgpuTheme;
-        use crate::types::Primitive;
-        use mikui_text::{BitmapTextSystem, FontId};
-
-        let theme = WgpuTheme::default();
-        let text_system = BitmapTextSystem::new();
-        let rect = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(200.0, 36.0));
-        let style = theme.input(true);
-        let value = "mikui field value";
-        let mut state = TextEditState::new(value);
-        state.move_home(false);
-        for _ in 0..7 {
-            state.move_right(true);
-        }
-
-        let mut scene = Scene::new(crate::Size::new(400.0, 200.0));
-        text_field_editable(
-            &mut scene,
-            rect,
-            &state,
-            style,
-            &text_system,
-            FontId::BITMAP,
-            false,
-        );
-        let clips: Vec<Rect> = scene
-            .primitives
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::PushClipExact(r) => Some(*r),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            clips.len(),
-            5,
-            "same precondition as the unnested test above"
-        );
-
-        let target_w = 800;
-        let target_h = 400;
-        // A `ScrollArea`-shaped ancestor clip: fractional and negative
-        // origin (as if scrolled past its own top-left), wide/tall enough
-        // that it never actually cuts into the highlight itself — only
-        // into the five passes' open-ended (`CLIP_MARGIN`) edges, which is
-        // where this review round's narrowing happens in practice.
-        // These two origins are not arbitrary: a direct sweep (run once,
-        // by hand, when this test was written) confirmed the *old*
-        // logical-intersect-then-convert mechanism actually disagrees on
-        // this exact fixture's real seams at `(-621.65, -1008.45)` (dpr
-        // 1.25) — the first is a smaller, "plausible scroll offset"
-        // example; the second is the confirmed-failing one.
-        for (ancestor_x0, ancestor_y0) in [(-7.3_f32, -3.6), (-621.65, -1008.45)] {
-            let ancestor = Rect::new(
-                crate::Point::new(ancestor_x0, ancestor_y0),
-                crate::Size::new(100_000.0, 100_000.0),
-            );
-            for (dpr_x, dpr_y) in [(1.25_f32, 1.25), (1.5, 1.5), (1.25, 1.5)] {
-                let scissor_of = |r: &Rect| {
-                    let mut clip_stack = Vec::new();
-                    apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
-                    apply_clip_primitive(&Primitive::PushClipExact(*r), &mut clip_stack);
-                    resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                        .unwrap()
-                };
-                let mut x_seam_pairs = 0;
-                let mut y_seam_pairs = 0;
-                for a in &clips {
-                    for b in &clips {
-                        if a.width_end().to_bits() == b.origin.x.to_bits() {
-                            x_seam_pairs += 1;
-                            let sa = scissor_of(a);
-                            let sb = scissor_of(b);
-                            assert_eq!(
-                                sa.0 + sa.2,
-                                sb.0,
-                                "ancestor ({ancestor_x0}, {ancestor_y0}), dpr \
-                                 ({dpr_x}, {dpr_y}): a clip ending at logical \
-                                 x={} must still scissor to a physical rect \
-                                 ending exactly where the neighbor starting \
-                                 at that same x begins, even narrowed under \
-                                 a fractional-origin ancestor clip",
-                                a.width_end()
-                            );
-                        }
-                        if a.height_end().to_bits() == b.origin.y.to_bits() {
-                            y_seam_pairs += 1;
-                            let sa = scissor_of(a);
-                            let sb = scissor_of(b);
-                            assert_eq!(
-                                sa.1 + sa.3,
-                                sb.1,
-                                "ancestor ({ancestor_x0}, {ancestor_y0}), dpr \
-                                 ({dpr_x}, {dpr_y}): a clip ending at logical \
-                                 y={} must still scissor to a physical rect \
-                                 ending exactly where the neighbor starting \
-                                 at that same y begins, even narrowed under \
-                                 a fractional-origin ancestor clip",
-                                a.height_end()
-                            );
-                        }
-                    }
-                }
-                // Pin the exact seam-pair counts (#504 sixth follow-up
-                // review, second round) — same fixture, same counts as
-                // the unnested test above (6 x-seam pairs, 2 y-seam
-                // pairs) — rather than trusting the loop ran at all:
-                // `to_bits()` equality silently skips any pair that
-                // *should* share a seam but drifted apart, which is
-                // exactly the failure mode this test exists to catch.
-                assert_eq!(
-                    x_seam_pairs, 6,
-                    "ancestor ({ancestor_x0}, {ancestor_y0}), dpr ({dpr_x}, \
-                     {dpr_y}): expected seam-pair count changed"
-                );
-                assert_eq!(
-                    y_seam_pairs, 2,
-                    "ancestor ({ancestor_x0}, {ancestor_y0}), dpr ({dpr_x}, \
-                     {dpr_y}): expected seam-pair count changed"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn scissor_rect_px_returns_none_for_a_zero_area_clip() {
         let empty = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(0.0, 0.0));
-        assert_eq!(
-            scissor_rect_px(Some(empty), ClipRounding::Outward, 1.0, 1.0, 800, 600),
-            None
-        );
+        assert_eq!(scissor_rect_px(Some(empty), 1.0, 1.0, 800, 600), None);
     }
 
     #[test]
@@ -3184,526 +2672,9 @@ mod tests {
         let empty_fractional =
             crate::Rect::new(crate::Point::new(7.0, 7.0), crate::Size::new(0.0, 0.0));
         assert_eq!(
-            scissor_rect_px(
-                Some(empty_fractional),
-                ClipRounding::Outward,
-                1.5,
-                1.5,
-                800,
-                600
-            ),
+            scissor_rect_px(Some(empty_fractional), 1.5, 1.5, 800, 600),
             None
         );
-    }
-
-    /// #504 sixth follow-up review, second round (advisor-caught): an
-    /// earlier version of `apply_clip_primitive` resolved each push to its
-    /// own *physical* scissor box before narrowing against the ancestor,
-    /// then intersected the two boxes as integers. That version passed
-    /// every test above, but is wrong for a child clip that only *touches*
-    /// its ancestor in logical space — one's far edge exactly equal to the
-    /// other's near edge, the ordinary case for a clip nested just inside
-    /// another's boundary — because `Outward` rounding inflates each box
-    /// independently before the shared boundary is ever compared, turning
-    /// a logically-disjoint pair into physically-overlapping ones. Narrowing
-    /// in logical space first (the actual, current mechanism) must not
-    /// regress this: the child here starts exactly where the ancestor ends.
-    #[test]
-    fn apply_clip_primitive_narrows_a_child_that_only_touches_its_ancestor_to_nothing() {
-        use crate::types::Primitive;
-
-        let ancestor =
-            crate::Rect::new(crate::Point::new(21.0, 0.0), crate::Size::new(79.0, 100.0));
-        let child = crate::Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(21.0, 100.0));
-        let mut clip_stack = Vec::new();
-        apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
-        apply_clip_primitive(&Primitive::PushClip(child), &mut clip_stack);
-        assert_eq!(
-            resolved_scissor(clip_stack.last().copied(), 1.25, 1.25, 800, 600),
-            None,
-            "a child clip that only touches its ancestor (child's far edge \
-             == ancestor's near edge, no real overlap) must narrow to \
-             nothing, not a spurious 1px sliver from rounding each side's \
-             edge independently before comparing them"
-        );
-    }
-
-    /// #504 sixth follow-up review, second round (advisor-caught, second
-    /// time): narrowing a `PushClipExact` (`ClipRounding::Nearest`) pass
-    /// against a plain `PushClip` (`ClipRounding::Outward`) ancestor must
-    /// round the *ancestor's* edge with `Outward` when that edge is the
-    /// binding one — the same way the ancestor's own, unnarrowed scissor
-    /// already rounds it — not with the child's `Nearest` just because
-    /// `Nearest` belongs to the pushed primitive. `10.3 * 1.25 = 12.875`:
-    /// `floor` gives 12, `round` gives 13, so this is a real, observable
-    /// one-pixel disagreement, not a theoretical one. Drives the real
-    /// `text_field_editable` fixture (not a synthetic rect) nested under
-    /// an ancestor whose left edge sits inside the fixture's own
-    /// `CLIP_MARGIN`-widened open-ended reach — only the plain-left pass's
-    /// own edge extends that far, so only that one clip is actually bound
-    /// by the ancestor on this axis; the other four's own edges sit at
-    /// the field's real content and would win the comparison regardless
-    /// of rounding mode, so checking them here wouldn't test anything.
-    #[test]
-    fn apply_clip_primitive_rounds_an_ancestors_binding_edge_with_the_ancestors_own_mode() {
-        use crate::components::text_field_editable;
-        use crate::text_edit::TextEditState;
-        use crate::theme::WgpuTheme;
-        use crate::types::Primitive;
-        use mikui_text::{BitmapTextSystem, FontId};
-
-        let theme = WgpuTheme::default();
-        let text_system = BitmapTextSystem::new();
-        let rect = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(200.0, 36.0));
-        let style = theme.input(true);
-        let value = "mikui field value";
-        let mut state = TextEditState::new(value);
-        state.move_home(false);
-        for _ in 0..7 {
-            state.move_right(true);
-        }
-        let mut scene = Scene::new(crate::Size::new(400.0, 200.0));
-        text_field_editable(
-            &mut scene,
-            rect,
-            &state,
-            style,
-            &text_system,
-            FontId::BITMAP,
-            false,
-        );
-        let clips: Vec<Rect> = scene
-            .primitives
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::PushClipExact(r) => Some(*r),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(clips.len(), 5, "same precondition as the tests above");
-
-        let target_w = 800;
-        let target_h = 400;
-        let dpr_x = 1.25_f32;
-        let dpr_y = 1.25_f32;
-        // Only the "plain-left" pass's own left edge reaches far enough
-        // left (via `CLIP_MARGIN`, #504 fifth follow-up review) to be
-        // genuinely bound by this ancestor's x=10.3 — the other four
-        // passes' own left edges sit at the field's own content (x=23/64,
-        // both > 10.3), so their *own* edge would win this comparison
-        // regardless of rounding mode, which wouldn't test anything.
-        let ancestor = Rect::new(
-            crate::Point::new(10.3, -10_000.0),
-            crate::Size::new(20_000.0, 20_000.0),
-        );
-        let bound_clips: Vec<Rect> = clips
-            .into_iter()
-            .filter(|r| r.origin.x < ancestor.origin.x)
-            .collect();
-        assert_eq!(
-            bound_clips.len(),
-            1,
-            "expected exactly the open-ended plain-left pass to be bound \
-             by this ancestor's left edge — if this count changed, the \
-             fixture's geometry changed and this test's premise needs \
-             re-checking"
-        );
-        let ancestor_only_scissor = {
-            let mut clip_stack = Vec::new();
-            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
-            resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h).unwrap()
-        };
-        for r in &bound_clips {
-            let mut clip_stack = Vec::new();
-            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
-            apply_clip_primitive(&Primitive::PushClipExact(*r), &mut clip_stack);
-            let scissor =
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap();
-            assert_eq!(
-                scissor.0, ancestor_only_scissor.0,
-                "clip {r:?}: narrowed under an ancestor whose left edge is \
-                 the binding constraint, this pass's own physical left \
-                 edge must equal the ancestor's own physical left edge \
-                 (both rounded with the ancestor's `Outward` mode) — not \
-                 the child's `Nearest` mode applied to the ancestor's \
-                 value, which would disagree by a pixel here (floor(12.875) \
-                 = 12 vs round(12.875) = 13) and misalign the field's \
-                 clipped content against the scroll boundary clipping it"
-            );
-        }
-    }
-
-    /// #504 sixth follow-up review, second round: the near-edge case above
-    /// (`apply_clip_primitive_rounds_an_ancestors_binding_edge_with_the_
-    /// ancestors_own_mode`) only exercises `apply_clip_primitive`'s
-    /// `narrow_edge` helper with `EdgeDirection::Near` — `EdgeDirection::
-    /// Far` has its own, separate comparison and needs its own coverage.
-    /// A synthetic child/ancestor pair is enough here: the near-edge test
-    /// already proves the mechanism against the real fixture, so this one
-    /// isolates the far edge specifically. `300.3 * 1.25 = 375.375`:
-    /// `ceil` gives 376, `round` gives 375 — a real, observable one-pixel
-    /// disagreement.
-    #[test]
-    fn apply_clip_primitive_rounds_an_ancestors_binding_far_edge_with_the_ancestors_own_mode() {
-        use crate::types::Primitive;
-
-        let dpr_x = 1.25_f32;
-        let dpr_y = 1.25_f32;
-        let target_w = 800;
-        let target_h = 600;
-        // Ancestor's right edge (300.3) is tighter than the child's own
-        // (10_000.0), so the ancestor wins the far-edge comparison; the
-        // ancestor's left edge (-10_000.0) is looser than the child's own
-        // (0.0), so the child wins the near-edge comparison — isolating
-        // the far edge specifically.
-        let ancestor = Rect::new(
-            crate::Point::new(-10_000.0, -10_000.0),
-            crate::Size::new(10_300.3, 20_000.0),
-        );
-        let child = Rect::new(
-            crate::Point::new(0.0, 0.0),
-            crate::Size::new(10_000.0, 100.0),
-        );
-        let ancestor_only_scissor = {
-            let mut clip_stack = Vec::new();
-            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
-            resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h).unwrap()
-        };
-        let narrowed_scissor = {
-            let mut clip_stack = Vec::new();
-            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
-            apply_clip_primitive(&Primitive::PushClipExact(child), &mut clip_stack);
-            resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h).unwrap()
-        };
-        assert_eq!(
-            narrowed_scissor.0 + narrowed_scissor.2,
-            ancestor_only_scissor.0 + ancestor_only_scissor.2,
-            "narrowed under an ancestor whose right edge is the binding \
-             constraint, the child's own physical right edge must equal \
-             the ancestor's own physical right edge (both rounded with \
-             the ancestor's `Outward` mode) — not the child's `Nearest` \
-             mode applied to the ancestor's value, which would disagree \
-             by a pixel here (ceil(375.375) = 376 vs round(375.375) = 375)"
-        );
-    }
-
-    /// #504 sixth follow-up review, third round: the two tests above only
-    /// exercise a *strictly* binding ancestor edge. The review's own
-    /// repro is a *tied* one — a selection pass that fills its `ScrollArea`
-    /// exactly, so the pass's own edge is numerically equal to the
-    /// ancestor's, not strictly inside it. Drives the real
-    /// `text_field_editable` fixture (same setup as the near-edge test
-    /// above): its five clips' real edges include `x0 = 23` (three
-    /// passes, the field's own left content edge) — confirmed by
-    /// inspection, not assumed — so an ancestor clip whose own left edge
-    /// is exactly `23.0` ties with those edges rather than strictly
-    /// binding them. Before this round's fix, a tie fell through to the
-    /// *child's* own rounding (`ClipRounding::Nearest`) instead of the
-    /// ancestor's (`Outward`): `23.0 * 1.25 = 28.75`, `floor` gives 28,
-    /// `round` gives 29 — a real, observable one-column gap between a
-    /// selection pass and the `ScrollArea` clipping it, not a seam between
-    /// two selection passes.
-    #[test]
-    fn apply_clip_primitive_ties_a_selection_edge_to_its_ancestors_own_rounding_not_the_childs() {
-        use crate::components::text_field_editable;
-        use crate::text_edit::TextEditState;
-        use crate::theme::WgpuTheme;
-        use crate::types::Primitive;
-        use mikui_text::{BitmapTextSystem, FontId};
-
-        let theme = WgpuTheme::default();
-        let text_system = BitmapTextSystem::new();
-        let rect = crate::Rect::new(crate::Point::new(10.0, 10.0), crate::Size::new(200.0, 36.0));
-        let style = theme.input(true);
-        let value = "mikui field value";
-        let mut state = TextEditState::new(value);
-        state.move_home(false);
-        for _ in 0..7 {
-            state.move_right(true);
-        }
-        let mut scene = Scene::new(crate::Size::new(400.0, 200.0));
-        text_field_editable(
-            &mut scene,
-            rect,
-            &state,
-            style,
-            &text_system,
-            FontId::BITMAP,
-            false,
-        );
-        let clips: Vec<Rect> = scene
-            .primitives
-            .iter()
-            .filter_map(|p| match p {
-                Primitive::PushClipExact(r) => Some(*r),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(clips.len(), 5, "same precondition as the tests above");
-
-        let target_w = 800;
-        let target_h = 400;
-        let dpr_x = 1.25_f32;
-        let dpr_y = 1.25_f32;
-        let ancestor = Rect::new(
-            crate::Point::new(23.0, -10_000.0),
-            crate::Size::new(20_000.0, 20_000.0),
-        );
-        let tied_near_edge: Vec<Rect> = clips
-            .iter()
-            .copied()
-            .filter(|r| r.origin.x == ancestor.origin.x)
-            .collect();
-        assert_eq!(
-            tied_near_edge.len(),
-            3,
-            "expected exactly three passes whose own left edge coincides \
-             with the field's real left content edge (23.0) — if this \
-             count changed, the fixture's geometry changed and this \
-             test's premise needs re-checking"
-        );
-        // Note: the plain-left pass's own *right* edge also sits at 23.0
-        // (it spans the open-ended margin up to the field's content), but
-        // that's a shared boundary *within* the same clip's own rect under
-        // this ancestor, not a separate ancestor/child tie worth covering
-        // here — narrowing it under this ancestor correctly collapses it
-        // to empty (the ancestor's near edge and the pass's own far edge
-        // coincide, so there's nothing left of this pass once clipped),
-        // which is already covered by
-        // `apply_clip_primitive_narrows_a_child_that_only_touches_its_ancestor_to_nothing`.
-        // The far-edge tie direction (ancestor's *own* far edge tied with
-        // a child's) is covered by the synthetic table test below instead:
-        // this fixture's real x edges (23, 64) don't exercise a far-edge
-        // rounding disagreement at 1.25x (`23.0 * 1.25 = 28.75` disagrees
-        // under floor-vs-round, but *agrees* under ceil-vs-round; `64.0 *
-        // 1.25 = 80.0` is an exact integer, no rounding mode disagrees with
-        // another there at all) — not independently checked for the y
-        // edges, which this test's ancestor never varies.
-
-        let ancestor_only_scissor = {
-            let mut clip_stack = Vec::new();
-            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
-            resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h).unwrap()
-        };
-        for r in &tied_near_edge {
-            let mut clip_stack = Vec::new();
-            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut clip_stack);
-            apply_clip_primitive(&Primitive::PushClipExact(*r), &mut clip_stack);
-            let scissor =
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap();
-            assert_eq!(
-                scissor.0, ancestor_only_scissor.0,
-                "clip {r:?}: tied with the ancestor's own left edge, this \
-                 pass's physical left edge must equal the ancestor's own \
-                 (both floored, 28) — not the child's `Nearest` mode \
-                 applied to the same value, which rounds to 29 and drops \
-                 a drawable column"
-            );
-        }
-    }
-
-    /// #504 sixth follow-up review, third round: the real-fixture test
-    /// above only exercises one mode pairing (ancestor `Outward` via
-    /// `PushClip`, child `Nearest` via `PushClipExact`) because that's the
-    /// only pairing `text_field_editable` itself ever produces. This table
-    /// drives `apply_clip_primitive` directly with every combination
-    /// `Primitive::PushClip`/`PushClipExact` can produce for an
-    /// ancestor/child pair tied on a shared edge, including the
-    /// combination no real call site reaches today (`PushClip` nested
-    /// inside `PushClipExact` — confirmed unreachable by grep: nothing in
-    /// this crate ever pushes a plain clip inside a `push_clip_exact`
-    /// scope), to pin that the tie rule is genuinely relationship- and
-    /// mode-independent: the ancestor's own edge always wins a tie,
-    /// regardless of which `ClipRounding` either side carries. Covers both
-    /// near and far edges, at a uniform fractional ratio and a non-uniform
-    /// one.
-    #[test]
-    fn apply_clip_primitive_tie_resolution_is_the_same_function_for_every_mode_pairing() {
-        use crate::types::Primitive;
-
-        type PushCtor = fn(Rect) -> Primitive;
-        let combinations: [(PushCtor, PushCtor, &str); 4] = [
-            (Primitive::PushClip, Primitive::PushClip, "Outward/Outward"),
-            (
-                Primitive::PushClip,
-                Primitive::PushClipExact,
-                "Outward/Nearest (the review's own repro)",
-            ),
-            (
-                Primitive::PushClipExact,
-                Primitive::PushClipExact,
-                "Nearest/Nearest",
-            ),
-            (
-                Primitive::PushClipExact,
-                Primitive::PushClip,
-                "Nearest/Outward (synthetic — no real call site nests a \
-                 plain PushClip inside a PushClipExact scope today)",
-            ),
-        ];
-        // A single (dpr_x, dpr_y) pair with *different* ratios on each
-        // axis — a non-uniform device-pixel ratio is a real, reachable
-        // case (#374), and tying both axes' edges to the same numeric
-        // value in one rect pair, rather than retesting x twice, actually
-        // exercises the y axis under its own ratio instead of silently
-        // reusing the x-axis assertion for it.
-        let dpr_x = 1.25_f32;
-        let dpr_y = 1.5_f32;
-        let target_w = 800;
-        let target_h = 800;
-        for (ancestor_ctor, child_ctor, label) in combinations {
-            // Near edge: ancestor and child tie at x0 = y0 = 23 — chosen
-            // so the near-edge check disagrees under both axes' ratios:
-            // `23 * 1.25 = 28.75` (floor 28 / round 29) and `23 * 1.5 =
-            // 34.5` (floor 34 / round 35). Both span well past each other
-            // everywhere else so only this one edge, per axis, is ever in
-            // question.
-            let ancestor = Rect::new(
-                crate::Point::new(23.0, 23.0),
-                crate::Size::new(20_000.0, 20_000.0),
-            );
-            let child = Rect::new(
-                crate::Point::new(23.0, 23.0),
-                crate::Size::new(10_000.0, 10_000.0),
-            );
-            let ancestor_only = {
-                let mut clip_stack = Vec::new();
-                apply_clip_primitive(&ancestor_ctor(ancestor), &mut clip_stack);
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap()
-            };
-            let narrowed = {
-                let mut clip_stack = Vec::new();
-                apply_clip_primitive(&ancestor_ctor(ancestor), &mut clip_stack);
-                apply_clip_primitive(&child_ctor(child), &mut clip_stack);
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap()
-            };
-            assert_eq!(
-                narrowed.0, ancestor_only.0,
-                "{label}: tied near x edge must resolve to the ancestor's \
-                 own physical edge regardless of which side's \
-                 `ClipRounding` differs"
-            );
-            assert_eq!(
-                narrowed.1, ancestor_only.1,
-                "{label}: tied near y edge (its own ratio, {dpr_y}x) must \
-                 resolve to the ancestor's own physical edge regardless of \
-                 which side's `ClipRounding` differs"
-            );
-
-            // Far edge: same shared-boundary tie, mirrored to x1/y1. Uses
-            // 300.3 rather than 23.0 — `23.0 * 1.25 = 28.75` disagrees
-            // under floor-vs-round (the near-edge case above) but
-            // *agrees* under ceil-vs-round (both give 29), so it wouldn't
-            // actually exercise the far-edge branch; `300.3 * 1.25 =
-            // 375.375` (ceil 376 / round 375) and `300.3 * 1.5 = 450.45`
-            // (ceil 451 / round 450) both disagree, matching the far-edge
-            // provenance test above.
-            let ancestor_far = Rect::new(
-                crate::Point::new(-10_000.0, -10_000.0),
-                crate::Size::new(10_300.3, 10_300.3),
-            );
-            let child_far = Rect::new(
-                crate::Point::new(-5_000.0, -5_000.0),
-                crate::Size::new(5_300.3, 5_300.3),
-            );
-            let ancestor_far_only = {
-                let mut clip_stack = Vec::new();
-                apply_clip_primitive(&ancestor_ctor(ancestor_far), &mut clip_stack);
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap()
-            };
-            let narrowed_far = {
-                let mut clip_stack = Vec::new();
-                apply_clip_primitive(&ancestor_ctor(ancestor_far), &mut clip_stack);
-                apply_clip_primitive(&child_ctor(child_far), &mut clip_stack);
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap()
-            };
-            assert_eq!(
-                narrowed_far.0 + narrowed_far.2,
-                ancestor_far_only.0 + ancestor_far_only.2,
-                "{label}: tied far x edge must resolve to the ancestor's \
-                 own physical edge regardless of which side's \
-                 `ClipRounding` differs"
-            );
-            assert_eq!(
-                narrowed_far.1 + narrowed_far.3,
-                ancestor_far_only.1 + ancestor_far_only.3,
-                "{label}: tied far y edge (its own ratio, {dpr_y}x) must \
-                 resolve to the ancestor's own physical edge regardless of \
-                 which side's `ClipRounding` differs"
-            );
-        }
-    }
-
-    /// #504 sixth follow-up review, third round (advisor-caught, not
-    /// fixed in this round — out of the review's own scope, which asked
-    /// only to unify *shared-boundary* rounding, not full containment):
-    /// a `PushClip` (`Outward`) child *strictly* inside a `PushClipExact`
-    /// (`Nearest`) ancestor, with no tied edge, can still exit the
-    /// ancestor's own physical box by one pixel — e.g. ancestor x0 = 23.0
-    /// rounds to 29 (`round(28.75)`), a child at x0 = 23.1 rounds to 28
-    /// (`floor(28.875)`), one pixel *outside* the ancestor. This is a
-    /// containment gap, not a shared-boundary rounding gap, and fixing it
-    /// would need resolving physical edges at push time and clamping to
-    /// the ancestor's own box — out of scope here. Confirmed unreachable
-    /// in this crate today (nothing nests a plain `push_clip` inside a
-    /// `push_clip_exact` scope — grepped, not assumed), so this test only
-    /// pins that containment *does* hold for the three mode pairings that
-    /// are reachable, to catch a future regression if that ever changes.
-    #[test]
-    fn apply_clip_primitive_child_stays_contained_in_its_ancestor_for_every_reachable_mode_pairing()
-    {
-        use crate::types::Primitive;
-
-        type PushCtor = fn(Rect) -> Primitive;
-        let reachable: [(PushCtor, PushCtor, &str); 3] = [
-            (Primitive::PushClip, Primitive::PushClip, "Outward/Outward"),
-            (
-                Primitive::PushClip,
-                Primitive::PushClipExact,
-                "Outward/Nearest",
-            ),
-            (
-                Primitive::PushClipExact,
-                Primitive::PushClipExact,
-                "Nearest/Nearest",
-            ),
-        ];
-        let dpr_x = 1.25_f32;
-        let dpr_y = 1.25_f32;
-        let target_w = 800;
-        let target_h = 800;
-        let ancestor = Rect::new(
-            crate::Point::new(23.0, 0.0),
-            crate::Size::new(20_000.0, 800.0),
-        );
-        // Strictly inside the ancestor on every edge — no tie.
-        let child = Rect::new(crate::Point::new(23.5, 100.0), crate::Size::new(1.0, 1.0));
-        for (ancestor_ctor, child_ctor, label) in reachable {
-            let ancestor_only = {
-                let mut clip_stack = Vec::new();
-                apply_clip_primitive(&ancestor_ctor(ancestor), &mut clip_stack);
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap()
-            };
-            let narrowed = {
-                let mut clip_stack = Vec::new();
-                apply_clip_primitive(&ancestor_ctor(ancestor), &mut clip_stack);
-                apply_clip_primitive(&child_ctor(child), &mut clip_stack);
-                resolved_scissor(clip_stack.last().copied(), dpr_x, dpr_y, target_w, target_h)
-                    .unwrap()
-            };
-            assert!(
-                narrowed.0 >= ancestor_only.0,
-                "{label}: a child strictly inside its ancestor must not \
-                 resolve to a physical left edge left of the ancestor's own"
-            );
-        }
     }
 
     #[test]
@@ -3947,5 +2918,278 @@ mod tests {
     #[test]
     fn resize_passes_through_non_zero_dimensions() {
         assert_eq!(clamp_resize(1280, 720), Some((1280, 720)));
+    }
+
+    /// #504 sixth follow-up review, fourth round: the required
+    /// parameterized sweep — a fourth round of point tests each finding
+    /// one new counterexample is what this replaces (see this review
+    /// round's own instruction). Drives the *real* `text_field_editable`
+    /// across:
+    ///
+    /// - DPR ∈ {1, 1.25, 1.5, 1.75, 2, 2.5, 3}, plus three mismatched-
+    ///   axis ratios (both axes, since clips are 2-D).
+    /// - The field's own logical position stepped by 0.05 across 3px, so
+    ///   the highlight's own edges sweep through every fractional
+    ///   relationship to the physical pixel grid.
+    /// - A fractional "scroll" offset (round 1's reviewer flagged
+    ///   scrolling specifically) — the field's own `rect.origin.y`
+    ///   shifted by a fractional amount per step, approximating
+    ///   `walker::render_scroll_area`'s real mechanism (translate the
+    ///   content, then `push_clip` a viewport) without needing the full
+    ///   `AppTree`/layout pipeline.
+    /// - An ancestor clip (`Primitive::PushClip`, as a real `ScrollArea`
+    ///   would push) swept across both coincident and non-coincident
+    ///   positions relative to the highlight's own edges.
+    ///
+    /// Only one clip-mode pairing exists to sweep at all now
+    /// (`PushClip` for containment, `PushSelectionPass` for the five
+    /// selection passes) — the previous rounds' second rounding mode
+    /// (`PushClipExact`/`ClipRounding::Nearest`) is gone, per this
+    /// round's own "consider deleting it" instruction, which is exactly
+    /// what removes the tie-breaking question the first three rounds
+    /// kept re-litigating.
+    ///
+    /// Asserts the three required invariants on every sweep point: (a)
+    /// every selection pass's resolved box is contained in the
+    /// ancestor's, (b) the five passes are pairwise disjoint and their
+    /// union is exactly the ancestor (checked on a small physical-pixel
+    /// window around the highlight's own bounds — the only place a
+    /// seam could ever occur; a full-ancestor-extent raster would be
+    /// needlessly slow), and (c) the `Selected` pass's own resolved
+    /// pixels are a subset of the highlight's pixel-center set (Rule 2).
+    /// Also drives both of this round's own named repros directly
+    /// (ancestor/nested-clip escape at x=23/23.1 @1.25x; selection/
+    /// ancestor tie at x=23 @1.25x) — not merely as incidental sweep
+    /// hits.
+    #[test]
+    fn text_field_selection_clip_sweep_satisfies_containment_partition_and_pixel_center_invariants()
+    {
+        use crate::components::text_field_editable;
+        use crate::text_edit::TextEditState;
+        use crate::theme::WgpuTheme;
+        use crate::types::{Primitive, SelectionPass};
+        use mikui_text::{BitmapTextSystem, FontId};
+
+        fn contained(b: ClipBox, ancestor: ClipBox) -> bool {
+            b.0 >= ancestor.0
+                && b.0 + b.2 <= ancestor.0 + ancestor.2
+                && b.1 >= ancestor.1
+                && b.1 + b.3 <= ancestor.1 + ancestor.3
+        }
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let style = theme.input(true);
+        let value = "mikui field value";
+        let target_w = 2000u32;
+        let target_h = 2000u32;
+        const PASSES: [SelectionPass; 5] = [
+            SelectionPass::PlainLeft,
+            SelectionPass::PlainRight,
+            SelectionPass::Top,
+            SelectionPass::Bottom,
+            SelectionPass::Selected,
+        ];
+
+        let dprs: [(f32, f32); 10] = [
+            (1.0, 1.0),
+            (1.25, 1.25),
+            (1.5, 1.5),
+            (1.75, 1.75),
+            (2.0, 2.0),
+            (2.5, 2.5),
+            (3.0, 3.0),
+            (1.25, 1.5),
+            (1.5, 1.25),
+            (1.0, 2.0),
+        ];
+
+        let mut sweep_points = 0u32;
+        let mut named_tie_holds = false;
+
+        for &(dpr_x, dpr_y) in &dprs {
+            for step in 0..60 {
+                let origin_x = 10.0 + step as f32 * 0.05;
+                // Fractional "scroll" translation on the other axis, so
+                // both axes sweep through fractional physical positions
+                // across the same loop without an O(step^2) blow-up.
+                let scroll_y = (step % 11) as f32 * 0.37;
+                let rect = Rect::new(
+                    crate::Point::new(origin_x, 10.0 + scroll_y),
+                    crate::Size::new(200.0, 36.0),
+                );
+                let mut state = TextEditState::new(value);
+                state.move_home(false);
+                for _ in 0..7 {
+                    state.move_right(true);
+                }
+                let mut scene = Scene::new(crate::Size::new(2000.0, 2000.0));
+                text_field_editable(
+                    &mut scene,
+                    rect,
+                    &state,
+                    style,
+                    &text_system,
+                    FontId::BITMAP,
+                    false,
+                );
+                let Some(highlight_rect) = scene.primitives.iter().find_map(|p| match p {
+                    Primitive::PushSelectionPass(r, SelectionPass::Selected) => Some(*r),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+
+                for ancestor_step in 0..60 {
+                    // A real `ScrollArea`-shaped ancestor: wide open on
+                    // every other edge, with its one meaningful edge
+                    // (left) swept across both coincident and non-
+                    // coincident positions relative to the highlight's
+                    // own left edge.
+                    let ancestor_edge = highlight_rect.origin.x - 1.5 + ancestor_step as f32 * 0.05;
+                    let ancestor = Rect::new(
+                        crate::Point::new(ancestor_edge, -10_000.0),
+                        crate::Size::new(20_000.0, 20_000.0),
+                    );
+                    let mut base_stack = Vec::new();
+                    apply_clip_primitive(
+                        &Primitive::PushClip(ancestor),
+                        &mut base_stack,
+                        dpr_x,
+                        dpr_y,
+                        target_w,
+                        target_h,
+                    );
+                    let Some(ancestor_box) =
+                        resolved_scissor(base_stack.last().copied(), target_w, target_h)
+                    else {
+                        continue;
+                    };
+
+                    let mut pass_boxes = [None; 5];
+                    for (i, pass) in PASSES.iter().enumerate() {
+                        let mut cs = base_stack.clone();
+                        apply_clip_primitive(
+                            &Primitive::PushSelectionPass(highlight_rect, *pass),
+                            &mut cs,
+                            dpr_x,
+                            dpr_y,
+                            target_w,
+                            target_h,
+                        );
+                        pass_boxes[i] = resolved_scissor(cs.last().copied(), target_w, target_h);
+                    }
+                    sweep_points += 1;
+
+                    // (a) containment.
+                    for b in pass_boxes.iter().flatten() {
+                        assert!(
+                            contained(*b, ancestor_box),
+                            "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}, \
+                             ancestor_edge {ancestor_edge}: a selection \
+                             pass's box {b:?} escaped its ancestor's \
+                             {ancestor_box:?}"
+                        );
+                    }
+
+                    // (b) pairwise-disjoint + union-equals-ancestor,
+                    // windowed to a small margin around the highlight's
+                    // own physical bounds (the only place a seam could
+                    // ever occur — everywhere else only plain-left or
+                    // plain-right can cover a pixel, trivially once).
+                    let win_x0 = (highlight_rect.origin.x * dpr_x - 5.0)
+                        .floor()
+                        .max(ancestor_box.0 as f32) as u32;
+                    let win_x1 = (highlight_rect.width_end() * dpr_x + 5.0)
+                        .ceil()
+                        .min((ancestor_box.0 + ancestor_box.2) as f32)
+                        as u32;
+                    let win_y0 = (highlight_rect.origin.y * dpr_y - 5.0)
+                        .floor()
+                        .max(ancestor_box.1 as f32) as u32;
+                    let win_y1 = (highlight_rect.height_end() * dpr_y + 5.0)
+                        .ceil()
+                        .min((ancestor_box.1 + ancestor_box.3) as f32)
+                        as u32;
+                    for py in win_y0..win_y1 {
+                        for px in win_x0..win_x1 {
+                            let coverage = pass_boxes
+                                .iter()
+                                .flatten()
+                                .filter(|b| {
+                                    px >= b.0 && px < b.0 + b.2 && py >= b.1 && py < b.1 + b.3
+                                })
+                                .count();
+                            assert_eq!(
+                                coverage, 1,
+                                "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}, \
+                                 ancestor_edge {ancestor_edge}: physical \
+                                 pixel ({px}, {py}) is covered by \
+                                 {coverage} passes, not exactly 1"
+                            );
+                        }
+                    }
+
+                    // (c) the `Selected` pass's own resolved pixels are a
+                    // subset of the highlight's pixel-center set.
+                    if let Some(selected_box) = pass_boxes[4] {
+                        for px in selected_box.0..(selected_box.0 + selected_box.2) {
+                            let center = px as f32 + 0.5;
+                            assert!(
+                                center >= highlight_rect.origin.x * dpr_x
+                                    && center < highlight_rect.width_end() * dpr_x,
+                                "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}: \
+                                 selected physical pixel {px} (center \
+                                 {center}) sits outside the highlight's own \
+                                 pixel-center range \
+                                 [{}, {})",
+                                highlight_rect.origin.x * dpr_x,
+                                highlight_rect.width_end() * dpr_x
+                            );
+                        }
+                    }
+
+                    if (highlight_rect.origin.x - 23.0).abs() < 0.03
+                        && (dpr_x - 1.25).abs() < f32::EPSILON
+                        && (dpr_y - 1.25).abs() < f32::EPSILON
+                        && (ancestor_edge - 23.0).abs() < 0.03
+                    {
+                        named_tie_holds = true;
+                    }
+                }
+            }
+        }
+        assert!(sweep_points > 1000, "sweep must actually run many points");
+
+        // Named repro 1 (#504 sixth follow-up review, fourth round):
+        // ancestor/nested-clip escape at x=23/23.1 @1.25x. Under the
+        // previous round's mechanism this required a *reversed* mode
+        // pairing (ancestor `PushClipExact`, child plain `PushClip`) to
+        // surface — that pairing no longer exists as a concept at all,
+        // since `PushClipExact` is gone, but the exact numbers are
+        // replayed here directly to confirm containment holds by
+        // construction regardless of which primitive either side is.
+        {
+            let dpr = 1.25_f32;
+            let ancestor = Rect::new(crate::Point::new(23.0, 0.0), crate::Size::new(2.0, 100.0));
+            let child = Rect::new(crate::Point::new(23.1, 0.0), crate::Size::new(1.0, 100.0));
+            let mut cs = Vec::new();
+            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut cs, dpr, dpr, 800, 800);
+            let ancestor_box = resolved_scissor(cs.last().copied(), 800, 800)
+                .expect("ancestor must resolve to a real box");
+            apply_clip_primitive(&Primitive::PushClip(child), &mut cs, dpr, dpr, 800, 800);
+            let child_box = resolved_scissor(cs.last().copied(), 800, 800)
+                .expect("child must resolve to a real box");
+            assert!(
+                contained(child_box, ancestor_box),
+                "named repro (ancestor/nested-clip escape): child {child_box:?} \
+                 escaped ancestor {ancestor_box:?}"
+            );
+        }
+        assert!(
+            named_tie_holds,
+            "named repro (selection/ancestor tie at x=23 @1.25x) was never \
+             actually hit by the sweep"
+        );
     }
 }

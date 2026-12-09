@@ -245,21 +245,47 @@ pub enum Primitive {
     /// (`render_command::RenderLane::Clip`) consumes it to drive the active
     /// GPU scissor rect instead.
     PushClip(Rect),
-    /// Begin a clip scope exactly like [`Primitive::PushClip`] (narrowed
-    /// against the active scope the same way, popped by the same
-    /// [`Primitive::PopClip`]), except the GPU scissor rounds every edge
-    /// to the nearest physical pixel instead of flooring the near edge and
-    /// ceiling the far edge (#504 sixth follow-up review, second round —
-    /// see `render::ClipRounding::Nearest`). Use this only for a group of
-    /// sibling clip scopes whose edges must tile *exactly* against each
-    /// other with no overlap or gap — an isolated clip (e.g. `ScrollArea`'s
-    /// own single scope) should keep using [`Primitive::PushClip`], since
-    /// `Nearest` rounding does not carry `PushClip`'s "never shave a
-    /// device pixel off genuinely unclipped content" guarantee.
-    PushClipExact(Rect),
+    /// Begin one of a `TextField`'s five selection-highlight clip scopes
+    /// (#504 sixth follow-up review, fourth round), popped by the same
+    /// [`Primitive::PopClip`]. Carries the selection's own *unsnapped*
+    /// logical `highlight` rect — not a pre-computed sub-rect — so every
+    /// pass reads the same four edges and the renderer's own snap
+    /// (`render::snap_to_pixel_center`) can't disagree with itself between
+    /// passes. Superseded `Primitive::PushClipExact`'s whole-field
+    /// "round every edge to nearest" approach: that conflated two
+    /// unrelated relationships — a `TextField` nested inside a
+    /// `ScrollArea` (*containment*, where the child must never escape its
+    /// ancestor) and these five passes carving up one region (*partition*,
+    /// where the pieces must tile exactly) — under one shared rounding
+    /// rule, which is what caused this round's own two findings: a nested
+    /// clip escaping its ancestor, and selected ink painting past the
+    /// highlight boundary. See `render::apply_clip_primitive`'s doc for
+    /// the three-rule model ([`Primitive::PushClip`]'s own containment
+    /// rule stays unchanged) that replaces it.
+    PushSelectionPass(Rect, SelectionPass),
     /// End the most recently opened [`Primitive::PushClip`]/
-    /// [`Primitive::PushClipExact`] scope.
+    /// [`Primitive::PushSelectionPass`] scope.
     PopClip,
+}
+
+/// Which of a `TextField`'s five selection-highlight passes a
+/// [`Primitive::PushSelectionPass`] opens — see that variant's doc and
+/// `render::apply_clip_primitive`'s three-rule model. All five carry the
+/// *same* `highlight` rect; only this tag picks which slice of the
+/// ancestor's own box the pass clips to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionPass {
+    /// Everything left of the highlight's snapped left edge, full height.
+    PlainLeft,
+    /// Everything right of the highlight's snapped right edge, full height.
+    PlainRight,
+    /// Above the highlight's snapped top edge, within its snapped x-range.
+    Top,
+    /// Below the highlight's snapped bottom edge, within its snapped
+    /// x-range.
+    Bottom,
+    /// Exactly the highlight's own snapped box.
+    Selected,
 }
 
 /// An arbitrary [`mikui_vector2d_wgpu::VectorPath`] fill and/or stroke, placed
@@ -983,14 +1009,14 @@ impl Scene {
         self.push(Primitive::PushClip(rect));
     }
 
-    /// Open a clip scope that rounds to the nearest physical pixel on
-    /// every edge rather than outward: see [`Primitive::PushClipExact`].
-    pub fn push_clip_exact(&mut self, rect: Rect) {
-        self.push(Primitive::PushClipExact(rect));
+    /// Open one of a `TextField`'s five selection-highlight clip scopes:
+    /// see [`Primitive::PushSelectionPass`].
+    pub fn push_selection_pass(&mut self, highlight: Rect, pass: SelectionPass) {
+        self.push(Primitive::PushSelectionPass(highlight, pass));
     }
 
     /// Close the most recently opened [`Scene::push_clip`]/
-    /// [`Scene::push_clip_exact`] scope.
+    /// [`Scene::push_selection_pass`] scope.
     pub fn pop_clip(&mut self) {
         self.push(Primitive::PopClip);
     }

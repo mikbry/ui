@@ -175,11 +175,11 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // Clip markers (#336) are never tessellated or drawn — they only
         // drive the renderer's active scissor rect — so they get their own
         // lane rather than silently riding along with `UiTriangles`.
-        // `PushClipExact` (#504 sixth follow-up review, second round)
-        // differs only in how its edges round to physical pixels, which
-        // `render::ClipRounding` resolves downstream of this lane
+        // `PushSelectionPass` (#504 sixth follow-up review, fourth round)
+        // differs only in how its box is computed, which
+        // `render::apply_clip_primitive` resolves downstream of this lane
         // assignment — it must land in the same `Clip` lane as `PushClip`.
-        Primitive::PushClip(_) | Primitive::PushClipExact(_) | Primitive::PopClip => {
+        Primitive::PushClip(_) | Primitive::PushSelectionPass(_, _) | Primitive::PopClip => {
             RenderLane::Clip
         }
     }

@@ -322,39 +322,25 @@ pub fn text_field_editable(
     let x_for =
         |byte_idx: usize| (text_rect.origin.x + offsets[char_index(text, byte_idx)]).min(max_x);
 
-    // #504 sixth follow-up review, second round: every edge is snapped to
-    // whole logical pixels. The five passes below push their clips via
-    // `Scene::push_clip_exact` (nearest-physical-pixel rounding on both
-    // edges, shared across every sibling clip that touches the same
-    // boundary — see `render::ClipRounding::Nearest`), which is what
-    // actually keeps adjacent passes' GPU scissors from overlapping or
-    // gapping at any device-pixel ratio, fractional included. Rounding
-    // `highlight_rect`'s edges to whole logical pixels here is a separate,
-    // narrower concern: it keeps the open-ended plain passes' arithmetic
-    // below (`highlight_rect.origin.x - CLIP_MARGIN`, then widened back by
-    // the same `CLIP_MARGIN`) numerically exact — subtracting and
-    // re-adding a large constant to a value with a long fractional tail
-    // can drift by a fraction of a logical pixel in `f32`, which would
-    // reintroduce a seam of its own independent of how the physical
-    // scissor itself rounds.
+    // #504 sixth follow-up review, fourth round: `highlight_rect`'s edges
+    // flow through *unrounded* — true fractional logical coordinates, not
+    // pre-snapped to whole logical pixels the way an earlier round did.
+    // Snapping happens exactly once, downstream, in
+    // `render::apply_clip_primitive`'s pixel-center rule (Rule 2 of that
+    // function's doc) — every one of the five `SelectionPass` clips below
+    // carries this *same* rect, so they all derive the same four snapped
+    // physical boundaries from the same four inputs. Pre-snapping here (an
+    // earlier round's approach, needed only to keep that round's own
+    // `CLIP_MARGIN` arithmetic numerically exact) would both double-snap
+    // and throw away the sub-pixel selection boundary entirely.
     let highlight_rect = state.selection().map(|(start, end)| {
-        let x0 = x_for(start).round();
-        let x1 = x_for(end).round();
-        let y0 = text_rect.origin.y.round();
-        let y1 = text_rect.height_end().round();
+        let x0 = x_for(start);
+        let x1 = x_for(end);
         Rect::new(
-            Point::new(x0, y0),
-            Size::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
+            Point::new(x0, text_rect.origin.y),
+            Size::new((x1 - x0).max(0.0), text_rect.size.height),
         )
     });
-    if let Some(highlight_rect) = highlight_rect {
-        scene.quad(Quad {
-            rect: highlight_rect,
-            fill: style.selection_fill,
-            corner_radii: CornerRadii::all(0.0),
-            stroke: None,
-        });
-    }
 
     // #504 sixth follow-up review: the structural fix replacing three
     // rounds of per-glyph-type special-casing (ellipsis all-or-nothing,
@@ -362,74 +348,80 @@ pub fn text_field_editable(
     // rounds stemmed from the same root cause, recoloring decisions
     // computed from *logical* advance-cell/cluster-index math rather
     // than from a glyph's *actual rendered ink position*. This paints the
-    // label up to five times, each pass clipped (`Scene::push_clip`/
-    // `pop_clip`, #336; now honored by the CPU tessellator's own clip
-    // stack too, see `tessellation::tessellate_primitives`'s doc) to a
-    // disjoint slice of the plane — plain left of the real highlight
-    // (any y), plain right of it (any y), plain above it (only within its
-    // own x-range), plain below it (same), and `selected_text_color`
-    // inside it, which is clipped to *exactly* `highlight_rect` on every
-    // edge — rather than overlaying a second full-width selected pass on
-    // top of an unclipped plain one, which would double-paint (and, for
-    // antialiased Slug coverage, visibly blend) every pixel under the
-    // highlight. Partitioning instead of overlaying keeps the recolor
-    // decision purely geometric — ink inside the real highlight rectangle
-    // paints selected, ink anywhere outside it (left, right, above, or
-    // below) paints exactly as it would unselected, regardless of glyph
-    // type (ordinary SFNT, Slug ellipsis, bitmap fallback, or any future
-    // case) — while still painting each pixel exactly once.
-    //
-    // An earlier version of this fix gave the selected pass the same
-    // generous vertical extent as the left/right passes instead of
-    // clipping it to `highlight_rect`'s own height — that recolored the
-    // selection's entire *column*, not the highlight rectangle itself, so
-    // ink above/below the visible highlight band (an ascender/descender,
-    // or this function's own AA halo) could repaint `selected_text_color`
-    // outside the highlight quad users actually see, the same bug class
-    // (#504's three prior rounds) this structural fix exists to end. The
-    // two extra above/below passes — bounded to the highlight's own
-    // x-range, open-ended in y — close that gap: anything in that column
-    // but outside the highlight's y-range now explicitly repaints plain,
-    // so the selected pass can stay exactly `highlight_rect` without
-    // leaving a seam either pass could fall through. Bounding the
-    // left/right passes to `text_rect`'s own edges (an even earlier
-    // version) had the matching horizontal bug — see this function's own
-    // regression tests for both.
-    const CLIP_MARGIN: f32 = 10_000.0;
+    // label up to five times, each pass clipped to one of
+    // [`crate::types::SelectionPass`]'s five disjoint, ancestor-covering
+    // slices (`Scene::push_selection_pass`/`pop_clip`, #336; now honored
+    // by the CPU tessellator's own clip stack too, see
+    // `tessellation::tessellate_primitives`'s doc) — plain left of the
+    // real highlight (any y), plain right of it (any y), plain above it
+    // (only within its own x-range), plain below it (same), and
+    // `selected_text_color` inside it — rather than overlaying a second
+    // full-width selected pass on top of an unclipped plain one, which
+    // would double-paint (and, for antialiased Slug coverage, visibly
+    // blend) every pixel under the highlight. Partitioning instead of
+    // overlaying keeps the recolor decision purely geometric — ink inside
+    // the real highlight rectangle paints selected, ink anywhere outside
+    // it (left, right, above, or below) paints exactly as it would
+    // unselected, regardless of glyph type (ordinary SFNT, Slug ellipsis,
+    // bitmap fallback, or any future case) — while still painting each
+    // pixel exactly once. #504 sixth follow-up review, fourth round: the
+    // five passes' actual physical boundaries are no longer computed
+    // here at all — every one carries the *same*, unrounded
+    // `highlight_rect`, and `render::apply_clip_primitive` derives each
+    // pass's own box from it and the active ancestor's own resolved box
+    // (see that function's doc for the three-rule model: containment,
+    // selection snapping, and these passes). This is what makes the
+    // "fringe" pixel between an ancestor's own rounding and the
+    // selection's snapped boundary paint plain rather than either
+    // double-painting or going undrawn: the plain-left/-right passes'
+    // own far/near edge is the *same* snapped value the selected pass
+    // uses, so whichever one the ancestor's box doesn't already exclude
+    // picks it up.
     match highlight_rect.filter(|r| r.size.width > 0.0 && r.size.height > 0.0) {
         Some(highlight_rect) => {
-            let full_y0 = highlight_rect.origin.y - CLIP_MARGIN;
-            let full_height = highlight_rect.size.height + 2.0 * CLIP_MARGIN;
+            use crate::types::SelectionPass;
 
-            scene.push_clip_exact(Rect::new(
-                Point::new(highlight_rect.origin.x - CLIP_MARGIN, full_y0),
-                Size::new(CLIP_MARGIN, full_height),
-            ));
+            scene.push_selection_pass(highlight_rect, SelectionPass::PlainLeft);
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_clip_exact(Rect::new(
-                Point::new(highlight_rect.width_end(), full_y0),
-                Size::new(CLIP_MARGIN, full_height),
-            ));
+            scene.push_selection_pass(highlight_rect, SelectionPass::PlainRight);
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_clip_exact(Rect::new(
-                Point::new(highlight_rect.origin.x, full_y0),
-                Size::new(highlight_rect.size.width, CLIP_MARGIN),
-            ));
+            scene.push_selection_pass(highlight_rect, SelectionPass::Top);
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_clip_exact(Rect::new(
-                Point::new(highlight_rect.origin.x, highlight_rect.height_end()),
-                Size::new(highlight_rect.size.width, CLIP_MARGIN),
-            ));
+            scene.push_selection_pass(highlight_rect, SelectionPass::Bottom);
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_clip_exact(highlight_rect);
+            scene.push_selection_pass(highlight_rect, SelectionPass::Selected);
+            // Oversized relative to `highlight_rect` (#504 sixth
+            // follow-up review, fourth round) so the GPU scissor — not
+            // this quad's own logical bounds — is the only thing that
+            // determines its visible pixel footprint: the Selected
+            // pass's own scissor is `highlight_rect`'s *snapped*
+            // physical box (Rule 2), which this quad's un-snapped
+            // logical edges would otherwise disagree with by a
+            // fractional pixel.
+            const OVERSIZE_MARGIN: f32 = 10_000.0;
+            scene.quad(Quad {
+                rect: Rect::new(
+                    Point::new(
+                        highlight_rect.origin.x - OVERSIZE_MARGIN,
+                        highlight_rect.origin.y - OVERSIZE_MARGIN,
+                    ),
+                    Size::new(
+                        highlight_rect.size.width + 2.0 * OVERSIZE_MARGIN,
+                        highlight_rect.size.height + 2.0 * OVERSIZE_MARGIN,
+                    ),
+                ),
+                fill: style.selection_fill,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
             let selected_text_style = TextStyle {
                 color: style.selected_text_color,
                 ..text_style
@@ -595,25 +587,38 @@ mod tests {
 
         // Input box + selection highlight + caret bar.
         assert_eq!(quad_count(&scene), 3);
-        let selection_quad = scene
+        assert!(
+            scene.primitives.iter().any(
+                |p| matches!(p, Primitive::Quad(q) if q.fill == theme.input(true).selection_fill)
+            ),
+            "selection highlight quad present"
+        );
+        // The highlight's real (un-snapped, un-oversized) rect lives on
+        // the `Selected` pass's own `PushSelectionPass` primitive (#504
+        // sixth follow-up review, fourth round) — the `Quad` above is
+        // deliberately oversized, so its own geometry no longer bounds
+        // the real highlight.
+        let highlight_rect = scene
             .primitives
             .iter()
-            .filter_map(|p| match p {
-                Primitive::Quad(q) if q.fill == theme.input(true).selection_fill => Some(q),
+            .find_map(|p| match p {
+                Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
                 _ => None,
             })
-            .next()
-            .expect("selection highlight quad present");
-        assert!(selection_quad.rect.origin.x >= rect.origin.x);
-        assert!(selection_quad.rect.size.width > 0.0);
+            .expect("a PushSelectionPass(Selected) carrying the real highlight rect must exist");
+        assert!(highlight_rect.origin.x >= rect.origin.x);
+        assert!(highlight_rect.size.width > 0.0);
     }
 
     /// #504 sixth follow-up review: the structural fix paints the label up
     /// to five passes rather than attaching a `TextSelection` to one real
     /// label primitive — plain passes left/right/above/below of the real
     /// highlight, and a `selected_text_color` pass bracketed by a
-    /// `PushClip`/`PopClip` pair (#336) matching the real highlight quad
-    /// exactly. This checks that scene structure directly — glyph-type-
+    /// `PushSelectionPass`/`PopClip` pair (#336) carrying the real
+    /// highlight rect exactly (#504 sixth follow-up review, fourth round
+    /// — the actual physical boundary is derived from this rect
+    /// downstream in `render::apply_clip_primitive`, not recomputed
+    /// here). This checks that scene structure directly — glyph-type-
     /// agnostic by construction, since nothing here depends on how the
     /// value is actually rasterized.
     #[test]
@@ -641,20 +646,16 @@ mod tests {
             true,
         );
 
-        let highlight_rect = scene
-            .primitives
-            .iter()
-            .find_map(|p| match p {
-                Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
-                _ => None,
-            })
-            .expect("selection highlight quad present");
-
         let push_at = scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::PushClipExact(r) if *r == highlight_rect))
-            .expect("a PushClipExact matching the real highlight rect exactly must exist");
+            .position(|p| {
+                matches!(
+                    p,
+                    Primitive::PushSelectionPass(_, crate::types::SelectionPass::Selected)
+                )
+            })
+            .expect("a PushSelectionPass(Selected) carrying the real highlight rect must exist");
         let pop_at = scene.primitives[push_at..]
             .iter()
             .position(|p| matches!(p, Primitive::PopClip))
@@ -662,16 +663,24 @@ mod tests {
             .expect("the PushClip above must have a matching PopClip");
         assert_eq!(
             pop_at,
-            push_at + 2,
-            "the clip scope must bracket exactly one primitive: the \
-             selected-color label pass"
+            push_at + 3,
+            "the clip scope must bracket exactly two primitives: the \
+             oversized selection-fill quad (#504 sixth follow-up review, \
+             fourth round) and the selected-color label pass"
         );
 
-        let selected_text = match &scene.primitives[push_at + 1] {
+        match &scene.primitives[push_at + 1] {
+            Primitive::Quad(q) => assert_eq!(q.fill, style.selection_fill),
+            other => panic!(
+                "expected the oversized selection-fill quad right after \
+                 PushSelectionPass, got {other:?}"
+            ),
+        }
+        let selected_text = match &scene.primitives[push_at + 2] {
             Primitive::Text(t) => t,
             other => panic!(
-                "expected the selected-color label pass right after \
-                 PushClip, got {other:?}"
+                "expected the selected-color label pass right after the \
+                 selection-fill quad, got {other:?}"
             ),
         };
         assert_eq!(selected_text.content, "hello");
@@ -909,8 +918,13 @@ mod tests {
             FontId::BITMAP,
             false,
         );
+        // The `Quad`'s own rect is deliberately oversized relative to the
+        // real highlight (#504 sixth follow-up review, fourth round —
+        // see `text_field_editable`'s own doc) — the real, un-snapped
+        // logical highlight rect lives on the `Selected` pass's own
+        // `PushSelectionPass` primitive instead.
         let highlight_rect = scene.primitives.iter().find_map(|p| match p {
-            Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+            Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
             _ => None,
         });
         // Keeps the `PushClip`/`PopClip` markers bracketing the selected
@@ -925,7 +939,7 @@ mod tests {
                     p,
                     Primitive::Text(_)
                         | Primitive::PushClip(_)
-                        | Primitive::PushClipExact(_)
+                        | Primitive::PushSelectionPass(_, _)
                         | Primitive::PopClip
                 )
             })
@@ -1022,14 +1036,19 @@ mod tests {
             FontId::BITMAP,
             false,
         );
+        // The real (un-snapped, un-oversized) highlight rect lives on the
+        // `Selected` pass's own `PushSelectionPass` primitive (#504 sixth
+        // follow-up review, fourth round) — the selection-fill `Quad` is
+        // deliberately oversized, so its own geometry no longer bounds
+        // the real highlight.
         let selection_quad = scene
             .primitives
             .iter()
             .find_map(|p| match p {
-                Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => Some(*r),
                 _ => None,
             })
-            .expect("selection highlight quad present");
+            .expect("a PushSelectionPass(Selected) carrying the real highlight rect must exist");
         // Keeps the `PushClip`/`PopClip` markers bracketing the selected
         // pass alongside the `Text` primitives (#504 sixth follow-up
         // review) — dropping them would tessellate that pass fully
@@ -1042,7 +1061,7 @@ mod tests {
                     p,
                     Primitive::Text(_)
                         | Primitive::PushClip(_)
-                        | Primitive::PushClipExact(_)
+                        | Primitive::PushSelectionPass(_, _)
                         | Primitive::PopClip
                 )
             })
@@ -1139,11 +1158,6 @@ mod tests {
                 font_id,
                 false,
             );
-            let highlight_rect = scene.primitives.iter().find_map(|p| match p {
-                Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
-                _ => None,
-            });
-
             let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
             let expanded = crate::slug_text::expand_slug_text(
                 &scene.primitives,
@@ -1154,15 +1168,22 @@ mod tests {
                 &mut cache,
             );
 
-            let mut clip_stack: Vec<Rect> = Vec::new();
+            // #504 sixth follow-up review, fourth round: every one of the
+            // five selection passes carries the *same* highlight rect
+            // now (`Primitive::PushSelectionPass`) — only the
+            // `SelectionPass` tag tells them apart, so the stack tracks
+            // that instead of comparing rects. `None` marks an ordinary
+            // `PushClip` scope (not a selection pass at all).
+            let mut clip_stack: Vec<Option<crate::types::SelectionPass>> = Vec::new();
             for primitive in &expanded {
                 match primitive {
-                    Primitive::PushClip(r) | Primitive::PushClipExact(r) => clip_stack.push(*r),
+                    Primitive::PushClip(_) => clip_stack.push(None),
+                    Primitive::PushSelectionPass(_, pass) => clip_stack.push(Some(*pass)),
                     Primitive::PopClip => {
                         clip_stack.pop();
                     }
                     Primitive::SlugGlyph(g) => {
-                        if clip_stack.last() == highlight_rect.as_ref() {
+                        if clip_stack.last() == Some(&Some(crate::types::SelectionPass::Selected)) {
                             saw_selected = true;
                             assert_eq!(
                                 g.color,
@@ -1784,14 +1805,24 @@ mod tests {
                         font_id,
                         false,
                     );
-                    let highlight = scene
-                        .primitives
-                        .iter()
-                        .find_map(|p| match p {
-                            Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
-                            _ => None,
-                        })
-                        .expect("a selection must produce a highlight quad");
+                    // The real (un-snapped, un-oversized) highlight rect
+                    // lives on the `Selected` pass's own
+                    // `PushSelectionPass` primitive (#504 sixth follow-up
+                    // review, fourth round) — the selection-fill `Quad`
+                    // is deliberately oversized. A selection that lands
+                    // entirely beyond the visible/truncated text clamps
+                    // both its edges to the same `max_x`, legitimately
+                    // producing no highlight at all (nothing to select is
+                    // visible) — skip that pair rather than treat it as a
+                    // failure.
+                    let Some(highlight) = scene.primitives.iter().find_map(|p| match p {
+                        Primitive::PushSelectionPass(r, crate::types::SelectionPass::Selected) => {
+                            Some(*r)
+                        }
+                        _ => None,
+                    }) else {
+                        continue;
+                    };
 
                     // Keeps the `PushClip`/`PopClip` markers alongside the
                     // `Text` passes (#504 sixth follow-up review) — see
@@ -1807,7 +1838,7 @@ mod tests {
                                 p,
                                 Primitive::Text(_)
                                     | Primitive::PushClip(_)
-                                    | Primitive::PushClipExact(_)
+                                    | Primitive::PushSelectionPass(_, _)
                                     | Primitive::PopClip
                             )
                         })
@@ -1930,11 +1961,18 @@ mod tests {
                         FontId::BITMAP,
                         false,
                     );
+                    // The real (un-snapped, un-oversized) highlight rect
+                    // lives on the `Selected` pass's own
+                    // `PushSelectionPass` primitive (#504 sixth follow-up
+                    // review, fourth round).
                     let highlight = scene
                         .primitives
                         .iter()
                         .find_map(|p| match p {
-                            Primitive::Quad(q) if q.fill == style.selection_fill => Some(q.rect),
+                            Primitive::PushSelectionPass(
+                                r,
+                                crate::types::SelectionPass::Selected,
+                            ) => Some(*r),
                             _ => None,
                         })
                         .expect("a selection must produce a highlight quad");
@@ -1946,7 +1984,7 @@ mod tests {
                                 p,
                                 Primitive::Text(_)
                                     | Primitive::PushClip(_)
-                                    | Primitive::PushClipExact(_)
+                                    | Primitive::PushSelectionPass(_, _)
                                     | Primitive::PopClip
                             )
                         })

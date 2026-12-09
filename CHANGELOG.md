@@ -430,6 +430,97 @@ breaking changes can land on minor bumps).
   `Primitive` (ADR 0006's "retained escape hatch" for a custom renderer
   backend) needs a new arm.
 
+  **A fourth round, superseding the third's tie-break entirely:** that
+  round's "on an exact tie, the ancestor's value *and* mode win outright"
+  rule is what produced this round's own two findings — a nested clip
+  escaping its ancestor by a physical pixel (exactly the case the third
+  round's own changelog entry above flagged as "confirmed unreachable
+  today" and left unfixed), and selected ink painting past the
+  highlight's own boundary. Both traced back to one design mistake:
+  ancestor-contains-child (a `TextField` nested inside a `ScrollArea`'s
+  clip) and these-five-passes-partition-a-region are not the same
+  relationship, and sharing one tie-breaking rule between them was
+  fragile by construction — a new counterexample surfaced in each of the
+  three previous rounds. Replaced with three separate rules, with no
+  cross-clip tie logic anywhere:
+  1. **Containment**: every clip ([`Primitive::PushClip`], the only
+     clip-pushing primitive left for ordinary nesting) rounds its own
+     logical edges to physical pixels independently (floor the near
+     edge, ceil the far edge — `render::outward_box`), *never* inheriting
+     a mode from its ancestor, then intersects the result with the
+     ancestor's own already-physical box via plain `f32::max`/`f32::min`
+     on the edges (`render::PhysEdges::intersect`). `child ⊆ ancestor`
+     then holds by construction — a set intersection is always a subset
+     of both operands — with no special case for a tie, and no
+     "confirmed unreachable today" caveat needed: the previously-flagged
+     containment gap cannot occur for *any* pairing anymore, not just the
+     ones this crate happens to construct today.
+  2. **Selection snapping**: a `TextField`'s highlight's four logical
+     edges snap to physical pixels exactly once, via a pixel-center rule
+     (`render::snap_to_pixel_center`: physical pixel `i` is selected iff
+     its center `i + 0.5` falls inside `[start_logical * dpr, end_logical
+     * dpr)`) — not the floor/ceil `outward_box` uses for ordinary
+     containment, which is what let the third round's selected pass
+     disagree with its own highlight's actual pixel-center boundary. At
+     1.25x, a boundary at logical `x = 23` has pixel center `28.75`,
+     which snaps to physical `29` — *not* `28`, the value `Outward`
+     rounding (or the third round's "ties go to the ancestor") would
+     have produced.
+  3. **Passes**: each of a `TextField`'s five passes — now pushed via a
+     single new primitive, `Primitive::PushSelectionPass(Rect,
+     SelectionPass)`, carrying the *same*, un-pre-snapped highlight rect
+     every time, tagged only by which of the five slices
+     (`PlainLeft`/`PlainRight`/`Top`/`Bottom`/`Selected`) it represents —
+     builds its own box directly from the ancestor's own resolved edges
+     and the shared snapped boundaries (`render::selection_pass_box`).
+     By construction these five intervals are pairwise disjoint and
+     their union is exactly the ancestor, with no overlap, no gap, and
+     no coincidence-tie-breaking needed; an empty pass (e.g. a selection
+     flush against the ancestor's own edge) is a normal, non-special-
+     cased outcome. The "fringe" pixel between an ancestor's own
+     rounding and the selection's snapped boundary (physical `28` in the
+     example above) now reliably paints the ordinary plain text color —
+     not dropped, not double-painted, not left wrongly selected — because
+     the plain-left pass's own far edge is the *same* shared snapped
+     value the selected pass's near edge uses, so whichever one the
+     ancestor's box doesn't already exclude picks it up automatically.
+
+  `Primitive::PushClipExact`/`Scene::push_clip_exact`/`ClipRounding`
+  (the third round's second rounding mode, which made nesting fragile
+  round after round) are deleted outright rather than kept alongside the
+  new primitive — nothing outside `text_field_editable`'s own five
+  passes ever used it (grepped, not assumed), and `apply_clip_primitive`
+  now resolves every clip's physical box at *push* time (passing the
+  frame's device-pixel ratio and target size through on all three real
+  dispatch paths, the backdrop composite site, and the offscreen
+  capture's `Image` arm — previously deferred to draw time), rather than
+  deferred, so there is no second rounding mode left for a future round
+  to conflate with the first. Verified against a parameterized sweep
+  (`render::tests::
+  text_field_selection_clip_sweep_satisfies_containment_partition_and_pixel_center_invariants`)
+  covering every DPR in `{1, 1.25, 1.5, 1.75, 2, 2.5, 3}` plus three
+  mismatched-axis ratios, the field's own logical position stepped by
+  0.05 across 3px, a fractional scroll-style translation on the other
+  axis, and an ancestor clip swept across both coincident and non-
+  coincident positions relative to the highlight — asserting containment,
+  pairwise-disjoint-and-ancestor-covering passes, and the selected pass's
+  pixel-center subset invariant on every point, including this round's
+  own two named repros directly. A synthetic fixture from the third
+  round's own test suite (two clips that only *touch*, one's far edge
+  exactly equal to the other's near edge) now narrows to a real, if thin,
+  physical box (e.g. `[26, 27)`) rather than "nothing to draw" — a
+  legitimate behavior change following directly from Rule 1's
+  independent-then-intersect construction (outward rounding genuinely
+  covers that shared pixel from both sides), not a regression, so that
+  test is deleted rather than special-cased.
+
+  **Breaking (on top of the breaking change above):** `Primitive::
+  PushClipExact` is removed again, replaced by `Primitive::
+  PushSelectionPass(Rect, SelectionPass)` and a new public `SelectionPass`
+  enum — an external consumer exhaustively matching on `Primitive` needs
+  another arm update; `Scene::push_clip_exact` is replaced by `Scene::
+  push_selection_pass`.
+
   Verified structurally (CPU-only: every tessellated vertex checked
   against the real highlight rect on both axes, across bitmap, Slug,
   and bitmap-fallback lanes, plus two `scissor_rect_px` tests driven by
