@@ -466,7 +466,6 @@ fn light_theme() -> WgpuTheme {
     // unchanged for the active label — hover never recolors the label.
     t.button_default_active_fill = t.button_default_idle_fill.multiply_alpha(0.9);
     t.button_default_active_label = t.button_default_idle_label;
-    t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
     // #424/#520: `WgpuTheme::default()`'s own `input_focus_stroke` is now
     // `primary_ring` too (#520), but this light palette still needs its
     // own override here — this function sets `primary_ring` (just above,
@@ -482,22 +481,23 @@ fn light_theme() -> WgpuTheme {
     // #471/#504: `WgpuTheme::default()`'s `input_selection_fill` mirrors
     // `primary` (a near-white light-gray, fine as a highlight against
     // the dark palette's own dark `card_fill`); against this light
-    // palette's near-white `input_active_fill`, that same near-white
-    // tint stayed invisible even mid-selection — the same symptom #424
-    // fixed for the focus-stroke border. Unlike #424's fix, this does
-    // *not* reuse `primary_ring`: real shadcn's light-mode selection
-    // recipe (`selection:bg-primary`, see shadcn.html's pinned
-    // `Input`/`TextField` class list) is light mode's own `--primary`,
-    // a near-black `oklch(0.205 0 0)` — not a mid-gray ring color. Set
-    // to `t.primary`'s own (now-correct, #504) value explicitly rather
-    // than left to track it, matching #471's split: a theme can still
-    // override just the selection color without recoloring `primary`'s
-    // many other, non-selection consumers. `WgpuTheme::input` resolves
-    // this fill *solid* (#504 removed its old `multiply_alpha(0.4)`
-    // dampening) and separately recolors the selected glyphs to
-    // `primary_foreground` — shadcn's real `::selection` pairs a solid
-    // block background with inverted text, not a translucent tint over
-    // unchanged text.
+    // palette's own near-white `surface`/`card_fill` (shown through the
+    // Input's transparent `bg-transparent` fill, #540), that same
+    // near-white tint stayed invisible even mid-selection — the same
+    // symptom #424 fixed for the focus-stroke border. Unlike #424's
+    // fix, this does *not* reuse `primary_ring`: real shadcn's
+    // light-mode selection recipe (`selection:bg-primary`, see
+    // shadcn.html's pinned `Input`/`TextField` class list) is light
+    // mode's own `--primary`, a near-black `oklch(0.205 0 0)` — not a
+    // mid-gray ring color. Set to `t.primary`'s own (now-correct, #504)
+    // value explicitly rather than left to track it, matching #471's
+    // split: a theme can still override just the selection color
+    // without recoloring `primary`'s many other, non-selection
+    // consumers. `WgpuTheme::input` resolves this fill *solid* (#504
+    // removed its old `multiply_alpha(0.4)` dampening) and separately
+    // recolors the selected glyphs to `primary_foreground` — shadcn's
+    // real `::selection` pairs a solid block background with inverted
+    // text, not a translucent tint over unchanged text.
     t.input_selection_fill = t.primary;
     t.surface_sunken = Color::rgba(0.95, 0.95, 0.94, 1.0);
     // #485: this light-mode override pre-dates #426, which made
