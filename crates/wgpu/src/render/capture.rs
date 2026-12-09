@@ -100,16 +100,22 @@ pub fn capture_scene_rgba(
 ///
 /// `clear_color`: the sRGB color (linearized internally the same way
 /// [`super::native_clear_color`] already is) `offscreen` clears to before
-/// either lane draws, or `None` for [`capture_scene_rgba`]'s own fixed,
-/// theme-independent dark app background. A caller capturing a themed
-/// scene that has no windowed/embedded "page" of its own behind it (#542 —
-/// `examples/wgpu-screenshot`'s `shadcn-parity-screenshot` binary) should
-/// pass the active `WgpuTheme`'s own `tokens.surface` (forced opaque) here
-/// instead: that's the one color a real browser canvas pane's own page
-/// background and this capture can actually agree on, so idle/disabled
-/// chrome dims and composites against the same backdrop either path
-/// renders over, rather than this crate's unrelated native-window chrome
-/// color.
+/// either lane draws, or `None` for [`capture_scene_rgba`]'s own default —
+/// the library default theme's own `tokens.surface` (#549 follow-up
+/// review: this used to fall back to this crate's unrelated, fixed,
+/// theme-independent `native_clear_color` dark literal, which — once
+/// `WgpuTheme::default()` became light — left a caller who captures
+/// default-themed content and never overrides this with near-invisible
+/// dark-on-dark text, the very bug the theme flip exists to fix). A
+/// caller capturing a scene themed with something *other* than the
+/// library default, that has no windowed/embedded "page" of its own
+/// behind it (#542 — `examples/wgpu-screenshot`'s `shadcn-parity-screenshot`
+/// binary) should still pass that active `WgpuTheme`'s own `tokens.surface`
+/// (forced opaque) here explicitly: that's the one color a real browser
+/// canvas pane's own page background and this capture can actually agree
+/// on, so idle/disabled chrome dims and composites against the same
+/// backdrop either path renders over, rather than some other theme's
+/// surface color.
 pub fn capture_scene_rgba_with_slug_weights(
     offscreen: &OffscreenRenderer,
     scene: &Scene,
@@ -120,7 +126,7 @@ pub fn capture_scene_rgba_with_slug_weights(
     clear_color: Option<crate::types::Color>,
 ) -> Result<Vec<u8>, OffscreenError> {
     let (width, height) = offscreen.size();
-    let clear = clear_color.unwrap_or_else(super::native_clear_color);
+    let clear = clear_color.unwrap_or_else(super::default_theme_surface);
     let [r, g, b, a] = clear.to_linear_rgba();
     offscreen.clear(wgpu::Color {
         r: r as f64,
@@ -453,9 +459,15 @@ mod tests {
             // so it still shows the sRGB-encoded clear color — the same
             // round-trip-through-an-8-bit-texture tolerance `offscreen`'s
             // own tests don't need (their clear colors are 0.0/1.0 fixed
-            // points; `clear_color()` is not).
+            // points; `default_theme_surface()` is not). `None`'s own
+            // fallback is `default_theme_surface()` (#549 follow-up review
+            // — the library default theme's own `tokens.surface`, not this
+            // crate's old, unrelated, fixed `native_clear_color` literal),
+            // so the expected channel is computed from that live value
+            // rather than a hand-picked literal that would go stale the
+            // next time the catalog's own background token changes.
             let background = texel(&pixels, 48, 32);
-            let expected = (0.09_f32 * 255.0).round() as i32;
+            let expected = (crate::render::default_theme_surface().r * 255.0).round() as i32;
             assert!(
                 (background[0] as i32 - expected).abs() <= 2,
                 "background red channel {} must be close to the clear color's \
@@ -684,10 +696,12 @@ mod tests {
         /// param must actually reach `offscreen.clear` — this is the one new
         /// capability `examples/wgpu-screenshot`'s `shadcn-parity-screenshot`
         /// binary depends on (clearing to a themed `WgpuTheme::tokens.surface`
-        /// instead of this crate's fixed `native_clear_color`, so a themed
-        /// capture's idle/disabled chrome composites against the same
-        /// background it's actually drawn over — see that binary's own
-        /// `page_background` doc comment). Pure white/black are fixed points
+        /// that may differ from the library *default* theme's own surface —
+        /// `None`'s own fallback, see [`capture_scene_rgba_with_slug_weights`]'s
+        /// own doc — so a themed capture's idle/disabled chrome composites
+        /// against the same background it's actually drawn over, see that
+        /// binary's own `page_background` doc comment). Pure white/black are
+        /// fixed points
         /// of the sRGB OETF (same reasoning the test above's own red/blue
         /// quad comment gives), so a round-trip through the 8-bit offscreen
         /// texture can assert an exact match, not a tolerance band.
@@ -711,7 +725,7 @@ mod tests {
                 texel(&white, W / 2, H / 2),
                 [255, 255, 255, 255],
                 "an explicit white clear_color must actually reach the offscreen clear, \
-                 not this crate's own fixed native_clear_color"
+                 not silently fall back to this function's own None default"
             );
 
             let black = capture_scene_rgba_with_slug_weights(

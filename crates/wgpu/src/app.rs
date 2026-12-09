@@ -3116,9 +3116,12 @@ impl ApplicationHandler for WgpuApp {
                     renderer
                 };
                 // #549 review: sync the freshly constructed renderer's clear
-                // color to the active theme's own `surface` right away,
-                // rather than leaving it on the fixed `native_clear_color`
-                // default — see `Renderer::clear_color`'s own doc comment.
+                // color to this app's *own* theme right away — `Renderer::
+                // new`'s own un-overridden default is the library default
+                // theme's surface (#549 follow-up review), which won't
+                // match `self.theme` for any app that sets a non-default
+                // theme before its first window — see `Renderer::
+                // clear_color`'s own doc comment.
                 let mut renderer = renderer;
                 renderer.set_clear_color(self.theme.tokens.surface);
                 self.state = Some(WgpuAppState { window, renderer });

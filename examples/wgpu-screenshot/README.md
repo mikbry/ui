@@ -140,9 +140,10 @@ content measurement the real wasm canvas path already uses
 (`crates/web/src/canvas.rs`'s `CanvasApp::rebuild_and_render`) — not a
 guessed fixed size.
 
-Unlike this crate's own gallery sections above (which lean on `WgpuApp`'s
-fixed, theme-independent `native_clear_color` — there is no "page" behind a
-real native window), this binary clears to — and bakes disabled-dim
+Like this crate's own gallery sections above (#549: both now clear to the
+app's own `theme().tokens.surface` explicitly, rather than `WgpuApp`'s
+fixed, theme-independent `native_clear_color` of old — there is no "page"
+behind a real native window), this binary clears to — and bakes disabled-dim
 composites against (`WalkOptions::root_backdrop`) — each theme's own
 `tokens.surface`, forced opaque: the exact sRGB conversion of shadcn's real
 `tokens.css` `--background` for that mode. That is the one background color

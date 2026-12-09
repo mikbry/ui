@@ -557,7 +557,19 @@ pub struct ThemeTokens {
     pub button_secondary_idle_fill: Color,
     pub button_ghost_idle_fill: Color,
     pub button_ghost_active_fill: Color,
-    /// Dark caption color painted on top of an active/primary fill.
+    /// Caption text color painted on top of an active/primary fill — must
+    /// contrast with [`Self::primary`], not with the page background, so
+    /// each theme picks whichever polarity actually contrasts with its own
+    /// `primary` (`dark()`'s `primary` is near-white, so this is near-black
+    /// there; `light()`'s `primary` is near-black, so this is near-white
+    /// there — #549 follow-up review: a flat literal shared between both
+    /// constructors read fine against `dark()`'s own `primary` but was
+    /// effectively invisible against `light()`'s, the same "copied a
+    /// dark-mode-shaped literal into light() unchanged" bug class as
+    /// `glass_solid_fill`/`glass_tint`, see [`WgpuTheme::light`]'s own doc).
+    /// Currently unreached by any in-tree renderer ([`WgpuTheme::
+    /// text_style_active`]'s own doc), but public API, so a caller who does
+    /// reach it must not get a silently invisible result either.
     pub caption_on_primary: Color,
     /// Brighter fill used by a selected [`CardStyle`] — an "elevated
     /// surface" tone. `InputStyle` no longer has a focus-only fill variant
@@ -1384,6 +1396,9 @@ impl WgpuTheme {
     /// the dark glass panel's near-black tone under the *light* theme too,
     /// unreadable against light mode's own near-black text. Given its own
     /// light-compatible tone instead (see that field's own comment below).
+    /// `caption_on_primary` is the same shape of bug (a flat hand literal,
+    /// correct against `dark()`'s own near-white `primary` but not against
+    /// this constructor's near-black one) — see its own field comment.
     pub fn light() -> Self {
         let colors = ColorTokens::light();
         let primary = oklch_to_color(colors.primary);
@@ -1424,7 +1439,15 @@ impl WgpuTheme {
             button_secondary_idle_fill: Color::rgba(0.93, 0.93, 0.92, 1.0),
             button_ghost_idle_fill: Color::rgba(0.93, 0.93, 0.92, 0.0),
             button_ghost_active_fill: Color::rgba(0.88, 0.88, 0.87, 1.0),
-            caption_on_primary: Color::rgba(0.10, 0.10, 0.10, 1.0),
+            // #549 follow-up review: `dark()`'s near-black
+            // `Color::rgba(0.10, 0.10, 0.10, 1.0)` literal contrasts with
+            // its own near-white `primary`, but copied unchanged here it
+            // read as near-black-on-near-black (this constructor's
+            // `primary` is near-black) — effectively invisible. Derived
+            // from `primary_foreground` (the token that already exists
+            // specifically to contrast with `primary`) instead of a second
+            // hand-picked literal.
+            caption_on_primary: primary_foreground,
             card_selected_fill: Color::rgba(0.90, 0.90, 0.89, 1.0),
             input: oklch_to_color(colors.input),
             // shadcn's `bg-transparent dark:bg-input/30` recipe is
@@ -3599,6 +3622,23 @@ mod tests {
         (lighter + 0.05) / (darker + 0.05)
     }
 
+    /// `fg` composited over `bg` the way this renderer actually paints it —
+    /// in **linear** light (ADR 0006's own blend-space contract), not a
+    /// naive sRGB-space lerp — then re-encoded to sRGB so
+    /// [`wcag_contrast_ratio`] (which expects display-space channels, same
+    /// as its own callers' other inputs) can compare the *painted* result
+    /// against `bg`, not `fg`'s own undiminished color. Composite-blind
+    /// contrast math would pass a translucent `fg` that reads fine at full
+    /// alpha but washes out once actually blended at its real alpha.
+    fn composite_over(fg: Color, bg: Color) -> Color {
+        let blend = |fg_c: f32, bg_c: f32| -> f32 {
+            let out_linear = crate::types::srgb_to_linear(fg_c) * fg.a
+                + crate::types::srgb_to_linear(bg_c) * (1.0 - fg.a);
+            crate::types::linear_to_srgb(out_linear)
+        };
+        Color::rgba(blend(fg.r, bg.r), blend(fg.g, bg.g), blend(fg.b, bg.b), 1.0)
+    }
+
     #[test]
     fn glass_solid_fill_contrasts_with_its_own_themes_text() {
         const WCAG_AA_NORMAL_TEXT: f32 = 4.5;
@@ -3608,13 +3648,43 @@ mod tests {
                 ("title_style", theme.title_style().color),
                 ("body_style", theme.body_style().color),
             ] {
-                let ratio = wcag_contrast_ratio(solid_fill, text_color);
+                let painted = composite_over(text_color, solid_fill);
+                let ratio = wcag_contrast_ratio(solid_fill, painted);
                 assert!(
                     ratio >= WCAG_AA_NORMAL_TEXT,
-                    "{label}'s text color must contrast with glass_solid_fill \
-                     (got ratio {ratio}, need >= {WCAG_AA_NORMAL_TEXT})"
+                    "{label}'s text color (composited at its own alpha) must contrast with \
+                     glass_solid_fill (got ratio {ratio}, need >= {WCAG_AA_NORMAL_TEXT})"
                 );
             }
+        }
+    }
+
+    /// #549 follow-up review: `caption_on_primary` was a flat literal
+    /// shared between `dark()`/`light()` that happened to contrast with
+    /// `dark()`'s own `primary` (near-white) but not `light()`'s (near-
+    /// black) — the same bug class `glass_solid_fill_contrasts_with_its_
+    /// own_themes_text` guards against, but for a *different* token pair,
+    /// so it needs its own guard. Covers both themes, not just the one that
+    /// broke, so a future change to either side can't silently regress the
+    /// other the same way again. Composites `text_style_active(Caption)`'s
+    /// real painted color (`caption_on_primary.with_alpha(0.85)`, not the
+    /// raw token) over `primary`, matching how a reviewer actually measured
+    /// this regression (dark: ~4.74:1; light, pre-fix: ~1.02:1) — the raw,
+    /// uncomposited token pair reads a much wider (and misleadingly safe)
+    /// margin than what's actually painted.
+    #[test]
+    fn caption_on_primary_contrasts_with_primary_in_both_themes() {
+        const WCAG_AA_NORMAL_TEXT: f32 = 4.5;
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            let primary = theme.tokens.primary;
+            let caption = theme.text_style_active(TextVariant::Caption).color;
+            let painted = composite_over(caption, primary);
+            let ratio = wcag_contrast_ratio(primary, painted);
+            assert!(
+                ratio >= WCAG_AA_NORMAL_TEXT,
+                "caption_on_primary (composited at its own alpha) must contrast with primary \
+                 (got ratio {ratio}, need >= {WCAG_AA_NORMAL_TEXT})"
+            );
         }
     }
 

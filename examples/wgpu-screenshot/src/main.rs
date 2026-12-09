@@ -192,15 +192,18 @@ where
         device_type: format!("{:?}", info.device_type),
     };
 
-    // #549: clear to the app's own `surface` (forced opaque), not the
-    // unrelated fixed `native_clear_color` fallback `capture_scene_rgba`
-    // defaults to — that fallback is a native-window chrome color, with no
-    // relationship to whatever theme `WgpuApp`'s `Default` actually built
-    // (previously *that* theme's own near-black `surface`, by coincidence
-    // close enough not to matter; now `WgpuTheme::light()`'s near-white
-    // one, so the mismatch became visible: page-level text some sections
-    // paint directly over bare canvas, like `Card`'s/`ScrollArea`'s own
-    // heading, would otherwise sit near-illegibly on a near-black clear).
+    // #549: clear to the app's own `surface` (forced opaque) explicitly,
+    // rather than relying on `capture_scene_rgba_with_slug_weights`'s own
+    // `None` default (the *library default* theme's surface, #549
+    // follow-up review — no relationship to whatever theme this specific
+    // `app` actually built, if it ever differs). Previously that default
+    // was a fixed, theme-independent native-window chrome color, close
+    // enough to this app's own then-dark default surface by coincidence
+    // not to matter; once the default flipped to `WgpuTheme::light()`'s
+    // near-white, the mismatch became visible: page-level text some
+    // sections paint directly over bare canvas, like `Card`'s/
+    // `ScrollArea`'s own heading, would otherwise sit near-illegibly on a
+    // near-black clear.
     let clear = mikui_wgpu::Color {
         a: 1.0,
         ..app.theme().tokens.surface
