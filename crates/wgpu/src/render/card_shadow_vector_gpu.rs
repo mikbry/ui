@@ -20,14 +20,13 @@
 //! so a future edit can't silently shrink it back down.
 //!
 //! Renders the real `components::card` entry point (not a hand-built
-//! `Shadow`) with `WgpuTheme::default().card_elevated()` — the same style
+//! `Shadow`) with `WgpuTheme::card_elevated()` — the same style
 //! `walker.rs`'s `render_card` resolves for a real `Card` node — through
 //! #106's offscreen Lavapipe harness, over a white clear (the light-theme
-//! contrast case `examples/shadcn-parity`'s own `canvas_demo::light_theme`
-//! paints, and the one where #430's fix is actually measurable — see
-//! `card_shadow`'s own doc comment for why the dark default's near-black
-//! `surface` makes a *black* shadow a much weaker signal no matter the
-//! alpha).
+//! contrast case `WgpuTheme::light()` paints, and the one where #430's fix
+//! is actually measurable — see `card_shadow`'s own doc comment for why a
+//! dark theme's near-black `surface` makes a *black* shadow a much weaker
+//! signal no matter the alpha).
 //!
 //! #442 adds the dark-theme counterpart: `WgpuTheme::card_elevated` now
 //! re-derives the shadow's color from `surface`'s own luma
@@ -237,19 +236,20 @@ fn render_real_card_elevated(theme: &WgpuTheme, rect: Rect, clear: wgpu::Color) 
     render_scene(&scene, clear)
 }
 
-/// `WgpuTheme::default()` is the *dark* palette (`surface` near-black) —
-/// #442 made `card_elevated()`'s shadow color depend on `surface`'s own
-/// luma, so a light-theme pixel test can no longer reuse `default()` as a
-/// stand-in the way it could when the shadow was always a static black
-/// literal. Mirrors `examples/shadcn-parity`'s own `canvas_demo::
-/// light_theme` (only the one field this derivation reads) — pure white
-/// (`1.0, 1.0, 1.0`), not the near-white `(0.98, 0.98, 0.97)` this used
-/// before #499, which changed that example's own `light_theme` to match
-/// `tokens.css`'s `--background: oklch(1 0 0)` and its own `card_fill`
-/// (already pure white). Using the stale value here would test a
-/// background this crate no longer actually ships anywhere.
+/// Starts from `WgpuTheme::dark()` (#442 made `card_elevated()`'s shadow
+/// color depend on `surface`'s own luma, so a light-theme pixel test can
+/// no longer reuse a plain theme as a stand-in the way it could when the
+/// shadow was always a static black literal) and overrides only `surface`
+/// to pure white — every other token (`card_fill`, `card_border`,
+/// `card_shadow`'s alpha, …) deliberately stays `dark()`'s own value, so
+/// this isolates "what does `elevation_shadow_color` do when `surface` is
+/// light" from "what does a real light theme look like" (see
+/// `card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_
+/// symmetric_halo`'s own doc comment, which relies on this). Pure white
+/// (`1.0, 1.0, 1.0`) mirrors `WgpuTheme::light()`'s own `surface`
+/// (`tokens.css`'s `--background: oklch(1 0 0)`).
 fn light_surface_theme() -> WgpuTheme {
-    let mut theme = WgpuTheme::default();
+    let mut theme = WgpuTheme::dark();
     theme.tokens.surface = Color::rgba(1.0, 1.0, 1.0, 1.0);
     theme
 }
@@ -285,9 +285,11 @@ fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
 fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo() {
     let rect = test_rect();
     // A light `surface` (#442 made the derived shadow color depend on it) —
-    // `WgpuTheme::default()` is the *dark* palette and would now resolve to
-    // the other (white-overlay) branch, defeating this test's "black
-    // shadow over a light surface" premise.
+    // `WgpuTheme::dark()` (what `light_surface_theme()` starts from) has a
+    // near-black `surface` and would resolve to the other (white-overlay)
+    // branch there, defeating this test's "black shadow over a light
+    // surface" premise; `light_surface_theme()` overrides just that one
+    // field.
     let theme = light_surface_theme();
     let shadows = theme
         .card_elevated()
@@ -412,18 +414,18 @@ fn card_shadow_is_a_near_invisible_bottom_weighted_sliver_not_a_symmetric_halo()
     );
 }
 
-/// #442: the dark default theme's `surface` is near-black
-/// (`rgb(10, 10, 10)`) — a black shadow over it is structurally
-/// invisible no matter how opaque (see `theme.rs`'s `card_shadow` doc and
+/// #442: `WgpuTheme::dark()`'s `surface` is near-black (`rgb(10, 10, 10)`)
+/// — a black shadow over it is structurally invisible no matter how
+/// opaque (see `theme.rs`'s `card_shadow` doc and
 /// `elevation_shadow_color`), so `card_elevated()` must now resolve to a
 /// **lighter**-than-background overlay there. Mirrors
 /// `card_shadow_paints_a_measurable_multi_pixel_halo` exactly, but clears
-/// to the real `WgpuTheme::default()` `surface` color instead of white,
-/// and asserts the halo is measurably *lighter*, not darker.
+/// to the real `WgpuTheme::dark()` `surface` color instead of white, and
+/// asserts the halo is measurably *lighter*, not darker.
 #[test]
 fn card_shadow_never_ties_or_exceeds_the_card_on_the_dark_default_surface() {
     let rect = test_rect();
-    let theme = WgpuTheme::default();
+    let theme = WgpuTheme::dark();
     let shadows = theme
         .card_elevated()
         .shadow
@@ -1059,7 +1061,7 @@ fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surfa
 
 #[test]
 fn layered_card_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surface() {
-    let theme = WgpuTheme::default();
+    let theme = WgpuTheme::dark();
     let tokens = theme
         .card_elevated()
         .shadow
@@ -1096,7 +1098,7 @@ fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_light_surf
 
 #[test]
 fn layered_panel_shadow_never_reads_fainter_in_the_spread_core_on_the_dark_surface() {
-    let theme = WgpuTheme::default();
+    let theme = WgpuTheme::dark();
     let token = theme.tokens.shadow;
     let [r, g, b, _] = theme.tokens.surface.to_linear_rgba();
     let clear = wgpu::Color {
@@ -1324,7 +1326,7 @@ fn shadow_falloff_sweep_is_continuous_and_monotonic_across_blur_offset_theme_and
     }
 
     let light = light_surface_theme();
-    let dark = WgpuTheme::default();
+    let dark = WgpuTheme::dark();
     let surfaces: [(&str, WgpuTheme); 2] = [("light", light), ("dark", dark)];
     let offsets = [0.0_f32, 0.25, 0.5];
 

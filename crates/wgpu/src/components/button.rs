@@ -1000,7 +1000,7 @@ mod tests {
     /// `composite_over`/`disabled_dim` use internally.
     #[test]
     fn disabled_dim_matches_group_opacity_from_first_principles() {
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         let style = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
         let backdrop = style.disabled_backdrop;
         let k = 0.5_f32;

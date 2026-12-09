@@ -8,10 +8,97 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **`mikui-wgpu`: `WgpuTheme::default()` is now shadcn/ui's light palette,
+  not dark (#549).** shadcn/ui's own convention — and
+  `examples/shadcn-parity`'s own `theme_for(None)` — is light-first; a
+  brand-new app built with mikui previously got dark mode with zero
+  configuration instead. `WgpuTheme::dark()` is the new explicit
+  constructor for the old default's dark palette. Both constructors now
+  source their shadcn-mapped color tokens (`primary`, `secondary`,
+  `muted`, `accent`, `destructive`, `border`, `input`, `ring`, …) from
+  `mikui-style`'s shared oklch catalog (#548) via a new
+  `oklch_to_color` conversion, rather than hand-picked/hand-converted
+  literals; `WgpuTheme::dark()` preserves this backend's existing
+  per-token alpha corrections exactly, so its *stored token values* are
+  byte-identical to the old default's (a new test proves this for 16
+  shadcn-mapped fields). The live oklch conversion isn't bit-identical to
+  the old hand-rounded f32 literals, though, so a handful of composited
+  (alpha-blended) pixels can land on a different final byte even when
+  their own token still quantizes to the same one: diffing a real native
+  (Metal) capture against the previously-committed one found 33,361 of
+  926,720 pixels (3.6%) differing by at most 6/255 per channel, all
+  within 3 contiguous regions matching solid button fills (e.g. the
+  secondary/destructive buttons), not scattered noise. Cosmetically
+  negligible (≤2.4% of full range) and not asserted on by any test, so
+  left as-is rather than chasing bit-parity with the old literals.
+  **This is a breaking change** for
+  `native-showcase`, `host-embed-wgpu`, `examples/wgpu-screenshot`'s
+  native component-gallery captures (regenerated in this PR), any other
+  consumer calling `WgpuTheme::default()` expecting the old dark
+  appearance, and any test asserting dark-specific color values against
+  the default theme; such tests should switch to `WgpuTheme::dark()`.
+  The C/Python bindings (`mikui-c`/`mikui-py`) are unaffected — neither
+  exposes a `wgpu` feature, so neither ever resolves
+  `mikui-wgpu`/`WgpuTheme` at all.
+  Four related fixes shipped in the same PR, all surfaced by the light
+  flip rather than pre-existing:
+  - A real window's `Renderer` (and the disabled-dim root backdrop it
+    feeds) cleared to a fixed, theme-unaware dark warm gray
+    (`native_clear_color`) every frame — harmless while the only built-in
+    theme was dark, but left page-level content with no panel/card behind
+    it (e.g. `native-showcase`'s own header text) nearly illegible once
+    the default flipped to light. `Renderer` now clears to (and
+    `root_backdrop_for_window_state` now claims) the active theme's own
+    `surface`, kept in sync on every `WgpuApp::set_theme`.
+  - The same gap reached two more **public** entry points a real
+    `WgpuApp` window doesn't go through: `Renderer::new`'s own
+    un-overridden default and `capture_scene_rgba`/
+    `capture_scene_rgba_with_slug_weights`'s `None` clear-color fallback
+    both also defaulted to `native_clear_color`, so any direct `Renderer`
+    or offscreen-capture consumer who renders default-themed content and
+    never overrides the clear color still hit the exact same bug. Both
+    now default to the *library default theme's* own `surface` instead;
+    `Renderer::set_clear_color` is now `pub` (was crate-private) so a
+    caller who needs to track some other theme can actually do so. Swept
+    every other `wgpu::LoadOp::Clear` site in `mikui-wgpu`/`mikui-web`
+    for the same hardcoded-dark-default shape; found none else (`mikui-
+    web`'s canvas path already clears to `self.theme.tokens.surface`).
+  - `glass_solid_fill`/`glass_tint` (the `GlassMode::Solid` opaque
+    fallback and `Blur`'s tint — no shadcn CSS-variable analogue) and
+    `caption_on_primary` (painted on top of `primary`, currently reached
+    by no in-tree renderer but public API) both stayed pinned to
+    `dark()`'s own hand literal in `light()` too — each read fine against
+    `dark()`'s own near-white `primary`/opaque-dark-panel look, but
+    `light()`'s near-black `primary` flipped the polarity, so any
+    consumer painting either (e.g. `host-embed-wgpu`'s pause/settings
+    overlay, which uses the library default, for the glass panel) got a
+    near-invisible result under the new light default. Measured (WCAG
+    contrast ratio, composited at each token's own real alpha in linear
+    light, matching this backend's own blend-space contract): glass
+    panel text 1.01 → 16.7; `caption_on_primary` on `primary` 1.02 →
+    14.7 (dark, unchanged by either fix: 4.74). Both now get their own
+    light-compatible tone, guarded by new WCAG-contrast-ratio regression
+    tests covering both themes (so a future change to either side can't
+    silently regress the other the same way again); the glass fix was
+    also visually confirmed by rendering the real `host-embed-wgpu`
+    pause and quit-confirm overlays offscreen.
+  - `UiBuilder::readonly_row`'s value text (`builder.rs`) was a third
+    instance of the same bug: a flat near-white literal
+    (`Color::rgba(0.98, 0.94, 0.88, 0.96)`) that read fine on `dark()`'s
+    own near-black card chrome but measured 1.12:1 contrast against
+    `light()`'s near-white one. Now derives from `tokens.surface_foreground`
+    (the same token `title_style` and other card-painted text already use)
+    instead, guarded by a new per-theme WCAG-contrast-ratio test. A full
+    sweep of `builder.rs`/`theme.rs`/`walker.rs` for any other
+    hardcoded-color-literal-outside-`dark()`/`light()`'s-own-constructors
+    found no further instance — every other literal is either inside
+    `dark()`'s own byte-preserved constructor, inside `light()`'s own
+    constructor (and already light-appropriate), a test fixture, or a
+    luminance-adaptive helper (`elevation_shadow_color`) that already
+    picks white-vs-black overlay from the actual surface passed in.
 - **`mikui-web`'s baked-in `styles.css` fallback colors now come from `mikui-style`'s shared light-mode token catalog instead of independently hand-picked hex approximations (#550).** Every `var(--token, fallback)` in `crates/web/styles.css` previously fell back to a guessed Tailwind-scale hex — most were already light-ish approximations (`--background`/`--card` to `#fff`, `--border`/`--input` to zinc-200 `#e4e4e7`, `--muted` to zinc-100 `#f4f4f5`), but `--ring` fell back to blue-500 `#3b82f6` even though shadcn's real `--ring` is a neutral gray (`oklch(0.708 0 0)`) in both themes — any consumer that didn't define its own `--ring` got a blue focus ring instead of shadcn's gray one, and `--destructive`'s red-600 `#dc2626` was a plausible-looking but inexact stand-in for shadcn's actual `oklch(0.577 0.245 27.325)`. Every fallback is now the literal `oklch(...)` value `mikui_style::ColorTokens::light()` carries for that token (`mikui-web` gained a test-only `mikui-style` dev-dependency), pinning this DOM backend's implicit (no-theme-CSS) default to exactly shadcn's light palette — matching `mikui-wgpu`'s own planned `mikui-style`-sourced default (#549, tracked separately) instead of two independently hand-picked copies that could drift from each other or from shadcn's pinned `tokens.css` again. `crates/web/src/lib.rs`'s new `style_drift` test module pins this going forward. This only changes the CSS *fallback* a browser paints when the host app supplies no theme CSS of its own (e.g. `examples/web-showcase`, which defines its own full `tokens.css`-sourced palette, is unaffected) — adding a live, host-overridable CSS custom-property mechanism (the way real shadcn/ui lets a page override `--primary` etc. at runtime) is a deliberate, separate scope cut, not covered here.
 
 - **`WebApp::new()` now actually defaults to light mode (#550).** Its `theme_mode` field was still initialized to `ThemeMode::System`, so a brand-new app with no saved preference on a dark-OS/dark-browser machine added the `.dark` body class unconditionally — making the fallback-literal change above moot on exactly the machines where it mattered most, since those `oklch(...)` light fallbacks only resolve once `.dark` ISN'T applied. The initial field is now `ThemeMode::Light`, and `load_theme_preferences`'s catch-all for an unrecognized stored value (corrupted `localStorage` data — `save_theme_preferences` never writes anything else) now falls back to `Light` too, for the same reason: neither case is an explicitly-saved preference. An explicitly saved `"system"` (or `"dark"`/`"light"`) is untouched and still wins, as `crates/web/tests/theme_default.rs`'s two browser tests confirm.
-
 - **`font-medium` is now parsed for generic `Text` nodes (#440).**
   `mikui_runtime::style::StyleClass::parse` gained a `font-medium` arm,
   setting a new `ResolvedStyle::font_medium: bool` field (mirroring

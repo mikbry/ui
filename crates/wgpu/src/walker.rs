@@ -6114,8 +6114,12 @@ mod tests {
     /// disabled blocker, mirroring `disabled_button_paints_dimmed_chrome_and_registers_a_blocker`.
     #[test]
     fn disabled_text_field_paints_dimmed_chrome_and_registers_a_disabled_blocker() {
+        // #549: the idle fill this test dims is the translucent
+        // `dark:bg-input/30` tint, which is dark-mode-only — the light
+        // default's idle fill is always fully transparent regardless of
+        // disabled state, so this exercises `WgpuTheme::dark()` explicitly.
         let idle = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
-        let idle_out = walk(&idle);
+        let idle_out = walk_with_theme(&idle, WgpuTheme::dark());
         let idle_quad = idle_out
             .scene
             .primitives
@@ -6128,7 +6132,7 @@ mod tests {
 
         let disabled =
             CoreMikui::new().child(mikui_core::components::TextField::new("hi").disabled(true));
-        let disabled_out = walk(&disabled);
+        let disabled_out = walk_with_theme(&disabled, WgpuTheme::dark());
         let disabled_quad = disabled_out
             .scene
             .primitives
@@ -6357,6 +6361,10 @@ mod tests {
     /// each hardcoded guess fixes one placement by breaking the other.
     #[test]
     fn text_field_idle_fill_resolves_against_its_real_ambient_backdrop_page_vs_card() {
+        // #549: a translucent `dark:bg-input/30` fill only exists on the
+        // dark palette — the light default's idle fill is flatly
+        // transparent against any backdrop, which can't exercise this.
+        let theme = WgpuTheme::dark();
         let page_core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
         let card_core =
             CoreMikui::new().child(Card::new().child(mikui_core::components::TextField::new("hi")));
@@ -6372,10 +6380,8 @@ mod tests {
                 .next_back()
                 .expect("must paint a quad")
         };
-        let page_fill = last_fill(&walk(&page_core));
-        let card_fill = last_fill(&walk(&card_core));
-
-        let theme = WgpuTheme::default();
+        let page_fill = last_fill(&walk_with_theme(&page_core, theme));
+        let card_fill = last_fill(&walk_with_theme(&card_core, theme));
         let page_backdrop = Color {
             a: 1.0,
             ..theme.tokens.surface
@@ -8375,18 +8381,24 @@ mod tests {
     }
 
     /// #506 review round 6: a page-level disabled `Button` must dim
-    /// against the real color the *native* renderer actually clears to
-    /// (`render::native_clear_color`, what `WgpuApp` passes as
-    /// `WalkOptions::root_backdrop` while it owns a winit window — see
-    /// `root_backdrop_for_window_state` in `app.rs`) — not
-    /// `theme.tokens.surface`, a token nothing in a real tree ever paints
-    /// at the root (round 5's own guess, still the fallback when
-    /// `root_backdrop` is `None`). Uses `ButtonVariant::Outline`, whose
-    /// idle fill is translucent enough (~0.007 alpha in the default dark
-    /// theme) that the backdrop dominates the painted color almost
-    /// entirely — the surface-vs-clear-color gap this test must catch
-    /// would otherwise sit close to the assertion tolerance for an
-    /// almost-opaque fill like `Default`'s.
+    /// against whatever `WalkOptions::root_backdrop` is actually given
+    /// (`Some(_)`) rather than silently falling back to the walker's own
+    /// `theme.tokens.surface` default (used when `root_backdrop` is
+    /// `None`) — the real wiring behind `Some(_)` is `app.rs`'s
+    /// `root_backdrop_for_window_state`, which as of #549 passes the
+    /// active theme's own `surface` too (a real window's `Renderer` now
+    /// clears to that same color, not the old fixed
+    /// `render::native_clear_color` — see `Renderer::clear_color`'s own
+    /// doc comment), so this test's two candidate backdrops are
+    /// deliberately picked apart with an arbitrary, clearly-different
+    /// `real_backdrop` literal rather than a real theme's `surface`, so a
+    /// regression that silently ignores `Some(_)` in favor of the
+    /// `None`-path fallback is still unmistakable. Uses
+    /// `ButtonVariant::Outline`, whose idle fill is translucent enough
+    /// (~0.007 alpha in the default dark theme) that the backdrop
+    /// dominates the painted color almost entirely — the gap this test
+    /// must catch would otherwise sit close to the assertion tolerance
+    /// for an almost-opaque fill like `Default`'s.
     #[test]
     fn disabled_dim_uses_the_real_native_clear_color_as_root_backdrop() {
         // Round 8/10: this test's own `WalkOptions::blend_space` below is
@@ -8414,7 +8426,7 @@ mod tests {
             )
         };
 
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         let real_backdrop = crate::render::native_clear_color();
         let fallback_backdrop = Color {
             a: 1.0,
@@ -8511,7 +8523,7 @@ mod tests {
     /// uses just above.
     #[test]
     fn disabled_dim_bakes_a_translucent_card_backdrop_in_linear_light_on_the_native_path() {
-        let mut theme = WgpuTheme::default();
+        let mut theme = WgpuTheme::dark();
         theme.tokens.card_fill = Color::from_srgb_a(1.0, 1.0, 1.0, 0.5);
         assert_eq!(
             theme.tokens.card_fill.a, 0.5,

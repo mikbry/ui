@@ -245,9 +245,18 @@ impl<'a, T> UiBuilder<'a, T> {
         let body = self.theme.body_style();
         components::card(self.scene, row_rect, card_style);
         components::label(self.scene, label_rect(row_rect), label, body);
+        // #549 review round 3: this used to be a flat near-white literal
+        // (`Color::rgba(0.98, 0.94, 0.88, 0.96)`), correct-looking against
+        // `dark()`'s own near-black `card_fill` but nearly invisible
+        // (1.12:1 contrast) against `light()`'s near-white one — the same
+        // bug class as `caption_on_primary`. `surface_foreground` is this
+        // crate's own established choice for text painted over card/
+        // surface-ish chrome (`title_style`, slider/segmented-control
+        // labels), at full opacity so the value still reads as more
+        // emphasized than `body`'s own dimmed label text beside it.
         let value_style = TextStyle {
             align: TextAlign::End,
-            color: Color::rgba(0.98, 0.94, 0.88, 0.96),
+            color: self.theme.tokens.surface_foreground,
             ..body
         };
         self.scene.text(Text {
@@ -593,6 +602,59 @@ mod tests {
         assert!(texts >= 2);
     }
 
+    /// #549 review round 3: `readonly_row`'s value color once stayed a flat
+    /// near-white literal (`Color::rgba(0.98, 0.94, 0.88, 0.96)`) — correct
+    /// against `WgpuTheme::dark()`'s own near-black `card_fill`, but nearly
+    /// invisible (1.12:1 contrast) once `WgpuTheme::default()` flipped to
+    /// `light()`'s near-white one. Checks both palettes explicitly (not
+    /// just whichever happens to be `default()`) so a future change to
+    /// either side can't silently regress the other the same way again.
+    #[test]
+    fn readonly_row_value_contrasts_with_its_own_themes_card() {
+        const WCAG_AA_NORMAL_TEXT: f32 = 4.5;
+        fn wcag_contrast_ratio(a: Color, b: Color) -> f32 {
+            fn relative_luminance(c: Color) -> f32 {
+                fn channel(c: f32) -> f32 {
+                    if c <= 0.04045 {
+                        c / 12.92
+                    } else {
+                        ((c + 0.055) / 1.055).powf(2.4)
+                    }
+                }
+                0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+            }
+            let (l1, l2) = (relative_luminance(a), relative_luminance(b));
+            let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+            (lighter + 0.05) / (darker + 0.05)
+        }
+
+        for theme in [WgpuTheme::light(), WgpuTheme::dark()] {
+            let (mut scene, mut layout, _default_theme, content) = fresh();
+            let mut ui = UiBuilder::<&'static str>::new(&mut scene, &mut layout, &theme, content);
+            ui.readonly_row("area", "1.4 m²");
+            let value_color = scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Text(t) if t.content == "1.4 m²" => Some(t.style.color),
+                    _ => None,
+                })
+                .expect("readonly_row must emit the value text");
+            let card_fill = scene
+                .primitives
+                .iter()
+                .find_map(card_chrome_fill)
+                .expect("readonly_row must emit card chrome");
+            let painted = composite_over(value_color, card_fill, BlendSpace::Linear);
+            let ratio = wcag_contrast_ratio(card_fill, painted);
+            assert!(
+                ratio >= WCAG_AA_NORMAL_TEXT,
+                "readonly_row's value text (composited at its own alpha) must contrast with \
+                 its own card fill (got ratio {ratio}, need >= {WCAG_AA_NORMAL_TEXT})"
+            );
+        }
+    }
+
     #[test]
     fn number_row_pushes_input_stepper_and_slider_hit_regions() {
         let (mut scene, mut layout, theme, content) = fresh();
@@ -639,7 +701,12 @@ mod tests {
     /// at all.
     #[test]
     fn number_row_input_fill_resolves_against_its_card_backdrop_not_the_bare_page() {
-        let (mut scene, mut layout, theme, content) = fresh();
+        let (mut scene, mut layout, _, content) = fresh();
+        // #549: the translucent `dark:bg-input/30` tint this test exercises
+        // only applies on the dark palette — the library default is now
+        // light, whose idle input fill is always fully transparent
+        // (`input_idle_fill_opacity == 0.0`) regardless of backdrop.
+        let theme = WgpuTheme::dark();
         let mut ui = UiBuilder::<&'static str>::new(&mut scene, &mut layout, &theme, content);
         ui.number_row(NumberRow {
             label: "height",
