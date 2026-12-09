@@ -569,6 +569,7 @@ impl EmbeddedRenderer {
         // entry is already-physical `PhysEdges` — see
         // `super::apply_clip_primitive`'s own doc for why.
         let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
+        let mut clip_logical_stack: Vec<super::LogicalEdges> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -586,6 +587,7 @@ impl EmbeddedRenderer {
                         apply_clip_primitive(
                             primitive,
                             &mut clip_stack,
+                            &mut clip_logical_stack,
                             device_pixel_ratio,
                             device_pixel_ratio_y,
                             target_width,

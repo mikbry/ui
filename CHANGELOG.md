@@ -521,48 +521,106 @@ breaking changes can land on minor bumps).
   another arm update; `Scene::push_clip_exact` is replaced by `Scene::
   push_selection_pass`.
 
-  Verified structurally (CPU-only: every tessellated vertex checked
-  against the real highlight rect on both axes, across bitmap, Slug,
-  and bitmap-fallback lanes, plus two `scissor_rect_px` tests driven by
-  `text_field_editable`'s own real `PushClipExact` clip rects through
-  `apply_clip_primitive` itself rather than a hand-rolled stand-in — one
-  sweeping the identity ratio, an integer ratio, and two fractional
-  ratios (1.25x alone and a non-uniform 1.25x/1.5x) with a premise check
-  proving the fixture's real seams land on fractional physical pixels at
-  1.25x and a dedicated assertion that the *old* floor/ceil behavior
-  disagrees on those same seams there; the other nesting the same five
-  clips under a fractional-origin ancestor clip, at origins a direct
-  sweep confirmed the *old* logical-intersect mechanism actually
-  disagrees on for this fixture, both pinning the exact expected seam-
-  pair count rather than merely "found some", so a regression that makes
-  `to_bits()` silently stop matching a seam it should still match can't
-  pass unnoticed); a third, synthetic test guarding the logical-
-  emptiness invariant directly — a child clip whose far edge exactly
-  equals its ancestor's near edge (touching, not overlapping), at a
-  fractional device-pixel ratio, must still narrow to "nothing to draw";
-  a fourth and fifth driving the real five-pass fixture (near edge) and
-  a synthetic pair (far edge) under an ancestor whose own edge is the
-  *strictly* binding constraint, asserting every bound pass's physical
-  edge matches the ancestor's own unnarrowed scissor exactly (pinning
-  the second gap's rounding-mode-provenance fix); a sixth driving the
-  real fixture under an ancestor whose edge *ties* (not strictly binds)
-  three of its five passes' own left edge at the field's real content
-  edge, asserting the tied physical edge matches the ancestor's own
-  (pinning the third gap's fix above, the review's own reproduction); a
-  seventh sweeping every `PushClip`/`PushClipExact` ancestor/child
-  combination through a tied near and far edge on both axes under a
-  non-uniform ratio, confirmed to fail independently whichever half of
-  the tie rule regresses; an eighth pinning that containment still holds
-  for the three mode pairings real code can reach, documenting (not
-  fixing) the flagged gap above; and, under the
-  `gpu-tests` feature, against real rendered pixels through the full
-  `EmbeddedRenderer`/scissor dispatch (`render::capture` — the same
-  pipeline `examples/component-gallery`'s headless screenshot capture,
-  #354, uses) for a glyph (Lato's 'j') whose SFNT outline overhangs its
-  own advance cell, confirmed against that font/glyph's real
-  `ink_bounds` offline first. Each design flaw above was confirmed to
-  make its own regression test fail before the matching fix, and pass
-  after.
+  **A fifth round, two further gaps the review caught in this round's
+  own mechanism:**
+
+  **P2 #1 — logical emptiness must be checked *before* rounding, not
+  after.** Rule 1 as shipped above rounded a pushed `PushClip`'s own
+  edges independently (via `outward_box`), then intersected the result
+  with its ancestor's already-physical box — correct *if* the two were
+  already known to overlap, but missing a check: two clips that are
+  genuinely disjoint (or merely touching) in *logical* space can still
+  round toward each other into a non-empty *physical* overlap, since
+  outward rounding (floor the near edge, ceil the far edge) pulls each
+  one's own edge toward the other independently, before anyone checks
+  whether they were disjoint to begin with. Named repro (the review's
+  own): ancestor logical `[0, 10.1)`, child logical `[10.3, 20.3)` at
+  1.25x — logically disjoint (the child starts *after* the ancestor
+  ends), but the ancestor's far edge outward-rounds to physical `13`
+  while the child's near edge outward-rounds to physical `12`,
+  producing a spurious `[12, 13)` scissor from what should be nothing.
+  Fixed by computing the *logical* intersection first (`LogicalEdges`,
+  tracked in a parallel stack alongside the existing physical one, kept
+  in lock-step by `apply_clip_primitive` itself) and rounding the result
+  — once — only if that logical intersection is non-empty; an empty
+  logical intersection now stays empty, full stop, with no rounding ever
+  applied to a pair already known to be disjoint. `PushSelectionPass`
+  needed no equivalent fix: nothing about its own construction
+  independently rounds two possibly-disjoint rects (every pass's own box
+  is built from the ancestor's *already-resolved* edges, copied
+  directly, plus the shared snapped boundary), so this specific failure
+  mode cannot arise there regardless of what a future nested push would
+  narrow against — confirmed unreachable today (nothing in this crate
+  nests a plain clip inside a selection pass), the same scoping
+  precedent as the fourth round's own containment gap.
+
+  **P2 #2 — the CPU tessellator's open-ended plain passes used a
+  `±1.0e4` finite sentinel to stand in for "no active ancestor clip".**
+  Real scene geometry positioned beyond that margin from the origin (a
+  wide canvas, a field scrolled far from the origin) silently dropped
+  out of the "unbounded" side the instant a selection existed — "renders
+  normally until selection begins" describes exactly this: before a
+  selection, no `PushSelectionPass` ever fires, so the sentinel never
+  mattered; the moment one does, every pass's clip narrows against a
+  region that may not even overlap where the field's real content
+  actually is. Fixed by representing the CPU clip stack's unbounded
+  side as genuine `±f32::INFINITY` (a new `ClipEdges` type, replacing
+  the stack's previous `Vec<Rect>`) rather than any finite stand-in —
+  `f32::max`/`f32::min` compose exactly with infinities, and `ClipEdges`
+  is never converted into a `Rect` (whose `origin + size`
+  reconstruction would turn an infinite edge into `NaN` via
+  `-inf + inf`, silently clipping away *everything* rather than
+  nothing, since every comparison against `NaN` is false) until a
+  triangle is clipped against it directly by edge value — Sutherland-
+  Hodgman naturally treats an infinite half-plane as "keep everything"
+  with no special case needed.
+
+  **Also checked, per the review's own question:** whether this CPU
+  path computes its selection-pass boundaries independently of the GPU
+  path's Rule 2 pixel-center snap, or shares it. It's independent, and
+  deliberately stays that way: an attempt to make it call the exact same
+  `snap_to_pixel_center` regressed three pre-existing, intentional
+  per-pixel-exactness tests from the sixth round's own structural fix
+  (see `components::text_field::tests`' own doc: "the clip's own exact
+  tolerance ..., not the old per-case 0.5px snap-tolerance") — this CPU
+  path has no physical pixel grid to snap to in the first place; it
+  clips triangle geometry exactly, in `f32` logical space, strictly
+  *more* precise than a GPU scissor rect's necessarily-integer rounding
+  can ever be. A bounded (≤1 physical-pixel-wide, fractional-DPR-only)
+  visual difference between this exact path and the GPU scissor path is
+  a real, deliberate, and now-documented consequence of the two having
+  fundamentally different precision — not a drifting duplicate
+  implementation of Rule 2 that needs to be kept in lock-step with it.
+
+  Verified against an extended version of the fourth round's
+  parameterized sweep plus a new dedicated one (`render::tests::
+  push_clip_nesting_sweep_never_rounds_a_logically_disjoint_pair_into_overlap`)
+  covering the child's near/far edge swept across the *entire* range
+  from clearly-before the ancestor's own range through touching,
+  straddling, nested, and clearly-after, on both axes, under every DPR
+  in the fourth round's own set, nested one level deeper under a
+  fractional-origin grandparent clip (approximating a scrolled
+  ancestor) — asserting containment, `scissor ⊆ outward_round(L)`, and
+  specifically that a logically empty `L` always resolves to `None`.
+  Drives both this round's own named repro and the fourth round's
+  nested-escape repro (x=23/23.1 @1.25x, which belongs here rather than
+  in the `TextField` sweep: it's a plain-`PushClip`-vs-plain-`PushClip`
+  case, not a selection pass) directly. The fourth round's own
+  `TextField` sweep is widened to move each of the ancestor's four
+  edges in turn (it previously only ever moved the left edge, leaving
+  the other three — and the y axis entirely — untested for ancestor/
+  highlight coincidence). Two new CPU-specific tests
+  (`tessellation::tests::selection_passes_do_not_drop_plain_ink_far_from_the_origin`,
+  driving real `text_field_editable` scenes at x≈12,000 and near the
+  16,384 scene-width boundary the review named, and `tessellation::
+  tests::selected_pass_clips_within_one_physical_pixel_of_the_gpu_snapped_boundary`)
+  cover the CPU-side findings. Both named repros, and both new CPU
+  tests, were confirmed to fail against the pre-fix mechanism before
+  the fix landed (196 containment violations recur in the extended
+  sweep's own organic coverage; the CPU margin test failed with "the
+  highlight's own fill produced no triangles at all"; the CPU snap test
+  failed with a vertex 40 logical units outside the old unsnapped
+  clip), and pass after.
 - **`mikui-wgpu`'s keyboard-focus ring didn't match shadcn's additive
   `box-shadow` convention, a focused `TextField` painted no ring at all,
   and `ButtonVariant::Default`'s hover/press fill swapped to an unrelated

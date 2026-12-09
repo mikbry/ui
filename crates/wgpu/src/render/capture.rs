@@ -156,6 +156,7 @@ fn draw_images(
     // is nothing to share between them.
     let commands = build_render_commands(&scene.primitives, classify_primitive);
     let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
+    let mut clip_logical_stack: Vec<super::LogicalEdges> = Vec::new();
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("mikui-wgpu Offscreen Capture Image Pass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -180,6 +181,7 @@ fn draw_images(
                     super::apply_clip_primitive(
                         primitive,
                         &mut clip_stack,
+                        &mut clip_logical_stack,
                         device_pixel_ratio,
                         device_pixel_ratio_y,
                         target_width,

@@ -178,6 +178,90 @@ impl PhysEdges {
             (self.y1 - self.y0) as u32,
         ))
     }
+
+    /// Canonical degenerate value — any `x1 <= x0 || y1 <= y0` box works
+    /// (see [`to_clip_box`]'s check and the degeneracy-propagation proof
+    /// above), but a single named constant keeps every "narrows to
+    /// nothing" call site as its own explicit decision rather than
+    /// whatever happened to fall out of an edge computation.
+    const EMPTY: Self = Self {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 0.0,
+        y1: 0.0,
+    };
+}
+
+/// A clip's exact *logical* edges (#504 sixth follow-up review, fifth
+/// round), tracked alongside [`PhysEdges`] in lockstep — never collapsed
+/// into physical pixels until a push's own narrowing against its ancestor
+/// is already decided. This is the missing half of Rule 1: the fourth
+/// round's `PushClip` handling rounded a pushed rect's own edges
+/// independently (via [`outward_box`]) *before* ever comparing them to its
+/// ancestor, then intersected the two already-physical boxes — which
+/// means two clips that are genuinely disjoint (or merely touching) in
+/// *logical* space can still produce a non-empty physical overlap,
+/// because outward rounding pulls each one's own edge toward the other
+/// before either side ever checks whether they were disjoint to begin
+/// with. Named repro: ancestor logical `[0, 10.1)`, child logical `[10.3,
+/// 20.3)` at 1.25x — logically disjoint (child starts *after* the
+/// ancestor ends), but the ancestor's far edge outward-rounds to physical
+/// `13` while the child's near edge outward-rounds to physical `12`,
+/// producing a spurious non-empty `[12, 13)` scissor from what should be
+/// nothing.
+///
+/// The fix: compute the *logical* intersection first (`LogicalEdges::
+/// intersect`, plain `f32::max`/`f32::min`, no rounding at all), and only
+/// round the result — once, via [`outward_round_edges`] — if that logical
+/// intersection is non-empty. An empty logical intersection stays empty,
+/// full stop, with no physical rounding ever applied to produce a
+/// contradicting answer. `UNBOUNDED` stands in for "no ancestor pushed
+/// yet" the same way [`PhysEdges::full_target`] does for the physical
+/// stack, except genuinely unbounded (`±f32::INFINITY`) rather than a
+/// finite margin: `f32::max`/`f32::min` compose exactly with infinities
+/// (no precision loss, unlike a large-but-finite sentinel), and this type
+/// is never converted to a `Rect` (whose `origin + size` reconstruction
+/// would turn an infinite edge into `NaN` via `-inf + inf`), so there is
+/// no path through which an infinite edge here can ever misbehave.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LogicalEdges {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+
+impl LogicalEdges {
+    const UNBOUNDED: Self = Self {
+        x0: f32::NEG_INFINITY,
+        y0: f32::NEG_INFINITY,
+        x1: f32::INFINITY,
+        y1: f32::INFINITY,
+    };
+
+    fn from_rect(rect: Rect) -> Self {
+        Self {
+            x0: rect.origin.x,
+            y0: rect.origin.y,
+            x1: rect.width_end(),
+            y1: rect.height_end(),
+        }
+    }
+
+    /// Plain logical-edge intersection — exact, no rounding, composes
+    /// correctly with `UNBOUNDED`'s infinities.
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.max(other.x0),
+            y0: self.y0.max(other.y0),
+            x1: self.x1.min(other.x1),
+            y1: self.y1.min(other.y1),
+        }
+    }
+
+    fn is_empty(self) -> bool {
+        self.x1 <= self.x0 || self.y1 <= self.y0
+    }
 }
 
 /// A draw's active clip (#336): already-physical [`PhysEdges`] resolved
@@ -909,6 +993,7 @@ impl Renderer {
         // opened — `clip_stack.last()` at flush time is always that same
         // value.
         let mut clip_stack: Vec<PhysEdges> = Vec::new();
+        let mut clip_logical_stack: Vec<LogicalEdges> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -926,6 +1011,7 @@ impl Renderer {
                         apply_clip_primitive(
                             primitive,
                             &mut clip_stack,
+                            &mut clip_logical_stack,
                             device_pixel_ratio,
                             device_pixel_ratio_y,
                             self.config.width,
@@ -1330,47 +1416,54 @@ fn draw_pass_segment(
 /// the exact same four snapped integers from the exact same four inputs
 /// — there is no separate "which mode wins a tie" question, because
 /// there is no tie to resolve.
-fn snap_to_pixel_center(v: f32, dpr: f32) -> f32 {
+pub(crate) fn snap_to_pixel_center(v: f32, dpr: f32) -> f32 {
     (v * dpr - 0.5).ceil()
 }
 
-/// Round a plain [`crate::types::Primitive::PushClip`]'s own logical
-/// edges to physical pixels *independently* of any ancestor — floor the
+/// Round already-narrowed [`LogicalEdges`] to physical pixels — floor the
 /// near edge, ceil the far edge, so a clip never shaves a whole device
 /// pixel off content that is genuinely unclipped (Rule 1, #504 sixth
-/// follow-up review, fourth round). This is the *only* rounding a plain
-/// clip ever gets: containment with an ancestor is then just
-/// [`PhysEdges::intersect`] on the two already-resolved boxes (plain
-/// `f32::max`/`f32::min`), never a comparison of rounding modes across
-/// the ancestor/child boundary — see [`apply_clip_primitive`]'s own doc
-/// for why conflating that relationship with `TextField`'s selection
-/// passes (a different relationship entirely) was the bug the previous
-/// two rounds kept re-introducing.
-///
-/// Checks `rect`'s own logical area *before* rounding: a genuinely
-/// empty input (zero width or height — distinct from two merely
-/// *touching* non-empty clips, which this function does not special-
-/// case at all, see [`apply_clip_primitive`]'s own doc) must stay empty
-/// regardless of where its degenerate edge happens to land on the
-/// physical pixel grid — outward-rounding a zero-width rect's two
-/// (numerically equal) edges independently can otherwise inflate it to a
-/// real 1px box purely from which physical pixel that shared coordinate
-/// happens to floor/ceil to.
-fn outward_box(rect: Rect, dpr_x: f32, dpr_y: f32) -> PhysEdges {
-    if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
-        return PhysEdges {
-            x0: 0.0,
-            y0: 0.0,
-            x1: 0.0,
-            y1: 0.0,
-        };
-    }
+/// follow-up review, fourth round). Takes `edges` rather than a `Rect`
+/// deliberately (fifth round): the caller must have already intersected
+/// against the ancestor's own *logical* edges and confirmed the result
+/// is non-empty ([`LogicalEdges::is_empty`]) before calling this —
+/// rounding a clip's own raw edges independently, *before* that logical
+/// check, is exactly what let two genuinely disjoint (or merely
+/// touching) clips round toward each other into a spurious non-empty
+/// overlap (see [`LogicalEdges`]'s own doc for the named repro). Once the
+/// input is known non-empty, rounding monotonically preserves
+/// containment: `floor`/`ceil` are both order-preserving, so if `L ⊆
+/// ancestor_logical` then `outward_round_edges(L) ⊆ outward_round_edges(
+/// ancestor_logical)` always holds too — this is what makes a final
+/// intersection against the ancestor's own physical box
+/// ([`apply_clip_primitive`]) a pure defensive no-op rather than a
+/// load-bearing correction.
+fn outward_round_edges(edges: LogicalEdges, dpr_x: f32, dpr_y: f32) -> PhysEdges {
     PhysEdges {
-        x0: (rect.origin.x * dpr_x).floor(),
-        y0: (rect.origin.y * dpr_y).floor(),
-        x1: (rect.width_end() * dpr_x).ceil(),
-        y1: (rect.height_end() * dpr_y).ceil(),
+        x0: (edges.x0 * dpr_x).floor(),
+        y0: (edges.y0 * dpr_y).floor(),
+        x1: (edges.x1 * dpr_x).ceil(),
+        y1: (edges.y1 * dpr_y).ceil(),
     }
+}
+
+/// Convenience for a plain top-level `Rect` with no ancestor to narrow
+/// against (used by the `#[cfg(test)]` [`scissor_rect_px`] wrapper below,
+/// whose fixtures are already top-level rects) — checks `rect`'s own
+/// logical area before rounding (a genuinely empty input, zero width or
+/// height, must stay empty regardless of where its degenerate edge lands
+/// on the physical pixel grid), then delegates to
+/// [`outward_round_edges`]. Real dispatch paths go through
+/// [`apply_clip_primitive`] instead, which narrows against a real
+/// ancestor's *logical* edges first ([`LogicalEdges`]) rather than
+/// assuming "no ancestor" the way this convenience does.
+#[cfg(test)]
+fn outward_box(rect: Rect, dpr_x: f32, dpr_y: f32) -> PhysEdges {
+    let edges = LogicalEdges::from_rect(rect);
+    if edges.is_empty() {
+        return PhysEdges::EMPTY;
+    }
+    outward_round_edges(edges, dpr_x, dpr_y)
 }
 
 /// Rule 2: snap a `TextField` selection's four logical edges to physical
@@ -1464,8 +1557,11 @@ pub(crate) fn scissor_rect_px(
         .to_clip_box()
 }
 
-/// Apply one `Clip`-lane primitive to `clip_stack`, shared by every real
-/// dispatch that walks one (the windowed [`Renderer`]'s own loop,
+/// Apply one `Clip`-lane primitive to `clip_stack`/`clip_logical_stack`
+/// (kept in lockstep — every push pushes to both, every pop pops both, so
+/// `clip_logical_stack.last()` always corresponds to `clip_stack.last()`'s
+/// own ancestor context), shared by every real dispatch that walks one
+/// (the windowed [`Renderer`]'s own loop,
 /// [`embedded::EmbeddedRenderer::render_into`], and
 /// [`capture::draw_images`]'s separate image-only replay) — so the three
 /// rules below can only be wrong in one place, not silently diverge
@@ -1479,14 +1575,18 @@ pub(crate) fn scissor_rect_px(
 /// one mechanism:
 ///
 /// - **Containment** (a `TextField`/`ScrollArea` nested inside another
-///   `ScrollArea`'s clip): [`crate::types::Primitive::PushClip`] rounds
-///   its own box independently via [`outward_box`], *never* inheriting a
-///   rounding mode from its ancestor, then intersects the result with
-///   the ancestor's own already-physical box
-///   ([`PhysEdges::intersect`] — plain `f32::max`/`f32::min` on already-
-///   resolved integer-ish edges). `child ⊆ ancestor` then holds by
-///   construction: a plain set intersection is always a subset of both
-///   operands, with no special case for a tie.
+///   `ScrollArea`'s clip): [`crate::types::Primitive::PushClip`] first
+///   intersects its own *logical* edges against its ancestor's own
+///   accumulated logical edges ([`LogicalEdges::intersect`], fifth
+///   round — see that type's own doc for why this has to happen *before*
+///   any rounding), and only if that's non-empty rounds the result once
+///   via [`outward_round_edges`] and intersects it with the ancestor's
+///   own already-physical box ([`PhysEdges::intersect`] — plain
+///   `f32::max`/`f32::min`, a defensive no-op given rounding's
+///   monotonicity, never a load-bearing correction). `child ⊆ ancestor`
+///   holds by construction, and a logically empty intersection stays
+///   empty, full stop — no special case for a tie, no rounding ever
+///   applied to a pair that was already disjoint before rounding.
 /// - **Selection snapping** ([`snap_highlight`], Rule 2): a `TextField`'s
 ///   highlight's four logical edges snap to physical pixels exactly
 ///   once, via the pixel-center rule — not `outward_box`'s floor/ceil,
@@ -1496,10 +1596,25 @@ pub(crate) fn scissor_rect_px(
 ///   five [`crate::types::Primitive::PushSelectionPass`] passes builds
 ///   its own box directly from the ancestor's own resolved edges and the
 ///   shared snapped boundaries — disjoint and ancestor-covering by
-///   interval construction, not by comparing roundings.
+///   interval construction, not by comparing roundings. Unlike
+///   `PushClip`, a selection pass's own *logical* state is simply
+///   inherited from its ancestor unchanged (not narrowed to the pass's
+///   own slice): nothing here independently rounds two possibly-disjoint
+///   logical rects the way two sibling `PushClip`s can (one side of
+///   every pass's own box is always the ancestor's *already-resolved*
+///   physical edge, copied verbatim, never re-rounded), so this
+///   construction cannot reproduce Rule 1's bug regardless of which
+///   logical state a future nested push would narrow against. Narrowing
+///   a pass's own slice to a tighter logical state is deliberately
+///   *not* done: it would make a hypothetical `PushClip` nested directly
+///   under `PlainLeft` drop the fringe pixel Rule 3 intends to paint
+///   plain (the pixel between the ancestor's own rounding and the
+///   selection's snapped boundary) — confirmed unreachable today
+///   (nothing in this crate nests a plain clip inside a selection pass),
+///   same scoping precedent as the fourth round's own containment gap.
 ///
-/// A push that narrows to nothing (`x1 <= x0` or `y1 <= y0`) needs no
-/// canonical "empty" sentinel: [`PhysEdges::intersect`] on an already-
+/// A push that narrows to nothing needs no canonical "empty" sentinel
+/// beyond [`PhysEdges::EMPTY`]: [`PhysEdges::intersect`] on an already-
 /// degenerate box and any other box stays degenerate (if `x1 <= x0` then
 /// `min(x1, other.x1) <= x1 <= x0 <= max(x0, other.x0)`, so the new
 /// `x1' <= x0'` too), so emptiness propagates through further nested
@@ -1512,28 +1627,44 @@ pub(crate) fn scissor_rect_px(
 pub(crate) fn apply_clip_primitive(
     primitive: &crate::types::Primitive,
     clip_stack: &mut Vec<PhysEdges>,
+    clip_logical_stack: &mut Vec<LogicalEdges>,
     device_pixel_ratio_x: f32,
     device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
 ) {
-    let ancestor = || {
+    let ancestor_physical = || {
         clip_stack
             .last()
             .copied()
             .unwrap_or_else(|| PhysEdges::full_target(target_width, target_height))
     };
+    let ancestor_logical = || {
+        clip_logical_stack
+            .last()
+            .copied()
+            .unwrap_or(LogicalEdges::UNBOUNDED)
+    };
     match primitive {
         crate::types::Primitive::PushClip(rect) => {
-            let own = outward_box(*rect, device_pixel_ratio_x, device_pixel_ratio_y);
-            clip_stack.push(ancestor().intersect(own));
+            let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(*rect));
+            let physical = if narrowed_logical.is_empty() {
+                PhysEdges::EMPTY
+            } else {
+                outward_round_edges(narrowed_logical, device_pixel_ratio_x, device_pixel_ratio_y)
+                    .intersect(ancestor_physical())
+            };
+            clip_stack.push(physical);
+            clip_logical_stack.push(narrowed_logical);
         }
         crate::types::Primitive::PushSelectionPass(highlight, pass) => {
             let snapped = snap_highlight(*highlight, device_pixel_ratio_x, device_pixel_ratio_y);
-            clip_stack.push(selection_pass_box(*pass, ancestor(), snapped));
+            clip_stack.push(selection_pass_box(*pass, ancestor_physical(), snapped));
+            clip_logical_stack.push(ancestor_logical());
         }
         crate::types::Primitive::PopClip => {
             clip_stack.pop();
+            clip_logical_stack.pop();
         }
         _ => unreachable!(
             "classify_primitive routes only PushClip/PushSelectionPass/PopClip to RenderLane::Clip"
@@ -2920,34 +3051,65 @@ mod tests {
         assert_eq!(clamp_resize(1280, 720), Some((1280, 720)));
     }
 
+    /// DPR set shared by every sweep below: the seven required ratios
+    /// plus three mismatched-axis pairs, since a clip is 2-D and an axis
+    /// can scale independently of the other (a non-square pixel density,
+    /// or simply two different values passed for `device_pixel_ratio_x`/
+    /// `_y`).
+    const SWEEP_DPRS: [(f32, f32); 10] = [
+        (1.0, 1.0),
+        (1.25, 1.25),
+        (1.5, 1.5),
+        (1.75, 1.75),
+        (2.0, 2.0),
+        (2.5, 2.5),
+        (3.0, 3.0),
+        (1.25, 1.5),
+        (1.5, 1.25),
+        (1.0, 2.0),
+    ];
+
+    fn sweep_contained(b: ClipBox, ancestor: ClipBox) -> bool {
+        b.0 >= ancestor.0
+            && b.0 + b.2 <= ancestor.0 + ancestor.2
+            && b.1 >= ancestor.1
+            && b.1 + b.3 <= ancestor.1 + ancestor.3
+    }
+
     /// #504 sixth follow-up review, fourth round: the required
     /// parameterized sweep — a fourth round of point tests each finding
     /// one new counterexample is what this replaces (see this review
     /// round's own instruction). Drives the *real* `text_field_editable`
-    /// across:
+    /// across [`SWEEP_DPRS`], the field's own logical position stepped
+    /// by 0.05 across 3px (so the highlight's own edges sweep through
+    /// every fractional relationship to the physical pixel grid), a
+    /// fractional "scroll" offset (round 1's reviewer flagged scrolling
+    /// specifically — the field's own `rect.origin.y` shifted by a
+    /// fractional amount per step, approximating `walker::
+    /// render_scroll_area`'s real mechanism without needing the full
+    /// `AppTree`/layout pipeline), and an ancestor clip
+    /// (`Primitive::PushClip`, as a real `ScrollArea` would push) with
+    /// *each of its four edges in turn* swept across both coincident and
+    /// non-coincident positions relative to the highlight's matching
+    /// edge (fifth round: the fourth round's own sweep only ever moved
+    /// the ancestor's left edge, leaving the other three — and the y
+    /// axis entirely — untested for ancestor/highlight coincidence; this
+    /// is four separate linear passes, not a full cartesian product
+    /// across all four, to keep runtime bounded).
     ///
-    /// - DPR ∈ {1, 1.25, 1.5, 1.75, 2, 2.5, 3}, plus three mismatched-
-    ///   axis ratios (both axes, since clips are 2-D).
-    /// - The field's own logical position stepped by 0.05 across 3px, so
-    ///   the highlight's own edges sweep through every fractional
-    ///   relationship to the physical pixel grid.
-    /// - A fractional "scroll" offset (round 1's reviewer flagged
-    ///   scrolling specifically) — the field's own `rect.origin.y`
-    ///   shifted by a fractional amount per step, approximating
-    ///   `walker::render_scroll_area`'s real mechanism (translate the
-    ///   content, then `push_clip` a viewport) without needing the full
-    ///   `AppTree`/layout pipeline.
-    /// - An ancestor clip (`Primitive::PushClip`, as a real `ScrollArea`
-    ///   would push) swept across both coincident and non-coincident
-    ///   positions relative to the highlight's own edges.
-    ///
-    /// Only one clip-mode pairing exists to sweep at all now
-    /// (`PushClip` for containment, `PushSelectionPass` for the five
-    /// selection passes) — the previous rounds' second rounding mode
-    /// (`PushClipExact`/`ClipRounding::Nearest`) is gone, per this
-    /// round's own "consider deleting it" instruction, which is exactly
-    /// what removes the tie-breaking question the first three rounds
-    /// kept re-litigating.
+    /// Covers the containment-vs-partition pairing this round's
+    /// `PushSelectionPass` passes actually reach (`PushClip` ancestor,
+    /// `PushSelectionPass` children) — [`push_clip_nesting_sweep`] below
+    /// covers the *other* reachable pairing, plain `PushClip` nested
+    /// inside plain `PushClip`, which needs its own dedicated sweep
+    /// because that relationship's failure mode (two independently-
+    /// rounded, possibly logically-disjoint boxes) does not arise here:
+    /// every pass's own box is built from the ancestor's *already-
+    /// resolved* edges copied directly, plus the shared snapped
+    /// boundary, never a second independent rounding of a possibly-
+    /// disjoint rect — see [`apply_clip_primitive`]'s own doc for why a
+    /// plain `PushClip` nested *inside* a selection pass remains
+    /// deliberately unswept (confirmed unreachable today).
     ///
     /// Asserts the three required invariants on every sweep point: (a)
     /// every selection pass's resolved box is contained in the
@@ -2957,10 +3119,21 @@ mod tests {
     /// seam could ever occur; a full-ancestor-extent raster would be
     /// needlessly slow), and (c) the `Selected` pass's own resolved
     /// pixels are a subset of the highlight's pixel-center set (Rule 2).
-    /// Also drives both of this round's own named repros directly
-    /// (ancestor/nested-clip escape at x=23/23.1 @1.25x; selection/
-    /// ancestor tie at x=23 @1.25x) — not merely as incidental sweep
-    /// hits.
+    /// Invariant (d) — scissor ⊆ outward-rounded logical intersection —
+    /// is deliberately *not* checked here: at 1.25x an ancestor edge at
+    /// `23.05` floors to physical `28` while the highlight's own left
+    /// edge at `23` snaps to physical `29`, so `PlainLeft`'s box is
+    /// `[28, 29)` even though the *logical* intersection of the ancestor
+    /// and the plain-left region is empty there — correctly so, since
+    /// physical pixel `28` is still inside the ancestor's own box
+    /// (invariant b) and its center `28.5` sits outside the highlight
+    /// (Rule 3's intended fringe pixel, painted plain). Applying (d) to
+    /// a selection pass would flag this correct behavior as a bug;
+    /// [`push_clip_nesting_sweep`] applies (d) only where it belongs.
+    ///
+    /// Also drives this round's own named repro directly (selection/
+    /// ancestor tie at x=23 @1.25x) — not merely as an incidental sweep
+    /// hit.
     #[test]
     fn text_field_selection_clip_sweep_satisfies_containment_partition_and_pixel_center_invariants()
     {
@@ -2969,13 +3142,6 @@ mod tests {
         use crate::theme::WgpuTheme;
         use crate::types::{Primitive, SelectionPass};
         use mikui_text::{BitmapTextSystem, FontId};
-
-        fn contained(b: ClipBox, ancestor: ClipBox) -> bool {
-            b.0 >= ancestor.0
-                && b.0 + b.2 <= ancestor.0 + ancestor.2
-                && b.1 >= ancestor.1
-                && b.1 + b.3 <= ancestor.1 + ancestor.3
-        }
 
         let theme = WgpuTheme::default();
         let text_system = BitmapTextSystem::new();
@@ -2991,23 +3157,10 @@ mod tests {
             SelectionPass::Selected,
         ];
 
-        let dprs: [(f32, f32); 10] = [
-            (1.0, 1.0),
-            (1.25, 1.25),
-            (1.5, 1.5),
-            (1.75, 1.75),
-            (2.0, 2.0),
-            (2.5, 2.5),
-            (3.0, 3.0),
-            (1.25, 1.5),
-            (1.5, 1.25),
-            (1.0, 2.0),
-        ];
-
         let mut sweep_points = 0u32;
         let mut named_tie_holds = false;
 
-        for &(dpr_x, dpr_y) in &dprs {
+        for &(dpr_x, dpr_y) in &SWEEP_DPRS {
             for step in 0..60 {
                 let origin_x = 10.0 + step as f32 * 0.05;
                 // Fractional "scroll" translation on the other axis, so
@@ -3040,156 +3193,378 @@ mod tests {
                     continue;
                 };
 
-                for ancestor_step in 0..60 {
-                    // A real `ScrollArea`-shaped ancestor: wide open on
-                    // every other edge, with its one meaningful edge
-                    // (left) swept across both coincident and non-
-                    // coincident positions relative to the highlight's
-                    // own left edge.
-                    let ancestor_edge = highlight_rect.origin.x - 1.5 + ancestor_step as f32 * 0.05;
-                    let ancestor = Rect::new(
-                        crate::Point::new(ancestor_edge, -10_000.0),
-                        crate::Size::new(20_000.0, 20_000.0),
-                    );
-                    let mut base_stack = Vec::new();
-                    apply_clip_primitive(
-                        &Primitive::PushClip(ancestor),
-                        &mut base_stack,
-                        dpr_x,
-                        dpr_y,
-                        target_w,
-                        target_h,
-                    );
-                    let Some(ancestor_box) =
-                        resolved_scissor(base_stack.last().copied(), target_w, target_h)
-                    else {
-                        continue;
-                    };
-
-                    let mut pass_boxes = [None; 5];
-                    for (i, pass) in PASSES.iter().enumerate() {
-                        let mut cs = base_stack.clone();
+                // Four separate linear passes, one per ancestor edge,
+                // each swept across the matching highlight edge's own
+                // ~3px fractional range (coincident and non-coincident)
+                // while the other three ancestor edges stay wide open.
+                #[derive(Clone, Copy)]
+                enum SweptEdge {
+                    Left,
+                    Right,
+                    Top,
+                    Bottom,
+                }
+                for swept in [
+                    SweptEdge::Left,
+                    SweptEdge::Right,
+                    SweptEdge::Top,
+                    SweptEdge::Bottom,
+                ] {
+                    for ancestor_step in 0..30 {
+                        let offset = -1.5 + ancestor_step as f32 * 0.1;
+                        let (base_edge, horizontal) = match swept {
+                            SweptEdge::Left => (highlight_rect.origin.x, true),
+                            SweptEdge::Right => (highlight_rect.width_end(), true),
+                            SweptEdge::Top => (highlight_rect.origin.y, false),
+                            SweptEdge::Bottom => (highlight_rect.height_end(), false),
+                        };
+                        let moved_edge = base_edge + offset;
+                        let ancestor = match swept {
+                            SweptEdge::Left => Rect::new(
+                                crate::Point::new(moved_edge, -10_000.0),
+                                crate::Size::new(20_000.0, 20_000.0),
+                            ),
+                            SweptEdge::Right => Rect::new(
+                                crate::Point::new(-10_000.0, -10_000.0),
+                                crate::Size::new(moved_edge + 10_000.0, 20_000.0),
+                            ),
+                            SweptEdge::Top => Rect::new(
+                                crate::Point::new(-10_000.0, moved_edge),
+                                crate::Size::new(20_000.0, 20_000.0),
+                            ),
+                            SweptEdge::Bottom => Rect::new(
+                                crate::Point::new(-10_000.0, -10_000.0),
+                                crate::Size::new(20_000.0, moved_edge + 10_000.0),
+                            ),
+                        };
+                        let mut base_stack = Vec::new();
+                        let mut base_logical = Vec::new();
                         apply_clip_primitive(
-                            &Primitive::PushSelectionPass(highlight_rect, *pass),
-                            &mut cs,
+                            &Primitive::PushClip(ancestor),
+                            &mut base_stack,
+                            &mut base_logical,
                             dpr_x,
                             dpr_y,
                             target_w,
                             target_h,
                         );
-                        pass_boxes[i] = resolved_scissor(cs.last().copied(), target_w, target_h);
-                    }
-                    sweep_points += 1;
+                        let Some(ancestor_box) =
+                            resolved_scissor(base_stack.last().copied(), target_w, target_h)
+                        else {
+                            continue;
+                        };
 
-                    // (a) containment.
-                    for b in pass_boxes.iter().flatten() {
-                        assert!(
-                            contained(*b, ancestor_box),
-                            "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}, \
-                             ancestor_edge {ancestor_edge}: a selection \
-                             pass's box {b:?} escaped its ancestor's \
-                             {ancestor_box:?}"
-                        );
-                    }
-
-                    // (b) pairwise-disjoint + union-equals-ancestor,
-                    // windowed to a small margin around the highlight's
-                    // own physical bounds (the only place a seam could
-                    // ever occur — everywhere else only plain-left or
-                    // plain-right can cover a pixel, trivially once).
-                    let win_x0 = (highlight_rect.origin.x * dpr_x - 5.0)
-                        .floor()
-                        .max(ancestor_box.0 as f32) as u32;
-                    let win_x1 = (highlight_rect.width_end() * dpr_x + 5.0)
-                        .ceil()
-                        .min((ancestor_box.0 + ancestor_box.2) as f32)
-                        as u32;
-                    let win_y0 = (highlight_rect.origin.y * dpr_y - 5.0)
-                        .floor()
-                        .max(ancestor_box.1 as f32) as u32;
-                    let win_y1 = (highlight_rect.height_end() * dpr_y + 5.0)
-                        .ceil()
-                        .min((ancestor_box.1 + ancestor_box.3) as f32)
-                        as u32;
-                    for py in win_y0..win_y1 {
-                        for px in win_x0..win_x1 {
-                            let coverage = pass_boxes
-                                .iter()
-                                .flatten()
-                                .filter(|b| {
-                                    px >= b.0 && px < b.0 + b.2 && py >= b.1 && py < b.1 + b.3
-                                })
-                                .count();
-                            assert_eq!(
-                                coverage, 1,
-                                "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}, \
-                                 ancestor_edge {ancestor_edge}: physical \
-                                 pixel ({px}, {py}) is covered by \
-                                 {coverage} passes, not exactly 1"
+                        let mut pass_boxes = [None; 5];
+                        for (i, pass) in PASSES.iter().enumerate() {
+                            let mut cs = base_stack.clone();
+                            let mut cl = base_logical.clone();
+                            apply_clip_primitive(
+                                &Primitive::PushSelectionPass(highlight_rect, *pass),
+                                &mut cs,
+                                &mut cl,
+                                dpr_x,
+                                dpr_y,
+                                target_w,
+                                target_h,
                             );
+                            pass_boxes[i] =
+                                resolved_scissor(cs.last().copied(), target_w, target_h);
                         }
-                    }
+                        sweep_points += 1;
 
-                    // (c) the `Selected` pass's own resolved pixels are a
-                    // subset of the highlight's pixel-center set.
-                    if let Some(selected_box) = pass_boxes[4] {
-                        for px in selected_box.0..(selected_box.0 + selected_box.2) {
-                            let center = px as f32 + 0.5;
+                        // (a) containment.
+                        for b in pass_boxes.iter().flatten() {
                             assert!(
-                                center >= highlight_rect.origin.x * dpr_x
-                                    && center < highlight_rect.width_end() * dpr_x,
-                                "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}: \
-                                 selected physical pixel {px} (center \
-                                 {center}) sits outside the highlight's own \
-                                 pixel-center range \
-                                 [{}, {})",
-                                highlight_rect.origin.x * dpr_x,
-                                highlight_rect.width_end() * dpr_x
+                                sweep_contained(*b, ancestor_box),
+                                "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}, \
+                                 moved_edge {moved_edge}: a selection \
+                                 pass's box {b:?} escaped its ancestor's \
+                                 {ancestor_box:?}"
                             );
                         }
-                    }
 
-                    if (highlight_rect.origin.x - 23.0).abs() < 0.03
-                        && (dpr_x - 1.25).abs() < f32::EPSILON
-                        && (dpr_y - 1.25).abs() < f32::EPSILON
-                        && (ancestor_edge - 23.0).abs() < 0.03
-                    {
-                        named_tie_holds = true;
+                        // (b) pairwise-disjoint + union-equals-ancestor,
+                        // windowed to a small margin around the
+                        // highlight's own physical bounds (the only
+                        // place a seam could ever occur).
+                        let win_x0 = (highlight_rect.origin.x * dpr_x - 5.0)
+                            .floor()
+                            .max(ancestor_box.0 as f32) as u32;
+                        let win_x1 = (highlight_rect.width_end() * dpr_x + 5.0)
+                            .ceil()
+                            .min((ancestor_box.0 + ancestor_box.2) as f32)
+                            as u32;
+                        let win_y0 = (highlight_rect.origin.y * dpr_y - 5.0)
+                            .floor()
+                            .max(ancestor_box.1 as f32) as u32;
+                        let win_y1 = (highlight_rect.height_end() * dpr_y + 5.0)
+                            .ceil()
+                            .min((ancestor_box.1 + ancestor_box.3) as f32)
+                            as u32;
+                        for py in win_y0..win_y1 {
+                            for px in win_x0..win_x1 {
+                                let coverage = pass_boxes
+                                    .iter()
+                                    .flatten()
+                                    .filter(|b| {
+                                        px >= b.0 && px < b.0 + b.2 && py >= b.1 && py < b.1 + b.3
+                                    })
+                                    .count();
+                                assert_eq!(
+                                    coverage, 1,
+                                    "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}, \
+                                     moved_edge {moved_edge}: physical pixel \
+                                     ({px}, {py}) is covered by {coverage} \
+                                     passes, not exactly 1"
+                                );
+                            }
+                        }
+
+                        // (c) the `Selected` pass's own resolved pixels
+                        // are a subset of the highlight's pixel-center
+                        // set.
+                        if let Some(selected_box) = pass_boxes[4] {
+                            for px in selected_box.0..(selected_box.0 + selected_box.2) {
+                                let center = px as f32 + 0.5;
+                                assert!(
+                                    center >= highlight_rect.origin.x * dpr_x
+                                        && center < highlight_rect.width_end() * dpr_x,
+                                    "dpr ({dpr_x}, {dpr_y}), origin_x {origin_x}: \
+                                     selected physical pixel {px} (center \
+                                     {center}) sits outside the highlight's \
+                                     own pixel-center range [{}, {})",
+                                    highlight_rect.origin.x * dpr_x,
+                                    highlight_rect.width_end() * dpr_x
+                                );
+                            }
+                        }
+
+                        if horizontal
+                            && (highlight_rect.origin.x - 23.0).abs() < 0.03
+                            && (dpr_x - 1.25).abs() < f32::EPSILON
+                            && (dpr_y - 1.25).abs() < f32::EPSILON
+                            && (moved_edge - 23.0).abs() < 0.03
+                        {
+                            named_tie_holds = true;
+                        }
                     }
                 }
             }
         }
         assert!(sweep_points > 1000, "sweep must actually run many points");
+        assert!(
+            named_tie_holds,
+            "named repro (selection/ancestor tie at x=23 @1.25x) was never \
+             actually hit by the sweep"
+        );
+    }
 
-        // Named repro 1 (#504 sixth follow-up review, fourth round):
-        // ancestor/nested-clip escape at x=23/23.1 @1.25x. Under the
-        // previous round's mechanism this required a *reversed* mode
-        // pairing (ancestor `PushClipExact`, child plain `PushClip`) to
-        // surface — that pairing no longer exists as a concept at all,
-        // since `PushClipExact` is gone, but the exact numbers are
-        // replayed here directly to confirm containment holds by
-        // construction regardless of which primitive either side is.
+    /// #504 sixth follow-up review, fifth round: the required new sweep
+    /// for the review's own counterexample — the fourth round's
+    /// `PushClip` handling rounded a pushed rect's own edges
+    /// independently *before* ever checking whether they were disjoint
+    /// from its ancestor in logical space, so two genuinely disjoint (or
+    /// merely touching) clips could round toward each other into a
+    /// spurious non-empty physical overlap. See [`LogicalEdges`]'s own
+    /// doc for the exact mechanism.
+    ///
+    /// Sweeps the child's near/far edge across the *entire* range from
+    /// clearly-before the ancestor's own range, through touching,
+    /// straddling, nested, straddling the far edge, touching, and
+    /// clearly-after — on both axes, under every [`SWEEP_DPRS`] ratio,
+    /// and nested one level deeper under a fractional-origin grandparent
+    /// `PushClip` (approximating a scrolled ancestor). Checks every
+    /// point against: (a) containment (if non-empty, the child's box is
+    /// a subset of the ancestor's own), (d) `scissor ⊆
+    /// outward_round_edges(L)` where `L` is the *actual* logical
+    /// intersection [`apply_clip_primitive`] computed (read directly off
+    /// `clip_logical_stack`, so this traces the real production value,
+    /// not a reimplementation of it), and — the specific invariant this
+    /// round's review asked for — a logically empty `L` must resolve to
+    /// `None`, full stop, regardless of how either side's edges round
+    /// independently.
+    ///
+    /// Drives this round's own named repro directly: ancestor logical
+    /// `[0, 10.1)`, child logical `[10.3, 20.3)` at 1.25x — logically
+    /// disjoint, but the fourth round's mechanism rounded this to a
+    /// spurious physical `[12, 13)`. Also drives the fourth round's own
+    /// named repro (ancestor/nested-clip escape at x=23/23.1 @1.25x),
+    /// which belongs here rather than in the `TextField` sweep above:
+    /// it is a plain-`PushClip`-vs-plain-`PushClip` case, not a
+    /// selection pass.
+    #[test]
+    fn push_clip_nesting_sweep_never_rounds_a_logically_disjoint_pair_into_overlap() {
+        use crate::types::Primitive;
+
+        fn contained(b: ClipBox, ancestor: ClipBox) -> bool {
+            b.0 >= ancestor.0
+                && b.0 + b.2 <= ancestor.0 + ancestor.2
+                && b.1 >= ancestor.1
+                && b.1 + b.3 <= ancestor.1 + ancestor.3
+        }
+
+        let target_w = 2000u32;
+        let target_h = 2000u32;
+
+        // One nesting level: grandparent (fractional-origin, approximating
+        // a scrolled ancestor) -> ancestor -> child. Returns
+        // `(child_box, child_logical, ancestor_box)`.
+        fn resolve(
+            grandparent_origin: (f32, f32),
+            ancestor: Rect,
+            child: Rect,
+            dpr_x: f32,
+            dpr_y: f32,
+            target_w: u32,
+            target_h: u32,
+        ) -> (Option<ClipBox>, LogicalEdges, ClipBox) {
+            let grandparent = Rect::new(
+                crate::Point::new(grandparent_origin.0, grandparent_origin.1),
+                crate::Size::new(1.0e5, 1.0e5),
+            );
+            let mut stack = Vec::new();
+            let mut logical = Vec::new();
+            apply_clip_primitive(
+                &Primitive::PushClip(grandparent),
+                &mut stack,
+                &mut logical,
+                dpr_x,
+                dpr_y,
+                target_w,
+                target_h,
+            );
+            apply_clip_primitive(
+                &Primitive::PushClip(ancestor),
+                &mut stack,
+                &mut logical,
+                dpr_x,
+                dpr_y,
+                target_w,
+                target_h,
+            );
+            let ancestor_box = resolved_scissor(stack.last().copied(), target_w, target_h)
+                .unwrap_or((0, 0, target_w, target_h));
+            apply_clip_primitive(
+                &Primitive::PushClip(child),
+                &mut stack,
+                &mut logical,
+                dpr_x,
+                dpr_y,
+                target_w,
+                target_h,
+            );
+            let child_box = resolved_scissor(stack.last().copied(), target_w, target_h);
+            let child_logical = *logical.last().unwrap();
+            (child_box, child_logical, ancestor_box)
+        }
+
+        let mut sweep_points = 0u32;
+
+        for &(dpr_x, dpr_y) in &SWEEP_DPRS {
+            for &horizontal in &[true, false] {
+                // Ancestor: logical [0, 2) on the swept axis, wide open
+                // on the other — child: width 1, near edge swept from
+                // clearly before 0 through clearly after 2.
+                for step in 0..100 {
+                    let cx0 = -2.0 + step as f32 * 0.05;
+                    let (ancestor, child) = if horizontal {
+                        (
+                            Rect::new(crate::Point::new(0.0, -1.0e4), crate::Size::new(2.0, 2.0e4)),
+                            Rect::new(crate::Point::new(cx0, -1.0e4), crate::Size::new(1.0, 2.0e4)),
+                        )
+                    } else {
+                        (
+                            Rect::new(crate::Point::new(-1.0e4, 0.0), crate::Size::new(2.0e4, 2.0)),
+                            Rect::new(crate::Point::new(-1.0e4, cx0), crate::Size::new(2.0e4, 1.0)),
+                        )
+                    };
+                    let (child_box, child_logical, ancestor_box) = resolve(
+                        (-37.63, -52.17),
+                        ancestor,
+                        child,
+                        dpr_x,
+                        dpr_y,
+                        target_w,
+                        target_h,
+                    );
+                    sweep_points += 1;
+
+                    if child_logical.is_empty() {
+                        assert!(
+                            child_box.is_none(),
+                            "dpr ({dpr_x}, {dpr_y}), horizontal {horizontal}, cx0 {cx0}: \
+                             logical intersection {child_logical:?} is empty but the \
+                             resolved scissor was {child_box:?}, not None"
+                        );
+                        continue;
+                    }
+                    let Some(child_box) = child_box else {
+                        continue;
+                    };
+                    // (a) containment.
+                    assert!(
+                        contained(child_box, ancestor_box),
+                        "dpr ({dpr_x}, {dpr_y}), horizontal {horizontal}, cx0 {cx0}: \
+                         child {child_box:?} escaped ancestor {ancestor_box:?}"
+                    );
+                    // (d) scissor ⊆ outward_round_edges(L).
+                    let Some(bound) =
+                        outward_round_edges(child_logical, dpr_x, dpr_y).to_clip_box()
+                    else {
+                        panic!(
+                            "dpr ({dpr_x}, {dpr_y}), horizontal {horizontal}, cx0 {cx0}: \
+                             non-empty logical {child_logical:?} outward-rounded to an \
+                             empty box"
+                        );
+                    };
+                    assert!(
+                        contained(child_box, bound),
+                        "dpr ({dpr_x}, {dpr_y}), horizontal {horizontal}, cx0 {cx0}: \
+                         scissor {child_box:?} escaped outward_round_edges(L) {bound:?}"
+                    );
+                }
+            }
+        }
+        assert!(sweep_points > 1000, "sweep must actually run many points");
+
+        // Named repro 1 (#504 sixth follow-up review, fifth round): the
+        // review's own counterexample — logically disjoint, rounded into
+        // a spurious overlap by the fourth round's mechanism.
+        {
+            let dpr = 1.25_f32;
+            let ancestor = Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.1, 100.0));
+            let child = Rect::new(crate::Point::new(10.3, 0.0), crate::Size::new(10.0, 100.0));
+            let (child_box, child_logical, _) =
+                resolve((0.0, 0.0), ancestor, child, dpr, dpr, 800, 800);
+            assert!(
+                child_logical.is_empty(),
+                "named repro (logically-disjoint ancestor/child) set up wrong: \
+                 {child_logical:?} is not actually empty"
+            );
+            assert!(
+                child_box.is_none(),
+                "named repro (logically-disjoint ancestor/child at x=23): \
+                 ancestor [0, 10.1), child [10.3, 20.3) at 1.25x resolved to \
+                 {child_box:?}, not None"
+            );
+        }
+
+        // Named repro 2 (#504 sixth follow-up review, fourth round):
+        // ancestor/nested-clip escape at x=23/23.1 @1.25x — a plain
+        // `PushClip` nested strictly inside another, confirming
+        // containment holds by construction.
         {
             let dpr = 1.25_f32;
             let ancestor = Rect::new(crate::Point::new(23.0, 0.0), crate::Size::new(2.0, 100.0));
             let child = Rect::new(crate::Point::new(23.1, 0.0), crate::Size::new(1.0, 100.0));
-            let mut cs = Vec::new();
-            apply_clip_primitive(&Primitive::PushClip(ancestor), &mut cs, dpr, dpr, 800, 800);
-            let ancestor_box = resolved_scissor(cs.last().copied(), 800, 800)
-                .expect("ancestor must resolve to a real box");
-            apply_clip_primitive(&Primitive::PushClip(child), &mut cs, dpr, dpr, 800, 800);
-            let child_box = resolved_scissor(cs.last().copied(), 800, 800)
-                .expect("child must resolve to a real box");
+            let (child_box, _, ancestor_box) =
+                resolve((0.0, 0.0), ancestor, child, dpr, dpr, 800, 800);
+            let child_box = child_box.expect("named repro (nested escape): child must resolve");
             assert!(
                 contained(child_box, ancestor_box),
                 "named repro (ancestor/nested-clip escape): child {child_box:?} \
                  escaped ancestor {ancestor_box:?}"
             );
         }
-        assert!(
-            named_tie_holds,
-            "named repro (selection/ancestor tie at x=23 @1.25x) was never \
-             actually hit by the sweep"
-        );
     }
 }
