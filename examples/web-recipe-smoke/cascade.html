@@ -25,9 +25,19 @@
     const card = document.getElementById('card');
     const css = style('card');
     assert(css.borderTopWidth === '1px' && css.borderTopStyle === 'solid', 'Card border survives base reset');
-    assert(css.borderTopColor === 'rgb(228, 228, 231)', 'Card border color');
-    assert(css.backgroundColor === 'rgb(255, 255, 255)', 'Card fill');
-    assert(css.color === 'rgb(24, 24, 27)', 'Card foreground');
+    // #550: the three placeholders below this comment are substituted by
+    // check-cascade.mjs per mode (deliberately not spelled out literally
+    // in this comment, so a plain string .replace() there can't match the
+    // wrong occurrence) — the `showcase` mode normalizes its tokens to
+    // the pre-#550 hex literals (still `rgb(...)` once resolved), while
+    // every other mode exercises `styles.css`'s real (now
+    // `oklch(...)`-literal) fallback, which this Chrome version's
+    // `getComputedStyle` keeps in `oklch` notation rather than
+    // down-converting to `rgb()` — confirmed in a real headless Chrome
+    // against this exact `styles.css`.
+    assert(css.borderTopColor === '__BORDER_COLOR__', 'Card border color');
+    assert(css.backgroundColor === '__CARD_FILL__', 'Card fill');
+    assert(css.color === '__CARD_FOREGROUND__', 'Card foreground');
     assert(css.borderTopLeftRadius === '8px' && css.boxShadow !== 'none', 'Card radius/shadow');
     assert(getComputedStyle(card.firstElementChild).color === css.color, 'child inheritance');
     assert(style('disabled').opacity === '0.5', 'disabled dimming survives base reset');
