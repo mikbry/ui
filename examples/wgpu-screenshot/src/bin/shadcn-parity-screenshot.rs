@@ -45,6 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(out_dir)?;
 
     let (text_system, lato, lato_bold, lato_medium) = build_text_system();
+    let text_system = text_system.as_ref();
 
     // `examples/shadcn-parity/index.html`'s own default canvas-pane width
     // (`data-width="1280"`, `aria-pressed="true"` — the "Desktop (1280px)"
@@ -71,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         4096.0,
         shadcn_parity::light_theme(),
         None,
-        &text_system,
+        text_system,
         lato,
         lato_bold,
         lato_medium,
@@ -89,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shots.push(capture_theme(
             name,
             theme,
-            &text_system,
+            text_system,
             lato,
             lato_bold,
             lato_medium,
@@ -158,10 +159,13 @@ fn walk_options<'a>(
     height: f32,
     theme: mikui_wgpu::WgpuTheme,
     root_backdrop: Option<mikui_wgpu::Color>,
-    text_system: &'a mikui_text::CompositeTextSystem,
-    lato: mikui_text::FontId,
-    lato_bold: mikui_text::FontId,
-    lato_medium: mikui_text::FontId,
+    text_system: &'a dyn mikui_text::TextSystem,
+    // `None` under `--no-default-features` (no `slug`) — see
+    // `build_text_system`'s own doc comment for why this must track the
+    // `slug` feature exactly, not be unconditionally `Some`.
+    lato: Option<mikui_text::FontId>,
+    lato_bold: Option<mikui_text::FontId>,
+    lato_medium: Option<mikui_text::FontId>,
     // Never actually scrolled (this capture has no interactive host to
     // scroll it) — owned by the caller so `WalkOptions`'s own borrow can
     // outlive this function, rather than referencing a `HashMap::new()`
@@ -172,9 +176,9 @@ fn walk_options<'a>(
         viewport: mikui_wgpu::Size::new(width, height),
         theme,
         text_system,
-        slug_font_id: Some(lato),
-        slug_font_id_bold: Some(lato_bold),
-        slug_font_id_medium: Some(lato_medium),
+        slug_font_id: lato,
+        slug_font_id_bold: lato_bold,
+        slug_font_id_medium: lato_medium,
         caret_visible: false,
         focus_ring_fade_delta: 1.0,
         scroll_offsets: empty_scroll_offsets,
@@ -198,10 +202,10 @@ fn walk_options<'a>(
 fn capture_theme(
     name: &str,
     theme: mikui_wgpu::WgpuTheme,
-    text_system: &mikui_text::CompositeTextSystem,
-    lato: mikui_text::FontId,
-    lato_bold: mikui_text::FontId,
-    lato_medium: mikui_text::FontId,
+    text_system: &dyn mikui_text::TextSystem,
+    lato: Option<mikui_text::FontId>,
+    lato_bold: Option<mikui_text::FontId>,
+    lato_medium: Option<mikui_text::FontId>,
     tree: &mikui_runtime::AppTree,
     registry: &mikui_wgpu::WgpuRendererRegistry,
     width: f32,
@@ -247,9 +251,9 @@ fn capture_theme(
         &offscreen,
         &output.scene,
         text_system,
-        Some(lato),
-        Some(lato_bold),
-        Some(lato_medium),
+        lato,
+        lato_bold,
+        lato_medium,
         Some(backdrop),
     )?;
 
@@ -294,22 +298,42 @@ fn write_manifest(
 /// `wgpu-screenshot`'s own Abel-based `build_text_system()` in `main.rs` —
 /// this binary captures the shadcn-parity fixture specifically, so it must
 /// match that fixture's real font setup, not the unrelated gallery's.
-#[cfg(feature = "offscreen")]
+#[cfg(all(feature = "offscreen", feature = "slug"))]
 const LATO_TTF: &[u8] =
     include_bytes!("../../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
-#[cfg(feature = "offscreen")]
+#[cfg(all(feature = "offscreen", feature = "slug"))]
 const LATO_BOLD_TTF: &[u8] =
     include_bytes!("../../../../crates/text/tests/fixtures/lato/Lato-Bold.ttf");
-#[cfg(feature = "offscreen")]
+#[cfg(all(feature = "offscreen", feature = "slug"))]
 const LATO_MEDIUM_TTF: &[u8] =
     include_bytes!("../../../../crates/text/tests/fixtures/lato/Lato-Medium.ttf");
 
-#[cfg(feature = "offscreen")]
+/// Slug lane on (this crate's default, mirroring `main.rs`'s own
+/// `build_text_system` split): a `CompositeTextSystem` with all three Lato
+/// weights registered and selected.
+///
+/// `--no-default-features --features offscreen` (bitmap fallback, this
+/// function's `not(feature = "slug")` twin below): the bare
+/// `BitmapTextSystem`, every font id `None`. This must track the `slug`
+/// feature exactly, not just skip *drawing* through the registered faces —
+/// `mikui_wgpu::WalkOptions::slug_font_id{,_bold,_medium}` also drives
+/// *measurement* (`mikui-layout`'s text metrics), so a `Some(_)` id handed
+/// to the walker makes it measure every run against Lato's metrics even
+/// when the `slug` feature is off and `capture_scene_rgba_with_slug_weights`
+/// can only ever paint bitmap glyphs for it — a layout computed against one
+/// face's metrics but painted with another's silently shifts every
+/// subsequent rect (confirmed empirically: bitmap-rendered "Keyboard focus"
+/// measures 113.2px wide; Lato's own metrics for the same string measure
+/// 128.901px). Returning `None` here for the bitmap-fallback build keeps
+/// measurement and painting on the same (bitmap) metrics, the same
+/// contract `main.rs`'s own two-armed `build_text_system` already honors
+/// for the gallery-section capture.
+#[cfg(all(feature = "offscreen", feature = "slug"))]
 fn build_text_system() -> (
-    mikui_text::CompositeTextSystem,
-    mikui_text::FontId,
-    mikui_text::FontId,
-    mikui_text::FontId,
+    std::sync::Arc<dyn mikui_text::TextSystem>,
+    Option<mikui_text::FontId>,
+    Option<mikui_text::FontId>,
+    Option<mikui_text::FontId>,
 ) {
     let mut text_system = mikui_text::CompositeTextSystem::new();
     let lato = text_system
@@ -330,7 +354,30 @@ fn build_text_system() -> (
             0,
         )
         .expect("Lato-Medium registers");
-    (text_system, lato, lato_bold, lato_medium)
+    (
+        std::sync::Arc::new(text_system),
+        Some(lato),
+        Some(lato_bold),
+        Some(lato_medium),
+    )
+}
+
+/// `--no-default-features --features offscreen` (bitmap fallback): see the
+/// slug-on twin above for why every font id must be `None` here, not just
+/// the text system swapped.
+#[cfg(all(feature = "offscreen", not(feature = "slug")))]
+fn build_text_system() -> (
+    std::sync::Arc<dyn mikui_text::TextSystem>,
+    Option<mikui_text::FontId>,
+    Option<mikui_text::FontId>,
+    Option<mikui_text::FontId>,
+) {
+    (
+        std::sync::Arc::new(mikui_text::BitmapTextSystem::new()),
+        None,
+        None,
+        None,
+    )
 }
 
 #[cfg(feature = "offscreen")]
