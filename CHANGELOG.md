@@ -40,7 +40,7 @@ breaking changes can land on minor bumps).
   The C/Python bindings (`mikui-c`/`mikui-py`) are unaffected — neither
   exposes a `wgpu` feature, so neither ever resolves
   `mikui-wgpu`/`WgpuTheme` at all.
-  Three related fixes shipped in the same PR, all surfaced by the light
+  Four related fixes shipped in the same PR, all surfaced by the light
   flip rather than pre-existing:
   - A real window's `Renderer` (and the disabled-dim root backdrop it
     feeds) cleared to a fixed, theme-unaware dark warm gray
@@ -82,6 +82,20 @@ breaking changes can land on minor bumps).
     silently regress the other the same way again); the glass fix was
     also visually confirmed by rendering the real `host-embed-wgpu`
     pause and quit-confirm overlays offscreen.
+  - `UiBuilder::readonly_row`'s value text (`builder.rs`) was a third
+    instance of the same bug: a flat near-white literal
+    (`Color::rgba(0.98, 0.94, 0.88, 0.96)`) that read fine on `dark()`'s
+    own near-black card chrome but measured 1.12:1 contrast against
+    `light()`'s near-white one. Now derives from `tokens.surface_foreground`
+    (the same token `title_style` and other card-painted text already use)
+    instead, guarded by a new per-theme WCAG-contrast-ratio test. A full
+    sweep of `builder.rs`/`theme.rs`/`walker.rs` for any other
+    hardcoded-color-literal-outside-`dark()`/`light()`'s-own-constructors
+    found no further instance — every other literal is either inside
+    `dark()`'s own byte-preserved constructor, inside `light()`'s own
+    constructor (and already light-appropriate), a test fixture, or a
+    luminance-adaptive helper (`elevation_shadow_color`) that already
+    picks white-vs-black overlay from the actual surface passed in.
 - **`mikui-web`'s baked-in `styles.css` fallback colors now come from `mikui-style`'s shared light-mode token catalog instead of independently hand-picked hex approximations (#550).** Every `var(--token, fallback)` in `crates/web/styles.css` previously fell back to a guessed Tailwind-scale hex — most were already light-ish approximations (`--background`/`--card` to `#fff`, `--border`/`--input` to zinc-200 `#e4e4e7`, `--muted` to zinc-100 `#f4f4f5`), but `--ring` fell back to blue-500 `#3b82f6` even though shadcn's real `--ring` is a neutral gray (`oklch(0.708 0 0)`) in both themes — any consumer that didn't define its own `--ring` got a blue focus ring instead of shadcn's gray one, and `--destructive`'s red-600 `#dc2626` was a plausible-looking but inexact stand-in for shadcn's actual `oklch(0.577 0.245 27.325)`. Every fallback is now the literal `oklch(...)` value `mikui_style::ColorTokens::light()` carries for that token (`mikui-web` gained a test-only `mikui-style` dev-dependency), pinning this DOM backend's implicit (no-theme-CSS) default to exactly shadcn's light palette — matching `mikui-wgpu`'s own planned `mikui-style`-sourced default (#549, tracked separately) instead of two independently hand-picked copies that could drift from each other or from shadcn's pinned `tokens.css` again. `crates/web/src/lib.rs`'s new `style_drift` test module pins this going forward. This only changes the CSS *fallback* a browser paints when the host app supplies no theme CSS of its own (e.g. `examples/web-showcase`, which defines its own full `tokens.css`-sourced palette, is unaffected) — adding a live, host-overridable CSS custom-property mechanism (the way real shadcn/ui lets a page override `--primary` etc. at runtime) is a deliberate, separate scope cut, not covered here.
 
 - **`WebApp::new()` now actually defaults to light mode (#550).** Its `theme_mode` field was still initialized to `ThemeMode::System`, so a brand-new app with no saved preference on a dark-OS/dark-browser machine added the `.dark` body class unconditionally — making the fallback-literal change above moot on exactly the machines where it mattered most, since those `oklch(...)` light fallbacks only resolve once `.dark` ISN'T applied. The initial field is now `ThemeMode::Light`, and `load_theme_preferences`'s catch-all for an unrecognized stored value (corrupted `localStorage` data — `save_theme_preferences` never writes anything else) now falls back to `Light` too, for the same reason: neither case is an explicitly-saved preference. An explicitly saved `"system"` (or `"dark"`/`"light"`) is untouched and still wins, as `crates/web/tests/theme_default.rs`'s two browser tests confirm.
