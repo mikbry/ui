@@ -2614,15 +2614,46 @@ fn render_text_field(
     // out against, not always the desktop (`md:text-sm`) branch — matching
     // whatever width `WgpuLeafMeasure::measure_text_field` reserved this
     // node's box against.
+    // #546: the idle fill's correct alpha depends on which `BlendSpace`
+    // this frame's actual render target composites in, *and* on the real
+    // backdrop this field paints on top of (`input_resolve`'s own doc
+    // comment) — `ctx.blend_space` is this walk's real answer
+    // (`WalkOptions::blend_space`, threaded from `EmbeddedRenderer::
+    // color_space` on the browser-canvas path), and `ctx.current_background`
+    // is the real ambient ancestor fill (bare page, or a `Card`'s own fill
+    // when this field is nested in one — the same cascade
+    // `render_card`/`render_view` already maintain for disabled-dimming,
+    // #506). Neither is always `BlendSpace::Linear`/`tokens.surface`.
+    let backdrop = ctx.current_background;
     let (idle_style, active_style) = if field.invalid {
         (
-            theme.input_invalid_for_viewport(false, ctx.viewport_width),
-            theme.input_invalid_for_viewport(true, ctx.viewport_width),
+            theme.input_invalid_for_viewport_and_blend_space(
+                false,
+                ctx.viewport_width,
+                ctx.blend_space,
+                backdrop,
+            ),
+            theme.input_invalid_for_viewport_and_blend_space(
+                true,
+                ctx.viewport_width,
+                ctx.blend_space,
+                backdrop,
+            ),
         )
     } else {
         (
-            theme.input_for_viewport(false, ctx.viewport_width),
-            theme.input_for_viewport(true, ctx.viewport_width),
+            theme.input_for_viewport_and_blend_space(
+                false,
+                ctx.viewport_width,
+                ctx.blend_space,
+                backdrop,
+            ),
+            theme.input_for_viewport_and_blend_space(
+                true,
+                ctx.viewport_width,
+                ctx.blend_space,
+                backdrop,
+            ),
         )
     };
     // #457: fade the ring/stroke color from idle to focused chrome over
@@ -6305,6 +6336,76 @@ mod tests {
             fill,
             theme.input(true).fill,
             "the built-in focus fill must not win once a focus: override is declared"
+        );
+    }
+
+    /// #546 review round 3: `render_text_field` must resolve the idle
+    /// fill's correction against the real ambient backdrop this field
+    /// paints on top of (`WgpuRenderCtx::current_background` — the same
+    /// cascade `render_card`/`render_view` already maintain for
+    /// disabled-dimming, #506) rather than a single hardcoded token. A
+    /// bare-page `TextField` and one nested in a `Card` are both real,
+    /// valid shadcn placements that legitimately paint at *different*
+    /// pixel values — a translucent `dark:bg-input/30` fill composites
+    /// with whatever is actually behind it — so collapsing both to one
+    /// fixed backdrop is wrong for whichever placement that guess
+    /// doesn't match. Exactly the regression a fresh review caught in an
+    /// earlier round of this fix: hardcoding `tokens.surface` (round 2,
+    /// correct for the bare-page case) broke the `Card`-nested case
+    /// (`examples/showcase-common`'s own `text_field_section()` gallery),
+    /// which a hardcoded `tokens.card_fill` (round 1) had gotten right —
+    /// each hardcoded guess fixes one placement by breaking the other.
+    #[test]
+    fn text_field_idle_fill_resolves_against_its_real_ambient_backdrop_page_vs_card() {
+        let page_core = CoreMikui::new().child(mikui_core::components::TextField::new("hi"));
+        let card_core =
+            CoreMikui::new().child(Card::new().child(mikui_core::components::TextField::new("hi")));
+
+        let last_fill = |out: &WalkOutput| -> Color {
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .next_back()
+                .expect("must paint a quad")
+        };
+        let page_fill = last_fill(&walk(&page_core));
+        let card_fill = last_fill(&walk(&card_core));
+
+        let theme = WgpuTheme::default();
+        let page_backdrop = Color {
+            a: 1.0,
+            ..theme.tokens.surface
+        };
+        // Mirrors `render_card`'s own cascade exactly (`composite_over(
+        // ctx.theme.tokens.card_fill, ctx.current_background,
+        // ctx.blend_space)`), not a fresh guess at the Card's real backdrop.
+        let card_backdrop =
+            composite_over(theme.tokens.card_fill, page_backdrop, BlendSpace::Linear);
+
+        let expected_page_fill = theme
+            .input_for_viewport_and_blend_space(false, 800.0, BlendSpace::Linear, page_backdrop)
+            .fill;
+        let expected_card_fill = theme
+            .input_for_viewport_and_blend_space(false, 800.0, BlendSpace::Linear, card_backdrop)
+            .fill;
+
+        assert_eq!(
+            page_fill, expected_page_fill,
+            "a bare-page TextField must resolve its idle fill against the page backdrop"
+        );
+        assert_eq!(
+            card_fill, expected_card_fill,
+            "a Card-nested TextField must resolve its idle fill against the Card's own \
+             real, composited backdrop, not the page's"
+        );
+        assert_ne!(
+            page_fill, card_fill,
+            "the two placements must paint visibly different fills — the whole point of \
+             threading the real ambient backdrop through instead of hardcoding one"
         );
     }
 
