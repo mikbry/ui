@@ -83,3 +83,11 @@ webgpu = [
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
+
+[dev-dependencies]
+# Drift test only (#550): proves `styles.css`'s baked-in `var(--token,
+# fallback)` values match `mikui-style`'s shared light-mode catalog instead
+# of an independently hand-picked copy. Not a runtime dependency — the CSS
+# itself stays a plain `include_str!`'d static file, same as `mikui-core`'s
+# dev-dependency on `mikui-runtime` for its own cross-crate parity tests.
+mikui-style = { path = "../style" }

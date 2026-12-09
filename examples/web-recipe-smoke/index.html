@@ -20,10 +20,17 @@
     await init();
     const card = document.querySelector('.card');
     let css = getComputedStyle(card);
-    assert(css.backgroundColor === 'rgb(255, 255, 255)', 'default fill');
-    assert(css.color === 'rgb(24, 24, 27)', 'default foreground');
+    // #550: `styles.css`'s `.card` fallbacks are now the literal `oklch(...)`
+    // text from `mikui_style::ColorTokens::light()` (not a hex
+    // approximation), and this Chrome version's `getComputedStyle` keeps a
+    // resolved color in whatever notation it was specified in rather than
+    // down-converting it to `rgb(...)` — confirmed against this exact
+    // `styles.css` in a real headless Chrome — so these assert the `oklch`
+    // text verbatim, not an `rgb()` byte triple.
+    assert(css.backgroundColor === 'oklch(1 0 0)', 'default fill');
+    assert(css.color === 'oklch(0.145 0 0)', 'default foreground');
     assert(css.borderTopWidth === '1px' && css.borderTopStyle === 'solid', 'border');
-    assert(css.borderTopColor === 'rgb(228, 228, 231)', 'border color');
+    assert(css.borderTopColor === 'oklch(0.922 0 0)', 'border color');
     assert(css.borderTopLeftRadius === '8px' && css.boxShadow !== 'none', 'radius/shadow');
     assert(getComputedStyle(card.firstElementChild).color === css.color, 'child inherits');
     const override = getComputedStyle(document.querySelector('.consumer-card'));
