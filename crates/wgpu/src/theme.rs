@@ -1689,12 +1689,30 @@ impl WgpuTheme {
     /// — same "new method, not a changed signature" shape as
     /// [`Self::input_invalid`] below.
     pub fn input(&self, active: bool) -> InputStyle {
-        self.input_resolve(
-            active,
-            self.input_text_style(),
-            BlendSpace::Linear,
-            self.tokens.surface,
-        )
+        self.input_and_blend_space(active, BlendSpace::Linear, self.tokens.surface)
+    }
+
+    /// [`Self::input`], but resolving the idle fill's alpha for the actual
+    /// `blend_space`/`backdrop` the target composites against (#546
+    /// review round 4) instead of always assuming
+    /// [`BlendSpace::Linear`]/`tokens.surface` — the same reason
+    /// [`Self::input_for_viewport_and_blend_space`] exists for
+    /// [`Self::input_for_viewport`], but keeping this method's own
+    /// viewport-independent, always-desktop `text_style` resolution
+    /// (`input_text_style()`, not `input_text_style_for_width`): a caller
+    /// like `crate::builder::UiBuilder::number_row` has a real `backdrop`
+    /// to hand (the `Card` it just painted the input onto) but no
+    /// *viewport* — its input box's own pixel width is not a viewport
+    /// width, and resolving `text_style` against it as if it were (via
+    /// [`Self::input_for_viewport_and_blend_space`]) would wrongly trip
+    /// the `md:` breakpoint for a typically-narrow inspector field.
+    pub fn input_and_blend_space(
+        &self,
+        active: bool,
+        blend_space: BlendSpace,
+        backdrop: Color,
+    ) -> InputStyle {
+        self.input_resolve(active, self.input_text_style(), blend_space, backdrop)
     }
 
     /// [`Self::input`], but resolving [`InputStyle::text_style`] (and the
