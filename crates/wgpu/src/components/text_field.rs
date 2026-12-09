@@ -322,19 +322,21 @@ pub fn text_field_editable(
     let x_for =
         |byte_idx: usize| (text_rect.origin.x + offsets[char_index(text, byte_idx)]).min(max_x);
 
-    // #504 sixth follow-up review: every edge is snapped to whole logical
-    // pixels. The GPU scissor `scissor_rect_px` builds from this rect
-    // floors its near edge and ceils its far edge (#336, deliberately,
-    // so a clip never shaves a whole device pixel off content that is
-    // genuinely unclipped) — at a fractional *physical* boundary that
-    // makes one pass's scissor on one side of a shared seam and its
-    // neighbor's scissor on the other side overlap by one physical
-    // pixel, each then painting over the other's ink there. Snapping to
-    // whole logical pixels lands every seam on an exact physical pixel at
-    // any integer device-pixel-ratio (1x, 2x, 3x, ...) — the overwhelming
-    // common case — eliminating the overlap; a sub-physical-pixel residual
-    // (at most one physical pixel) can still remain at a genuinely
-    // fractional ratio (e.g. 1.5x).
+    // #504 sixth follow-up review, second round: every edge is snapped to
+    // whole logical pixels. The five passes below push their clips via
+    // `Scene::push_clip_exact` (nearest-physical-pixel rounding on both
+    // edges, shared across every sibling clip that touches the same
+    // boundary — see `render::ClipRounding::Nearest`), which is what
+    // actually keeps adjacent passes' GPU scissors from overlapping or
+    // gapping at any device-pixel ratio, fractional included. Rounding
+    // `highlight_rect`'s edges to whole logical pixels here is a separate,
+    // narrower concern: it keeps the open-ended plain passes' arithmetic
+    // below (`highlight_rect.origin.x - CLIP_MARGIN`, then widened back by
+    // the same `CLIP_MARGIN`) numerically exact — subtracting and
+    // re-adding a large constant to a value with a long fractional tail
+    // can drift by a fraction of a logical pixel in `f32`, which would
+    // reintroduce a seam of its own independent of how the physical
+    // scissor itself rounds.
     let highlight_rect = state.selection().map(|(start, end)| {
         let x0 = x_for(start).round();
         let x1 = x_for(end).round();
@@ -399,35 +401,35 @@ pub fn text_field_editable(
             let full_y0 = highlight_rect.origin.y - CLIP_MARGIN;
             let full_height = highlight_rect.size.height + 2.0 * CLIP_MARGIN;
 
-            scene.push_clip(Rect::new(
+            scene.push_clip_exact(Rect::new(
                 Point::new(highlight_rect.origin.x - CLIP_MARGIN, full_y0),
                 Size::new(CLIP_MARGIN, full_height),
             ));
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_clip(Rect::new(
+            scene.push_clip_exact(Rect::new(
                 Point::new(highlight_rect.width_end(), full_y0),
                 Size::new(CLIP_MARGIN, full_height),
             ));
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_clip(Rect::new(
+            scene.push_clip_exact(Rect::new(
                 Point::new(highlight_rect.origin.x, full_y0),
                 Size::new(highlight_rect.size.width, CLIP_MARGIN),
             ));
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_clip(Rect::new(
+            scene.push_clip_exact(Rect::new(
                 Point::new(highlight_rect.origin.x, highlight_rect.height_end()),
                 Size::new(highlight_rect.size.width, CLIP_MARGIN),
             ));
             label(scene, text_rect, text, text_style);
             scene.pop_clip();
 
-            scene.push_clip(highlight_rect);
+            scene.push_clip_exact(highlight_rect);
             let selected_text_style = TextStyle {
                 color: style.selected_text_color,
                 ..text_style
@@ -651,8 +653,8 @@ mod tests {
         let push_at = scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::PushClip(r) if *r == highlight_rect))
-            .expect("a PushClip matching the real highlight rect exactly must exist");
+            .position(|p| matches!(p, Primitive::PushClipExact(r) if *r == highlight_rect))
+            .expect("a PushClipExact matching the real highlight rect exactly must exist");
         let pop_at = scene.primitives[push_at..]
             .iter()
             .position(|p| matches!(p, Primitive::PopClip))
@@ -921,7 +923,10 @@ mod tests {
             .filter(|p| {
                 matches!(
                     p,
-                    Primitive::Text(_) | Primitive::PushClip(_) | Primitive::PopClip
+                    Primitive::Text(_)
+                        | Primitive::PushClip(_)
+                        | Primitive::PushClipExact(_)
+                        | Primitive::PopClip
                 )
             })
             .cloned()
@@ -1035,7 +1040,10 @@ mod tests {
             .filter(|p| {
                 matches!(
                     p,
-                    Primitive::Text(_) | Primitive::PushClip(_) | Primitive::PopClip
+                    Primitive::Text(_)
+                        | Primitive::PushClip(_)
+                        | Primitive::PushClipExact(_)
+                        | Primitive::PopClip
                 )
             })
             .cloned()
@@ -1149,7 +1157,7 @@ mod tests {
             let mut clip_stack: Vec<Rect> = Vec::new();
             for primitive in &expanded {
                 match primitive {
-                    Primitive::PushClip(r) => clip_stack.push(*r),
+                    Primitive::PushClip(r) | Primitive::PushClipExact(r) => clip_stack.push(*r),
                     Primitive::PopClip => {
                         clip_stack.pop();
                     }
@@ -1797,7 +1805,10 @@ mod tests {
                         .filter(|p| {
                             matches!(
                                 p,
-                                Primitive::Text(_) | Primitive::PushClip(_) | Primitive::PopClip
+                                Primitive::Text(_)
+                                    | Primitive::PushClip(_)
+                                    | Primitive::PushClipExact(_)
+                                    | Primitive::PopClip
                             )
                         })
                         .cloned()
@@ -1933,7 +1944,10 @@ mod tests {
                         .filter(|p| {
                             matches!(
                                 p,
-                                Primitive::Text(_) | Primitive::PushClip(_) | Primitive::PopClip
+                                Primitive::Text(_)
+                                    | Primitive::PushClip(_)
+                                    | Primitive::PushClipExact(_)
+                                    | Primitive::PopClip
                             )
                         })
                         .cloned()

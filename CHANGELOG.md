@@ -327,29 +327,104 @@ breaking changes can land on minor bumps).
   on all four edges again, exactly. Separately, the GPU scissor
   (`scissor_rect_px`) floors a clip's near edge and ceils its far edge by
   design (#336 — "a clip never shaves a whole device pixel off content
-  that is genuinely unclipped"), which can make two adjacent passes'
+  that is genuinely unclipped"), which makes two adjacent passes'
   scissors overlap by one physical pixel at a fractional physical
-  boundary, each then overpainting the other's ink there; the highlight
-  rectangle's edges are now snapped to whole *logical* pixels before any
-  pass's clip is built, which lands every seam on an exact physical pixel
-  at any integer device-pixel ratio (the overwhelming common case) — a
-  sub-physical-pixel residual can still remain at a genuinely fractional
-  ratio (e.g. 1.5x), an accepted, disclosed limitation. The caret's own
-  x/y are not snapped the same way, so it can sit up to 0.5px off the
-  highlight's edge in either axis — a pre-existing gap, unchanged by this
-  round.
+  boundary, each then overpainting the other's ink there — review-caught
+  and confirmed as a real, full double-painted pixel at any *fractional*
+  device-pixel ratio (1.25x, 1.5x), not merely a sub-pixel residual:
+  snapping the highlight rectangle's edges to whole *logical* pixels
+  (still done, for a separate reason below) only closes this at an
+  *integer* ratio, where a rounded logical edge always lands on an exact
+  physical pixel too. The real fix is a second clip primitive,
+  `Scene::push_clip_exact`/`Primitive::PushClipExact`, which every one of
+  `text_field_editable`'s five passes now uses instead of plain
+  `push_clip`: its GPU scissor rounds *both* edges to the nearest physical
+  pixel rather than flooring/ceiling, so two sibling clips that share a
+  logical boundary resolve it to the *same* physical pixel regardless of
+  device-pixel ratio — floor and ceil can disagree on a fractional value,
+  but the same function applied to the same input never does. Scoped to
+  this one call site rather than changed globally in `scissor_rect_px`:
+  the old floor-near/ceil-far behavior stays the default for every other
+  clip (`ScrollArea`'s own single, isolated scope among them), which
+  genuinely relies on never shaving a device pixel off content that sits
+  right at its own boundary — a guarantee nearest-rounding does not carry
+  and an isolated clip has no sibling to need it for.
+
+  A second, independent gap surfaced while implementing this: narrowing
+  a pushed clip against its active ancestor used to happen in *logical*
+  space (`Rect::intersect`) before converting once at the end — but
+  `Rect::intersect` stores a narrowed rect's far edge as `origin + size`,
+  and a later `width_end()` call recomputes it by re-adding, which isn't
+  always bit-identical to the original edge. A direct `f32` sweep
+  confirmed this really disagrees (not hypothetically) for roughly half
+  of a wide range of inputs whenever an ancestor's own fractional-origin
+  clip (e.g. a `ScrollArea` scrolled to a non-whole offset) binds one
+  sibling clip but not another sharing the same boundary — a `TextField`
+  nested in a scrolled `ScrollArea` is a real, reachable composition.
+  Fixed by tracking each pushed clip's exact logical edges (`x0, y0, x1,
+  y1`, not a `Rect`'s `origin + size`), each tagged with the
+  `ClipRounding` of whichever side's value actually won the narrowing —
+  the ancestor's, when its edge is the binding one, not unconditionally
+  the mode of the clip being pushed, so an ancestor's own edge still
+  rounds the same way through every descendant that inherits it as the
+  ancestor's own unnarrowed scissor does. Narrowing happens with plain
+  `f32::max`/`f32::min` on the edge values themselves — the narrowed far
+  edge *is* `min(a, b)`, never reconstructed from a stored size — with
+  physical-pixel conversion deferred to draw time, and emptiness checked
+  in logical space before any rounding (so a child clip that only
+  *touches* its ancestor, one's far edge exactly equal to the other's
+  near edge, still narrows to "nothing to draw" rather than a spurious
+  1px sliver). This replaces `Rect::intersect`-based narrowing for
+  *every* nested clip across all three real dispatch paths — a
+  `ScrollArea` nested inside another `ScrollArea` narrows through the
+  same code and gets the same fix, not only `TextField`'s own passes.
+  The push/pop clip-stack logic, previously duplicated three times
+  (`render/mod.rs`, `render/embedded.rs`, `render/capture.rs`'s
+  `draw_images`), is now one shared function (`render::
+  apply_clip_primitive`), so the `PushClipExact → ClipRounding::Nearest`
+  mapping can only be wrong in one place.
+
+  The highlight rectangle's edges are still snapped to whole logical
+  pixels, now solely so the open-ended plain passes' `± 10,000px` margin
+  arithmetic stays numerically exact in `f32`, independent of how the
+  physical scissor itself rounds. The caret's own x/y are not snapped the
+  same way, so it can sit up to 0.5px off the highlight's edge in either
+  axis — a pre-existing gap, unchanged by this round. **Breaking:** adds
+  a new, non-`#[non_exhaustive]` public variant, `Primitive::
+  PushClipExact` — an external consumer that exhaustively matches on
+  `Primitive` (ADR 0006's "retained escape hatch" for a custom renderer
+  backend) needs a new arm.
 
   Verified structurally (CPU-only: every tessellated vertex checked
   against the real highlight rect on both axes, across bitmap, Slug,
-  and bitmap-fallback lanes, plus a `scissor_rect_px` test driven by
-  `text_field_editable`'s own real clip rects rather than hand-built
-  ones) and, under the `gpu-tests` feature, against real rendered pixels
-  through the full `EmbeddedRenderer`/scissor dispatch (`render::capture`
-  — the same pipeline `examples/component-gallery`'s headless screenshot
-  capture, #354, uses) for a glyph (Lato's 'j') whose SFNT outline
-  overhangs its own advance cell, confirmed against that font/glyph's
-  real `ink_bounds` offline first. Each design flaw above was confirmed
-  to make its own regression test fail before the matching fix, and pass
+  and bitmap-fallback lanes, plus two `scissor_rect_px` tests driven by
+  `text_field_editable`'s own real `PushClipExact` clip rects through
+  `apply_clip_primitive` itself rather than a hand-rolled stand-in — one
+  sweeping the identity ratio, an integer ratio, and two fractional
+  ratios (1.25x alone and a non-uniform 1.25x/1.5x) with a premise check
+  proving the fixture's real seams land on fractional physical pixels at
+  1.25x and a dedicated assertion that the *old* floor/ceil behavior
+  disagrees on those same seams there; the other nesting the same five
+  clips under a fractional-origin ancestor clip, at origins a direct
+  sweep confirmed the *old* logical-intersect mechanism actually
+  disagrees on for this fixture, both pinning the exact expected seam-
+  pair count rather than merely "found some", so a regression that makes
+  `to_bits()` silently stop matching a seam it should still match can't
+  pass unnoticed); a third, synthetic test guarding the logical-
+  emptiness invariant directly — a child clip whose far edge exactly
+  equals its ancestor's near edge (touching, not overlapping), at a
+  fractional device-pixel ratio, must still narrow to "nothing to draw";
+  a fourth driving the real five-pass fixture under an ancestor whose
+  own edge is the binding constraint, asserting every bound pass's
+  physical edge matches the ancestor's own unnarrowed scissor exactly
+  (pinning the rounding-mode-provenance fix above); and, under the
+  `gpu-tests` feature, against real rendered pixels through the full
+  `EmbeddedRenderer`/scissor dispatch (`render::capture` — the same
+  pipeline `examples/component-gallery`'s headless screenshot capture,
+  #354, uses) for a glyph (Lato's 'j') whose SFNT outline overhangs its
+  own advance cell, confirmed against that font/glyph's real
+  `ink_bounds` offline first. Each design flaw above was confirmed to
+  make its own regression test fail before the matching fix, and pass
   after.
 - **`mikui-wgpu`'s keyboard-focus ring didn't match shadcn's additive
   `box-shadow` convention, a focused `TextField` painted no ring at all,

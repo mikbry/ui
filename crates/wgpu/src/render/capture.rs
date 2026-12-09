@@ -45,10 +45,11 @@ use mikui_text::TextSystem;
 use super::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
 use super::image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
 use super::offscreen::{OffscreenError, OffscreenRenderer};
-use super::scissor_rect_px;
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::types::linear_to_srgb;
-use crate::{Primitive, Rect, Scene};
+#[cfg(test)]
+use crate::Rect;
+use crate::{Primitive, Scene};
 
 /// Render `scene` into `offscreen` and read back sRGB-encoded RGBA8 bytes
 /// (tightly packed, `width * height * 4`), ready for `png::Encoder` with no
@@ -142,10 +143,11 @@ fn draw_images(
     let mut image_textures = ImageTextures::new(device);
     let pipeline = build_image_pipeline(device, format, 1, image_textures.bind_group_layout());
     let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
-    // `scissor_rect_px`'s own y-axis ratio (#374 review follow-up round 3)
-    // — see that function's doc comment for why reusing `device_pixel_ratio`
-    // (width-derived) for the y-axis drifts from where content actually
-    // lands once `target_width`/`target_height` carry independent rounding.
+    // The clip scissor's own y-axis ratio (#374 review follow-up round 3)
+    // — see `super::scissor_box_from_edges`'s doc comment for why reusing
+    // `device_pixel_ratio` (width-derived) for the y-axis drifts from
+    // where content actually lands once `target_width`/`target_height`
+    // carry independent rounding.
     let device_pixel_ratio_y = target_height as f32 / scene.viewport.height.max(1.0);
 
     // Recompute the clip stack from the same `Clip` commands the triangle
@@ -153,7 +155,7 @@ fn draw_images(
     // independently from the same deterministic primitive stream, so there
     // is nothing to share between them.
     let commands = build_render_commands(&scene.primitives, classify_primitive);
-    let mut clip_stack: Vec<Rect> = Vec::new();
+    let mut clip_stack: Vec<super::ClipEdges> = Vec::new();
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("mikui-wgpu Offscreen Capture Image Pass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -175,21 +177,7 @@ fn draw_images(
         match command {
             RenderCommand::Clip(_) => {
                 for primitive in &scene.primitives[range] {
-                    match primitive {
-                        Primitive::PushClip(rect) => {
-                            let narrowed = match clip_stack.last() {
-                                Some(parent) => parent.intersect(*rect),
-                                None => *rect,
-                            };
-                            clip_stack.push(narrowed);
-                        }
-                        Primitive::PopClip => {
-                            clip_stack.pop();
-                        }
-                        _ => unreachable!(
-                            "classify_primitive routes only PushClip/PopClip to RenderLane::Clip"
-                        ),
-                    }
+                    super::apply_clip_primitive(primitive, &mut clip_stack);
                 }
             }
             RenderCommand::Image(_) => {
@@ -201,7 +189,7 @@ fn draw_images(
                     else {
                         continue;
                     };
-                    let Some((x, y, w, h)) = scissor_rect_px(
+                    let Some((x, y, w, h)) = super::resolved_scissor(
                         clip_stack.last().copied(),
                         device_pixel_ratio,
                         device_pixel_ratio_y,
@@ -422,8 +410,9 @@ mod tests {
         /// This renders the real production scene `text_field_editable`
         /// builds through the real `capture_scene_rgba` pipeline — the
         /// same `EmbeddedRenderer::render_into` dispatch loop and real
-        /// `scissor_rect_px` scissors `render/mod.rs`'s own windowed path
-        /// uses — not a hand-rolled copy of the partition geometry, so a
+        /// `apply_clip_primitive`/`resolved_scissor` machinery
+        /// `render/mod.rs`'s own windowed path uses — not a hand-rolled
+        /// copy of the partition geometry, so a
         /// future change to either the partition or the scissor rounding
         /// is exercised here automatically.
         ///

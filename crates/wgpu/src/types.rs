@@ -245,7 +245,20 @@ pub enum Primitive {
     /// (`render_command::RenderLane::Clip`) consumes it to drive the active
     /// GPU scissor rect instead.
     PushClip(Rect),
-    /// End the most recently opened [`Primitive::PushClip`] scope.
+    /// Begin a clip scope exactly like [`Primitive::PushClip`] (narrowed
+    /// against the active scope the same way, popped by the same
+    /// [`Primitive::PopClip`]), except the GPU scissor rounds every edge
+    /// to the nearest physical pixel instead of flooring the near edge and
+    /// ceiling the far edge (#504 sixth follow-up review, second round —
+    /// see `render::ClipRounding::Nearest`). Use this only for a group of
+    /// sibling clip scopes whose edges must tile *exactly* against each
+    /// other with no overlap or gap — an isolated clip (e.g. `ScrollArea`'s
+    /// own single scope) should keep using [`Primitive::PushClip`], since
+    /// `Nearest` rounding does not carry `PushClip`'s "never shave a
+    /// device pixel off genuinely unclipped content" guarantee.
+    PushClipExact(Rect),
+    /// End the most recently opened [`Primitive::PushClip`]/
+    /// [`Primitive::PushClipExact`] scope.
     PopClip,
 }
 
@@ -630,7 +643,8 @@ fn within_corner_circle(point: Point, center: Point, radius: f32) -> bool {
 /// clamping itself.
 ///
 /// Clamping must be uniform, not per-axis, because every downstream
-/// CSS/logical-to-physical conversion (`scissor_rect_px`, tessellation's
+/// CSS/logical-to-physical conversion (the clip scissor's own per-axis
+/// scaling in `render::scissor_box_from_edges`, tessellation's
 /// device-pixel snap, the Slug/backdrop adapters) recovers a *single*
 /// `device_pixel_ratio` scalar at render time from
 /// `physical_dimension / scene.viewport.dimension` — see
@@ -969,7 +983,14 @@ impl Scene {
         self.push(Primitive::PushClip(rect));
     }
 
-    /// Close the most recently opened [`Scene::push_clip`] scope.
+    /// Open a clip scope that rounds to the nearest physical pixel on
+    /// every edge rather than outward: see [`Primitive::PushClipExact`].
+    pub fn push_clip_exact(&mut self, rect: Rect) {
+        self.push(Primitive::PushClipExact(rect));
+    }
+
+    /// Close the most recently opened [`Scene::push_clip`]/
+    /// [`Scene::push_clip_exact`] scope.
     pub fn pop_clip(&mut self) {
         self.push(Primitive::PopClip);
     }

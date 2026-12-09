@@ -4599,7 +4599,8 @@ mod tests {
     /// must bracket its whole subtree in a `PushClip(own_rect)` /
     /// `PopClip` pair, which is what the renderer's ordered command path
     /// (`render_command::RenderLane::Clip`) turns into an actual GPU
-    /// scissor rect at draw time (see `render::mod`'s `scissor_rect_px`).
+    /// scissor rect at draw time (see `render::mod`'s
+    /// `apply_clip_primitive`/`resolved_scissor`).
     #[test]
     fn render_scroll_area_brackets_its_subtree_in_a_clip_scope_bounded_to_its_own_box() {
         let core = CoreMikui::new()

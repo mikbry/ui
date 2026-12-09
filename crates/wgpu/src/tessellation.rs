@@ -105,7 +105,12 @@ pub fn tessellate_primitives(
     // outside its own highlight rectangle on this path.
     let mut clip_stack: Vec<Rect> = Vec::new();
     for primitive in primitives {
-        if let Primitive::PushClip(rect) = primitive {
+        // `PushClipExact` (#504 sixth follow-up review, second round)
+        // differs from `PushClip` only in how the *physical* GPU scissor
+        // rounds — this CPU tessellator clips triangle geometry exactly in
+        // logical space either way (`clip_triangle_to_rect` below), so the
+        // distinction is a no-op here.
+        if let Primitive::PushClip(rect) | Primitive::PushClipExact(rect) = primitive {
             let narrowed = match clip_stack.last() {
                 Some(parent) => parent.intersect(*rect),
                 None => *rect,
@@ -176,9 +181,12 @@ pub fn tessellate_primitives(
             Primitive::Image(_) => {}
             // Already handled above, before this match, so the `continue`
             // there always fires first.
-            Primitive::PushClip(_) | Primitive::PopClip => unreachable!(
-                "PushClip/PopClip are matched and `continue`d before this match is reached"
-            ),
+            Primitive::PushClip(_) | Primitive::PushClipExact(_) | Primitive::PopClip => {
+                unreachable!(
+                    "PushClip/PushClipExact/PopClip are matched and `continue`d \
+                     before this match is reached"
+                )
+            }
         }
         match clip_stack.last() {
             Some(clip) => {
