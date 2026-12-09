@@ -52,6 +52,10 @@ default = ["slug"]
 mikui-core = { path = "../core" }
 mikui-runtime = { path = "../runtime" }
 mikui-text = { path = "../text" }
+# `WgpuTheme::light()`/`WgpuTheme::dark()` (#549) source the shadcn-mapped
+# color tokens from this shared oklch catalog rather than hand-picked
+# literals — see `crates/wgpu/src/theme.rs`'s `oklch_to_color`.
+mikui-style = { path = "../style" }
 # `walker.rs` calls `mikui_layout::compute_layout` for its layout pass (#287);
 # this was a dev-only dependency (see the removed comment below) while the
 # walker still owned its own hand-rolled layout math.

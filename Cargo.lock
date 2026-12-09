@@ -1185,6 +1185,7 @@ dependencies = [
  "mikui-core",
  "mikui-layout",
  "mikui-runtime",
+ "mikui-style",
  "mikui-text",
  "mikui-vector2d",
  "mikui-vector2d-wgpu",

@@ -125,7 +125,7 @@ struct Shot {
 /// (#542) — `shadcn-parity`'s `light_theme()`/`dark_theme()` both set
 /// `tokens.surface` to the exact sRGB conversion of shadcn's own
 /// `tokens.css` `--background` for that mode (pure white for light;
-/// `WgpuTheme::default()`'s near-black `rgb(10, 10, 10)` for dark, itself
+/// `WgpuTheme::dark()`'s near-black `rgb(10, 10, 10)` for dark, itself
 /// `oklch(0.145 0 0)`'s conversion), forced opaque — `surface` itself is
 /// never fully transparent, this just documents the invariant at the call
 /// site. Used both as this capture's actual GPU clear color (`offscreen`

@@ -345,206 +345,32 @@ mod web {
     all(target_arch = "wasm32", feature = "webgpu-canvas"),
     feature = "native-screenshot"
 ))]
-use mikui_wgpu::{Color, WgpuTheme};
+use mikui_wgpu::WgpuTheme;
 
-/// `mikui-wgpu` ships no built-in light theme (`WgpuTheme::default()` is
-/// a dark palette) — most of this is a plausible, hand-picked light
-/// palette so the "Light" toggle visibly changes the canvas pane in real
-/// time, same as the other two panes, not a field-by-field pixel-parity
-/// pass against shadcn's own light tokens (#278's DOM-path concern, not
-/// this pane's). `primary`/`primary_foreground` (#504) and
-/// `primary_ring`/`destructive` (#517) are the exception: user-reported,
-/// pixel-verified mismatches against shadcn's actual computed colors, not
-/// a stylistic choice, so those four are derived from shadcn's real
-/// `tokens.css` values below rather than hand-picked.
+/// shadcn/ui's real light-mode palette — `WgpuTheme::light()` itself as of
+/// #549 (the library default), which folded this function's own pre-#549
+/// hand-picked overrides (built on top of what was then a dark-only
+/// `WgpuTheme::default()`) directly into the core crate, properly sourced
+/// from `mikui-style`'s oklch catalog rather than approximated here.
 #[cfg(any(
     test,
     all(target_arch = "wasm32", feature = "webgpu-canvas"),
     feature = "native-screenshot"
 ))]
 pub fn light_theme() -> WgpuTheme {
-    let mut theme = WgpuTheme::default();
-    let t = &mut theme.tokens;
-    // Pure white, matching both `tokens.css`'s `--background: oklch(1 0
-    // 0)` (the DOM/shadcn panes' own page background) and this theme's
-    // own `card_fill` just below — the original near-white approximation
-    // here created a visible two-tone seam between the canvas's page
-    // background and its card that the other two panes don't have, even
-    // though full pixel parity with shadcn's tokens was never this
-    // pane's goal (see this function's own doc comment).
-    t.surface = Color::rgba(1.0, 1.0, 1.0, 1.0);
-    t.surface_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
-    // #504: `WgpuTheme::default()`'s `primary`/`primary_foreground` are
-    // shadcn's *dark*-mode pair (near-white / near-black, `tokens.css`'s
-    // `.dark` block) — this function never overrode them, so every
-    // direct consumer (progress/slider fill, switch "on" state,
-    // checkbox fill, segmented-control active label, link label, and
-    // the text-selection highlight resolved via `primary_foreground`
-    // below) silently inherited that near-white `primary`, reading as
-    // an all-but-invisible highlight against this palette's own
-    // near-white surfaces instead of shadcn's real light-mode pair
-    // (`tokens.css`'s `:root` block: `--primary: oklch(0.205 0 0)`,
-    // `--primary-foreground: oklch(0.985 0 0)` — inverted from dark
-    // mode, same near-black/near-white magnitudes already used above
-    // for `surface_foreground`/`input_selection_fill` below).
-    t.primary = Color::rgba(0.0905, 0.0905, 0.0905, 1.0);
-    t.primary_foreground = Color::rgba(0.9803, 0.9803, 0.9803, 1.0);
-    t.card_fill = Color::rgba(1.0, 1.0, 1.0, 1.0);
-    t.card_border = Color::rgba(0.0, 0.0, 0.0, 0.12);
-    t.border = Color::rgba(0.0, 0.0, 0.0, 0.12);
-    // #517: shadcn's light-mode `--ring: oklch(0.708 0 0)` (tokens.css's
-    // `:root` block) — without this override, `WgpuTheme::default()`'s
-    // dark-mode `primary_ring` (`oklch(0.556 0 0)`, a visibly darker
-    // gray) leaked into this light palette, which is why the focused
-    // Input's border/ring and the focused ScrollArea's ring both read
-    // too dark against this pane's near-white surfaces (user: "gray
-    // focus too dark", #517). `0.6302` is the same gamma-encoded sRGB
-    // gray `crates/wgpu/src/theme.rs`'s `WgpuTheme::default()` already
-    // uses for the *dark* theme's own `muted_foreground`
-    // (`--muted-foreground: oklch(0.708 0 0)`, the same achromatic
-    // lightness as this light theme's `--ring`, so the same channel
-    // value) — see that field's own conversion there.
-    // `input_focus_stroke` just below reuses this corrected value, same
-    // as `WgpuTheme::default()`'s dark palette does for its own ring.
-    t.primary_ring = Color::rgba(0.6302, 0.6302, 0.6302, 1.0);
-    // shadcn's light-mode `--input` equals its `--border`
-    // (`oklch(0.922 0 0)` both — see tokens.css:29-30), unlike dark
-    // mode where they diverge (10% vs 15% white alpha); without this
-    // override `WgpuTheme::input`'s idle stroke stayed the dark
-    // palette's translucent-white `tokens.input` even in light mode,
-    // nearly invisible against this near-white `surface` (#433 review
-    // follow-up).
-    t.input = Color::rgba(0.0, 0.0, 0.0, 0.12);
-    // shadcn's `Input` recipe is `bg-transparent dark:bg-input/30` —
-    // the tint is dark-mode-*only*; light mode's idle background is
-    // fully transparent, not a lighter version of the same tint.
-    // Without this override `WgpuTheme::input`'s idle fill stayed
-    // tinted (now from this light `t.input`, itself meant for the
-    // stroke) even in light mode (#433 review follow-up).
-    t.input_idle_fill_opacity = 0.0;
-    // #480: shadcn's light-mode `aria-invalid:ring-destructive/20` —
-    // `WgpuTheme::default()`'s dark-mode `0.4` would be too strong
-    // against this light palette's near-white surfaces, mirroring
-    // `input_idle_fill_opacity`'s own light/dark split just above.
-    t.input_invalid_focus_ring_alpha = 0.2;
-    // #517: shadcn's light-mode `--destructive: oklch(0.577 0.245
-    // 27.325)` (tokens.css's `:root` block) — without this override,
-    // `WgpuTheme::default()`'s dark-mode `destructive` (`oklch(0.704
-    // 0.191 22.216)`, a lighter and less saturated red) leaked into
-    // this light palette, which is why the invalid Input's border and
-    // invalid-focus ring both rendered as a salmon/light-red instead of
-    // shadcn's actual, more saturated light-mode red (user screenshot
-    // report, #517 — a prior ground-truth pass had incorrectly marked
-    // this "match: yes" from the token *name* alone, never comparing
-    // the rendered pixel color). `(0.9065, 0.0, 0.0422)` is this oklch
-    // value's gamma-encoded sRGB conversion (Björn Ottosson's OKLab
-    // matrices, matching this struct's other shadcn-derived literals —
-    // see `WgpuTheme::default()`'s own `#366` conversion note).
-    t.destructive = Color::rgba(0.9065, 0.0, 0.0422, 1.0);
-    t.body_foreground = Color::rgba(0.09, 0.09, 0.10, 1.0);
-    t.muted = Color::rgba(0.93, 0.93, 0.92, 1.0);
-    t.muted_foreground = Color::rgba(0.40, 0.40, 0.42, 1.0);
-    // #509: `WgpuTheme::default()`'s `accent`/`accent_foreground` are
-    // shadcn's *dark*-mode pair (this function never overrode them,
-    // the same #504 gap this function already fixes for `primary`/
-    // `primary_foreground` just above) — every direct consumer
-    // (`Outline` button hover fill/label) silently inherited the dark
-    // near-black `accent`, reading as a near-invisible hover against
-    // this palette's own near-white surfaces. `tokens.css`'s pinned
-    // light block gives `--accent: oklch(0.97 0 0)` — the *same* L as
-    // `--muted`'s own light value, hence `t.muted`'s literal reused
-    // verbatim — and `--accent-foreground: oklch(0.205 0 0)` — the
-    // same L as `--primary`'s own light value, hence `t.primary`'s.
-    t.accent = Color::rgba(0.93, 0.93, 0.92, 1.0);
-    t.accent_foreground = Color::rgba(0.0905, 0.0905, 0.0905, 1.0);
-    t.button_secondary_idle_fill = Color::rgba(0.93, 0.93, 0.92, 1.0);
-    t.button_ghost_idle_fill = Color::rgba(0.93, 0.93, 0.92, 0.0);
-    t.button_ghost_active_fill = Color::rgba(0.88, 0.88, 0.87, 1.0);
-    // #522: `WgpuTheme::default()`'s `button_default_idle_fill`/
-    // `_idle_label` now equal `primary`/`primary_foreground` — but those
-    // two fields stay dark-mode-pinned even on this light palette (this
-    // function never overrides them; see `input_selection_fill`'s own
-    // doc comment for the same pre-existing, separately-tracked gap), so
-    // copying them here would hand this light pane shadcn's *dark*-mode
-    // `bg-primary` (near-white) against this pane's own near-white
-    // `surface`/`card_fill` — an invisible button. Real shadcn's
-    // *light*-mode `--primary`/`--primary-foreground` are the mode-
-    // swapped values instead: a near-black fill with a near-white label
-    // (the literal conversions `WgpuTheme::default()` already uses for
-    // `primary_foreground`/`body_foreground`'s own `oklch(0.205 0 0)`/
-    // `oklch(0.985 0 0)` — see that function's doc comments).
-    t.button_default_idle_fill = Color::rgba(0.0905, 0.0905, 0.0905, 1.0); // light-mode --primary: oklch(0.205 0 0)
-    t.button_default_idle_label = Color::rgba(0.9803, 0.9803, 0.9803, 1.0); // light-mode --primary-foreground: oklch(0.985 0 0)
-
-    // shadcn's real `hover:bg-primary/90` recipe — the *same* color as the
-    // idle fill, just more translucent. Deriving from `idle_fill` (set
-    // just above) rather than hardcoding a second literal keeps this in
-    // sync with it automatically. `button_default_idle_label` is reused
-    // unchanged for the active label — hover never recolors the label.
-    t.button_default_active_fill = t.button_default_idle_fill.multiply_alpha(0.9);
-    t.button_default_active_label = t.button_default_idle_label;
-    // #424/#520: `WgpuTheme::default()`'s own `input_focus_stroke` is now
-    // `primary_ring` too (#520), but this light palette still needs its
-    // own override here — this function sets `primary_ring` (just above,
-    // #517) to a *lighter* gray than the dark default's, and this field
-    // doesn't re-derive from `primary_ring` automatically, so without this
-    // line the focused Input would inherit the dark default's literal
-    // `primary_ring` value instead of this palette's own. `primary_ring`
-    // is this palette's existing focus-ring color everywhere else
-    // (`Button`'s `focus_ring_color`, `InputStyle::caret_color`) and reads
-    // with real contrast here, so reuse it rather than hand-picking a
-    // third gray.
-    t.input_focus_stroke = t.primary_ring;
-    // #471/#504: `WgpuTheme::default()`'s `input_selection_fill` mirrors
-    // `primary` (a near-white light-gray, fine as a highlight against
-    // the dark palette's own dark `card_fill`); against this light
-    // palette's own near-white `surface`/`card_fill` (shown through the
-    // Input's transparent `bg-transparent` fill, #540), that same
-    // near-white tint stayed invisible even mid-selection — the same
-    // symptom #424 fixed for the focus-stroke border. Unlike #424's
-    // fix, this does *not* reuse `primary_ring`: real shadcn's
-    // light-mode selection recipe (`selection:bg-primary`, see
-    // shadcn.html's pinned `Input`/`TextField` class list) is light
-    // mode's own `--primary`, a near-black `oklch(0.205 0 0)` — not a
-    // mid-gray ring color. Set to `t.primary`'s own (now-correct, #504)
-    // value explicitly rather than left to track it, matching #471's
-    // split: a theme can still override just the selection color
-    // without recoloring `primary`'s many other, non-selection
-    // consumers. `WgpuTheme::input` resolves this fill *solid* (#504
-    // removed its old `multiply_alpha(0.4)` dampening) and separately
-    // recolors the selected glyphs to `primary_foreground` — shadcn's
-    // real `::selection` pairs a solid block background with inverted
-    // text, not a translucent tint over unchanged text.
-    t.input_selection_fill = t.primary;
-    t.surface_sunken = Color::rgba(0.95, 0.95, 0.94, 1.0);
-    // #485: this light-mode override pre-dates #426, which made
-    // `WgpuTheme::default()`'s own `scrollbar_track` fully transparent
-    // (shadcn's real track wrapper carries no background class at
-    // all) — but this pane's light palette kept re-overriding it back
-    // to a visible 8%-alpha black, undoing that fix for the "Light"
-    // toggle. Worse than just a visible track: `render_scroll_area`
-    // paints the track quad *underneath* the thumb quad at the same
-    // x-span, so the thumb's own translucent `border` fill (`t.border`
-    // above, 12%-alpha black) was compositing on top of this track's
-    // 8%-alpha black instead of the page background directly,
-    // stacking to a visibly darker/heavier thumb than shadcn's own
-    // (measured: rgb(202,202,200) here vs shadcn's rgb(229,229,229) —
-    // see `/examples/shadcn-parity/webgpu.html` vs `shadcn.html`).
-    // `Color::TRANSPARENT` matches `WgpuTheme::default()`'s dark-theme
-    // value (`dark_theme()` below never overrides this field) and
-    // shadcn's reference `ScrollArea`.
-    t.scrollbar_track = Color::TRANSPARENT;
-    t.card_selected_fill = Color::rgba(0.90, 0.90, 0.89, 1.0);
-    theme
+    WgpuTheme::light()
 }
 
+/// shadcn/ui's real dark-mode palette — `WgpuTheme::dark()` itself as of
+/// #549, now that `WgpuTheme::default()` is [`light_theme`]'s light
+/// palette rather than this one.
 #[cfg(any(
     test,
     all(target_arch = "wasm32", feature = "webgpu-canvas"),
     feature = "native-screenshot"
 ))]
 pub fn dark_theme() -> WgpuTheme {
-    WgpuTheme::default()
+    WgpuTheme::dark()
 }
 
 #[cfg(any(
@@ -833,7 +659,7 @@ mod canvas_demo {
 mod tests {
     use super::*;
     use mikui_runtime::{NodeId, NodeKind};
-    use mikui_wgpu::WgpuTheme;
+    use mikui_wgpu::{Color, WgpuTheme};
 
     /// #504 regression: `light_theme()` must set its own `primary`/
     /// `primary_foreground` rather than silently inheriting
@@ -844,14 +670,14 @@ mod tests {
     /// light mode).
     #[test]
     fn light_theme_overrides_primary_pair_away_from_dark_default() {
-        let default_tokens = WgpuTheme::default().tokens;
+        let dark_tokens = WgpuTheme::dark().tokens;
         let light_tokens = light_theme().tokens;
         assert_ne!(
-            light_tokens.primary, default_tokens.primary,
+            light_tokens.primary, dark_tokens.primary,
             "light_theme() must not inherit the dark default's `primary`"
         );
         assert_ne!(
-            light_tokens.primary_foreground, default_tokens.primary_foreground,
+            light_tokens.primary_foreground, dark_tokens.primary_foreground,
             "light_theme() must not inherit the dark default's `primary_foreground`"
         );
         // shadcn's light-mode pair is the *inverse* of dark mode's: a
@@ -881,14 +707,14 @@ mod tests {
     /// the `primary` test just above.
     #[test]
     fn light_theme_overrides_accent_pair_away_from_dark_default() {
-        let default_tokens = WgpuTheme::default().tokens;
+        let dark_tokens = WgpuTheme::dark().tokens;
         let light_tokens = light_theme().tokens;
         assert_ne!(
-            light_tokens.accent, default_tokens.accent,
+            light_tokens.accent, dark_tokens.accent,
             "light_theme() must not inherit the dark default's `accent`"
         );
         assert_ne!(
-            light_tokens.accent_foreground, default_tokens.accent_foreground,
+            light_tokens.accent_foreground, dark_tokens.accent_foreground,
             "light_theme() must not inherit the dark default's \
              `accent_foreground`"
         );
@@ -912,16 +738,14 @@ mod tests {
 
     /// #509 review follow-up (caught in review): `ButtonVariant::Secondary`'s
     /// hover (`active_fill`) must dim `button_secondary_idle_fill` — the
-    /// token `light_theme()` actually overrides just above, and the one
-    /// `idle_fill` itself paints — not the raw `tokens.secondary` token
-    /// directly. `light_theme()` never overrides `tokens.secondary` at
-    /// all (confirmed: only `accent`/`accent_foreground`/
-    /// `button_secondary_idle_fill`/`primary`/`primary_foreground` are
-    /// overridden above), so dimming `tokens.secondary` directly would
-    /// have silently repainted this hover in the *dark* theme's own
-    /// `--secondary` gray even here in light theme — the exact shape of
-    /// bug #504 fixed for `primary`, just caught one token family over
-    /// before it shipped. Asserts the real end-to-end call through
+    /// token the idle fill itself paints — not the raw `tokens.secondary`
+    /// token directly. `button_secondary_idle_fill` is its own hand-picked
+    /// token (no shadcn CSS-variable analogue), distinct from
+    /// `tokens.secondary` (sourced from `mikui-style`'s catalog, #549), so
+    /// dimming `tokens.secondary` directly would resolve against the
+    /// wrong color family entirely — the exact shape of bug #504 fixed
+    /// for `primary`, just caught one token family over before it
+    /// shipped. Asserts the real end-to-end call through
     /// `WgpuTheme::button_style` on `light_theme()` itself, not just the
     /// token values in isolation.
     #[test]
@@ -932,21 +756,18 @@ mod tests {
         assert_ne!(
             theme.tokens.button_secondary_idle_fill, theme.tokens.secondary,
             "fixture must actually distinguish idle_fill from the raw \
-             (unoverridden, still-dark) token for this test to mean \
-             anything"
+             (different-token-family) value for this test to mean anything"
         );
         let secondary = theme.button_style(ButtonVariant::Secondary, ButtonSize::Default);
         assert_eq!(
             secondary.active_fill,
             theme.tokens.button_secondary_idle_fill.multiply_alpha(0.8),
-            "active_fill must dim idle_fill, not tokens.secondary directly \
-             — the latter would paint a dark-theme gray hover in light \
-             theme"
+            "active_fill must dim idle_fill, not tokens.secondary directly"
         );
         assert!(
             secondary.active_fill.r > 0.5,
             "a light-theme Secondary button's hover fill must stay light, \
-             not flip to the dark theme's own near-black secondary, got {}",
+             got {}",
             secondary.active_fill.r
         );
     }
@@ -956,12 +777,12 @@ mod tests {
     /// (already-correct) `primary`/`primary_foreground` pair.
     #[test]
     fn dark_theme_primary_pair_is_unchanged_from_default() {
-        let default_tokens = WgpuTheme::default().tokens;
+        let dark_default_tokens = WgpuTheme::dark().tokens;
         let dark_tokens = dark_theme().tokens;
-        assert_eq!(dark_tokens.primary, default_tokens.primary);
+        assert_eq!(dark_tokens.primary, dark_default_tokens.primary);
         assert_eq!(
             dark_tokens.primary_foreground,
-            default_tokens.primary_foreground
+            dark_default_tokens.primary_foreground
         );
     }
 
@@ -970,12 +791,12 @@ mod tests {
     /// `WgpuTheme::default()` too.
     #[test]
     fn dark_theme_accent_pair_is_unchanged_from_default() {
-        let default_tokens = WgpuTheme::default().tokens;
+        let dark_default_tokens = WgpuTheme::dark().tokens;
         let dark_tokens = dark_theme().tokens;
-        assert_eq!(dark_tokens.accent, default_tokens.accent);
+        assert_eq!(dark_tokens.accent, dark_default_tokens.accent);
         assert_eq!(
             dark_tokens.accent_foreground,
-            default_tokens.accent_foreground
+            dark_default_tokens.accent_foreground
         );
     }
 
@@ -1024,18 +845,25 @@ mod tests {
     #[test]
     fn light_theme_ring_and_destructive_match_shadcns_light_mode_tokens() {
         let theme = light_theme();
-        assert_eq!(
-            theme.tokens.primary_ring,
-            Color::rgba(0.6302, 0.6302, 0.6302, 1.0),
-            "--ring: oklch(0.708 0 0), not WgpuTheme::default()'s darker \
-             dark-mode oklch(0.556 0 0)"
+        // Within 8-bit rounding of the oklch-catalog conversion, not a
+        // bit-exact hand-rounded literal (#549 switched these from
+        // hand-picked literals to `oklch_to_color(ColorTokens::light()
+        // .ring/.destructive)`).
+        let close = |a: f32, b: f32| (a - b).abs() < 0.002;
+        assert!(
+            close(theme.tokens.primary_ring.r, 0.6302),
+            "--ring: oklch(0.708 0 0), not the dark palette's darker \
+             oklch(0.556 0 0) — got {}",
+            theme.tokens.primary_ring.r
         );
-        assert_eq!(
-            theme.tokens.destructive,
-            Color::rgba(0.9065, 0.0, 0.0422, 1.0),
-            "--destructive: oklch(0.577 0.245 27.325), not WgpuTheme::\
-             default()'s lighter/less-saturated dark-mode oklch(0.704 \
-             0.191 22.216)"
+        assert!(
+            close(theme.tokens.destructive.r, 0.9065)
+                && close(theme.tokens.destructive.g, 0.0)
+                && close(theme.tokens.destructive.b, 0.0422),
+            "--destructive: oklch(0.577 0.245 27.325), not the dark \
+             palette's lighter/less-saturated oklch(0.704 0.191 22.216) — \
+             got {:?}",
+            theme.tokens.destructive
         );
         // #424: the focused Input border is documented to reuse
         // `primary_ring` directly (see `light_theme()`'s own comment) — a
@@ -1058,17 +886,21 @@ mod tests {
     #[test]
     fn light_theme_button_default_idle_matches_shadcns_light_mode_primary() {
         let theme = light_theme();
-        assert_eq!(
-            theme.tokens.button_default_idle_fill,
-            Color::rgba(0.0905, 0.0905, 0.0905, 1.0),
-            "light-mode --primary: oklch(0.205 0 0), not WgpuTheme::\
-             default()'s near-white dark-mode oklch(0.922 0 0)"
+        // Within 8-bit rounding of the oklch-catalog conversion — see
+        // `light_theme_ring_and_destructive_match_shadcns_light_mode_tokens`'s
+        // own comment on why this isn't a bit-exact literal.
+        let close = |a: f32, b: f32| (a - b).abs() < 0.002;
+        assert!(
+            close(theme.tokens.button_default_idle_fill.r, 0.0905),
+            "light-mode --primary: oklch(0.205 0 0), not the dark \
+             palette's near-white oklch(0.922 0 0) — got {}",
+            theme.tokens.button_default_idle_fill.r
         );
-        assert_eq!(
-            theme.tokens.button_default_idle_label,
-            Color::rgba(0.9803, 0.9803, 0.9803, 1.0),
-            "light-mode --primary-foreground: oklch(0.985 0 0), not \
-             WgpuTheme::default()'s near-black dark-mode oklch(0.205 0 0)"
+        assert!(
+            close(theme.tokens.button_default_idle_label.r, 0.9803),
+            "light-mode --primary-foreground: oklch(0.985 0 0), not the \
+             dark palette's near-black oklch(0.205 0 0) — got {}",
+            theme.tokens.button_default_idle_label.r
         );
         // Regression guard against reordering `light_theme()`'s overrides:
         // the active/hover pair must derive from *this* function's own
@@ -1086,19 +918,22 @@ mod tests {
         );
     }
 
-    /// #517 sanity check: `dark_theme()` is `WgpuTheme::default()` verbatim
+    /// #517 sanity check: `dark_theme()` is `WgpuTheme::dark()` verbatim
     /// (see its own one-line body) — the light-mode fix above must never
     /// touch the dark palette's own, already-correct `--ring`/
     /// `--destructive` resolutions. #520 extends this: `dark_theme()`'s
-    /// focused-input border must also track `WgpuTheme::default()`'s own
+    /// focused-input border must also track `WgpuTheme::dark()`'s own
     /// (now shadcn-matching) `input_focus_stroke`.
     #[test]
     fn dark_theme_ring_and_destructive_are_unaffected_by_the_light_mode_fix() {
         let dark = dark_theme();
-        let default = WgpuTheme::default();
-        assert_eq!(dark.tokens.primary_ring, default.tokens.primary_ring);
-        assert_eq!(dark.tokens.destructive, default.tokens.destructive);
-        assert_eq!(dark.tokens.input_focus_stroke, default.tokens.primary_ring);
+        let dark_default = WgpuTheme::dark();
+        assert_eq!(dark.tokens.primary_ring, dark_default.tokens.primary_ring);
+        assert_eq!(dark.tokens.destructive, dark_default.tokens.destructive);
+        assert_eq!(
+            dark.tokens.input_focus_stroke,
+            dark_default.tokens.primary_ring
+        );
     }
 
     /// #506 review round 7/8/10: real-Chrome-measured ground truth for a

@@ -563,6 +563,22 @@ pub struct Renderer {
     /// Present bind group binding the current [`Self::intermediate_view`].
     /// Rebuilt whenever the intermediate view is recreated (resize).
     present_bind_group: wgpu::BindGroup,
+    /// Linearized window-clear color actually cleared every frame. Defaults
+    /// (#549 follow-up review) to [`crate::theme::WgpuTheme::default`]'s own
+    /// `tokens.surface` — this constructor has no theme parameter of its
+    /// own, so this is the best a caller who never overrides it gets, but it
+    /// must actually match the library default theme (not this crate's old,
+    /// unrelated, theme-independent `native_clear_color` literal), or any
+    /// direct `Renderer` consumer that renders default-themed content
+    /// without ever calling [`Self::set_clear_color`] hits the exact
+    /// unreadable-page bug this whole flip exists to fix. A real
+    /// [`WgpuApp`](crate::app::WgpuApp) window overrides this again right
+    /// after construction (and on every
+    /// [`WgpuApp::set_theme`](crate::app::WgpuApp::set_theme) call) with its
+    /// *own* theme, which may differ from the library default — so a real
+    /// window always clears to a color that actually matches whatever its
+    /// app's theme paints. See [`Self::set_clear_color`].
+    clear_color: wgpu::Color,
     /// Multisampled color attachment the UI pass renders into when
     /// `sample_count > 1`. Resolves into the **linear intermediate** target at
     /// end-of-pass. `None` on the 1× fallback, where the UI pass writes the
@@ -747,6 +763,7 @@ impl Renderer {
             present_sampler,
             present_flags_buffer,
             present_bind_group,
+            clear_color: default_theme_clear_color(),
             msaa_color_view,
             backdrop_blur,
             image_pipeline,
@@ -851,6 +868,25 @@ impl Renderer {
         );
     }
 
+    /// Override the color this renderer clears to every frame (#549
+    /// review — see this struct's own `clear_color` field doc). `color`'s alpha is
+    /// ignored (forced opaque): a window's clear is never translucent,
+    /// same as `native_clear_color`'s own authored literal. Public (not
+    /// crate-private) because any direct consumer of this type — not just
+    /// [`WgpuApp`](crate::app::WgpuApp)'s own windowed path — legitimately
+    /// needs to keep this in sync with whatever theme it actually renders,
+    /// the same way `WgpuApp` does on every
+    /// [`set_theme`](crate::app::WgpuApp::set_theme) call.
+    pub fn set_clear_color(&mut self, color: crate::types::Color) {
+        let [r, g, b, _] = crate::types::Color { a: 1.0, ..color }.to_linear_rgba();
+        self.clear_color = wgpu::Color {
+            r: r as f64,
+            g: g as f64,
+            b: b as f64,
+            a: 1.0,
+        };
+    }
+
     /// Tessellate `scene` against the supplied text system, upload the
     /// resulting triangles, issue the UI draw call and present.
     pub fn render(
@@ -875,8 +911,9 @@ impl Renderer {
         // The UI pass now clears + composites into the linear intermediate, so
         // the authored backdrop is linearized unconditionally (the target is
         // always linear, never the sRGB surface). The present pass handles the
-        // sRGB encode.
-        let clear = clear_color();
+        // sRGB encode. `self.clear_color` (not the fixed `clear_color()`
+        // free function) — see that field's own doc comment (#549 review).
+        let clear = self.clear_color;
 
         let mut encoder = self
             .device
@@ -2254,22 +2291,53 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
 }
 
 /// The authored backdrop color (sRGB, a designer-picked dark warm gray),
-/// fully opaque. [`clear_color`] linearizes this once for the actual GPU
-/// clear value; `WgpuApp` (#506 review round 6) passes this same
-/// `crate::types::Color` into `WalkOptions::root_backdrop` so a page-level
-/// disabled `Button` dims against what this renderer really clears to,
-/// not an unrelated theme token nothing ever paints at the root.
-#[cfg(not(target_arch = "wasm32"))]
+/// fully opaque — this crate's fixed, theme-independent native-window-chrome
+/// literal, no longer used as any real default (#549 follow-up review: see
+/// [`default_theme_surface`]/[`default_theme_clear_color`], the actual
+/// un-overridden defaults now). Test-only from here on: [`clear_color`]
+/// linearizes this once, proven correct by `clear_color_is_linearized_
+/// backdrop`; `walker.rs`'s own `disabled_dim_uses_the_real_native_clear_
+/// color_as_root_backdrop` reuses this as an arbitrary, clearly-different
+/// literal to tell its two candidate backdrops apart.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn native_clear_color() -> crate::types::Color {
     crate::types::Color::from_srgb(0.09, 0.08, 0.07)
 }
 
-/// The authored backdrop color, linearized for the linear intermediate. Kept
-/// as an `sRGB` literal and converted once here — the present pass
-/// re-encodes it to the surface.
-#[cfg(not(target_arch = "wasm32"))]
+/// [`native_clear_color`], linearized — test-only, see that function's own
+/// doc comment.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn clear_color() -> wgpu::Color {
     let [r, g, b, a] = native_clear_color().to_linear_rgba();
+    wgpu::Color {
+        r: r as f64,
+        g: g as f64,
+        b: b as f64,
+        a: a as f64,
+    }
+}
+
+/// [`Renderer`]'s own `clear_color` field's (and
+/// [`super::capture::capture_scene_rgba_with_slug_weights`]'s own `None`
+/// fallback's) un-overridden default, sRGB and forced opaque: the library
+/// default theme's own `tokens.surface` — *not* `clear_color`/
+/// `native_clear_color`'s unrelated, theme-independent literal. A
+/// `Renderer`/offscreen-capture consumer who renders default-themed content
+/// and never overrides this must still get a backdrop that matches what
+/// that content actually paints against.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn default_theme_surface() -> crate::types::Color {
+    crate::types::Color {
+        a: 1.0,
+        ..crate::theme::WgpuTheme::default().tokens.surface
+    }
+}
+
+/// [`default_theme_surface`], linearized for the linear intermediate — the
+/// counterpart `clear_color` is for `native_clear_color`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn default_theme_clear_color() -> wgpu::Color {
+    let [r, g, b, a] = default_theme_surface().to_linear_rgba();
     wgpu::Color {
         r: r as f64,
         g: g as f64,
