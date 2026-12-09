@@ -2,12 +2,20 @@
    before application override layers (including Tailwind utilities).
    See README.md for the layer-order declaration. No reset or
    global theme: variables are read from the application, with neutral fallbacks.
-   A low-priority layer and zero-specificity selectors allow consumer overrides. */
+   A low-priority layer and zero-specificity selectors allow consumer overrides.
+
+   #550: every `var(--token, fallback)` fallback below is the literal
+   `oklch(...)` value `mikui_style::ColorTokens::light()` carries for that
+   token (mirroring shadcn's own pinned `tokens.css` `:root` block) — not a
+   hand-picked hex approximation. This keeps the DOM backend's unstyled
+   appearance in lockstep with `mikui-wgpu`'s `mikui-style`-sourced default
+   instead of drifting from it independently; `crates/web/src/lib.rs`'s
+   `styles_css_fallbacks_match_mikui_style_light` test asserts this. */
 @layer mikui-defaults {
   :where(.card) {
-    background-color: var(--card, #fff);
-    color: var(--card-foreground, #18181b);
-    border: 1px solid var(--border, #e4e4e7);
+    background-color: var(--card, oklch(1 0 0));
+    color: var(--card-foreground, oklch(0.145 0 0));
+    border: 1px solid var(--border, oklch(0.922 0 0));
     border-radius: var(--radius, 0.5rem);
     box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
   }
@@ -24,7 +32,7 @@
        as `overflow-y: auto` above. Standard property first (Firefox,
        Safari 18.2+, Chrome 121+); the `::-webkit-scrollbar*` pair is the
        fallback for engines that don't read `scrollbar-color` yet. */
-    scrollbar-color: var(--border, #e4e4e7) transparent;
+    scrollbar-color: var(--border, oklch(0.922 0 0)) transparent;
     /* #427: fades the `:focus-visible` border-color/box-shadow switch
        below over shadcn's own `--default-transition-duration` (.15s),
        matching `.btn.parity-btn`'s existing transition recipe instead of
@@ -59,7 +67,7 @@
   }
 
   :where(.scroll-area)::-webkit-scrollbar-thumb {
-    background-color: var(--border, #e4e4e7);
+    background-color: var(--border, oklch(0.922 0 0));
     border-radius: var(--radius, 0.5rem);
   }
 
@@ -78,10 +86,10 @@
      (`focus-visible:outline-1`, see examples/shadcn-parity/shadcn.html)
      rely on. */
   :where(.scroll-area:focus-visible) {
-    border-color: var(--ring, #3b82f6);
+    border-color: var(--ring, oklch(0.708 0 0));
     outline: 2px solid transparent;
     outline-offset: 2px;
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
 
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
@@ -107,8 +115,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background-color: var(--muted, #f4f4f5);
-    color: var(--muted-foreground, #71717a);
+    background-color: var(--muted, oklch(0.97 0 0));
+    color: var(--muted-foreground, oklch(0.556 0 0));
     border-radius: var(--radius, 0.5rem);
     font-size: 0.75rem;
   }
@@ -127,9 +135,9 @@
      and mikui-web's visible treatment for it also matches
      mikui-wgpu's destructive-stroke chrome and mikui-console's marker. */
   :where(.text-field) {
-    background-color: var(--background, #fff);
-    color: var(--foreground, #18181b);
-    border: 1px solid var(--input, #e4e4e7);
+    background-color: var(--background, oklch(1 0 0));
+    color: var(--foreground, oklch(0.145 0 0));
+    border: 1px solid var(--input, oklch(0.922 0 0));
     /* shadcn/ui input.tsx's `rounded-md` resolves to the `--radius-md`
        tier (`calc(var(--radius) * .8)`), not the flat `--radius` value —
        see #403. */
@@ -147,10 +155,10 @@
   /* See the `.scroll-area:focus-visible` comment above: the transparent
      `outline` (not `none`) is the required `forced-colors` fallback. */
   :where(.text-field:focus-visible) {
-    border-color: var(--ring, #3b82f6);
+    border-color: var(--ring, oklch(0.708 0 0));
     outline: 2px solid transparent;
     outline-offset: 2px;
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
 
   :where(.text-field:disabled) {
@@ -159,7 +167,7 @@
   }
 
   :where(.text-field[aria-invalid="true"]) {
-    border-color: var(--destructive, #dc2626);
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
   }
 
   /* #394: shadcn's invalid input also switches the *ring* to a
@@ -167,8 +175,8 @@
      not just the border above — without this, focusing an invalid field
      painted the ordinary `--ring` box-shadow on top of the red border. */
   :where(.text-field:focus-visible[aria-invalid="true"]) {
-    border-color: var(--destructive, #dc2626);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #dc2626) 20%, transparent);
+    border-color: var(--destructive, oklch(0.577 0.245 27.325));
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);
   }
 
   /* shadcn's own aria-invalid ring goes to 40% opacity under `.dark`
@@ -177,6 +185,6 @@
      applies `.dark` to `<body>` (see examples/shadcn-parity/README.md's
      "Theming mechanism" row), so it's a reachable ancestor here. */
   :where(.dark .text-field:focus-visible[aria-invalid="true"]) {
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #dc2626) 40%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
 }

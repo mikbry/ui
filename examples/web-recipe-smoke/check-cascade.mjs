@@ -57,6 +57,27 @@ try {
     if (mode === 'showcase') {
       // Normalize application-owned tokens so the same assertions test precedence.
       page = page.replace('<html lang="en">', '<html lang="en" style="--card: #fff; --card-foreground: #18181b; --border: #e4e4e7; --radius: 0.5rem">');
+      // #550: these hex-literal overrides are unchanged (intentionally
+      // overriding the default, not asserting it), and hex-specified
+      // colors still resolve through `getComputedStyle` as `rgb(...)` on
+      // this Chrome version — same expectation as before #550.
+      page = page
+        .replace('__BORDER_COLOR__', 'rgb(228, 228, 231)')
+        .replace('__CARD_FILL__', 'rgb(255, 255, 255)')
+        .replace('__CARD_FOREGROUND__', 'rgb(24, 24, 27)');
+    } else {
+      // #550: every other mode exercises `styles.css`'s real fallback,
+      // now `mikui_style::ColorTokens::light()`'s literal `oklch(...)`
+      // text — and this Chrome version's `getComputedStyle` keeps a
+      // resolved color in the notation it was specified in rather than
+      // down-converting it to `rgb(...)`, confirmed against this exact
+      // `styles.css` in a real headless Chrome. `regressed` mode never
+      // reaches this assertion (it fails earlier, at the border-survives-
+      // reset check), so its substituted value here is inert either way.
+      page = page
+        .replace('__BORDER_COLOR__', 'oklch(0.922 0 0)')
+        .replace('__CARD_FILL__', 'oklch(1 0 0)')
+        .replace('__CARD_FOREGROUND__', 'oklch(0.145 0 0)');
     }
     writeFileSync(join(fixture, `${mode}.html`), page);
   }

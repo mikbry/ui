@@ -1165,6 +1165,7 @@ dependencies = [
  "js-sys",
  "mikui-core",
  "mikui-runtime",
+ "mikui-style",
  "mikui-text",
  "mikui-wgpu",
  "serde_json",
