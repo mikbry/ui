@@ -15,13 +15,23 @@ mikui-web = { path = "../../crates/web" }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["HtmlCanvasElement", "MessageEvent", "Location"] }
 js-sys = { workspace = true }
-# Opt-in WebGPU canvas pane (#277) — pulled in only by `webgpu-canvas`. Uses
-# `mikui-wgpu`'s own default (`slug`, #374): this pane registers a real SFNT
-# face (Lato as of #381, replacing the condensed-display Abel face
+# Opt-in WebGPU canvas pane (#277) — pulled in only by `webgpu-canvas`, which
+# forwards `mikui-wgpu/slug` explicitly below: this pane registers a real
+# SFNT face (Lato as of #381, replacing the condensed-display Abel face
 # `examples/host-embed-wgpu`/`native-showcase` register), routed through
 # `mikui-web::canvas::mount`'s `CompositeTextSystem`/`FontId` parameters
 # instead of the bare bitmap default (see its Cargo.toml doc).
-mikui-wgpu = { path = "../../crates/wgpu", optional = true }
+# `default-features = false` (#542 review): `examples/wgpu-screenshot` now
+# also depends on this crate (`native-screenshot`), and Cargo feature
+# unification is per-*package*, not per-dependent — leaving this on its own
+# crate default (`slug`) would silently re-enable `mikui-wgpu/slug` across
+# that binary's *entire* build graph even under its own documented
+# `--no-default-features --features offscreen` Slug opt-out, defeating the
+# whole point of that flag (isolating bitmap-only rendering — see
+# `examples/host-embed-wgpu/Cargo.toml`'s own identical fix/doc comment for
+# this same gotcha). `webgpu-canvas`'s explicit `mikui-wgpu/slug` forward
+# below keeps this pane's own real behavior (Slug-rendered Lato) unchanged.
+mikui-wgpu = { path = "../../crates/wgpu", optional = true, default-features = false }
 # Needed directly (not just transitively through `mikui-wgpu`) to build the
 # `CompositeTextSystem` + register the face passed into
 # `mikui_web::canvas::mount` below.
@@ -37,6 +47,7 @@ default = []
 webgpu-canvas = [
     "mikui-web/webgpu",
     "dep:mikui-wgpu",
+    "mikui-wgpu/slug",
     "dep:mikui-text",
     "dep:wasm-bindgen-futures",
 ]
