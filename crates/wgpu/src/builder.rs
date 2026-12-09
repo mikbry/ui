@@ -27,6 +27,7 @@
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
 use crate::components;
+use crate::components::{composite_over, BlendSpace};
 use crate::theme::{
     ButtonSize, ButtonState, ButtonVariant, CardStyle, PanelStyle, TextVariant, WgpuTheme,
 };
@@ -292,12 +293,36 @@ impl<'a, T> UiBuilder<'a, T> {
             ),
             Size::new(input_width, input_height),
         );
-        components::text_field(
-            self.scene,
-            input_rect,
-            row.value,
-            self.theme.input(row.focused),
+        // #546 review round 4: this row's `Input` paints directly on top
+        // of the `components::card` fill just above, not the bare page —
+        // `theme.input(row.focused)`'s context-free default (`tokens.
+        // surface`) under-corrected the idle fill's alpha against a
+        // backdrop this row never actually paints on, the same class of
+        // bug `render_text_field`'s own fix (`walker.rs`) closed for the
+        // tree-based renderer. `UiBuilder` has no ambient-backdrop
+        // cascade of its own (unlike `WgpuRenderCtx::current_background`)
+        // to ask, so this derives the real backdrop the same way
+        // `render_card` would: the card's own fill, composited over the
+        // page (`BlendSpace::Linear` — `UiBuilder` has no renderer context
+        // to pick a different space, the same "no renderer to ask"
+        // default `BlendSpace`'s own doc describes). Uses
+        // `input_and_blend_space`, not `input_for_viewport_and_blend_space`
+        // — this row has no real viewport width to hand, and the input
+        // box's own (typically narrow) pixel width is not one; passing it
+        // as if it were would wrongly trip the `md:` text-size breakpoint.
+        let page_backdrop = Color {
+            a: 1.0,
+            ..self.theme.tokens.surface
+        };
+        let card_backdrop = composite_over(
+            self.theme.tokens.card_fill,
+            page_backdrop,
+            BlendSpace::Linear,
         );
+        let input_style =
+            self.theme
+                .input_and_blend_space(row.focused, BlendSpace::Linear, card_backdrop);
+        components::text_field(self.scene, input_rect, row.value, input_style);
         self.layout.hit_regions.push(HitRegion {
             rect: input_rect,
             target: row.input_target,
@@ -601,6 +626,63 @@ mod tests {
         });
         let targets: Vec<_> = layout.hit_regions.iter().map(|r| r.target).collect();
         assert_eq!(targets, vec!["input"]);
+    }
+
+    /// #546 review round 4: `number_row` paints its `Input` directly on
+    /// top of the `components::card` chrome it just painted a few lines
+    /// above — not the bare page `theme.input(row.focused)`'s
+    /// context-free default assumed. A fresh review caught this exact
+    /// regression after `render_text_field`'s own fix (`walker.rs`)
+    /// landed for the tree-based renderer: fixing the tree-based path's
+    /// hardcoded backdrop doesn't help a caller, like this one, that
+    /// never went through that path's `ctx.current_background` cascade
+    /// at all.
+    #[test]
+    fn number_row_input_fill_resolves_against_its_card_backdrop_not_the_bare_page() {
+        let (mut scene, mut layout, theme, content) = fresh();
+        let mut ui = UiBuilder::<&'static str>::new(&mut scene, &mut layout, &theme, content);
+        ui.number_row(NumberRow {
+            label: "height",
+            value: "1.20 m",
+            focused: false,
+            input_target: "input",
+            steppers: None,
+            slider: None,
+        });
+
+        // The row paints the card's own chrome first, then the input's —
+        // the last chrome-lane primitive (`is_card_chrome`/
+        // `card_chrome_fill` are already lane-agnostic, Quad vs. `slug`'s
+        // VectorPath) is the input's.
+        let input_fill = scene
+            .primitives
+            .iter()
+            .filter(|p| is_card_chrome(p))
+            .filter_map(card_chrome_fill)
+            .next_back()
+            .expect("number_row must paint the input's own chrome");
+
+        let page_backdrop = Color {
+            a: 1.0,
+            ..theme.tokens.surface
+        };
+        let card_backdrop =
+            composite_over(theme.tokens.card_fill, page_backdrop, BlendSpace::Linear);
+        let expected = theme
+            .input_and_blend_space(false, BlendSpace::Linear, card_backdrop)
+            .fill;
+        let wrong_bare_page_fill = theme.input(false).fill;
+
+        assert_eq!(
+            input_fill, expected,
+            "number_row's Input must resolve its idle fill against the Card it \
+             actually paints on, not the bare page"
+        );
+        assert_ne!(
+            input_fill, wrong_bare_page_fill,
+            "sanity: the Card backdrop and the bare-page default must differ enough \
+             that a regression back to the context-free default is caught"
+        );
     }
 
     #[test]
