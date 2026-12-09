@@ -74,8 +74,60 @@ pub fn capture_scene_rgba(
     text_system: &dyn TextSystem,
     slug_font_id: Option<mikui_text::FontId>,
 ) -> Result<Vec<u8>, OffscreenError> {
+    capture_scene_rgba_with_slug_weights(
+        offscreen,
+        scene,
+        text_system,
+        slug_font_id,
+        None,
+        None,
+        None,
+    )
+}
+
+/// Bold/medium-aware sibling of [`capture_scene_rgba`] (#542) — otherwise
+/// identical, but also selects [`EmbeddedRenderer::set_slug_font_bold`]/
+/// [`EmbeddedRenderer::set_slug_font_medium`] before drawing, so a captured
+/// scene whose walk resolved some runs to [`crate::types::FontWeight::Bold`]/
+/// `Medium` (e.g. a Card title's `font-semibold`, or any themed Button's
+/// always-medium label) renders through those registered faces instead of
+/// falling back to `slug_font_id`'s own regular face for just those runs
+/// the way [`capture_scene_rgba`] (bold/medium always `None`) does —
+/// [`EmbeddedRenderer::set_slug_font_bold`]/[`EmbeddedRenderer::set_slug_font_medium`]'s
+/// own doc comments spell out that same regular-face fallback.
+/// `slug_font_id`'s own doc comment on the `text_system`/registration
+/// contract applies identically to `slug_font_id_bold`/`slug_font_id_medium`.
+///
+/// `clear_color`: the sRGB color (linearized internally the same way
+/// [`super::native_clear_color`] already is) `offscreen` clears to before
+/// either lane draws, or `None` for [`capture_scene_rgba`]'s own fixed,
+/// theme-independent dark app background. A caller capturing a themed
+/// scene that has no windowed/embedded "page" of its own behind it (#542 —
+/// `examples/wgpu-screenshot`'s `shadcn-parity-screenshot` binary) should
+/// pass the active `WgpuTheme`'s own `tokens.surface` (forced opaque) here
+/// instead: that's the one color a real browser canvas pane's own page
+/// background and this capture can actually agree on, so idle/disabled
+/// chrome dims and composites against the same backdrop either path
+/// renders over, rather than this crate's unrelated native-window chrome
+/// color.
+pub fn capture_scene_rgba_with_slug_weights(
+    offscreen: &OffscreenRenderer,
+    scene: &Scene,
+    text_system: &dyn TextSystem,
+    slug_font_id: Option<mikui_text::FontId>,
+    slug_font_id_bold: Option<mikui_text::FontId>,
+    slug_font_id_medium: Option<mikui_text::FontId>,
+    clear_color: Option<crate::types::Color>,
+) -> Result<Vec<u8>, OffscreenError> {
     let (width, height) = offscreen.size();
-    offscreen.clear(super::clear_color());
+    let clear = clear_color.unwrap_or_else(super::native_clear_color);
+    let [r, g, b, a] = clear.to_linear_rgba();
+    offscreen.clear(wgpu::Color {
+        r: r as f64,
+        g: g as f64,
+        b: b as f64,
+        a: a as f64,
+    });
 
     let device = offscreen.device();
     let queue = offscreen.queue();
@@ -86,9 +138,17 @@ pub fn capture_scene_rgba(
     let mut embedded =
         EmbeddedRenderer::new(device, offscreen.format(), EmbeddedColorSpace::Linear);
     #[cfg(feature = "slug")]
-    embedded.set_slug_font(slug_font_id);
+    {
+        embedded.set_slug_font(slug_font_id);
+        embedded.set_slug_font_bold(slug_font_id_bold);
+        embedded.set_slug_font_medium(slug_font_id_medium);
+    }
     #[cfg(not(feature = "slug"))]
-    let _ = slug_font_id;
+    {
+        let _ = slug_font_id;
+        let _ = slug_font_id_bold;
+        let _ = slug_font_id_medium;
+    }
     embedded.render_into(
         device,
         queue,
@@ -618,6 +678,58 @@ mod tests {
                     );
                 }
             }
+        }
+
+        /// #542: `capture_scene_rgba_with_slug_weights`'s own `clear_color`
+        /// param must actually reach `offscreen.clear` — this is the one new
+        /// capability `examples/wgpu-screenshot`'s `shadcn-parity-screenshot`
+        /// binary depends on (clearing to a themed `WgpuTheme::tokens.surface`
+        /// instead of this crate's fixed `native_clear_color`, so a themed
+        /// capture's idle/disabled chrome composites against the same
+        /// background it's actually drawn over — see that binary's own
+        /// `page_background` doc comment). Pure white/black are fixed points
+        /// of the sRGB OETF (same reasoning the test above's own red/blue
+        /// quad comment gives), so a round-trip through the 8-bit offscreen
+        /// texture can assert an exact match, not a tolerance band.
+        #[test]
+        fn capture_scene_rgba_with_slug_weights_honors_a_custom_clear_color() {
+            let scene = Scene::new(Size::new(W as f32, H as f32));
+            let offscreen = harness();
+            let text_system = BitmapTextSystem::new();
+
+            let white = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 1.0, 1.0, 1.0)),
+            )
+            .expect("capture must succeed");
+            assert_eq!(
+                texel(&white, W / 2, H / 2),
+                [255, 255, 255, 255],
+                "an explicit white clear_color must actually reach the offscreen clear, \
+                 not this crate's own fixed native_clear_color"
+            );
+
+            let black = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(0.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+            assert_eq!(
+                texel(&black, W / 2, H / 2),
+                [0, 0, 0, 255],
+                "a different clear_color on the same empty scene must paint a \
+                 different background, proving the param is live, not ignored"
+            );
         }
     }
 }
