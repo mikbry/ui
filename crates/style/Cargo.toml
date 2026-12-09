@@ -1,0 +1,11 @@
+[package]
+name = "mikui-style"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared color-token catalog (shadcn-sourced oklch spec data) for mikui's color-capable backends, refinement-based like Zed's ThemeColorsRefinement"
+
+[dependencies]
