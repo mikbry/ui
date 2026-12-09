@@ -40,6 +40,14 @@ webgpu-canvas = [
     "dep:mikui-text",
     "dep:wasm-bindgen-futures",
 ]
+# #542: compiles `card()`/`buttons()`/`inputs()`/`scroll_area()`/
+# `canvas_root()`/`light_theme()`/`dark_theme()`/`theme_for()` for a native
+# (non-wasm32) target, `pub`, so `examples/wgpu-screenshot`'s native-GPU
+# capture binary can build the exact same fixture tree `canvas_demo::
+# canvas_start` mounts (see `src/lib.rs`'s per-function cfg gates) without
+# pulling in the wasm-only `canvas_demo`/`web` modules or `webgpu-canvas`'s
+# own wasm-bindgen-futures/mikui-text deps, neither of which this needs.
+native-screenshot = ["dep:mikui-wgpu"]
 
 [dev-dependencies]
 mikui-runtime = { path = "../../crates/runtime" }

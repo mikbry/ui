@@ -110,6 +110,52 @@ fixture — this table, not a follow-up issue, is the source of truth for
 "the two sides disagree here on purpose" (same convention
 `examples/shadcn-parity`'s own README already established).
 
+## Native screenshot of the shadcn-parity fixture (#542)
+
+A second binary in this same crate, `shadcn-parity-screenshot`, captures
+`examples/shadcn-parity`'s own canvas-pane fixture — the *exact* Card/
+Button/Input/ScrollArea tree and Lato font registration
+`canvas_demo::canvas_start` mounts into the real WebGPU canvas pane
+(`webgpu.html`), not a gallery section of its own. Unlike the rest of this
+tool, this one is a direct rendering-path comparison: every other "ground
+truth" screenshot of that fixture goes through headless Chrome + WASM +
+swiftshader software Vulkan (`capture.mjs`/`webgpu-smoke.mjs`); this binary
+instead drives the same `OffscreenRenderer`/`capture_scene_rgba` pipeline
+above against a *real* native GPU adapter directly — no browser, no WASM —
+so a native-GPU-vs-browser rendering divergence (the #512 disabled-opacity
+saga's own category of bug) is something a developer can screenshot and
+compare, not just suspect.
+
+```sh
+cargo run -p wgpu-screenshot --release --features offscreen --bin shadcn-parity-screenshot
+```
+
+Writes `shadcn-parity-{light,dark}.png` plus a `manifest.json` (same
+adapter/backend/device-type shape as this crate's own, above) into
+`screenshots/shadcn-parity/`. Width is 1280 CSS px —
+`examples/shadcn-parity/index.html`'s own default canvas-pane width (the
+"Desktop (1280px)" toggle); height is this tree's own natural content
+height (`mikui_wgpu::natural_content_height`), the same auto-height-to-
+content measurement the real wasm canvas path already uses
+(`crates/web/src/canvas.rs`'s `CanvasApp::rebuild_and_render`) — not a
+guessed fixed size.
+
+Unlike this crate's own gallery sections above (which lean on `WgpuApp`'s
+fixed, theme-independent `native_clear_color` — there is no "page" behind a
+real native window), this binary clears to — and bakes disabled-dim
+composites against (`WalkOptions::root_backdrop`) — each theme's own
+`tokens.surface`, forced opaque: the exact sRGB conversion of shadcn's real
+`tokens.css` `--background` for that mode. That is the one background color
+this native capture and a real browser canvas pane's own page can actually
+agree on, so a side-by-side comparison isn't fighting an unrelated native-
+window chrome color on top of whatever real rendering differences it's
+meant to surface.
+
+This is a developer-facing capture tool, same bar this crate's own
+component-gallery capture started at (#354) — not a pixel-diff gate against
+`shadcn.html` or the browser WebGPU capture (comparing them is a manual/
+follow-up step) and not wired into CI.
+
 ## Scope decisions (#354)
 
 - **Shipped**: the automated capture pipeline itself (`crates/wgpu/src/
