@@ -192,11 +192,27 @@ where
         device_type: format!("{:?}", info.device_type),
     };
 
-    let pixels = mikui_wgpu::capture_scene_rgba(
+    // #549: clear to the app's own `surface` (forced opaque), not the
+    // unrelated fixed `native_clear_color` fallback `capture_scene_rgba`
+    // defaults to — that fallback is a native-window chrome color, with no
+    // relationship to whatever theme `WgpuApp`'s `Default` actually built
+    // (previously *that* theme's own near-black `surface`, by coincidence
+    // close enough not to matter; now `WgpuTheme::light()`'s near-white
+    // one, so the mismatch became visible: page-level text some sections
+    // paint directly over bare canvas, like `Card`'s/`ScrollArea`'s own
+    // heading, would otherwise sit near-illegibly on a near-black clear).
+    let clear = mikui_wgpu::Color {
+        a: 1.0,
+        ..app.theme().tokens.surface
+    };
+    let pixels = mikui_wgpu::capture_scene_rgba_with_slug_weights(
         &offscreen,
         app.scene(),
         app.text_system().as_ref(),
         slug_font_id,
+        None,
+        None,
+        Some(clear),
     )?;
 
     let path = out_dir.join(format!("component-gallery-{name}.png"));

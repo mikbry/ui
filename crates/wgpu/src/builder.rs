@@ -639,7 +639,12 @@ mod tests {
     /// at all.
     #[test]
     fn number_row_input_fill_resolves_against_its_card_backdrop_not_the_bare_page() {
-        let (mut scene, mut layout, theme, content) = fresh();
+        let (mut scene, mut layout, _, content) = fresh();
+        // #549: the translucent `dark:bg-input/30` tint this test exercises
+        // only applies on the dark palette — the library default is now
+        // light, whose idle input fill is always fully transparent
+        // (`input_idle_fill_opacity == 0.0`) regardless of backdrop.
+        let theme = WgpuTheme::dark();
         let mut ui = UiBuilder::<&'static str>::new(&mut scene, &mut layout, &theme, content);
         ui.number_row(NumberRow {
             label: "height",

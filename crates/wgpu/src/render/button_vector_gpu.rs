@@ -154,7 +154,12 @@ fn button_vector_vs_triangulated() {
     let renderer = harness();
     let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
 
-    let theme = WgpuTheme::default();
+    // Pinned to `dark()` (not the library default as of #549) so this
+    // test's readback stays byte-identical to its pre-#549 calibration —
+    // `ButtonVariant::Default`'s idle fill flips from near-white (dark) to
+    // near-black (light), which would otherwise shrink this test's margin
+    // against the pure-black clear color probed below.
+    let theme = WgpuTheme::dark();
     let style = theme.button_style(ButtonVariant::Default, ButtonSize::Default);
     let rect = Rect::new(Point::new(8.0, 8.0), Size::new(48.0, 48.0));
 

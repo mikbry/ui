@@ -18,8 +18,244 @@
 use crate::components::BlendSpace;
 use crate::types::FontFaceId;
 use crate::types::{
-    linear_alpha_for_srgb_blend, Color, FontWeight, Insets, Stroke, TextAlign, TextStyle,
+    linear_alpha_for_srgb_blend, linear_to_srgb, Color, FontWeight, Insets, Stroke, TextAlign,
+    TextStyle,
 };
+use mikui_style::{ColorTokens, Oklch};
+
+/// Converts a [`mikui_style::Oklch`] catalog value into this renderer's own
+/// sRGB-perceptual [`Color`] — oklch -> OKLab -> linear sRGB (Björn
+/// Ottosson's matrices) -> gamma-encoded sRGB via [`linear_to_srgb`].
+/// `mikui-style` deliberately stores only oklch spec data and leaves this
+/// conversion to each color-capable backend (see that crate's own doc
+/// comment); this is `mikui-wgpu`'s. [`WgpuTheme::light`]/[`WgpuTheme::dark`]
+/// are this function's only callers — `oklch.alpha` passes straight through,
+/// so a caller that needs a different alpha than the catalog's own
+/// (`ThemeTokens`'s several backend-specific alpha corrections, documented
+/// at each such field below) applies it with [`Color::with_alpha`] after
+/// calling this. Out-of-gamut linear values are clamped to `[0, 1]` before
+/// the gamma encode (ordinary CSS clipping, not perceptual gamut mapping).
+fn oklch_to_color(oklch: Oklch) -> Color {
+    let (sin_h, cos_h) = oklch.h.to_radians().sin_cos();
+    let a = oklch.c * cos_h;
+    let b = oklch.c * sin_h;
+
+    let l_ = oklch.l + 0.39633778 * a + 0.21580376 * b;
+    let m_ = oklch.l - 0.105561346 * a - 0.06385417 * b;
+    let s_ = oklch.l - 0.08948418 * a - 1.2914855 * b;
+
+    let l = l_ * l_ * l_;
+    let m = m_ * m_ * m_;
+    let s = s_ * s_ * s_;
+
+    let r_linear = 4.0767417 * l - 3.3077116 * m + 0.23096994 * s;
+    let g_linear = -1.268438 * l + 2.6097574 * m - 0.34131938 * s;
+    let b_linear = -0.0041960864 * l - 0.7034186 * m + 1.7076147 * s;
+
+    Color::rgba(
+        linear_to_srgb(r_linear.clamp(0.0, 1.0)),
+        linear_to_srgb(g_linear.clamp(0.0, 1.0)),
+        linear_to_srgb(b_linear.clamp(0.0, 1.0)),
+        oklch.alpha,
+    )
+}
+
+#[cfg(test)]
+mod oklch_to_color_tests {
+    //! Anchors `oklch_to_color` against the exact hand-converted literals
+    //! this module's pre-#549 `WgpuTheme::default()`/`examples/shadcn-parity`
+    //! history already shipped (each one's own doc comment names the source
+    //! `oklch(...)` value) — proves the new runtime conversion reproduces
+    //! them to within 8-bit rounding instead of silently drifting.
+    use super::{oklch_to_color, Oklch};
+
+    fn assert_channel_close(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 0.002,
+            "got {actual}, expected ~{expected}"
+        );
+    }
+
+    #[test]
+    fn matches_historical_achromatic_conversions() {
+        // oklch(0.922 0 0) -> 0.898 (dark --primary / light --border, --input)
+        let c = oklch_to_color(Oklch::new(0.922, 0.0, 0.0));
+        assert_channel_close(c.r, 0.898);
+        assert_channel_close(c.g, 0.898);
+        assert_channel_close(c.b, 0.898);
+        assert_eq!(c.a, 1.0);
+
+        // oklch(0.205 0 0) -> 0.0905 (dark --primary-foreground / light --primary)
+        let c = oklch_to_color(Oklch::new(0.205, 0.0, 0.0));
+        assert_channel_close(c.r, 0.0905);
+
+        // oklch(0.556 0 0) -> 0.4515 (dark --ring)
+        let c = oklch_to_color(Oklch::new(0.556, 0.0, 0.0));
+        assert_channel_close(c.r, 0.4515);
+
+        // oklch(0.708 0 0) -> 0.6302 (dark --muted-foreground / light --ring)
+        let c = oklch_to_color(Oklch::new(0.708, 0.0, 0.0));
+        assert_channel_close(c.r, 0.6302);
+
+        // oklch(0.985 0 0) -> 0.9803 (dark --foreground / light --primary-foreground)
+        let c = oklch_to_color(Oklch::new(0.985, 0.0, 0.0));
+        assert_channel_close(c.r, 0.9803);
+
+        // oklch(0.145 0 0) -> 0.0394 (dark --background)
+        let c = oklch_to_color(Oklch::new(0.145, 0.0, 0.0));
+        assert_channel_close(c.r, 0.0394);
+
+        // oklch(0.269 0 0) -> 0.1494 (dark --secondary / --muted / --accent)
+        let c = oklch_to_color(Oklch::new(0.269, 0.0, 0.0));
+        assert_channel_close(c.r, 0.1494);
+    }
+
+    #[test]
+    fn matches_historical_destructive_conversions() {
+        // oklch(0.704 0.191 22.216) -> (1.0, 0.3912, 0.4039) (dark --destructive)
+        let c = oklch_to_color(Oklch::new(0.704, 0.191, 22.216));
+        assert_channel_close(c.r, 1.0);
+        assert_channel_close(c.g, 0.3912);
+        assert_channel_close(c.b, 0.4039);
+
+        // oklch(0.577 0.245 27.325) -> (0.9065, 0.0, 0.0422) (light --destructive)
+        let c = oklch_to_color(Oklch::new(0.577, 0.245, 27.325));
+        assert_channel_close(c.r, 0.9065);
+        assert_channel_close(c.g, 0.0);
+        assert_channel_close(c.b, 0.0422);
+    }
+
+    #[test]
+    fn preserves_the_oklch_values_own_alpha() {
+        let c = oklch_to_color(Oklch::with_alpha(1.0, 0.0, 0.0, 0.10));
+        assert_eq!(c.a, 0.10);
+    }
+
+    /// `assert_channel_close`'s `0.002` f32 tolerance above isn't tight
+    /// enough to prove `WgpuTheme::dark()` renders *byte-identical*
+    /// pixels to pre-#549's hand-literal `Default` impl — a GPU readback
+    /// (what `card_shadow_vector_gpu.rs`'s Lavapipe-only tests compare)
+    /// quantizes every channel to `u8` first, and `0.002` of f32 error
+    /// can straddle that rounding boundary. Quantizes both sides the same
+    /// way a readback would and asserts the bytes tie exactly, for every
+    /// `oklch_to_color`-derived `ThemeTokens` field `dark()` carries over
+    /// from the old literal `Default` impl verbatim.
+    fn to_byte(c: f32) -> u8 {
+        (c.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    #[test]
+    fn dark_theme_oklch_fields_are_byte_identical_to_the_old_hand_literals() {
+        use crate::theme::WgpuTheme;
+
+        let dark = WgpuTheme::dark();
+        let t = dark.tokens;
+        // (field, old hand literal) — every field `dark()` now computes via
+        // `oklch_to_color` instead of writing out by hand, pre-#549.
+        let cases: &[(&str, crate::types::Color, crate::types::Color)] = &[
+            (
+                "primary",
+                t.primary,
+                crate::types::Color::rgba(0.898, 0.898, 0.898, 1.0),
+            ),
+            (
+                "primary_foreground",
+                t.primary_foreground,
+                crate::types::Color::rgba(0.0905, 0.0905, 0.0905, 1.0),
+            ),
+            (
+                "primary_ring",
+                t.primary_ring,
+                crate::types::Color::rgba(0.4515, 0.4515, 0.4515, 1.0),
+            ),
+            (
+                "muted",
+                t.muted,
+                crate::types::Color::rgba(0.1494, 0.1494, 0.1494, 1.0),
+            ),
+            (
+                "muted_foreground",
+                t.muted_foreground,
+                crate::types::Color::rgba(0.6302, 0.6302, 0.6302, 1.0),
+            ),
+            (
+                "surface",
+                t.surface,
+                crate::types::Color::rgba(0.0394, 0.0394, 0.0394, 0.9),
+            ),
+            (
+                "surface_foreground",
+                t.surface_foreground,
+                crate::types::Color::rgba(0.9803, 0.9803, 0.9803, 1.0),
+            ),
+            (
+                "border",
+                t.border,
+                crate::types::Color::rgba(1.0, 1.0, 1.0, 0.16),
+            ),
+            (
+                "destructive",
+                t.destructive,
+                crate::types::Color::rgba(1.0, 0.3912, 0.4039, 0.92),
+            ),
+            (
+                "secondary",
+                t.secondary,
+                crate::types::Color::rgba(0.1494, 0.1494, 0.1494, 0.96),
+            ),
+            (
+                "secondary_foreground",
+                t.secondary_foreground,
+                crate::types::Color::rgba(0.9803, 0.9803, 0.9803, 0.96),
+            ),
+            (
+                "accent",
+                t.accent,
+                crate::types::Color::rgba(0.1494, 0.1494, 0.1494, 0.96),
+            ),
+            (
+                "accent_foreground",
+                t.accent_foreground,
+                crate::types::Color::rgba(0.9803, 0.9803, 0.9803, 0.96),
+            ),
+            (
+                "card_fill",
+                t.card_fill,
+                crate::types::Color::rgba(0.0905, 0.0905, 0.0905, 0.92),
+            ),
+            (
+                "body_foreground",
+                t.body_foreground,
+                crate::types::Color::rgba(0.9803, 0.9803, 0.9803, 1.0),
+            ),
+            (
+                "input",
+                t.input,
+                crate::types::Color::rgba(1.0, 1.0, 1.0, 0.15),
+            ),
+        ];
+        for (name, actual, expected) in cases {
+            let actual_bytes = [
+                to_byte(actual.r),
+                to_byte(actual.g),
+                to_byte(actual.b),
+                to_byte(actual.a),
+            ];
+            let expected_bytes = [
+                to_byte(expected.r),
+                to_byte(expected.g),
+                to_byte(expected.b),
+                to_byte(expected.a),
+            ];
+            assert_eq!(
+                actual_bytes, expected_bytes,
+                "{name}: dark() byte-quantized to {actual_bytes:?}, old literal \
+                 quantized to {expected_bytes:?} (actual f32 {actual:?}, old \
+                 literal f32 {expected:?})"
+            );
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelStyle {
@@ -47,7 +283,7 @@ pub struct ShadowStyle {
 
 /// Material-style tonal elevation (#442): a literal black drop shadow is
 /// the wrong tool once the surface it is cast over is already dark — over
-/// a near-black `surface` (`WgpuTheme::default()`'s own `rgb(10, 10, 10)`),
+/// a near-black `surface` (`WgpuTheme::dark()`'s own `rgb(10, 10, 10)`),
 /// a black shadow's theoretical ceiling (fully opaque, pure black) is only
 /// `surface`'s own near-zero level, no matter how high its alpha goes; to
 /// a human eye it reads as no shadow at all. Material's dark-theme
@@ -160,7 +396,7 @@ pub struct ShadowStyle {
 /// under, and the halo ties `card_fill`'s own composited byte again — the
 /// same regression `card_shadow_vector_gpu.rs`'s dark-theme pixel test
 /// guards against. No shipped theme crosses this today — the only
-/// dark-surface theme, `WgpuTheme::default`, now ships `card_shadow.color.
+/// dark-surface theme, `WgpuTheme::dark`, now ships `card_shadow.color.
 /// a: 0.05`, comfortably under (about 1/8th of) this `0.396` ceiling,
 /// where pre-#507 it shipped the calibration value itself — but a future
 /// dark theme author raising `card_shadow`'s alpha well past its default
@@ -230,9 +466,9 @@ pub enum GlassMode {
 /// as plain fields computed once in `Default::default()`, which went stale
 /// the moment a caller swapped only `tokens`).
 ///
-/// The defaults target a warm editorial control-surface look; a future
-/// light-mode or per-product palette swap only needs a different
-/// `ThemeTokens` value.
+/// [`Default`] is [`Self::light`], shadcn/ui's own light-first convention
+/// (#549); [`Self::dark`] is the explicit dark-palette opt-in. Either way,
+/// a per-product palette swap only needs a different `ThemeTokens` value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WgpuTheme {
     pub tokens: ThemeTokens,
@@ -268,15 +504,15 @@ pub struct ThemeTokens {
     /// shadcn's `--accent`/`--accent-foreground` (#509) — the hover/
     /// highlight fill real shadcn's `Outline` button (and menu/command
     /// item hover, not yet implemented here) resolves to, distinct from
-    /// `primary` even though `WgpuTheme::default()`'s own dark palette
-    /// happens to pin it to the exact same numbers `secondary`/
-    /// `secondary_foreground` already carry (`examples/shadcn-parity/
-    /// tokens.css`'s pinned `.dark` block: `--accent`/`--secondary` are
-    /// both `oklch(0.269 0 0)`, `--accent-foreground`/
-    /// `--secondary-foreground` both `oklch(0.985 0 0)` — true in the
-    /// pinned light block too). Not derived from `secondary` at
-    /// resolve time (a `WgpuTheme` can retheme one without the other),
-    /// just defaulted to equal values here and in `light_theme()`.
+    /// `primary` even though `WgpuTheme::dark()`'s own palette happens to
+    /// pin it to the exact same numbers `secondary`/`secondary_foreground`
+    /// already carry (`examples/shadcn-parity/tokens.css`'s pinned `.dark`
+    /// block: `--accent`/`--secondary` are both `oklch(0.269 0 0)`,
+    /// `--accent-foreground`/`--secondary-foreground` both
+    /// `oklch(0.985 0 0)` — true in the pinned light block too, so
+    /// `WgpuTheme::light()` pins them equal as well). Not derived from
+    /// `secondary` at resolve time (a `WgpuTheme` can retheme one without
+    /// the other), just defaulted to equal values in both constructors.
     pub accent: Color,
     pub accent_foreground: Color,
     pub success: Color,
@@ -290,22 +526,17 @@ pub struct ThemeTokens {
     pub body_foreground: Color,
     /// `ButtonVariant::Default`'s idle fill/label (#522) — shadcn's own
     /// `bg-primary`/`text-primary-foreground` recipe for this variant, so
-    /// these equal `primary`/`primary_foreground` on `WgpuTheme::default()`
-    /// (real shadcn dark-mode tokens, see that field's own doc comment).
+    /// these equal `primary`/`primary_foreground` in both `WgpuTheme::
+    /// dark()` (real shadcn dark-mode tokens) and `WgpuTheme::light()`
+    /// (real shadcn light-mode tokens — a near-black fill with a
+    /// near-white label, the mode-swapped counterpart of the dark pair).
     /// Kept as their own fields rather than a flat reuse of `primary`/
     /// `primary_foreground` so a palette can give this one variant a
     /// different idle look without recoloring `primary`'s many other,
     /// unrelated consumers (progress/slider fill, switch/toggle "on" state,
     /// checkbox fill, segmented-control active label) — the same reasoning
     /// #424/#471 used to split `input_focus_stroke`/`input_selection_fill`
-    /// off `primary`. `examples/shadcn-parity`'s `light_theme()` overrides
-    /// both to real shadcn's *light*-mode `bg-primary`/
-    /// `text-primary-foreground` (near-black fill / near-white label — the
-    /// mode-swapped counterpart of `WgpuTheme::default()`'s dark-mode
-    /// values), since that pane's inherited `primary`/`primary_foreground`
-    /// fields stay dark-mode-pinned (pre-existing, tracked separately —
-    /// see `input_selection_fill`'s own doc comment) and so aren't
-    /// themselves the right light-mode equivalent to copy.
+    /// off `primary`.
     pub button_default_idle_fill: Color,
     pub button_default_idle_label: Color,
     /// `ButtonVariant::Default`'s hover/pressed fill+label (#480) —
@@ -361,10 +592,9 @@ pub struct ThemeTokens {
     /// light/dark flag (by design — this module's own tests prove
     /// arbitrary token swapping, not a mode enum), so this is
     /// the seam a theme uses to say "I'm a light palette, skip the tint"
-    /// without `WgpuTheme::input` needing to detect that itself. `1.0`
-    /// (every built-in token set here) keeps today's dark-mode tint
-    /// unchanged; a light-mode theme (e.g.
-    /// `examples/shadcn-parity`'s `light_theme()`) sets this to `0.0`.
+    /// without `WgpuTheme::input` needing to detect that itself.
+    /// `WgpuTheme::dark()` keeps this at `1.0` (today's dark-mode tint);
+    /// `WgpuTheme::light()` sets it to `0.0`.
     pub input_idle_fill_opacity: f32,
     /// Focused [`InputStyle`]'s `stroke` (#424) — split off `primary`
     /// specifically so a theme can fix the focus-visible border's contrast
@@ -381,9 +611,9 @@ pub struct ThemeTokens {
     /// divergence by switching the default to `primary_ring` too, matching
     /// real shadcn's `focus-visible:border-ring` recipe (the same `--ring`
     /// token every other resolver above already reads) instead of the
-    /// higher-contrast, non-shadcn gray #424 pinned. `examples/shadcn-parity`'s
-    /// `light_theme()` also overrides this to its own (lighter)
-    /// `primary_ring`, for the same reason.
+    /// higher-contrast, non-shadcn gray #424 pinned. `WgpuTheme::light()`
+    /// also sets this to its own (lighter) `primary_ring`, for the same
+    /// reason.
     pub input_focus_stroke: Color,
     /// [`InputStyle::selection_fill`]'s base color, pre-alpha (#471) — split
     /// off `primary` the same way #424 split `input_focus_stroke` off it,
@@ -392,10 +622,10 @@ pub struct ThemeTokens {
     /// checkbox fill, segmented-control active label), so recoloring it
     /// directly to fix one resolver's contrast would be a much wider design
     /// call than this field needs. Defaults to `primary`'s own value so
-    /// `WgpuTheme::default()`'s dark palette (already high-contrast against
-    /// its dark surfaces) renders unchanged; unlike #424's focus-stroke
-    /// fix, `examples/shadcn-parity`'s `light_theme()` does *not* override
-    /// this to `primary_ring` — real shadcn's light-mode selection recipe
+    /// `WgpuTheme::dark()`'s palette (already high-contrast against its
+    /// dark surfaces) renders unchanged; unlike #424's focus-stroke fix,
+    /// `WgpuTheme::light()` does *not* set this to `primary_ring` either
+    /// — real shadcn's light-mode selection recipe
     /// (`selection:bg-primary`) is light mode's own `--primary`, a
     /// near-black `oklch(0.205 0 0)`, not a mid-gray ring color. The
     /// resolver that reads this (`WgpuTheme::input`) still applies the same
@@ -413,9 +643,9 @@ pub struct ThemeTokens {
     /// `aria-invalid:ring-destructive/20` in light mode, brightened to
     /// `dark:aria-invalid:ring-destructive/40` so the tint stays visible
     /// against a dark background (#394's own DOM analogue in
-    /// `crates/web/styles.css` carries both). `WgpuTheme::default()`
-    /// (a dark palette) sets this to the `0.4` dark-mode value;
-    /// `examples/shadcn-parity`'s `light_theme()` overrides it to `0.2`.
+    /// `crates/web/styles.css` carries both). `WgpuTheme::dark()` sets
+    /// this to the `0.4` dark-mode value; `WgpuTheme::light()` sets it
+    /// to the light-mode `0.2`.
     pub input_invalid_focus_ring_alpha: f32,
     /// Recessed-surface tone shared by the slider and progress-bar track.
     pub surface_sunken: Color,
@@ -926,111 +1156,199 @@ pub struct ToastStyle {
     pub label_style: TextStyle,
 }
 
+/// Named geometry scale shared by [`WgpuTheme::light`] and
+/// [`WgpuTheme::dark`] — unlike every color token, shadcn's spacing scale
+/// (corner radii, hairline width, panel padding) does not vary between
+/// light and dark mode.
+fn spacing_tokens() -> SpacingTokens {
+    SpacingTokens {
+        stroke_width_hairline: 1.0,
+        radius_tight: 4.0,
+        radius_compact: 6.0,
+        radius_card: 8.0,
+        radius_relaxed: 10.0,
+        radius_swatch: 3.0,
+        radius_panel: 14.0,
+        padding_panel: 14.0,
+        radius_panel_roomy: 16.0,
+        padding_panel_roomy: 16.0,
+        blur_radius_glass: 24.0,
+        button_height: 36.0,
+        button_padding_x: 16.0,
+        input_height: 36.0,
+    }
+}
+
+/// shadcn's real two-layer `Card` shadow (#415/#430/#507/#516), shared by
+/// [`WgpuTheme::light`] and [`WgpuTheme::dark`] — the RGB channels below are
+/// a light-theme-tuned literal only; [`WgpuTheme::card_elevated`] does not
+/// paint them verbatim.
+///
+/// A literal black shadow is structurally invisible once `surface` itself is
+/// already near-black (#442: the theoretical ceiling is `surface`'s own
+/// near-zero level, no matter how opaque the shadow gets), so `card_elevated`
+/// re-derives the actual hue from `surface`'s own luma each time
+/// ([`elevation_shadow_color`]), reusing only `color.a`, `blur_radius`, and
+/// `spread` from this token verbatim on [`WgpuTheme::dark`] — so the RGB
+/// channels staying `0.0, 0.0, 0.0` here is only ever consumed for its alpha
+/// there, not painted as literal black on a dark palette.
+///
+/// Two elements (#516), one per CSS layer of shadcn's real `shadow-sm`
+/// (`crates/web/src/styles.css`'s own `.card` rule: `0 1px 3px 0 rgb(0 0 0 /
+/// 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)`) — #415/#430/#507 shipped only a
+/// single-layer approximation (closer to Tailwind v4's weaker `shadow-xs`)
+/// rather than the two literal CSS layers the live fixture's `Card` element
+/// — and this crate's own `crates/web` DOM renderer — actually paint.
+/// `render::shadow::shadow_vertices` threads a `Shadow`'s `spread` through
+/// unclamped (#516) — needed for this second layer's literal `-1px` CSS
+/// spread — and `components::card::card` loops `emit_shadow` once per
+/// element instead of assuming exactly one shadow.
+///
+/// A real-Chrome byte-for-byte comparison (`examples/shadcn-parity`'s
+/// `webgpu.html` vs. its `shadcn.html` DOM reference pane, same probe column
+/// directly under the card's bottom edge, both themes, before vs. after
+/// #516 — see [`WgpuTheme::card_elevated`]'s own doc for the full table and
+/// methodology) confirms a real, previously-reported gap on light theme:
+/// this renderer's card is a fraction of a pixel taller than the DOM
+/// reference's own (its top and left edges land on the exact same row/
+/// column as Chrome's, crisp and within a few bytes — only the bottom edge
+/// sits ~0.6px lower, splitting the border's own analytic-AA fringe across
+/// two rows there instead of one; a pre-existing sub-pixel sizing
+/// difference, not something #516 touches), so naively comparing "row N
+/// past the border" in each image is misleading. Estimating the border's
+/// own (known, from the crisp top/left edges) contribution to that
+/// straddled row and attributing the rest of the falloff band to the shadow
+/// itself shows the pre-#516 single layer carried only about a third of
+/// Chrome's real shadow-sm density — genuinely too faint, matching the
+/// issue's original report — and this literal two-layer implementation
+/// brings it to roughly 80-85%. On the dark palette, before and after are
+/// byte-identical at this probe (confirmed, not assumed): the derived
+/// white-overlay alpha is so tiny against the near-black `surface` that
+/// doubling it per layer still rounds to the same 8-bit value (#442/#464's
+/// own pre-existing readback floor, out of #516's scope).
+fn card_shadow_tokens() -> [ShadowStyle; 2] {
+    [
+        ShadowStyle {
+            color: Color::rgba(0.0, 0.0, 0.0, 0.1),
+            blur_radius: 3.0,
+            spread: 0.0,
+            offset_x: 0.0,
+            offset_y: 1.0,
+        },
+        ShadowStyle {
+            color: Color::rgba(0.0, 0.0, 0.0, 0.1),
+            blur_radius: 2.0,
+            spread: -1.0,
+            offset_x: 0.0,
+            offset_y: 1.0,
+        },
+    ]
+}
+
+/// Floating panel/sheet/toast elevation shadow (#507), shared by
+/// [`WgpuTheme::light`] and [`WgpuTheme::dark`] — a symmetric halo,
+/// deliberately distinct from [`card_shadow_tokens`]'s directional one.
+fn floating_shadow_tokens() -> ShadowStyle {
+    ShadowStyle {
+        color: Color::rgba(0.0, 0.0, 0.0, 0.38),
+        blur_radius: 24.0,
+        spread: 0.0,
+        offset_x: 0.0,
+        offset_y: 0.0,
+    }
+}
+
 impl Default for WgpuTheme {
+    /// shadcn/ui's own light-first convention (#549) — see [`WgpuTheme::light`].
     fn default() -> Self {
-        let spacing = SpacingTokens {
-            stroke_width_hairline: 1.0,
-            radius_tight: 4.0,
-            radius_compact: 6.0,
-            radius_card: 8.0,
-            radius_relaxed: 10.0,
-            radius_swatch: 3.0,
-            radius_panel: 14.0,
-            padding_panel: 14.0,
-            radius_panel_roomy: 16.0,
-            padding_panel_roomy: 16.0,
-            blur_radius_glass: 24.0,
-            button_height: 36.0,
-            button_padding_x: 16.0,
-            input_height: 36.0,
-        };
-        // #366: RGB channels below are shadcn's real pinned dark-mode
-        // neutral-theme values (`examples/shadcn-parity/tokens.css`'s
-        // `.dark` block, `shadcn-ui/ui@0e5b2e6`, `new-york-v4`/`neutral`),
-        // converted from `oklch(...)` to linear-then-gamma sRGB — the same
-        // values `mkui-web`'s DOM path already renders from. Each field's
-        // *alpha* is left exactly as it was pre-#366 (a translucency
-        // choice for this backend's HUD-style overlay panels, orthogonal
-        // to the hue/lightness mismatch #366 fixes) except where noted.
-        // Tokens with no shadcn CSS-variable analogue (the `button_*`
-        // composite fills, `card_selected_fill`, `surface_sunken`,
-        // `scrollbar_track`, `glass_*`, `caption_on_primary`)
-        // keep their original per-token lightness ladder, desaturated to
-        // true gray (R=G=B, the per-channel average of the old warm-tinted
-        // value) so they read as the same neutral family as the shadcn-
-        // sourced tokens instead of clashing with them.
+        Self::light()
+    }
+}
+
+impl WgpuTheme {
+    /// shadcn/ui's real dark-mode palette (`examples/shadcn-parity/
+    /// tokens.css`'s `.dark` block) — explicit opt-in as of #549, now that
+    /// [`Self::light`] is the library default. The shadcn-mapped tokens
+    /// below are converted from [`mikui_style::ColorTokens::dark`]'s oklch
+    /// catalog via [`oklch_to_color`] rather than hand-picked literals;
+    /// each one's *alpha* is still this backend's own pre-#366 translucency
+    /// choice where it diverges from the catalog's own (a HUD-style-
+    /// overlay-panel decision, orthogonal to hue/lightness, preserved
+    /// verbatim by #549 rather than re-tuned) — noted per field below.
+    /// Tokens with no shadcn CSS-variable analogue (the `button_*`
+    /// composite fills, `card_selected_fill`, `surface_sunken`,
+    /// `scrollbar_track`, `glass_*`, `caption_on_primary`, …) keep their
+    /// original hand-picked values, unchanged by #549.
+    pub fn dark() -> Self {
+        let colors = ColorTokens::dark();
+        let primary = oklch_to_color(colors.primary);
+        let primary_foreground = oklch_to_color(colors.primary_foreground);
+        let primary_ring = oklch_to_color(colors.ring);
         let tokens = ThemeTokens {
-            primary: Color::rgba(0.898, 0.898, 0.898, 1.0), // --primary: oklch(0.922 0 0)
-            primary_foreground: Color::rgba(0.0905, 0.0905, 0.0905, 1.0), // --primary-foreground: oklch(0.205 0 0)
-            primary_ring: Color::rgba(0.4515, 0.4515, 0.4515, 1.0), // --ring: oklch(0.556 0 0)
-            muted: Color::rgba(0.1494, 0.1494, 0.1494, 1.0),        // --muted: oklch(0.269 0 0)
-            muted_foreground: Color::rgba(0.6302, 0.6302, 0.6302, 1.0), // --muted-foreground: oklch(0.708 0 0)
-            surface: Color::rgba(0.0394, 0.0394, 0.0394, 0.9), // --background: oklch(0.145 0 0)
-            surface_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 1.0), // --foreground: oklch(0.985 0 0)
-            border: Color::rgba(1.0, 1.0, 1.0, 0.16), // --border: oklch(1 0 0 / 10%)
-            destructive: Color::rgba(1.0, 0.3912, 0.4039, 0.92), // --destructive: oklch(0.704 0.191 22.216)
+            primary,
+            primary_foreground,
+            primary_ring, // --ring
+            muted: oklch_to_color(colors.muted),
+            muted_foreground: oklch_to_color(colors.muted_foreground),
+            // --background: alpha kept at this backend's own 0.9 (a
+            // HUD-style overlay-panel translucency, not shadcn's opaque 1.0).
+            surface: oklch_to_color(colors.background).with_alpha(0.9),
+            surface_foreground: oklch_to_color(colors.foreground),
+            // --border: alpha kept at this backend's own 0.16, not the
+            // catalog's literal 10% (a pre-#366 choice preserved verbatim).
+            border: oklch_to_color(colors.border).with_alpha(0.16),
+            // --destructive: alpha kept at this backend's own 0.92.
+            destructive: oklch_to_color(colors.destructive).with_alpha(0.92),
             // shadcn's Button destructive variant hardcodes its label to
             // `text-white` (no `--destructive-foreground` CSS variable in
-            // the pinned theme) — matched literally here.
+            // the pinned theme) — matched literally here, same on `light()`.
             destructive_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
-            secondary: Color::rgba(0.1494, 0.1494, 0.1494, 0.96), // --secondary: oklch(0.269 0 0)
-            secondary_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 0.96), // --secondary-foreground: oklch(0.985 0 0)
-            // #509: pinned dark `--accent`/`--accent-foreground` happen to
-            // be the exact same numbers as `--secondary`/
-            // `--secondary-foreground` just above (tokens.css's `.dark`
-            // block) — not a coincidence to derive from at resolve time,
-            // just the same literal values written twice.
-            accent: Color::rgba(0.1494, 0.1494, 0.1494, 0.96), // --accent: oklch(0.269 0 0)
-            accent_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 0.96), // --accent-foreground: oklch(0.985 0 0)
+            // --secondary: alpha kept at this backend's own 0.96.
+            secondary: oklch_to_color(colors.secondary).with_alpha(0.96),
+            secondary_foreground: oklch_to_color(colors.secondary_foreground).with_alpha(0.96),
+            // #509: pinned dark `--accent`/`--accent-foreground` are the
+            // exact same oklch numbers as `--secondary`/
+            // `--secondary-foreground` (tokens.css's `.dark` block) — not
+            // derived from them at resolve time, just the same catalog
+            // values converted independently. Alpha kept at 0.96 too.
+            accent: oklch_to_color(colors.accent).with_alpha(0.96),
+            accent_foreground: oklch_to_color(colors.accent_foreground).with_alpha(0.96),
             success: Color::rgba(0.36, 0.74, 0.45, 0.96),
             success_foreground: Color::rgba(0.05, 0.18, 0.09, 1.0),
             warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
             warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
-            card_fill: Color::rgba(0.0905, 0.0905, 0.0905, 0.92), // --card: oklch(0.205 0 0)
+            // --card: alpha kept at this backend's own 0.92.
+            card_fill: oklch_to_color(colors.card).with_alpha(0.92),
             card_border: Color::rgba(1.0, 1.0, 1.0, 0.08),
-            body_foreground: Color::rgba(0.9803, 0.9803, 0.9803, 1.0), // --foreground: oklch(0.985 0 0)
-            // #522: equals `primary`/`primary_foreground` (same literals,
-            // opaque alpha) — real shadcn dark-mode `bg-primary`/
-            // `text-primary-foreground`, not the pre-#522 near-black
-            // fill / near-white label (that pairing is shadcn's *light*-
-            // mode recipe, mistakenly applied to this dark palette).
-            button_default_idle_fill: Color::rgba(0.898, 0.898, 0.898, 1.0),
-            button_default_idle_label: Color::rgba(0.0905, 0.0905, 0.0905, 1.0),
+            body_foreground: oklch_to_color(colors.foreground),
+            // #522: equals `primary`/`primary_foreground` — real shadcn
+            // dark-mode `bg-primary`/`text-primary-foreground`.
+            button_default_idle_fill: primary,
+            button_default_idle_label: primary_foreground,
             // #522: `idle_fill` at shadcn's `hover:bg-primary/90` alpha —
-            // same color, 90% opaque — so hover reads as a subtle fade
-            // rather than being indistinguishable from idle now that
-            // `idle_fill` itself is `primary`. The label is unchanged from
-            // `idle_label`, matching shadcn's hover state never recoloring
-            // the label.
-            button_default_active_fill: Color::rgba(0.898, 0.898, 0.898, 0.9),
-            button_default_active_label: Color::rgba(0.0905, 0.0905, 0.0905, 1.0),
+            // same color, 90% opaque, label unchanged (shadcn's hover state
+            // never recolors the label).
+            button_default_active_fill: primary.multiply_alpha(0.9),
+            button_default_active_label: primary_foreground,
             button_secondary_idle_fill: Color::rgba(0.15, 0.15, 0.15, 0.95),
             button_ghost_idle_fill: Color::rgba(0.16, 0.16, 0.16, 0.96),
             button_ghost_active_fill: Color::rgba(0.22, 0.22, 0.22, 0.96),
             caption_on_primary: Color::rgba(0.10, 0.10, 0.10, 1.0),
             card_selected_fill: Color::rgba(0.1767, 0.1767, 0.1767, 0.96),
-            input: Color::rgba(1.0, 1.0, 1.0, 0.15), // --input: oklch(1 0 0 / 15%)
+            // --input: alpha matches the catalog's own 15% exactly, no
+            // override needed.
+            input: oklch_to_color(colors.input),
             input_idle_fill_opacity: 1.0, // dark mode: shadcn's `dark:bg-input/30` applies
-            // #520: equals `primary_ring`'s own literal above —
-            // real shadcn dark-mode `focus-visible:border-ring`, not
-            // #424's pre-#520 `primary` reuse (that pairing left this
-            // dark palette's focused-input border as its own
-            // higher-contrast, non-shadcn gray; see that field's own doc
-            // comment).
-            input_focus_stroke: Color::rgba(0.4515, 0.4515, 0.4515, 1.0), // --ring: oklch(0.556 0 0)
-            // #471: matches `primary`'s own value, keeping this dark
-            // palette's selection-highlight pixel-identical to its
-            // pre-#471 appearance.
-            input_selection_fill: Color::rgba(0.898, 0.898, 0.898, 1.0),
+            // #520: equals `primary_ring` — real shadcn dark-mode
+            // `focus-visible:border-ring`.
+            input_focus_stroke: primary_ring,
+            // #471: matches `primary`'s own value.
+            input_selection_fill: primary,
             // #480: shadcn's dark-mode `dark:aria-invalid:ring-destructive/40`.
             input_invalid_focus_ring_alpha: 0.4,
             surface_sunken: Color::rgba(0.0633, 0.0633, 0.0633, 0.96),
             // #426: real shadcn's track wrapper carries no background class
-            // at all (fully transparent) — mkui-web's DOM pane agrees in
-            // spirit (#413 tracks bringing its current `--muted` fill to the
-            // same transparent target). A painted track here was this
-            // backend's own holdover, not a deliberate alpha choice, so it's
-            // not "left exactly as it was pre-#366" like its neighbors.
+            // at all (fully transparent).
             scrollbar_track: Color::TRANSPARENT,
             swatch_stroke: Color::rgba(0.0, 0.0, 0.0, 0.35),
             backdrop: Color::rgba(0.0, 0.0, 0.0, 0.55),
@@ -1040,110 +1358,88 @@ impl Default for WgpuTheme {
             // must not remain visible through it. `glass_tint` above is the
             // one translucent token; this one never is.
             glass_solid_fill: Color::rgba(0.0933, 0.0933, 0.0933, 1.0),
-            shadow: ShadowStyle {
-                color: Color::rgba(0.0, 0.0, 0.0, 0.38),
-                blur_radius: 24.0,
-                spread: 0.0,
-                // #507: a floating panel/sheet/toast keeps its pre-#507
-                // symmetric halo — only `card_shadow` below gets the new
-                // directional offset.
-                offset_x: 0.0,
-                offset_y: 0.0,
-            },
-            // #415/#430/#507: shadcn's real Card shadow
-            // (`crates/web/styles.css`'s `.card` rule: `0 1px 3px 0
-            // rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)`) is a
-            // two-layer, small-blur shadow. #415 through #507 shipped only
-            // a single-layer approximation (closest to Tailwind v4's
-            // *weaker* `shadow-xs`, `0 1px 2px 0 rgb(0 0 0 / 0.05)` — see
-            // the naming note this doc used to carry, now obsolete) rather
-            // than the two literal CSS layers the live fixture's `Card`
-            // element — and this crate's own `crates/web` DOM renderer —
-            // actually paint.
-            //
-            // #516 replaces that approximation with the two literal CSS
-            // layers directly, now that `render::shadow::shadow_vertices`
-            // threads a negative `spread` through unclamped (needed for
-            // the second layer's literal `-1px`) — `card_elevated` loops
-            // both through `elevation_shadow_color` (one `Shadow` push
-            // each, via `components::card::card`).
-            //
-            // Measured fresh against this PR (real headless Chrome,
-            // `examples/shadcn-parity`'s `webgpu.html` vs. `shadcn.html`,
-            // same probe column under the card's bottom edge — full table
-            // and methodology on `WgpuTheme::card_elevated`'s own doc), not
-            // carried over from #507's own byte table (which measured the
-            // single-layer `shadow-xs` approximation, a different,
-            // no-longer-shipped shape): on light theme, a pre-existing
-            // sub-pixel sizing difference at the card's bottom edge
-            // (confirmed absent at its top/left edges; unrelated to this
-            // change) makes a naive row-by-row comparison misleading, so
-            // the real comparison subtracts each image's own known border
-            // darkness (measured at its uncontaminated top/left edges) from
-            // the bottom-edge falloff band's total, isolating the
-            // shadow-only contribution — by that measure, the pre-#516
-            // single layer carried only about a third of Chrome's real
-            // shadow-sm density (too faint, matching this issue's original
-            // report), and this literal two-layer shape brought it to
-            // roughly 80-85%, but the falloff still decayed to background
-            // measurably sooner than shadcn's own reference (full by y+3
-            // below the border vs. shadcn's still-visible y+4) — a
-            // falloff-*extent* gap, not a density one, left open by this
-            // issue's first fix and re-measured in its reopened comments.
-            //
-            // The first round here also tried removing the shader-side
-            // `blur_radius * 0.35` / `color.a * 0.6` conversions
-            // (`render::shadow::shadow_vertices` — shared by every
-            // `ShadowStyle` token, not just this one) entirely, checked
-            // empirically via the Metal-backed offscreen harness used for
-            // local GPU-test development rather than this exact
-            // DOM-vs-canvas browser fixture, and concluded removing them
-            // made the match substantially worse — that harness renders in
-            // this crate's documented *linear* blend space, not the real
-            // browser canvas's sRGB one (the same mismatch #442's own doc
-            // already flagged for the dark-theme calibration), so a
-            // conclusion drawn there doesn't transfer to what a user
-            // actually screenshots. Re-measured on the real browser canvas
-            // instead: the `color.a * 0.6` density fudge needs no change
-            // (the near-edge density already tracked shadcn's closely), but
-            // `blur_radius * 0.35` does — it undersizes the falloff's own
-            // *width*, not its strength, so retuning `0.35` to `0.7`
-            // (`render::shadow::shadow_vertices`'s own `blur_extent` doc has
-            // the derivation) closes the remaining y+2-through-y+6 gap
-            // directly, confirmed against the same real screenshot. On dark
-            // theme, before and after are byte-identical at this probe (the
-            // derived white-overlay alpha against a near-black `surface`
-            // rounds to the same 8-bit value either way) — the
-            // pre-existing #442/#464 near-black readback floor, out of this
-            // issue's scope either way.
-            //
-            // #442: `color`'s RGB channels (identical on both layers) are
-            // therefore only ever consumed for their alpha —
-            // `WgpuTheme::card_elevated` re-derives the actual hue from
-            // `surface`'s own luma (`elevation_shadow_color`) per layer,
-            // switching to a lighter overlay once `surface` is dark, same
-            // as Material's dark-theme elevation convention. The RGB
-            // channels stay `0.0, 0.0, 0.0` only because that is the
-            // correct literal hue for a light-theme `surface` (e.g.
-            // `examples/shadcn-parity`'s own `canvas_demo::light_theme`),
-            // not because they're painted verbatim here.
-            card_shadow: [
-                ShadowStyle {
-                    color: Color::rgba(0.0, 0.0, 0.0, 0.1),
-                    blur_radius: 3.0,
-                    spread: 0.0,
-                    offset_x: 0.0,
-                    offset_y: 1.0,
-                },
-                ShadowStyle {
-                    color: Color::rgba(0.0, 0.0, 0.0, 0.1),
-                    blur_radius: 2.0,
-                    spread: -1.0,
-                    offset_x: 0.0,
-                    offset_y: 1.0,
-                },
-            ],
-            spacing,
+            shadow: floating_shadow_tokens(),
+            card_shadow: card_shadow_tokens(),
+            spacing: spacing_tokens(),
+        };
+        Self { tokens }
+    }
+
+    /// shadcn/ui's real light-mode palette (`examples/shadcn-parity/
+    /// tokens.css`'s `:root` block) — the library default as of #549
+    /// (matching shadcn's own light-first convention, and
+    /// `examples/shadcn-parity`'s own `theme_for(None)`, which already
+    /// dispatched to a light palette before this crate had a first-class
+    /// light constructor of its own). The shadcn-mapped tokens below are
+    /// converted from [`mikui_style::ColorTokens::light`] via
+    /// [`oklch_to_color`] at the catalog's own alpha, with no backend
+    /// override — unlike dark mode, shadcn's light-mode `--border`/
+    /// `--input` carry no translucency at all. Tokens with no shadcn
+    /// CSS-variable analogue reuse the same hand-picked values
+    /// `examples/shadcn-parity`'s pre-#549 `light_theme()` shipped.
+    pub fn light() -> Self {
+        let colors = ColorTokens::light();
+        let primary = oklch_to_color(colors.primary);
+        let primary_foreground = oklch_to_color(colors.primary_foreground);
+        let primary_ring = oklch_to_color(colors.ring);
+        let surface_foreground = oklch_to_color(colors.foreground);
+        let tokens = ThemeTokens {
+            primary,
+            primary_foreground,
+            primary_ring, // --ring
+            muted: oklch_to_color(colors.muted),
+            muted_foreground: oklch_to_color(colors.muted_foreground),
+            surface: oklch_to_color(colors.background),
+            surface_foreground,
+            border: oklch_to_color(colors.border),
+            destructive: oklch_to_color(colors.destructive),
+            // shadcn's Button destructive variant hardcodes its label to
+            // `text-white` — matched literally here, same on `dark()`.
+            destructive_foreground: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            secondary: oklch_to_color(colors.secondary),
+            secondary_foreground: oklch_to_color(colors.secondary_foreground),
+            accent: oklch_to_color(colors.accent),
+            accent_foreground: oklch_to_color(colors.accent_foreground),
+            success: Color::rgba(0.36, 0.74, 0.45, 0.96),
+            success_foreground: Color::rgba(0.05, 0.18, 0.09, 1.0),
+            warning: Color::rgba(0.95, 0.74, 0.30, 0.96),
+            warning_foreground: Color::rgba(0.20, 0.13, 0.04, 1.0),
+            card_fill: oklch_to_color(colors.card),
+            card_border: Color::rgba(0.0, 0.0, 0.0, 0.12),
+            body_foreground: surface_foreground,
+            // #522: equals `primary`/`primary_foreground` — real shadcn
+            // light-mode `bg-primary`/`text-primary-foreground` (a
+            // near-black fill with a near-white label).
+            button_default_idle_fill: primary,
+            button_default_idle_label: primary_foreground,
+            button_default_active_fill: primary.multiply_alpha(0.9),
+            button_default_active_label: primary_foreground,
+            button_secondary_idle_fill: Color::rgba(0.93, 0.93, 0.92, 1.0),
+            button_ghost_idle_fill: Color::rgba(0.93, 0.93, 0.92, 0.0),
+            button_ghost_active_fill: Color::rgba(0.88, 0.88, 0.87, 1.0),
+            caption_on_primary: Color::rgba(0.10, 0.10, 0.10, 1.0),
+            card_selected_fill: Color::rgba(0.90, 0.90, 0.89, 1.0),
+            input: oklch_to_color(colors.input),
+            // shadcn's `bg-transparent dark:bg-input/30` recipe is
+            // dark-mode-only — light mode's idle input background stays
+            // fully transparent rather than a lighter tint.
+            input_idle_fill_opacity: 0.0,
+            input_focus_stroke: primary_ring,
+            // #471/#504: real shadcn's light-mode selection recipe
+            // (`selection:bg-primary`) is `--primary` itself (near-black),
+            // not a mid-gray ring color.
+            input_selection_fill: primary,
+            // shadcn's light-mode `aria-invalid:ring-destructive/20`.
+            input_invalid_focus_ring_alpha: 0.2,
+            surface_sunken: Color::rgba(0.95, 0.95, 0.94, 1.0),
+            scrollbar_track: Color::TRANSPARENT,
+            swatch_stroke: Color::rgba(0.0, 0.0, 0.0, 0.35),
+            backdrop: Color::rgba(0.0, 0.0, 0.0, 0.55),
+            glass_tint: Color::rgba(0.0433, 0.0433, 0.0433, 0.42),
+            glass_solid_fill: Color::rgba(0.0933, 0.0933, 0.0933, 1.0),
+            shadow: floating_shadow_tokens(),
+            card_shadow: card_shadow_tokens(),
+            spacing: spacing_tokens(),
         };
         Self { tokens }
     }
@@ -2399,8 +2695,8 @@ mod tests {
     /// pre-#366 warm gold (`rgba(0.94, 0.79, 0.48, 0.92)`) — bright enough
     /// that `primary_foreground` (near-black) reads clearly on top of it.
     #[test]
-    fn default_theme_primary_matches_shadcn_near_white() {
-        let tokens = WgpuTheme::default().tokens;
+    fn dark_theme_primary_matches_shadcn_near_white() {
+        let tokens = WgpuTheme::dark().tokens;
         assert!(
             tokens.primary.r > 0.85,
             "primary must be near-white like shadcn's oklch(0.922 0 0), got {}",
@@ -2748,13 +3044,13 @@ mod tests {
     /// geometry exactly.
     #[test]
     fn card_elevated_adds_the_card_shadow_token_and_nothing_else() {
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         assert_eq!(theme.card().shadow, None);
         let shadows = theme
             .card_elevated()
             .shadow
             .expect("card_elevated always sets a shadow");
-        // #442: the default theme's `surface` is near-black, so each
+        // #442: the dark theme's `surface` is near-black, so each
         // elevation-shadow layer must resolve to a *derived* white
         // overlay, not `card_shadow`'s own stored (light-theme-tuned)
         // black literal — see `elevation_shadow_color`. Both layers share
@@ -3273,7 +3569,7 @@ mod tests {
     /// `0.15 * 0.30` directly — hence the `<` here, not `==`.
     #[test]
     fn input_idle_fill_is_a_faint_tint_not_surface_sunken() {
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         let idle = theme.input(false);
         assert_ne!(idle.fill, theme.tokens.surface_sunken);
         assert_eq!(idle.fill.r, theme.tokens.input.r);
@@ -3304,7 +3600,7 @@ mod tests {
     /// `border-input` in both light and dark) untouched.
     #[test]
     fn input_idle_fill_opacity_zero_makes_the_fill_fully_transparent() {
-        let mut theme = WgpuTheme::default();
+        let mut theme = WgpuTheme::dark();
         let dark_stroke = theme.input(false).stroke;
         theme.tokens.input_idle_fill_opacity = 0.0;
         let idle = theme.input(false);
@@ -3320,12 +3616,12 @@ mod tests {
         );
     }
 
-    /// #433 review: the default (dark) palette's `input_idle_fill_opacity`
-    /// must stay `1.0` so this fix doesn't change dark mode's own
-    /// already-corrected behavior.
+    /// #433 review: the dark palette's `input_idle_fill_opacity` must stay
+    /// `1.0` so this fix doesn't change dark mode's own already-corrected
+    /// behavior.
     #[test]
-    fn default_theme_keeps_dark_mode_idle_fill_at_full_opacity() {
-        assert_eq!(WgpuTheme::default().tokens.input_idle_fill_opacity, 1.0);
+    fn dark_theme_keeps_idle_fill_at_full_opacity() {
+        assert_eq!(WgpuTheme::dark().tokens.input_idle_fill_opacity, 1.0);
     }
 
     /// #520: `input_focus_stroke` must default to `primary_ring`'s value,
@@ -3487,7 +3783,7 @@ mod tests {
     #[test]
     fn input_idle_fill_matches_shadcns_srgb_composited_look_once_rendered() {
         use crate::types::{linear_to_srgb, srgb_to_linear};
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         let idle = theme.input(false);
         let bg = theme.tokens.surface;
         let naive_css_alpha = theme.tokens.input.a * 0.30;
@@ -3522,7 +3818,7 @@ mod tests {
     #[test]
     fn input_idle_fill_rendered_pixel_matches_shadcns_measured_value() {
         use crate::types::{linear_to_srgb, srgb_to_linear};
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         let idle = theme.input(false);
         let bg = theme.tokens.surface;
 
@@ -3551,7 +3847,7 @@ mod tests {
     #[test]
     fn input_idle_fill_rendered_pixel_matches_card_fill_backdrop_when_given_one() {
         use crate::types::{linear_to_srgb, srgb_to_linear};
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         let card_bg = theme.tokens.card_fill;
         let idle =
             theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::Linear, card_bg);
@@ -3587,7 +3883,7 @@ mod tests {
     /// over the (smaller, but still wrong) rendered-pixel drift.
     #[test]
     fn input_idle_fill_alpha_skips_the_linear_correction_under_srgb_direct_blend_space() {
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         let bg = theme.tokens.surface;
         let linear =
             theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::Linear, bg);
@@ -3628,7 +3924,7 @@ mod tests {
     #[test]
     fn input_idle_fill_rendered_pixel_matches_shadcns_measured_value_under_srgb_direct_blend_space()
     {
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         let bg = theme.tokens.surface;
         let idle =
             theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::SrgbDirect, bg);
@@ -3674,7 +3970,7 @@ mod tests {
     /// pre-#433 input read as a near-invisible hairline.
     #[test]
     fn input_idle_stroke_is_full_strength_input_token() {
-        let theme = WgpuTheme::default();
+        let theme = WgpuTheme::dark();
         assert_eq!(theme.input(false).stroke, theme.tokens.input);
         assert_ne!(
             theme.tokens.input, theme.tokens.border,
