@@ -120,7 +120,8 @@ mod tests {
     #[test]
     fn scroll_area_has_themed_scrollbar_rules() {
         assert!(
-            DEFAULT_COMPONENT_CSS.contains("scrollbar-color: var(--border, #e4e4e7) transparent;"),
+            DEFAULT_COMPONENT_CSS
+                .contains("scrollbar-color: var(--border, oklch(0.922 0 0)) transparent;"),
             "DEFAULT_COMPONENT_CSS is missing a themed `scrollbar-color` rule on `.scroll-area`"
         );
         // `scrollbar-width: thin` must stay gated behind an `@supports
@@ -158,11 +159,13 @@ mod tests {
     #[test]
     fn scroll_area_scrollbar_track_is_transparent() {
         assert!(
-            DEFAULT_COMPONENT_CSS.contains("scrollbar-color: var(--border, #e4e4e7) transparent;"),
+            DEFAULT_COMPONENT_CSS
+                .contains("scrollbar-color: var(--border, oklch(0.922 0 0)) transparent;"),
             "`.scroll-area`'s `scrollbar-color` track value must be `transparent`, matching shadcn/ui's reference ScrollArea"
         );
         assert!(
-            !DEFAULT_COMPONENT_CSS.contains("scrollbar-color: var(--border, #e4e4e7) var(--muted"),
+            !DEFAULT_COMPONENT_CSS
+                .contains("scrollbar-color: var(--border, oklch(0.922 0 0)) var(--muted"),
             "`.scroll-area`'s `scrollbar-color` track value regressed back to a `var(--muted)` fill"
         );
         let webkit_track_rule =
@@ -175,7 +178,7 @@ mod tests {
 
     #[test]
     fn scroll_area_focus_ring_matches_text_field_focus_ring() {
-        let ring_rule = "{\n    border-color: var(--ring, #3b82f6);\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #3b82f6) 50%, transparent);\n  }";
+        let ring_rule = "{\n    border-color: var(--ring, oklch(0.708 0 0));\n    outline: 2px solid transparent;\n    outline-offset: 2px;\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);\n  }";
         let scroll_area_rule = format!(":where(.scroll-area:focus-visible) {ring_rule}");
         let text_field_rule = format!(":where(.text-field:focus-visible) {ring_rule}");
         assert!(
@@ -214,7 +217,7 @@ mod tests {
             DEFAULT_COMPONENT_CSS.contains(":where(.text-field:focus-visible[aria-invalid=\"true\"])"),
             "DEFAULT_COMPONENT_CSS is missing a `.text-field:focus-visible[aria-invalid=\"true\"]` rule"
         );
-        let invalid_focus_rule = ":where(.text-field:focus-visible[aria-invalid=\"true\"]) {\n    border-color: var(--destructive, #dc2626);\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #dc2626) 20%, transparent);\n  }";
+        let invalid_focus_rule = ":where(.text-field:focus-visible[aria-invalid=\"true\"]) {\n    border-color: var(--destructive, oklch(0.577 0.245 27.325));\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 20%, transparent);\n  }";
         assert!(
             DEFAULT_COMPONENT_CSS.contains(invalid_focus_rule),
             "`.text-field:focus-visible[aria-invalid=\"true\"]` rule shape changed — update this test's expected CSS to match"
@@ -225,7 +228,7 @@ mod tests {
     // `dark:aria-invalid:ring-destructive/40` (vs. 20% in light mode).
     #[test]
     fn text_field_focus_visible_invalid_ring_is_brighter_in_dark_mode() {
-        let dark_invalid_focus_rule = ":where(.dark .text-field:focus-visible[aria-invalid=\"true\"]) {\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, #dc2626) 40%, transparent);\n  }";
+        let dark_invalid_focus_rule = ":where(.dark .text-field:focus-visible[aria-invalid=\"true\"]) {\n    box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);\n  }";
         assert!(
             DEFAULT_COMPONENT_CSS.contains(dark_invalid_focus_rule),
             "DEFAULT_COMPONENT_CSS is missing (or has a differently-shaped) `.dark .text-field:focus-visible[aria-invalid=\"true\"]` rule"
@@ -270,5 +273,134 @@ mod tests {
             DEFAULT_COMPONENT_CSS.contains(text_field_rule),
             "`.text-field`'s padding/border-radius no longer match shadcn/ui input.tsx's `px-3 py-1`/`rounded-md` — update this test's expected CSS to match"
         );
+    }
+
+    // --- Drift test (issue #550) --------------------------------------
+    //
+    // `styles.css`'s baked-in `var(--token, fallback)` literals used to be
+    // independently hand-picked hex approximations (e.g. `--ring`'s
+    // fallback was Tailwind's blue-500, `#3b82f6` — not even the same hue
+    // as shadcn's actual neutral-gray `--ring`). They're now the literal
+    // `oklch(...)` values `mikui_style::ColorTokens::light()` carries for
+    // the same tokens, so this DOM backend's unstyled appearance can't
+    // drift from `mikui-wgpu`'s `mikui-style`-sourced default (or from
+    // shadcn's own pinned `tokens.css`) independently again. Mirrors
+    // `mikui-style`'s own drift test (`crates/style/src/tokens.rs`): parse
+    // the real fallback text out of `DEFAULT_COMPONENT_CSS` and compare the
+    // parsed oklch triple against `ColorTokens::light()` component-wise,
+    // rather than comparing formatted strings — this still catches drift
+    // even if a future edit changes how a value's text is written (extra
+    // trailing zero, reordered components) without changing its number.
+    mod style_drift {
+        use super::DEFAULT_COMPONENT_CSS;
+        use mikui_style::{ColorTokens, Oklch};
+
+        /// Parses a CSS `oklch(L C H)` value — no alpha branch: every
+        /// fallback this crate ships today is fully opaque.
+        fn parse_oklch(value: &str) -> Oklch {
+            let inner = value
+                .strip_prefix("oklch(")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("not an oklch() value: {value:?}"));
+            let mut components = inner.split_whitespace().map(|n| {
+                n.parse::<f32>()
+                    .unwrap_or_else(|_| panic!("bad oklch component {n:?} in {value:?}"))
+            });
+            let l = components
+                .next()
+                .unwrap_or_else(|| panic!("missing L in {value:?}"));
+            let c = components
+                .next()
+                .unwrap_or_else(|| panic!("missing C in {value:?}"));
+            let h = components
+                .next()
+                .unwrap_or_else(|| panic!("missing H in {value:?}"));
+            Oklch::new(l, c, h)
+        }
+
+        /// Every `var(--name, oklch(...))` fallback in `css`, as `(name,
+        /// parsed value)` pairs — in source order, duplicates included (a
+        /// token used by several rules appears once per use).
+        fn oklch_fallbacks(css: &str) -> Vec<(&str, Oklch)> {
+            let mut out = Vec::new();
+            let mut rest = css;
+            while let Some(start) = rest.find("var(--") {
+                rest = &rest[start + "var(--".len()..];
+                let Some(comma) = rest.find(',') else { break };
+                let name = rest[..comma].trim();
+                let after_comma = rest[comma + 1..].trim_start();
+                if !after_comma.starts_with("oklch(") {
+                    rest = after_comma;
+                    continue;
+                }
+                let Some(close) = after_comma.find(')') else {
+                    break;
+                };
+                out.push((name, parse_oklch(&after_comma[..=close])));
+                rest = &after_comma[close + 1..];
+            }
+            out
+        }
+
+        /// Looks up the `ColorTokens::light()` field matching a `tokens.css`
+        /// custom-property name — only the subset `styles.css` actually
+        /// falls back to today; extend this match (and `ColorTokens`'s own
+        /// `COLOR_TOKEN_FIELDS`, if the field is new) when `styles.css`
+        /// gains a fallback for another token.
+        fn light_field(tokens: &ColorTokens, css_var: &str) -> Oklch {
+            match css_var {
+                "background" => tokens.background,
+                "foreground" => tokens.foreground,
+                "card" => tokens.card,
+                "card-foreground" => tokens.card_foreground,
+                "muted" => tokens.muted,
+                "muted-foreground" => tokens.muted_foreground,
+                "destructive" => tokens.destructive,
+                "border" => tokens.border,
+                "input" => tokens.input,
+                "ring" => tokens.ring,
+                other => panic!(
+                    "DEFAULT_COMPONENT_CSS has a var(--{other}, oklch(...)) fallback with no \
+                     matching arm in this test's light_field — add one (and update \
+                     ColorTokens::COLOR_TOKEN_FIELDS if the token itself is new)"
+                ),
+            }
+        }
+
+        #[test]
+        fn styles_css_fallbacks_match_mikui_style_light() {
+            let light = ColorTokens::light();
+            let fallbacks = oklch_fallbacks(DEFAULT_COMPONENT_CSS);
+            assert!(
+                !fallbacks.is_empty(),
+                "found no `var(--token, oklch(...))` fallbacks in DEFAULT_COMPONENT_CSS — \
+                 did styles.css regress back to hand-picked hex literals?"
+            );
+            for (name, value) in fallbacks {
+                let expected = light_field(&light, name);
+                assert_eq!(
+                    value, expected,
+                    "DEFAULT_COMPONENT_CSS's var(--{name}, ...) fallback drifted from \
+                     mikui_style::ColorTokens::light()'s matching field"
+                );
+            }
+        }
+
+        // Default flips to light (#550, mirroring #549's `mikui-wgpu`
+        // flip): every fallback must be the *light* palette's own value,
+        // never `dark()`'s — distinct on every token `styles.css` falls
+        // back for, so this can't pass by coincidence.
+        #[test]
+        fn styles_css_fallbacks_are_not_the_dark_palette() {
+            let dark = ColorTokens::dark();
+            for (name, value) in oklch_fallbacks(DEFAULT_COMPONENT_CSS) {
+                let dark_value = light_field(&dark, name);
+                assert_ne!(
+                    value, dark_value,
+                    "DEFAULT_COMPONENT_CSS's var(--{name}, ...) fallback equals \
+                     ColorTokens::dark()'s value — the default must be light()'s"
+                );
+            }
+        }
     }
 }
