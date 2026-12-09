@@ -169,6 +169,8 @@ breaking changes can land on minor bumps).
   left as-is, per the same rule #357 followed.
 
 ### Added
+- **New `mikui-style` crate: shared color-token catalog sourced from shadcn's pinned `tokens.css` (#548).** `mikui-core` deliberately stays colorless by design, leaving `mikui-wgpu`'s `WgpuTheme` and `mikui-web`'s CSS variables as two independent, hand-picked copies of the same palette — a future `mikui-metal` would have had to invent a third. `mikui-style` is a new, zero-dependency crate sitting conceptually between `mikui-core`'s abstract `ThemeMode`/`ColorTheme` and each color-capable backend: `Oklch` + `ColorTokens` hold the literal oklch numbers from `tokens.css`'s `:root`/`.dark` blocks as plain spec data (no renderer-specific blend-space correction, per the #512/#547 lesson), `ColorTokensRefinement` is an optional partial override mirroring Zed's `ThemeColorsRefinement` pattern (formalizing what `examples/shadcn-parity::light_theme()` already does ad hoc), and `SurfaceMaterial` is a reserved, currently-unused extensibility slot (e.g. for future macOS/iOS Liquid Glass work) so this crate's shape doesn't need a breaking redesign later. A drift test reads the real pinned `tokens.css` file and asserts every `ColorTokens` field matches it exactly, in both directions. Migrating `mikui-wgpu`'s default theme, `mikui-web`'s alignment, or `native-showcase`'s light/dark toggle onto this crate is out of this issue's scope — each is its own blocked follow-up.
+
 - **`active:`/`focus:` state-variant classes get their first real backend
   consumers in `mikui-wgpu` (#359), a follow-up to #294/#366.**
   `ResolvedStyle` gains `active_colors()`/`focus_colors()` accessors,
