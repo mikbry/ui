@@ -121,7 +121,41 @@ pub fn scroll_area_regions(
     // against) and the existing `min_thumb_len`-derived cap below (#513
     // round 8) both still apply unchanged: this only tightens how large a
     // margin *would* be requested before that cap or floor kick in.
-    let margin = (corner_radius - track_width * 0.5)
+    //
+    // #539 review follow-up: `track_width * 0.5` is only the thumb's
+    // *rendered* corner radius when the thumb is at least as tall as
+    // `track_width` — `tessellate_quad`'s own `max_r = min(width,
+    // height) * 0.5` clamp (the same clamp `rect_contains_rounded` uses
+    // for hit-testing) shrinks it further for a thumb *shorter* than
+    // `track_width`, which `min_thumb_len` can legitimately ask for (a
+    // caller is free to set `min_thumb_len < track_width`). Assuming the
+    // larger, unclamped `track_width * 0.5` radius there understates how
+    // rounded the corner the margin must clear actually is, so the thumb
+    // can poke back past the container's corner — the very bug this
+    // margin exists to prevent, just reached through a short thumb
+    // instead of a non-pill one.
+    //
+    // There's no closed-form `thumb_len` to clamp the radius against yet
+    // here, since the real one (below) is computed *from* `track_rect`,
+    // which this margin itself still has to produce — using it directly
+    // would be circular. Two bounds break the cycle without iterating:
+    // `margin` can never exceed `corner_radius` or the `min_thumb_len`
+    // cap regardless of what radius assumption produced it (both are
+    // plain upper bounds on the `.min`/`.max` chain below, true for any
+    // input), so the smallest `track_rect.size.height` this call could
+    // possibly produce — pessimistic, but always at least as small as
+    // the real one — is `viewport_rect`'s height less twice that
+    // worst-case margin. `ScrollState::thumb_len` is non-decreasing in
+    // its `track_len` argument, so running that same pessimistic height
+    // through it yields a `thumb_len` that's likewise never larger than
+    // the real, final one — safe to clamp the radius against.
+    let margin_upper_bound = corner_radius
+        .max(0.0)
+        .min(((viewport_rect.size.height - min_thumb_len).max(0.0) * 0.5).max(0.0));
+    let track_len_lower_bound = (viewport_rect.size.height - margin_upper_bound * 2.0).max(0.0);
+    let thumb_len_lower_bound = state.thumb_len(track_len_lower_bound, min_thumb_len);
+    let pill_radius_lower_bound = track_width.min(thumb_len_lower_bound) * 0.5;
+    let margin = (corner_radius - pill_radius_lower_bound)
         .max(0.0)
         .min(((viewport_rect.size.height - min_thumb_len).max(0.0) * 0.5).max(0.0));
     let margined_viewport = viewport_rect.inset(Insets::symmetric(0.0, margin));
@@ -300,6 +334,99 @@ mod tests {
 
         assert_eq!(regions.track_rect.origin.y, 0.0);
         assert_eq!(regions.track_rect.size.height, 400.0);
+    }
+
+    /// #539 review follow-up: a thumb shorter than `track_width` renders
+    /// with a smaller corner radius than `track_width * 0.5` —
+    /// `tessellate_quad`'s own `max_r = min(width, height) * 0.5` clamp
+    /// (see `scroll_area_regions`'s doc comment) shrinks it further.
+    /// Assuming the larger, unclamped radius there understates how much
+    /// margin the thumb's corner actually needs and lets it poke past
+    /// the container's rounded corner — reproduced here with a
+    /// `min_thumb_len` smaller than `track_width`, checked at both
+    /// scroll extremes the same way
+    /// `scrollbar_thumb_stays_clear_of_the_rounded_container_corners_at_both_scroll_extremes`
+    /// (`walker.rs`) checks the ordinary (taller-than-`track_width`)
+    /// thumb case.
+    #[test]
+    fn short_thumb_narrower_than_track_stays_clear_of_rounded_corners_at_both_extremes() {
+        fn assert_corner_circle_contained(
+            thumb_corner_center: Point,
+            container_corner_center: Point,
+            container_radius: f32,
+            thumb_radius: f32,
+            label: &str,
+        ) {
+            let dist = ((thumb_corner_center.x - container_corner_center.x).powi(2)
+                + (thumb_corner_center.y - container_corner_center.y).powi(2))
+            .sqrt();
+            assert!(
+                dist + thumb_radius <= container_radius + 0.01,
+                "{label}: thumb corner circle (center {thumb_corner_center:?}, \
+                 radius {thumb_radius}) must stay fully inside the container's \
+                 rounded corner (center {container_corner_center:?}, radius \
+                 {container_radius}): dist {dist} + thumb_radius {thumb_radius} \
+                 = {}",
+                dist + thumb_radius
+            );
+        }
+
+        let track_width = 8.0;
+        let corner_radius = 8.0;
+        // Shorter than `track_width` -> the rendered pill corner clamps to
+        // half of *this*, not half of `track_width`.
+        let min_thumb_len = 4.0;
+        let viewport_rect = viewport();
+
+        let mut state = ScrollState::new(100_000.0, viewport_rect.size.height);
+        let regions_top = scroll_area_regions(
+            viewport_rect,
+            track_width,
+            corner_radius,
+            &state,
+            min_thumb_len,
+        );
+        let thumb_radius_top = track_width.min(regions_top.thumb_rect.size.height) * 0.5;
+        let top_right_corner_center = Point::new(
+            viewport_rect.width_end() - corner_radius,
+            viewport_rect.origin.y + corner_radius,
+        );
+        let thumb_top_corner_center = Point::new(
+            regions_top.thumb_rect.width_end() - thumb_radius_top,
+            regions_top.thumb_rect.origin.y + thumb_radius_top,
+        );
+        assert_corner_circle_contained(
+            thumb_top_corner_center,
+            top_right_corner_center,
+            corner_radius,
+            thumb_radius_top,
+            "top scroll extreme",
+        );
+
+        state.scroll_to_end();
+        let regions_bottom = scroll_area_regions(
+            viewport_rect,
+            track_width,
+            corner_radius,
+            &state,
+            min_thumb_len,
+        );
+        let thumb_radius_bottom = track_width.min(regions_bottom.thumb_rect.size.height) * 0.5;
+        let bottom_right_corner_center = Point::new(
+            viewport_rect.width_end() - corner_radius,
+            viewport_rect.height_end() - corner_radius,
+        );
+        let thumb_bottom_corner_center = Point::new(
+            regions_bottom.thumb_rect.width_end() - thumb_radius_bottom,
+            regions_bottom.thumb_rect.height_end() - thumb_radius_bottom,
+        );
+        assert_corner_circle_contained(
+            thumb_bottom_corner_center,
+            bottom_right_corner_center,
+            corner_radius,
+            thumb_radius_bottom,
+            "bottom scroll extreme",
+        );
     }
 
     /// #513 review round 8: a short viewport combined with a corner
