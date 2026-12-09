@@ -467,14 +467,15 @@ fn light_theme() -> WgpuTheme {
     t.button_default_active_fill = t.button_default_idle_fill.multiply_alpha(0.9);
     t.button_default_active_label = t.button_default_idle_label;
     t.input_active_fill = Color::rgba(0.95, 0.95, 0.94, 1.0);
-    // #424: `WgpuTheme::default()`'s `input_focus_stroke` mirrors
-    // `primary` (a near-white light-gray, fine against the default
-    // dark palette's dark surfaces) — against this light palette's
-    // near-white `surface`/`card_fill`, that same near-white stroke is
-    // almost invisible, making a focused `TextField`'s border a WCAG
-    // 1.4.11 non-text-contrast failure. `primary_ring` is this
-    // palette's existing focus-ring color everywhere else (`Button`'s
-    // `focus_ring_color`, `InputStyle::caret_color`) and already reads
+    // #424/#520: `WgpuTheme::default()`'s own `input_focus_stroke` is now
+    // `primary_ring` too (#520), but this light palette still needs its
+    // own override here — this function sets `primary_ring` (just above,
+    // #517) to a *lighter* gray than the dark default's, and this field
+    // doesn't re-derive from `primary_ring` automatically, so without this
+    // line the focused Input would inherit the dark default's literal
+    // `primary_ring` value instead of this palette's own. `primary_ring`
+    // is this palette's existing focus-ring color everywhere else
+    // (`Button`'s `focus_ring_color`, `InputStyle::caret_color`) and reads
     // with real contrast here, so reuse it rather than hand-picking a
     // third gray.
     t.input_focus_stroke = t.primary_ring;
@@ -1063,13 +1064,16 @@ mod tests {
     /// #517 sanity check: `dark_theme()` is `WgpuTheme::default()` verbatim
     /// (see its own one-line body) — the light-mode fix above must never
     /// touch the dark palette's own, already-correct `--ring`/
-    /// `--destructive` resolutions.
+    /// `--destructive` resolutions. #520 extends this: `dark_theme()`'s
+    /// focused-input border must also track `WgpuTheme::default()`'s own
+    /// (now shadcn-matching) `input_focus_stroke`.
     #[test]
     fn dark_theme_ring_and_destructive_are_unaffected_by_the_light_mode_fix() {
         let dark = dark_theme();
         let default = WgpuTheme::default();
         assert_eq!(dark.tokens.primary_ring, default.tokens.primary_ring);
         assert_eq!(dark.tokens.destructive, default.tokens.destructive);
+        assert_eq!(dark.tokens.input_focus_stroke, default.tokens.primary_ring);
     }
 
     /// #506 review round 7/8/10: real-Chrome-measured ground truth for a
@@ -1937,6 +1941,36 @@ mod tests {
              margin, not just barely — box height={}, content length={content_len}",
             scroll_area_rect.size.height,
         );
+        // #505 review round 1 fix: each row's own spec is
+        // `.parity-scroll-item`'s `py-2 px-3` (0.5rem = 8px top/bottom
+        // padding) around 14px content with *no* explicit line-height of
+        // its own — it inherits `tokens.css`'s `body { font-size: 14px;
+        // line-height: 1.5 }` baseline (a unitless ratio CSS recomputes
+        // per descendant, landing at `14.0 * 1.5 = 21.0`), not shadcn's
+        // Tailwind `text-sm` recipe's `20.0` (`--text-sm--line-height:
+        // calc(1.25 / 0.875)`, which only governs `WgpuTheme::
+        // input_text_style_for_width`'s own distinct `.text-field.parity-
+        // input` rule) nor the flat `font_size * 1.25` catch-all's `17.5`.
+        // A row's own box also carries its `border-b` hairline as *extra*
+        // height (CSS always grows an auto-height box by its border
+        // thickness — `text_border_insets_px`), so 9 of these 10 rows
+        // (every one but the last, which has no `border-b`) are taller
+        // than a plain `21.0 + 8.0 * 2.0 = 37.0`: `37.0 + 1.0 = 38.0`.
+        // content_len is 9 bordered rows + 1 unbordered one back to back:
+        // `9.0 * 38.0 + 37.0 = 379.0` — matching the reference's own
+        // measured total for this exact row count, not just a per-row
+        // formula checked in isolation. #505's own regression (both round
+        // 1's first attempt and the original bug) landed short of this:
+        // the original bug's flat 33.5px/row (17.5 + 16, no border
+        // contribution) totalled 335px; round 1's `20.0`-ratio fix without
+        // the border contribution totalled 360px.
+        const EXPECTED_CONTENT_LEN_PX: f32 = 379.0;
+        assert!(
+            (content_len - EXPECTED_CONTENT_LEN_PX).abs() < 0.5,
+            "row pitch must match the fixture's own spec (9 × 38px \
+             bordered rows + 1 × 37px unbordered last row = \
+             {EXPECTED_CONTENT_LEN_PX}px total), got {content_len}px"
+        );
 
         // Font (#374 root cause #2): every button label must survive as a
         // real Slug glyph once a font is registered, mirroring
@@ -2106,13 +2140,18 @@ mod tests {
             })
             .next()
             .expect("scrollbar track quad painted");
+        // #513 review round 8: the track is now derived from the
+        // border-inset content viewport (`ScrollAreaViewport`), not the
+        // outer box directly, so its right edge sits one border width in
+        // from the box's own — not flush with it.
+        let hairline = WgpuTheme::default().tokens.spacing.stroke_width_hairline;
         let track_right_edge = track.origin.x + track.size.width;
-        let box_right_edge = scroll_rect.origin.x + scroll_rect.size.width;
+        let box_right_edge = scroll_rect.origin.x + scroll_rect.size.width - hairline;
         assert!(
             (track_right_edge - box_right_edge).abs() < 0.5,
-            "scrollbar track must sit at the ScrollArea box's own right \
-             edge ({box_right_edge}), not the full canvas's — got track \
-             {track:?}"
+            "scrollbar track must sit at the ScrollArea box's own \
+             border-inset right edge ({box_right_edge}), not the full \
+             canvas's — got track {track:?}"
         );
     }
 }
