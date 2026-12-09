@@ -245,8 +245,47 @@ pub enum Primitive {
     /// (`render_command::RenderLane::Clip`) consumes it to drive the active
     /// GPU scissor rect instead.
     PushClip(Rect),
-    /// End the most recently opened [`Primitive::PushClip`] scope.
+    /// Begin one of a `TextField`'s five selection-highlight clip scopes
+    /// (#504 sixth follow-up review, fourth round), popped by the same
+    /// [`Primitive::PopClip`]. Carries the selection's own *unsnapped*
+    /// logical `highlight` rect — not a pre-computed sub-rect — so every
+    /// pass reads the same four edges and the renderer's own snap
+    /// (`render::snap_to_pixel_center`) can't disagree with itself between
+    /// passes. Superseded `Primitive::PushClipExact`'s whole-field
+    /// "round every edge to nearest" approach: that conflated two
+    /// unrelated relationships — a `TextField` nested inside a
+    /// `ScrollArea` (*containment*, where the child must never escape its
+    /// ancestor) and these five passes carving up one region (*partition*,
+    /// where the pieces must tile exactly) — under one shared rounding
+    /// rule, which is what caused this round's own two findings: a nested
+    /// clip escaping its ancestor, and selected ink painting past the
+    /// highlight boundary. See `render::apply_clip_primitive`'s doc for
+    /// the three-rule model ([`Primitive::PushClip`]'s own containment
+    /// rule stays unchanged) that replaces it.
+    PushSelectionPass(Rect, SelectionPass),
+    /// End the most recently opened [`Primitive::PushClip`]/
+    /// [`Primitive::PushSelectionPass`] scope.
     PopClip,
+}
+
+/// Which of a `TextField`'s five selection-highlight passes a
+/// [`Primitive::PushSelectionPass`] opens — see that variant's doc and
+/// `render::apply_clip_primitive`'s three-rule model. All five carry the
+/// *same* `highlight` rect; only this tag picks which slice of the
+/// ancestor's own box the pass clips to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionPass {
+    /// Everything left of the highlight's snapped left edge, full height.
+    PlainLeft,
+    /// Everything right of the highlight's snapped right edge, full height.
+    PlainRight,
+    /// Above the highlight's snapped top edge, within its snapped x-range.
+    Top,
+    /// Below the highlight's snapped bottom edge, within its snapped
+    /// x-range.
+    Bottom,
+    /// Exactly the highlight's own snapped box.
+    Selected,
 }
 
 /// An arbitrary [`mikui_vector2d_wgpu::VectorPath`] fill and/or stroke, placed
@@ -630,7 +669,8 @@ fn within_corner_circle(point: Point, center: Point, radius: f32) -> bool {
 /// clamping itself.
 ///
 /// Clamping must be uniform, not per-axis, because every downstream
-/// CSS/logical-to-physical conversion (`scissor_rect_px`, tessellation's
+/// CSS/logical-to-physical conversion (the clip scissor's own per-axis
+/// scaling in `render::scissor_box_from_edges`, tessellation's
 /// device-pixel snap, the Slug/backdrop adapters) recovers a *single*
 /// `device_pixel_ratio` scalar at render time from
 /// `physical_dimension / scene.viewport.dimension` — see
@@ -969,7 +1009,14 @@ impl Scene {
         self.push(Primitive::PushClip(rect));
     }
 
-    /// Close the most recently opened [`Scene::push_clip`] scope.
+    /// Open one of a `TextField`'s five selection-highlight clip scopes:
+    /// see [`Primitive::PushSelectionPass`].
+    pub fn push_selection_pass(&mut self, highlight: Rect, pass: SelectionPass) {
+        self.push(Primitive::PushSelectionPass(highlight, pass));
+    }
+
+    /// Close the most recently opened [`Scene::push_clip`]/
+    /// [`Scene::push_selection_pass`] scope.
     pub fn pop_clip(&mut self) {
         self.push(Primitive::PopClip);
     }

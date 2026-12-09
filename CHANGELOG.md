@@ -229,6 +229,398 @@ breaking changes can land on minor bumps).
   every channel, so the non-regression invariant that value's own pixel
   test guards (never tying or exceeding `card_fill`'s own composited
   byte) only gains margin.
+- **`ButtonVariant::Outline`/`Secondary` hover fill read the wrong token
+  family, compounded by #504's own light-theme gap (#509).**
+  `ButtonVariant::Outline`'s hover fill/label resolved to
+  `tokens.primary`/`primary_foreground` —
+  real shadcn's own recipe for this variant, verified directly against
+  the pinned SHA's source
+  (`shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4`,
+  `apps/v4/registry/new-york-v4/ui/button.tsx`), is `border bg-background
+  shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input
+  dark:bg-input/30 dark:hover:bg-input/50` — a different token family
+  entirely for light mode's hover, not just #504's wrong-value
+  light-theme inheritance on top of the right one. New
+  `ThemeTokens::accent`/`accent_foreground` fields (shadcn's
+  `--accent`/`--accent-foreground`) back the light-mode hover,
+  defaulted/overridden the same way `primary`/`primary_foreground` are.
+  `ButtonVariant::Secondary` also resolved to
+  `primary`/`primary_ring`/`primary_foreground`, but real shadcn's own
+  `Secondary` recipe (verified the same way: `bg-secondary
+  text-secondary-foreground hover:bg-secondary/80`) uses neither
+  `primary` nor `accent` — it dims `secondary`'s own fill and leaves the
+  label color unchanged on hover; resolved that way now, dimming
+  `button_secondary_idle_fill` (the token `idle_fill` itself paints, and
+  the one `light_theme()` overrides) rather than the raw `tokens.secondary`
+  token directly — `light_theme()` never overrides `tokens.secondary` at
+  all, so dimming it directly would have silently repainted this hover
+  in the *dark* theme's own `--secondary` gray even in light theme, the
+  same shape of bug #504 fixed for `primary` one token family over
+  (`active_label` reusing `idle_label` verbatim), deliberately diverging
+  from issue #509's own text (which named `accent` for both variants)
+  once the real, verified recipe for `Secondary` specifically turned out
+  not to match. A full
+  `tokens.primary`/`primary_foreground` consumer audit across every
+  crate and example in this workspace (not just `mikui-wgpu`) found no
+  other production call site needing a token-family change — every other
+  consumer (`slider`, `toggle`, `segmented_select`, `progress_bar`,
+  `ButtonVariant::Link`/`BadgeVariant::Default`/`BadgeVariant::Link`,
+  `WgpuTheme::input`'s `selected_text_color`) already reads the
+  *correct* token for its own recipe; #504's light-theme fix already
+  corrected their shared *value* bug. `text_style_active`'s own
+  `primary_foreground` use has no real caller yet (checked via the same
+  whole-workspace grep), so it's unaffected in practice either way.
+  Known, deliberately out-of-scope gaps found along the way: `Outline`'s
+  `active_stroke`/`idle_stroke` already diverged from each other
+  (`surface` vs `input`) before this fix; `Secondary`'s `idle_label`
+  reads `surface_foreground` rather than real shadcn's own
+  `secondary_foreground`; and `Outline`'s real *dark*-mode hover
+  (`dark:hover:bg-input/50`) is a third recipe this one `accent` token
+  can't represent — this codebase's own `idle_fill` for the same variant
+  has the mirror-image version of this gap (it always applies the
+  *dark*-only `dark:bg-input/30` recipe, light or dark theme instance
+  alike), so this isn't a new inconsistency introduced here, just not
+  fixed here either; it would need `button_style` to know which theme
+  it's resolving for, which it currently doesn't.
+- **`mikui-wgpu`'s selected-text recoloring, rebuilt from scratch: five
+  prior rounds (#504) each patched one more glyph-type-specific case
+  (Slug/bitmap-fallback color resolution, a truncated field's own
+  ellipsis, stripped leading whitespace, partial-advance containment,
+  per-output-pixel clipping in the bitmap lane) that all traced back to
+  the same root cause — recoloring decided from *logical*
+  advance-cell/cluster-index math rather than from a glyph's *actual
+  rendered ink position*. This round removes that whole family of
+  special cases rather than adding a sixth: `text_field_editable` now
+  paints the label's value up to five times — plain passes open-ended
+  left, open-ended right, open-ended above (bounded to the highlight's
+  own x-range), and open-ended below (same x-range) of the real
+  selection highlight, plus a `selected_text_color` pass clipped to the
+  highlight rectangle exactly — each pass scoped by an ordinary
+  `Scene::push_clip`/`pop_clip` (#336) the GPU scissor (and, off the GPU
+  path, the CPU tessellator's own clip-aware triangle culling) resolves
+  per pixel. Recoloring is now purely a function of *where ink lands on
+  screen*, decoupled entirely from which glyph produced it — Slug,
+  bitmap, bitmap-fallback, a synthesized ellipsis, all paint through the
+  same four-plus-one partition with no per-type branch left anywhere in
+  the recoloring path. `Text` loses the `selection: Option<TextSelection>`
+  field the original round added (breaking, reverting that round's own
+  breaking change) — `TextSelection`/`glyph_is_selected`/`glyph_color`/
+  `run_truncation_boundary`/`pixel_falls_in_highlight` and every other
+  per-glyph-type recoloring helper are gone along with it, so an external
+  `Text { .. }` struct-literal construction (e.g. `examples/text`'s own
+  Slug demo, updated here) drops its `selection: None` field entirely
+  rather than supplying one.
+
+  Two design flaws surfaced during review and were fixed before this
+  landed, not after: the first pass bounded the left/right plain passes
+  to the field's own padded text rect, which dropped ink that
+  legitimately overhangs past a glyph's own advance cell (e.g. a
+  descender's negative left sidebearing) whenever a selection starts at
+  the very first character — fixed by making those two passes open-ended
+  (a 10,000px clip margin) instead of rect-bounded. The fix for *that*
+  then over-corrected by giving the selected pass the same open-ended
+  *vertical* extent, which would have recolored a selection's entire
+  column rather than just the visible highlight band, catching an
+  ascender/descender/anti-aliasing halo that sits in the highlight's
+  x-range but outside its y-range — fixed by adding the two above/below
+  plain passes and clipping the selected pass to the highlight rectangle
+  on all four edges again, exactly. Separately, the GPU scissor
+  (`scissor_rect_px`) floors a clip's near edge and ceils its far edge by
+  design (#336 — "a clip never shaves a whole device pixel off content
+  that is genuinely unclipped"), which makes two adjacent passes'
+  scissors overlap by one physical pixel at a fractional physical
+  boundary, each then overpainting the other's ink there — review-caught
+  and confirmed as a real, full double-painted pixel at any *fractional*
+  device-pixel ratio (1.25x, 1.5x), not merely a sub-pixel residual:
+  snapping the highlight rectangle's edges to whole *logical* pixels
+  (still done, for a separate reason below) only closes this at an
+  *integer* ratio, where a rounded logical edge always lands on an exact
+  physical pixel too. The real fix is a second clip primitive,
+  `Scene::push_clip_exact`/`Primitive::PushClipExact`, which every one of
+  `text_field_editable`'s five passes now uses instead of plain
+  `push_clip`: its GPU scissor rounds *both* edges to the nearest physical
+  pixel rather than flooring/ceiling, so two sibling clips that share a
+  logical boundary resolve it to the *same* physical pixel regardless of
+  device-pixel ratio — floor and ceil can disagree on a fractional value,
+  but the same function applied to the same input never does. Scoped to
+  this one call site rather than changing every clip's own rounding
+  mode: the old floor-near/ceil-far behavior (`ClipRounding::Outward`)
+  stays the default for every other clip (`ScrollArea`'s own single,
+  isolated scope among them), which genuinely relies on never shaving a
+  device pixel off content that sits right at its own boundary — a
+  guarantee nearest-rounding does not carry and an isolated clip has no
+  sibling to need it for.
+
+  A second, independent gap surfaced while implementing this: narrowing
+  a pushed clip against its active ancestor used to happen in *logical*
+  space (`Rect::intersect`) before converting once at the end — but
+  `Rect::intersect` stores a narrowed rect's far edge as `origin + size`,
+  and a later `width_end()` call recomputes it by re-adding, which isn't
+  always bit-identical to the original edge. A direct `f32` sweep
+  confirmed this really disagrees (not hypothetically) for roughly half
+  of a wide range of inputs whenever an ancestor's own fractional-origin
+  clip (e.g. a `ScrollArea` scrolled to a non-whole offset) binds one
+  sibling clip but not another sharing the same boundary — a `TextField`
+  nested in a scrolled `ScrollArea` is a real, reachable composition.
+  Fixed by tracking each pushed clip's exact logical edges (`x0, y0, x1,
+  y1`, not a `Rect`'s `origin + size`), each tagged with the
+  `ClipRounding` of whichever side's value actually won the narrowing —
+  the ancestor's, when its edge is the binding one, not unconditionally
+  the mode of the clip being pushed, so an ancestor's own edge still
+  rounds the same way through every descendant that inherits it as the
+  ancestor's own unnarrowed scissor does. Narrowing happens with plain
+  `f32::max`/`f32::min` on the edge values themselves — the narrowed far
+  edge *is* `min(a, b)`, never reconstructed from a stored size — with
+  physical-pixel conversion deferred to draw time, and emptiness checked
+  in logical space before any rounding (so a child clip that only
+  *touches* its ancestor, one's far edge exactly equal to the other's
+  near edge, still narrows to "nothing to draw" rather than a spurious
+  1px sliver). This replaces `Rect::intersect`-based narrowing for
+  *every* nested clip across all three real dispatch paths — a
+  `ScrollArea` nested inside another `ScrollArea` narrows through the
+  same code and gets the same fix, not only `TextField`'s own passes.
+  The push/pop clip-stack logic, previously duplicated three times
+  (`render/mod.rs`, `render/embedded.rs`, `render/capture.rs`'s
+  `draw_images`), is now one shared function (`render::
+  apply_clip_primitive`), so the `PushClipExact → ClipRounding::Nearest`
+  mapping can only be wrong in one place.
+
+  **A third, review-reported gap** in that same tagging rule: tying the
+  narrowed result to "the ancestor's, when its edge is the binding one"
+  above still fell through to the *child's* mode on an exact tie — when
+  a child's own edge is numerically *equal* to its ancestor's, not
+  strictly inside it. Not a rare case: `text_field_editable` has no
+  `CLIP_MARGIN` widening on the side bordering the field's real content,
+  so a field that fills its container exactly (no padding) ties a
+  selection pass's edge against the container's. At `x = 23`, `23 * 1.25
+  = 28.75`: the container's own `Outward` scissor floors this to 28, a
+  tied child's `Nearest` mode rounds it to 29 — a real, observable
+  one-column gap between a selection pass and the container clipping it,
+  dropping a drawable column and potentially cropping glyph overhang.
+  Fixed by changing the tie-break itself: on an exact tie, the
+  ancestor's value *and* mode win outright, collapsed into one function
+  (`render::apply_clip_primitive`'s `narrow_edge`, parameterized only by
+  near-vs-far direction) so the rule can't independently diverge between
+  the x and y axes or between the near and far edge — exactly the kind
+  of drift that produced this report. Doesn't reopen the sibling-tiling
+  case the second gap's fix exists to close: two sibling `PushClipExact`
+  passes can only tie with the same ancestor edge from opposite sides if
+  the ancestor's own box has zero extent there, which narrows both to
+  the empty sentinel rather than two live, disagreeing siblings.
+
+  **Flagged, not fixed:** a `PushClip` (`Outward`) child *strictly*
+  inside a `PushClipExact` (`Nearest`) ancestor, with no tied edge, can
+  still exit the ancestor's own physical box by a pixel (ancestor edge
+  `23.0` rounds to 29; a child strictly inside at `23.1` rounds to 28,
+  one pixel outside its own ancestor) — a containment gap, not a
+  shared-boundary rounding gap, and fixing it would mean resolving
+  physical edges at push time and clamping to the ancestor's own box.
+  Confirmed unreachable today (nothing in this crate pushes a plain
+  `PushClip` inside a `PushClipExact` scope), so no real call site is
+  affected yet.
+
+  The highlight rectangle's edges are still snapped to whole logical
+  pixels, now solely so the open-ended plain passes' `± 10,000px` margin
+  arithmetic stays numerically exact in `f32`, independent of how the
+  physical scissor itself rounds. The caret's own x/y are not snapped the
+  same way, so it can sit up to 0.5px off the highlight's edge in either
+  axis — a pre-existing gap, unchanged by this round. **Breaking:** adds
+  a new, non-`#[non_exhaustive]` public variant, `Primitive::
+  PushClipExact` — an external consumer that exhaustively matches on
+  `Primitive` (ADR 0006's "retained escape hatch" for a custom renderer
+  backend) needs a new arm.
+
+  **A fourth round, superseding the third's tie-break entirely:** that
+  round's "on an exact tie, the ancestor's value *and* mode win outright"
+  rule is what produced this round's own two findings — a nested clip
+  escaping its ancestor by a physical pixel (exactly the case the third
+  round's own changelog entry above flagged as "confirmed unreachable
+  today" and left unfixed), and selected ink painting past the
+  highlight's own boundary. Both traced back to one design mistake:
+  ancestor-contains-child (a `TextField` nested inside a `ScrollArea`'s
+  clip) and these-five-passes-partition-a-region are not the same
+  relationship, and sharing one tie-breaking rule between them was
+  fragile by construction — a new counterexample surfaced in each of the
+  three previous rounds. Replaced with three separate rules, with no
+  cross-clip tie logic anywhere:
+  1. **Containment**: every clip ([`Primitive::PushClip`], the only
+     clip-pushing primitive left for ordinary nesting) rounds its own
+     logical edges to physical pixels independently (floor the near
+     edge, ceil the far edge — `render::outward_box`), *never* inheriting
+     a mode from its ancestor, then intersects the result with the
+     ancestor's own already-physical box via plain `f32::max`/`f32::min`
+     on the edges (`render::PhysEdges::intersect`). `child ⊆ ancestor`
+     then holds by construction — a set intersection is always a subset
+     of both operands — with no special case for a tie, and no
+     "confirmed unreachable today" caveat needed: the previously-flagged
+     containment gap cannot occur for *any* pairing anymore, not just the
+     ones this crate happens to construct today.
+  2. **Selection snapping**: a `TextField`'s highlight's four logical
+     edges snap to physical pixels exactly once, via a pixel-center rule
+     (`render::snap_to_pixel_center`: physical pixel `i` is selected iff
+     its center `i + 0.5` falls inside `[start_logical * dpr, end_logical
+     * dpr)`) — not the floor/ceil `outward_box` uses for ordinary
+     containment, which is what let the third round's selected pass
+     disagree with its own highlight's actual pixel-center boundary. At
+     1.25x, a boundary at logical `x = 23` has pixel center `28.75`,
+     which snaps to physical `29` — *not* `28`, the value `Outward`
+     rounding (or the third round's "ties go to the ancestor") would
+     have produced.
+  3. **Passes**: each of a `TextField`'s five passes — now pushed via a
+     single new primitive, `Primitive::PushSelectionPass(Rect,
+     SelectionPass)`, carrying the *same*, un-pre-snapped highlight rect
+     every time, tagged only by which of the five slices
+     (`PlainLeft`/`PlainRight`/`Top`/`Bottom`/`Selected`) it represents —
+     builds its own box directly from the ancestor's own resolved edges
+     and the shared snapped boundaries (`render::selection_pass_box`).
+     By construction these five intervals are pairwise disjoint and
+     their union is exactly the ancestor, with no overlap, no gap, and
+     no coincidence-tie-breaking needed; an empty pass (e.g. a selection
+     flush against the ancestor's own edge) is a normal, non-special-
+     cased outcome. The "fringe" pixel between an ancestor's own
+     rounding and the selection's snapped boundary (physical `28` in the
+     example above) now reliably paints the ordinary plain text color —
+     not dropped, not double-painted, not left wrongly selected — because
+     the plain-left pass's own far edge is the *same* shared snapped
+     value the selected pass's near edge uses, so whichever one the
+     ancestor's box doesn't already exclude picks it up automatically.
+
+  `Primitive::PushClipExact`/`Scene::push_clip_exact`/`ClipRounding`
+  (the third round's second rounding mode, which made nesting fragile
+  round after round) are deleted outright rather than kept alongside the
+  new primitive — nothing outside `text_field_editable`'s own five
+  passes ever used it (grepped, not assumed), and `apply_clip_primitive`
+  now resolves every clip's physical box at *push* time (passing the
+  frame's device-pixel ratio and target size through on all three real
+  dispatch paths, the backdrop composite site, and the offscreen
+  capture's `Image` arm — previously deferred to draw time), rather than
+  deferred, so there is no second rounding mode left for a future round
+  to conflate with the first. Verified against a parameterized sweep
+  (`render::tests::
+  text_field_selection_clip_sweep_satisfies_containment_partition_and_pixel_center_invariants`)
+  covering every DPR in `{1, 1.25, 1.5, 1.75, 2, 2.5, 3}` plus three
+  mismatched-axis ratios, the field's own logical position stepped by
+  0.05 across 3px, a fractional scroll-style translation on the other
+  axis, and an ancestor clip swept across both coincident and non-
+  coincident positions relative to the highlight — asserting containment,
+  pairwise-disjoint-and-ancestor-covering passes, and the selected pass's
+  pixel-center subset invariant on every point, including this round's
+  own two named repros directly. A synthetic fixture from the third
+  round's own test suite (two clips that only *touch*, one's far edge
+  exactly equal to the other's near edge) now narrows to a real, if thin,
+  physical box (e.g. `[26, 27)`) rather than "nothing to draw" — a
+  legitimate behavior change following directly from Rule 1's
+  independent-then-intersect construction (outward rounding genuinely
+  covers that shared pixel from both sides), not a regression, so that
+  test is deleted rather than special-cased.
+
+  **Breaking (on top of the breaking change above):** `Primitive::
+  PushClipExact` is removed again, replaced by `Primitive::
+  PushSelectionPass(Rect, SelectionPass)` and a new public `SelectionPass`
+  enum — an external consumer exhaustively matching on `Primitive` needs
+  another arm update; `Scene::push_clip_exact` is replaced by `Scene::
+  push_selection_pass`.
+
+  **A fifth round, two further gaps the review caught in this round's
+  own mechanism:**
+
+  **P2 #1 — logical emptiness must be checked *before* rounding, not
+  after.** Rule 1 as shipped above rounded a pushed `PushClip`'s own
+  edges independently (via `outward_box`), then intersected the result
+  with its ancestor's already-physical box — correct *if* the two were
+  already known to overlap, but missing a check: two clips that are
+  genuinely disjoint (or merely touching) in *logical* space can still
+  round toward each other into a non-empty *physical* overlap, since
+  outward rounding (floor the near edge, ceil the far edge) pulls each
+  one's own edge toward the other independently, before anyone checks
+  whether they were disjoint to begin with. Named repro (the review's
+  own): ancestor logical `[0, 10.1)`, child logical `[10.3, 20.3)` at
+  1.25x — logically disjoint (the child starts *after* the ancestor
+  ends), but the ancestor's far edge outward-rounds to physical `13`
+  while the child's near edge outward-rounds to physical `12`,
+  producing a spurious `[12, 13)` scissor from what should be nothing.
+  Fixed by computing the *logical* intersection first (`LogicalEdges`,
+  tracked in a parallel stack alongside the existing physical one, kept
+  in lock-step by `apply_clip_primitive` itself) and rounding the result
+  — once — only if that logical intersection is non-empty; an empty
+  logical intersection now stays empty, full stop, with no rounding ever
+  applied to a pair already known to be disjoint. `PushSelectionPass`
+  needed no equivalent fix: nothing about its own construction
+  independently rounds two possibly-disjoint rects (every pass's own box
+  is built from the ancestor's *already-resolved* edges, copied
+  directly, plus the shared snapped boundary), so this specific failure
+  mode cannot arise there regardless of what a future nested push would
+  narrow against — confirmed unreachable today (nothing in this crate
+  nests a plain clip inside a selection pass), the same scoping
+  precedent as the fourth round's own containment gap.
+
+  **P2 #2 — the CPU tessellator's open-ended plain passes used a
+  `±1.0e4` finite sentinel to stand in for "no active ancestor clip".**
+  Real scene geometry positioned beyond that margin from the origin (a
+  wide canvas, a field scrolled far from the origin) silently dropped
+  out of the "unbounded" side the instant a selection existed — "renders
+  normally until selection begins" describes exactly this: before a
+  selection, no `PushSelectionPass` ever fires, so the sentinel never
+  mattered; the moment one does, every pass's clip narrows against a
+  region that may not even overlap where the field's real content
+  actually is. Fixed by representing the CPU clip stack's unbounded
+  side as genuine `±f32::INFINITY` (a new `ClipEdges` type, replacing
+  the stack's previous `Vec<Rect>`) rather than any finite stand-in —
+  `f32::max`/`f32::min` compose exactly with infinities, and `ClipEdges`
+  is never converted into a `Rect` (whose `origin + size`
+  reconstruction would turn an infinite edge into `NaN` via
+  `-inf + inf`, silently clipping away *everything* rather than
+  nothing, since every comparison against `NaN` is false) until a
+  triangle is clipped against it directly by edge value — Sutherland-
+  Hodgman naturally treats an infinite half-plane as "keep everything"
+  with no special case needed.
+
+  **Also checked, per the review's own question:** whether this CPU
+  path computes its selection-pass boundaries independently of the GPU
+  path's Rule 2 pixel-center snap, or shares it. It's independent, and
+  deliberately stays that way: an attempt to make it call the exact same
+  `snap_to_pixel_center` regressed three pre-existing, intentional
+  per-pixel-exactness tests from the sixth round's own structural fix
+  (see `components::text_field::tests`' own doc: "the clip's own exact
+  tolerance ..., not the old per-case 0.5px snap-tolerance") — this CPU
+  path has no physical pixel grid to snap to in the first place; it
+  clips triangle geometry exactly, in `f32` logical space, strictly
+  *more* precise than a GPU scissor rect's necessarily-integer rounding
+  can ever be. A bounded (≤1 physical-pixel-wide, fractional-DPR-only)
+  visual difference between this exact path and the GPU scissor path is
+  a real, deliberate, and now-documented consequence of the two having
+  fundamentally different precision — not a drifting duplicate
+  implementation of Rule 2 that needs to be kept in lock-step with it.
+
+  Verified against an extended version of the fourth round's
+  parameterized sweep plus a new dedicated one (`render::tests::
+  push_clip_nesting_sweep_never_rounds_a_logically_disjoint_pair_into_overlap`)
+  covering the child's near/far edge swept across the *entire* range
+  from clearly-before the ancestor's own range through touching,
+  straddling, nested, and clearly-after, on both axes, under every DPR
+  in the fourth round's own set, nested one level deeper under a
+  fractional-origin grandparent clip (approximating a scrolled
+  ancestor) — asserting containment, `scissor ⊆ outward_round(L)`, and
+  specifically that a logically empty `L` always resolves to `None`.
+  Drives both this round's own named repro and the fourth round's
+  nested-escape repro (x=23/23.1 @1.25x, which belongs here rather than
+  in the `TextField` sweep: it's a plain-`PushClip`-vs-plain-`PushClip`
+  case, not a selection pass) directly. The fourth round's own
+  `TextField` sweep is widened to move each of the ancestor's four
+  edges in turn (it previously only ever moved the left edge, leaving
+  the other three — and the y axis entirely — untested for ancestor/
+  highlight coincidence). Two new CPU-specific tests
+  (`tessellation::tests::selection_passes_do_not_drop_plain_ink_far_from_the_origin`,
+  driving real `text_field_editable` scenes at x≈12,000 and near the
+  16,384 scene-width boundary the review named, and `tessellation::
+  tests::selected_pass_clips_within_one_physical_pixel_of_the_gpu_snapped_boundary`)
+  cover the CPU-side findings. Both named repros, and both new CPU
+  tests, were confirmed to fail against the pre-fix mechanism before
+  the fix landed (196 containment violations recur in the extended
+  sweep's own organic coverage; the CPU margin test failed with "the
+  highlight's own fill produced no triangles at all"; the CPU snap test
+  failed with a vertex 40 logical units outside the old unsnapped
+  clip), and pass after.
 - **`mikui-wgpu`'s keyboard-focus ring didn't match shadcn's additive
   `box-shadow` convention, a focused `TextField` painted no ring at all,
   and `ButtonVariant::Default`'s hover/press fill swapped to an unrelated

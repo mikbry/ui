@@ -98,7 +98,6 @@ use mikui_text::FontId;
 use mikui_text::TextSystem;
 
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
-use crate::types::Rect;
 use crate::{tessellate_primitives, Scene};
 
 #[cfg(feature = "slug")]
@@ -107,7 +106,7 @@ use mikui_vector2d::{SlugBlobCache, SlugConfig};
 use mikui_vector2d_wgpu::{PreparedSlug, SlugAdapter};
 
 use super::shadow::{build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices_for_range};
-use super::{build_ui_pipeline, gui_vertices, scissor_rect_px};
+use super::{apply_clip_primitive, build_ui_pipeline, gui_vertices, resolved_scissor};
 #[cfg(feature = "slug")]
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
 
@@ -474,11 +473,11 @@ impl EmbeddedRenderer {
 
         let (target_width, target_height) = target_size;
         let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
-        // `scissor_rect_px`'s own y-axis ratio (#374 review follow-up round
-        // 3) — see that function's doc comment for why reusing
-        // `device_pixel_ratio` (width-derived) for the y-axis drifts from
-        // where content actually lands once `target_width`/`target_height`
-        // carry independent rounding.
+        // The clip scissor's own y-axis ratio (#374 review follow-up round
+        // 3) — see `super::scissor_box_from_edges`'s doc comment for why
+        // reusing `device_pixel_ratio` (width-derived) for the y-axis
+        // drifts from where content actually lands once `target_width`/
+        // `target_height` carry independent rounding.
         let device_pixel_ratio_y = target_height as f32 / scene.viewport.height.max(1.0);
 
         // #259: when a Slug font is selected, expand every component's
@@ -532,7 +531,9 @@ impl EmbeddedRenderer {
         // of locals rather than `self`, next to the `self.slug_adapter`
         // calls below it in the same loop.
         let mut ui_vertex_bytes: usize = 0;
-        let mut make_triangles = |range: Range<usize>, clip: Option<Rect>| -> Option<LaneDraw> {
+        let mut make_triangles = |range: Range<usize>,
+                                  clip: super::ActiveClip|
+         -> Option<LaneDraw> {
             let triangles =
                 tessellate_primitives(&primitives[range], text_system, device_pixel_ratio);
             let vertices = gui_vertices(&triangles, scene.viewport.width, scene.viewport.height);
@@ -564,8 +565,11 @@ impl EmbeddedRenderer {
         // #336: see `super::Renderer::render`'s own `clip_stack` for the
         // invariant this relies on (a `Clip` command never coalesces with
         // an adjacent drawable lane, so every primitive in one
-        // `pending_triangles` flush was pushed under the same clip).
-        let mut clip_stack: Vec<Rect> = Vec::new();
+        // `pending_triangles` flush was pushed under the same clip). Each
+        // entry is already-physical `PhysEdges` — see
+        // `super::apply_clip_primitive`'s own doc for why.
+        let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
+        let mut clip_logical_stack: Vec<super::LogicalEdges> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -580,21 +584,15 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
                     }
                     for primitive in &primitives[range] {
-                        match primitive {
-                            crate::types::Primitive::PushClip(rect) => {
-                                let narrowed = match clip_stack.last() {
-                                    Some(parent) => parent.intersect(*rect),
-                                    None => *rect,
-                                };
-                                clip_stack.push(narrowed);
-                            }
-                            crate::types::Primitive::PopClip => {
-                                clip_stack.pop();
-                            }
-                            _ => unreachable!(
-                                "classify_primitive routes only PushClip/PopClip to RenderLane::Clip"
-                            ),
-                        }
+                        apply_clip_primitive(
+                            primitive,
+                            &mut clip_stack,
+                            &mut clip_logical_stack,
+                            device_pixel_ratio,
+                            device_pixel_ratio_y,
+                            target_width,
+                            target_height,
+                        );
                     }
                 }
                 RenderCommand::SlugGlyphs(_) => {
@@ -732,13 +730,9 @@ impl EmbeddedRenderer {
             // sets its own scissor rect explicitly, even back to the full
             // target for an unclipped one, since the state persists across
             // draws within this one pass.
-            let Some((x, y, width, height)) = scissor_rect_px(
-                draw.clip(),
-                device_pixel_ratio,
-                device_pixel_ratio_y,
-                target_width,
-                target_height,
-            ) else {
+            let Some((x, y, width, height)) =
+                resolved_scissor(draw.clip(), target_width, target_height)
+            else {
                 continue;
             };
             pass.set_scissor_rect(x, y, width, height);
@@ -780,25 +774,25 @@ enum LaneDraw {
     Triangles {
         buffer: wgpu::Buffer,
         vertex_count: u32,
-        /// The clip rect active (#336) when this run's primitives were
+        /// The clip active (#336) when this run's primitives were
         /// pushed, or `None` for an unclipped run.
-        clip: Option<Rect>,
+        clip: super::ActiveClip,
     },
     #[cfg(feature = "slug")]
-    Slug(PreparedSlug, Option<Rect>),
+    Slug(PreparedSlug, super::ActiveClip),
     /// One `RenderCommand::Shadow` run's draw resources (#481 round 8) —
     /// mirrors `super::LaneDraw::Shadow`.
     Shadow {
         buffer: wgpu::Buffer,
         vertex_count: u32,
-        clip: Option<Rect>,
+        clip: super::ActiveClip,
     },
 }
 
 impl LaneDraw {
-    /// The clip rect (#336) this draw was recorded under — see
+    /// The clip (#336) this draw was recorded under — see
     /// `super::LaneDraw::clip`.
-    fn clip(&self) -> Option<Rect> {
+    fn clip(&self) -> super::ActiveClip {
         match self {
             LaneDraw::Triangles { clip, .. } | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
@@ -1023,8 +1017,9 @@ mod tests {
         /// the two failure modes a CPU-only (`Scene::primitives`-level) test
         /// cannot distinguish from a real fix. Drives `EmbeddedRenderer`
         /// directly — the production windowed `Renderer::render` shares the
-        /// exact same `clip_stack` / `draw_pass_segment` / `scissor_rect_px`
-        /// machinery (`render::mod`), so this exercises that machinery too.
+        /// exact same `clip_stack` / `draw_pass_segment` /
+        /// `apply_clip_primitive` / `resolved_scissor` machinery
+        /// (`render::mod`), so this exercises that machinery too.
         #[test]
         fn push_clip_pop_clip_bracket_restricts_the_gpu_scissor_rect() {
             let size = 64u32;

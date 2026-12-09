@@ -5726,10 +5726,11 @@ mod tests {
     /// border)` / `PopClip` pair, which is what the renderer's ordered
     /// command path (`render_command::RenderLane::Clip`) turns into an
     /// actual GPU scissor rect at draw time (see `render::mod`'s
-    /// `scissor_rect_px`). Inset by the border's own hairline width (#513
-    /// review follow-up), not the bare box — see this function's own
-    /// `push_clip` call site for why a bare `own_rect` would let scrolled
-    /// content paint over the #505 border itself.
+    /// `apply_clip_primitive`/`resolved_scissor`). Inset by the border's
+    /// own hairline width (#513 review follow-up), not the bare box — see
+    /// this function's own `push_clip` call site for why a bare
+    /// `own_rect` would let scrolled content paint over the #505 border
+    /// itself.
     #[test]
     fn render_scroll_area_brackets_its_subtree_in_a_clip_scope_bounded_to_its_own_box() {
         let core = CoreMikui::new()
