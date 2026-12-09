@@ -293,10 +293,15 @@ mod tests {
     // trailing zero, reordered components) without changing its number.
     mod style_drift {
         use super::DEFAULT_COMPONENT_CSS;
-        use mikui_style::{ColorTokens, Oklch};
+        use mikui_style::{ColorTokens, Oklch, COLOR_TOKEN_FIELDS};
 
         /// Parses a CSS `oklch(L C H)` value — no alpha branch: every
-        /// fallback this crate ships today is fully opaque.
+        /// fallback this crate ships today is fully opaque. Panics (rather
+        /// than returning `None`) on anything past the `oklch(` prefix
+        /// check, since a caller only reaches this once it already knows
+        /// the text starts with `oklch(` — a malformed *inside* (bad
+        /// component count/parse) is still a real bug worth a loud
+        /// failure, not a silent skip.
         fn parse_oklch(value: &str) -> Oklch {
             let inner = value
                 .strip_prefix("oklch(")
@@ -318,69 +323,180 @@ mod tests {
             Oklch::new(l, c, h)
         }
 
-        /// Every `var(--name, oklch(...))` fallback in `css`, as `(name,
-        /// parsed value)` pairs — in source order, duplicates included (a
-        /// token used by several rules appears once per use).
-        fn oklch_fallbacks(css: &str) -> Vec<(&str, Oklch)> {
+        /// Every `var(--name, ...)` occurrence in `css`, as `(name,
+        /// fallback)` pairs in source order (duplicates included — a token
+        /// used by several rules appears once per use). `fallback` is
+        /// `None` for a bare `var(--name)` with no fallback at all (e.g.
+        /// inside a comment's `calc(var(--radius) * .8)`); otherwise it's
+        /// the literal fallback text, untouched — could be `oklch(...)`,
+        /// a plain length like `8px`, a stray hex, or anything else a
+        /// future edit might write there. Scanning is comment-agnostic (it
+        /// doesn't strip `/* ... */` first) but that's harmless: a `var(`
+        /// *mention* inside a comment either has no comma before its own
+        /// closing paren (yields `None`, same as the real `var(--radius)`
+        /// call it's describing) or names something that was never a real
+        /// custom property to begin with, so it can never collide with a
+        /// real [`COLOR_TOKEN_FIELDS`] entry — see
+        /// `var_occurrences_skip_a_var_mention_inside_a_comment` below.
+        ///
+        /// Uses balanced-paren scanning to find each `var(...)` call's own
+        /// closing paren (not just the first `)` after the comma), so a
+        /// fallback that is itself a nested function call (`oklch(...)`,
+        /// and anything else with the same shape) is captured whole.
+        fn var_occurrences(css: &str) -> Vec<(&str, Option<&str>)> {
             let mut out = Vec::new();
             let mut rest = css;
             while let Some(start) = rest.find("var(--") {
                 rest = &rest[start + "var(--".len()..];
-                let Some(comma) = rest.find(',') else { break };
-                let name = rest[..comma].trim();
-                let after_comma = rest[comma + 1..].trim_start();
-                if !after_comma.starts_with("oklch(") {
-                    rest = after_comma;
+                let name_len = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                    .unwrap_or(rest.len());
+                let name = &rest[..name_len];
+                let after_name = rest[name_len..].trim_start();
+                if let Some(after_paren) = after_name.strip_prefix(')') {
+                    // `var(--name)` with no fallback at all.
+                    out.push((name, None));
+                    rest = after_paren;
                     continue;
                 }
-                let Some(close) = after_comma.find(')') else {
+                let Some(after_comma) = after_name.strip_prefix(',') else {
+                    // Not a real `var(...)` call (e.g. `var(--name` cut off
+                    // by something that's neither `,` nor `)`) — nothing
+                    // sane to resume from; stop rather than risk a garbage
+                    // match spanning unrelated text later in the file.
                     break;
                 };
-                out.push((name, parse_oklch(&after_comma[..=close])));
+                let after_comma = after_comma.trim_start();
+                // Balanced-paren scan for the `)` that closes THIS var(...)
+                // call, not just the first `)` anywhere ahead — a fallback
+                // like `oklch(0.708 0 0)` has its own closing paren before
+                // var(...)'s own, so naively taking the first `)` would
+                // either truncate a plain fallback's text (if it had no
+                // nested call) or include a nested call's closer (which is
+                // actually wanted) inconsistently depending on shape.
+                let mut depth: i32 = 0;
+                let mut close = None;
+                for (i, ch) in after_comma.char_indices() {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' if depth == 0 => {
+                            close = Some(i);
+                            break;
+                        }
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                }
+                let Some(close) = close else { break };
+                out.push((name, Some(after_comma[..close].trim())));
                 rest = &after_comma[close + 1..];
             }
             out
         }
 
-        /// Looks up the `ColorTokens::light()` field matching a `tokens.css`
-        /// custom-property name — only the subset `styles.css` actually
-        /// falls back to today; extend this match (and `ColorTokens`'s own
-        /// `COLOR_TOKEN_FIELDS`, if the field is new) when `styles.css`
-        /// gains a fallback for another token.
+        /// Whether `css_var` is one of `mikui_style`'s real color-token
+        /// custom-property names (`"background"`, `"ring"`, …) — anything
+        /// else (`"radius"`, `"radius-md"`, a comment's stray mention) is
+        /// out of this drift test's scope by construction, not silently
+        /// ignored: it was never a color token to begin with.
+        fn is_known_color_token(css_var: &str) -> bool {
+            COLOR_TOKEN_FIELDS.iter().any(|(_, name)| *name == css_var)
+        }
+
+        /// Looks up the `ColorTokens` field matching a `tokens.css`
+        /// custom-property name. Exhaustive over every
+        /// [`COLOR_TOKEN_FIELDS`] entry (not just the subset `styles.css`
+        /// happens to fall back to today) — the
+        /// `light_field_covers_every_known_color_token` test below pins
+        /// that, so a new `ColorTokens` field with no matching arm here
+        /// fails loudly even before `styles.css` ever references it.
         fn light_field(tokens: &ColorTokens, css_var: &str) -> Oklch {
             match css_var {
                 "background" => tokens.background,
                 "foreground" => tokens.foreground,
                 "card" => tokens.card,
                 "card-foreground" => tokens.card_foreground,
+                "primary" => tokens.primary,
+                "primary-foreground" => tokens.primary_foreground,
+                "secondary" => tokens.secondary,
+                "secondary-foreground" => tokens.secondary_foreground,
                 "muted" => tokens.muted,
                 "muted-foreground" => tokens.muted_foreground,
+                "accent" => tokens.accent,
+                "accent-foreground" => tokens.accent_foreground,
                 "destructive" => tokens.destructive,
                 "border" => tokens.border,
                 "input" => tokens.input,
                 "ring" => tokens.ring,
                 other => panic!(
-                    "DEFAULT_COMPONENT_CSS has a var(--{other}, oklch(...)) fallback with no \
-                     matching arm in this test's light_field — add one (and update \
-                     ColorTokens::COLOR_TOKEN_FIELDS if the token itself is new)"
+                    "{other:?} isn't a recognized mikui_style color-token css var — add an arm \
+                     here (this function should stay exhaustive over ColorTokens::COLOR_TOKEN_FIELDS)"
                 ),
             }
+        }
+
+        /// Every `var(--token, fallback)` fallback in `DEFAULT_COMPONENT_CSS`
+        /// whose `name` is a real color token, as `(name, raw fallback
+        /// text)` — i.e. [`var_occurrences`] filtered down to the subset
+        /// this drift test actually has an opinion about. A color token
+        /// with *no* fallback (`var(--ring)`, no comma) is excluded too:
+        /// there's no literal text to check against the palette.
+        fn color_token_fallbacks(css: &str) -> Vec<(&str, &str)> {
+            var_occurrences(css)
+                .into_iter()
+                .filter(|(name, _)| is_known_color_token(name))
+                .filter_map(|(name, fallback)| fallback.map(|value| (name, value)))
+                .collect()
+        }
+
+        #[test]
+        fn light_field_covers_every_known_color_token() {
+            let light = ColorTokens::light();
+            for (_, css_var) in COLOR_TOKEN_FIELDS {
+                // Panics (via `light_field`'s own `other` arm) if a real
+                // token is missing an arm — this is the assertion.
+                light_field(&light, css_var);
+            }
+        }
+
+        #[test]
+        fn var_occurrences_skip_a_var_mention_inside_a_comment() {
+            // `styles.css`'s own `.text-field` comment block: `calc(var(
+            // --radius) * .8)` — no fallback, and `radius` isn't a color
+            // token either way, but this pins that scanning a bare
+            // `var(--name)` (no comma) doesn't run off into unrelated
+            // later text looking for a comma that was never there.
+            let css = "/* tier (`calc(var(--radius) * .8)`), not the flat */\n\
+                       border-radius: var(--radius-md, 8px);";
+            assert_eq!(
+                var_occurrences(css),
+                vec![("radius", None), ("radius-md", Some("8px"))]
+            );
         }
 
         #[test]
         fn styles_css_fallbacks_match_mikui_style_light() {
             let light = ColorTokens::light();
-            let fallbacks = oklch_fallbacks(DEFAULT_COMPONENT_CSS);
+            let fallbacks = color_token_fallbacks(DEFAULT_COMPONENT_CSS);
             assert!(
                 !fallbacks.is_empty(),
-                "found no `var(--token, oklch(...))` fallbacks in DEFAULT_COMPONENT_CSS — \
-                 did styles.css regress back to hand-picked hex literals?"
+                "found no color-token `var(--token, ...)` fallbacks in DEFAULT_COMPONENT_CSS — \
+                 did styles.css regress back to having none at all?"
             );
-            for (name, value) in fallbacks {
+            for (name, fallback) in fallbacks {
+                if !fallback.starts_with("oklch(") {
+                    panic!(
+                        "DEFAULT_COMPONENT_CSS's var(--{name}, {fallback}) fallback isn't an \
+                         oklch(...) value — every color-token fallback must be the literal \
+                         oklch(...) text mikui_style::ColorTokens::light() carries for that \
+                         token, not a hand-picked hex/rgb/named-color approximation"
+                    );
+                }
+                let value = parse_oklch(fallback);
                 let expected = light_field(&light, name);
                 assert_eq!(
                     value, expected,
-                    "DEFAULT_COMPONENT_CSS's var(--{name}, ...) fallback drifted from \
+                    "DEFAULT_COMPONENT_CSS's var(--{name}, {fallback}) fallback drifted from \
                      mikui_style::ColorTokens::light()'s matching field"
                 );
             }
@@ -393,11 +509,17 @@ mod tests {
         #[test]
         fn styles_css_fallbacks_are_not_the_dark_palette() {
             let dark = ColorTokens::dark();
-            for (name, value) in oklch_fallbacks(DEFAULT_COMPONENT_CSS) {
+            for (name, fallback) in color_token_fallbacks(DEFAULT_COMPONENT_CSS) {
+                if !fallback.starts_with("oklch(") {
+                    // Already failed loudly in the test above; don't also
+                    // panic here on the same malformed fallback.
+                    continue;
+                }
+                let value = parse_oklch(fallback);
                 let dark_value = light_field(&dark, name);
                 assert_ne!(
                     value, dark_value,
-                    "DEFAULT_COMPONENT_CSS's var(--{name}, ...) fallback equals \
+                    "DEFAULT_COMPONENT_CSS's var(--{name}, {fallback}) fallback equals \
                      ColorTokens::dark()'s value — the default must be light()'s"
                 );
             }
