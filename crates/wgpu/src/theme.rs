@@ -1531,6 +1531,7 @@ impl WgpuTheme {
         active: bool,
         text_style: TextStyle,
         blend_space: BlendSpace,
+        backdrop: Color,
     ) -> InputStyle {
         // Vertical padding centers one line of `text_style` inside the
         // fixed `input_height` box (#433 review follow-up): a flat 1px
@@ -1568,18 +1569,33 @@ impl WgpuTheme {
         // `linear_alpha_for_srgb_blend` solves for the linear alpha that
         // reproduces shadcn's sRGB-composited look through this
         // renderer's own linear-light GPU blend, given the background the
-        // fill actually sits on. #546: that background is the bare page
-        // `surface` (shadcn's `--background`), not `card_fill` — a
-        // pre-#546 comment here claimed every real `TextField` sits on
-        // `card_fill` because `examples/showcase-common`'s gallery nests
-        // its `TextField`s in a `Card`, but the actual shadcn reference
-        // this renderer is matched against
-        // (`examples/shadcn-parity/shadcn.html`'s `.parity-input-row`) puts
+        // fill actually sits on — `backdrop`, the real ambient color this
+        // node paints on top of (#546 review round 3: *not* a hardcoded
+        // token). Earlier rounds of this fix each hardcoded one fixed
+        // guess here — `card_fill` (the pre-#546 assumption that every
+        // real `TextField` is nested in a `Card`, since
+        // `examples/showcase-common`'s gallery is) and then, round 2,
+        // `tokens.surface` (since the actual shadcn reference this
+        // renderer is matched against,
+        // `examples/shadcn-parity/shadcn.html`'s `.parity-input-row`, puts
         // its `<input>` elements directly in the page body, sibling to —
-        // not inside — `.parity-card`. Compositing against `card_fill`
-        // produced a flat `rgb(12,12,12)`-ish rest-state fill; shadcn's own
-        // `<input>` there renders `rgb(21,21,21)`-ish, which only this
-        // renderer's `surface` backdrop reproduces.
+        // not inside — `.parity-card`) — but both are real, valid shadcn
+        // placements that legitimately render at *different* pixel values:
+        // a translucent `dark:bg-input/30` fill composites with whatever
+        // is actually behind it, so a bare-page `Input` (shadcn's own
+        // measured `rgb(21,21,21)`-ish) and a `Card`-nested one (this
+        // renderer's own `component-gallery-input.png` fixture,
+        // `rgb(33,33,33)`-ish against `card_fill`) are both correct for
+        // their own context, not two candidates to pick one winner from.
+        // `backdrop` is `WgpuRenderCtx::current_background` for the one
+        // real paint-path caller (`render_text_field`) — the same
+        // ambient-backdrop cascade `render_card`/`render_view` already
+        // maintain for disabled-dimming (#506) — so this always resolves
+        // against whatever is really there, Card or bare page alike. The
+        // context-free callers below ([`Self::input`]/
+        // [`Self::input_for_viewport`], which have no render context to
+        // ask) default `backdrop` to `tokens.surface`, mirroring `walk`'s
+        // own root-level default (`options.root_backdrop`'s fallback).
         //
         // #546 review round 2: that correction is only *correct* for a
         // [`BlendSpace::Linear`] target (every native `WgpuApp` mode) —
@@ -1591,7 +1607,10 @@ impl WgpuTheme {
         // `fs_ui_triangles_encode_srgb` shader writes already-encoded sRGB
         // values that the GPU's fixed-function blend unit then composites
         // *directly*, with no linear decode/re-encode — exactly the naive
-        // sRGB blend `idle_fill_css_alpha` already is. Correcting for a
+        // sRGB blend `idle_fill_css_alpha` already is (and, unlike the
+        // `Linear` branch, independent of `backdrop`: a direct sRGB blend
+        // composites correctly against *any* real backdrop at paint time
+        // without needing one baked into the alpha). Correcting for a
         // linear blend that never happens there under-corrects the alpha
         // right back down near the pre-#546 `rgb(12,12,12)`-ish look —
         // `BlendSpace`'s own doc (`crate::components::button`) calls this
@@ -1608,7 +1627,7 @@ impl WgpuTheme {
         let idle_fill_alpha = match blend_space {
             BlendSpace::Linear => crate::types::linear_alpha_for_srgb_blend(
                 self.tokens.input,
-                self.tokens.surface,
+                backdrop,
                 idle_fill_css_alpha,
             ),
             BlendSpace::SrgbDirect => idle_fill_css_alpha,
@@ -1670,7 +1689,12 @@ impl WgpuTheme {
     /// — same "new method, not a changed signature" shape as
     /// [`Self::input_invalid`] below.
     pub fn input(&self, active: bool) -> InputStyle {
-        self.input_resolve(active, self.input_text_style(), BlendSpace::Linear)
+        self.input_resolve(
+            active,
+            self.input_text_style(),
+            BlendSpace::Linear,
+            self.tokens.surface,
+        )
     }
 
     /// [`Self::input`], but resolving [`InputStyle::text_style`] (and the
@@ -1681,34 +1705,49 @@ impl WgpuTheme {
     /// this frame (`WalkOptions::viewport.width` for `crate::walker`'s own
     /// callers), so the font size this resolves never disagrees with the
     /// one `WgpuLeafMeasure::measure_text_field` reserved layout space for.
-    /// Always resolves the idle fill for [`BlendSpace::Linear`] (#546) —
-    /// correct for every native `WgpuApp` mode, which is every pre-#546
-    /// caller of this method; [`Self::input_for_viewport_and_blend_space`]
-    /// is the #546 twin for callers (today: `crate::walker`'s real
-    /// paint path) that know the actual target's `BlendSpace`.
+    /// Always resolves the idle fill for [`BlendSpace::Linear`] against
+    /// `tokens.surface` (#546) — correct for a bare-page `Input` in every
+    /// native `WgpuApp` mode, which is every pre-#546 caller of this
+    /// method; [`Self::input_for_viewport_and_blend_space`] is the #546
+    /// twin for callers (today: `crate::walker`'s real paint path) that
+    /// know the actual target's `BlendSpace` *and* the real backdrop this
+    /// particular `Input` paints on top of (not necessarily the bare
+    /// page — see that method's own doc).
     pub fn input_for_viewport(&self, active: bool, viewport_width: f32) -> InputStyle {
-        self.input_for_viewport_and_blend_space(active, viewport_width, BlendSpace::Linear)
+        self.input_for_viewport_and_blend_space(
+            active,
+            viewport_width,
+            BlendSpace::Linear,
+            self.tokens.surface,
+        )
     }
 
     /// [`Self::input_for_viewport`], but resolving the idle fill's alpha
-    /// for the actual `blend_space` the target composites in (#546) rather
-    /// than always assuming [`BlendSpace::Linear`] — see `input_resolve`'s
-    /// own doc comment for why a [`BlendSpace::SrgbDirect`] target (the
-    /// common `EncodedUnorm` browser-canvas case) needs a different
-    /// correction. `crate::walker::render_text_field` is the only caller
-    /// that has a real `blend_space` to hand (`WalkOptions::blend_space`);
-    /// every other caller keeps going through [`Self::input_for_viewport`]'s
-    /// `BlendSpace::Linear` default.
+    /// for the actual `blend_space` the target composites in, and the
+    /// actual `backdrop` this `Input` paints on top of (#546) — see
+    /// `input_resolve`'s own doc comment for why neither can be a fixed
+    /// default: a [`BlendSpace::SrgbDirect`] target (the common
+    /// `EncodedUnorm` browser-canvas case) needs a different correction
+    /// than [`BlendSpace::Linear`], and a `Card`-nested `Input` sits on a
+    /// different, real backdrop than one directly on the bare page — both
+    /// render at genuinely different, individually-correct pixel values.
+    /// `crate::walker::render_text_field` is the only caller that has a
+    /// real `blend_space`/backdrop to hand (`WalkOptions::blend_space`,
+    /// `WgpuRenderCtx::current_background`); every other caller keeps
+    /// going through [`Self::input_for_viewport`]'s `BlendSpace::Linear`/
+    /// `tokens.surface` defaults.
     pub fn input_for_viewport_and_blend_space(
         &self,
         active: bool,
         viewport_width: f32,
         blend_space: BlendSpace,
+        backdrop: Color,
     ) -> InputStyle {
         self.input_resolve(
             active,
             self.input_text_style_for_width(viewport_width),
             blend_space,
+            backdrop,
         )
     }
 
@@ -1732,21 +1771,28 @@ impl WgpuTheme {
     /// [`Self::input_invalid`]'s #437 viewport-aware twin, mirroring how
     /// [`Self::input_for_viewport`] relates to [`Self::input`].
     pub fn input_invalid_for_viewport(&self, active: bool, viewport_width: f32) -> InputStyle {
-        self.input_invalid_for_viewport_and_blend_space(active, viewport_width, BlendSpace::Linear)
+        self.input_invalid_for_viewport_and_blend_space(
+            active,
+            viewport_width,
+            BlendSpace::Linear,
+            self.tokens.surface,
+        )
     }
 
     /// [`Self::input_invalid_for_viewport`], but resolving the idle fill's
-    /// alpha for the actual `blend_space` the target composites in (#546),
-    /// mirroring how [`Self::input_for_viewport_and_blend_space`] relates
-    /// to [`Self::input_for_viewport`].
+    /// alpha for the actual `blend_space`/`backdrop` the target composites
+    /// against (#546), mirroring how
+    /// [`Self::input_for_viewport_and_blend_space`] relates to
+    /// [`Self::input_for_viewport`].
     pub fn input_invalid_for_viewport_and_blend_space(
         &self,
         active: bool,
         viewport_width: f32,
         blend_space: BlendSpace,
+        backdrop: Color,
     ) -> InputStyle {
         let mut style =
-            self.input_for_viewport_and_blend_space(active, viewport_width, blend_space);
+            self.input_for_viewport_and_blend_space(active, viewport_width, blend_space, backdrop);
         style.stroke = self.tokens.destructive;
         style.stroke_width = style
             .stroke_width
@@ -3275,6 +3321,43 @@ mod tests {
         );
     }
 
+    /// #546 review round 3: the test above pins the bare-*page* backdrop
+    /// case (`tokens.surface`, `~21/255`) — this pins the *other* real
+    /// shadcn placement, an `Input` nested in a `Card`
+    /// (`examples/showcase-common`'s own `text_field_section()` gallery),
+    /// against `tokens.card_fill` as the backdrop a caller with that real
+    /// context hands in. Both are correct for their own placement: a
+    /// translucent `dark:bg-input/30` fill composites with whatever is
+    /// actually behind it, so a single hardcoded backdrop (`card_fill` in
+    /// round 1, then `tokens.surface` in round 2) can only ever be right
+    /// for one of the two — this and the test above together guard both.
+    #[test]
+    fn input_idle_fill_rendered_pixel_matches_card_fill_backdrop_when_given_one() {
+        use crate::types::{linear_to_srgb, srgb_to_linear};
+        let theme = WgpuTheme::default();
+        let card_bg = theme.tokens.card_fill;
+        let idle =
+            theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::Linear, card_bg);
+
+        let fg_linear = srgb_to_linear(idle.fill.r);
+        let bg_linear = srgb_to_linear(card_bg.r);
+        let rendered_linear = fg_linear * idle.fill.a + bg_linear * (1.0 - idle.fill.a);
+        let rendered_255 = linear_to_srgb(rendered_linear) * 255.0;
+
+        assert!(
+            (rendered_255 - 33.5).abs() < 1.5,
+            "a Card-nested input's rest-state fill should render ~rgb(33,33,33) \
+             against card_fill's own backdrop — got {rendered_255}"
+        );
+        assert_ne!(
+            idle.fill,
+            theme.input(false).fill,
+            "a Card backdrop and the context-free default (bare page) backdrop \
+             must resolve to visibly different fill alphas — the whole point of \
+             threading a real backdrop through instead of hardcoding one"
+        );
+    }
+
     /// #546 review round 2: `input_resolve`'s `linear_alpha_for_srgb_blend`
     /// correction only reproduces shadcn's look on a [`BlendSpace::Linear`]
     /// target — a [`BlendSpace::SrgbDirect`] target (the common
@@ -3288,9 +3371,11 @@ mod tests {
     #[test]
     fn input_idle_fill_alpha_skips_the_linear_correction_under_srgb_direct_blend_space() {
         let theme = WgpuTheme::default();
-        let linear = theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::Linear);
+        let bg = theme.tokens.surface;
+        let linear =
+            theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::Linear, bg);
         let srgb_direct =
-            theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::SrgbDirect);
+            theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::SrgbDirect, bg);
 
         let naive_css_alpha = theme.tokens.input.a * 0.30 * theme.tokens.input_idle_fill_opacity;
         assert!(
@@ -3327,8 +3412,9 @@ mod tests {
     fn input_idle_fill_rendered_pixel_matches_shadcns_measured_value_under_srgb_direct_blend_space()
     {
         let theme = WgpuTheme::default();
-        let idle = theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::SrgbDirect);
         let bg = theme.tokens.surface;
+        let idle =
+            theme.input_for_viewport_and_blend_space(false, 1024.0, BlendSpace::SrgbDirect, bg);
 
         // No linearization — `BlendSpace::SrgbDirect`'s own direct sRGB
         // blend, matching `components::button::blend_channel`'s
