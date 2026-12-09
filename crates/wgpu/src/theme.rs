@@ -1562,12 +1562,18 @@ impl WgpuTheme {
         // `linear_alpha_for_srgb_blend` solves for the linear alpha that
         // reproduces shadcn's sRGB-composited look through this
         // renderer's own (unchanged) linear pipeline instead, given the
-        // background the fill actually sits on. That's `card_fill`, not
-        // the bare page `surface` (a later review follow-up confirmed:
-        // every real `TextField` in `examples/showcase-common`'s
-        // gallery/showcase scenes — the ones `component-gallery-
-        // input.png` captures — is a `.child()` of a `Card`, so it
-        // renders on `card_fill`).
+        // background the fill actually sits on. #546: that's the bare
+        // page `surface` (shadcn's `--background`), not `card_fill` — a
+        // pre-#546 comment here claimed every real `TextField` sits on
+        // `card_fill` because `examples/showcase-common`'s gallery nests
+        // its `TextField`s in a `Card`, but the actual shadcn reference
+        // this renderer is matched against
+        // (`examples/shadcn-parity/shadcn.html`'s `.parity-input-row`) puts
+        // its `<input>` elements directly in the page body, sibling to —
+        // not inside — `.parity-card`. Compositing against `card_fill`
+        // produced a flat `rgb(12,12,12)`-ish rest-state fill; shadcn's own
+        // `<input>` there renders `rgb(21,21,21)`-ish, which only this
+        // renderer's `surface` backdrop reproduces.
         //
         // #540: this fill is computed once and reused for both focus
         // states — shadcn's real `Input` recipe never conditions
@@ -1578,7 +1584,7 @@ impl WgpuTheme {
         let idle_fill_css_alpha = self.tokens.input.a * 0.30;
         let idle_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
             self.tokens.input,
-            self.tokens.card_fill,
+            self.tokens.surface,
             idle_fill_css_alpha,
         );
         // shadcn's `dark:bg-input/30` is a dark-mode-*only* variant —
@@ -3139,19 +3145,21 @@ mod tests {
     /// #433 review (rendered-pixel check, not just an alpha-value
     /// assertion — an alpha-only assertion can't catch this): running the
     /// resolver's actual idle fill through this renderer's real linear
-    /// blend, over `tokens.card_fill` — the background the fill actually
-    /// sits on in practice (a later review follow-up confirmed every real
-    /// `TextField` in `examples/showcase-common`'s gallery/showcase scenes
-    /// is a `.child()` of a `Card`, not drawn directly on the bare page
-    /// `surface`) — must land on the same final sRGB pixel shadcn's naive
-    /// sRGB-space composite of the same nominal `color-mix` alpha would —
-    /// not the visibly brighter pixel the pre-correction alpha produced.
+    /// blend, over `tokens.surface` — the background the fill actually
+    /// sits on in practice (#546: `examples/shadcn-parity/shadcn.html`'s
+    /// `<input>` elements live in a bare page `div`, sibling to — not
+    /// inside — `.parity-card`, so the real shadcn reference this renderer
+    /// is matched against composites on the page background, not
+    /// `card_fill`) — must land on the same final sRGB pixel shadcn's
+    /// naive sRGB-space composite of the same nominal `color-mix` alpha
+    /// would — not the visibly brighter pixel the pre-correction alpha
+    /// produced.
     #[test]
     fn input_idle_fill_matches_shadcns_srgb_composited_look_once_rendered() {
         use crate::types::{linear_to_srgb, srgb_to_linear};
         let theme = WgpuTheme::default();
         let idle = theme.input(false);
-        let bg = theme.tokens.card_fill;
+        let bg = theme.tokens.surface;
         let naive_css_alpha = theme.tokens.input.a * 0.30;
 
         // What this renderer's actual linear pipeline produces for the
@@ -3170,6 +3178,33 @@ mod tests {
             "rendered pixel {rendered_srgb} should match shadcn's sRGB-\
              composited look {shadcn_srgb} within rounding, not the \
              brighter linear-blend result the naive alpha would have given"
+        );
+    }
+
+    /// #546: the rest-state fill's absolute value, not just its internal
+    /// consistency (the test above only checks the renderer's corrected
+    /// alpha agrees with its own naive-sRGB target, whatever backdrop that
+    /// target used). Pinned to the actual shadcn measurement cited in the
+    /// issue — `rgb(21,21,21)`-ish — so a future backdrop swap back to
+    /// `card_fill` (which lands on `rgb(33,33,33)`-ish) or any other
+    /// regression toward the pre-#546 `rgb(12,12,12)`-ish look fails loudly
+    /// here instead of only in a pixel-diff screenshot test.
+    #[test]
+    fn input_idle_fill_rendered_pixel_matches_shadcns_measured_value() {
+        use crate::types::{linear_to_srgb, srgb_to_linear};
+        let theme = WgpuTheme::default();
+        let idle = theme.input(false);
+        let bg = theme.tokens.surface;
+
+        let fg_linear = srgb_to_linear(idle.fill.r);
+        let bg_linear = srgb_to_linear(bg.r);
+        let rendered_linear = fg_linear * idle.fill.a + bg_linear * (1.0 - idle.fill.a);
+        let rendered_255 = linear_to_srgb(rendered_linear) * 255.0;
+
+        assert!(
+            (rendered_255 - 21.0).abs() < 1.5,
+            "rest-state input fill should render ~rgb(21,21,21), matching \
+             shadcn's measured dark-theme value — got {rendered_255}"
         );
     }
 
