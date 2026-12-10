@@ -184,6 +184,7 @@ dependencies = [
  "mikui-core",
  "mikui-runtime",
  "mikui-text",
+ "mikui-vector2d",
  "mikui-wgpu",
  "serde_json",
 ]
