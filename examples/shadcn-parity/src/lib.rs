@@ -476,8 +476,7 @@ mod canvas_demo {
     /// `CompositeTextSystem` + registered-face pattern instead of the bare
     /// bitmap default, using the same condensed-display Abel face
     /// `examples/host-embed-wgpu`/`component-gallery` register for the
-    /// native Slug lane (`native-showcase` and `wgpu-screenshot`'s own
-    /// `showcase-common` gallery capture have since switched to Lato too,
+    /// native Slug lane (`native-showcase` has since switched to Lato too,
     /// #568); that cleared the "blocky bitmap glyph, garbled characters"
     /// bug, but Abel didn't match shadcn/ui's own sans-serif typeface
     /// shape — a tracked divergence (#381). Lato is

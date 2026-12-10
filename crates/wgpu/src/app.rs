@@ -74,6 +74,26 @@ pub struct WgpuApp {
     /// [`crate::Mikui::with_slug_font`]) opts a font in.
     #[cfg(feature = "slug")]
     slug_font_id: Option<FontId>,
+    /// Bold-weight counterpart of `slug_font_id` (#434) — the registered
+    /// face a `font-semibold`/`font-bold`-resolving
+    /// [`crate::types::FontWeight::Bold`] run routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face. Threaded into the
+    /// native `Renderer` via [`Renderer::set_slug_font_bold`] as soon as
+    /// `resumed` constructs it, and into every per-frame `WalkOptions` so
+    /// the walker measures against the same face the render pass paints
+    /// with — same contract `slug_font_id` has. `None` by default. Set via
+    /// [`WgpuApp::set_slug_font_id_bold`], declaratively via
+    /// [`crate::Mikui::with_slug_font_weights`].
+    #[cfg(feature = "slug")]
+    slug_font_id_bold: Option<FontId>,
+    /// Medium-weight counterpart of `slug_font_id` (#434) — the registered
+    /// face a themed `Button` label (always
+    /// [`crate::types::FontWeight::Medium`]) routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face. Same threading
+    /// contract as `slug_font_id_bold`, via [`Renderer::set_slug_font_medium`]
+    /// and [`WgpuApp::set_slug_font_id_medium`].
+    #[cfg(feature = "slug")]
+    slug_font_id_medium: Option<FontId>,
     theme: WgpuTheme,
     /// Either a runtime tree (declarative path) or `None` (raw-scene
     /// escape hatch). When `Some`, `Renderer::render` is called against
@@ -638,6 +658,10 @@ impl WgpuApp {
             text_system: Arc::new(BitmapTextSystem::new()),
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_bold: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_medium: None,
             theme: WgpuTheme::default(),
             core: None,
             registry: None,
@@ -815,6 +839,49 @@ impl WgpuApp {
     #[cfg(feature = "slug")]
     pub fn set_slug_font_id(&mut self, font_id: Option<FontId>) {
         self.slug_font_id = font_id;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.walk_cache = WalkCache::new();
+        }
+    }
+
+    /// The `FontId` a `font-semibold`/`font-bold`-resolving run currently
+    /// routes through on the Slug lane, or `None` to fall back to
+    /// [`WgpuApp::slug_font_id`]'s own (regular) face (#434).
+    #[cfg(feature = "slug")]
+    pub fn slug_font_id_bold(&self) -> Option<FontId> {
+        self.slug_font_id_bold
+    }
+
+    /// Select the bold-weight counterpart of [`WgpuApp::set_slug_font_id`]
+    /// (#434) — same take-effect timing (next `resumed`-constructed
+    /// `Renderer`, immediately for layout) and same WalkCache-flush
+    /// contract as that method; `font_id` must already be registered on
+    /// whatever [`TextSystem`] `self.text_system` resolves to.
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font_id_bold(&mut self, font_id: Option<FontId>) {
+        self.slug_font_id_bold = font_id;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.walk_cache = WalkCache::new();
+        }
+    }
+
+    /// The `FontId` a themed `Button` label (always
+    /// [`crate::types::FontWeight::Medium`]) currently routes through on
+    /// the Slug lane, or `None` to fall back to [`WgpuApp::slug_font_id`]'s
+    /// own (regular) face (#434).
+    #[cfg(feature = "slug")]
+    pub fn slug_font_id_medium(&self) -> Option<FontId> {
+        self.slug_font_id_medium
+    }
+
+    /// Select the medium-weight counterpart of [`WgpuApp::set_slug_font_id`]
+    /// (#434) — same take-effect timing and WalkCache-flush contract as
+    /// [`WgpuApp::set_slug_font_id_bold`].
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font_id_medium(&mut self, font_id: Option<FontId>) {
+        self.slug_font_id_medium = font_id;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.walk_cache = WalkCache::new();
@@ -1219,16 +1286,23 @@ impl WgpuApp {
                 slug_font_id: self.slug_font_id,
                 #[cfg(not(feature = "slug"))]
                 slug_font_id: None,
-                // #434: `WgpuApp` has no bold/medium-face API yet — native
-                // callers (`host-embed-wgpu`, `native-showcase`,
-                // `component-gallery`) stay on the single-weight path for
-                // generic `Text` nodes; only the web canvas pane
-                // (`mikui_web::canvas::mount`) wires a bold face through.
-                // `render_button`'s label still resolves `FontWeight::
-                // Medium` from `WgpuTheme::button_style` regardless (see
-                // its own doc comment) — it just always falls back to the
-                // regular face here, same as any other native-path button.
+                // #434: `WgpuApp` now carries its own bold/medium-face API
+                // (`WgpuApp::set_slug_font_id_bold`/`set_slug_font_id_medium`,
+                // declaratively via `Mikui::with_slug_font_weights`) — a
+                // native caller that opts in now measures/paints
+                // `FontWeight::Bold`/`Medium` runs (e.g. a Card title's
+                // `font-semibold`, a themed Button's label) through the
+                // registered face it selected, same as the web canvas pane
+                // (`mikui_web::canvas::mount`) already did. Still falls
+                // back to the regular face when the corresponding weight
+                // isn't set, same no-op-when-absent contract as before.
+                #[cfg(feature = "slug")]
+                slug_font_id_bold: self.slug_font_id_bold,
+                #[cfg(not(feature = "slug"))]
                 slug_font_id_bold: None,
+                #[cfg(feature = "slug")]
+                slug_font_id_medium: self.slug_font_id_medium,
+                #[cfg(not(feature = "slug"))]
                 slug_font_id_medium: None,
                 scroll_offsets: &self.scroll_offsets,
                 hovered_node: self.hovered_node,
@@ -3818,6 +3892,11 @@ impl ApplicationHandler for WgpuApp {
                 let renderer = {
                     let mut renderer = renderer;
                     renderer.set_slug_font(self.slug_font_id);
+                    // #434: thread the bold/medium counterparts (if any)
+                    // alongside the regular face above — same one-shot,
+                    // `resumed`-construction-time timing.
+                    renderer.set_slug_font_bold(self.slug_font_id_bold);
+                    renderer.set_slug_font_medium(self.slug_font_id_medium);
                     renderer
                 };
                 // #549 review: sync the freshly constructed renderer's clear

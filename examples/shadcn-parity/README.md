@@ -392,9 +392,9 @@ didn't match shadcn/ui's own sans-serif typeface shape (the comparison
 table above is DOM-vs-shadcn only and doesn't cover the canvas pane, so
 this wasn't listed there). #381 resolved that by swapping the canvas-pane
 fixture to Lato (Google Fonts, SIL Open Font License 1.1); #568 later
-brought `native-showcase` and `wgpu-screenshot`'s own `showcase-common`
-gallery capture onto the same Lato fixture too (`examples/host-embed-wgpu`
-is the one native example still on Abel). Lato is a non-condensed,
+brought `native-showcase` onto the same Lato fixture too
+(`examples/host-embed-wgpu` is the one native example still on Abel).
+Lato is a non-condensed,
 general-purpose sans and a much closer shape match. The issue's suggested
 Inter/Geist were ruled out — `mikui-text`'s narrow SFNT decoder (ADR 0002's
 "own the stack") rejects composite `glyf` glyphs, and both faces' default

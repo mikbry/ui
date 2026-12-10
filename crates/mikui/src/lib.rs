@@ -331,6 +331,31 @@ impl Mikui {
         })
     }
 
+    /// Bold/medium-aware sibling of [`Mikui::with_slug_font`] (#434) —
+    /// pairs a Slug-registered [`CompositeTextSystem`] with up to three
+    /// [`FontId`]s at once (regular, plus optional bold/medium
+    /// counterparts) — forwards to the wgpu backend's own
+    /// `Mikui::with_slug_font_weights`.
+    ///
+    /// wgpu-only, same reasoning as [`Mikui::with_slug_font`].
+    #[cfg(all(feature = "wgpu", feature = "slug"))]
+    pub fn with_slug_font_weights(
+        self,
+        text_system: CompositeTextSystem,
+        font_id: FontId,
+        bold_font_id: Option<FontId>,
+        medium_font_id: Option<FontId>,
+    ) -> Result<Self, MikuiError> {
+        Ok(Self {
+            inner: self.inner.with_slug_font_weights(
+                text_system,
+                font_id,
+                bold_font_id,
+                medium_font_id,
+            )?,
+        })
+    }
+
     /// Supply the embedding host's own
     /// [`mikui_core::platform::PlatformHost`] implementation (#447) — e.g.
     /// an `arboard`-backed one — so a focused `TextField`'s Ctrl/Cmd+C/X/V
