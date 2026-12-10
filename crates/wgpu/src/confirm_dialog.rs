@@ -159,6 +159,28 @@ impl ConfirmDialogController {
         !self.is_open() && self.router.gesture_owned()
     }
 
+    /// Test/debug introspection only (#385 review round 6) — `ok_rect`'s
+    /// own `"x,y,w,h"` in this controller's own logical-px coordinate
+    /// space (same space [`ConfirmDialogController::open`]'s own
+    /// `viewport` argument uses), `""` while closed. A host-facing debug
+    /// surface reads this to drive a real pointer press/release at OK's
+    /// actual on-screen position — a multi-pointer isolation regression
+    /// needs a real control's rect, not just Tab+Enter/Space, which
+    /// never exercises pointer identity at all. See
+    /// `mikui_web::canvas::CanvasHandle::debug_confirm_dialog_ok_rect`.
+    pub fn debug_ok_rect_csv(&self) -> String {
+        if !self.is_open() {
+            return String::new();
+        }
+        format!(
+            "{},{},{},{}",
+            self.ok_rect.origin.x,
+            self.ok_rect.origin.y,
+            self.ok_rect.size.width,
+            self.ok_rect.size.height
+        )
+    }
+
     /// Open the dialog, centered in `viewport` (same logical-px space as
     /// every other `WalkOptions::viewport` consumer). Calling this while
     /// already open replaces the displayed dialog's single modal entry
@@ -379,7 +401,16 @@ impl ConfirmDialogController {
     /// path never see a stale OK/Cancel identity to trap against.
     pub fn route_keyboard(&mut self, code: &str, pressed: bool, repeat: bool) -> RouteOutcome {
         let was_open = self.is_open();
-        let is_activation_key = code == "Enter" || code == "Space";
+        // Review round 6, #385: the numeric keypad's own Enter key is a
+        // *distinct* DOM code ("NumpadEnter", not "Enter") for exactly
+        // the reason every other keypad key is — a host that cares can
+        // tell it apart from the main one — but it activates whichever
+        // control the Tab trap sits on identically. `code` (not a
+        // normalized "Enter") is still what gets inserted into
+        // `swallowed_keys` below, so its own repeat/release tracking
+        // stays keyed on its real identity rather than colliding with a
+        // simultaneously-held main-keyboard Enter's.
+        let is_activation_key = code == "Enter" || code == "NumpadEnter" || code == "Space";
 
         // `InputRouter`'s own `key_ownership` has no concept of either
         // this controller's own Enter/Space activation, or a modal's own
@@ -728,6 +759,50 @@ mod tests {
         assert!(repeat.routed.is_consumed());
         let release = dialog.route_keyboard("Enter", false, false);
         assert!(release.routed.is_consumed());
+    }
+
+    // Regression coverage for PR #621 review round 6.
+
+    #[test]
+    fn numpad_enter_activates_the_trapped_control_too() {
+        let mut dialog = opened();
+        dialog.route_keyboard("Tab", true, false);
+        assert_eq!(dialog.router.trapped_focus_node(), Some(ok_node()));
+
+        // The numeric keypad's own Enter is a distinct DOM code from the
+        // main keyboard's — it must still activate whichever control the
+        // Tab trap sits on, the same as "Enter" or "Space" does.
+        let press = dialog.route_keyboard("NumpadEnter", true, false);
+        assert!(press.routed.is_consumed());
+        assert_eq!(dialog.take_result(), Some(true));
+        assert!(!dialog.is_open());
+
+        let repeat = dialog.route_keyboard("NumpadEnter", true, true);
+        assert!(repeat.routed.is_consumed());
+        let release = dialog.route_keyboard("NumpadEnter", false, false);
+        assert!(release.routed.is_consumed());
+    }
+
+    #[test]
+    fn numpad_enter_and_main_enter_track_their_own_identity_independently() {
+        let mut dialog = opened();
+        dialog.route_keyboard("Tab", true, false);
+        assert_eq!(dialog.router.trapped_focus_node(), Some(ok_node()));
+
+        // Activate via the main keyboard's Enter — "Enter" (not
+        // "NumpadEnter") is what lands in `swallowed_keys`.
+        let press = dialog.route_keyboard("Enter", true, false);
+        assert!(press.routed.is_consumed());
+        assert_eq!(dialog.take_result(), Some(true));
+        assert!(!dialog.is_open());
+
+        // A fresh, unrelated "NumpadEnter" press afterwards must not be
+        // mistaken for a repeat of "Enter"'s own swallowed record —
+        // `code` itself keys `swallowed_keys`, not a normalized "this is
+        // an Enter-like key" bucket (review round 6's own "don't just
+        // alias it to Enter" instruction).
+        let numpad_fresh = dialog.route_keyboard("NumpadEnter", true, false);
+        assert!(!numpad_fresh.routed.is_consumed());
     }
 
     #[test]

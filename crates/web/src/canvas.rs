@@ -451,6 +451,20 @@ struct CanvasApp {
     /// the `shadcn-parity` fixture's `?testConfirmDialog=1` scenario are
     /// this PR's own proof of use.
     confirm_dialog: ConfirmDialogController,
+    /// The `pointer_id` that owns `confirm_dialog`'s current in-flight
+    /// gesture — `Some` from a press it's consumed while the dialog was
+    /// open until the matching release, mirroring
+    /// [`CanvasApp::drag_pointer_id`]'s own shape (review round 6, #385).
+    /// `ConfirmDialogController`'s own private `InputRouter` has no
+    /// pointer-identity concept at all (its `PointerState` tracks one
+    /// armed node, full stop) — with two simultaneous touches, one
+    /// pressing OK and a second then moving onto OK and releasing would
+    /// otherwise fire OK's click for the *second* touch's release, before
+    /// the first touch (the one that actually armed it) has released at
+    /// all. A press from any pointer other than the one already recorded
+    /// here is rejected outright before it ever reaches `confirm_dialog`
+    /// — see [`CanvasApp::on_pointer_down`]'s own doc.
+    confirm_dialog_pointer_id: Option<i32>,
 }
 
 /// A focused `TextField`'s `(value, caret, anchor)` at some prior point in
@@ -1112,8 +1126,13 @@ impl CanvasApp {
             // `confirm_dialog`'s own stale gesture the same way, via
             // `route_focus_lost` (clears `gesture_owned` without touching
             // anything else), and let this move fall through normally
-            // rather than swallowing it too.
+            // rather than swallowing it too. Settling it here is the
+            // same "a release happened that we never saw" signal for
+            // `confirm_dialog_pointer_id` too (review round 6) — nothing
+            // else will ever clear it for this orphaned gesture
+            // otherwise.
             self.confirm_dialog.route_focus_lost();
+            self.confirm_dialog_pointer_id = None;
         }
         self.pointer.update_cursor_raw(x, y);
         if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
@@ -1160,9 +1179,29 @@ impl CanvasApp {
         // `dialog_was_open` is already `false` by then.
         let dialog_was_open = self.confirm_dialog.is_open();
         self.confirm_dialog.route_cursor_moved(x, y);
+        // #385 review round 6: a press from a pointer other than the one
+        // that already owns `confirm_dialog`'s in-flight gesture must
+        // never reach it at all — forwarding it would re-arm/re-decide
+        // the dialog's own single-pointer state machine against the
+        // *wrong* touch's position, corrupting whatever the owning
+        // pointer already armed (e.g. a second touch pressing OK while a
+        // first touch's own press against OK is still held). Swallowed
+        // the same as any other dialog-owned event — a modal still
+        // blocks everything underneath — just without ever calling
+        // `route_pointer_input` for it. See
+        // [`CanvasApp::confirm_dialog_pointer_id`]'s own doc.
+        if !pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            if dialog_was_open {
+                self.rebuild_and_render();
+            }
+            return;
+        }
         let dialog_outcome = self
             .confirm_dialog
             .route_pointer_input(true, self.device_pixel_ratio);
+        if dialog_was_open {
+            self.confirm_dialog_pointer_id = Some(pointer_id);
+        }
         if dialog_was_open || dialog_outcome.routed.is_consumed() {
             self.rebuild_and_render();
             return;
@@ -1225,9 +1264,26 @@ impl CanvasApp {
         // site's comment.
         let dialog_was_open = self.confirm_dialog.is_open();
         self.confirm_dialog.route_cursor_moved(x, y);
+        // #385 review round 6: same reasoning as `on_pointer_down`'s own
+        // — a release from a pointer other than the one that owns
+        // `confirm_dialog`'s in-flight gesture must never reach it
+        // either, or a second touch releasing over OK/Cancel could fire
+        // its click before the pointer that actually pressed it has
+        // released at all.
+        if !pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            if dialog_was_open {
+                self.rebuild_and_render();
+            }
+            return;
+        }
         let dialog_outcome = self
             .confirm_dialog
             .route_pointer_input(false, self.device_pixel_ratio);
+        // A release always ends this pointer's ownership of the
+        // gesture, win or lose — same as `InputRouter::route_pointer_
+        // input`'s own release branch terminates `gesture_owned`
+        // unconditionally.
+        self.confirm_dialog_pointer_id = None;
         if dialog_was_open || dialog_outcome.routed.is_consumed() {
             self.rebuild_and_render();
             return;
@@ -1832,6 +1888,9 @@ impl CanvasApp {
         // (a still-held mouse button's eventual release may never reach
         // this host once focus is gone).
         self.confirm_dialog.route_focus_lost();
+        // Review round 6, #385: same reasoning — whichever pointer (if
+        // any) owned the gesture this just cancelled no longer does.
+        self.confirm_dialog_pointer_id = None;
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             // #457: no fade to animate into idle chrome on a canvas blur.
             self.focus_ring_fade_anchor_ms = None;
@@ -2659,7 +2718,12 @@ fn text_field_release_focus_target(
 /// pointer (multi-touch, pen+touch) trying to interact with a drag some
 /// other pointer owns — split out, same rationale as
 /// [`text_field_release_focus_target`], so this decision is testable
-/// without a `CanvasApp`.
+/// without a `CanvasApp`. Generic in its own two plain arguments despite
+/// the name — [`CanvasApp::on_pointer_down`] reuses it unchanged for
+/// [`CanvasApp::confirm_dialog_pointer_id`]'s own single-owner gating
+/// too (review round 6, #385): "may this pointer drive the thing this
+/// `Option<i32>` already tracks ownership of" is the same question
+/// either way.
 fn pointer_may_drive_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
     drag_pointer_id.is_none_or(|owner| owner == pointer_id)
 }
@@ -3376,6 +3440,15 @@ impl CanvasHandle {
             .confirm_dialog
             .debug_gesture_owned_after_close()
     }
+
+    /// Test/debug introspection only (#385 review round 6) — see
+    /// `mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_ok_rect_csv`'s own doc. Empty string (rather than a panic)
+    /// before `canvas_start` has mounted, same convention as
+    /// `debug_is_armed`.
+    pub fn debug_confirm_dialog_ok_rect(&self) -> String {
+        self.inner.borrow().confirm_dialog.debug_ok_rect_csv()
+    }
 }
 
 /// Mount a WebGPU canvas app (#277): negotiate a WebGPU adapter/device
@@ -3581,6 +3654,7 @@ pub async fn mount(
         // has an `Rc<RefCell<_>>` of its own to point back to.
         self_weak: Weak::new(),
         confirm_dialog: ConfirmDialogController::new(),
+        confirm_dialog_pointer_id: None,
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().self_weak = Rc::downgrade(&app);

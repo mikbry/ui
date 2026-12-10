@@ -289,7 +289,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -1051,6 +1051,42 @@
             String(!wheelNotPrevented);
           document.documentElement.dataset.confirmDialogWheelOffsetUnchanged =
             String(debug_scroll_offset_sum() === offsetBeforeWheel);
+
+          // Review round 6 (#385 PR review): two simultaneous touches --
+          // one presses OK, a different one later moves onto OK and
+          // releases there -- must not let the *second* touch's release
+          // confirm the dialog before the pointer that actually pressed
+          // OK has released. `debug_confirm_dialog_ok_rect` (test-only)
+          // exposes OK's own logical rect so this can click it for real,
+          // rather than through Tab+Enter/Space, which never exercises
+          // pointer identity at all. Reopening replaces whatever round
+          // 5 left open (review round 4's own fix) with a known-clean
+          // state.
+          debug_open_confirm_dialog('Are you sure?');
+          const [okX, okY, okW, okH] = debug_confirm_dialog_ok_rect().split(',').map(Number);
+          const okClientX = rect.left + okX + okW / 2;
+          const okClientY = rect.top + okY + okH / 2;
+          const PRESSING_TOUCH = 101, OTHER_TOUCH = 202;
+          const touchEvent = (type, pointerId, extra = {}) => canvas.dispatchEvent(
+            new PointerEvent(type, {
+              pointerId, clientX: okClientX, clientY: okClientY,
+              button: 0, bubbles: true, ...extra,
+            }),
+          );
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          // A second, unrelated touch moves onto OK and releases there --
+          // before the fix, this alone fired OK's click.
+          touchEvent('pointermove', OTHER_TOUCH, { buttons: 1 });
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogForeignReleaseIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogForeignReleaseResult =
+            debug_confirm_dialog_result();
+          // Only the pointer that actually pressed OK releasing fires
+          // the click.
+          touchEvent('pointerup', PRESSING_TOUCH);
+          document.documentElement.dataset.confirmDialogOwningReleaseResult =
+            debug_confirm_dialog_result();
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));

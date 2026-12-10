@@ -898,6 +898,20 @@ mod canvas_demo {
         })
     }
 
+    /// Test/debug introspection only (#385 review round 6) — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_confirm_dialog_ok_rect`].
+    /// Empty string (rather than a panic) before `canvas_start` has
+    /// mounted, same convention as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn debug_confirm_dialog_ok_rect() -> String {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|h| h.debug_confirm_dialog_ok_rect())
+                .unwrap_or_default()
+        })
+    }
+
     /// Reads `?<name>=` from the page's own URL — same `?theme=` query
     /// param `mikui.html`/`shadcn.html` read on load (see `index.html`'s
     /// `src="./mikui.html?theme=light"`). This pane's own initial theme

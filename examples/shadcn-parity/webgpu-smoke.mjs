@@ -1093,6 +1093,23 @@ try {
       throw new Error(`expected the covered ScrollArea's own offset to stay put while the dialog is open, got data-confirm-dialog-wheel-offset-unchanged="${wheelOffsetUnchanged}"\n${dom}`);
     }
     console.log('PASS: wheel input over a dialog-covered ScrollArea stays fully inert while the dialog is open');
+
+    // Review round 6 (#385 PR review): a second, unrelated touch
+    // releasing over OK must not confirm the dialog before the pointer
+    // that actually pressed OK has released.
+    const foreignReleaseIsOpen = dataAttr(dom, 'confirm-dialog-foreign-release-is-open');
+    if (foreignReleaseIsOpen !== 'true') {
+      throw new Error(`expected an unrelated pointer's release over OK to leave the dialog open, got data-confirm-dialog-foreign-release-is-open="${foreignReleaseIsOpen}"\n${dom}`);
+    }
+    const foreignReleaseResult = dataAttr(dom, 'confirm-dialog-foreign-release-result');
+    if (foreignReleaseResult !== '') {
+      throw new Error(`expected an unrelated pointer's release over OK to fire no result, got data-confirm-dialog-foreign-release-result="${foreignReleaseResult}"\n${dom}`);
+    }
+    const owningReleaseResult = dataAttr(dom, 'confirm-dialog-owning-release-result');
+    if (owningReleaseResult !== 'ok') {
+      throw new Error(`expected the pointer that actually pressed OK to fire the "ok" result on its own release, got data-confirm-dialog-owning-release-result="${owningReleaseResult}"\n${dom}`);
+    }
+    console.log('PASS: an unrelated pointer releasing over OK does not confirm the dialog before the pressing pointer releases');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');
