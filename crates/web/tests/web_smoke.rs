@@ -173,6 +173,31 @@ fn badge_lowers_into_runtime_as_a_custom_badge_node() {
 }
 
 #[test]
+fn a_node_s_transform_set_through_apptree_is_visible_on_the_lowered_node() {
+    // #267: `mikui-web`'s DOM rendering reads `Node::transform` directly
+    // (see `render::transform_css`'s own unit tests for the CSS it
+    // produces) — this proves the value a host sets via
+    // `AppTree::set_rotation`/`set_scale`/`set_opacity` actually lands on
+    // the same node `render_node` would read, through the same lowering
+    // path `render_tree` consumes (DOM construction itself needs a real
+    // browser — see the module doc).
+    let mut core = mikui_core::components::Mikui::new().child(Text::new("needle"));
+    let text_id = core.tree().get(core.tree().root()).unwrap().children[0];
+
+    assert!(core.tree().get(text_id).unwrap().transform.is_identity());
+
+    core.tree_mut().set_rotation(text_id, 1.25);
+    core.tree_mut().set_scale(text_id, 0.5);
+    core.tree_mut().set_opacity(text_id, 0.75);
+
+    let transform = core.tree().get(text_id).unwrap().transform;
+    assert_eq!(transform.rotation, 1.25);
+    assert_eq!(transform.scale, 0.5);
+    assert_eq!(transform.opacity, 0.75);
+    assert!(!transform.is_identity());
+}
+
+#[test]
 fn text_field_lowers_into_runtime_with_its_props() {
     // #312: exercised through the same lowering path `render_tree`
     // consumes — DOM construction itself needs a real browser (see the

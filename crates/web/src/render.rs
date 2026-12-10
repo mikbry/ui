@@ -292,6 +292,16 @@ fn render_node(
             registry.render_custom_node(document, type_name, props, tree)?
         }
     };
+    // #267: applied uniformly after the `NodeKind` match (every arm's own
+    // element, not re-derived per kind) rather than threaded into each arm
+    // above — a node's rotation/scale/opacity is independent of what kind
+    // of node it is, so there is exactly one place to apply it. `None` for
+    // the identity transform every node starts with, so an untransformed
+    // node gets no `style` attribute at all — zero behavior change for
+    // every tree that never calls `set_rotation`/`set_scale`/`set_opacity`.
+    if let Some(css) = transform_css(&node.transform) {
+        element.set_attribute("style", &css)?;
+    }
     Ok(element)
 }
 
@@ -749,6 +759,131 @@ fn sync_segmented_select(
         owner.borrow_mut().mark_dirty();
     }
     ctx.drain_emitted();
+}
+
+/// Build `id`'s inline `style` attribute value for its `#267`
+/// rotation/scale/opacity (`None` for the identity transform every node
+/// starts with) — the one deliberate exception to this module's "styling
+/// flows through CSS classes, not inline `style`" convention (ADR 0015).
+/// That convention holds for `padding`/`color`/etc., which are each a
+/// finite, themeable set of utility classes (`p-4`, `bg-primary`, …); a
+/// rotation/scale/opacity set from live host state every frame (a
+/// needle-style indicator with no animation curve, just a value) has no
+/// such finite set to route through — a `rotate-23deg` class generated on
+/// the fly for every distinct angle a host ever sets would just be a less
+/// direct way of writing the same inline style this function builds.
+///
+/// CSS's `rotate()`/`scale()` both default `transform-origin` to the
+/// element's own box center (`50% 50%`), which is exactly the "node's own
+/// laid-out rect center" pivot [`mikui_runtime::Transform`]'s own doc
+/// comment specifies — so this never sets `transform-origin` explicitly;
+/// the browser's default already matches the contract. `rotation` is
+/// already radians (same unit the contract stores), and CSS's `rad` angle
+/// unit takes that value verbatim — no degree conversion needed.
+fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
+    if transform.is_identity() {
+        return None;
+    }
+    let mut css = String::new();
+    if transform.rotation != 0.0 || transform.scale != 1.0 {
+        css.push_str("transform:");
+        if transform.rotation != 0.0 {
+            css.push_str(&format!(" rotate({}rad)", transform.rotation));
+        }
+        if transform.scale != 1.0 {
+            css.push_str(&format!(" scale({})", transform.scale));
+        }
+        css.push(';');
+    }
+    if transform.opacity != 1.0 {
+        if !css.is_empty() {
+            css.push(' ');
+        }
+        css.push_str(&format!("opacity:{};", transform.opacity));
+    }
+    // `is_identity()` already returned early unless at least one field
+    // differs from the default, so one of the two blocks above always ran.
+    debug_assert!(!css.is_empty());
+    Some(css)
+}
+
+#[cfg(test)]
+mod transform_css_tests {
+    use super::transform_css;
+    use mikui_runtime::Transform;
+
+    #[test]
+    fn identity_produces_no_style() {
+        assert_eq!(transform_css(&Transform::default()), None);
+    }
+
+    #[test]
+    fn rotation_only() {
+        let t = Transform {
+            rotation: 1.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(1.5rad);".to_string())
+        );
+    }
+
+    #[test]
+    fn scale_only() {
+        let t = Transform {
+            scale: 2.0,
+            ..Transform::default()
+        };
+        assert_eq!(transform_css(&t), Some("transform: scale(2);".to_string()));
+    }
+
+    #[test]
+    fn opacity_only() {
+        let t = Transform {
+            opacity: 0.5,
+            ..Transform::default()
+        };
+        assert_eq!(transform_css(&t), Some("opacity:0.5;".to_string()));
+    }
+
+    #[test]
+    fn rotation_and_scale_combine_in_one_transform_declaration() {
+        let t = Transform {
+            rotation: 1.0,
+            scale: 0.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(1rad) scale(0.5);".to_string())
+        );
+    }
+
+    #[test]
+    fn rotation_scale_and_opacity_all_combine() {
+        let t = Transform {
+            rotation: 1.0,
+            scale: 2.0,
+            opacity: 0.25,
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(1rad) scale(2); opacity:0.25;".to_string())
+        );
+    }
+
+    #[test]
+    fn negative_rotation_is_preserved() {
+        let t = Transform {
+            rotation: -0.5,
+            ..Transform::default()
+        };
+        assert_eq!(
+            transform_css(&t),
+            Some("transform: rotate(-0.5rad);".to_string())
+        );
+    }
 }
 
 fn render_button(
