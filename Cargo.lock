@@ -1062,6 +1062,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mikui-conformance"
+version = "0.10.0"
+
+[[package]]
 name = "mikui-console"
 version = "0.10.0"
 dependencies = [
@@ -1184,6 +1188,7 @@ name = "mikui-wgpu"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
+ "mikui-conformance",
  "mikui-core",
  "mikui-layout",
  "mikui-runtime",

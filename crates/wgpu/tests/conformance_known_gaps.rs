@@ -1,0 +1,153 @@
+//! First real consumer of `mikui-conformance` (#591): runs
+//! `mikui_wgpu::conformance::conformance_snapshot` (#577) over a fixture
+//! tree and turns its own module doc's prose gap list — "`TextField`
+//! (idle or otherwise), every `hover:`/`active:`/`focus:` override, and
+//! `Text`/`TextField` color" — into a [`mikui_conformance::KnownGaps`]
+//! manifest that's actually checked, instead of only documented.
+//!
+//! Each case below asserts one `NodeSnapshot::theme` field is resolved (a
+//! pass) or left unset (a tracked gap). If a future change resolves one of
+//! the gaps listed here, this test fails with a "stale known gaps" error
+//! until the corresponding entry is removed from `known_gaps()` below —
+//! #591's anti-silent-rot half, same discipline as pretext's own
+//! known-failing-case list.
+
+use mikui_conformance::{CaseResult, KnownGaps, Oracle, Report};
+use mikui_core::components::{Button, Card, Mikui, Text as CoreText, TextField, View};
+use mikui_core::headless::{ButtonVariant, TextVariant};
+use mikui_layout::Size as LayoutSize;
+use mikui_runtime::snapshot::KindSnapshot;
+use mikui_text::BitmapTextSystem;
+use mikui_wgpu::conformance::conformance_snapshot;
+use mikui_wgpu::theme::WgpuTheme;
+use mikui_wgpu::walker::WgpuLeafMeasure;
+
+fn sample_app() -> Mikui {
+    Mikui::new().child(
+        View::new()
+            .class("flex items-center justify-between px-4 h-16")
+            .child(CoreText::new("miklabs/ui").variant(TextVariant::Heading2))
+            .child(Button::new("GitHub").variant(ButtonVariant::Ghost))
+            .child(Button::new("Disabled").disabled(true))
+            .child(Card::new().class("p-6"))
+            .child(TextField::new("placeholder")),
+    )
+}
+
+/// `conformance.rs`'s own module doc's gap list (#577), as a checked
+/// manifest. The reason string is what a `GapCheckError` surfaces if a
+/// gap goes stale.
+fn known_gaps() -> KnownGaps {
+    KnownGaps::new([
+        (
+            "button.disabled.theme",
+            "disabled Button's real idle look is dimmed/composited against \
+             its ambient backdrop — conformance_snapshot tracks no ancestor \
+             state (#577)",
+        ),
+        (
+            "text.color",
+            "Text color depends on ambient ancestor foreground inheritance \
+             — conformance_snapshot's flat per-node callback has none (#577)",
+        ),
+        (
+            "text_field.theme",
+            "TextField idle colors are not attached at all yet — tracked \
+             as a follow-up in conformance.rs's own module doc (#577)",
+        ),
+    ])
+}
+
+fn build_report() -> Report {
+    let app = sample_app();
+    let text_system = BitmapTextSystem::new();
+    let theme = WgpuTheme::default();
+    let measure = WgpuLeafMeasure {
+        theme: &theme,
+        text_system: &text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        viewport_width: 800.0,
+    };
+    let mut snapshot = conformance_snapshot(app.tree(), LayoutSize::new(800.0, 600.0), &measure);
+
+    let mut cases = Vec::new();
+    snapshot.for_each_node_mut(&mut |node| match &node.kind {
+        KindSnapshot::Button {
+            label, disabled, ..
+        } => {
+            let case_id = if *disabled {
+                "button.disabled.theme"
+            } else {
+                "button.enabled.theme"
+            };
+            cases.push(if node.theme.is_some() {
+                CaseResult::pass(case_id)
+            } else {
+                CaseResult::fail(
+                    case_id,
+                    format!("Button {label:?} (disabled={disabled}) has no theme attached"),
+                )
+            });
+        }
+        KindSnapshot::Card => {
+            cases.push(if node.theme.is_some() {
+                CaseResult::pass("card.theme")
+            } else {
+                CaseResult::fail("card.theme", "Card has no theme attached")
+            });
+        }
+        KindSnapshot::Text { content, .. } => {
+            let has_color = node.theme.is_some_and(|t| t.text.is_some());
+            cases.push(if has_color {
+                CaseResult::pass("text.color")
+            } else {
+                CaseResult::fail(
+                    "text.color",
+                    format!("Text {content:?} has no resolved color"),
+                )
+            });
+        }
+        KindSnapshot::TextField { .. } => {
+            cases.push(if node.theme.is_some() {
+                CaseResult::pass("text_field.theme")
+            } else {
+                CaseResult::fail("text_field.theme", "TextField has no theme attached")
+            });
+        }
+        _ => {}
+    });
+
+    Report::new(
+        Oracle {
+            id: "wgpu-theme-resolution",
+            version: "mikui-wgpu WgpuTheme::default()",
+            source: "crates/wgpu/src/theme.rs",
+        },
+        cases,
+    )
+}
+
+#[test]
+fn conformance_snapshot_matches_its_own_documented_known_gaps() {
+    let report = build_report();
+    if let Err(err) = known_gaps().check(&report) {
+        panic!("{err}\n\nfull coverage table:\n{}", report.coverage_table());
+    }
+}
+
+#[test]
+fn an_enabled_buttons_theme_and_a_cards_theme_are_not_known_gaps() {
+    // Sanity check that the manifest isn't vacuously satisfied by every
+    // case failing — these two are expected to pass outright.
+    let report = build_report();
+    assert!(report
+        .cases
+        .iter()
+        .any(|c| c.case_id == "button.enabled.theme" && c.passed));
+    assert!(report
+        .cases
+        .iter()
+        .any(|c| c.case_id == "card.theme" && c.passed));
+}
