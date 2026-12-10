@@ -325,4 +325,66 @@ mod tests {
         let dark = extract_block(css, ".dark");
         assert_matches_pinned_block(&ColorTokens::dark(), dark, "dark");
     }
+
+    // --- mikui-conformance (#591) consumer ---------------------------------
+    //
+    // Re-runs the same two drift tests above as a `mikui_conformance::Report`
+    // checked through `KnownGaps`, so this crate's own ad hoc pin/extract/
+    // compare pattern (the two tests above) is also exercised through the
+    // shared harness — proving its `Oracle`/`Report`/`KnownGaps` types fit a
+    // real pinned external oracle (`tokens.css`), not only
+    // `mikui-wgpu::conformance`'s own extraction coverage (see that crate's
+    // `tests/conformance_known_gaps.rs`).
+
+    #[test]
+    fn light_and_dark_tokens_as_a_mikui_conformance_report_has_no_known_gaps() {
+        use mikui_conformance::{CaseResult, KnownGaps, Oracle, Report};
+
+        let css = include_str!("../../../examples/shadcn-parity/tokens.css");
+        let mut cases = Vec::new();
+        for (block_name, selector, tokens) in [
+            ("light", ":root", ColorTokens::light()),
+            ("dark", ".dark", ColorTokens::dark()),
+        ] {
+            let block = extract_block(css, selector);
+            let vars = oklch_vars(block);
+            for (field_name, css_name) in COLOR_TOKEN_FIELDS {
+                let case_id = format!("{block_name}.{field_name}");
+                match vars.iter().find(|(name, _)| name == css_name) {
+                    Some((_, css_value)) => {
+                        let field_value = tokens.get(field_name).unwrap();
+                        if field_value == *css_value {
+                            cases.push(CaseResult::pass(case_id));
+                        } else {
+                            cases.push(CaseResult::fail(
+                                case_id,
+                                format!(
+                                    "ColorTokens::{block_name}().{field_name} = {field_value:?}, \
+                                     tokens.css --{css_name} = {css_value:?}"
+                                ),
+                            ));
+                        }
+                    }
+                    None => cases.push(CaseResult::fail(
+                        case_id,
+                        format!("no --{css_name} found in tokens.css's {block_name} block"),
+                    )),
+                }
+            }
+        }
+
+        let report = Report::new(
+            Oracle {
+                id: "shadcn-ui-tokens",
+                version: "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+                source: "examples/shadcn-parity/tokens.css",
+            },
+            cases,
+        );
+        // No known gaps: every ColorTokens field is expected to match
+        // tokens.css exactly, same as the two drift tests above.
+        if let Err(err) = KnownGaps::new([]).check(&report) {
+            panic!("{err}\n\nfull coverage table:\n{}", report.coverage_table());
+        }
+    }
 }

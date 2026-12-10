@@ -11,6 +11,7 @@ members = [
     "crates/vector2d-wgpu",      # Native WGPU adapter for Slug glyph blobs (Sprint 7, #66)
     "crates/vector2d-svg",      # Sanitized-subset SVG parser + mikui-vector2d lowering (#201)
     "crates/wgpu",             # WGPU-facing scene primitives and declarative builders
+    "crates/conformance",      # Shared pin-oracle/extract/gen-tests/track-gaps harness (#591)
     "crates/hud",              # Second-class, host-reusable HUD plumbing (ADR 0013, #290)
     "crates/web",              # Web/WASM renderer
     "crates/console",          # Terminal/TUI renderer
@@ -56,6 +57,7 @@ default-members = [
     "crates/vector2d",
     "crates/vector2d-svg",
     "crates/wgpu",
+    "crates/conformance",
     "crates/hud",
     "crates/web",
     "crates/console",
