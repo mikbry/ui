@@ -197,6 +197,26 @@ pub struct HitTestEntry {
     /// [`crate::pointer::hit_test`] (the `pub(crate)` helper it delegates
     /// to applies this field directly).
     pub clip_rect: Option<Rect>,
+    /// The rect [`crate::pointer::dispatch_custom_click`]'s position-
+    /// mapping arms (`"segmented_select"`'s `segment_index_at`,
+    /// `"slider"`'s `fraction_at`) should measure a click/drag position
+    /// against, when it differs from this entry's own hit-test `rect` —
+    /// `None` means use `rect` itself, the common case (and the only case
+    /// before #637). `bridge::builtins::SliderRenderer` is the one
+    /// renderer that sets this: review found a thumb that visually
+    /// overhangs the track at its min/max positions (half the thumb's own
+    /// diameter past either end) was still hit-tested against a `rect` no
+    /// wider than the track, so pressing the visible far half of an
+    /// at-the-end thumb registered no hit at all (#637). Widening `rect`
+    /// itself to the thumb's full extent fixes that, but `rect` is also
+    /// what [`crate::pointer::dispatch_custom_click`] measures the
+    /// resulting *value* against — widening it there too would shift
+    /// every click's fraction by however far hit-testing was widened to
+    /// reach the thumb, not just the ones that actually land in the
+    /// overhang. `value_rect` carries the *track's* own, unwidened
+    /// geometry instead, so `rect` can grow for hit-testing without
+    /// disturbing what a press at any given x position resolves to.
+    pub value_rect: Option<Rect>,
 }
 
 /// Per-node layout snapshot captured during the walk. The bridge
@@ -2633,6 +2653,7 @@ fn render_button(
         disabled: button.disabled,
         corner_radii,
         clip_rect: None,
+        value_rect: None,
     });
     if !button.disabled {
         let hit_rect = rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
@@ -2647,6 +2668,7 @@ fn render_button(
                 disabled: false,
                 corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
+                value_rect: None,
             });
         }
     }
@@ -2877,6 +2899,7 @@ fn render_text_field(
         disabled: field.disabled,
         corner_radii: CornerRadii::all(style.corner_radius),
         clip_rect: None,
+        value_rect: None,
     });
 
     layouts.push(NodeLayout {

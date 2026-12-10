@@ -1409,7 +1409,8 @@ impl CanvasApp {
             Some(NodeKind::Custom { type_name, .. }) if type_name == "slider" => {}
             _ => return None,
         }
-        let rect = self.hit_tests.iter().find(|e| e.node == node_id)?.rect;
+        let entry = self.hit_tests.iter().find(|e| e.node == node_id)?;
+        let rect = entry.value_rect.unwrap_or(entry.rect);
         dispatch_custom_click(self.core.tree_mut(), node_id, rect, cursor);
         Some(node_id)
     }
@@ -1433,7 +1434,7 @@ impl CanvasApp {
             .hit_tests
             .iter()
             .find(|e| e.node == node_id)
-            .map(|e| e.rect)
+            .map(|e| e.value_rect.unwrap_or(e.rect))
         else {
             self.slider_drag = None;
             return false;
@@ -1900,11 +1901,15 @@ impl CanvasApp {
         // `mark_dirty`/redraw bookkeeping needed here (unlike the native
         // version): the caller always calls `rebuild_and_render` after a
         // release regardless of whether an action fired.
-        let action_id =
-            match dispatch_custom_click(self.core.tree_mut(), click.node, click.rect, cursor) {
-                Some(action_id) => action_id,
-                None => click.action,
-            };
+        let action_id = match dispatch_custom_click(
+            self.core.tree_mut(),
+            click.node,
+            click.value_rect.unwrap_or(click.rect),
+            cursor,
+        ) {
+            Some(action_id) => action_id,
+            None => click.action,
+        };
         let Some(action_id) = action_id else {
             return;
         };
@@ -4426,6 +4431,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();
@@ -4471,6 +4477,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();

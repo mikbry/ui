@@ -405,6 +405,10 @@ pub struct ClickHit {
     pub node: NodeId,
     pub action: Option<ActionId>,
     pub rect: Rect,
+    /// Copied straight from the matched [`HitTestEntry`]'s own
+    /// `value_rect` — see that field's doc. `None` means a caller
+    /// computing a click position should measure against `rect` itself.
+    pub value_rect: Option<Rect>,
 }
 
 /// Reverse paint-order hit-test. Iterates `hit_entries` from the end
@@ -429,6 +433,7 @@ pub fn hit_test(hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit>
             node: entry.node,
             action: entry.action,
             rect: entry.rect,
+            value_rect: entry.value_rect,
         })
 }
 
@@ -565,6 +570,7 @@ mod tests {
             action,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }
     }
 
@@ -928,6 +934,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = crate::theme::WgpuTheme::default();
@@ -988,6 +995,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = crate::theme::WgpuTheme::default();
@@ -1037,6 +1045,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = crate::theme::WgpuTheme::default();
@@ -1070,6 +1079,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         assert!(text_field_caret_hit(
             disabled_app.tree_mut(),
@@ -1111,6 +1121,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         assert_eq!(
             cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
@@ -1138,6 +1149,7 @@ mod tests {
             disabled: true,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         assert_eq!(
             cursor_for_hit(disabled_app.tree_mut(), &hits, Point::new(50.0, 10.0)),
@@ -1162,6 +1174,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         assert_eq!(
             cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
@@ -1181,6 +1194,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         assert_eq!(
             cursor_for_hit(app.tree(), &hits, Point::new(50.0, 10.0)),
@@ -1205,6 +1219,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
 
         let mut p = PointerState::new();

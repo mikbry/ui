@@ -656,6 +656,7 @@ pub mod builtins {
                 disabled,
                 corner_radii: CornerRadii::all(regions.hit_rect.size.height * 0.5),
                 clip_rect: None,
+                value_rect: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -774,6 +775,7 @@ pub mod builtins {
                 disabled,
                 corner_radii: CornerRadii::all(style.track_corner_radius),
                 clip_rect: None,
+                value_rect: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -782,14 +784,16 @@ pub mod builtins {
 
     /// Built-in `Slider` renderer (#580/#598). Like [`ToggleRenderer`]/
     /// [`SegmentedSelectRenderer`], this is interactive: it registers one
-    /// whole-track [`HitTestEntry`] with `action: None` — a `Slider` has
-    /// no action to fire at all (see `mikui_core::components::Slider`'s
-    /// own doc), so unlike `SegmentedSelect` there is no later-resolved
-    /// action to leave `None` *for*, only ever a value write-back through
-    /// `WgpuApp::begin_slider_drag`/`update_slider_drag` (press-and-hold
-    /// drag) or `pointer::dispatch_custom_click`'s `"slider"` arm
-    /// (click-to-position, also what `mikui-web`'s canvas mode gets,
-    /// since it has no drag-tracking of its own yet). Props:
+    /// [`HitTestEntry`] (widened to the thumb's full visual extent at
+    /// either end, #637 — see its own `value_rect` doc) with `action:
+    /// None` — a `Slider` has no action to fire at all (see
+    /// `mikui_core::components::Slider`'s own doc), so unlike
+    /// `SegmentedSelect` there is no later-resolved action to leave `None`
+    /// *for*, only ever a value write-back through `WgpuApp::
+    /// begin_slider_drag`/`update_slider_drag` (press-and-hold drag) or
+    /// `pointer::dispatch_custom_click`'s `"slider"` arm (click-to-
+    /// position, also what `mikui-web`'s canvas mode gets, since it has
+    /// no drag-tracking of its own yet). Props:
     ///
     /// - `min`, `max`, `step`, `value` (number) — see
     ///   `mikui_core::components::Slider`'s own doc
@@ -865,13 +869,42 @@ pub mod builtins {
 
             let regions = crate::components::slider(ctx.scene, track_rect, fraction, &style);
 
+            // The thumb's own paint position (`components::slider`'s
+            // `thumb_center_x = track_rect.origin.x + track_rect.size.width
+            // * fraction`) puts its center exactly on the track's edge at
+            // fraction 0.0/1.0, so half its diameter overhangs the track
+            // on either side — `regions.hit_rect` is track-width, not
+            // thumb-width, so a press on the *visible* far half of an
+            // at-the-end thumb used to land outside it entirely and
+            // register no hit (#637 review). Widen `rect` by that same
+            // half-diameter on both sides so the full visible thumb is
+            // always reachable, at every fraction. `value_rect` keeps
+            // `track_rect`'s own, unwidened geometry — see its own doc on
+            // `HitTestEntry` for why: `rect` is also what
+            // `pointer::dispatch_custom_click` would otherwise measure the
+            // resulting *value* against, and widening that too would shift
+            // every click's fraction, not just ones landing in the
+            // overhang.
+            let thumb_overhang = style.thumb_diameter * 0.5;
+            let touch_rect = Rect::new(
+                Point::new(
+                    regions.hit_rect.origin.x - thumb_overhang,
+                    regions.hit_rect.origin.y,
+                ),
+                Size::new(
+                    regions.hit_rect.size.width + style.thumb_diameter,
+                    regions.hit_rect.size.height,
+                ),
+            );
+
             ctx.hits.push(HitTestEntry {
-                rect: regions.hit_rect,
+                rect: touch_rect,
                 node: node.id,
                 action: None,
                 disabled,
                 corner_radii: CornerRadii::all(style.track_corner_radius),
                 clip_rect: None,
+                value_rect: Some(track_rect),
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -1588,11 +1621,16 @@ mod tests {
         // is painted at *full* height (a thin track with a larger thumb
         // overlapping it, not a track as tall as the whole hit box) —
         // the renderer must center a thin `SLIDER_TRACK_HEIGHT_PX` track
-        // inside the `height`-tall box, so the resulting `hit_rect`
-        // (`track_rect` height + `SliderStyle::hit_padding` on both
-        // sides) lands exactly on the box `measure_custom` reserved,
-        // neither overflowing into neighbouring rows nor leaving dead
-        // space a click can't land in.
+        // inside the `height`-tall box, so the resulting hit entry's
+        // vertical extent (`track_rect` height + `SliderStyle::hit_padding`
+        // on both sides) lands exactly on the box `measure_custom`
+        // reserved, neither overflowing into neighbouring rows nor
+        // leaving dead space a click can't land in. #637 review: the
+        // *horizontal* extent is wider than that box by the thumb's own
+        // overhang at each end (see `HitTestEntry::value_rect`'s doc) —
+        // `value_rect` carries the box's own unwidened track geometry so
+        // `dispatch_custom_click`'s value math is unaffected by that
+        // widening.
         let registry = WgpuRendererRegistry::with_defaults();
         let mut tree = AppTree::new();
         let node_id = dummy_custom_node(&mut tree, "slider");
@@ -1625,16 +1663,29 @@ mod tests {
         assert_eq!(hits[0].node, node_id);
         assert_eq!(hits[0].action, None, "a slider never has an action to fire");
         assert!(!hits[0].disabled);
+        let thumb_overhang = theme.slider().thumb_diameter * 0.5;
         assert_eq!(
             hits[0].rect,
             crate::types::Rect::new(
-                crate::types::Point::new(5.0, 10.0),
+                crate::types::Point::new(5.0 - thumb_overhang, 10.0),
                 Size::new(
-                    crate::components::SLIDER_WIDTH_PX,
+                    crate::components::SLIDER_WIDTH_PX + thumb_overhang * 2.0,
                     crate::components::SLIDER_HEIGHT_PX
                 )
             ),
-            "the hit rect must match the box measure_custom reserved exactly"
+            "the hit rect must match the box measure_custom reserved, widened to the \
+             thumb's own overhang on each side (#637)"
+        );
+        assert_eq!(
+            hits[0].value_rect,
+            Some(crate::types::Rect::new(
+                crate::types::Point::new(5.0, 18.0),
+                Size::new(
+                    crate::components::SLIDER_WIDTH_PX,
+                    crate::components::SLIDER_TRACK_HEIGHT_PX
+                )
+            )),
+            "value_rect must carry the unwidened track geometry, not the widened hit rect"
         );
         assert!(
             scene.primitives.iter().any(|p| matches!(
@@ -1649,6 +1700,73 @@ mod tests {
             cursor_y,
             10.0 + crate::components::SLIDER_HEIGHT_PX,
             "slider must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn slider_at_max_hit_tests_the_thumbs_overhanging_half_and_still_resolves_the_real_value() {
+        // #637 review repro: pressing inside the visible right half of a
+        // max-position thumb used to produce no hit at all, since the old
+        // `hit_rect` was exactly track-width (never wider, to include the
+        // thumb's own overhang) — making the far half of an at-the-end
+        // thumb permanently undraggable. Drives the actual
+        // `hit_test`/`dispatch_custom_click` pair a real press/drag uses
+        // (not just inspecting the pushed `HitTestEntry` fields in
+        // isolation, like the test just above), at a cursor position past
+        // the *old*, unwidened right edge but still within the thumb's
+        // real painted circle.
+        // Built through the real `mikui_core::components::Slider` (not
+        // `dummy_custom_node`'s empty props), since `dispatch_custom_click`
+        // writes the resolved value back through the *tree* node's own
+        // min/max/step/value — this test needs those to actually be
+        // 0..=10, not whatever `dummy_custom_node` leaves them as.
+        let mut core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Slider::new()
+                .min(0.0)
+                .max(10.0)
+                .value(10.0),
+        );
+        let node_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let tree = core.tree_mut();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props =
+            serde_json::json!({ "min": 0.0, "max": 10.0, "value": 10.0, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(tree, &registry, &mut scene, &theme, &mut hits, &text_system);
+        registry
+            .render_custom_node("slider", &node, &props, &mut ctx)
+            .expect("slider dispatch ok");
+
+        // The track's own right edge sits at x = 5.0 + SLIDER_WIDTH_PX =
+        // 205.0; a thumb at fraction 1.0 is centered exactly there, so its
+        // visible right edge reaches 205.0 + thumb_diameter * 0.5. Press a
+        // few pixels inside that, comfortably past the old track-only
+        // bound but still on the painted thumb.
+        let press_x = 205.0 + theme.slider().thumb_diameter * 0.25;
+        let press =
+            crate::types::Point::new(press_x, 10.0 + crate::components::SLIDER_HEIGHT_PX * 0.5);
+
+        let click = crate::pointer::hit_test(&hits, press)
+            .expect("a press on the thumb's own visible overhang must register a hit (#637)");
+        assert_eq!(click.node, node_id);
+
+        let value_rect = click.value_rect.unwrap_or(click.rect);
+        crate::pointer::dispatch_custom_click(core.tree_mut(), click.node, value_rect, press);
+        let mikui_runtime::NodeKind::Custom { props, .. } = &core.tree().get(node_id).unwrap().kind
+        else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["value"],
+            serde_json::json!(10.0),
+            "a press past the track's own right edge must still clamp to the real max, \
+             not drift past it just because the hit rect was widened to reach the thumb"
         );
     }
 

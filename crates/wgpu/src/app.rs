@@ -1870,7 +1870,7 @@ impl WgpuApp {
             match crate::pointer::dispatch_custom_click(
                 core_mut.tree_mut(),
                 click_hit.node,
-                click_hit.rect,
+                click_hit.value_rect.unwrap_or(click_hit.rect),
                 cursor,
             ) {
                 Some(action_id) => {
@@ -2911,7 +2911,12 @@ impl WgpuApp {
         if !is_slider {
             return false;
         }
-        crate::pointer::dispatch_custom_click(core_mut.tree_mut(), hit.node, hit.rect, cursor);
+        crate::pointer::dispatch_custom_click(
+            core_mut.tree_mut(),
+            hit.node,
+            hit.value_rect.unwrap_or(hit.rect),
+            cursor,
+        );
         drop(core_mut);
         self.slider_drag = Some(hit.node);
         true
@@ -2937,7 +2942,7 @@ impl WgpuApp {
             self.slider_drag = None;
             return false;
         };
-        let rect = entry.rect;
+        let rect = entry.value_rect.unwrap_or(entry.rect);
         let Some(core) = self.core.as_ref() else {
             return false;
         };
@@ -6449,6 +6454,7 @@ mod tests {
                             disabled: false,
                             corner_radii: anchor.corner_radii,
                             clip_rect: anchor.clip_rect,
+                            value_rect: anchor.value_rect,
                         });
                     }
                 }
@@ -8079,6 +8085,7 @@ mod tests {
                     crate::types::Point::new(0.0, 0.0),
                     crate::types::Size::new(0.0, 0.0),
                 ),
+                value_rect: None,
             },
             crate::types::Point::new(0.0, 0.0),
         );
@@ -8475,6 +8482,7 @@ mod tests {
                     crate::types::Point::new(0.0, 0.0),
                     crate::types::Size::new(0.0, 0.0),
                 ),
+                value_rect: None,
             },
             crate::types::Point::new(0.0, 0.0),
         );
