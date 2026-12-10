@@ -8,7 +8,10 @@
 //! low-level escape hatch — see [`crate::Mikui::with_scene`] and ADR
 //! 0006 §"`with_scene` as the retained low-level escape hatch".
 
-#[cfg(not(target_arch = "wasm32"))]
+// #569: previously native-only (`not(wasm32)`-gated) — `theme_toggle_requested`
+// and its setter/getter below use `Cell` unconditionally, matching
+// `platform_host`/`theme_toggle_enabled`'s own "not cfg-gated" shape, so the
+// import must be ungated too now.
 use std::cell::Cell;
 use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
