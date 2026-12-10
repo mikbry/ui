@@ -2986,7 +2986,6 @@ dependencies = [
  "mikui-wgpu",
  "png",
  "shadcn-parity",
- "showcase-common",
  "wgpu",
 ]
 
