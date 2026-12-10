@@ -801,6 +801,18 @@ fn sync_segmented_select(
 /// the browser's default already matches the contract. `rotation` is
 /// already radians (same unit the contract stores), and CSS's `rad` angle
 /// unit takes that value verbatim — no degree conversion needed.
+///
+/// `opacity` is emitted as `calc(var(--mikui-disabled-opacity, 1) * …)`,
+/// not a plain number (#267 review follow-up): an inline `style` always
+/// outranks a class/pseudo-class rule in specificity, so a disabled
+/// `Button`/`TextField`'s own CSS dim (`styles.css`'s `button.btn:disabled`/
+/// `.text-field:disabled`, which set that same custom property rather than
+/// `opacity` directly for exactly this reason) would otherwise be replaced
+/// outright by this inline value instead of multiplying with it — e.g.
+/// nudging a disabled control's `set_opacity` from `1.0` to `0.99` would
+/// make it read back *more* opaque than its disabled dim alone, not
+/// slightly less. `var(..., 1)`'s fallback keeps this a no-op multiply on
+/// every element that carries no such custom property.
 fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
     if transform.is_identity() {
         return None;
@@ -820,7 +832,10 @@ fn transform_css(transform: &mikui_runtime::Transform) -> Option<String> {
         if !css.is_empty() {
             css.push(' ');
         }
-        css.push_str(&format!("opacity:{};", transform.opacity));
+        css.push_str(&format!(
+            "opacity:calc(var(--mikui-disabled-opacity, 1) * {});",
+            transform.opacity
+        ));
     }
     // `is_identity()` already returned early unless at least one field
     // differs from the default, so one of the two blocks above always ran.
@@ -865,7 +880,10 @@ mod transform_css_tests {
             opacity: 0.5,
             ..Transform::default()
         };
-        assert_eq!(transform_css(&t), Some("opacity:0.5;".to_string()));
+        assert_eq!(
+            transform_css(&t),
+            Some("opacity:calc(var(--mikui-disabled-opacity, 1) * 0.5);".to_string())
+        );
     }
 
     #[test]
@@ -890,7 +908,10 @@ mod transform_css_tests {
         };
         assert_eq!(
             transform_css(&t),
-            Some("transform: rotate(1rad) scale(2); opacity:0.25;".to_string())
+            Some(
+                "transform: rotate(1rad) scale(2); opacity:calc(var(--mikui-disabled-opacity, 1) * 0.25);"
+                    .to_string()
+            )
         );
     }
 

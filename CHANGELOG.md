@@ -394,7 +394,16 @@ breaking changes can land on minor bumps).
   transformed subtree's opacity as one group (CSS semantics), while
   `mikui-wgpu` multiplies each primitive's own alpha independently, so
   overlapping children under partial opacity can render differently
-  between the two backends. `mikui-console` dims a `Text`/`Image` row
+  between the two backends. The inline opacity is a `calc(var(--mikui-
+  disabled-opacity, 1) * …)` expression, not a plain number (review
+  follow-up): an inline `style` always outranks a class/pseudo-class rule
+  in CSS specificity, so a disabled `Button`/`TextField`'s own CSS dim
+  (`styles.css`'s `button.btn:disabled`/`.text-field:disabled`, which now
+  set that same custom property rather than `opacity` directly) would
+  otherwise be replaced outright by `set_opacity` instead of composing
+  with it — nudging a disabled control's opacity from `1.0` to `0.99` used
+  to render it *more* opaque than its disabled dim alone, and restoring
+  `1.0` made the dim vanish entirely. `mikui-console` dims a `Text`/`Image` row
   (`crossterm::Attribute::Dim`) when the *cascaded* opacity of a node and
   all of its ancestors drops below `1.0` — its only representable piece of
   the primitive; rotation/scale have no terminal-native equivalent. Nested
