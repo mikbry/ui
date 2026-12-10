@@ -6,16 +6,18 @@
 //! Enter/Space — closures register dirty bits via `RuntimeCtx`, the renderer
 //! observes them.
 
+use std::collections::HashMap;
+
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
     style::{Color, StyledContent, Stylize},
 };
 use mikui_core::components::Component;
 use mikui_core::headless::TextEditState;
-use mikui_runtime::{ButtonVariant, ColorRole};
+use mikui_runtime::{ButtonVariant, ColorRole, NodeId};
 
 use crate::app::ConsoleApp;
-use crate::components::{walk_tree, Line, ScrollWindow, Selectable};
+use crate::components::{walk_tree, Line, ScrollAreaPage, ScrollWindow, Selectable};
 use crate::renderer::ConsoleRenderer;
 
 /// Console backend for the shared `mikui-core` component tree.
@@ -28,6 +30,12 @@ pub struct Mikui {
     /// `Vec`, so Up/Down/Enter navigate and activate whichever kind of
     /// control the cursor currently lands on (#189 round 3).
     selectables: Vec<Selectable>,
+    /// Each top-level `ScrollArea` in this frame's walk order, with its
+    /// own clamped page/total-pages (#345) — lets `run()`'s `Tab`/
+    /// `BackTab` handlers cycle `ConsoleApp::focused_scroll_area` without
+    /// re-walking, and `render()` mark the focused one's indicator
+    /// distinctly once there's more than one on screen.
+    scroll_areas: Vec<ScrollAreaPage>,
     /// #312: whether the currently-selected row is in typed-input edit
     /// mode. A `TextField` can't just read arrow keys as "type into
     /// me" — Up/Down/Left/Right are this loop's existing navigation
@@ -59,6 +67,7 @@ impl Mikui {
             core: mikui_core::components::Mikui::new(),
             layout: Vec::new(),
             selectables: Vec::new(),
+            scroll_areas: Vec::new(),
             editing: false,
         })
     }
@@ -73,6 +82,7 @@ impl Mikui {
             core,
             layout: Vec::new(),
             selectables: Vec::new(),
+            scroll_areas: Vec::new(),
             editing: false,
         })
     }
@@ -111,6 +121,7 @@ impl Mikui {
             .position(|s| matches!(s, Selectable::MenuItem(item) if item.initial))
             .unwrap_or(0);
         self.app.set_selected_index(seed);
+        self.sync_focus_from_selection();
 
         self.app.renderer().enter_alt_screen()?;
 
@@ -149,9 +160,11 @@ impl Mikui {
                 Event::Key(KeyEvent { code, .. }) => match code {
                     KeyCode::Left | KeyCode::Up => {
                         self.app.select_prev(self.selectables.len());
+                        self.sync_focus_from_selection();
                     }
                     KeyCode::Right | KeyCode::Down => {
                         self.app.select_next(self.selectables.len());
+                        self.sync_focus_from_selection();
                     }
                     KeyCode::Enter => match self.selectables.get(self.app.selected_index()) {
                         Some(Selectable::TextField(field)) if !field.disabled => {
@@ -167,6 +180,18 @@ impl Mikui {
                     KeyCode::PageUp => {
                         self.app.scroll_page_up();
                         self.build_layout();
+                    }
+                    // #345: move which top-level `ScrollArea` PageUp/
+                    // PageDown targets, independently of the selection
+                    // cursor — the only way to reach a `ScrollArea` with
+                    // no interactive content of its own for the cursor to
+                    // land on. A no-op (focuses the same one area) when
+                    // there's zero or one `ScrollArea`.
+                    KeyCode::Tab => {
+                        self.app.focus_next_scroll_area(&self.scroll_area_order());
+                    }
+                    KeyCode::BackTab => {
+                        self.app.focus_prev_scroll_area(&self.scroll_area_order());
                     }
                     KeyCode::Char('q') | KeyCode::Esc => break,
                     _ => {}
@@ -209,6 +234,31 @@ impl Mikui {
         self.build_layout();
     }
 
+    /// Point `ConsoleApp::focused_scroll_area` at whichever top-level
+    /// `ScrollArea` owns the control the cursor just landed on (#345) —
+    /// the "arrow navigation moves between areas" half of the focus
+    /// model: moving the selection cursor into a sibling area's control
+    /// also moves which area PageUp/PageDown targets, with no `Tab`
+    /// needed. A no-op when the newly-selected control sits outside every
+    /// `ScrollArea`, or there are no selectables at all — `Tab`/`BackTab`
+    /// stay the only way to reach an area with no interactive content for
+    /// the cursor to land on in the first place.
+    fn sync_focus_from_selection(&mut self) {
+        if let Some(area) = self
+            .selectables
+            .get(self.app.selected_index())
+            .and_then(Selectable::scroll_area)
+        {
+            self.app.set_focused_scroll_area(area);
+        }
+    }
+
+    /// This frame's top-level `ScrollArea`s, in walk order — what `Tab`/
+    /// `BackTab` cycle `ConsoleApp::focused_scroll_area` through (#345).
+    fn scroll_area_order(&self) -> Vec<NodeId> {
+        self.scroll_areas.iter().map(|a| a.node).collect()
+    }
+
     /// Apply `edit` to the currently-selected `TextField`'s live
     /// caret/text state — a `TextEditState` built fresh from the node's
     /// current `value`/`caret` via `TextEditState::from_parts`, the same
@@ -241,22 +291,42 @@ impl Mikui {
         self.build_layout();
     }
 
-    /// Whether the current layout contains a `ScrollArea` (#337) — detected
-    /// via its `Line::ScrollIndicator`, the only trace a `ScrollArea`
-    /// leaves in the flattened layout once walked.
+    /// Whether the current layout contains a `ScrollArea` (#337).
     fn has_scroll_area(&self) -> bool {
-        self.layout
-            .iter()
-            .any(|line| matches!(line, Line::ScrollIndicator { .. }))
+        !self.scroll_areas.is_empty()
     }
 
+    /// Re-walk the tree into a fresh `layout`/`selectables`, then put the
+    /// selection cursor back where it belongs (#345).
+    ///
+    /// Per-area paging (#345) means a sibling `ScrollArea` paging to a
+    /// window with a different number of visible controls shifts the flat
+    /// index of every control after it — a plain `clamp_selected_index`
+    /// alone would leave the cursor on *whatever now happens to sit* at
+    /// the old index, not the control the user was actually on. So this
+    /// first captures the current control's stable identity
+    /// (`Selectable::key`), then — once the rebuild's fresh
+    /// `selectables` is in hand — looks that same key up again and
+    /// restores the cursor onto it directly via `ConsoleApp::
+    /// set_selected_index`. Only when that control is gone entirely (it
+    /// was itself paged out) does this fall back to the older
+    /// `clamp_selected_index` behavior: merely keeping the index in
+    /// bounds.
     fn build_layout(&mut self) {
         let (_, height) = self.app.renderer().size();
+        let previous_key = self
+            .selectables
+            .get(self.app.selected_index())
+            .map(Selectable::key);
         let (layout, selectables, stats) =
-            build_layout_for_height(self.core.tree(), self.app.scroll_page(), height);
-        self.app.clamp_scroll_page(stats.max_total_pages);
-        self.app.clamp_selected_index(selectables.len());
+            build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
+        self.app.sync_scroll_areas(&stats.areas);
+        self.scroll_areas = stats.areas;
         self.layout = layout;
+        match previous_key.and_then(|key| selectables.iter().position(|s| s.key() == key)) {
+            Some(index) => self.app.set_selected_index(index),
+            None => self.app.clamp_selected_index(selectables.len()),
+        }
         self.selectables = selectables;
     }
 
@@ -322,12 +392,34 @@ impl Mikui {
                     renderer.print_styled(2, current_row, card_border_row(false).dark_grey())?;
                     current_row += 1;
                 }
-                Line::ScrollIndicator { page, total_pages } => {
-                    renderer.print_styled(
-                        2,
-                        current_row,
-                        format!("[{page}/{total_pages}]").dark_grey(),
-                    )?;
+                Line::ScrollIndicator {
+                    node,
+                    page,
+                    total_pages,
+                } => {
+                    // #345: once more than one top-level `ScrollArea` is
+                    // on screen, mark whichever one PageUp/PageDown
+                    // currently targets — otherwise there is no way to
+                    // tell which area a PageDown press will move. Kept
+                    // identical to the pre-#345 rendering (no marker at
+                    // all) for the overwhelmingly common single/zero-area
+                    // case, the same "a pure addition, never a behavior
+                    // change for existing trees" bar #269's `hover:`
+                    // branch set.
+                    let multiple_areas = self.scroll_areas.len() > 1;
+                    let focused = multiple_areas && self.app.focused_scroll_area() == Some(*node);
+                    let text = if multiple_areas {
+                        let marker = if focused { "> " } else { "  " };
+                        format!("{marker}[{page}/{total_pages}]")
+                    } else {
+                        format!("[{page}/{total_pages}]")
+                    };
+                    let styled = if focused {
+                        text.white().bold()
+                    } else {
+                        text.dark_grey()
+                    };
+                    renderer.print_styled(2, current_row, styled)?;
                     current_row += 1;
                 }
                 Line::Image { width, height } => {
@@ -403,7 +495,14 @@ impl Mikui {
                 if !self.selectables.is_empty() {
                     parts.push("↑↓/←→: Select | Space/Enter: Activate");
                 }
-                if self.has_scroll_area() {
+                // #345: once there's more than one top-level `ScrollArea`,
+                // PageUp/PageDown only moves whichever one is focused —
+                // advertise `Tab` as how to change that. One area keeps
+                // the pre-#345 hint unchanged (there's no ambiguity to
+                // resolve).
+                if self.scroll_areas.len() > 1 {
+                    parts.push("Tab: Switch area | PgUp/PgDn: Scroll");
+                } else if self.has_scroll_area() {
                     parts.push("PgUp/PgDn: Scroll");
                 }
                 parts.push("q: Quit");
@@ -459,7 +558,9 @@ fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: 
 }
 
 /// Walk `tree` into a flattened layout + selectables, sized against a
-/// terminal that is `height` rows tall (#337 round 2).
+/// terminal that is `height` rows tall (#337 round 2). `pages` is each
+/// top-level `ScrollArea`'s own requested page, keyed by `NodeId` (#345) —
+/// `ConsoleApp::scroll_pages`.
 ///
 /// Pulled out of [`Mikui::build_layout`] as a free function taking `height`
 /// as a plain parameter — rather than reading it from
@@ -476,9 +577,12 @@ fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: 
 /// (`SCROLL_WINDOW_MARGIN`) can't know that, so without this probe a
 /// heading (or any other sibling content) above a `ScrollArea` silently
 /// stole rows a fixed-size page assumed it had, overflowing the terminal.
+/// The probe passes an empty `pages` map — irrelevant since every area
+/// reports exactly one page at `page_lines: usize::MAX`, so whatever page
+/// was requested clamps down to 0 regardless.
 fn build_layout_for_height(
     tree: &mikui_runtime::AppTree,
-    scroll_page: usize,
+    pages: &HashMap<NodeId, usize>,
     height: u16,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
     let mut probe_layout = Vec::new();
@@ -488,23 +592,20 @@ fn build_layout_for_height(
         &mut probe_layout,
         &mut probe_selectables,
         ScrollWindow {
-            page: 0,
             page_lines: usize::MAX,
         },
+        &HashMap::new(),
     );
     let non_scroll_lines = probe_layout
         .len()
         .saturating_sub(probe_stats.total_scroll_content_lines)
-        .saturating_sub(probe_stats.scroll_area_count);
-    let page_lines = scroll_window_lines(height, non_scroll_lines, probe_stats.scroll_area_count);
+        .saturating_sub(probe_stats.areas.len());
+    let page_lines = scroll_window_lines(height, non_scroll_lines, probe_stats.areas.len());
 
     let mut layout = Vec::new();
     let mut selectables = Vec::new();
-    let scroll = ScrollWindow {
-        page: scroll_page,
-        page_lines,
-    };
-    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
+    let scroll = ScrollWindow { page_lines };
+    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll, pages);
     (layout, selectables, stats)
 }
 
@@ -1187,6 +1288,7 @@ mod tests {
             placeholder: String::new(),
             disabled: true,
             invalid: false,
+            scroll_area: None,
         };
         for selected in [true, false] {
             let styled = text_field_styled_content(&field, selected, false);
@@ -1204,6 +1306,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: true,
+            scroll_area: None,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(
@@ -1222,6 +1325,7 @@ mod tests {
             placeholder: "Email".to_string(),
             disabled: false,
             invalid: false,
+            scroll_area: None,
         };
         let styled = text_field_styled_content(&field, false, false);
         assert!(styled.content().contains("Email"));
@@ -1236,6 +1340,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: false,
+            scroll_area: None,
         };
         let editing = text_field_styled_content(&field, true, true);
         let not_editing = text_field_styled_content(&field, true, false);
@@ -1254,6 +1359,7 @@ mod tests {
             placeholder: String::new(),
             disabled: false,
             invalid: false,
+            scroll_area: None,
         };
         let editing = text_field_styled_content(&field, true, true);
         assert_eq!(editing.content(), "[a\u{2588}c]");
@@ -1326,10 +1432,11 @@ mod tests {
         app.build_layout();
 
         let total_pages = scroll_indicator_total_pages(&app);
+        let area = app.scroll_areas[0].node;
         assert_eq!(
-            app.app.scroll_page(),
+            app.app.scroll_page(area),
             total_pages - 1,
-            "clamp_scroll_page (called from build_layout) must snap a runaway page \
+            "sync_scroll_areas (called from build_layout) must snap a runaway page \
              count back into range"
         );
     }
@@ -1406,7 +1513,8 @@ mod tests {
         );
 
         let height: u16 = 24;
-        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), 0, height);
+        let (layout, _selectables, _stats) =
+            build_layout_for_height(app.core.tree(), &HashMap::new(), height);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of
@@ -1460,6 +1568,165 @@ mod tests {
              whether the field at the old index is still the same one — \
              otherwise a later keystroke could silently edit a different \
              field than the one being edited before the resize"
+        );
+    }
+
+    // ---- #345: per-area ScrollArea scroll focus ----
+
+    /// `build_layout` must default scroll focus to the first top-level
+    /// `ScrollArea` in walk order — the single root-spanning `ScrollArea`
+    /// case (by far the common one) must keep working with no `Tab`
+    /// needed at all, exactly like before #345.
+    #[test]
+    fn build_layout_defaults_focus_to_the_first_scroll_area() {
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            mikui_core::components::ScrollArea::new()
+                .child(CoreButton::new("A"))
+                .child(CoreButton::new("B")),
+        );
+        app.build_layout();
+
+        let area = app.scroll_areas[0].node;
+        assert_eq!(app.app.focused_scroll_area(), Some(area));
+    }
+
+    /// The core #345 fix: two sibling top-level `ScrollArea`s must page
+    /// independently. `Tab` moves which one PageUp/PageDown targets;
+    /// paging the newly-focused one must never touch the other's page.
+    #[test]
+    fn page_down_only_advances_the_focused_sibling_scroll_area() {
+        let make_area = || {
+            let mut area = mikui_core::components::ScrollArea::new();
+            for i in 0..12 {
+                area = area.child(CoreButton::new(format!("{i}")));
+            }
+            area
+        };
+        let mut app = Mikui::new()
+            .expect("init mikui-console")
+            .child(View::new().child(make_area()).child(make_area()));
+        app.build_layout();
+
+        let area_a = app.scroll_areas[0].node;
+        let area_b = app.scroll_areas[1].node;
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_a),
+            "defaults to the first area"
+        );
+
+        app.app.focus_next_scroll_area(&app.scroll_area_order());
+        assert_eq!(app.app.focused_scroll_area(), Some(area_b));
+
+        app.app.scroll_page_down();
+        app.build_layout();
+
+        assert_eq!(
+            app.app.scroll_page(area_b),
+            1,
+            "PageDown while area B is focused must advance area B's own page"
+        );
+        assert_eq!(
+            app.app.scroll_page(area_a),
+            0,
+            "area A's page must stay untouched while area B was focused — \
+             sibling ScrollAreas must page independently"
+        );
+    }
+
+    /// The "which `ScrollArea` the keyboard cursor is currently inside"
+    /// half of the focus model: moving the selection cursor onto a
+    /// control inside a sibling `ScrollArea` must move scroll focus there
+    /// too, with no `Tab` needed.
+    #[test]
+    fn sync_focus_from_selection_follows_the_cursor_into_a_sibling_scroll_area() {
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            View::new()
+                .child(mikui_core::components::ScrollArea::new().child(CoreButton::new("A1")))
+                .child(mikui_core::components::ScrollArea::new().child(CoreButton::new("B1"))),
+        );
+        app.build_layout();
+
+        let area_a = app.scroll_areas[0].node;
+        let area_b = app.scroll_areas[1].node;
+        assert_eq!(app.app.focused_scroll_area(), Some(area_a));
+
+        let b1_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "B1")
+            .expect("B1 must be in the first frame's selectables");
+        app.app.set_selected_index(b1_index);
+        app.sync_focus_from_selection();
+
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_b),
+            "landing the cursor on area B's own control must move scroll \
+             focus to area B"
+        );
+    }
+
+    /// Regression: per-area paging (#345) means a sibling `ScrollArea`
+    /// paging to a window with a different control count shifts the flat
+    /// index of every control after it. A plain `clamp_selected_index`
+    /// alone would leave the cursor on *whatever now occupies* the old
+    /// index rather than the control the user was actually on —
+    /// `build_layout` must instead restore it by the control's own
+    /// stable `Selectable::key`.
+    #[test]
+    fn build_layout_restores_the_cursor_onto_the_same_control_after_a_siblings_page_shifts_indices()
+    {
+        // Area A: 12 one-line Button rows. With the headless-test
+        // terminal's (80, 24) fallback size shared equally between the
+        // two top-level ScrollAreas here, area A's own page budget is 9
+        // lines — so page 0 holds 9 rows (0..=8) and page 1 the remaining
+        // 3 (9..=11), a *different* count, which is exactly what shifts
+        // every flat index after area A once it pages.
+        let mut area_a = mikui_core::components::ScrollArea::new();
+        for i in 0..12 {
+            area_a = area_a.child(CoreButton::new(format!("A{i}")));
+        }
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            View::new().child(area_a).child(
+                mikui_core::components::ScrollArea::new()
+                    .child(CoreButton::new("B1"))
+                    .child(CoreButton::new("B2")),
+            ),
+        );
+        app.build_layout();
+
+        let b1_index_before = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "B1")
+            .expect("B1 must be visible on area B's (only) page");
+        app.app.set_selected_index(b1_index_before);
+
+        // Page area A (the default-focused first area) forward.
+        app.app.scroll_page_down();
+        app.build_layout();
+
+        let b1_index_after = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "B1")
+            .expect("B1 must still be visible — area B never paged");
+        assert_ne!(
+            b1_index_before, b1_index_after,
+            "area A's own page-0-vs-page-1 counts must actually differ for \
+             this regression test to be meaningful"
+        );
+        assert_eq!(
+            app.app.selected_index(),
+            b1_index_after,
+            "the cursor must follow B1 to its new flat index, not drift \
+             onto whatever control now occupies its OLD index"
+        );
+        assert_eq!(
+            app.selectables[app.app.selected_index()].label(),
+            "B1",
+            "the selected control must still be B1 itself"
         );
     }
 }
