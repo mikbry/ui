@@ -10,6 +10,31 @@ breaking changes can land on minor bumps).
 ### Added
 - **New `WebPlatformHost`: a real `mikui_core::platform::PlatformHost` implementation for `mikui-web` (#220), closing the gap #206 deliberately left open (see ADR 0009 — `mikui-core` ships only the trait + `NoopPlatformHost`).** Backed by `navigator.clipboard` (`writeText`/`readText`) for `copy_to_clipboard`/`copy_to_clipboard_then`/`paste_from_clipboard`, and `navigator.share` for `share`. Lives in a new `mikui_web::platform` module, exported as `mikui_web::WebPlatformHost`, and is not gated behind the `webgpu` feature — applications using the default DOM backend can wire it into `Button::on_press` the same way `PlatformHost`'s own module doc shows. Distinct from `crate::canvas`'s private, `webgpu`-feature-only `WebClipboardHost` (#447), which stays scoped to routing the WebGPU `<canvas>` path's own hand-rolled `TextField` Ctrl/Cmd+C/X/V and is left untouched. `wasm-bindgen-futures` moves from an optional, `webgpu`-only dependency to an unconditional one, since the new host awaits `Promise`s the same way; `web-sys` gains the `ShareData` feature for `Navigator::share_with_data`. `paste_from_clipboard` checks `Clipboard::readText` is actually present before calling it — Firefox has long shipped `navigator.clipboard`/`writeText` without `readText` for ordinary web content, and the unconditional call used to throw a JS `TypeError` there instead of reporting it through the callback as documented.
 
+### Fixed
+- **`mikui_c`'s public C header filename is now `mikui.h`, not `mikui_c.h` (#562).** The `_c` suffix leaked
+  the Cargo crate name (`mikui-c`) into the public-facing header filename even though cbindgen's output
+  path has always been configured independently of it. The crate is still named `mikui-c` and the linked
+  library is still `mikui_c` (`-lmikui_c`); only the checked-in header's filename and include guard
+  (`MIKUI_C_H` → `MIKUI_H`) changed. Every `#include` across the C/C++ examples, `bindings/README.md`,
+  the root `README.md`, and the `cbindgen-header-clean` CI job is updated to match.
+- **`bindings/cpp/mikui.hpp`'s `App::registerCallback` callbacks could never actually fire.** The
+  trampoline it passed to `mikui_app_register_callback` looked up the registered `App` instance through a
+  thread-local "current app" pointer that nothing ever set, so every callback silently no-opped — including
+  the button-press handlers wired up in `examples/cpp-example/main.cpp` and the root README's/`bindings/
+  README.md`'s Qt-comparison snippet. Fixed by heap-allocating each `std::function<void()>` and passing its
+  own address straight through as the C binding's `user_data`, matching the ownership contract
+  `mikui_app_register_callback` already documents; no lookup table or thread-local state needed. Also adds
+  `App::fireAction(id)`, mirroring `mikui_app_fire_action`, so this path has a direct regression test
+  (`crates/c/tests/cpp_wrapper.cpp`) instead of only being exercised through the interactive console.
+
+  Scope decision (#562): the issue that reported this also claimed `mikui.hpp` was "missing entirely" —
+  it already existed (added alongside the mkui→mikui rename, see below) but had the dead-callback bug
+  above. `mikui.hpp`'s `App` is the RAII type (constructor/destructor manage the `MikuiApp*` handle
+  regardless of storage); `mikui::createApp()` is kept as a `std::make_unique<App>()` convenience factory,
+  matching every existing example/doc snippet rather than rewriting them. `mikui_app_scroll_area_child`
+  and `mikui_app_remove_node` still have no `App` wrapper — deferred to a follow-up issue rather than
+  expanding this fix's scope.
+
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
   and now backs `Component::id()` directly (#564).** `Component::id()`

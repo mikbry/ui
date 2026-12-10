@@ -3,14 +3,14 @@
 // Use the cbindgen-generated C header directly — the prior hand-maintained
 // forward declarations drifted from the FFI when the Sprint 4 handle API
 // landed. Include the generated header instead.
-#include "../../crates/c/include/mikui_c.h"
+#include "../../crates/c/include/mikui.h"
 
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace mikui {
 
@@ -151,15 +151,24 @@ public:
     }
 
     /// Register a C++ callable as an action callback. The returned id
-    /// is what `buttonChild` accepts. The callable is kept alive on
-    /// the C++ side for the lifetime of the `App`.
+    /// is what `buttonChild`/`fireAction` accept. The callable is
+    /// heap-allocated and owned by `App` for its own lifetime; its address
+    /// is passed straight through as the C binding's `user_data` — the
+    /// same ownership contract `mikui_app_register_callback` documents,
+    /// with no separate lookup table or thread-local "current app" to
+    /// keep in sync (the prior scheme set no such state, so a registered
+    /// callback could never actually fire).
     MikuiActionId registerCallback(std::function<void()> fn) {
-        MikuiActionId id = mikui_app_register_callback(app_, &trampoline,
-                                                     reinterpret_cast<void*>(next_callback_id_));
-        callbacks_[next_callback_id_] = std::move(fn);
-        ++next_callback_id_;
+        auto owned = std::make_unique<std::function<void()>>(std::move(fn));
+        MikuiActionId id = mikui_app_register_callback(app_, &trampoline, owned.get());
+        callbacks_.push_back(std::move(owned));
         return id;
     }
+
+    /// Fire a registered callback directly, without driving the
+    /// interactive console — mirrors `mikui_app_fire_action`, which the C
+    /// header documents as existing for test harnesses.
+    void fireAction(MikuiActionId id) { checkResult(mikui_app_fire_action(app_, id)); }
 
     /// Run the real interactive console backend (Sprint 4 restored
     /// the actual backend invocation; the round-7 stub `println` is gone).
@@ -192,33 +201,25 @@ private:
     }
 
     static void trampoline(void* user_data) {
-        // `user_data` is the small integer key into the callback table
-        // we passed at registration time.
-        auto key = reinterpret_cast<uintptr_t>(user_data);
-        if (auto* app = current_app_for_trampoline()) {
-            auto it = app->callbacks_.find(key);
-            if (it != app->callbacks_.end()) {
-                it->second();
-            }
+        // `user_data` is the `std::function<void()>*` `registerCallback`
+        // handed to `mikui_app_register_callback` — the same pointer this
+        // `App` instance still owns in `callbacks_`.
+        auto* fn = static_cast<std::function<void()>*>(user_data);
+        if (fn && *fn) {
+            (*fn)();
         }
     }
 
-    // Single-app-per-thread shim: the C trampoline can't capture state,
-    // so we keep a thread-local pointer to "the app whose run_console
-    // is on the stack." Multi-app callers can compose by chaining apps,
-    // not running them concurrently (consistent with the runtime's
-    // single-threaded invariant).
-    static App*& current_app_for_trampoline() {
-        thread_local App* current = nullptr;
-        return current;
-    }
-
     MikuiApp* app_;
-    std::unordered_map<uintptr_t, std::function<void()>> callbacks_;
-    uintptr_t next_callback_id_ = 1;
+    std::vector<std::unique_ptr<std::function<void()>>> callbacks_;
 };
 
-/// Convenience factory.
+/// Convenience factory, equivalent to `std::make_unique<App>()`. `App`
+/// itself is the RAII type — its constructor/destructor manage the
+/// underlying `MikuiApp*` regardless of whether an instance lives on the
+/// stack or behind this factory's `unique_ptr`; `createApp()` just matches
+/// the heap-allocated, pointer-based ownership style every binding example
+/// already uses (#562).
 inline std::unique_ptr<App> createApp() { return std::make_unique<App>(); }
 
 } // namespace mikui

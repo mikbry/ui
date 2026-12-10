@@ -46,7 +46,7 @@ int main() {
 ### C
 
 ```c
-#include "mikui_c.h"
+#include "mikui.h"
 
 int main() {
     MikuiApp* app = mikui_app_new();
@@ -108,16 +108,26 @@ int main() {
 - **`App::viewChild(parent, className)`**: Append a view under `parent`.
 - **`App::textChild(parent, content, variant, className)`**: Append text.
 - **`App::buttonChild(parent, label, variant, className, onPress)`**: Append an enabled button (original six-argument C ABI). Pass `mikui::kNoAction` for no callback.
-- **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`.
+- **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`. `App` owns the callable for its own lifetime.
+- **`App::fireAction(id)`**: Fire a registered callback directly, without driving the console — for tests/harnesses (mirrors `mikui_app_fire_action`).
 - **`App::runConsole()`**: Start the real interactive console backend (Sprint 4 restored — pre-Sprint-4 round-7 shipped a stub).
 - **`App::snapshotJson()`**: Canonical JSON snapshot of the tree (parity test fixture).
+
+`App` is the move-only RAII type — its constructor/destructor manage the
+underlying `MikuiApp*` whether an instance lives on the stack or behind a
+`unique_ptr`. `mikui::createApp()` (used by every example above) is a
+convenience factory equivalent to `std::make_unique<App>()`; it does not
+compete with `App` being RAII (#562).
+
+`mikui_app_scroll_area_child` and `mikui_app_remove_node` have no `App`
+wrapper yet — deferred, see #562's follow-up issue.
 
 #### Enums
 
 - **`mikui::ButtonVariant`**: Primary, Secondary, Destructive, Outline, Ghost, Link.
 - **`mikui::TextVariant`**: Body, Heading1, Heading2, Heading3, Caption, Label, Code.
 
-### C API (mikui_c.h)
+### C API (mikui.h)
 
 #### Types
 
@@ -168,6 +178,17 @@ cc -std=c11 -Wall -Wextra -Werror -I crates/c/include \
   crates/c/tests/button_abi.c -L target/debug -lmikui_c \
   -Wl,-rpath,"$PWD/target/debug" -o /tmp/mikui-button-abi
 /tmp/mikui-button-abi
+```
+
+The C++ wrapper (`bindings/cpp/mikui.hpp`) has its own smoke test exercising
+`App` end to end, including a `registerCallback`/`fireAction` round trip:
+
+```sh
+cargo build -p mikui-c --locked
+c++ -std=c++17 -Wall -Wextra -Werror -I crates/c/include -I bindings/cpp \
+  crates/c/tests/cpp_wrapper.cpp -L target/debug -lmikui_c \
+  -Wl,-rpath,"$PWD/target/debug" -o /tmp/mikui-cpp-wrapper
+/tmp/mikui-cpp-wrapper
 ```
 
 ## Styling
