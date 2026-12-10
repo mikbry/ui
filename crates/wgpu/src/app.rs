@@ -416,10 +416,10 @@ pub struct WgpuApp {
     /// press on a focused, actionable `Button` (#588) — `Some` from
     /// `KeyDown` until the matching `KeyUp`, a `Tab` that moves focus
     /// elsewhere, or `Escape`. Paired with the
-    /// [`mikui_core::headless::Button`] built for that key: `mikui-wgpu`'s
-    /// keyboard dispatch previously consumed none of `mikui-core::headless`
-    /// at all (zero `headless::` references anywhere in this file) and
-    /// hand-tracked only mouse press state (`armed_node`, derived from
+    /// [`mikui_core::headless::Button`] built for that key (#588 —
+    /// `mikui-wgpu`'s keyboard dispatch previously consumed none of
+    /// `mikui-core::headless` at all, hand-tracking only mouse press state
+    /// via `armed_node`, derived from
     /// [`crate::pointer::PointerState::armed`]); this delegates the actual
     /// "does this key press/release this button" decision — including the
     /// disabled/loading guard — to the same `KeyboardInteractable` impl
@@ -2154,6 +2154,43 @@ impl WgpuApp {
         order
     }
 
+    /// Apply a real `Escape` `KeyDown` — user-driven cancel. Clears the
+    /// mouse's armed slot without firing, blurs any focused text field
+    /// (#312), ends an in-progress scrollbar drag (#335), and (#588)
+    /// cancels an in-progress keyboard Enter/Space activation press on a
+    /// focused `Button` — so a stray release (mouse or key) can't
+    /// resurrect any of them. Returns `true` if anything changed — the
+    /// caller's signal to rebuild + redraw. Split out of `window_event`'s
+    /// `WindowEvent::KeyboardInput` match arm (mirroring
+    /// [`WgpuApp::apply_tab_press`]'s own shape) so it's callable directly
+    /// from a unit test — `winit::event::KeyEvent` can't be constructed
+    /// outside winit itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_escape_press(&mut self) -> bool {
+        self.pointer.cancel();
+        // #446: Escape is a cancel for an in-progress `TextField`
+        // drag-selection too, same as the scrollbar-thumb drag just below.
+        self.text_field_drag = None;
+        // #571 follow-up: and for an in-progress word-/select-all-click
+        // gesture — `blur_focused_text_field` below already blurs the
+        // field itself, but without also clearing this, the *next*
+        // `MouseInput::Released` would still see `text_field_click_gesture`
+        // pointing at it and wrongly re-focus the field Escape just
+        // blurred.
+        self.text_field_click_gesture = None;
+        // #588: and for an in-progress keyboard Enter/Space activation
+        // press on a focused `Button` — same user-driven cancel as the
+        // mouse's armed slot just below, so a held key that's then
+        // Escaped out of never fires on whatever `KeyUp` eventually
+        // arrives.
+        self.key_pressed_button = None;
+        // #366: `cancel` also clears the armed slot — repaint a mid-press
+        // button back to idle on Escape, too.
+        let armed_changed = self.update_armed_node();
+        let drag_ended = self.end_scroll_thumb_drag();
+        self.blur_focused_text_field() || drag_ended || armed_changed
+    }
+
     /// Move [`WgpuApp::focused_node`] to the next (`shift == false`) or
     /// previous (`shift == true`, i.e. Shift+Tab) entry in
     /// [`WgpuApp::focus_order`], wrapping at both ends — ordinary browser
@@ -2295,8 +2332,9 @@ impl WgpuApp {
     /// implements, correctly, was simply never called from here). Only
     /// [`NodeKind::Button`] is wired in today — `Toggle`/`MenuList` aren't
     /// `NodeKind` variants `focus_order` can ever Tab to in the first place
-    /// (tracked separately for their own `NodeKind` promotion), so there is
-    /// nothing yet for a focused node of either kind to delegate to here.
+    /// (tracked at #601, blocked on their own `NodeKind` promotion), so
+    /// there is nothing yet for a focused node of either kind to delegate
+    /// to here.
     ///
     /// `key` is the `KeyboardInteractable`-shaped string (`" "` or
     /// `"Enter"`, matching [`HeadlessButton::handle_key_down`]'s own match
@@ -2308,11 +2346,11 @@ impl WgpuApp {
     /// guard already uses in `window_event`. Returns `true` when the caller
     /// should rebuild + redraw.
     ///
-    /// On `KeyDown` (non-repeat): builds a fresh [`HeadlessButton`] mirroring
-    /// the focused button's current `disabled` flag and calls
-    /// [`KeyboardInteractable::handle_key_down`]. If that decides to press —
-    /// it won't for a disabled button, matching the disabled/loading guard
-    /// `ButtonState` already encodes — the button is stored as
+    /// On `KeyDown` (non-repeat): [`WgpuApp::focused_actionable_button`]
+    /// already requires an *enabled* `Button`, so a fresh [`HeadlessButton`]
+    /// (default-built, so not disabled) is enough to run
+    /// [`KeyboardInteractable::handle_key_down`]'s own match on `key` — if
+    /// that decides to press, the button is stored as
     /// [`WgpuApp::key_pressed_button`], folded into [`WgpuApp::armed_node`]
     /// for the pressed visual via [`WgpuApp::update_armed_node`] (the
     /// original issue's "should also visually arm/press the button briefly"
@@ -2380,6 +2418,54 @@ impl WgpuApp {
             let fired = self.fire_action_id(action_id);
             armed_changed || fired
         }
+    }
+
+    /// Decides whether a real `WindowEvent::KeyboardInput` is this
+    /// crate's Enter/Space activation gesture at all, and if so, routes it
+    /// to [`WgpuApp::handle_activation_key`] (#588). Split out of
+    /// `window_event`'s `WindowEvent::KeyboardInput` match arm so the
+    /// *routing decision* — which real winit `KeyEvent`s this module can't
+    /// construct in a unit test — is testable from a plain
+    /// [`PhysicalKey`], same shape as [`WgpuApp::apply_tab_press`]/
+    /// [`WgpuApp::apply_escape_press`].
+    ///
+    /// Returns `None` for any key other than `Enter`/`NumpadEnter`/`Space`,
+    /// *and* for one of those three when there's nothing to do with it:
+    /// on `KeyDown`, no focused actionable `Button`; on `KeyUp`, no
+    /// pending [`WgpuApp::key_pressed_button`] to resolve. `None` means
+    /// "fall through, untouched" — critically, Space must still reach a
+    /// focused `TextField` as an ordinary character, not be swallowed
+    /// here. `KeyUp` is deliberately *not* gated on
+    /// [`WgpuApp::focused_actionable_button`] the same way `KeyDown` is —
+    /// it must still be able to resolve (and correctly refuse to fire) a
+    /// pending press whose button went disabled, or lost focus to
+    /// something other than `Tab`/`Escape` (the only other paths that
+    /// ever clear `key_pressed_button`).
+    ///
+    /// Returns `Some(changed)` once it decides to handle the key at all —
+    /// `changed` is [`WgpuApp::handle_activation_key`]'s own return value,
+    /// the caller's signal to rebuild + redraw.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn route_activation_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        pressed: bool,
+        repeat: bool,
+    ) -> Option<bool> {
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::Space) => " ",
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => "Enter",
+            _ => return None,
+        };
+        let should_handle = if pressed {
+            self.focused_actionable_button().is_some()
+        } else {
+            self.key_pressed_button.is_some()
+        };
+        if !should_handle {
+            return None;
+        }
+        Some(self.handle_activation_key(key, pressed, repeat))
     }
 
     /// Every enclosing `ScrollArea` ancestor of `id` — innermost first, via
@@ -3795,34 +3881,7 @@ impl ApplicationHandler for WgpuApp {
                 if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape))
                     && event.state == ElementState::Pressed
                 {
-                    // User-driven cancel: Escape clears the armed slot
-                    // without firing, blurs any focused text field (#312),
-                    // and ends an in-progress scrollbar drag (#335) so a
-                    // stray release can't resurrect any of them.
-                    self.pointer.cancel();
-                    // #446: Escape is a cancel for an in-progress
-                    // `TextField` drag-selection too, same as the
-                    // scrollbar-thumb drag just below.
-                    self.text_field_drag = None;
-                    // #571 follow-up: and for an in-progress word-/
-                    // select-all-click gesture — `blur_focused_text_field`
-                    // below already blurs the field itself, but without
-                    // also clearing this, the *next* `MouseInput::Released`
-                    // would still see `text_field_click_gesture` pointing
-                    // at it and wrongly re-focus the field Escape just
-                    // blurred.
-                    self.text_field_click_gesture = None;
-                    // #588: and for an in-progress keyboard Enter/Space
-                    // activation press on a focused `Button` — same
-                    // user-driven cancel as the mouse's armed slot just
-                    // below, so a held key that's then Escaped out of
-                    // never fires on whatever `KeyUp` eventually arrives.
-                    self.key_pressed_button = None;
-                    // #366: `cancel` also clears the armed slot — repaint
-                    // a mid-press button back to idle on Escape, too.
-                    let armed_changed = self.update_armed_node();
-                    let drag_ended = self.end_scroll_thumb_drag();
-                    if self.blur_focused_text_field() || drag_ended || armed_changed {
+                    if self.apply_escape_press() {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -3871,47 +3930,18 @@ impl ApplicationHandler for WgpuApp {
                     }
                     return;
                 }
-                if matches!(
+                if let Some(changed) = self.route_activation_key(
                     event.physical_key,
-                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)
+                    event.state == ElementState::Pressed,
+                    event.repeat,
                 ) {
-                    // #588: activate a Tab-focused `Button` on Enter/Space,
-                    // matching a real mouse click (see
-                    // `WgpuApp::handle_activation_key`'s own doc). Checked
-                    // before the focused-`TextField`/scroll-area key paths
-                    // below, same "always wins" ordering as Escape/Tab/F6
-                    // above — but, unlike those three, only actually
-                    // intercepts the key when there's a focused *actionable
-                    // `Button`* (on `KeyDown`) or a pending keyboard press
-                    // to resolve (on `KeyUp`); otherwise it falls through
-                    // untouched, so Space still types into a focused
-                    // `TextField` exactly as before. `KeyUp` is *not*
-                    // gated on `focused_actionable_button` the same way —
-                    // a `KeyUp` must still be able to cancel a pending
-                    // press whose button went disabled, or lost focus to
-                    // something other than `Tab`, since
-                    // `KeyDown`/`Escape`/`Tab` are the only other paths
-                    // that ever clear `key_pressed_button`.
-                    let key = if matches!(event.physical_key, PhysicalKey::Code(KeyCode::Space)) {
-                        " "
-                    } else {
-                        "Enter"
-                    };
-                    let pressed = event.state == ElementState::Pressed;
-                    let should_handle = if pressed {
-                        self.focused_actionable_button().is_some()
-                    } else {
-                        self.key_pressed_button.is_some()
-                    };
-                    if should_handle {
-                        if self.handle_activation_key(key, pressed, event.repeat) {
-                            self.rebuild_scene_from_tree();
-                            if let Some(state) = self.state.as_ref() {
-                                state.window.request_redraw();
-                            }
+                    if changed {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
                         }
-                        return;
                     }
+                    return;
                 }
                 if event.state == ElementState::Pressed {
                     // #447: Ctrl/Cmd+C/X/V, checked before the focused-
@@ -5453,27 +5483,73 @@ mod tests {
         assert!(app.handle_activation_key("Enter", true, false));
         assert!(app.key_pressed_button.is_some());
 
-        self_cancel_via_escape(&mut app);
+        assert!(
+            app.apply_escape_press(),
+            "Escape must report a change — the pressed visual unarms"
+        );
         assert!(app.key_pressed_button.is_none());
 
         app.handle_activation_key("Enter", false, false);
         assert_eq!(clicks.get(), 0, "Escape must cancel the pending press");
     }
 
-    /// Test-only stand-in for the `Escape` branch of `window_event`'s
-    /// `WindowEvent::KeyboardInput` match — that branch takes a real
-    /// winit `KeyEvent` this module can't construct in a unit test, so
-    /// this calls the same handful of methods it calls, in the same
-    /// order, rather than driving it through a full winit event.
+    /// #588: `route_activation_key` must fall through (`None`) for a
+    /// focused `TextField` — Space must still type into it as an ordinary
+    /// character, never get swallowed as a Button-activation gesture.
     #[cfg(not(target_arch = "wasm32"))]
-    fn self_cancel_via_escape(app: &mut WgpuApp) {
-        app.pointer.cancel();
-        app.text_field_drag = None;
-        app.text_field_click_gesture = None;
-        app.key_pressed_button = None;
-        app.update_armed_node();
-        app.end_scroll_thumb_drag();
-        app.blur_focused_text_field();
+    #[test]
+    fn route_activation_key_falls_through_for_a_focused_text_field() {
+        use mikui_core::components::{Mikui as CoreMikui, TextField};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let core = CoreMikui::new().child(TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+        assert!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field()
+                .is_some(),
+            "fixture must actually focus the TextField"
+        );
+
+        assert_eq!(
+            app.route_activation_key(PhysicalKey::Code(KeyCode::Space), true, false),
+            None,
+            "Space over a focused TextField must fall through, not be swallowed"
+        );
+    }
+
+    /// #588: a focused, actionable `Button` is the one case
+    /// `route_activation_key` intercepts on `KeyDown`, for each of the
+    /// three physical keys that count as this gesture — `Enter` and
+    /// `NumpadEnter` both map to the same `"Enter"` string
+    /// [`KeyboardInteractable::handle_key_down`] matches on, same as a
+    /// real keyboard's main and numpad Enter keys are interchangeable.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn route_activation_key_intercepts_enter_numpad_enter_and_space_for_a_focused_button() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        for code in [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space] {
+            let core = CoreMikui::new().child(Button::new("Save").on_press(|| {}));
+            let registry = WgpuRendererRegistry::with_defaults();
+            let mut app = WgpuApp::with_app_tree(core, registry);
+            assert!(app.update_frame());
+            assert!(app.apply_tab_press(false));
+
+            assert_eq!(
+                app.route_activation_key(PhysicalKey::Code(code), true, false),
+                Some(true),
+                "{code:?} must arm the focused Button and report a change"
+            );
+        }
     }
 
     /// #388: a Tab-focused `Button`'s ring must not linger once the
@@ -7621,6 +7697,45 @@ mod tests {
             *app.theme(),
             WgpuTheme::dark(),
             "fire_action must toggle the theme once it observes the flag"
+        );
+    }
+
+    /// #588: a real keyboard activation of a focused #569 theme-toggle
+    /// button must flip the theme exactly the same way a mouse click
+    /// does — `handle_activation_key`'s `KeyUp` path fires through
+    /// [`WgpuApp::fire_action_id`], the same drain-the-flag-then-
+    /// `toggle_theme` code [`WgpuApp::fire_action`] itself calls, not a
+    /// second copy of it. This is the manual smoke the PR body defers to
+    /// a real `native-showcase` Tab+Space press — this is its automated
+    /// stand-in.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn handle_activation_key_drains_the_theme_toggle_flag_and_toggles_the_theme() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+
+        let flag = Rc::new(Cell::new(false));
+        let flag_in = Rc::clone(&flag);
+        let core =
+            CoreMikui::new().child(Button::new("Toggle theme").on_press(move || flag_in.set(true)));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.set_theme_toggle_enabled(true);
+        app.set_theme_toggle_flag(Rc::clone(&flag));
+        assert_eq!(*app.theme(), WgpuTheme::default());
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+
+        assert!(app.handle_activation_key(" ", true, false));
+        assert!(app.handle_activation_key(" ", false, false));
+
+        assert!(
+            !flag.get(),
+            "handle_activation_key must drain (clear) the flag, not leave it set"
+        );
+        assert_eq!(
+            *app.theme(),
+            WgpuTheme::dark(),
+            "a real keyboard activation must toggle the theme exactly like a click"
         );
     }
 
