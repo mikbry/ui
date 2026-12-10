@@ -510,30 +510,35 @@ pub fn toggle_groups(harness: bool) -> View {
 }
 
 /// Closed-state-only trigger visuals for `Dropdown`/`Select`/`Combobox`
-/// (#271). Unlike `card()`/`buttons()`/`inputs()`/`scroll_area()`/
-/// `badges()`/`toggles()`/`sliders()`/`toggle_groups()` above, these
-/// three composed menus have no `NodeKind` yet — confirmed directly:
-/// `crates/runtime/src/tree.rs`'s `NodeKind` enum carries no variant for
-/// any of them — so there is no live, open/closed, keyboard-navigable
-/// instance this fixture can mount, the way every sibling function here
-/// mounts a real tree node. There is also no pinned shadcn/ui source to
-/// vendor into `shadcn.html` the way README.md's "Pinned reference"
-/// section requires for every other row here: shadcn/ui's own docs
-/// present `Combobox` as a `Popover` + `Command` recipe, not a single
-/// registry source file the way `button.tsx`/`card.tsx`/`input.tsx`/
-/// `scroll-area.tsx` are, so there is nothing single and canonical to pin
-/// even if this fixture wanted to. This row is therefore deliberately
-/// decorative: three closed-state trigger buttons, no `on_press`, no
-/// popover, no keyboard handling — present so the three new components
-/// aren't invisible in the showcase, not a pixel-parity or interaction
-/// claim. No `parity-*` marker class (nothing in `shadcn.html` to pair
-/// against), so `harness` only exists here for signature symmetry with
-/// its siblings above; the real interactive versions live in
-/// `examples/host-embed-wgpu` instead, the one place in this codebase
-/// that already hand-wires a non-`NodeKind` headless component (its own
-/// `MenuList` pause menu) through its own event loop rather than through
-/// `mikui::Mikui::run()`'s managed one, which `examples/native-showcase`
-/// uses and which has no hook for custom key routing or overlay paint.
+/// (#271) — present so the three new components aren't invisible in the
+/// showcase, but **not** a pixel-parity or interaction claim: three plain
+/// closed-state trigger buttons, no `on_press`, no popover, no keyboard
+/// handling, no `parity-*` marker class.
+///
+/// Unlike `badges()`/`toggles()`/`sliders()`/`toggle_groups()` above
+/// (#580), this row is not given the same `NodeKind::Custom` + per-
+/// backend-renderer + vendored-markup treatment, even though that
+/// treatment doesn't strictly require a dedicated `NodeKind` either (see
+/// those four functions' own precedent) and a pinned shadcn/ui source
+/// does exist for all three — `select.tsx`/`dropdown-menu.tsx`/
+/// `combobox.tsx` are each single registry files at this fixture's
+/// pinned commit, confirmed directly via the GitHub API, not assumed.
+/// The reason is #580's own CHANGELOG entry: Dialog/Toast/Tooltip/Menu-
+/// Dropdown were its P0 tier too, deferred specifically because they
+/// "need #271's shared overlay/dismissal contract first" — i.e. this
+/// PR. Giving `Dropdown`/`Select`/`Combobox` that same full treatment is
+/// therefore the natural next increment *after* #271 lands, not inside
+/// it, matching #580's own call on the identical component family rather
+/// than second-guessing it. Whether to build it in a follow-up PR is an
+/// open question for review, not decided here.
+///
+/// The real *interactive* versions (keyboard nav, open/close, no DOM
+/// re-render loop required) live in `examples/host-embed-wgpu` instead —
+/// the one place in this codebase that already hand-wires a non-
+/// `NodeKind` headless component (its own `MenuList` pause menu) through
+/// its own event loop rather than through `mikui::Mikui::run()`'s managed
+/// one, which `examples/native-showcase` uses and which has no hook for
+/// custom key routing or overlay paint.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn menu_triggers(harness: bool) -> View {
     View::new()
