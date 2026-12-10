@@ -220,6 +220,12 @@ impl Mikui {
         }
         self.text_system = Some(Arc::new(text_system));
         self.slug_font_id = Some(font_id);
+        // A prior `with_slug_font_weights` call may have left bold/medium
+        // ids pointing at a now-replaced text system — clear them so a
+        // bold/medium run doesn't resolve a stale `FontId` that's absent
+        // from `text_system` and silently fall back to bitmap.
+        self.slug_font_id_bold = None;
+        self.slug_font_id_medium = None;
         Ok(self)
     }
 
@@ -676,6 +682,70 @@ mod tests {
         assert!(
             message.contains("with_slug_font_weights") && message.contains("bold_font_id"),
             "error should name the call site and field that rejected the pair: {message}"
+        );
+    }
+
+    /// Regression guard: calling `with_slug_font_weights` and then
+    /// `with_slug_font` must not leave the earlier call's bold/medium
+    /// `FontId`s active against the new text system — those ids are absent
+    /// from it, so a bold/medium run would resolve a stale `FontId` and
+    /// silently fall back to bitmap instead of the newly supplied regular
+    /// face.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn with_slug_font_clears_stale_bold_medium_from_a_prior_weights_call() {
+        let mut first_text_system = CompositeTextSystem::new();
+        let first_font_id = first_text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(TEST_ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers");
+        let first_bold_font_id = first_text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(TEST_ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers a second time under a distinct FontId");
+        let first_medium_font_id = first_text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(TEST_ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers a third time under a distinct FontId");
+
+        let mikui = Mikui::new()
+            .expect("Mikui::new")
+            .with_slug_font_weights(
+                first_text_system,
+                first_font_id,
+                Some(first_bold_font_id),
+                Some(first_medium_font_id),
+            )
+            .expect("three Slug-class font_ids on their own text system must be accepted");
+
+        let mut second_text_system = CompositeTextSystem::new();
+        let second_font_id = second_text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(TEST_ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers on the replacement text system");
+
+        let mikui = mikui
+            .with_slug_font(second_text_system, second_font_id)
+            .expect("a Slug-class font_id on its own text system must be accepted");
+
+        assert_eq!(mikui.slug_font_id, Some(second_font_id));
+        assert_eq!(
+            mikui.slug_font_id_bold, None,
+            "with_slug_font must clear a stale bold FontId left by an earlier \
+             with_slug_font_weights call, not pair it with the new text system"
+        );
+        assert_eq!(
+            mikui.slug_font_id_medium, None,
+            "with_slug_font must clear a stale medium FontId left by an earlier \
+             with_slug_font_weights call, not pair it with the new text system"
         );
     }
 
