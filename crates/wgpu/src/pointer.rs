@@ -37,7 +37,7 @@ use winit::event::{ElementState, MouseButton};
 use mikui_runtime::{ActionId, AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 
-use crate::components::caret_for_x;
+use crate::components::{caret_for_x, word_click_byte_at_x};
 use crate::theme::WgpuTheme;
 use crate::types::{rect_contains, rect_contains_rounded, Point};
 use crate::walker::HitTestEntry;
@@ -391,6 +391,39 @@ pub fn text_field_caret_hit(
     let style = theme.input_for_viewport(true, viewport_width);
     let caret = caret_for_x(text_system, &value, font_id, style, field_rect, x);
     Some((node_id, value, caret))
+}
+
+/// #571: like [`text_field_caret_hit`], but resolves `x` to the clicked
+/// glyph's own byte offset via [`crate::components::word_click_byte_at_x`]
+/// instead of [`caret_for_x`]'s nearest-*boundary* search —
+/// double-click-to-select-word's own question is "which character did
+/// the user click", not "which caret position is nearest", and those
+/// disagree for a click past a glyph's own midpoint. Same `target`/
+/// return contract as `text_field_caret_hit` otherwise: `None` on a
+/// miss, a disabled field, or a stale/missing hit-test rect.
+#[allow(clippy::too_many_arguments)] // mirrors `text_field_caret_hit`'s own escape hatch — every argument is equally load-bearing here.
+pub fn text_field_word_click_hit(
+    tree: &AppTree,
+    hit_entries: &[HitTestEntry],
+    text_system: &dyn TextSystem,
+    font_id: FontId,
+    theme: &WgpuTheme,
+    viewport_width: f32,
+    target: Option<NodeId>,
+    x: f32,
+) -> Option<(NodeId, String, usize)> {
+    let node_id = target?;
+    let value = match tree.get(node_id).map(|node| &node.kind) {
+        Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
+        _ => return None,
+    };
+    let field_rect = hit_entries
+        .iter()
+        .find(|entry| entry.node == node_id)
+        .map(|entry| entry.rect)?;
+    let style = theme.input_for_viewport(true, viewport_width);
+    let at = word_click_byte_at_x(text_system, &value, font_id, style, field_rect, x);
+    Some((node_id, value, at))
 }
 
 #[cfg(test)]

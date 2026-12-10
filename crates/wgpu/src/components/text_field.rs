@@ -267,6 +267,89 @@ pub fn caret_for_x(
     byte_index_for_char(text, best_char_idx)
 }
 
+/// Pixel-x → the clicked glyph's own byte offset (#571) — as opposed to
+/// [`caret_for_x`]'s nearest *boundary*, which is the right answer for
+/// placing a blinking caret but the wrong one for double-click-to-
+/// select-word's actual question: "which character did the user click",
+/// not "which gap between characters is nearest". The two only agree
+/// when a click lands exactly on a boundary; a click on, say, the right
+/// half of a character resolves `caret_for_x` to the boundary *after*
+/// it (correct for caret placement) but must still resolve here to
+/// *that* character (correct for deciding which word it's part of).
+/// Resolves to the char whose span `[offsets[i], offsets[i + 1])`
+/// contains `relative_x`, clamped to the last character for a click
+/// past the end of the text and to the first for a click before its
+/// start — same clamping `caret_for_x` promises, just by containment
+/// instead of nearest-distance. Returns `0` when `text` is empty
+/// (nothing to click on).
+pub fn word_click_byte_at_x(
+    text_system: &dyn TextSystem,
+    text: &str,
+    font_id: FontId,
+    style: InputStyle,
+    rect: Rect,
+    x: f32,
+) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let text_rect = rect.inset(style.padding);
+    let text_style = TextStyle {
+        align: TextAlign::Start,
+        color: style.text_color,
+        ..style.text_style
+    };
+    let offsets = glyph_offsets(text_system, text, font_id, &text_style);
+    let relative_x = x - text_rect.origin.x;
+    let char_count = offsets.len() - 1;
+    let char_idx = (0..char_count)
+        .find(|&i| relative_x < offsets[i + 1])
+        .unwrap_or(char_count - 1);
+    byte_index_for_char(text, char_idx)
+}
+
+/// #571: the byte range of the "word" — or, symmetrically, the
+/// non-word run (e.g. whitespace, or a run of punctuation) — containing
+/// byte offset `at` in `value`: standard word-character/whitespace-
+/// boundary scan, the double-click-to-select-word issue's own fix
+/// bullet. `at` must be an actual character's own byte offset in
+/// `value` (what [`word_click_byte_at_x`] always resolves to), not an
+/// ambiguous between-chars boundary — classifying the char *at* `at`
+/// directly means this never has to guess whether the "clicked" word is
+/// the one before or after some boundary. Expands left and right from
+/// `at` while the neighboring char shares `at`'s own word/non-word
+/// classification. Returns `(at, at)` only when `value` is empty
+/// (`at == 0`, no char to classify).
+pub fn word_range_at(value: &str, at: usize) -> (usize, usize) {
+    fn is_word_char(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+    let Some(probe_char) = value[at..].chars().next() else {
+        return (at, at);
+    };
+    let probe_class = is_word_char(probe_char);
+
+    let mut start = at;
+    while start > 0 {
+        let prev = value[..start].chars().next_back().expect("start > 0");
+        if is_word_char(prev) != probe_class {
+            break;
+        }
+        start -= prev.len_utf8();
+    }
+
+    let mut end = at + probe_char.len_utf8();
+    while end < value.len() {
+        let next = value[end..].chars().next().expect("end < value.len()");
+        if is_word_char(next) != probe_class {
+            break;
+        }
+        end += next.len_utf8();
+    }
+
+    (start, end)
+}
+
 /// Text input chrome. Draws the input box and right-aligned value text;
 /// focus / editing state is supplied by the caller each frame.
 pub fn text_field(scene: &mut Scene, rect: Rect, value: impl Into<String>, style: InputStyle) {
@@ -1459,6 +1542,73 @@ mod tests {
             text_rect.origin.x + text_rect.size.width + 50.0,
         );
         assert_eq!(after, "hello".len());
+    }
+
+    /// #571 regression: a click past a glyph's own midpoint must still
+    /// resolve to *that* glyph for word-click purposes, even though
+    /// `caret_for_x`'s nearest-*boundary* search correctly snaps the
+    /// same click to the boundary just after it (the right answer for
+    /// caret placement). `advance` is `BitmapTextSystem`'s real, uniform
+    /// per-glyph advance width (#157), so `2.75 * advance` lands
+    /// unambiguously inside the third character's own glyph span.
+    #[test]
+    fn word_click_byte_at_x_resolves_the_glyph_under_the_click_not_the_nearest_boundary() {
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let rect = editable_rect();
+        let style = theme.input(true);
+        let text_rect = rect.inset(style.padding);
+        let text = "not-an-email";
+        let advance =
+            mikui_text::GLYPH_ADVANCE_PX * mikui_text::bitmap_scale(style.text_style.font_size_px);
+        // Three quarters of the way across the "t" (char index 2).
+        let x = text_rect.origin.x + 2.75 * advance;
+
+        let clicked_char = word_click_byte_at_x(&text_system, text, FontId::BITMAP, style, rect, x);
+        assert_eq!(clicked_char, 2, "still resolves to \"t\" itself");
+
+        let nearest_boundary = caret_for_x(&text_system, text, FontId::BITMAP, style, rect, x);
+        assert_eq!(
+            nearest_boundary, 3,
+            "caret_for_x's own nearest-boundary answer is the char AFTER \"t\" \
+             — the case word_click_byte_at_x must disagree with"
+        );
+    }
+
+    /// #571: the issue's own example — double-clicking anywhere on
+    /// "email" inside "not-an-email" selects just that word, not the
+    /// hyphenated run around it.
+    #[test]
+    fn word_range_at_selects_the_word_touching_the_byte_offset() {
+        let value = "not-an-email";
+        let email_start = value.find("email").unwrap();
+        assert_eq!(
+            word_range_at(value, email_start + 2),
+            (email_start, email_start + "email".len())
+        );
+    }
+
+    #[test]
+    fn word_range_at_selects_the_first_word_from_its_own_start() {
+        assert_eq!(word_range_at("hello world", 0), (0, 5));
+    }
+
+    #[test]
+    fn word_range_at_selects_the_last_word_from_its_own_last_char() {
+        assert_eq!(word_range_at("hello", 4), (0, 5));
+    }
+
+    #[test]
+    fn word_range_at_selects_a_whitespace_run_between_words() {
+        // A click that lands only on whitespace selects the whitespace
+        // run itself, not either neighboring word — the same binary
+        // word/non-word boundary scan applied symmetrically.
+        assert_eq!(word_range_at("hello   world", 6), (5, 8));
+    }
+
+    #[test]
+    fn word_range_at_on_an_empty_value_is_a_zero_width_range() {
+        assert_eq!(word_range_at("", 0), (0, 0));
     }
 
     /// #446 follow-up regression (codex review): an entirely-whitespace
