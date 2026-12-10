@@ -214,7 +214,12 @@ pub struct AriaAttributes {
     /// element already implies the right role (today: never — every
     /// `mikui-web` node is a `<div>`/`<input>`, see ADR 0016).
     pub role: Option<&'static str>,
-    /// `aria-label`.
+    /// `aria-label`. `None` whenever `role` is `generic` (explicit or
+    /// implicit, i.e. no `role` attribute at all) even if the node has a
+    /// name — ARIA 1.2 prohibits naming the `generic` role
+    /// (<https://www.w3.org/TR/wai-aria-1.2/#generic>), so
+    /// [`aria_attributes`] never emits one there regardless of what
+    /// [`AccessNode::name`] carries.
     pub label: Option<String>,
     /// `aria-disabled`. Only emitted when the node is actually marked
     /// disabled — an absent attribute and `aria-disabled="false"` are
@@ -258,7 +263,20 @@ pub fn aria_attributes(node: &AccessNode) -> AriaAttributes {
         AccessRole::Window => Some("document"),
         AccessRole::Generic => Some("generic"),
         AccessRole::Group => Some("group"),
-        AccessRole::ScrollView => Some("region"),
+        // ARIA 1.2's `region` landmark role requires an accessible name
+        // (https://www.w3.org/TR/wai-aria-1.2/#region) — an unnamed
+        // landmark is invalid, not merely unlabeled. Built-in
+        // `ScrollArea` semantics never set a name today (#68 has no
+        // label mechanism for it yet), so fall back to the non-landmark
+        // `group` role (naming optional there) whenever there is none;
+        // only promote to `region` once the node actually has a name.
+        AccessRole::ScrollView => {
+            if node.name.is_some() {
+                Some("region")
+            } else {
+                Some("group")
+            }
+        }
         // Plain static text needs no role at all — a `<div>` with text
         // content is already exposed as text to assistive tech; an
         // explicit `role="text"` is non-standard ARIA.
@@ -271,9 +289,22 @@ pub fn aria_attributes(node: &AccessNode) -> AriaAttributes {
         // role `AccessRole::Generic` itself maps to, rather than a panic.
         _ => Some("generic"),
     };
+    // ARIA 1.2 prohibits naming the `generic` role
+    // (https://www.w3.org/TR/wai-aria-1.2/#generic) — "Setting the
+    // accessible name on an element with the generic role negatively
+    // impacts users". This applies whether the role is explicit
+    // (`AccessRole::Generic`) or implicit (`role == None`: `StaticText`'s
+    // bare `<div>` has no semantics of its own either), so gate on the
+    // *resolved* ARIA role string, not on `node.role` directly — every
+    // other role in this match either requires or permits a name.
+    let name_prohibited = matches!(role, None | Some("generic"));
     AriaAttributes {
         role,
-        label: node.name.clone(),
+        label: if name_prohibited {
+            None
+        } else {
+            node.name.clone()
+        },
         disabled: if node.disabled { Some(true) } else { None },
         tabindex: if node.focusable { Some(0) } else { None },
     }
@@ -539,16 +570,76 @@ mod tests {
     }
 
     #[test]
-    fn aria_attributes_give_static_text_no_role_but_still_a_label() {
+    fn aria_attributes_give_static_text_no_role_and_no_label() {
+        // Regression: a bare `<div>` with no `role` attribute is still
+        // implicitly the `generic` role, and ARIA 1.2 prohibits naming
+        // `generic` (https://www.w3.org/TR/wai-aria-1.2/#generic) — an
+        // `aria-label` here would be an invalid attribute, not just a
+        // redundant one, even though the node does have a name.
         let mut tree = AppTree::new();
         let text = tree
             .push_text(tree.root(), "Profile", TextVariant::Heading2, "")
             .unwrap();
         let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
         let access = compute_accessibility_tree(&tree, &layout);
+        assert_eq!(access.get(text).unwrap().name, Some("Profile".to_string()));
         let aria = aria_attributes(access.get(text).unwrap());
         assert_eq!(aria.role, None);
-        assert_eq!(aria.label, Some("Profile".to_string()));
+        assert_eq!(aria.label, None);
         assert_eq!(aria.tabindex, None);
+    }
+
+    #[test]
+    fn aria_attributes_never_label_a_named_generic_node() {
+        // Same prohibition as the static-text case above, but for the
+        // explicit `generic` role (e.g. a `Custom` node whose own `a11y`
+        // hint claims it) — ARIA 1.2 draws no distinction between
+        // explicit and implicit `generic` for this rule.
+        let mut tree = AppTree::new();
+        let props = serde_json::json!({
+            "a11y": { "role": "generic", "name": "Should never surface" }
+        });
+        let wrapper = tree.push_custom(tree.root(), "wrapper", props, "").unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        assert_eq!(
+            access.get(wrapper).unwrap().name,
+            Some("Should never surface".to_string())
+        );
+        let aria = aria_attributes(access.get(wrapper).unwrap());
+        assert_eq!(aria.role, Some("generic"));
+        assert_eq!(aria.label, None);
+    }
+
+    #[test]
+    fn aria_attributes_give_an_unnamed_scroll_area_the_non_landmark_group_role() {
+        // Regression: `region` requires an accessible name
+        // (https://www.w3.org/TR/wai-aria-1.2/#region). Built-in
+        // `ScrollArea` never has one today, so it must not become an
+        // unnamed `region` landmark.
+        let mut tree = AppTree::new();
+        let scroll = tree.push_scroll_area(tree.root(), "").unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        assert_eq!(access.get(scroll).unwrap().name, None);
+        let aria = aria_attributes(access.get(scroll).unwrap());
+        assert_eq!(aria.role, Some("group"));
+        assert_eq!(aria.label, None);
+    }
+
+    #[test]
+    fn aria_attributes_promote_a_named_scroll_view_to_the_region_landmark_role() {
+        let mut tree = AppTree::new();
+        let props = serde_json::json!({
+            "a11y": { "role": "scroll_view", "name": "Settings panel" }
+        });
+        let panel = tree
+            .push_custom(tree.root(), "settings_panel", props, "")
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+        let aria = aria_attributes(access.get(panel).unwrap());
+        assert_eq!(aria.role, Some("region"));
+        assert_eq!(aria.label, Some("Settings panel".to_string()));
     }
 }

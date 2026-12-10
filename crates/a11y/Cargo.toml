@@ -11,3 +11,6 @@ description = "Backend-neutral accessibility tree for mikui: pairs mikui-runtime
 [dependencies]
 mikui-layout = { path = "../layout" }
 mikui-runtime = { path = "../runtime" }
+
+[dev-dependencies]
+serde_json = { workspace = true }

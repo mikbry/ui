@@ -1054,6 +1054,7 @@ version = "0.10.0"
 dependencies = [
  "mikui-layout",
  "mikui-runtime",
+ "serde_json",
 ]
 
 [[package]]

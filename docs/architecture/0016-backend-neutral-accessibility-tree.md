@@ -95,6 +95,18 @@ inventing a new one for semantics:
   integration, not a design-doc-sized addition, and none is gated by this
   issue's acceptance criteria, which ask only that adapters be *designed*
   for.
+  - **The mapping is role-aware, not a blind name copy.** ARIA 1.2
+    prohibits naming the `generic` role, explicit or implicit (a
+    `StaticText` node renders with no `role` attribute at all, which
+    defaults to `generic` too) —
+    <https://www.w3.org/TR/wai-aria-1.2/#generic>. `aria_attributes`
+    drops `aria-label` whenever the *resolved* role is `generic`,
+    regardless of whether the node has a name. Separately, `region`
+    (what `ScrollView` maps to) requires an accessible name
+    (<https://www.w3.org/TR/wai-aria-1.2/#region>); since built-in
+    `ScrollArea` never has one today, an unnamed `ScrollView` maps to the
+    non-landmark `group` role instead, promoting to `region` only once a
+    name is actually present (e.g. via a `Custom` node's `a11y` hint).
 
 ## Consequences
 
