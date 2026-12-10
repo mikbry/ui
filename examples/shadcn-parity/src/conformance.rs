@@ -17,9 +17,11 @@
 //!   without leaking; the two existing #591 consumers — `crates/style/src/
 //!   tokens.rs`, `crates/wgpu/tests/conformance_known_gaps.rs` — hardcode
 //!   their own manifests as Rust literals for the same reason).
-//! - **wgpu backend**: `conformance_snapshot` (#577) gives this fixture's
-//!   real `WgpuTheme`-resolved idle Button/Card/Text colors + font size,
-//!   with no browser needed to *check* them (only to have captured the
+//! - **wgpu backend**: `conformance_snapshot` (#577, extended #589) gives
+//!   this fixture's real `WgpuTheme`-resolved Button (idle and disabled)/
+//!   Card/Text/TextField (idle, invalid, disabled, and really-focused)
+//!   colors + font size, with no browser needed to *check* them (only to
+//!   have captured the
 //!   oracle values this file's `oracle/web-report.json` — the same export
 //!   the web backend reads — already committed). [`parse_oklch_to_rgba`]
 //!   independently re-derives sRGB bytes from the oracle's own `oklch(...)`
@@ -36,17 +38,27 @@
 //!   conversion produces, anchored to the oracle's resolved token values —
 //!   not that Chrome's internal rasterizer and `mikui-wgpu`'s renderer
 //!   agree pixel-for-pixel, which neither this test nor `getComputedStyle`
-//!   can observe. Every color this fixture exercises is also achromatic
+//!   can observe. Most of this fixture's colors are also achromatic
 //!   (`C = 0` in every `oklch(L C H)` triplet shadcn's neutral theme
-//!   uses), so this doesn't exercise [`parse_oklch_to_rgba`]'s chromatic
-//!   (`cos`/`sin`) path at all — only its `C = 0` reduction, which the
+//!   uses); `input-invalid`'s border (`--destructive`,
+//!   `oklch(0.577 0.245 27.325)`, added by #589) is the one chromatic
+//!   value compared, exercising [`parse_oklch_to_rgba`]'s `cos`/`sin`
+//!   path beyond just the `C = 0` reduction the
 //!   `white_converts_exactly`/`black_converts_exactly` tests below pin.
-//!   Scope is deliberately narrow: only the idle colors
-//!   `conformance_snapshot`'s own module doc already promises (no live
-//!   interaction state, no ambient-backdrop compositing) are compared;
-//!   every `TARGETS` entry conformance_snapshot can't yet resolve this way
-//!   (`TextField`, every interaction-state override, `card-footer`'s own
-//!   buttons, `ScrollArea`) is still given an explicit
+//!   Scope is otherwise deliberately narrow: only the values
+//!   `conformance_snapshot`'s own module doc promises are compared; every
+//!   `TARGETS` entry it can't resolve this way (a disabled control's
+//!   dimmed color — CSS `opacity` is invisible to `getComputedStyle`; an
+//!   `Input`'s `fill`/`placeholder` — no background paint or
+//!   `::placeholder` capture to compare against; an `Outline` button's
+//!   idle fill, on the standalone row or the card footer's own `Cancel` —
+//!   `getComputedStyle` reports the raw, uncomposited near-zero-alpha tint
+//!   (sometimes not even an `oklch()` value), not the final rendered
+//!   pixel, regardless of whether a real backdrop is available to
+//!   composite against; `card-header`/`card-footer` themselves — no
+//!   color/font-size `conformance_snapshot` resolves at all for those
+//!   rows; `ScrollArea` — no theme resolution for that `NodeKind` at all,
+//!   outside #589's own spec) is still given an explicit
 //!   [`mikui_conformance::Outcome::Unsupported`] case rather than left out
 //!   of the [`Report`] entirely — the same "enumerable, not silently
 //!   absent" discipline #590 itself asks for.
@@ -368,6 +380,8 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     let mut outline_btn = None;
     let mut disabled_btn = None;
     let mut focus_target_btn = None;
+    let mut cancel_btn = None;
+    let mut invite_btn = None;
     let mut card_theme = None;
     let mut card_title_theme = None;
     let mut card_description_theme = None;
@@ -383,6 +397,11 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
         KindSnapshot::Button { label, .. } if label == "Keyboard focus" => {
             focus_target_btn = node.theme
         }
+        // The card footer's own two buttons (#589: these labels don't
+        // collide with `buttons()`'s own four above, so matching them
+        // needs no extra disambiguation).
+        KindSnapshot::Button { label, .. } if label == "Cancel" => cancel_btn = node.theme,
+        KindSnapshot::Button { label, .. } if label == "Invite" => invite_btn = node.theme,
         KindSnapshot::Card => card_theme = node.theme,
         // Matched by content, the same way `default_btn`/`outline_btn`
         // above match by label — `card()`'s own fixture text, verbatim.
@@ -415,6 +434,8 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     let outline_btn = outline_btn.expect("fixture has an Outline button");
     let disabled_btn = disabled_btn.expect("fixture has a Disabled button");
     let focus_target_btn = focus_target_btn.expect("fixture has a Keyboard-focus button");
+    let cancel_btn = cancel_btn.expect("card footer has a Cancel button");
+    let invite_btn = invite_btn.expect("card footer has an Invite button");
     let card_theme = card_theme.expect("fixture has a Card");
     let card_title_theme = card_title_theme.expect("fixture has a card title Text node");
     let card_description_theme =
@@ -564,13 +585,21 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     // shadcn's post-composite `backgroundColor` would still either flag a
     // false regression or require guessing a *real* page backdrop this
     // fixture doesn't have; `Unsupported` names that real gap.
+    // Checked empirically, not assumed: `button-outline`'s `backgroundColor`
+    // is only sometimes parseable, and the split is purely theme-dependent
+    // (light theme resolves it to a fully opaque `oklch(1 0 0)`; dark
+    // theme reports the raw, uncomposited near-zero-alpha tint instead, an
+    // `oklab()` function `parse_oklch_to_rgba` can't parse at all) — the
+    // same gap `card-footer-cancel (button, outline)/fill` has, just with
+    // one theme coincidentally resolving to something parseable. Staying
+    // `Unsupported` in both themes rather than special-casing light only.
     cases.push(CaseResult::unsupported(
         id("button-outline/fill"),
-        "idle_fill is a near-zero-alpha token tint whose composited appearance depends on \
-         the real page backdrop behind it, which this fixture (buttons sitting directly on \
-         the bare page) gives conformance_snapshot no better answer for than a guessed \
-         tokens.surface — not comparable against shadcn's post-composite backgroundColor \
-         without a real one",
+        "backgroundColor is only reliably parseable in one theme (light resolves to an \
+         opaque oklch(1 0 0); dark reports the raw, uncomposited near-zero-alpha tint as \
+         an unparseable oklab() function) — the same uncomposited-tint gap as \
+         card-footer-cancel's fill, kept Unsupported in both themes rather than \
+         special-cased per theme",
     ));
 
     // #589: `button-disabled`'s font size is unaffected by opacity, so it's
@@ -741,21 +770,71 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
         "input-focus-target/placeholder",
     )));
 
+    // #589: the card footer's own `Cancel` (Outline) and `Invite` (Default)
+    // buttons are just as resolvable as the standalone `Outline`/`Default`
+    // buttons above — their labels don't collide, so matching them needed
+    // no disambiguation beyond the two extra match arms above.
+    cases.push(color_case(
+        id("card-footer-cancel (button, outline)/border"),
+        cancel_btn.border.expect("Cancel button has idle border"),
+        shadcn_rgba_button("card-footer-cancel (button, outline)", "borderTopColor"),
+    ));
+    cases.push(color_case(
+        id("card-footer-cancel (button, outline)/text"),
+        cancel_btn.text.expect("Cancel button has idle label"),
+        shadcn_rgba_button("card-footer-cancel (button, outline)", "color"),
+    ));
+    cases.push(font_size_case(
+        id("card-footer-cancel (button, outline)/font-size"),
+        cancel_btn
+            .font_size_px
+            .expect("Cancel button has a label font size"),
+        shadcn_px_button("card-footer-cancel (button, outline)", "fontSize"),
+    ));
+    // Checked empirically, not assumed: shadcn's own `getComputedStyle`
+    // reports Cancel's `backgroundColor` as the raw, uncomposited
+    // near-zero-alpha tint too (`oklab(1 0 0 / 0.045)` — an `oklab()`
+    // function `parse_oklch_to_rgba` can't even parse), not the final
+    // rendered pixel — the same "only meaningful once composited" gap as
+    // the standalone Outline button's fill above, regardless of Cancel
+    // having a real `Card` backdrop to composite against.
+    cases.push(CaseResult::unsupported(
+        id("card-footer-cancel (button, outline)/fill"),
+        "shadcn's own getComputedStyle reports this as the raw, uncomposited \
+         near-zero-alpha tint (an oklab() function, not oklch()) — not the final \
+         rendered pixel — the same gap as the standalone Outline button's fill above",
+    ));
+
+    cases.push(color_case(
+        id("card-footer-invite (button, default)/fill"),
+        invite_btn.fill.expect("Invite button has idle fill"),
+        shadcn_rgba_button("card-footer-invite (button, default)", "backgroundColor"),
+    ));
+    cases.push(color_case(
+        id("card-footer-invite (button, default)/text"),
+        invite_btn.text.expect("Invite button has idle label"),
+        shadcn_rgba_button("card-footer-invite (button, default)", "color"),
+    ));
+    cases.push(font_size_case(
+        id("card-footer-invite (button, default)/font-size"),
+        invite_btn
+            .font_size_px
+            .expect("Invite button has a label font size"),
+        shadcn_px_button("card-footer-invite (button, default)", "fontSize"),
+    ));
+
     // Every other `TARGETS` row (`parity-targets.mjs`) this fixture's real
     // fixture tree contains a node for, but `conformance_snapshot` can't
-    // yet resolve a comparable theme value for: the card footer's own two
-    // buttons (a second, unmatched pair of `Button` nodes this function
-    // doesn't disambiguate from the row above — a pre-existing #590 gap,
-    // not an ambient-state one #589 closes), and `ScrollArea` — real,
-    // named gaps in `conformance_snapshot`'s own module doc, not this
-    // test's. `Unsupported`, not left out of the `Report` entirely, so the
-    // coverage table's row for each still shows up instead of looking
+    // resolve a comparable theme value for: `card-header`/`card-footer`
+    // themselves (layout-only rows, no color/font-size `conformance_snapshot`
+    // resolves at all) and `ScrollArea` (no theme resolution for that
+    // `NodeKind` at all — outside #589's own spec, not a quiet deferral).
+    // `Unsupported`, not left out of the `Report` entirely, so the coverage
+    // table's row for each still shows up instead of looking
     // covered-and-passing by omission.
     for target in [
         "card-header",
         "card-footer",
-        "card-footer-cancel (button, outline)",
-        "card-footer-invite (button, default)",
         "scroll-area",
         "scroll-item (representative)",
     ] {
@@ -927,7 +1006,9 @@ fn coverage_table() -> String {
         "`web` aggregates every {theme, width, focus} combination `compare-computed-\
          styles.mjs` captures into one cell per row (see \"per-case detail\" below for\n\
          the exact combo/property a FAIL or GAP came from); `wgpu-light`/`wgpu-dark`\n\
-         are `conformance_snapshot`'s own per-theme idle-color/font-size checks.\n\n",
+         are `conformance_snapshot`'s own per-theme checks (idle, disabled, invalid,\n\
+         and focused colors, plus font size — this fixture exercises no hover:/active:\n\
+         classes; see mikui-wgpu's own conformance_known_gaps.rs for those).\n\n",
     );
     out.push_str("| component / state | web | wgpu-light | wgpu-dark | console |\n");
     out.push_str("|---|---|---|---|---|\n");

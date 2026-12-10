@@ -4,7 +4,9 @@ Oracle: shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (example
 
 `web` aggregates every {theme, width, focus} combination `compare-computed-styles.mjs` captures into one cell per row (see "per-case detail" below for
 the exact combo/property a FAIL or GAP came from); `wgpu-light`/`wgpu-dark`
-are `conformance_snapshot`'s own per-theme idle-color/font-size checks.
+are `conformance_snapshot`'s own per-theme checks (idle, disabled, invalid,
+and focused colors, plus font size — this fixture exercises no hover:/active:
+classes; see mikui-wgpu's own conformance_known_gaps.rs for those).
 
 | component / state | web | wgpu-light | wgpu-dark | console |
 |---|---|---|---|---|
@@ -14,8 +16,8 @@ are `conformance_snapshot`'s own per-theme idle-color/font-size checks.
 | card-description | GAP | PASS | PASS | N/A |
 | card-content | PASS | PASS | PASS | N/A |
 | card-footer | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
-| card-footer-cancel (button, outline) | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
-| card-footer-invite (button, default) | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
+| card-footer-cancel (button, outline) | GAP | PARTIAL | PARTIAL | N/A |
+| card-footer-invite (button, default) | GAP | PASS | PASS | N/A |
 | button-default | GAP | PASS | PASS | N/A |
 | button-outline | GAP | PARTIAL | PARTIAL | N/A |
 | button-disabled | GAP | PARTIAL | PARTIAL | N/A |
@@ -2901,7 +2903,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/light/button-outline/border
   PASS  wgpu/light/button-outline/text
   PASS  wgpu/light/button-outline/font-size
-  UNSUPPORTED  wgpu/light/button-outline/fill — idle_fill is a near-zero-alpha token tint whose composited appearance depends on the real page backdrop behind it, which this fixture (buttons sitting directly on the bare page) gives conformance_snapshot no better answer for than a guessed tokens.surface — not comparable against shadcn's post-composite backgroundColor without a real one
+  UNSUPPORTED  wgpu/light/button-outline/fill — backgroundColor is only reliably parseable in one theme (light resolves to an opaque oklch(1 0 0); dark reports the raw, uncomposited near-zero-alpha tint as an unparseable oklab() function) — the same uncomposited-tint gap as card-footer-cancel's fill, kept Unsupported in both themes rather than special-cased per theme
   PASS  wgpu/light/button-disabled/font-size
   UNSUPPORTED  wgpu/light/button-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
   UNSUPPORTED  wgpu/light/button-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
@@ -2935,10 +2937,15 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/light/input-focus-target/font-size
   UNSUPPORTED  wgpu/light/input-focus-target/fill — shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an oklch() value) while mikui-wgpu's TextField always paints an opaque fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
   UNSUPPORTED  wgpu/light/input-focus-target/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/light/card-footer-cancel (button, outline)/border
+  PASS  wgpu/light/card-footer-cancel (button, outline)/text
+  PASS  wgpu/light/card-footer-cancel (button, outline)/font-size
+  UNSUPPORTED  wgpu/light/card-footer-cancel (button, outline)/fill — shadcn's own getComputedStyle reports this as the raw, uncomposited near-zero-alpha tint (an oklab() function, not oklch()) — not the final rendered pixel — the same gap as the standalone Outline button's fill above
+  PASS  wgpu/light/card-footer-invite (button, default)/fill
+  PASS  wgpu/light/card-footer-invite (button, default)/text
+  PASS  wgpu/light/card-footer-invite (button, default)/font-size
   UNSUPPORTED  wgpu/light/card-header — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   UNSUPPORTED  wgpu/light/card-footer — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/card-footer-cancel (button, outline) — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/card-footer-invite (button, default) — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   UNSUPPORTED  wgpu/light/scroll-area — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   UNSUPPORTED  wgpu/light/scroll-item (representative) — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   PASS  wgpu/dark/button-default/fill
@@ -2947,7 +2954,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/dark/button-outline/border
   PASS  wgpu/dark/button-outline/text
   PASS  wgpu/dark/button-outline/font-size
-  UNSUPPORTED  wgpu/dark/button-outline/fill — idle_fill is a near-zero-alpha token tint whose composited appearance depends on the real page backdrop behind it, which this fixture (buttons sitting directly on the bare page) gives conformance_snapshot no better answer for than a guessed tokens.surface — not comparable against shadcn's post-composite backgroundColor without a real one
+  UNSUPPORTED  wgpu/dark/button-outline/fill — backgroundColor is only reliably parseable in one theme (light resolves to an opaque oklch(1 0 0); dark reports the raw, uncomposited near-zero-alpha tint as an unparseable oklab() function) — the same uncomposited-tint gap as card-footer-cancel's fill, kept Unsupported in both themes rather than special-cased per theme
   PASS  wgpu/dark/button-disabled/font-size
   UNSUPPORTED  wgpu/dark/button-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
   UNSUPPORTED  wgpu/dark/button-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
@@ -2981,10 +2988,15 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/dark/input-focus-target/font-size
   UNSUPPORTED  wgpu/dark/input-focus-target/fill — shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an oklch() value) while mikui-wgpu's TextField always paints an opaque fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
   UNSUPPORTED  wgpu/dark/input-focus-target/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/dark/card-footer-cancel (button, outline)/border
+  PASS  wgpu/dark/card-footer-cancel (button, outline)/text
+  PASS  wgpu/dark/card-footer-cancel (button, outline)/font-size
+  UNSUPPORTED  wgpu/dark/card-footer-cancel (button, outline)/fill — shadcn's own getComputedStyle reports this as the raw, uncomposited near-zero-alpha tint (an oklab() function, not oklch()) — not the final rendered pixel — the same gap as the standalone Outline button's fill above
+  PASS  wgpu/dark/card-footer-invite (button, default)/fill
+  PASS  wgpu/dark/card-footer-invite (button, default)/text
+  PASS  wgpu/dark/card-footer-invite (button, default)/font-size
   UNSUPPORTED  wgpu/dark/card-header — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   UNSUPPORTED  wgpu/dark/card-footer — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/card-footer-cancel (button, outline) — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/card-footer-invite (button, default) — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   UNSUPPORTED  wgpu/dark/scroll-area — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   UNSUPPORTED  wgpu/dark/scroll-item (representative) — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
 ```
