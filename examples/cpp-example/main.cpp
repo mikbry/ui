@@ -12,7 +12,7 @@ int main() {
 
         // Header
         auto header = app->viewChild(root, "border-b");
-        app->textChild(header, "miklabs/ui C++ Example",
+        app->textChild(header, "Mik/ui C++ Example",
                        mikui::TextVariant::Heading2, "text-xl font-semibold");
         app->textChild(header, "C++ bindings for mikui",
                        mikui::TextVariant::Caption, "text-sm text-muted-foreground");
