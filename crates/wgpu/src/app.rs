@@ -191,6 +191,22 @@ pub struct WgpuApp {
     /// only the native `WindowEvent::KeyboardInput` handling below reads
     /// it.
     theme_toggle_enabled: bool,
+    /// Shared with a showcase's own visible theme-toggle button (#569) —
+    /// a `Button::on_press` handler is a plain `Fn()` with no `RuntimeCtx`
+    /// to emit a dedicated signal through (see [`Button::on_press`][bp]),
+    /// and the button itself is built before this `WgpuApp` exists (the
+    /// declarative `Mikui::new()?.child(...)` path builds the tree first),
+    /// so there is no app handle to call [`WgpuApp::toggle_theme`] on
+    /// directly either. A host obtains the shared handle via
+    /// [`crate::Mikui::theme_toggle_flag`], hands it to the button's
+    /// handler, and `fire_action` (private — the mouse-click dispatch
+    /// path) drains it on the very same click. Gating lives at that drain
+    /// site (behind `theme_toggle_enabled`), not here, so setting the flag
+    /// on an app that never armed the feature is simply inert rather than
+    /// a panic.
+    ///
+    /// [bp]: mikui_core::components::Button::on_press
+    theme_toggle_requested: Rc<Cell<bool>>,
     /// Most recent `(physical_width, physical_height, os_scale_factor)` an
     /// embedding host pushed via [`WgpuApp::set_surface_size`] (#179).
     /// `None` until the first call. Lets [`WgpuApp::set_ui_scale`] recompute
@@ -586,6 +602,7 @@ impl WgpuApp {
             ui_scale: 1.0,
             platform_host: None,
             theme_toggle_enabled: false,
+            theme_toggle_requested: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             last_surface_size: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -816,6 +833,15 @@ impl WgpuApp {
         self.theme_toggle_enabled
     }
 
+    /// Whether the shared theme-toggle flag (#569) a showcase's visible
+    /// button sets is currently pending — i.e. set but not yet drained by
+    /// `fire_action` (private — the mouse-click dispatch path). Exposed
+    /// for tests and introspection; the live event loop never reads it
+    /// directly.
+    pub fn theme_toggle_requested(&self) -> bool {
+        self.theme_toggle_requested.get()
+    }
+
     /// Arm (or disarm) the F6 light/dark theme-toggle keybinding (#552).
     /// `false` by default on every `mikui-wgpu` consumer until it opts
     /// in — matching [`WgpuApp::set_platform_host`]'s own "the host
@@ -824,6 +850,19 @@ impl WgpuApp {
     /// [`WgpuApp::toggle_theme`] and requests a redraw.
     pub fn set_theme_toggle_enabled(&mut self, enabled: bool) {
         self.theme_toggle_enabled = enabled;
+    }
+
+    /// Install the shared flag a showcase's own visible theme-toggle
+    /// button (#569) sets from its `on_press` handler. See
+    /// `theme_toggle_requested`'s own doc for why a button needs this
+    /// seam instead of calling [`WgpuApp::toggle_theme`] directly; a host
+    /// built on the declarative `Mikui::new()?.child(...)` path gets the
+    /// `Rc` to hand the button via `mikui_wgpu::high_level::Mikui::theme_toggle_flag`,
+    /// which `run`/`into_app` installs here on the live `WgpuApp` —
+    /// including on the fresh instance `WgpuApp::with_app_tree` builds —
+    /// so the two always share the same cell.
+    pub fn set_theme_toggle_flag(&mut self, flag: Rc<Cell<bool>>) {
+        self.theme_toggle_requested = flag;
     }
 
     /// Set the user-facing UI-scale multiplier, folded into the same
@@ -1629,6 +1668,16 @@ impl WgpuApp {
         let mut ctx = core.borrow().tree().actions().fire(action_id);
         if ctx.is_dirty() {
             core.borrow_mut().tree_mut().mark_dirty();
+        }
+        // #569: a showcase's visible theme-toggle button just fired (its
+        // `on_press` handler, run above via `actions().fire`, has no
+        // `RuntimeCtx` to signal through — see `theme_toggle_requested`'s
+        // doc). `take` unconditionally, even if the feature isn't armed —
+        // a stray `true` left behind from a click while disarmed must not
+        // then fire on some later click after the host arms it.
+        let theme_toggle_requested = self.theme_toggle_requested.take();
+        if self.theme_toggle_enabled && theme_toggle_requested {
+            self.toggle_theme();
         }
         ctx.drain_emitted()
             .iter()
@@ -6907,6 +6956,104 @@ mod tests {
         assert!(app.theme_toggle_enabled());
         app.set_theme_toggle_enabled(false);
         assert!(!app.theme_toggle_enabled());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn fire_action_drains_the_theme_toggle_flag_and_toggles_the_theme() {
+        // #569: the showcase's visible theme-toggle button has no
+        // `RuntimeCtx` access from its plain `Fn()` `on_press` handler, so
+        // it signals through `theme_toggle_requested` instead of a
+        // dedicated `RuntimeSignal` — `fire_action` must drain it on the
+        // very same click and call `toggle_theme`, mirroring what the F6
+        // keybinding does directly.
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+        use mikui_runtime::NodeKind;
+
+        let flag = Rc::new(Cell::new(false));
+        let flag_in = Rc::clone(&flag);
+        let core =
+            CoreMikui::new().child(Button::new("Toggle theme").on_press(move || flag_in.set(true)));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.set_theme_toggle_enabled(true);
+        app.set_theme_toggle_flag(Rc::clone(&flag));
+        assert_eq!(*app.theme(), WgpuTheme::default());
+
+        let (button_node, action_id) = {
+            let core = Rc::clone(app.core.as_ref().unwrap());
+            let core = core.borrow();
+            let tree = core.tree();
+            let root = tree.root();
+            let button_node = tree.get(root).unwrap().children[0];
+            let NodeKind::Button(props) = &tree.get(button_node).unwrap().kind else {
+                panic!("expected Button")
+            };
+            (
+                button_node,
+                props.on_press.expect("action must be registered"),
+            )
+        };
+
+        app.fire_action(crate::pointer::ClickHit {
+            node: button_node,
+            action: Some(action_id),
+        });
+
+        assert!(
+            !flag.get(),
+            "fire_action must drain (clear) the flag, not leave it set"
+        );
+        assert_eq!(
+            *app.theme(),
+            WgpuTheme::dark(),
+            "fire_action must toggle the theme once it observes the flag"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn fire_action_ignores_the_theme_toggle_flag_when_the_feature_is_not_armed() {
+        // The flag drain is gated by `theme_toggle_enabled` (#569) — a
+        // button wired up without the feature armed must stay inert
+        // rather than toggling the theme anyway.
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+        use mikui_runtime::NodeKind;
+
+        let flag = Rc::new(Cell::new(false));
+        let flag_in = Rc::clone(&flag);
+        let core =
+            CoreMikui::new().child(Button::new("Toggle theme").on_press(move || flag_in.set(true)));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.set_theme_toggle_flag(Rc::clone(&flag));
+        // `theme_toggle_enabled` left at its default `false`.
+
+        let (button_node, action_id) = {
+            let core = Rc::clone(app.core.as_ref().unwrap());
+            let core = core.borrow();
+            let tree = core.tree();
+            let root = tree.root();
+            let button_node = tree.get(root).unwrap().children[0];
+            let NodeKind::Button(props) = &tree.get(button_node).unwrap().kind else {
+                panic!("expected Button")
+            };
+            (
+                button_node,
+                props.on_press.expect("action must be registered"),
+            )
+        };
+
+        app.fire_action(crate::pointer::ClickHit {
+            node: button_node,
+            action: Some(action_id),
+        });
+
+        assert_eq!(
+            *app.theme(),
+            WgpuTheme::default(),
+            "an unarmed toggle must not swap the theme even if the flag was set"
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]

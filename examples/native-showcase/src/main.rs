@@ -29,6 +29,9 @@
 //! font in between; `main` below is `run!`'s own `wgpu` arm, expanded by
 //! hand with the Slug step inserted.
 
+use mikui_core::components::{Button, View};
+use mikui_core::headless::ButtonVariant;
+
 /// #570: the exact tree this binary renders — `shadcn-parity`'s own
 /// canonical `canvas_root()` fixture, wrapped in a `ScrollArea` the same
 /// way #328 wrapped `create_showcase_ui`'s own content: this fixture's
@@ -119,6 +122,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // #569: a real, visible toggle control alongside F6 below — F6 alone
+    // was discoverable only via a line printed to this binary's own
+    // console log, which a user looking at just the window never sees.
+    // Native-showcase-only: `Button::on_press` is a plain `Fn()` with no
+    // `RuntimeCtx` to signal through, so the handler sets this shared
+    // flag instead (see `Mikui::theme_toggle_flag`'s doc for the full
+    // why), and only the wgpu backend has a live theme to flip — adding
+    // this to `showcase-common`'s shared tree would give console-showcase
+    // and web-showcase a button with nothing to do. A root-level sibling
+    // of the page's `ScrollArea` (appended here, after that scrollable
+    // tree is already built) rather than a header child, so it stays
+    // pinned on screen instead of scrolling away with the content.
+    let theme_toggle_flag = app.theme_toggle_flag();
+    let app = app.child(
+        View::new().class("border-t px-4 py-2").child(
+            Button::new("Toggle theme")
+                .variant(ButtonVariant::Outline)
+                .on_press(move || theme_toggle_flag.set(true)),
+        ),
+    );
+
     #[cfg(feature = "slug")]
     let app = {
         let mut text_system = mikui::CompositeTextSystem::new();
@@ -153,13 +177,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // #552: a live light/dark toggle, sourced from mikui-style's token
     // catalog (#548) via WgpuTheme::default()/::dark() (#549) — the same
     // toggle shape examples/shadcn-parity's own webgpu.html pane already
-    // demonstrates on the web backend, here reached through F6 instead of
-    // a DOM button (native-showcase has no host chrome of its own to put
-    // one in).
+    // demonstrates on the web backend. Arms both the F6 keybinding and
+    // the "Toggle theme" button added above (#569) — `fire_action` only
+    // drains that button's flag when this is `true`, matching F6's own
+    // "host decides, library ships no default" gate.
     let app = app.with_theme_toggle(true);
     println!(
-        "Press F6 (Fn+F6 on a Mac laptop keyboard, where the bare F-row sends media keys) \
-         to toggle between the light and dark theme."
+        "Press F6 (Fn+F6 on a Mac laptop keyboard, where the bare F-row sends media keys), \
+         or click the \"Toggle theme\" button, to toggle between the light and dark theme."
     );
 
     match app.run() {

@@ -192,7 +192,9 @@ mod tests {
         let header_logo = tree
             .push_text(
                 logo_group,
-                "miklabs/ui",
+                // #569: mirrors `create_showcase_ui`'s own corrected
+                // branding text — was the stale "miklabs/ui".
+                "Mik/ui",
                 TextVariant::Heading2,
                 "text-xl font-semibold",
             )
@@ -229,7 +231,9 @@ mod tests {
         let hero_heading = tree
             .push_text(
                 hero,
-                "miklabs/ui Component Library",
+                // #569: mirrors `create_showcase_ui`'s own corrected
+                // branding text — see `header_logo` above.
+                "Mik/ui Component Library",
                 TextVariant::Heading1,
                 "text-4xl font-bold tracking-tight text-foreground mb-4",
             )
