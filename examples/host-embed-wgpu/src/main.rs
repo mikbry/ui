@@ -1477,8 +1477,16 @@ fn render_composed_menu_demo(scene: &mut Scene, viewport: Size, hud: &HudState, 
         padding * 2.0 + query_height + row_height * hud.composed.menu.row_count() as f32,
     );
 
+    // `Anchor::Point` is a zero-width anchor, and `place_anchored`'s
+    // `Side::Top`/`Side::Bottom` center the placed rect on the anchor's
+    // own width — so anchoring at the hint label's left edge (x=24) would
+    // center a 220px-wide panel on that single point and push its left
+    // edge to `24.0 - PANEL_WIDTH / 2.0`, clamped to 0 (flush against the
+    // window edge, not aligned with the hint). Anchoring at the hint's
+    // visual center instead makes the centered placement land back at
+    // x=24, matching the hint's own left edge.
     let anchor = Anchor::Point(to_core_point(Point::new(
-        24.0,
+        24.0 + PANEL_WIDTH / 2.0,
         (viewport.height - 40.0).max(0.0),
     )));
     let rect = from_core_rect(place_anchored(
@@ -2399,6 +2407,20 @@ mod tests {
         assert!(has_text(&scene, "Dropdown"), "the panel title");
         assert!(has_text(&scene, "Profile"));
         assert!(has_text(&scene, "Sign out"));
+
+        let panel_rect = scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) if (q.rect.size.width - 220.0).abs() < 0.5 => Some(q.rect),
+                _ => None,
+            })
+            .expect("the composed-menu panel's own background quad");
+        assert!(
+            (panel_rect.origin.x - 24.0).abs() < 0.5,
+            "the panel must align with the hint label's own left edge \
+             (x=24), not be flush against the window edge — got {panel_rect:?}"
+        );
     }
 
     #[test]
