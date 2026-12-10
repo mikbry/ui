@@ -131,6 +131,43 @@ export function diffReports(reports, targets, properties) {
   return findings;
 }
 
+/**
+ * #590: every comparable (combo, target, property) triple as a flat
+ * `mikui_conformance::CaseResult`-shaped record — `{ case_id, outcome,
+ * detail }`, `outcome` one of `"pass"`/`"fail"` — instead of just
+ * `diffReports`'s own mismatch-only `findings`. `case_id` is
+ * `${target}/${property}` (no combo suffix): the same gap reproduces
+ * across every {theme, width, focus} combination this fixture captures,
+ * so `known-gaps.mjs`'s manifest (and `mikui_conformance::KnownGaps`,
+ * which tolerates a `case_id` repeating across a `Report`'s cases) key
+ * gaps the same way, one entry covering every combo at once.
+ */
+export function buildCases(reports, targets, properties) {
+  const cases = [];
+  for (const [combo, { mikui, shadcn }] of Object.entries(reports)) {
+    for (const target of targets) {
+      const mikuiValues = mikui[target.name];
+      const shadcnValues = shadcn[target.name];
+      for (const prop of properties) {
+        if (!isComparable(prop, mikuiValues, shadcnValues)) continue;
+        const mikuiValue = normalizeForCompare(prop, mikuiValues[prop]);
+        const shadcnValue = normalizeForCompare(prop, shadcnValues[prop]);
+        const caseId = `${target.name}/${prop}`;
+        if (valuesMatch(mikuiValue, shadcnValue)) {
+          cases.push({ case_id: caseId, outcome: 'pass', detail: null });
+        } else {
+          cases.push({
+            case_id: caseId,
+            outcome: 'fail',
+            detail: `@ ${combo}: mikui "${mikuiValue}" vs shadcn "${shadcnValue}"`,
+          });
+        }
+      }
+    }
+  }
+  return cases;
+}
+
 export function formatFindings(findings, notComparable = []) {
   const lines = [];
   if (notComparable.length > 0) {

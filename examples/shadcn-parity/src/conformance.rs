@@ -1,0 +1,801 @@
+//! #590: wires this directory's two existing extraction halves into the
+//! shared `mikui_conformance` (#591) pin-oracle/extract/gen-tests/
+//! track-gaps harness, and produces the component × state × backend
+//! coverage table #590 itself asks for.
+//!
+//! - **Web/DOM backend**: `compare-computed-styles.mjs --export` (#406's
+//!   existing real-browser computed-style diff, extended) captures
+//!   `mikui-web` vs. a pinned real shadcn/ui render for every
+//!   {theme, width, focus} combination this fixture exercises, and commits
+//!   the result to `oracle/web-report.json` — see that file's own
+//!   `oracle`/`known_gaps`/`shadcn_raw` fields. [`web_report`] turns its
+//!   `cases` into a [`mikui_conformance::Report`]; [`web_known_gaps`]
+//!   tracks the 34 (target, property) gaps that run already found by hand
+//!   (`known-gaps.mjs`'s JS-side copy of the same list — duplicated, not
+//!   loaded from the export, since [`mikui_conformance::KnownGaps::new`]
+//!   needs `&'static str`, which a JSON-parsed `String` can't provide
+//!   without leaking; the two existing #591 consumers — `crates/style/src/
+//!   tokens.rs`, `crates/wgpu/tests/conformance_known_gaps.rs` — hardcode
+//!   their own manifests as Rust literals for the same reason).
+//! - **wgpu backend**: `conformance_snapshot` (#577) gives this fixture's
+//!   real `WgpuTheme`-resolved idle Button/Card/Text colors + font size,
+//!   with no browser needed to *check* them (only to have captured the
+//!   oracle values this file's `oracle/web-report.json` — the same export
+//!   the web backend reads — already committed). [`parse_oklch_to_rgba`]
+//!   independently re-derives sRGB bytes from the oracle's own `oklch(...)`
+//!   strings via the standard OKLab→linear-sRGB matrix, rather than calling
+//!   `mikui-wgpu`'s own `oklch_to_color` (private to that crate). **What
+//!   this does and doesn't prove**: `getComputedStyle` never exposes
+//!   Chrome's own *converted* display bytes for a plain `var(--token)`
+//!   color (Chrome passes the `oklch()` function form through unconverted
+//!   — confirmed empirically, not assumed), so a match here is evidence
+//!   that (a) `WgpuTheme::button_style`/`card`'s variant→token mapping
+//!   selects the token shadcn's own pinned recipe actually uses, and (b)
+//!   this module's from-scratch oklch→sRGB conversion agrees with
+//!   whatever `mikui-wgpu`'s own (independently-written, private)
+//!   conversion produces, anchored to the oracle's resolved token values —
+//!   not that Chrome's internal rasterizer and `mikui-wgpu`'s renderer
+//!   agree pixel-for-pixel, which neither this test nor `getComputedStyle`
+//!   can observe. Every color this fixture exercises is also achromatic
+//!   (`C = 0` in every `oklch(L C H)` triplet shadcn's neutral theme
+//!   uses), so this doesn't exercise [`parse_oklch_to_rgba`]'s chromatic
+//!   (`cos`/`sin`) path at all — only its `C = 0` reduction, which the
+//!   `white_converts_exactly`/`black_converts_exactly` tests below pin.
+//!   Scope is deliberately narrow: only the idle colors
+//!   `conformance_snapshot`'s own module doc already promises (no live
+//!   interaction state, no ambient-backdrop compositing) are compared;
+//!   every `TARGETS` entry conformance_snapshot can't yet resolve this way
+//!   (`TextField`, every interaction-state override, `card-footer`'s own
+//!   buttons, `ScrollArea`) is still given an explicit
+//!   [`mikui_conformance::Outcome::Unsupported`] case rather than left out
+//!   of the [`Report`] entirely — the same "enumerable, not silently
+//!   absent" discipline #590 itself asks for.
+//!
+//! Item 4 of #590 ("reserve LLM/vision judgment for genuinely subjective
+//! calls") needs no code here: every check above is a deterministic
+//! numeric/string comparison against a pinned oracle, so there is no
+//! subjective call for a model to make in the first place.
+
+use mikui_conformance::{CaseResult, KnownGaps, Oracle, Outcome, Report};
+use mikui_core::components::Mikui;
+use mikui_layout::Size as LayoutSize;
+use mikui_runtime::snapshot::{KindSnapshot, Rgba};
+use mikui_text::BitmapTextSystem;
+use mikui_wgpu::conformance::conformance_snapshot;
+use mikui_wgpu::theme::WgpuTheme;
+use mikui_wgpu::walker::WgpuLeafMeasure;
+
+use crate::{buttons, card, dark_theme, light_theme};
+
+/// The pinned real shadcn/ui reference every check in this module compares
+/// against — see README.md's "Pinned reference" section. Shared with
+/// `compare-computed-styles.mjs`'s own `SHADCN_PIN` constant (duplicated,
+/// not loaded from the export — see this module's own doc for why).
+const SHADCN_ORACLE: Oracle = Oracle {
+    id: "shadcn-ui",
+    version: "shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4",
+    source: "examples/shadcn-parity/oracle/web-report.json (captured by compare-computed-styles.mjs --export)",
+};
+
+// --- Web/DOM backend ----------------------------------------------------
+
+#[derive(serde::Deserialize)]
+struct ExportedCase {
+    case_id: String,
+    outcome: String,
+    detail: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct ExportedReport {
+    cases: Vec<ExportedCase>,
+    /// `Object.entries(KNOWN_GAPS)` from `known-gaps.mjs`, round-tripped
+    /// through the export so [`known_gaps_mjs_matches_its_rust_mirror`]
+    /// can assert this file's own [`WEB_KNOWN_GAPS`] hasn't drifted from
+    /// it — nothing else *reads* this field (see this module's own doc
+    /// for why [`WEB_KNOWN_GAPS`] is a separate Rust-literal list rather
+    /// than being built from it directly).
+    known_gaps: Vec<(String, String)>,
+    shadcn_raw: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
+}
+
+fn load_export() -> ExportedReport {
+    let json = include_str!("../oracle/web-report.json");
+    serde_json::from_str(json)
+        .expect("oracle/web-report.json must parse as compare-computed-styles.mjs's export shape")
+}
+
+/// The web/DOM backend's [`Report`], built from `oracle/web-report.json`'s
+/// `cases` — one per (combo, target, property) comparable pair `#406`'s
+/// capture produced. No browser needed to build this: the comparison
+/// already happened when `--export` wrote the file; this just replays it
+/// through the shared harness.
+fn web_report() -> Report {
+    let cases = load_export()
+        .cases
+        .into_iter()
+        .map(|c| match c.outcome.as_str() {
+            "pass" => CaseResult::pass(c.case_id),
+            "fail" => CaseResult::fail(c.case_id, c.detail.unwrap_or_default()),
+            other => panic!("oracle/web-report.json: unknown outcome {other:?}"),
+        })
+        .collect();
+    Report::new(SHADCN_ORACLE, cases)
+}
+
+/// The 34 (target, property) gaps `oracle/web-report.json` is expected to
+/// still show as failing — `known-gaps.mjs`'s Rust-side mirror (see this
+/// module's own doc for why it's not loaded from the export). Re-run
+/// `node examples/shadcn-parity/compare-computed-styles.mjs --export
+/// examples/shadcn-parity/oracle/web-report.json` (after `./build.sh`) to
+/// refresh the committed oracle; [`KnownGaps::check`] fails loudly if that
+/// refresh fixes a gap without this list being trimmed to match (a *stale*
+/// gap), or finds a new, unlisted failure (a real regression). Raw
+/// `(case_id, reason)` entries rather than a ready-built [`KnownGaps`],
+/// so the coverage-table grid below can also ask "is this case_id a known
+/// gap" per cell — something [`KnownGaps`]'s own `check` doesn't expose a
+/// lookup for — from the same list [`web_known_gaps`] checks against.
+const WEB_KNOWN_GAPS: &[(&str, &str)] = &[
+    ("button-default/lineHeight", "see known-gaps.mjs"),
+    ("button-default/paddingTop", "see known-gaps.mjs"),
+    ("button-default/paddingBottom", "see known-gaps.mjs"),
+    ("button-outline/lineHeight", "see known-gaps.mjs"),
+    ("button-outline/paddingTop", "see known-gaps.mjs"),
+    ("button-outline/paddingBottom", "see known-gaps.mjs"),
+    ("button-disabled/lineHeight", "see known-gaps.mjs"),
+    ("button-disabled/paddingTop", "see known-gaps.mjs"),
+    ("button-disabled/paddingBottom", "see known-gaps.mjs"),
+    ("button-focus-target/lineHeight", "see known-gaps.mjs"),
+    ("button-focus-target/paddingTop", "see known-gaps.mjs"),
+    ("button-focus-target/paddingBottom", "see known-gaps.mjs"),
+    (
+        "card-footer-cancel (button, outline)/lineHeight",
+        "see known-gaps.mjs",
+    ),
+    (
+        "card-footer-cancel (button, outline)/paddingTop",
+        "see known-gaps.mjs",
+    ),
+    (
+        "card-footer-cancel (button, outline)/paddingBottom",
+        "see known-gaps.mjs",
+    ),
+    (
+        "card-footer-invite (button, default)/lineHeight",
+        "see known-gaps.mjs",
+    ),
+    (
+        "card-footer-invite (button, default)/paddingTop",
+        "see known-gaps.mjs",
+    ),
+    (
+        "card-footer-invite (button, default)/paddingBottom",
+        "see known-gaps.mjs",
+    ),
+    ("card/borderTopLeftRadius", "see known-gaps.mjs, README.md"),
+    ("card/borderTopRightRadius", "see known-gaps.mjs, README.md"),
+    (
+        "card/borderBottomRightRadius",
+        "see known-gaps.mjs, README.md",
+    ),
+    (
+        "card/borderBottomLeftRadius",
+        "see known-gaps.mjs, README.md",
+    ),
+    ("card/height", "see known-gaps.mjs"),
+    ("card-header/height", "see known-gaps.mjs"),
+    ("card-description/height", "see known-gaps.mjs"),
+    ("card-description/lineHeight", "see known-gaps.mjs"),
+    ("input-default/boxShadow", "see known-gaps.mjs"),
+    ("input-default/backgroundColor", "see known-gaps.mjs"),
+    ("input-disabled/boxShadow", "see known-gaps.mjs"),
+    ("input-disabled/backgroundColor", "see known-gaps.mjs"),
+    ("input-invalid/boxShadow", "see known-gaps.mjs"),
+    ("input-invalid/backgroundColor", "see known-gaps.mjs"),
+    ("input-focus-target/boxShadow", "see known-gaps.mjs"),
+    ("input-focus-target/backgroundColor", "see known-gaps.mjs"),
+];
+
+fn web_known_gaps() -> KnownGaps {
+    KnownGaps::new(WEB_KNOWN_GAPS.iter().copied())
+}
+
+/// Mirrors `known-gaps.mjs`'s `Object.keys(KNOWN_GAPS)` against
+/// [`WEB_KNOWN_GAPS`]'s own `case_id`s via the export's round-tripped
+/// `known_gaps` field — nothing else keeps the JS manifest (read by a
+/// human watching a manual `compare-computed-styles.mjs` run) and this
+/// Rust mirror (which actually enforces the check) in sync, so a gap
+/// added or removed in just one of them would otherwise go unnoticed.
+#[test]
+fn web_known_gaps_matches_known_gaps_mjs() {
+    let export = load_export();
+    let mut from_export: Vec<&str> = export
+        .known_gaps
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
+    from_export.sort_unstable();
+    let mut from_rust: Vec<&str> = WEB_KNOWN_GAPS.iter().map(|(id, _)| *id).collect();
+    from_rust.sort_unstable();
+    assert_eq!(
+        from_export, from_rust,
+        "known-gaps.mjs and WEB_KNOWN_GAPS (src/conformance.rs) have drifted apart"
+    );
+}
+
+#[test]
+fn web_backend_matches_its_known_gaps_manifest_exactly() {
+    let report = web_report();
+    if let Err(err) = web_known_gaps().check(&report) {
+        panic!(
+            "web backend's shadcn-ui conformance report has unexpected gaps:\n{err}\n\n\
+             full coverage table:\n{}",
+            report.coverage_table()
+        );
+    }
+}
+
+// --- wgpu backend --------------------------------------------------------
+
+/// Converts a CSS `oklch(L C H)` / `oklch(L C H / A)` string — Chrome's own
+/// `getComputedStyle` serialization for this fixture's pinned shadcn/ui
+/// reference, as captured in `oracle/web-report.json`'s `shadcn_raw` — into
+/// the same byte-rounded [`Rgba`] shape [`conformance_snapshot`] reports.
+/// Implements the standard OKLab→linear-sRGB matrix (Björn Ottosson's
+/// reference conversion, the one CSS Color 4 itself cites) directly, rather
+/// than calling `mikui-wgpu`'s own `oklch_to_color` (private to that
+/// crate) — see this module's own doc comment for exactly what a match
+/// below does and doesn't prove.
+fn parse_oklch_to_rgba(raw: &str) -> Option<Rgba> {
+    let inner = raw.strip_prefix("oklch(")?.strip_suffix(')')?;
+    let (triplet, alpha_part) = match inner.split_once('/') {
+        Some((t, a)) => (t.trim(), Some(a.trim())),
+        None => (inner.trim(), None),
+    };
+    let mut parts = triplet.split_whitespace();
+    let l: f64 = parts.next()?.parse().ok()?;
+    let c: f64 = parts.next()?.parse().ok()?;
+    let h: f64 = parts.next()?.parse().ok()?;
+    let a: f64 = match alpha_part {
+        Some(p) => match p.strip_suffix('%') {
+            Some(pct) => pct.parse::<f64>().ok()? / 100.0,
+            None => p.parse().ok()?,
+        },
+        None => 1.0,
+    };
+
+    let h_rad = h.to_radians();
+    let oklab_a = c * h_rad.cos();
+    let oklab_b = c * h_rad.sin();
+
+    let l_ = l + 0.3963377774 * oklab_a + 0.2158037573 * oklab_b;
+    let m_ = l - 0.1055613458 * oklab_a - 0.0638541728 * oklab_b;
+    let s_ = l - 0.0894841775 * oklab_a - 1.2914855480 * oklab_b;
+
+    let l3 = l_.powi(3);
+    let m3 = m_.powi(3);
+    let s3 = s_.powi(3);
+
+    let linear_r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
+    let linear_g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
+    let linear_b = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
+
+    fn gamma_encode(c: f64) -> f64 {
+        let c = c.max(0.0);
+        if c <= 0.0031308 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    }
+    let channel =
+        |linear: f64| -> u8 { (gamma_encode(linear).clamp(0.0, 1.0) * 255.0).round() as u8 };
+
+    Some(Rgba {
+        r: channel(linear_r),
+        g: channel(linear_g),
+        b: channel(linear_b),
+        a: (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    })
+}
+
+fn parse_px(raw: &str) -> Option<f32> {
+    raw.strip_suffix("px")?.parse().ok()
+}
+
+/// One theme's worth of [`CaseResult`]s: `button-default`/`button-outline`
+/// idle fill/border/text/font-size (per [`conformance_snapshot`]'s own
+/// documented scope — no disabled button, no hover/active/focus) and
+/// `Card` idle fill/border, each checked against `theme_name`'s own
+/// `shadcn_raw` capture (any `*-desktop-button` combo — none of these
+/// properties vary by viewport width or focus mode).
+fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> {
+    let app = Mikui::new().child(buttons(true)).child(card(true));
+    let text_system = BitmapTextSystem::new();
+    let measure = WgpuLeafMeasure {
+        theme,
+        text_system: &text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        viewport_width: 1280.0,
+    };
+    let mut snapshot = conformance_snapshot(app.tree(), LayoutSize::new(1280.0, 800.0), &measure);
+
+    let mut default_btn = None;
+    let mut outline_btn = None;
+    let mut card_theme = None;
+    let mut card_title_theme = None;
+    let mut card_description_theme = None;
+    let mut card_content_theme = None;
+    snapshot.for_each_node_mut(&mut |node| match &node.kind {
+        KindSnapshot::Button { label, .. } if label == "Default" => default_btn = node.theme,
+        KindSnapshot::Button { label, .. } if label == "Outline" => outline_btn = node.theme,
+        KindSnapshot::Card => card_theme = node.theme,
+        // Matched by content, the same way `default_btn`/`outline_btn`
+        // above match by label — `card()`'s own fixture text, verbatim.
+        KindSnapshot::Text { content, .. } if content == "Team members" => {
+            card_title_theme = node.theme
+        }
+        KindSnapshot::Text { content, .. } if content == "Invite teammates to collaborate." => {
+            card_description_theme = node.theme
+        }
+        KindSnapshot::Text { content, .. } if content == "3 members \u{b7} 2 pending invites" => {
+            card_content_theme = node.theme
+        }
+        _ => {}
+    });
+    let default_btn = default_btn.expect("fixture has a Default button");
+    let outline_btn = outline_btn.expect("fixture has an Outline button");
+    let card_theme = card_theme.expect("fixture has a Card");
+    let card_title_theme = card_title_theme.expect("fixture has a card title Text node");
+    let card_description_theme =
+        card_description_theme.expect("fixture has a card description Text node");
+    let card_content_theme = card_content_theme.expect("fixture has a card content Text node");
+
+    let shadcn = &load_export().shadcn_raw[&format!("{theme_name}-desktop-button")];
+    let shadcn_rgba = |target: &str, prop: &str| -> Rgba {
+        let raw = &shadcn[target][prop];
+        parse_oklch_to_rgba(raw)
+            .unwrap_or_else(|| panic!("{target}/{prop}: not an oklch() value: {raw:?}"))
+    };
+    let shadcn_px = |target: &str, prop: &str| -> f32 {
+        let raw = &shadcn[target][prop];
+        parse_px(raw).unwrap_or_else(|| panic!("{target}/{prop}: not a px value: {raw:?}"))
+    };
+
+    let id = |suffix: &str| format!("wgpu/{theme_name}/{suffix}");
+    let mut cases = Vec::new();
+
+    let color_case = |case_id: String, actual: Rgba, expected: Rgba| {
+        if actual == expected {
+            CaseResult::pass(case_id)
+        } else {
+            CaseResult::fail(
+                case_id,
+                format!("conformance_snapshot {actual:?} vs shadcn/ui oracle {expected:?}"),
+            )
+        }
+    };
+    let font_size_case = |case_id: String, actual: f32, expected: f32| {
+        if (actual - expected).abs() < 0.01 {
+            CaseResult::pass(case_id)
+        } else {
+            CaseResult::fail(
+                case_id,
+                format!("conformance_snapshot {actual}px vs shadcn/ui oracle {expected}px"),
+            )
+        }
+    };
+
+    cases.push(color_case(
+        id("button-default/fill"),
+        default_btn.fill.expect("enabled button has idle fill"),
+        shadcn_rgba("button-default", "backgroundColor"),
+    ));
+    cases.push(color_case(
+        id("button-default/text"),
+        default_btn.text.expect("enabled button has idle label"),
+        shadcn_rgba("button-default", "color"),
+    ));
+    cases.push(font_size_case(
+        id("button-default/font-size"),
+        default_btn
+            .font_size_px
+            .expect("enabled button has a label font size"),
+        shadcn_px("button-default", "fontSize"),
+    ));
+
+    cases.push(color_case(
+        id("button-outline/border"),
+        outline_btn.border.expect("enabled button has idle border"),
+        shadcn_rgba("button-outline", "borderTopColor"),
+    ));
+    cases.push(color_case(
+        id("button-outline/text"),
+        outline_btn.text.expect("enabled button has idle label"),
+        shadcn_rgba("button-outline", "color"),
+    ));
+    cases.push(font_size_case(
+        id("button-outline/font-size"),
+        outline_btn
+            .font_size_px
+            .expect("enabled button has a label font size"),
+        shadcn_px("button-outline", "fontSize"),
+    ));
+    // Outline's idle fill is a near-zero-alpha tint of `input`
+    // (`WgpuTheme::button_style`'s `Outline` branch) that only reads as
+    // shadcn's opaque `background`/translucent `input/30` recipe once
+    // composited against its ambient backdrop — exactly the ambient state
+    // `conformance_snapshot`'s own module doc says this builder doesn't
+    // track. Comparing the raw (pre-composite) value against shadcn's
+    // post-composite `backgroundColor` would either flag a false
+    // regression or require guessing the backdrop here; `Unsupported`
+    // names the real gap (no live compositing data to check against) that
+    // it is.
+    cases.push(CaseResult::unsupported(
+        id("button-outline/fill"),
+        "idle_fill is a near-zero-alpha token tint only meaningful once \
+         composited against its ambient backdrop, which conformance_snapshot \
+         doesn't track (see its own module doc) — not comparable against \
+         shadcn's post-composite backgroundColor without that",
+    ));
+
+    cases.push(color_case(
+        id("card/fill"),
+        card_theme.fill.expect("card has idle fill"),
+        shadcn_rgba("card", "backgroundColor"),
+    ));
+    cases.push(color_case(
+        id("card/border"),
+        card_theme.border.expect("card has idle border"),
+        shadcn_rgba("card", "borderTopColor"),
+    ));
+
+    cases.push(font_size_case(
+        id("card-title/font-size"),
+        card_title_theme
+            .font_size_px
+            .expect("Text node has a font size"),
+        shadcn_px("card-title", "fontSize"),
+    ));
+    cases.push(font_size_case(
+        id("card-description/font-size"),
+        card_description_theme
+            .font_size_px
+            .expect("Text node has a font size"),
+        shadcn_px("card-description", "fontSize"),
+    ));
+    cases.push(font_size_case(
+        id("card-content/font-size"),
+        card_content_theme
+            .font_size_px
+            .expect("Text node has a font size"),
+        shadcn_px("card-content", "fontSize"),
+    ));
+
+    // Every other `TARGETS` row (`parity-targets.mjs`) this fixture's
+    // real fixture tree contains a node for, but `conformance_snapshot`
+    // can't yet resolve a comparable theme value for: `TextField` (idle
+    // or otherwise), every interaction-state override, the card footer's
+    // own two buttons (a second, unmatched pair of `Button` nodes this
+    // function doesn't disambiguate from the row above), and `ScrollArea`
+    // — all real, named gaps in `conformance_snapshot`'s own module doc
+    // (#577), not this test's. `Unsupported`, not left out of the
+    // `Report` entirely, so the coverage table's row for each still shows
+    // up instead of looking covered-and-passing by omission.
+    for target in [
+        "card-header",
+        "card-footer",
+        "card-footer-cancel (button, outline)",
+        "card-footer-invite (button, default)",
+        "button-disabled",
+        "button-focus-target",
+        "input-default",
+        "input-disabled",
+        "input-invalid",
+        "input-focus-target",
+        "scroll-area",
+        "scroll-item (representative)",
+    ] {
+        cases.push(CaseResult::unsupported(
+            id(target),
+            "conformance_snapshot (#577) doesn't resolve a comparable idle \
+             theme value for this target yet — see crates/wgpu/src/conformance.rs's \
+             own module doc for its documented scope",
+        ));
+    }
+
+    cases
+}
+
+fn wgpu_report() -> Report {
+    let mut cases = wgpu_cases_for_theme("light", &light_theme());
+    cases.extend(wgpu_cases_for_theme("dark", &dark_theme()));
+    Report::new(SHADCN_ORACLE, cases)
+}
+
+/// `card_fill`/`card_border` deliberately diverge from a byte-for-byte
+/// `--card`/`--border` token match — `crates/wgpu/src/theme.rs`'s own doc
+/// comments on `WgpuTheme::light`/`dark` name this directly: a HUD-style
+/// floating-panel translucency choice (`card_fill`'s dark-mode alpha 0.92,
+/// not shadcn's opaque 1.0) and a hand-picked black/white-alpha-overlay
+/// border technique (`card_border`) instead of the `--border`/`--input`
+/// token shadcn's real `Card` resolves. #590 turns what was previously
+/// only a comment into a machine-checked, enumerable gap. Every
+/// `Outcome::Unsupported` case `wgpu_cases_for_theme` emits for a
+/// not-yet-resolvable target is *not* listed here: [`KnownGaps::check`]
+/// never treats an `Unsupported` case as an unexpected failure (see its
+/// own doc comment), so it needs no manifest entry at all.
+const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
+    (
+        "wgpu/dark/card/fill",
+        "card_fill's dark-mode alpha (0.92) is WgpuTheme::dark's own HUD-panel \
+         translucency choice, not shadcn's opaque 1.0 — see theme.rs's doc comment",
+    ),
+    (
+        "wgpu/light/card/border",
+        "card_border is a hand-picked black-alpha overlay, not the --border token \
+         shadcn's real Card resolves — see theme.rs's doc comment on WgpuTheme::light",
+    ),
+    (
+        "wgpu/dark/card/border",
+        "card_border is a hand-picked white-alpha overlay (0.08) close to but not \
+         exactly the --border token's own alpha (0.10) — see theme.rs's doc comment \
+         on WgpuTheme::dark",
+    ),
+];
+
+fn wgpu_known_gaps() -> KnownGaps {
+    KnownGaps::new(WGPU_KNOWN_GAPS.iter().copied())
+}
+
+#[test]
+fn wgpu_backend_matches_its_known_gaps_manifest_exactly() {
+    let report = wgpu_report();
+    if let Err(err) = wgpu_known_gaps().check(&report) {
+        panic!(
+            "wgpu backend's shadcn-ui conformance report has unexpected gaps:\n{err}\n\n\
+             full coverage table:\n{}",
+            report.coverage_table()
+        );
+    }
+}
+
+// --- Combined component × state × backend coverage table ---------------
+
+/// `parity-targets.mjs`'s `TARGETS` names, in its own declaration order —
+/// the component × state rows #590's coverage table needs. Every web
+/// `case_id` is `"{row}/{property}"`; every wgpu `case_id`
+/// `wgpu_cases_for_theme` emits is `"wgpu/{theme}/{row}"` or
+/// `"wgpu/{theme}/{row}/{property}"` — both namespaced so a row's cases
+/// can be picked out by prefix (see [`row_cell`]).
+const TARGET_ROWS: &[&str] = &[
+    "card",
+    "card-header",
+    "card-title",
+    "card-description",
+    "card-content",
+    "card-footer",
+    "card-footer-cancel (button, outline)",
+    "card-footer-invite (button, default)",
+    "button-default",
+    "button-outline",
+    "button-disabled",
+    "button-focus-target",
+    "input-default",
+    "input-disabled",
+    "input-invalid",
+    "input-focus-target",
+    "scroll-area",
+    "scroll-item (representative)",
+];
+
+/// One row's worst outcome within `cases` (every `CaseResult` whose
+/// `case_id` is `row` itself or starts with `"{row}/"`), classified
+/// against `known_gaps`: `FAIL` (an unlisted failure — a real
+/// regression), `GAP` (every failure for this row is a listed known
+/// gap), `PARTIAL` (no failures, but at least one `Unsupported` case and
+/// at least one `Pass`), `UNSUPPORTED` (every case for this row is
+/// `Unsupported` — nothing here checks this row at all yet), `PASS`
+/// (every case passed), or `N/A` (no case at all — this backend's
+/// `Report` never produced one for this row, which should not happen for
+/// any row/backend pair #590 ships; a cell reading `N/A` is itself a
+/// finding, not a gap this function hides).
+fn row_cell(row: &str, cases: &[CaseResult], known_gaps: &[(&str, &str)]) -> &'static str {
+    let relevant: Vec<&CaseResult> = cases
+        .iter()
+        .filter(|c| c.case_id == row || c.case_id.starts_with(&format!("{row}/")))
+        .collect();
+    if relevant.is_empty() {
+        return "N/A";
+    }
+    let (mut fail, mut gap, mut unsupported, mut pass) = (false, false, false, false);
+    for c in &relevant {
+        match c.outcome {
+            Outcome::Fail => {
+                if known_gaps.iter().any(|(id, _)| *id == c.case_id) {
+                    gap = true;
+                } else {
+                    fail = true;
+                }
+            }
+            Outcome::Unsupported => unsupported = true,
+            Outcome::Pass => pass = true,
+        }
+    }
+    if fail {
+        "FAIL"
+    } else if gap {
+        "GAP"
+    } else if unsupported && pass {
+        "PARTIAL"
+    } else if unsupported {
+        "UNSUPPORTED"
+    } else {
+        "PASS"
+    }
+}
+
+/// #590's own literal ask: "a coverage table (every component × every
+/// state × every backend) so gaps are enumerable rather than discovered by
+/// someone happening to look." Rows are [`TARGET_ROWS`] (component +
+/// state, e.g. `button-outline`, `input-invalid`); columns are each
+/// backend this directory's tooling actually checks. `console` gets an
+/// explicit N/A column (no DOM/CSS or GPU scene to extract comparable
+/// structured data from), not a silent omission.
+fn coverage_table() -> String {
+    let web = web_report();
+    let wgpu = wgpu_report();
+
+    let mut out = String::new();
+    out.push_str("# shadcn/ui parity coverage (#590)\n\n");
+    out.push_str(&format!(
+        "Oracle: {} {} ({})\n\n",
+        web.oracle.id, web.oracle.version, web.oracle.source
+    ));
+    out.push_str(
+        "`web` aggregates every {theme, width, focus} combination `compare-computed-\
+         styles.mjs` captures into one cell per row (see \"per-case detail\" below for\n\
+         the exact combo/property a FAIL or GAP came from); `wgpu-light`/`wgpu-dark`\n\
+         are `conformance_snapshot`'s own per-theme idle-color/font-size checks.\n\n",
+    );
+    out.push_str("| component / state | web | wgpu-light | wgpu-dark | console |\n");
+    out.push_str("|---|---|---|---|---|\n");
+    for row in TARGET_ROWS {
+        let web_cell = row_cell(row, &web.cases, WEB_KNOWN_GAPS);
+        let wgpu_light_cell = row_cell(&format!("wgpu/light/{row}"), &wgpu.cases, WGPU_KNOWN_GAPS);
+        let wgpu_dark_cell = row_cell(&format!("wgpu/dark/{row}"), &wgpu.cases, WGPU_KNOWN_GAPS);
+        out.push_str(&format!(
+            "| {row} | {web_cell} | {wgpu_light_cell} | {wgpu_dark_cell} | N/A |\n"
+        ));
+    }
+    out.push_str(
+        "\nN/A (console): mikui-console renders glyphs to a terminal grid, with no \
+         DOM/CSS or GPU scene to extract structured layout/theme data from comparable \
+         to a browser oracle; tracked as not-yet-covered, not silently omitted.\n",
+    );
+
+    out.push_str("\n## per-case detail: web backend (mikui-web DOM)\n\n");
+    out.push_str(&per_case_detail(&web));
+    out.push_str("\n## per-case detail: wgpu backend (mikui-wgpu)\n\n");
+    out.push_str(&per_case_detail(&wgpu));
+    out
+}
+
+/// `Report::coverage_table` (crates/conformance) prints only `case_id` and
+/// status — enough for that crate's own diagnostic use, but not for this
+/// section's own promise above ("see \"per-case detail\" below for the exact
+/// combo/property a FAIL or GAP came from"): a web `case_id` is
+/// `"{target}/{property}"` with no combo in it (`buildCases` in
+/// compare-lib.mjs emits one case per {theme, width, focus} combo per
+/// target/property, all sharing that same `case_id`), so without the
+/// `detail` string a FAIL/GAP row's 8 combos are 8 identical-looking lines
+/// and every exported mismatch explanation is lost. This renders
+/// `case.detail` too — the exact combo and mikui-vs-shadcn values for a web
+/// FAIL, or the reason for a wgpu `Unsupported` case — when the case has
+/// one (a `Pass` never does). Wrapped in a fenced code block: Markdown
+/// collapses a run of lines each starting with just two leading spaces
+/// into a single paragraph (two spaces isn't a Markdown indented-code-block
+/// or list marker), so without the fence this backend's cases — 2,856 for
+/// web alone — would render as one unreadable wall of text instead of one
+/// line per case.
+fn per_case_detail(report: &Report) -> String {
+    let mut out = format!(
+        "```\n{} {} ({})\n",
+        report.oracle.id, report.oracle.version, report.oracle.source
+    );
+    for case in &report.cases {
+        let status = match case.outcome {
+            Outcome::Pass => "PASS",
+            Outcome::Fail => "FAIL",
+            Outcome::Unsupported => "UNSUPPORTED",
+        };
+        match &case.detail {
+            Some(detail) => out.push_str(&format!("  {status}  {} — {detail}\n", case.case_id)),
+            None => out.push_str(&format!("  {status}  {}\n", case.case_id)),
+        }
+    }
+    out.push_str("```\n");
+    out
+}
+
+/// `oracle/COVERAGE.md` is a committed, checked artifact, not just a
+/// printout — regenerating it here and asserting equality is the drift
+/// test: a change to either backend's `Report` (a new case, a gap closed,
+/// a gap opened) must update the committed file in the same commit, or
+/// this fails loudly instead of leaving `COVERAGE.md` to silently rot.
+/// Run with `UPDATE_COVERAGE=1` set to write the regenerated table back
+/// to `oracle/COVERAGE.md` instead of asserting against it — e.g. after
+/// refreshing `oracle/web-report.json` (see README.md's "Conformance
+/// harness" section).
+#[test]
+fn coverage_table_matches_the_committed_artifact() {
+    let regenerated = coverage_table();
+    if std::env::var_os("UPDATE_COVERAGE").is_some() {
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/oracle/COVERAGE.md"),
+            &regenerated,
+        )
+        .expect("write oracle/COVERAGE.md");
+        return;
+    }
+    let committed = include_str!("../oracle/COVERAGE.md");
+    assert_eq!(
+        committed, regenerated,
+        "oracle/COVERAGE.md is stale — regenerate with:\n\
+         UPDATE_COVERAGE=1 cargo test -p shadcn-parity coverage_table_matches_the_committed_artifact"
+    );
+}
+
+#[cfg(test)]
+mod oklch_conversion_tests {
+    use super::*;
+
+    #[test]
+    fn white_converts_exactly() {
+        assert_eq!(
+            parse_oklch_to_rgba("oklch(1 0 0)"),
+            Some(Rgba {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255
+            })
+        );
+    }
+
+    #[test]
+    fn black_converts_exactly() {
+        assert_eq!(
+            parse_oklch_to_rgba("oklch(0 0 0)"),
+            Some(Rgba {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255
+            })
+        );
+    }
+
+    #[test]
+    fn fractional_alpha_is_read_directly_not_as_a_percent() {
+        let rgba = parse_oklch_to_rgba("oklch(1 0 0 / 0.15)").expect("parses");
+        assert_eq!(rgba.a, 38); // round(0.15 * 255)
+    }
+
+    #[test]
+    fn percent_alpha_is_divided_by_100() {
+        let a = parse_oklch_to_rgba("oklch(1 0 0 / 15%)").expect("parses");
+        let b = parse_oklch_to_rgba("oklch(1 0 0 / 0.15)").expect("parses");
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn rejects_a_non_oklch_string() {
+        assert_eq!(parse_oklch_to_rgba("rgba(0, 0, 0, 1)"), None);
+    }
+}
