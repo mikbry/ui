@@ -28,6 +28,16 @@ fn root_glob_console_backend_accepts_a_component_tree() {
         .child(View::new().class("flex").child(Button::new("ok")));
 }
 
+/// #566: `app()` must resolve through `use mikui::*;` just like it does
+/// through `use mikui::prelude::*;` — the free function follows the same
+/// root/prelude mirroring contract #565 already established for `Mikui`.
+#[cfg(feature = "console")]
+#[test]
+fn root_glob_exposes_the_app_free_function() {
+    let app = app().expect("console init should succeed without a real TTY");
+    let _app = app.child(Text::new("hello"));
+}
+
 #[cfg(all(feature = "wgpu", feature = "slug"))]
 #[test]
 fn root_glob_exposes_the_slug_font_types() {

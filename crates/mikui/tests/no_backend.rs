@@ -24,6 +24,19 @@ fn new_without_backend_returns_initialization_error() {
     );
 }
 
+/// #566: `mikui::app()` must fail exactly the same way `Mikui::new()` does
+/// when no backend feature is enabled — it is an alternative entry point,
+/// not a separate code path with its own error contract.
+#[cfg(not(any(feature = "web", feature = "console", feature = "wgpu")))]
+#[test]
+fn app_without_backend_returns_initialization_error() {
+    let result = mikui::app();
+    assert!(
+        result.is_err(),
+        "mikui::app() must error when no backend feature is enabled"
+    );
+}
+
 #[test]
 fn mikui_error_generic_is_reachable_through_the_prelude() {
     let err = MikuiError::generic("sanity");
