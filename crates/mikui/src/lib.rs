@@ -386,6 +386,41 @@ impl Mikui {
     }
 }
 
+/// Start a [`Mikui`] app — a free-function alternative to [`Mikui::new`]
+/// (#566).
+///
+/// Returns the exact same `Mikui` builder [`Mikui::new`] does; the two are
+/// interchangeable. `app()` exists because `mikui::app()?.child(...)` reads
+/// as "start an application", whereas `Mikui::new()?.child(...)` reads as
+/// "construct a generic value" — [`Mikui::new`] stays the primary
+/// constructor, and this is purely an additive, more ergonomic alternative
+/// entry point alongside it.
+///
+/// # Errors
+///
+/// Returns an [`MikuiError`] under the same conditions as [`Mikui::new`]:
+/// if the backend fails to initialize, or if no backend feature is enabled.
+///
+/// # Examples
+///
+/// ```no_run
+/// use mikui::prelude::*;
+///
+/// # fn main() -> Result<(), MikuiError> {
+/// let app = mikui::app()?.child(Text::new("hello"));
+/// app.run()?;
+/// # Ok(())
+/// # }
+/// ```
+#[cfg(not(any(
+    all(feature = "web", feature = "console"),
+    all(feature = "web", feature = "wgpu"),
+    all(feature = "console", feature = "wgpu"),
+)))]
+pub fn app() -> Result<Mikui, MikuiError> {
+    Mikui::new()
+}
+
 /// Convert a `JsValue` from the web backend into a typed `MikuiError`.
 ///
 /// On `wasm32` this hits the manual `From` impl on `MikuiError::JsValue`. On
@@ -481,6 +516,12 @@ pub mod prelude {
     // `Mikui` only exists when the one-backend invariant holds; on a conflicting
     // feature set it is gated out so the sole error is the top-level
     // `compile_error!` rather than an additional unresolved-import (E0432).
+    #[cfg(not(any(
+        all(feature = "web", feature = "console"),
+        all(feature = "web", feature = "wgpu"),
+        all(feature = "console", feature = "wgpu"),
+    )))]
+    pub use crate::app;
     #[cfg(not(any(
         all(feature = "web", feature = "console"),
         all(feature = "web", feature = "wgpu"),
