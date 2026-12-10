@@ -224,6 +224,25 @@ pub struct OverlayEntry {
     pub rect: Rect,
     pub owned: Vec<NodeId>,
     pub dismiss: DismissOn,
+    /// Whether this entry traps focus inside itself — a dialog's own Tab
+    /// focus-trap cycling (#188): Tab/Shift+Tab cycle through `owned` and
+    /// can never land outside it. A non-modal entry (`false`) does not
+    /// trap: a backend's own Tab-cycling is free to let focus move past
+    /// `owned`, and when it does, that is exactly a focus-loss — see
+    /// [`OverlayStack::focus_loss_dismisses`]. Independent of [`DismissOn`]
+    /// on purpose: `DismissOn::none()`'s `focus_loss: false` means "does
+    /// not dismiss when focus leaves", which is a different thing from
+    /// "traps focus so it never leaves" — deriving one from the other
+    /// would conflate those two entries.
+    pub modal: bool,
+    /// The node focus should return to once this entry closes (e.g. the
+    /// button/trigger that opened it) — the cross-backend conformance
+    /// fixture's "focus return to the trigger" requirement. `None` when
+    /// the caller has no single trigger node to return to (or doesn't
+    /// track one). [`OverlayStack::pop`] hands this back on the popped
+    /// entry; restoring the actual OS/DOM/cursor focus is each backend's
+    /// own mechanic, same as Tab-cycling itself.
+    pub trigger: Option<NodeId>,
 }
 
 /// An explicit stack of active overlays (#271): only one dismissal scope is
@@ -381,6 +400,28 @@ mod tests {
         Rect::new(Point::new(x, y), Size::new(w, h))
     }
 
+    fn modal_entry(node: NodeId, rect: Rect, owned: Vec<NodeId>) -> OverlayEntry {
+        OverlayEntry {
+            node,
+            rect,
+            owned,
+            dismiss: DismissOn::modal(),
+            modal: true,
+            trigger: None,
+        }
+    }
+
+    fn popover_entry(node: NodeId, rect: Rect, owned: Vec<NodeId>) -> OverlayEntry {
+        OverlayEntry {
+            node,
+            rect,
+            owned,
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: None,
+        }
+    }
+
     // ---- place_anchored ----
 
     #[test]
@@ -447,12 +488,7 @@ mod tests {
     #[test]
     fn push_then_pop_restores_empty_stack() {
         let mut stack = OverlayStack::new();
-        stack.push(OverlayEntry {
-            node: node(1),
-            rect: rect(0.0, 0.0, 10.0, 10.0),
-            owned: vec![],
-            dismiss: DismissOn::modal(),
-        });
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 10.0, 10.0), vec![]));
         assert_eq!(stack.top_node(), Some(node(1)));
         assert_eq!(stack.pop().map(|e| e.node), Some(node(1)));
         assert!(stack.is_empty());
@@ -464,18 +500,8 @@ mod tests {
         // at a time when overlays stack (a popover opened on top of an
         // already-open dialog, say).
         let mut stack = OverlayStack::new();
-        stack.push(OverlayEntry {
-            node: node(1), // the dialog
-            rect: rect(0.0, 0.0, 300.0, 200.0),
-            owned: vec![],
-            dismiss: DismissOn::modal(),
-        });
-        stack.push(OverlayEntry {
-            node: node(2), // a popover opened from inside the dialog
-            rect: rect(50.0, 50.0, 80.0, 40.0),
-            owned: vec![],
-            dismiss: DismissOn::popover(),
-        });
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 300.0, 200.0), vec![])); // the dialog
+        stack.push(popover_entry(node(2), rect(50.0, 50.0, 80.0, 40.0), vec![])); // a popover opened from inside the dialog
 
         assert_eq!(
             stack.escape_target(),
@@ -495,36 +521,33 @@ mod tests {
     #[test]
     fn outside_press_dismisses_when_the_press_hits_nothing_owned_and_lands_outside_the_rect() {
         let mut stack = OverlayStack::new();
-        stack.push(OverlayEntry {
-            node: node(1),
-            rect: rect(100.0, 100.0, 100.0, 100.0),
-            owned: vec![node(10)],
-            dismiss: DismissOn::modal(),
-        });
+        stack.push(modal_entry(
+            node(1),
+            rect(100.0, 100.0, 100.0, 100.0),
+            vec![node(10)],
+        ));
         assert!(stack.outside_press_dismisses(Point::new(0.0, 0.0), None));
     }
 
     #[test]
     fn press_on_an_owned_control_never_dismisses() {
         let mut stack = OverlayStack::new();
-        stack.push(OverlayEntry {
-            node: node(1),
-            rect: rect(100.0, 100.0, 100.0, 100.0),
-            owned: vec![node(10)],
-            dismiss: DismissOn::modal(),
-        });
+        stack.push(modal_entry(
+            node(1),
+            rect(100.0, 100.0, 100.0, 100.0),
+            vec![node(10)],
+        ));
         assert!(!stack.outside_press_dismisses(Point::new(0.0, 0.0), Some(node(10))));
     }
 
     #[test]
     fn press_inside_the_rect_on_nothing_owned_is_swallowed_not_dismissed() {
         let mut stack = OverlayStack::new();
-        stack.push(OverlayEntry {
-            node: node(1),
-            rect: rect(100.0, 100.0, 100.0, 100.0),
-            owned: vec![node(10)],
-            dismiss: DismissOn::modal(),
-        });
+        stack.push(modal_entry(
+            node(1),
+            rect(100.0, 100.0, 100.0, 100.0),
+            vec![node(10)],
+        ));
         assert!(!stack.outside_press_dismisses(Point::new(150.0, 150.0), None));
     }
 
@@ -536,6 +559,8 @@ mod tests {
             rect: rect(100.0, 100.0, 100.0, 100.0),
             owned: vec![],
             dismiss: DismissOn::none(),
+            modal: false,
+            trigger: None,
         });
         assert!(!stack.outside_press_dismisses(Point::new(0.0, 0.0), None));
     }
@@ -549,18 +574,8 @@ mod tests {
     #[test]
     fn stacked_outside_press_only_ever_targets_the_topmost_entry() {
         let mut stack = OverlayStack::new();
-        stack.push(OverlayEntry {
-            node: node(1),
-            rect: rect(0.0, 0.0, 300.0, 200.0),
-            owned: vec![],
-            dismiss: DismissOn::modal(),
-        });
-        stack.push(OverlayEntry {
-            node: node(2),
-            rect: rect(50.0, 50.0, 80.0, 40.0),
-            owned: vec![],
-            dismiss: DismissOn::popover(),
-        });
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 300.0, 200.0), vec![]));
+        stack.push(popover_entry(node(2), rect(50.0, 50.0, 80.0, 40.0), vec![]));
         // Outside the popover's own rect, but still inside the dialog's —
         // the popover is the only thing this press can dismiss.
         assert!(stack.outside_press_dismisses(Point::new(10.0, 10.0), None));
@@ -575,12 +590,11 @@ mod tests {
     #[test]
     fn focus_loss_dismisses_a_popover_when_focus_leaves_its_owned_set() {
         let mut stack = OverlayStack::new();
-        stack.push(OverlayEntry {
-            node: node(1),
-            rect: rect(0.0, 0.0, 80.0, 40.0),
-            owned: vec![node(10)],
-            dismiss: DismissOn::popover(),
-        });
+        stack.push(popover_entry(
+            node(1),
+            rect(0.0, 0.0, 80.0, 40.0),
+            vec![node(10)],
+        ));
         assert!(stack.focus_loss_dismisses(Some(node(99))));
         assert!(stack.focus_loss_dismisses(None));
         assert!(!stack.focus_loss_dismisses(Some(node(10))));
@@ -589,14 +603,56 @@ mod tests {
     #[test]
     fn focus_loss_never_dismisses_a_modal_because_its_trap_already_prevents_it() {
         let mut stack = OverlayStack::new();
+        stack.push(modal_entry(
+            node(1),
+            rect(0.0, 0.0, 80.0, 40.0),
+            vec![node(10)],
+        ));
+        assert!(!stack.focus_loss_dismisses(None));
+        assert!(!stack.focus_loss_dismisses(Some(node(99))));
+    }
+
+    // ---- OverlayEntry: modal + trigger ----
+
+    #[test]
+    fn modal_flag_is_independent_of_dismiss_on() {
+        // modal_entry()/popover_entry() set `modal` consistently with their
+        // `dismiss`, but the two fields are independent on the type itself
+        // — a caller can opt a non-modal entry out of every dismissal
+        // trigger (e.g. a host-closed-only sheet) without that making it
+        // trap focus.
+        let entry = OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 10.0, 10.0),
+            owned: vec![],
+            dismiss: DismissOn::none(),
+            modal: false,
+            trigger: None,
+        };
+        assert!(!entry.modal);
+        assert!(!entry.dismiss.focus_loss);
+    }
+
+    #[test]
+    fn pop_hands_back_the_entrys_trigger_for_focus_return() {
+        let mut stack = OverlayStack::new();
         stack.push(OverlayEntry {
             node: node(1),
             rect: rect(0.0, 0.0, 80.0, 40.0),
-            owned: vec![node(10)],
-            dismiss: DismissOn::modal(),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(node(42)), // the button that opened it
         });
-        assert!(!stack.focus_loss_dismisses(None));
-        assert!(!stack.focus_loss_dismisses(Some(node(99))));
+        let popped = stack.pop().expect("entry was pushed");
+        assert_eq!(popped.trigger, Some(node(42)));
+    }
+
+    #[test]
+    fn pop_trigger_is_none_when_the_caller_tracked_none() {
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 80.0, 40.0), vec![]));
+        assert_eq!(stack.pop().and_then(|e| e.trigger), None);
     }
 
     // ---- PopoverState ----

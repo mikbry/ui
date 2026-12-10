@@ -6,17 +6,34 @@ use crate::state::State;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuListItem {
     label: String,
+    disabled: bool,
 }
 
 impl MenuListItem {
     pub fn new(label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
+            disabled: false,
         }
     }
 
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// Builder-style: mark this item disabled. [`MenuList::move_up`]/
+    /// [`MenuList::move_down`] skip a disabled item (wrapping around it,
+    /// same as an enabled one would), [`MenuList::confirm`] is a no-op on
+    /// one, and [`MenuList::builder`]'s pre-selection never lands on one
+    /// (#271's cross-backend conformance fixture's "disabled-item
+    /// behavior").
+    pub fn disabled(mut self) -> Self {
+        self.disabled = true;
+        self
     }
 }
 
@@ -110,36 +127,79 @@ impl MenuList {
         }
     }
 
-    /// Move the selection to the previous item, wrapping from the first
-    /// item to the last. No-op on an empty list.
-    pub fn move_up(&mut self) {
-        if self.items.is_empty() {
-            return;
-        }
-        let next = match self.state.selected_index {
-            Some(0) | None => self.items.len() - 1,
-            Some(index) => index - 1,
-        };
-        self.state.selected_index = Some(next);
+    /// Whether `index` is a disabled item. Renderers use this to dim a
+    /// disabled row; out-of-range is reported as not disabled.
+    pub fn is_item_disabled(&self, index: usize) -> bool {
+        self.items.get(index).is_some_and(MenuListItem::is_disabled)
     }
 
-    /// Move the selection to the next item, wrapping from the last item to
-    /// the first. No-op on an empty list.
+    /// Move the selection to the previous *enabled* item, wrapping from
+    /// the first item to the last and skipping any disabled items along
+    /// the way. No-op on an empty list or a list where every item is
+    /// disabled.
+    pub fn move_up(&mut self) {
+        self.move_selection(-1);
+    }
+
+    /// Move the selection to the next *enabled* item, wrapping from the
+    /// last item to the first and skipping any disabled items along the
+    /// way. No-op on an empty list or a list where every item is disabled.
     pub fn move_down(&mut self) {
-        if self.items.is_empty() {
+        self.move_selection(1);
+    }
+
+    /// Shared `move_up`/`move_down` implementation: `direction` is -1 or
+    /// +1. Computes the immediate neighbor exactly like the pre-#271
+    /// code did (so a list with no disabled items behaves identically),
+    /// then keeps stepping in the same direction, wrapping, until it finds
+    /// an enabled item — bounded to `len` steps so an all-disabled list
+    /// leaves the selection untouched instead of looping forever.
+    fn move_selection(&mut self, direction: isize) {
+        let len = self.items.len();
+        if len == 0 {
             return;
         }
-        let next = match self.state.selected_index {
-            Some(index) if index + 1 < self.items.len() => index + 1,
-            _ => 0,
+        let step = |index: usize| -> usize {
+            if direction < 0 {
+                if index == 0 {
+                    len - 1
+                } else {
+                    index - 1
+                }
+            } else if index + 1 == len {
+                0
+            } else {
+                index + 1
+            }
         };
-        self.state.selected_index = Some(next);
+        let mut next = match self.state.selected_index {
+            None => {
+                if direction < 0 {
+                    len - 1
+                } else {
+                    0
+                }
+            }
+            Some(index) => step(index),
+        };
+        for _ in 0..len {
+            if !self.items[next].disabled {
+                self.state.selected_index = Some(next);
+                return;
+            }
+            next = step(next);
+        }
+        // Every item disabled: leave the selection exactly where it was.
     }
 
     /// Activate the current selection, firing `on_select` with its index.
-    /// No-op when nothing is selected (e.g. an empty list).
+    /// No-op when nothing is selected (e.g. an empty list) or the
+    /// selected item is disabled.
     pub fn confirm(&mut self) {
         if let Some(index) = self.state.selected_index {
+            if self.items[index].disabled {
+                return;
+            }
             if let Some(on_select) = &self.on_select {
                 on_select(index);
             }
@@ -224,6 +284,12 @@ impl MenuListBuilder {
         self
     }
 
+    /// Append a disabled item — see [`MenuListItem::disabled`].
+    pub fn item_disabled(mut self, label: impl Into<String>) -> Self {
+        self.items.push(MenuListItem::new(label).disabled());
+        self
+    }
+
     pub fn items<I, S>(mut self, labels: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -238,11 +304,12 @@ impl MenuListBuilder {
         self
     }
 
-    /// Builds the list with the first item pre-selected (when non-empty),
-    /// so a freshly-built menu always has a visually distinct selection
-    /// rather than requiring a first keypress to establish one.
+    /// Builds the list with the first *enabled* item pre-selected (when
+    /// one exists), so a freshly-built menu always has a visually distinct
+    /// selection rather than requiring a first keypress to establish one,
+    /// and that selection is never one `confirm()` silently no-ops on.
     pub fn build(self) -> MenuList {
-        let selected_index = if self.items.is_empty() { None } else { Some(0) };
+        let selected_index = self.items.iter().position(|item| !item.disabled);
         MenuList {
             state: MenuListState {
                 focused: false,
@@ -448,5 +515,97 @@ mod tests {
         assert_eq!(menu.len(), 3);
         assert_eq!(menu.items()[0].label(), "New Game");
         assert_eq!(menu.items()[2].label(), "Quit");
+    }
+
+    // ---- disabled items (#271 cross-backend conformance fixture) ----
+
+    #[test]
+    fn build_preselects_the_first_enabled_item_skipping_a_disabled_leading_one() {
+        let menu = MenuList::builder()
+            .item_disabled("Resume") // nothing to resume yet
+            .item("New Game")
+            .item("Quit")
+            .build();
+        assert_eq!(menu.selected_index(), Some(1));
+        assert!(menu.is_item_disabled(0));
+        assert!(!menu.is_item_disabled(1));
+    }
+
+    #[test]
+    fn build_selects_nothing_when_every_item_is_disabled() {
+        let menu = MenuList::builder()
+            .item_disabled("Resume")
+            .item_disabled("Load")
+            .build();
+        assert_eq!(menu.selected_index(), None);
+    }
+
+    #[test]
+    fn move_down_skips_a_disabled_item_in_the_middle() {
+        let mut menu = MenuList::builder()
+            .item("New Game")
+            .item_disabled("Continue")
+            .item("Quit")
+            .build();
+        assert_eq!(menu.selected_index(), Some(0));
+        menu.move_down();
+        assert_eq!(
+            menu.selected_index(),
+            Some(2),
+            "skips the disabled middle item"
+        );
+    }
+
+    #[test]
+    fn move_up_skips_a_disabled_item_when_wrapping() {
+        let mut menu = MenuList::builder()
+            .item("New Game")
+            .item_disabled("Continue")
+            .item("Quit")
+            .build();
+        assert_eq!(menu.selected_index(), Some(0));
+        menu.move_up();
+        assert_eq!(
+            menu.selected_index(),
+            Some(2),
+            "wraps past the disabled item straight to the last enabled one"
+        );
+    }
+
+    #[test]
+    fn navigation_is_a_no_op_when_every_item_is_disabled() {
+        let mut menu = MenuList::builder()
+            .item_disabled("Resume")
+            .item_disabled("Load")
+            .build();
+        assert_eq!(menu.selected_index(), None);
+        menu.move_down();
+        menu.move_up();
+        assert_eq!(menu.selected_index(), None);
+    }
+
+    #[test]
+    fn confirm_is_a_no_op_on_a_disabled_selection() {
+        let fired = Rc::new(RefCell::new(None));
+        let fired_in = Rc::clone(&fired);
+        let mut menu = MenuList::builder()
+            .item("New Game")
+            .item_disabled("Continue")
+            .on_select(move |index| *fired_in.borrow_mut() = Some(index))
+            .build();
+        menu.select_index(1); // explicit jump onto the disabled item
+        menu.confirm();
+        assert_eq!(
+            *fired.borrow(),
+            None,
+            "a disabled item must never fire on_select"
+        );
+    }
+
+    #[test]
+    fn disabled_item_round_trips_through_builder_and_accessor() {
+        let item = MenuListItem::new("Continue").disabled();
+        assert_eq!(item.label(), "Continue");
+        assert!(item.is_disabled());
     }
 }
