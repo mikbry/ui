@@ -43,16 +43,36 @@ use mikui_py::mikui_py;
 /// (including this one) stays green — the `PyInit_<name>` mismatch only
 /// ever surfaces at real `import mikui` time, which nothing here exercises
 /// without this assertion.
+///
+/// Parses the TOML properly rather than substring-matching the raw text:
+/// `module-name = "mikui"` contains `name = "mikui"` as a substring, so a
+/// naive `contains("name = \"mikui\"")` check for `[project].name` would
+/// still pass even if `[project].name` alone reverted to `"mikui-py"`.
 #[test]
 fn pyproject_module_name_matches_pymodule_override() {
-    let pyproject = include_str!("../pyproject.toml");
-    assert!(
-        pyproject.contains("name = \"mikui\""),
-        "pyproject.toml [project] name must stay \"mikui\" to match #[pymodule(name = \"mikui\")] in src/lib.rs"
+    let pyproject: toml::Table = include_str!("../pyproject.toml")
+        .parse()
+        .expect("pyproject.toml must be valid TOML");
+
+    let project_name = pyproject
+        .get("project")
+        .and_then(|v| v.get("name"))
+        .and_then(|v| v.as_str())
+        .expect("pyproject.toml must have [project].name");
+    assert_eq!(
+        project_name, "mikui",
+        "pyproject.toml [project].name must stay \"mikui\" to match #[pymodule(name = \"mikui\")] in src/lib.rs"
     );
-    assert!(
-        pyproject.contains("module-name = \"mikui\""),
-        "pyproject.toml [tool.maturin] module-name must stay \"mikui\" to match #[pymodule(name = \"mikui\")] in src/lib.rs"
+
+    let module_name = pyproject
+        .get("tool")
+        .and_then(|v| v.get("maturin"))
+        .and_then(|v| v.get("module-name"))
+        .and_then(|v| v.as_str())
+        .expect("pyproject.toml must have [tool.maturin].module-name");
+    assert_eq!(
+        module_name, "mikui",
+        "pyproject.toml [tool.maturin].module-name must stay \"mikui\" to match #[pymodule(name = \"mikui\")] in src/lib.rs"
     );
 }
 
