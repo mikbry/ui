@@ -478,6 +478,16 @@ struct CanvasApp {
     /// this pointer at all). A `pointerleave` from some *other* pointer
     /// must not touch it at all (review round 7, see
     /// [`CanvasApp::on_pointer_leave`]'s own doc).
+    ///
+    /// Review round 9: this pointer is also now captured
+    /// (`set_pointer_capture`/`release_pointer_capture` in
+    /// [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_pointer_up`]) —
+    /// the actual root fix for the whole class of bug rounds 3, 7, and
+    /// 8 each found a different trigger for ("the release/cancel ends
+    /// up somewhere this canvas never hears about at all"). Every
+    /// clearing site above stays in place as defense in depth regardless
+    /// (capture can silently fail, same as
+    /// [`CanvasApp::drag_pointer_id`]'s own).
     confirm_dialog_pointer_id: Option<i32>,
 }
 
@@ -1235,6 +1245,30 @@ impl CanvasApp {
             .route_pointer_input(true, self.device_pixel_ratio);
         if dialog_was_open {
             self.confirm_dialog_pointer_id = Some(pointer_id);
+            // Review round 9, #385: the actual root cause behind three
+            // separate review rounds (3, 7, 8) of "the release/cancel
+            // ends up somewhere this canvas never hears about" is that
+            // `confirm_dialog`'s own press was never captured at all —
+            // unlike a text-field drag (see that branch's own
+            // `set_pointer_capture` call below), nothing told the
+            // browser this pointer's *entire* remaining gesture belongs
+            // to this canvas. Capturing it here is the standard fix for
+            // this whole class of bug: the browser now guarantees
+            // `on_pointer_up`/`on_pointer_cancel` fire on this element
+            // for this `pointer_id` no matter where it ends up on
+            // screen — dragged outside, released outside with no
+            // `pointerleave`/blur ever following, cancelled by a
+            // right-click or OS gesture — rather than this app having
+            // to reconstruct that fact after it already happened from
+            // whatever indirect signal (a stray move, a blur) happens to
+            // arrive next, if one ever does. The round-3/7/8 recovery
+            // paths stay in place regardless, same as
+            // [`CanvasApp::drag_pointer_id`]'s own `buttons == 0`
+            // fallback stays alongside *its* capture call — capture can
+            // silently fail (`set_pointer_capture`'s `Result` is
+            // discarded, same as that one), so they're defense in depth,
+            // not dead code.
+            let _ = self.canvas.set_pointer_capture(pointer_id);
         }
         if dialog_was_open || dialog_outcome.routed.is_consumed() {
             self.rebuild_and_render();
@@ -1318,6 +1352,15 @@ impl CanvasApp {
         // input`'s own release branch terminates `gesture_owned`
         // unconditionally.
         self.confirm_dialog_pointer_id = None;
+        // Review round 9, #385: release the capture `on_pointer_down`'s
+        // own dialog branch set, for the same reason
+        // [`CanvasApp::on_pointer_up`]'s text-field-drag branch below
+        // already releases its own — the browser already does this
+        // automatically once the pointer itself ends, but releasing
+        // explicitly ties its lifetime obviously to
+        // `confirm_dialog_pointer_id`'s own rather than relying on that
+        // implicit behavior.
+        let _ = self.canvas.release_pointer_capture(pointer_id);
         if dialog_was_open || dialog_outcome.routed.is_consumed() {
             self.rebuild_and_render();
             return;
@@ -2098,13 +2141,16 @@ impl CanvasApp {
     /// pointer losing capture must not disturb a drag some other pointer
     /// owns.
     ///
-    /// This only ever covers [`CanvasApp::drag_pointer_id`]'s own
-    /// pointer, not `confirm_dialog_pointer_id`'s (review round 7,
-    /// #385): `lostpointercapture` fires only for a pointer that
-    /// actually *held* capture, and (unlike a text-field drag)
-    /// `confirm_dialog`'s own press never calls `set_pointer_capture` at
-    /// all — see [`CanvasApp::on_pointer_cancel`] for how its own
-    /// cancellation is covered instead.
+    /// The ownership check below only ever covers
+    /// [`CanvasApp::drag_pointer_id`]'s own pointer, not
+    /// `confirm_dialog_pointer_id`'s, even though (review round 9,
+    /// #385) `confirm_dialog`'s own press now captures its pointer too
+    /// — `lostpointercapture` fires for it as well, but always *after*
+    /// whichever of [`CanvasApp::on_pointer_up`]'s own explicit release
+    /// or [`CanvasApp::on_pointer_cancel`]'s own handling already ran
+    /// for the exact same event and already cleared
+    /// `confirm_dialog_pointer_id`, so by the time this runs there's
+    /// nothing left for it to settle on that side.
     fn on_lost_pointer_capture(&mut self, pointer_id: i32) {
         if !pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             return;
@@ -2113,11 +2159,14 @@ impl CanvasApp {
     }
 
     /// `pointercancel` entry point (review round 7, #385). Fires
-    /// regardless of whether the cancelled pointer ever held capture —
-    /// unlike [`CanvasApp::on_lost_pointer_capture`], which only ever
-    /// observes a cancellation for a pointer that did, this is the only
-    /// signal `confirm_dialog`'s own uncaptured press gets that its
-    /// owning pointer (a right-click/context-menu mid-press, a
+    /// regardless of whether the cancelled pointer ever held capture, so
+    /// it fires reliably even for the ordinary (non-captured)
+    /// case this handler was originally written for (review round 7);
+    /// since review round 9 it also fires *before*
+    /// [`CanvasApp::on_lost_pointer_capture`]'s own implicit capture
+    /// loss for the exact same event, making this the authoritative
+    /// handler either way. Signals that `confirm_dialog`'s own owning
+    /// pointer (a right-click/context-menu mid-press, a
     /// gesture-recognition takeover, an OS-level interruption) is gone
     /// for good with no `pointerup` ever coming. Without this, a
     /// cancelled touch left `confirm_dialog_pointer_id` permanently set

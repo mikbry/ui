@@ -1163,6 +1163,68 @@
           touchEvent('pointerup', OTHER_TOUCH);
           document.documentElement.dataset.confirmDialogAfterAbandonedMouseResult =
             debug_confirm_dialog_result();
+
+          // Review round 9 (#385 PR review): the actual root cause
+          // behind rounds 3, 7, and 8's own separate trigger-specific
+          // patches is real pointer capture, now wired in via
+          // `set_pointer_capture`/`release_pointer_capture` in
+          // `on_pointer_down`/`on_pointer_up`. That DOM-level mechanism
+          // itself can't be exercised from here: `setPointerCapture`
+          // requires a genuinely *active* pointer from real input
+          // processing, and a synthetic `dispatchEvent`'s pointer id
+          // never qualifies -- confirmed directly in this environment,
+          // calling it from a plain `pointerdown` listener on a
+          // `dispatchEvent`-originated id throws "No active pointer
+          // with the given id is found", the same way for every pointer
+          // type, capture call or no. These checks are therefore
+          // regression coverage of `on_pointer_up`/`on_pointer_cancel`'s
+          // own ownership-clearing logic for the three sequences named
+          // in review round 9's own report, not a verification that
+          // capture retargeting itself works end to end -- see the test
+          // plan for how this was confirmed by other means instead.
+          //
+          // Mouse drag-release-outside: a plain release far outside the
+          // canvas, with no intervening move or blur at all (unlike
+          // round 8's own repro, which needed the mouse to come back,
+          // or round 3's, which needed a backdrop press to begin with)
+          // must still clear ownership. Releasing away from the armed
+          // button correctly fires no result at all (same as a native
+          // `<button>` -- see `route_pointer_input_release_away_from_
+          // the_armed_node_fires_nothing`), so that's what the mouse's
+          // own release is expected to do; the fresh touch afterward is
+          // what actually proves recovery happened.
+          debug_open_confirm_dialog('Are you sure?');
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          canvas.dispatchEvent(new PointerEvent('pointerup', {
+            pointerId: PRESSING_TOUCH, clientX: -500, clientY: -500,
+            button: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogMouseDragReleaseOutsideResult =
+            debug_confirm_dialog_result();
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogAfterMouseDragReleaseOutsideResult =
+            debug_confirm_dialog_result();
+
+          // Touch-cancel and pen-cancel: `on_pointer_cancel`'s own
+          // ownership-clearing must hold for every pointer type, not
+          // just plain touch (round 7's own coverage already used
+          // touch ids without tagging `pointerType` at all).
+          for (const pointerType of ['touch', 'pen']) {
+            debug_open_confirm_dialog('Are you sure?');
+            canvas.dispatchEvent(new PointerEvent('pointerdown', {
+              pointerId: PRESSING_TOUCH, pointerType, clientX: okClientX, clientY: okClientY,
+              button: 0, bubbles: true,
+            }));
+            canvas.dispatchEvent(new PointerEvent('pointercancel', {
+              pointerId: PRESSING_TOUCH, pointerType, bubbles: true,
+            }));
+            touchEvent('pointerdown', OTHER_TOUCH);
+            touchEvent('pointerup', OTHER_TOUCH);
+            const key = pointerType === 'touch' ? 'Touch' : 'Pen';
+            document.documentElement.dataset[`confirmDialog${key}CancelResult`] =
+              debug_confirm_dialog_result();
+          }
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));

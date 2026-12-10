@@ -1157,6 +1157,33 @@ try {
       throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after an abandoned mouse gesture was recovered, got data-confirm-dialog-after-abandoned-mouse-result="${afterAbandonedMouseResult}"\n${dom}`);
     }
     console.log('PASS: an abandoned mouse gesture (pressed, dragged outside, released outside) does not permanently block the dialog for later pointers');
+
+    // Review round 9 (#385 PR review): real pointer capture is the
+    // root fix for rounds 3/7/8's own separate trigger-specific
+    // patches. These checks are regression coverage of
+    // on_pointer_up/on_pointer_cancel's own ownership-clearing logic
+    // for the three sequences the review named -- not a verification
+    // of DOM-level capture retargeting itself, which a synthetic
+    // dispatchEvent cannot exercise (setPointerCapture on such a
+    // pointer id throws "No active pointer with the given id is
+    // found" in this environment, confirmed directly).
+    const mouseDragReleaseOutsideResult = dataAttr(dom, 'confirm-dialog-mouse-drag-release-outside-result');
+    if (mouseDragReleaseOutsideResult !== '') {
+      throw new Error(`expected a release far outside the canvas, away from the armed button, to fire no result (same as a native <button>), got data-confirm-dialog-mouse-drag-release-outside-result="${mouseDragReleaseOutsideResult}"\n${dom}`);
+    }
+    const afterMouseDragReleaseOutsideResult = dataAttr(dom, 'confirm-dialog-after-mouse-drag-release-outside-result');
+    if (afterMouseDragReleaseOutsideResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after a mouse drag-release-outside with no intervening move or blur, got data-confirm-dialog-after-mouse-drag-release-outside-result="${afterMouseDragReleaseOutsideResult}"\n${dom}`);
+    }
+    const touchCancelResult = dataAttr(dom, 'confirm-dialog-touch-cancel-result');
+    if (touchCancelResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after a touch press on OK was cancelled, got data-confirm-dialog-touch-cancel-result="${touchCancelResult}"\n${dom}`);
+    }
+    const penCancelResult = dataAttr(dom, 'confirm-dialog-pen-cancel-result');
+    if (penCancelResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after a pen press on OK was cancelled, got data-confirm-dialog-pen-cancel-result="${penCancelResult}"\n${dom}`);
+    }
+    console.log('PASS: mouse drag-release-outside, touch-cancel, and pen-cancel sequences all recover the dialog for later pointers');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');
