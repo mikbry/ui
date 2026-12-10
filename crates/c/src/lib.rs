@@ -337,8 +337,18 @@ pub unsafe extern "C" fn mikui_app_view_child(
         if app.is_null() {
             return invalid_node();
         }
-        // SAFETY: `app` is non-null and was produced by `mikui_app_new`.
-        let app_ref = unsafe { &mut *app };
+        // SAFETY: `app` is non-null and was produced by `mikui_app_new`. A
+        // shared reference is enough — every field is a `RefCell` — and
+        // using one matters here (#562 follow-up): a foreign callback
+        // registered on a button in the tree this call builds can itself
+        // reenter `mikui_app_view_child`/`_text_child`/`_button_child`/
+        // `_register_callback` on the SAME `app` pointer, e.g. via real
+        // console dispatch's reentrant hook, which keeps its own `&MikuiApp`
+        // live across the callback. A bare `&mut MikuiApp` here would alias
+        // that still-on-the-stack shared reference — undefined behaviour,
+        // not merely confusing, regardless of whether anything actually
+        // overlaps. See `mikui_app_remove_node`, fixed the same way earlier.
+        let app_ref = unsafe { &*app };
         let class = match unsafe { read_class(class_name) } {
             Ok(c) => c,
             Err(_) => return invalid_node(),
@@ -375,7 +385,7 @@ pub unsafe extern "C" fn mikui_app_scroll_area_child(
             return invalid_node();
         }
         // SAFETY: see `mikui_app_view_child`.
-        let app_ref = unsafe { &mut *app };
+        let app_ref = unsafe { &*app };
         let class = match unsafe { read_class(class_name) } {
             Ok(c) => c,
             Err(_) => return invalid_node(),
@@ -408,7 +418,7 @@ pub unsafe extern "C" fn mikui_app_text_child(
             return invalid_node();
         }
         // SAFETY: see `mikui_app_view_child`.
-        let app_ref = unsafe { &mut *app };
+        let app_ref = unsafe { &*app };
         let content = match unsafe { read_str(content, "content") } {
             Ok(s) => s,
             Err(_) => return invalid_node(),
@@ -472,7 +482,7 @@ pub unsafe extern "C" fn mikui_app_button_child_with_disabled(
             return invalid_node();
         }
         // SAFETY: see `mikui_app_view_child`.
-        let app_ref = unsafe { &mut *app };
+        let app_ref = unsafe { &*app };
         let label = match unsafe { read_str(label, "label") } {
             Ok(s) => s,
             Err(_) => return invalid_node(),
@@ -600,8 +610,10 @@ pub unsafe extern "C" fn mikui_app_register_callback(
         let Some(func) = func else {
             return invalid_action();
         };
-        // SAFETY: caller guarantees `app` was produced by `mikui_app_new`.
-        let app_ref = unsafe { &mut *app };
+        // SAFETY: see `mikui_app_view_child` — same reentrancy hazard, same
+        // fix: a shared reference, relying on `tree`/`callbacks` both being
+        // `RefCell`s.
+        let app_ref = unsafe { &*app };
 
         // Allocate a stable id on the runtime side ("remote" registration —
         // the closure stays on the C side, the runtime just owns the handle).
@@ -1054,6 +1066,132 @@ mod tests {
     }
 
     #[test]
+    fn a_callback_can_reentrantly_construct_nodes_and_register_another_callback() {
+        // Review on #585 round 4: `mikui_app_view_child`/`_text_child`/
+        // `_button_child_with_disabled`/`_register_callback` each used to
+        // build a bare `&mut MikuiApp` from `app`. `mikui_app_fire_action`
+        // (and the console hook, #562 follow-up above) already holds a
+        // `&MikuiApp` across the foreign callback it invokes — a reentrant
+        // call into any of those four from inside that callback therefore
+        // created a second, mutable reference to the SAME `MikuiApp` while
+        // the first, shared one was still live on the stack. `cargo
+        // +nightly miri test` (both Stacked Borrows and Tree Borrows) does
+        // not flag this specific pattern — every `MikuiApp` field is a
+        // `RefCell`, so every actual access goes through `UnsafeCell`,
+        // which both aliasing models exempt — but relying on that
+        // exemption at the OUTER, whole-struct reference type is fragile:
+        // it silently stops holding the moment a future field stops being
+        // a `RefCell`, or a future line reads/writes `*app_ref` directly.
+        // Fixed by switching all four to `&MikuiApp` — nothing in any of
+        // them ever needed exclusive access — matching the precedent
+        // `mikui_app_remove_node` already set for the reentrant-removal
+        // case this test's sibling above covers.
+        unsafe {
+            // Results are recorded here rather than asserted on inside the
+            // `extern "C"` callbacks below — a panic cannot unwind out of
+            // an `extern "C" fn` boundary; it aborts the whole test binary
+            // rather than reporting a clean test failure. Asserting after
+            // `fire_action` returns, on these cells, is the same pattern
+            // `removal_code` uses in the sibling test above.
+            struct Observed {
+                app: *mut MikuiApp,
+                parent: MikuiNodeId,
+                view: std::cell::Cell<MikuiNodeId>,
+                text: std::cell::Cell<MikuiNodeId>,
+                nested_action: std::cell::Cell<MikuiActionId>,
+                nested_button: std::cell::Cell<MikuiNodeId>,
+                nested_fire_code: std::cell::Cell<Option<MikuiErrorCode>>,
+                nested_fired: std::cell::Cell<bool>,
+            }
+
+            extern "C" fn nested_cb(data: *mut c_void) {
+                let obs = unsafe { &*(data as *const Observed) };
+                obs.nested_fired.set(true);
+            }
+
+            extern "C" fn outer_cb(data: *mut c_void) {
+                let obs = unsafe { &*(data as *const Observed) };
+
+                // Reentrant construction on the SAME `app` pointer this
+                // callback's own caller still holds a live `&MikuiApp` for.
+                let class = CString::new("").unwrap();
+                let view = unsafe { mikui_app_view_child(obs.app, obs.parent, class.as_ptr()) };
+                obs.view.set(view);
+
+                let text_content = CString::new("built reentrantly").unwrap();
+                let text = unsafe {
+                    mikui_app_text_child(obs.app, view, text_content.as_ptr(), 0, class.as_ptr())
+                };
+                obs.text.set(text);
+
+                // Reentrant registration, then firing the newly-registered
+                // action — also reentrant, through `mikui_app_fire_action`.
+                let nested_action =
+                    unsafe { mikui_app_register_callback(obs.app, Some(nested_cb), data) };
+                obs.nested_action.set(nested_action);
+                let label = CString::new("nested").unwrap();
+                let nested_button = unsafe {
+                    mikui_app_button_child(
+                        obs.app,
+                        view,
+                        label.as_ptr(),
+                        MIKUI_BUTTON_PRIMARY,
+                        class.as_ptr(),
+                        nested_action,
+                    )
+                };
+                obs.nested_button.set(nested_button);
+                let fire_result = unsafe { mikui_app_fire_action(obs.app, nested_action) };
+                obs.nested_fire_code.set(Some(fire_result.code));
+            }
+
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let observed = Observed {
+                app,
+                parent: root,
+                view: std::cell::Cell::new(invalid_node()),
+                text: std::cell::Cell::new(invalid_node()),
+                nested_action: std::cell::Cell::new(invalid_action()),
+                nested_button: std::cell::Cell::new(invalid_node()),
+                nested_fire_code: std::cell::Cell::new(None),
+                nested_fired: std::cell::Cell::new(false),
+            };
+            let outer_action = mikui_app_register_callback(
+                app,
+                Some(outer_cb),
+                &observed as *const Observed as *mut c_void,
+            );
+            assert_ne!(outer_action, invalid_action());
+
+            let result = mikui_app_fire_action(app, outer_action);
+            assert!(matches!(result.code, MikuiErrorCode::MikuiSuccess));
+
+            assert_ne!(observed.view.get(), invalid_node());
+            assert_ne!(observed.text.get(), invalid_node());
+            assert_ne!(observed.nested_action.get(), invalid_action());
+            assert_ne!(observed.nested_button.get(), invalid_node());
+            assert!(matches!(
+                observed.nested_fire_code.get(),
+                Some(MikuiErrorCode::MikuiSuccess)
+            ));
+            assert!(
+                observed.nested_fired.get(),
+                "the reentrantly-registered callback must itself have fired"
+            );
+
+            let json_ptr = mikui_app_snapshot_json(app);
+            assert!(!json_ptr.is_null());
+            let json = CStr::from_ptr(json_ptr).to_str().unwrap().to_string();
+            assert!(json.contains("built reentrantly"));
+            assert!(json.contains("\"label\":\"nested\""));
+            mikui_free_error_message(json_ptr);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
     #[cfg(feature = "console")]
     fn remote_console_hook_gives_a_reentrant_callback_the_live_tree_not_the_empty_placeholder() {
         // #562 follow-up: reproduced through the real console loop —
@@ -1074,6 +1212,14 @@ mod tests {
                 button: std::cell::Cell<MikuiNodeId>,
                 saw_live_snapshot: std::cell::Cell<bool>,
                 removal_code: std::cell::Cell<Option<MikuiErrorCode>>,
+                // A panic cannot unwind out of an `extern "C" fn` — it
+                // aborts the whole test binary rather than reporting a
+                // clean test failure — so reentrant-construction results
+                // are recorded here and asserted after `fire_action`
+                // returns, same as `removal_code` above.
+                nested_view: std::cell::Cell<MikuiNodeId>,
+                nested_text: std::cell::Cell<MikuiNodeId>,
+                nested_action: std::cell::Cell<MikuiActionId>,
             }
 
             extern "C" fn cb(data: *mut c_void) {
@@ -1096,6 +1242,27 @@ mod tests {
                     .set(json.contains("\"label\":\"delete me\""));
                 unsafe { mikui_free_error_message(json_ptr) };
 
+                // Reentrant construction and registration — review on #585
+                // round 4: the hook (this call's own caller) holds a
+                // `&MikuiApp` across this very callback and uses it again
+                // below (the swap-back); `view_child`/`text_child`/
+                // `button_child`/`register_callback` each used to build a
+                // `&mut MikuiApp` from the same `app` pointer, aliasing
+                // that still-live shared reference. See the sibling test
+                // above for why that's fixed anyway even though Miri
+                // doesn't flag this exact trace.
+                let class = CString::new("").unwrap();
+                let view =
+                    unsafe { mikui_app_view_child(obs.app, obs.button.get(), class.as_ptr()) };
+                obs.nested_view.set(view);
+                let text_content = CString::new("built reentrantly").unwrap();
+                let text = unsafe {
+                    mikui_app_text_child(obs.app, view, text_content.as_ptr(), 0, class.as_ptr())
+                };
+                obs.nested_text.set(text);
+                let nested_action = unsafe { mikui_app_register_callback(obs.app, Some(cb), data) };
+                obs.nested_action.set(nested_action);
+
                 // A reentrant removal of the callback's own button — must
                 // succeed against the live tree.
                 let result = unsafe { mikui_app_remove_node(obs.app, obs.button.get()) };
@@ -1112,6 +1279,9 @@ mod tests {
                 button: std::cell::Cell::new(invalid_node()),
                 saw_live_snapshot: std::cell::Cell::new(false),
                 removal_code: std::cell::Cell::new(None),
+                nested_view: std::cell::Cell::new(invalid_node()),
+                nested_text: std::cell::Cell::new(invalid_node()),
+                nested_action: std::cell::Cell::new(invalid_action()),
             };
             let action = mikui_app_register_callback(
                 app,
@@ -1145,6 +1315,21 @@ mod tests {
                 observed.saw_live_snapshot.get(),
                 "the callback's own snapshot must see the live tree, not \
                  an empty placeholder"
+            );
+            assert_ne!(
+                observed.nested_view.get(),
+                invalid_node(),
+                "a reentrant view_child from inside the callback must succeed"
+            );
+            assert_ne!(
+                observed.nested_text.get(),
+                invalid_node(),
+                "a reentrant text_child from inside the callback must succeed"
+            );
+            assert_ne!(
+                observed.nested_action.get(),
+                invalid_action(),
+                "a reentrant register_callback from inside the callback must succeed"
             );
             assert!(
                 matches!(
