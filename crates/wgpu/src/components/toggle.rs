@@ -28,7 +28,7 @@ pub const TOGGLE_LABEL_GAP_PX: f32 = 6.0;
 
 /// Real glyph-measured width of `text` at `font_size_px`/`line_height_px`,
 /// against the same `&dyn TextSystem` + `FontId` the caller's render pass
-/// actually paints this label with (#637 review) — both
+/// actually paints this label with (#580/#598 review follow-up) — both
 /// [`toggle_with_label`]'s own `label_rect` sizing and
 /// `walker::measure_custom`'s `"toggle"` arm call this, so neither can
 /// drift from what the other reserves/paints. Replaces a flat
@@ -145,7 +145,7 @@ pub fn toggle(scene: &mut Scene, rect: Rect, checked: bool, style: &ToggleStyle)
 /// text also toggles the control.
 ///
 /// `text_system`/`font_id` are the same pair the caller's render pass
-/// paints this label with (#637 review) — `measure_label_width` uses
+/// paints this label with (#580/#598 review follow-up) — `measure_label_width` uses
 /// them to size `label_rect` against the label's real glyph widths,
 /// instead of a flat per-glyph average that could size it too narrow for
 /// what the paint pipeline then clips to.
@@ -205,7 +205,7 @@ mod tests {
         Rect::new(Point::new(10.0, 10.0), Size::new(40.0, 20.0))
     }
 
-    /// #637 review: the flat per-glyph average this helper replaces
+    /// #580/#598 review follow-up: the flat per-glyph average this helper replaces
     /// (`chars().count() * font_size_px * 0.6`) reserved only 15.6px for
     /// "On" at 13px — narrower than the bundled Lato font's own advance
     /// for those two glyphs, which is what forced the box-too-narrow

@@ -36,7 +36,7 @@ use mikui_runtime::{AppTree, Node, NodeId};
 use mikui_text::TextSystem;
 
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Scene};
+use crate::types::{Color, Scene, Size};
 use crate::walker::HitTestEntry;
 
 /// Per-render outcome returned by a [`WgpuRenderable`]. The walker uses
@@ -125,6 +125,23 @@ pub struct WgpuRenderCtx<'a> {
     /// This node's left position — see [`Self::cursor_y`]'s docs, which
     /// this field mirrors on the horizontal axis.
     pub content_x: f32,
+    /// This node's own `mikui_layout::compute_layout`-computed size
+    /// (#580/#598 review follow-up) — `None` under the exact same
+    /// "overlay `Custom` node, no layout entry of its own" condition
+    /// [`Self::cursor_y`]/[`Self::content_x`]'s own docs describe, since
+    /// it comes from the very same per-node `rect` they derive their own
+    /// fallback-vs-real split from. For a `Custom` leaf this `rect`'s
+    /// size is exactly whatever `WgpuLeafMeasure::measure_custom` itself
+    /// returned — e.g. its `"slider"` arm honoring a `w-*`/`h-*` class
+    /// (`class("w-80")`) over its own prop/hardcoded-default width —
+    /// since `mikui_layout`'s leaf-size arm takes that `Measured` as
+    /// final with no separate override layered on top the way a
+    /// container's own `explicit_width_px` read gets. A custom renderer
+    /// that reads this field (rather than re-deriving its own size from
+    /// `props`/a hardcoded default independently) paints and hit-tests
+    /// at exactly what `measure_custom` already reserved, instead of
+    /// risking the two drifting apart.
+    pub resolved_size: Option<Size>,
     /// Text color inherited from the nearest ancestor `View` whose class
     /// set a `ResolvedStyle::foreground` role (`text-foreground`,
     /// `text-card-foreground`, …) — mirrors the CSS cascade `mikui-web`
@@ -792,7 +809,7 @@ pub mod builtins {
     /// Built-in `Slider` renderer (#580/#598). Like [`ToggleRenderer`]/
     /// [`SegmentedSelectRenderer`], this is interactive: it registers one
     /// [`HitTestEntry`] (widened to the thumb's full visual extent at
-    /// either end, #637 — see its own `value_rect` doc) with `action:
+    /// either end — see its own `value_rect` doc) with `action:
     /// None` — a `Slider` has no action to fire at all (see
     /// `mikui_core::components::Slider`'s own doc), so unlike
     /// `SegmentedSelect` there is no later-resolved action to leave `None`
@@ -807,8 +824,13 @@ pub mod builtins {
     /// - `disabled` (bool, default `false`)
     /// - `x`, `y` (number, optional) — absolute origin; defaults to the
     ///   walker's current `(content_x, cursor_y)`
-    /// - `width` (number, optional) — defaults to `SLIDER_WIDTH_PX`
-    /// - `height` (number, optional) — defaults to `SLIDER_HEIGHT_PX`
+    /// - `width` (number, optional) — defaults to `SLIDER_WIDTH_PX`,
+    ///   unless `ctx.resolved_size` (the real layout-allocated size,
+    ///   which already honors a `w-80`-style class — see
+    ///   `WgpuLeafMeasure::measure_custom`'s `"slider"` arm) overrides it
+    ///   (#580/#598 review follow-up)
+    /// - `height` (number, optional) — defaults to `SLIDER_HEIGHT_PX`,
+    ///   same `ctx.resolved_size` priority as `width` above
     pub struct SliderRenderer;
 
     impl WgpuRenderable for SliderRenderer {
@@ -834,15 +856,38 @@ pub mod builtins {
             } else {
                 0.0
             };
-            let width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            // #580/#598 review follow-up: `ctx.resolved_size` — this
+            // node's own `mikui_layout`-computed size, which already
+            // reflects whatever `WgpuLeafMeasure::measure_custom`'s own
+            // `"slider"` arm resolved a `w-*`/`h-*` class to — takes
+            // priority over the `width`/`height` props below. Before this
+            // fix, this renderer re-derived its own size from `props`/a
+            // hardcoded default independently of layout, so a class like
+            // `w-80` (which never touches `props`) painted/hit-tested a
+            // narrower box than what was actually reserved. `None` only
+            // for an overlay `Custom` node with no layout entry of its
+            // own (see `ctx.resolved_size`'s own doc) — the
+            // props/hardcoded-default fallback chain below is unchanged
+            // for that case.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(SLIDER_WIDTH_PX);
-            let height = props
-                .get("height")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(SLIDER_HEIGHT_PX);
             let x = props
                 .get("x")
@@ -883,7 +928,7 @@ pub mod builtins {
             // on either side — `regions.hit_rect` is track-width, not
             // thumb-width, so a press on the *visible* far half of an
             // at-the-end thumb used to land outside it entirely and
-            // register no hit (#637 review). Widen `rect` by that same
+            // register no hit (#580/#598 review follow-up). Widen `rect` by that same
             // half-diameter on both sides so the full visible thumb is
             // always reachable, at every fraction. `value_rect` keeps
             // `track_rect`'s own, unwidened geometry — see its own doc on
@@ -1104,6 +1149,7 @@ mod tests {
             viewport_width: 100.0,
             cursor_y: 0.0,
             content_x: 0.0,
+            resolved_size: None,
             current_foreground: theme.body_style().color,
             current_background: Color {
                 a: 1.0,
@@ -1183,6 +1229,7 @@ mod tests {
             viewport_width: 100.0,
             cursor_y: 0.0,
             content_x: 0.0,
+            resolved_size: None,
             current_foreground: theme.body_style().color,
             current_background: Color {
                 a: 1.0,
@@ -1247,6 +1294,7 @@ mod tests {
             viewport_width: 400.0,
             cursor_y: 10.0,
             content_x: 0.0,
+            resolved_size: None,
             current_foreground: theme.body_style().color,
             current_background: Color {
                 a: 1.0,
@@ -1632,7 +1680,7 @@ mod tests {
         // vertical extent (`track_rect` height + `SliderStyle::hit_padding`
         // on both sides) lands exactly on the box `measure_custom`
         // reserved, neither overflowing into neighbouring rows nor
-        // leaving dead space a click can't land in. #637 review: the
+        // leaving dead space a click can't land in. #580/#598 review follow-up: the
         // *horizontal* extent is wider than that box by the thumb's own
         // overhang at each end (see `HitTestEntry::value_rect`'s doc) —
         // `value_rect` carries the box's own unwidened track geometry so
@@ -1681,7 +1729,7 @@ mod tests {
                 )
             ),
             "the hit rect must match the box measure_custom reserved, widened to the \
-             thumb's own overhang on each side (#637)"
+             thumb's own overhang on each side"
         );
         assert_eq!(
             hits[0].value_rect,
@@ -1712,7 +1760,7 @@ mod tests {
 
     #[test]
     fn slider_at_max_hit_tests_the_thumbs_overhanging_half_and_still_resolves_the_real_value() {
-        // #637 review repro: pressing inside the visible right half of a
+        // #580/#598 review follow-up repro: pressing inside the visible right half of a
         // max-position thumb used to produce no hit at all, since the old
         // `hit_rect` was exactly track-width (never wider, to include the
         // thumb's own overhang) — making the far half of an at-the-end
@@ -1760,7 +1808,7 @@ mod tests {
             crate::types::Point::new(press_x, 10.0 + crate::components::SLIDER_HEIGHT_PX * 0.5);
 
         let click = crate::pointer::hit_test(&hits, press)
-            .expect("a press on the thumb's own visible overhang must register a hit (#637)");
+            .expect("a press on the thumb's own visible overhang must register a hit");
         assert_eq!(click.node, node_id);
 
         let value_rect = click.value_rect.unwrap_or(click.rect);

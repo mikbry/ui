@@ -202,12 +202,13 @@ pub struct HitTestEntry {
     /// `"slider"`'s `fraction_at`) should measure a click/drag position
     /// against, when it differs from this entry's own hit-test `rect` —
     /// `None` means use `rect` itself, the common case (and the only case
-    /// before #637). `bridge::builtins::SliderRenderer` is the one
-    /// renderer that sets this: review found a thumb that visually
-    /// overhangs the track at its min/max positions (half the thumb's own
-    /// diameter past either end) was still hit-tested against a `rect` no
-    /// wider than the track, so pressing the visible far half of an
-    /// at-the-end thumb registered no hit at all (#637). Widening `rect`
+    /// before #580/#598's review follow-up). `bridge::builtins::
+    /// SliderRenderer` is the one renderer that sets this: review found a
+    /// thumb that visually overhangs the track at its min/max positions
+    /// (half the thumb's own diameter past either end) was still
+    /// hit-tested against a `rect` no wider than the track, so pressing
+    /// the visible far half of an at-the-end thumb registered no hit at
+    /// all. Widening `rect`
     /// itself to the thumb's full extent fixes that, but `rect` is also
     /// what [`crate::pointer::dispatch_custom_click`] measures the
     /// resulting *value* against — widening it there too would shift
@@ -905,9 +906,42 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         &self,
         type_name: &str,
         props: &serde_json::Value,
-        _style: &ResolvedStyle,
+        style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
+        if type_name == "slider" {
+            // #580/#598 review follow-up: every built-in container honors
+            // an explicit `w-*`/`h-*` class by having `layout_container`
+            // read `mikui_layout::explicit_width_px`/`explicit_height_px`
+            // and let it win over whatever its own intrinsic/`avail_width`
+            // default would be — a `Custom` leaf never got the same
+            // treatment, since `mikui_layout`'s leaf-size arm takes this
+            // function's returned `Measured` as final with no separate
+            // override layered on top (`layout_container` is only used
+            // for View/Card/Root/ScrollArea). Without this, `class("w-80")`
+            // on a `Slider` silently did nothing: the renderer painted
+            // (and hit-tested — `SliderRenderer` reads the real layout
+            // size via `ctx.resolved_size`, not a second independent
+            // derivation) whatever `props`/the hardcoded default below
+            // resolved to, never the wider box the class asked for.
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SLIDER_WIDTH_PX);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SLIDER_HEIGHT_PX);
+            return Measured::new(width, height);
+        }
         if type_name == "toggle" {
             // `"toggle"` is the one `measure_custom` arm an explicit `width`
             // prop can't simply replace the whole reservation for: both
@@ -926,7 +960,7 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             let label_width = if label.is_empty() {
                 0.0
             } else {
-                // #637 review: real glyph measurement, against the same
+                // #580/#598 review follow-up: real glyph measurement, against the same
                 // `text_system`/`slug_font_id` `ToggleRenderer::render`
                 // paints this label with (`FontWeight::Regular` resolves
                 // to `self.slug_font_id` the same way `ctx.slug_font_id`
@@ -970,10 +1004,6 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                     crate::components::SEGMENTED_SELECT_HEIGHT_PX,
                 )
             }
-            "slider" => (
-                crate::components::SLIDER_WIDTH_PX,
-                crate::components::SLIDER_HEIGHT_PX,
-            ),
             _ => return Measured::default(),
         };
         let width = props
@@ -1356,6 +1386,7 @@ fn walk_app_tree_inner(
             viewport_width: options.viewport.width,
             cursor_y: 0.0,
             content_x: 0.0,
+            resolved_size: None,
             current_foreground: options.theme.body_style().color,
             // #506 review round 6: prefer the caller's own
             // `root_backdrop` — the real, concretely-known color behind
@@ -1414,7 +1445,10 @@ fn walk_app_tree_inner(
 /// (an overlay node, per [`WgpuLeafMeasure::is_overlay`]) gets handed
 /// through `ctx.content_x`/`ctx.cursor_y` — every other node's position
 /// comes straight from the precomputed layout, not from any running
-/// cursor this function tracks itself.
+/// cursor this function tracks itself. `ctx.resolved_size` mirrors this
+/// same fallback-vs-real split on the size axis (#580/#598 review
+/// follow-up) — `None` for that same overlay case, the node's own
+/// computed [`crate::types::Size`] otherwise.
 #[allow(clippy::too_many_arguments)] // #287 added `layout`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
 fn walk_children(
     tree: &AppTree,
@@ -1450,6 +1484,12 @@ fn walk_children(
         // gets a sane default.
         ctx.content_x = rect.map(|r| r.origin.x).unwrap_or(container_content_x);
         ctx.cursor_y = rect.map(|r| r.origin.y).unwrap_or(flow_cursor_y);
+        // #580/#598 review follow-up: the same `rect`'s own `size`, for a
+        // custom renderer (`SliderRenderer`) that needs its real allocated
+        // width/height — already honoring a class like `w-80` via
+        // `WgpuLeafMeasure::measure_custom`'s own `"slider"` arm — not
+        // just its position.
+        ctx.resolved_size = rect.map(|r| r.size);
         walk_node_or_cached(
             tree,
             node,
@@ -4410,7 +4450,7 @@ mod tests {
         assert_eq!(badge.size.width, 80.0);
     }
 
-    /// #637 review: `measure_custom`'s `"toggle"` arm and
+    /// #580/#598 review follow-up: `measure_custom`'s `"toggle"` arm and
     /// `components::toggle_with_label` both used to size the label purely
     /// from `chars().count() * font_size_px * 0.6` — a flat per-glyph
     /// average that undershoots the bundled Lato font's real advance
@@ -4482,7 +4522,7 @@ mod tests {
             slug_glyphs, 2,
             "both of \"On\"'s glyphs must survive as Slug glyphs — fewer \
              means the painted box was too narrow and the real tessellation \
-             pass ellipsized/truncated it, exactly the #637 bug"
+             pass ellipsized/truncated it, exactly that bug"
         );
         assert!(
             !expanded
@@ -4559,6 +4599,74 @@ mod tests {
              first toggle's reserved width (track + label) didn't actually \
              cover where its label gets painted, so the second toggle \
              overlaps it"
+        );
+    }
+
+    /// #580/#598 review follow-up: the same sibling-overlap invariant
+    /// [`an_explicit_width_on_a_labeled_toggle_does_not_let_the_next_sibling_overlap_its_label`]
+    /// checks for `Toggle`'s own `width` prop, but for a `Slider`'s
+    /// `w-*` class — proving the fix lives in the actual layout
+    /// reservation (`measure_custom`'s `"slider"` arm), not just in what
+    /// `SliderRenderer` happens to paint for itself. A paint-only fix
+    /// would still report the slider's own `value_rect` as 320px wide
+    /// while leaving every *other* node in the row sized against the
+    /// old, un-widened 200px reservation.
+    #[test]
+    fn a_width_class_on_a_slider_reserves_room_for_the_next_sibling() {
+        use mikui_core::components::{Mikui as CoreMikui, Slider, Toggle, View};
+
+        let core = CoreMikui::new().child(
+            View::new()
+                .class("flex gap-0")
+                .child(Slider::new().min(0.0).max(10.0).value(5.0).class("w-80"))
+                .child(Toggle::new()),
+        );
+
+        let out = walk(&core);
+        let slider_hit = out
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let slider_track_right_edge = slider_hit
+            .value_rect
+            .expect("SliderRenderer always sets value_rect to its own unwidened track rect")
+            .width_end();
+        assert_eq!(
+            slider_track_right_edge, 320.0,
+            "a `w-80` class must resolve to the real 320px-wide allocated \
+             track, not the hardcoded 200px SLIDER_WIDTH_PX default"
+        );
+        // Read the toggle's own painted track quad rather than its
+        // hit-test `rect` — like the labeled-toggle test above, hit-test
+        // rects are `render`'s own `hit_padding`-expanded silhouettes,
+        // not the plain measured/laid-out box, so comparing those would
+        // report a false overlap even for two perfectly-placed controls.
+        let toggle_track_left_edge = out
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.rect.origin.x >= slider_track_right_edge - 10.0 => {
+                    Some(q.rect.origin.x)
+                }
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+
+        // Tight equality, not `>=`: with `gap-0` and no padding, the
+        // toggle's own track must start *exactly* at the slider's right
+        // edge — a `>=` here would also pass if the filter above found no
+        // qualifying quad at all (an empty iterator's `fold` returns
+        // `f32::MAX`, which is `>=` anything), silently accepting a
+        // paint-only fix that never actually widened the row's own
+        // layout reservation.
+        assert!(
+            (toggle_track_left_edge - slider_track_right_edge).abs() < 0.5,
+            "the toggle sibling's track quad (left edge {toggle_track_left_edge}) \
+             must start exactly at the slider's own `w-80`-resolved track \
+             right edge ({slider_track_right_edge}) — a mismatch means the \
+             row's layout reservation for the slider was never actually \
+             widened to 320px, even if the slider's own painted track was"
         );
     }
 

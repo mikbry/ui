@@ -389,7 +389,7 @@ pub fn badges(harness: bool) -> View {
 /// components::Toggle`'s own optional label is still set here so
 /// `mikui-console`'s flat `[x] label` rendering has something to show.
 ///
-/// Uses the plain "On" (#637 review): `measure_custom`'s `"toggle"` arm
+/// Uses the plain "On" (#580/#598 review follow-up): `measure_custom`'s `"toggle"` arm
 /// and `components::toggle_with_label` both now reserve/paint this label
 /// against its real, glyph-measured width (`components::
 /// measure_label_width`) rather than a flat per-glyph average that used

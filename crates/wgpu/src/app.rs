@@ -3448,12 +3448,26 @@ impl WgpuApp {
         if self.end_scroll_thumb_drag() {
             return false;
         }
-        // #580/#598: same reasoning as the scrollbar-thumb check above —
-        // the value at release time was already written (and its redraw
-        // already requested) by `begin_slider_drag`/`update_slider_drag`,
-        // so there is nothing further to fire or rebuild here.
         if self.end_slider_drag() {
-            return false;
+            // #580/#598 review follow-up: the *value* at release time was
+            // already written (and its redraw already requested) by
+            // `begin_slider_drag`/`update_slider_drag`, so there is
+            // nothing further to fire there — but unlike the scrollbar
+            // thumb above (not a focusable form control, same as a real
+            // native scrollbar), a `Slider` press/drag is itself a click
+            // on an interactive control and must apply the exact same
+            // focus cleanup an ordinary click does below
+            // (`handle_text_field_focus_click`/`sync_focused_node_on_click`)
+            // — without this, a previously-focused `TextField` silently
+            // stayed focused through a slider interaction elsewhere, so
+            // subsequent typing kept editing it. The generic path below
+            // would instead pass `Some(this slider's node)` here, but
+            // both helpers treat any non-`TextField` node the same as
+            // `None` — a slider is never a `TextField`, so passing `None`
+            // directly reaches the exact same blur/clear-focus outcome.
+            let focus_changed = self.handle_text_field_focus_click(None);
+            let keyboard_focus_changed = self.sync_focused_node_on_click(None);
+            return focus_changed || keyboard_focus_changed;
         }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
         // #366: `on_release` clears the armed slot unconditionally (win
@@ -8698,6 +8712,66 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn a_width_class_on_a_slider_is_honored_by_both_render_and_hit_testing() {
+        // #580/#598 review follow-up: `WgpuLeafMeasure::measure_custom`'s
+        // `"slider"` arm used to ignore `node.resolved`'s `w-*`/`h-*`
+        // class entirely, reserving only `props`/the hardcoded
+        // `SLIDER_WIDTH_PX` default in the real layout — `class("w-80")`
+        // never touches `props`, so the real post-layout rect stayed
+        // 200px wide even though the class asked for 320px. Both
+        // `SliderRenderer::render`'s painted geometry and its
+        // `HitTestEntry` derive from that same (now-fixed) rect via
+        // `ctx.resolved_size`, so this checks both consequences: the
+        // painted track width, and a press far enough into the real
+        // 320px track that it would have missed the old 200px one.
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core =
+            CoreMikui::new().child(Slider::new().min(0.0).max(10.0).value(5.0).class("w-80"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let track_rect = hit
+            .value_rect
+            .expect("SliderRenderer always sets value_rect to its own unwidened track rect");
+        assert_eq!(
+            track_rect.size.width, 320.0,
+            "a `w-80` class must resolve to the real 320px-wide allocated \
+             track, not the hardcoded 200px SLIDER_WIDTH_PX default"
+        );
+
+        // 310px into the track is well past where the old 200px-wide
+        // (plus a small thumb-overhang widening) hit box could ever
+        // reach, so a hit here only succeeds against the real 320px box.
+        let near_right_edge = crate::types::Point::new(
+            track_rect.origin.x + 310.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        assert!(
+            app.handle_mouse_press(near_right_edge, now),
+            "a press 310px into the real 320px-wide track must register a \
+             hit and jump the value, not miss the hit test entirely"
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom slider node")
+        };
+        assert!(
+            props["value"].as_f64().unwrap() > 9.0,
+            "a press 310/320 of the way across the track must jump the \
+             value near its max (10.0), not leave it at the initial 5.0 \
+             a missed hit would"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn escape_cancels_an_in_progress_slider_drag() {
         // #580/#598 review: `apply_escape_press` already cancelled an
         // in-progress scroll-thumb drag; a slider drag needs the exact
@@ -8734,17 +8808,19 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn dragging_a_slider_does_not_blur_a_focused_text_field() {
-        // #580/#598 review: `begin_slider_drag`/`end_slider_drag` sit
-        // *before* `handle_mouse_press`/`handle_mouse_release`'s own
-        // text-field blur/focus-sync logic, mirroring
+    fn clicking_a_slider_blurs_a_previously_focused_text_field() {
+        // #580/#598 review follow-up: `begin_slider_drag`/`end_slider_drag`
+        // sit *before* `handle_mouse_press`/`handle_mouse_release`'s own
+        // text-field blur/focus-sync logic — mirroring
         // `begin_scroll_thumb_drag`/`end_scroll_thumb_drag`'s identical
-        // early return (see `handle_mouse_release`'s own "ending a drag
-        // is not a click" doc). This is deliberate, not an oversight: a
-        // `Slider` deliberately sits outside `WgpuApp`'s focus order
-        // entirely (same tier as a `ScrollArea`'s scrollbar thumb, never
-        // Button/TextField — see this PR's own body), so dragging one
-        // must not disturb unrelated focus any more than scrolling does.
+        // early return is correct for a scrollbar thumb (not a focusable
+        // form control, same as a real native scrollbar) but was wrong
+        // for a `Slider`: unlike a scrollbar, a real `<input
+        // type="range">` *is* an interactive form control, and clicking
+        // one blurs whatever else was focused the same way clicking any
+        // other control does. Before this fix, a focused `TextField`
+        // silently stayed focused through a slider click elsewhere, so
+        // subsequent typing kept editing it.
         use mikui_core::components::{Mikui as CoreMikui, Slider, TextField};
 
         let core = CoreMikui::new()
@@ -8773,20 +8849,23 @@ mod tests {
         );
         let now = std::time::Instant::now();
         app.handle_mouse_press(press, now);
-        app.handle_mouse_release(press);
+        assert!(
+            app.handle_mouse_release(press),
+            "a release that blurs a focused text field must report a \
+             change, so the caller rebuilds + redraws to reflect it"
+        );
 
         let core_ref = app.core.as_ref().unwrap().borrow();
         assert_eq!(
             core_ref.tree().focused_text_field(),
-            Some(field),
-            "pressing and releasing on a slider must leave an unrelated \
-             focused text field focused, matching ScrollArea's own \
-             thumb-drag precedent"
+            None,
+            "pressing and releasing on a slider must blur an unrelated \
+             previously-focused text field, the same as clicking any \
+             other non-text-field control does"
         );
         assert_eq!(
-            app.focused_node,
-            Some(field),
-            "the Tab-focus ring must likewise stay put"
+            app.focused_node, None,
+            "the Tab-focus ring must likewise clear"
         );
     }
 
