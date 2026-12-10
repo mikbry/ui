@@ -376,6 +376,34 @@ impl Affine2 {
             self.b * p.x + self.d * p.y + self.ty,
         )
     }
+
+    /// The axis-aligned bounding box of `rect`'s four corners after
+    /// `apply`. A GPU scissor rect can only ever be axis-aligned, so a
+    /// `Primitive::PushClip` under an active rotation cannot clip to the
+    /// exact rotated parallelogram — this is the documented, disclosed
+    /// fallback: the tightest axis-aligned box that still contains it.
+    /// Under a pure scale (the common case — no rotation), this is exact,
+    /// not an approximation: a scaled rect's own corners are already
+    /// axis-aligned.
+    pub fn transform_rect_bounds(&self, rect: Rect) -> Rect {
+        let corners = [
+            self.apply(rect.origin),
+            self.apply(Point::new(rect.width_end(), rect.origin.y)),
+            self.apply(Point::new(rect.origin.x, rect.height_end())),
+            self.apply(Point::new(rect.width_end(), rect.height_end())),
+        ];
+        let x0 = corners.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+        let x1 = corners
+            .iter()
+            .map(|p| p.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let y0 = corners.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        let y1 = corners
+            .iter()
+            .map(|p| p.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        Rect::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0))
+    }
 }
 
 /// The fully-composed transform in effect for whatever primitive range is
@@ -1778,6 +1806,43 @@ mod tests {
         let composed = outer.compose(&inner).apply(p);
         let sequential = outer.apply(inner.apply(p));
         assert_point_approx(composed, sequential);
+    }
+
+    #[test]
+    fn transform_rect_bounds_under_pure_scale_is_exact() {
+        let pivot = Point::new(10.0, 10.0);
+        let affine = Affine2::around_pivot(pivot, 0.0, 2.0);
+        let rect = Rect::new(Point::new(5.0, 5.0), Size::new(10.0, 10.0));
+        // A pure scale maps an axis-aligned rect to another axis-aligned
+        // rect exactly — no rotation to approximate away.
+        let bounds = affine.transform_rect_bounds(rect);
+        assert_point_approx(bounds.origin, Point::new(0.0, 0.0));
+        assert!((bounds.size.width - 20.0).abs() < 1e-4);
+        assert!((bounds.size.height - 20.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn transform_rect_bounds_under_rotation_contains_every_corner() {
+        let pivot = Point::new(0.0, 0.0);
+        let affine = Affine2::around_pivot(pivot, std::f32::consts::FRAC_PI_4, 1.0);
+        let rect = Rect::new(Point::new(-5.0, -5.0), Size::new(10.0, 10.0));
+        let bounds = affine.transform_rect_bounds(rect);
+        let corners = [
+            Point::new(rect.origin.x, rect.origin.y),
+            Point::new(rect.width_end(), rect.origin.y),
+            Point::new(rect.origin.x, rect.height_end()),
+            Point::new(rect.width_end(), rect.height_end()),
+        ];
+        for corner in corners {
+            let transformed = affine.apply(corner);
+            assert!(
+                transformed.x >= bounds.origin.x - 1e-4
+                    && transformed.x <= bounds.width_end() + 1e-4
+                    && transformed.y >= bounds.origin.y - 1e-4
+                    && transformed.y <= bounds.height_end() + 1e-4,
+                "rotated corner {transformed:?} escaped bounding box {bounds:?}"
+            );
+        }
     }
 
     #[test]

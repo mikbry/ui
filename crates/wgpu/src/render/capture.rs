@@ -261,6 +261,7 @@ fn draw_images(
                         device_pixel_ratio_y,
                         target_width,
                         target_height,
+                        transform_stack.last(),
                     );
                 }
             }

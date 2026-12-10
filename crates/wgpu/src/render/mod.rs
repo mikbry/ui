@@ -1136,6 +1136,7 @@ impl Renderer {
                             device_pixel_ratio_y,
                             self.config.width,
                             self.config.height,
+                            transform_stack.last(),
                         );
                     }
                 }
@@ -1782,6 +1783,7 @@ pub(crate) fn scissor_rect_px(
 /// collapsed into it, since the stack's own length (not its top entry's
 /// value) is what tells those two states apart. `PopClip` stays balanced
 /// either way.
+#[allow(clippy::too_many_arguments)] // every argument is load-bearing, borrowed caller state — same escape hatch `draw_images` and `EmbeddedRenderer::render_into` already use.
 pub(crate) fn apply_clip_primitive(
     primitive: &crate::types::Primitive,
     clip_stack: &mut Vec<PhysEdges>,
@@ -1790,6 +1792,7 @@ pub(crate) fn apply_clip_primitive(
     device_pixel_ratio_y: f32,
     target_width: u32,
     target_height: u32,
+    transform: Option<&crate::types::ActiveTransform>,
 ) {
     let ancestor_physical = || {
         clip_stack
@@ -1803,9 +1806,22 @@ pub(crate) fn apply_clip_primitive(
             .copied()
             .unwrap_or(LogicalEdges::UNBOUNDED)
     };
+    // #267: a clip pushed inside an active rotation/scale scope must
+    // narrow against where its rect *actually* lands on screen, not its
+    // own untransformed logical coordinates — otherwise a scaled
+    // `ScrollArea`/`TextField` clips its (correctly scaled) content
+    // against a stale, unscaled box. `transform_rect_bounds` is exact
+    // under a pure scale; under rotation it is the documented
+    // axis-aligned-bounding-box fallback (see its own doc comment) since
+    // a GPU scissor rect can never itself be rotated.
+    let transform_rect = |rect: Rect| match transform {
+        Some(transform) => transform.affine.transform_rect_bounds(rect),
+        None => rect,
+    };
     match primitive {
         crate::types::Primitive::PushClip(rect) => {
-            let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(*rect));
+            let rect = transform_rect(*rect);
+            let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(rect));
             let physical = if narrowed_logical.is_empty() {
                 PhysEdges::EMPTY
             } else {
@@ -1816,7 +1832,8 @@ pub(crate) fn apply_clip_primitive(
             clip_logical_stack.push(narrowed_logical);
         }
         crate::types::Primitive::PushSelectionPass(highlight, pass) => {
-            let snapped = snap_highlight(*highlight, device_pixel_ratio_x, device_pixel_ratio_y);
+            let highlight = transform_rect(*highlight);
+            let snapped = snap_highlight(highlight, device_pixel_ratio_x, device_pixel_ratio_y);
             clip_stack.push(selection_pass_box(*pass, ancestor_physical(), snapped));
             clip_logical_stack.push(ancestor_logical());
         }
@@ -2423,13 +2440,13 @@ pub(crate) fn gui_vertices(
                         radii,
                         stroke_color,
                         stroke_width,
-                    } => (
-                        Some(rect),
-                        radii,
-                        stroke_width,
-                        stroke_color.to_linear_rgba(),
-                        2.0,
-                    ),
+                    } => {
+                        let mut stroke_color = stroke_color.to_linear_rgba();
+                        if let Some(transform) = transform {
+                            stroke_color[3] *= transform.opacity;
+                        }
+                        (Some(rect), radii, stroke_width, stroke_color, 2.0)
+                    }
                 };
                 let local_pos = match rect {
                     Some(rect) => [point.x - rect.origin.x, point.y - rect.origin.y],
@@ -2970,6 +2987,42 @@ mod tests {
         assert_eq!(vertices[0].color[1], plain[0].color[1]);
         assert_eq!(vertices[0].color[2], plain[0].color[2]);
         assert!((vertices[0].color[3] - plain[0].color[3] * 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gui_vertices_opacity_also_multiplies_fill_stroke_border_alpha() {
+        // Review follow-up: a `QuadAA::FillStroke` quad's `stroke_color`
+        // alpha is a completely separate vertex field from `color`'s own
+        // alpha (see `ui_triangles.wgsl`'s `stroke` local) — the fix above
+        // only ever touched `color[3]`. Without also scaling
+        // `stroke_color[3]`, `set_opacity(id, 0.0)` left a bordered quad's
+        // outline fully visible while its fill vanished.
+        let triangle = GuiTriangle {
+            points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            color: crate::Color::rgba(0.8, 0.4, 0.2, 1.0),
+            aa: QuadAA::FillStroke {
+                rect: crate::Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0)),
+                radii: crate::CornerRadii::all(0.0),
+                stroke_color: crate::Color::rgba(0.1, 0.1, 0.1, 1.0),
+                stroke_width: 2.0,
+            },
+        };
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.0,
+        };
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
+        assert_eq!(vertices[0].color[3], 0.0, "fill alpha must be zeroed");
+        assert_eq!(
+            vertices[0].stroke_color[3], 0.0,
+            "stroke/border alpha must also be zeroed by opacity 0.0 — a \
+             bordered quad must not stay visibly outlined when fully \
+             transparent"
+        );
     }
 
     #[test]
@@ -3595,6 +3648,7 @@ mod tests {
                             dpr_y,
                             target_w,
                             target_h,
+                            None,
                         );
                         let Some(ancestor_box) =
                             resolved_scissor(base_stack.last().copied(), target_w, target_h)
@@ -3614,6 +3668,7 @@ mod tests {
                                 dpr_y,
                                 target_w,
                                 target_h,
+                                None,
                             );
                             pass_boxes[i] =
                                 resolved_scissor(cs.last().copied(), target_w, target_h);
@@ -3707,6 +3762,62 @@ mod tests {
         );
     }
 
+    /// #267 review follow-up: a `Primitive::PushClip` pushed inside an
+    /// active transform scope must narrow against where its rect
+    /// *actually lands on screen*, not its own untransformed logical
+    /// coordinates — a rotated/scaled `ScrollArea`/`TextField` clips its
+    /// (correctly transformed) content against a stale, untransformed
+    /// box otherwise. Named repro from the review: a 20x20 logical clip
+    /// doubled by an active 2x scale must resolve to a 40x40 physical
+    /// scissor, not 20x20.
+    #[test]
+    fn push_clip_under_an_active_scale_resolves_to_the_scaled_box() {
+        use crate::types::{ActiveTransform, Affine2, Primitive};
+
+        let target_w = 200u32;
+        let target_h = 200u32;
+        let rect = Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(20.0, 20.0));
+
+        let mut stack = Vec::new();
+        let mut logical = Vec::new();
+        apply_clip_primitive(
+            &Primitive::PushClip(rect),
+            &mut stack,
+            &mut logical,
+            1.0,
+            1.0,
+            target_w,
+            target_h,
+            None,
+        );
+        let unscaled = resolved_scissor(stack.last().copied(), target_w, target_h).unwrap();
+        assert_eq!(unscaled, (0, 0, 20, 20));
+
+        let transform = ActiveTransform {
+            affine: Affine2::around_pivot(crate::Point::new(0.0, 0.0), 0.0, 2.0),
+            opacity: 1.0,
+        };
+        let mut scaled_stack = Vec::new();
+        let mut scaled_logical = Vec::new();
+        apply_clip_primitive(
+            &Primitive::PushClip(rect),
+            &mut scaled_stack,
+            &mut scaled_logical,
+            1.0,
+            1.0,
+            target_w,
+            target_h,
+            Some(&transform),
+        );
+        let scaled = resolved_scissor(scaled_stack.last().copied(), target_w, target_h).unwrap();
+        assert_eq!(
+            scaled,
+            (0, 0, 40, 40),
+            "a clip pushed under an active 2x scale must resolve to a \
+             doubled scissor box, not the untransformed 20x20 one"
+        );
+    }
+
     /// #504 sixth follow-up review, fifth round: the required new sweep
     /// for the review's own counterexample — the fourth round's
     /// `PushClip` handling rounded a pushed rect's own edges
@@ -3780,6 +3891,7 @@ mod tests {
                 dpr_y,
                 target_w,
                 target_h,
+                None,
             );
             apply_clip_primitive(
                 &Primitive::PushClip(ancestor),
@@ -3789,6 +3901,7 @@ mod tests {
                 dpr_y,
                 target_w,
                 target_h,
+                None,
             );
             let ancestor_box = resolved_scissor(stack.last().copied(), target_w, target_h)
                 .unwrap_or((0, 0, target_w, target_h));
@@ -3800,6 +3913,7 @@ mod tests {
                 dpr_y,
                 target_w,
                 target_h,
+                None,
             );
             let child_box = resolved_scissor(stack.last().copied(), target_w, target_h);
             let child_logical = *logical.last().unwrap();
