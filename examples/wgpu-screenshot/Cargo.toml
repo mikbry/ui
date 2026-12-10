@@ -4,52 +4,36 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-# #542: `src/bin/shadcn-parity-screenshot.rs` made `cargo run -p
-# wgpu-screenshot` ambiguous between it and `src/main.rs`'s own
-# `wgpu-screenshot` binary — pin the pre-#542, still-documented bare
-# `cargo run -p wgpu-screenshot --release --features offscreen` command
-# (README.md's "Build and run") to the original gallery-section capture;
-# the new one is always invoked explicitly via `--bin
-# shadcn-parity-screenshot` (same README, its own section).
-default-run = "wgpu-screenshot"
 
 [features]
-# Slug default ON, mirroring `component-gallery`'s own default (#330) — a
-# plain `cargo run -p wgpu-screenshot --release --features offscreen`
-# captures the same Abel/Slug-rendered text the interactive gallery shows by
-# default. `--no-default-features --features offscreen` is the bitmap-
-# fallback opt-out path (same shape `component-gallery`'s `wgpu`/`slug`
-# split uses).
+# Slug default ON — a plain `cargo run -p wgpu-screenshot --release
+# --features offscreen --bin shadcn-parity-screenshot` captures Lato-
+# rendered text, same as the real WebGPU canvas pane it screenshots.
+# `--no-default-features --features offscreen` is the bitmap-fallback
+# opt-out path.
 default = ["slug"]
 slug = ["mikui-wgpu/slug"]
-# `OffscreenRenderer`/`capture_scene_rgba` (#354/#106) — deliberately **not**
-# part of `default`: unlike `slug`, this needs a real GPU adapter at *run*
-# time (no silent skip — see `mikui-wgpu`'s own `offscreen` feature doc), so
-# a plain `cargo build`/`clippy --workspace` must not require one. Pass this
-# explicitly: `cargo run -p wgpu-screenshot --release --features offscreen`.
+# `OffscreenRenderer`/`capture_scene_rgba_with_slug_weights` (#106) —
+# deliberately **not** part of `default`: unlike `slug`, this needs a real
+# GPU adapter at *run* time (no silent skip — see `mikui-wgpu`'s own
+# `offscreen` feature doc), so a plain `cargo build`/`clippy --workspace`
+# must not require one. Pass this explicitly: `cargo run -p wgpu-screenshot
+# --release --features offscreen --bin shadcn-parity-screenshot`.
 offscreen = ["mikui-wgpu/offscreen"]
 
 [dependencies]
-# Section builders only (`button_section`/`card_section`/…) — this binary
-# never touches `showcase-common::create_gallery_ui`/`create_showcase_ui`
-# (the `mikui` bridge-crate-dependent entry points), so it depends on neither
-# `showcase-common`'s own feature forwards nor the `mikui` bridge crate
-# itself: it builds `mikui_core::components::Mikui` trees directly and drives
-# them through `mikui-wgpu`'s `WgpuApp`, the same shape `host-embed-wgpu`
-# already uses (no `mikui` dependency there either).
-showcase-common = { path = "../showcase-common" }
+# This crate builds `mikui_core::components::Mikui` trees directly and
+# drives them through `mikui-wgpu`'s `WgpuApp`/`OffscreenRenderer`, the
+# same shape `host-embed-wgpu` uses — no `mikui` bridge-crate dependency.
 mikui-core = { path = "../../crates/core" }
 mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
 mikui-text = { path = "../../crates/text" }
 # `AppTree`, for `src/bin/shadcn-parity-screenshot.rs`'s own `capture_theme`
-# signature (`mikui_wgpu::walk_app_tree`'s first param) — not needed by
-# `main.rs`, which never calls `walk_app_tree` directly.
+# signature (`mikui_wgpu::walk_app_tree`'s first param).
 mikui-runtime = { path = "../../crates/runtime" }
 # #542: `shadcn-parity`'s `canvas_root()`/`light_theme()`/`dark_theme()`
 # fixture builders, `pub` for a native target behind this feature — see
-# that crate's own Cargo.toml doc comment on `native-screenshot`. Mirrors
-# this crate's existing `showcase-common` path dependency above, just for a
-# different example crate's own section/fixture builders.
+# that crate's own Cargo.toml doc comment on `native-screenshot`.
 shadcn-parity = { path = "../shadcn-parity", default-features = false, features = [
     "native-screenshot",
 ] }

@@ -408,15 +408,8 @@ pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
                     .class("container mx-auto py-8 px-4 max-w-4xl space-y-8")
                     .child(button_section())
                     .child(card_section())
-                    // #354: Input/ScrollArea join Button/Card as the four
-                    // sections `examples/wgpu-screenshot` captures and
-                    // compares against the same pinned shadcn/ui reference
-                    // `examples/shadcn-parity` uses.
                     .child(text_field_section())
                     .child(scroll_area_section())
-                    // #354: Image has no shadcn equivalent to compare
-                    // against — it's a self-contained golden screenshot,
-                    // primarily exercising the capture pipeline itself.
                     .child(image_section()),
             ),
     ))
