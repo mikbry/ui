@@ -240,7 +240,7 @@ mod tests {
             .push_button_with_disabled(root, "Cancel", ButtonVariant::Secondary, "", None, true)
             .unwrap();
         let field = tree
-            .push_text_field(root, "", "Email", "", false, false, None, None)
+            .push_text_field(root, "", "Email", "", false, false, None)
             .unwrap();
         tree.push_text(root, "hello", TextVariant::Body, "")
             .unwrap();
