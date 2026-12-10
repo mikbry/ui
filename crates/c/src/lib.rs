@@ -33,6 +33,7 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::AssertUnwindSafe;
 use std::ptr;
 
+use mikui_runtime::interact::{self, InteractError, ResolveError, Selector};
 use mikui_runtime::{ActionId, AppTree, ButtonVariant, NodeId, StyleClass, TextVariant};
 
 /// Opaque app handle. The runtime tree lives inside a `RefCell` so the FFI
@@ -99,6 +100,36 @@ impl From<MikuiActionId> for ActionId {
     }
 }
 
+/// `repr(C)` mirror of `mikui_runtime::interact::Selector<'_>` (#592). `kind`
+/// is one of the `MIKUI_SELECTOR_*` constants below — a plain `c_int`, not a
+/// native C enum: those constants mirror `MIKUI_BUTTON_*`/`MIKUI_TEXT_*`'s
+/// own shape rather than a real enum type, because this value comes *from*
+/// arbitrary C input rather than only ever being produced by this crate —
+/// an out-of-range discriminant on an actual Rust enum read off the FFI
+/// boundary is undefined behaviour the moment it's matched on, where an
+/// unrecognized `c_int` is just a value `read_selector` rejects with an
+/// ordinary error.
+///
+/// `text` is read for `_LABEL`/`_PLACEHOLDER`/`_CLASS`; `id` for `_ID`. The
+/// field that `kind` doesn't select is ignored.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct MikuiSelector {
+    pub kind: c_int,
+    pub text: *const c_char,
+    pub id: MikuiNodeId,
+}
+
+// Selector kind constants for C.
+#[no_mangle]
+pub static MIKUI_SELECTOR_LABEL: c_int = 0;
+#[no_mangle]
+pub static MIKUI_SELECTOR_PLACEHOLDER: c_int = 1;
+#[no_mangle]
+pub static MIKUI_SELECTOR_CLASS: c_int = 2;
+#[no_mangle]
+pub static MIKUI_SELECTOR_ID: c_int = 3;
+
 /// Status codes returned through [`MikuiResult::code`].
 ///
 /// Variant names are prefixed with `Mikui` in Rust so cbindgen's
@@ -112,6 +143,24 @@ pub enum MikuiErrorCode {
     MikuiInvalidParameter = 2,
     MikuiRuntimeError = 3,
     MikuiOutOfMemory = 4,
+    /// `mikui_app_press`/`_set_value`/`_set_focus` (#592): the selector
+    /// matched zero live nodes. Values 0–4 are stable from before this PR;
+    /// 5–9 are additive and mirror `mikui_runtime::interact::ResolveError`/
+    /// `InteractError` one-to-one so a caller can branch on the reason
+    /// without string-matching `MikuiResult::message`.
+    MikuiSelectorNotFound = 5,
+    /// The selector matched more than one live node — see
+    /// `MikuiResult::message` for which (`ResolveError::Ambiguous`'s
+    /// `Display` lists every matching id).
+    MikuiSelectorAmbiguous = 6,
+    /// The resolved node exists but isn't the kind the operation needs
+    /// (e.g. `_set_value` against a selector that resolved to a `Button`).
+    MikuiWrongNodeKind = 7,
+    /// The resolved node is disabled.
+    MikuiNodeDisabled = 8,
+    /// `mikui_app_press` resolved a real, enabled `Button`, but it has no
+    /// `on_press` registered.
+    MikuiNoAction = 9,
 }
 
 #[repr(C)]
@@ -311,6 +360,66 @@ unsafe fn read_str(ptr: *const c_char, name: &str) -> Result<String, MikuiResult
             &format!("Invalid {name}"),
         )
     })
+}
+
+/// Like [`read_str`], but a NULL `ptr` is `Ok(None)` rather than an error —
+/// for an argument that is genuinely optional (e.g. `TextFieldProps::id`),
+/// not merely defaulted to empty the way `read_class` treats a NULL class.
+unsafe fn read_opt_str(ptr: *const c_char, name: &str) -> Result<Option<String>, MikuiResult> {
+    if ptr.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: see `read_str`.
+    unsafe { read_str(ptr, name) }.map(Some)
+}
+
+/// Owned backing storage for a [`MikuiSelector`] read off the C side.
+/// `mikui_runtime::interact::Selector<'a>` borrows `&'a str`, so the owned
+/// `String` for a text-based selector has to outlive the `Selector` built
+/// from it — [`read_selector`] produces one of these, the caller holds it
+/// for the duration of the call, and builds the actual `Selector<'_>` via
+/// [`OwnedSelector::as_selector`] right before passing it to `interact::*`.
+enum OwnedSelector {
+    Label(String),
+    Placeholder(String),
+    Class(String),
+    Id(NodeId),
+}
+
+impl OwnedSelector {
+    fn as_selector(&self) -> Selector<'_> {
+        match self {
+            Self::Label(s) => Selector::Label(s),
+            Self::Placeholder(s) => Selector::Placeholder(s),
+            Self::Class(s) => Selector::Class(s),
+            Self::Id(id) => Selector::Id(*id),
+        }
+    }
+}
+
+/// Read a [`MikuiSelector`] into an [`OwnedSelector`], validating `kind`
+/// against the `MIKUI_SELECTOR_*` constants (see [`MikuiSelector`]'s own
+/// doc for why `kind` is a plain `c_int` rather than a native C enum).
+unsafe fn read_selector(selector: MikuiSelector) -> Result<OwnedSelector, MikuiResult> {
+    if selector.kind == MIKUI_SELECTOR_LABEL {
+        // SAFETY: caller guarantees `selector.text` is a valid pointer to a
+        // NUL-terminated C string that outlives this call (checked by
+        // `read_str`, which also rejects NULL).
+        unsafe { read_str(selector.text, "selector text") }.map(OwnedSelector::Label)
+    } else if selector.kind == MIKUI_SELECTOR_PLACEHOLDER {
+        // SAFETY: see above.
+        unsafe { read_str(selector.text, "selector text") }.map(OwnedSelector::Placeholder)
+    } else if selector.kind == MIKUI_SELECTOR_CLASS {
+        // SAFETY: see above.
+        unsafe { read_str(selector.text, "selector text") }.map(OwnedSelector::Class)
+    } else if selector.kind == MIKUI_SELECTOR_ID {
+        Ok(OwnedSelector::Id(selector.id.into()))
+    } else {
+        Err(MikuiResult::error(
+            MikuiErrorCode::MikuiInvalidParameter,
+            "invalid selector kind",
+        ))
+    }
 }
 
 /// Validate that `parent` references a live node in the tree. Returns
@@ -518,6 +627,67 @@ pub unsafe extern "C" fn mikui_app_button_child_with_disabled(
             disabled != 0,
         );
         id.into()
+    })
+}
+
+/// Append a `TextField` under `parent` (#592 follow-up to #312's runtime
+/// shape): the node kind [`mikui_app_set_value`]/[`mikui_app_set_focus`]
+/// operate on. Pass NULL for `id` to render no HTML `id` attribute (see
+/// [`mikui_runtime::TextFieldProps::id`]); every other string argument
+/// follows [`mikui_app_view_child`]'s NULL-is-empty convention.
+#[allow(clippy::too_many_arguments)] // mirrors `mikui_app_button_child_with_disabled`'s own escape hatch.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_text_field_child(
+    app: *mut MikuiApp,
+    parent: MikuiNodeId,
+    value: *const c_char,
+    placeholder: *const c_char,
+    class_name: *const c_char,
+    disabled: c_int,
+    invalid: c_int,
+    id: *const c_char,
+) -> MikuiNodeId {
+    ffi_guard(invalid_node(), || {
+        if app.is_null() {
+            return invalid_node();
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        let value = match unsafe { read_class(value) } {
+            Ok(s) => s,
+            Err(_) => return invalid_node(),
+        };
+        let placeholder = match unsafe { read_class(placeholder) } {
+            Ok(s) => s,
+            Err(_) => return invalid_node(),
+        };
+        let class = match unsafe { read_class(class_name) } {
+            Ok(c) => c,
+            Err(_) => return invalid_node(),
+        };
+        let id = match unsafe { read_opt_str(id, "id") } {
+            Ok(id) => id,
+            Err(_) => return invalid_node(),
+        };
+        let style = StyleClass::from_str(class);
+        if style.parse().is_err() {
+            return invalid_node();
+        }
+        // P1 guard (Codex round 8): see `mikui_app_view_child`.
+        let mut tree = app_ref.tree.borrow_mut();
+        if !parent_is_live(&tree, parent) {
+            return invalid_node();
+        }
+        let node_id = tree.push_text_field_unchecked(
+            parent.into(),
+            value,
+            placeholder,
+            style,
+            disabled != 0,
+            invalid != 0,
+            id,
+        );
+        node_id.into()
     })
 }
 
@@ -788,6 +958,224 @@ pub unsafe extern "C" fn mikui_app_fire_action(
             );
         }
         invoke_foreign_callback(app_ref, id)
+    })
+}
+
+// -------------------------------------------------------------------------
+// Selector-based interaction driver (#592, FFI exposure of #577)
+// -------------------------------------------------------------------------
+
+/// Map a [`ResolveError`] to `MikuiSelectorNotFound`/`MikuiSelectorAmbiguous`
+/// (see [`MikuiErrorCode`]'s own doc).
+fn resolve_error_code(error: &ResolveError) -> MikuiErrorCode {
+    match error {
+        ResolveError::NotFound => MikuiErrorCode::MikuiSelectorNotFound,
+        ResolveError::Ambiguous(_) => MikuiErrorCode::MikuiSelectorAmbiguous,
+    }
+}
+
+/// Map an [`InteractError`] to its specific [`MikuiErrorCode`] variant so a
+/// caller can branch on the reason `mikui_app_press`/`_set_value`/
+/// `_set_focus` failed without string-matching [`MikuiResult::message`].
+fn interact_error_code(error: &InteractError) -> MikuiErrorCode {
+    match error {
+        InteractError::Resolve(e) => resolve_error_code(e),
+        InteractError::WrongKind { .. } => MikuiErrorCode::MikuiWrongNodeKind,
+        InteractError::Disabled => MikuiErrorCode::MikuiNodeDisabled,
+        InteractError::NoAction => MikuiErrorCode::MikuiNoAction,
+    }
+}
+
+/// Resolve `selector` to exactly one live node. Returns
+/// `MikuiNodeId{UINT_MAX, UINT_MAX}` if it matched zero or more than one,
+/// with no way to tell which from the return value alone — see
+/// `mikui_app_resolve_checked` for a side-effect-free way to get the
+/// specific [`MikuiErrorCode`] reason, or `mikui_app_press`/`_set_value`/
+/// `_set_focus` for the equivalent *driving* operations, which also report
+/// it (but, unlike this function and `_checked`, actually fire/mutate/focus
+/// on success).
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_resolve(
+    app: *const MikuiApp,
+    selector: MikuiSelector,
+) -> MikuiNodeId {
+    ffi_guard(invalid_node(), || {
+        if app.is_null() {
+            return invalid_node();
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        let owned = match unsafe { read_selector(selector) } {
+            Ok(o) => o,
+            Err(_) => return invalid_node(),
+        };
+        let tree = app_ref.tree.borrow();
+        match interact::resolve(&tree, owned.as_selector()) {
+            Ok(id) => id.into(),
+            Err(_) => invalid_node(),
+        }
+    })
+}
+
+/// Resolve `selector` like [`mikui_app_resolve`], but — unlike it — report
+/// *why* zero or more than one node matched, without any of
+/// `mikui_app_press`/`_set_value`/`_set_focus`'s side effects (no fire, no
+/// mutation, no focus change): the side-effect-free way to tell
+/// `MikuiSelectorNotFound` apart from `MikuiSelectorAmbiguous` (#592's own
+/// issue text names shaping `ResolveError::Ambiguous`'s candidate list for
+/// the C ABI as part of this driver's design question; `MikuiResult::message`
+/// lists every colliding node, same as the other three operations' own
+/// error text).
+///
+/// On success, `*out_node` is the resolved id and the return value's `code`
+/// is `MikuiSuccess`. On failure, `*out_node` is set to the invalid
+/// sentinel and the return value's `code` names the reason. `out_node` must
+/// be a valid, non-NULL pointer to a writable `MikuiNodeId`.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_resolve_checked(
+    app: *const MikuiApp,
+    selector: MikuiSelector,
+    out_node: *mut MikuiNodeId,
+) -> MikuiResult {
+    ffi_guard(panic_result(), || {
+        if app.is_null() {
+            return MikuiResult::error(
+                MikuiErrorCode::MikuiInvalidParameter,
+                "App pointer is null",
+            );
+        }
+        if out_node.is_null() {
+            return MikuiResult::error(
+                MikuiErrorCode::MikuiInvalidParameter,
+                "out_node pointer is null",
+            );
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        let owned = match unsafe { read_selector(selector) } {
+            Ok(o) => o,
+            Err(e) => {
+                // SAFETY: checked non-NULL above; caller guarantees it is
+                // writable for the duration of this call.
+                unsafe { *out_node = invalid_node() };
+                return e;
+            }
+        };
+        let tree = app_ref.tree.borrow();
+        let result = match interact::resolve(&tree, owned.as_selector()) {
+            Ok(id) => (id.into(), MikuiResult::success()),
+            Err(e) => (
+                invalid_node(),
+                MikuiResult::error(resolve_error_code(&e), &e.to_string()),
+            ),
+        };
+        // SAFETY: see above.
+        unsafe { *out_node = result.0 };
+        result.1
+    })
+}
+
+/// Resolve `selector` to an enabled `Button` with a registered `on_press`
+/// and fire it — the FFI-equivalent of a real click, through a selector
+/// instead of the `MikuiActionId` [`mikui_app_fire_action`] already takes.
+///
+/// `mikui_runtime::interact::press` only fires a *locally* registered
+/// action (see its own `PressOutcome` doc) — every button an FFI binding
+/// builds registers through [`mikui_app_register_callback`] instead, a
+/// remote slot `interact::press` alone cannot reach. This finishes that
+/// dispatch through the same [`invoke_foreign_callback`] path
+/// `mikui_app_fire_action` uses.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_press(
+    app: *mut MikuiApp,
+    selector: MikuiSelector,
+) -> MikuiResult {
+    ffi_guard(panic_result(), || {
+        if app.is_null() {
+            return MikuiResult::error(
+                MikuiErrorCode::MikuiInvalidParameter,
+                "App pointer is null",
+            );
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        let owned = match unsafe { read_selector(selector) } {
+            Ok(o) => o,
+            Err(e) => return e,
+        };
+        let action = {
+            // Scoped so the `tree` borrow is dropped before the foreign
+            // callback runs below — see `invoke_foreign_callback`'s own
+            // doc on why that matters (a reentrant call into this `app`).
+            let tree = app_ref.tree.borrow();
+            match interact::press(&tree, owned.as_selector()) {
+                Ok(outcome) => outcome.action,
+                Err(e) => return MikuiResult::error(interact_error_code(&e), &e.to_string()),
+            }
+        };
+        invoke_foreign_callback(app_ref, action.into())
+    })
+}
+
+/// Resolve `selector` to an enabled `TextField` and replace its value — the
+/// FFI-equivalent of typing into it. See `mikui_runtime::interact::set_value`.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_set_value(
+    app: *mut MikuiApp,
+    selector: MikuiSelector,
+    value: *const c_char,
+) -> MikuiResult {
+    ffi_guard(panic_result(), || {
+        if app.is_null() {
+            return MikuiResult::error(
+                MikuiErrorCode::MikuiInvalidParameter,
+                "App pointer is null",
+            );
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        let owned = match unsafe { read_selector(selector) } {
+            Ok(o) => o,
+            Err(e) => return e,
+        };
+        let value = match unsafe { read_str(value, "value") } {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let mut tree = app_ref.tree.borrow_mut();
+        match interact::set_value(&mut tree, owned.as_selector(), &value) {
+            Ok(()) => MikuiResult::success(),
+            Err(e) => MikuiResult::error(interact_error_code(&e), &e.to_string()),
+        }
+    })
+}
+
+/// Resolve `selector` to an enabled `TextField` and focus it — the
+/// FFI-equivalent of a click/Tab landing on it. See
+/// `mikui_runtime::interact::set_focus`.
+#[no_mangle]
+pub unsafe extern "C" fn mikui_app_set_focus(
+    app: *mut MikuiApp,
+    selector: MikuiSelector,
+) -> MikuiResult {
+    ffi_guard(panic_result(), || {
+        if app.is_null() {
+            return MikuiResult::error(
+                MikuiErrorCode::MikuiInvalidParameter,
+                "App pointer is null",
+            );
+        }
+        // SAFETY: see `mikui_app_view_child`.
+        let app_ref = unsafe { &*app };
+        let owned = match unsafe { read_selector(selector) } {
+            Ok(o) => o,
+            Err(e) => return e,
+        };
+        let mut tree = app_ref.tree.borrow_mut();
+        match interact::set_focus(&mut tree, owned.as_selector()) {
+            Ok(()) => MikuiResult::success(),
+            Err(e) => MikuiResult::error(interact_error_code(&e), &e.to_string()),
+        }
     })
 }
 
@@ -1594,6 +1982,18 @@ mod tests {
             );
             assert_eq!(b, invalid_node());
 
+            let tf = mikui_app_text_field_child(
+                app,
+                stale,
+                content.as_ptr(),
+                content.as_ptr(),
+                class.as_ptr(),
+                0,
+                0,
+                ptr::null(),
+            );
+            assert_eq!(tf, invalid_node(), "stale parent must surface as invalid");
+
             // Wrong-generation handle (real index, bumped generation) must
             // also be rejected — the entire point of generation counters.
             let root = mikui_app_root(app);
@@ -1778,6 +2178,92 @@ mod tests {
         assert!(mikui_version().is_null());
     }
 
+    /// Dummy selector for the panic-injection tests below — never read,
+    /// since the injection point fires before the wrapper body touches
+    /// any argument (see `dummy_app`'s own doc).
+    fn dummy_selector() -> MikuiSelector {
+        MikuiSelector {
+            kind: MIKUI_SELECTOR_ID,
+            text: ptr::null(),
+            id: invalid_node(),
+        }
+    }
+
+    #[test]
+    fn panic_text_field_child_returns_invalid_node() {
+        // SAFETY: handle never dereferenced.
+        unsafe {
+            test_panic::arm();
+            let id = mikui_app_text_field_child(
+                dummy_app(),
+                invalid_node(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                0,
+                0,
+                ptr::null(),
+            );
+            assert_eq!(id, invalid_node());
+        }
+    }
+
+    #[test]
+    fn panic_resolve_returns_invalid_node() {
+        // SAFETY: handle never dereferenced.
+        unsafe {
+            test_panic::arm();
+            let id = mikui_app_resolve(dummy_app(), dummy_selector());
+            assert_eq!(id, invalid_node());
+        }
+    }
+
+    #[test]
+    fn panic_resolve_checked_returns_runtime_error_null_message() {
+        // SAFETY: handle/out_node never dereferenced — injection fires
+        // before the body touches any argument (see `dummy_app`'s doc).
+        unsafe {
+            test_panic::arm();
+            let result =
+                mikui_app_resolve_checked(dummy_app(), dummy_selector(), std::ptr::dangling_mut());
+            assert!(matches!(result.code, MikuiErrorCode::MikuiRuntimeError));
+            assert!(result.message.is_null(), "fallback must not allocate");
+        }
+    }
+
+    #[test]
+    fn panic_press_returns_runtime_error_null_message() {
+        // SAFETY: handle never dereferenced.
+        unsafe {
+            test_panic::arm();
+            let result = mikui_app_press(dummy_app(), dummy_selector());
+            assert!(matches!(result.code, MikuiErrorCode::MikuiRuntimeError));
+            assert!(result.message.is_null(), "fallback must not allocate");
+        }
+    }
+
+    #[test]
+    fn panic_set_value_returns_runtime_error_null_message() {
+        // SAFETY: handle never dereferenced.
+        unsafe {
+            test_panic::arm();
+            let result = mikui_app_set_value(dummy_app(), dummy_selector(), ptr::null());
+            assert!(matches!(result.code, MikuiErrorCode::MikuiRuntimeError));
+            assert!(result.message.is_null(), "fallback must not allocate");
+        }
+    }
+
+    #[test]
+    fn panic_set_focus_returns_runtime_error_null_message() {
+        // SAFETY: handle never dereferenced.
+        unsafe {
+            test_panic::arm();
+            let result = mikui_app_set_focus(dummy_app(), dummy_selector());
+            assert!(matches!(result.code, MikuiErrorCode::MikuiRuntimeError));
+            assert!(result.message.is_null(), "fallback must not allocate");
+        }
+    }
+
     #[test]
     fn injection_disarms_after_one_panic() {
         // The hook fires exactly once per `arm()`, so the next call runs
@@ -1788,5 +2274,453 @@ mod tests {
         assert!(!app.is_null(), "second call must not panic");
         // SAFETY: `app` came from `mikui_app_new`.
         unsafe { mikui_app_free(app) };
+    }
+
+    // ---------------------------------------------------------------------
+    // Selector-based interaction driver (#592)
+    // ---------------------------------------------------------------------
+
+    fn label_selector(text: &CStr) -> MikuiSelector {
+        MikuiSelector {
+            kind: MIKUI_SELECTOR_LABEL,
+            text: text.as_ptr(),
+            id: invalid_node(),
+        }
+    }
+
+    fn placeholder_selector(text: &CStr) -> MikuiSelector {
+        MikuiSelector {
+            kind: MIKUI_SELECTOR_PLACEHOLDER,
+            text: text.as_ptr(),
+            id: invalid_node(),
+        }
+    }
+
+    fn id_selector(id: MikuiNodeId) -> MikuiSelector {
+        MikuiSelector {
+            kind: MIKUI_SELECTOR_ID,
+            text: ptr::null(),
+            id,
+        }
+    }
+
+    #[test]
+    fn resolve_finds_a_button_by_label() {
+        // SAFETY: every pointer below is owned by this test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let empty = CString::new("").unwrap();
+            let label = CString::new("Save").unwrap();
+            let button = mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                empty.as_ptr(),
+                invalid_action(),
+            );
+            assert_ne!(button, invalid_node());
+
+            let resolved = mikui_app_resolve(app, label_selector(&label));
+            assert_eq!(resolved, button);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn resolve_returns_invalid_node_when_nothing_matches() {
+        // SAFETY: see `resolve_finds_a_button_by_label`.
+        unsafe {
+            let app = mikui_app_new();
+            let nope = CString::new("nope").unwrap();
+            assert_eq!(
+                mikui_app_resolve(app, label_selector(&nope)),
+                invalid_node()
+            );
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn resolve_checked_reports_success_and_the_resolved_node() {
+        // #592: unlike `mikui_app_resolve`, `_checked` is side-effect-free
+        // *and* reports the specific reason on failure — this is the
+        // success half.
+        // SAFETY: see `resolve_finds_a_button_by_label`.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let empty = CString::new("").unwrap();
+            let label = CString::new("Save").unwrap();
+            let button = mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                empty.as_ptr(),
+                invalid_action(),
+            );
+            assert_ne!(button, invalid_node());
+
+            let mut out = invalid_node();
+            let result = mikui_app_resolve_checked(app, label_selector(&label), &mut out);
+            assert!(matches!(result.code, MikuiErrorCode::MikuiSuccess));
+            assert_eq!(out, button);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn resolve_checked_distinguishes_not_found_from_ambiguous_without_side_effects() {
+        // The actual gap this function closes: `mikui_app_resolve` alone
+        // cannot tell these two apart, and probing via `mikui_app_press`
+        // would fire a real callback as a side effect of just asking.
+        // SAFETY: see `resolve_finds_a_button_by_label`.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("flex").unwrap();
+            let nope = CString::new("nope").unwrap();
+            let dup = CString::new("Dup").unwrap();
+
+            let mut out = invalid_node();
+            let not_found = mikui_app_resolve_checked(app, label_selector(&nope), &mut out);
+            assert!(matches!(
+                not_found.code,
+                MikuiErrorCode::MikuiSelectorNotFound
+            ));
+            assert_eq!(out, invalid_node());
+            mikui_free_error_message(not_found.message as *mut c_char);
+
+            mikui_app_button_child(
+                app,
+                root,
+                dup.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                class.as_ptr(),
+                invalid_action(),
+            );
+            mikui_app_button_child(
+                app,
+                root,
+                dup.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                class.as_ptr(),
+                invalid_action(),
+            );
+            let selector = MikuiSelector {
+                kind: MIKUI_SELECTOR_CLASS,
+                text: class.as_ptr(),
+                id: invalid_node(),
+            };
+            let ambiguous = mikui_app_resolve_checked(app, selector, &mut out);
+            assert!(matches!(
+                ambiguous.code,
+                MikuiErrorCode::MikuiSelectorAmbiguous
+            ));
+            assert_eq!(out, invalid_node());
+            mikui_free_error_message(ambiguous.message as *mut c_char);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn press_reports_selector_not_found_by_code() {
+        // #592: `MikuiErrorCode` carries the specific
+        // `mikui_runtime::interact::ResolveError`/`InteractError` reason,
+        // not just a blanket `MikuiInvalidParameter` — this is the
+        // zero-matches case.
+        // SAFETY: see `press_via_selector_fires_the_foreign_callback`.
+        unsafe {
+            let app = mikui_app_new();
+            let nope = CString::new("nope").unwrap();
+            let result = mikui_app_press(app, label_selector(&nope));
+            assert!(matches!(result.code, MikuiErrorCode::MikuiSelectorNotFound));
+            mikui_free_error_message(result.message as *mut c_char);
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn press_reports_selector_ambiguous_by_code() {
+        // #592: the many-matches case, distinct from not-found.
+        // SAFETY: see `press_via_selector_fires_the_foreign_callback`.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("flex").unwrap();
+            let label = CString::new("Dup").unwrap();
+            mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                class.as_ptr(),
+                invalid_action(),
+            );
+            mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                class.as_ptr(),
+                invalid_action(),
+            );
+            let selector = MikuiSelector {
+                kind: MIKUI_SELECTOR_CLASS,
+                text: class.as_ptr(),
+                id: invalid_node(),
+            };
+            let result = mikui_app_press(app, selector);
+            assert!(matches!(
+                result.code,
+                MikuiErrorCode::MikuiSelectorAmbiguous
+            ));
+            mikui_free_error_message(result.message as *mut c_char);
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn press_reports_no_action_by_code() {
+        // #592: a real, enabled button with no `on_press` registered — the
+        // "resolved fine, but nothing to fire" case.
+        // SAFETY: see `press_via_selector_fires_the_foreign_callback`.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let empty = CString::new("").unwrap();
+            let label = CString::new("NoOp").unwrap();
+            mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                empty.as_ptr(),
+                invalid_action(),
+            );
+            let result = mikui_app_press(app, label_selector(&label));
+            assert!(matches!(result.code, MikuiErrorCode::MikuiNoAction));
+            mikui_free_error_message(result.message as *mut c_char);
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn press_via_selector_fires_the_foreign_callback() {
+        // The button's `on_press` is a remote (FFI-registered) slot — the
+        // same slot kind `remote_console_hook_routes_fire_action_to_the_foreign_callback`
+        // above shows `ActionRegistry::fire` alone cannot reach. This is
+        // `mikui_app_press`'s whole reason to finish the dispatch through
+        // `invoke_foreign_callback` itself rather than only delegating to
+        // `mikui_runtime::interact::press`.
+        // SAFETY: every pointer below is owned by this test.
+        unsafe {
+            extern "C" fn cb(data: *mut c_void) {
+                let cell = data as *const std::cell::Cell<u32>;
+                let c = unsafe { &*cell };
+                c.set(c.get() + 1);
+            }
+
+            let counter = std::cell::Cell::new(0u32);
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let action =
+                mikui_app_register_callback(app, Some(cb), (&counter) as *const _ as *mut c_void);
+            let empty = CString::new("").unwrap();
+            let label = CString::new("Save").unwrap();
+            let button = mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                empty.as_ptr(),
+                action,
+            );
+            assert_ne!(button, invalid_node());
+
+            let result = mikui_app_press(app, label_selector(&label));
+            assert!(matches!(result.code, MikuiErrorCode::MikuiSuccess));
+            assert_eq!(counter.get(), 1);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn press_via_selector_can_remove_its_own_button() {
+        // The same delete-row reentrancy `a_delete_row_callback_can_remove_its_own_button`
+        // covers for `mikui_app_fire_action`, through `mikui_app_press`
+        // instead: `mikui_app_press` is its own new path into
+        // `invoke_foreign_callback`, with its own `tree.borrow()` scope
+        // that must end before the callback runs, or the reentrant
+        // `remove_node` below (which borrows `tree` again) panics on an
+        // already-borrowed `RefCell`.
+        struct DeleteCtx {
+            app: *mut MikuiApp,
+            button: std::cell::Cell<MikuiNodeId>,
+            removal_code: std::cell::Cell<Option<MikuiErrorCode>>,
+        }
+
+        extern "C" fn on_delete(data: *mut c_void) {
+            let ctx = unsafe { &*(data as *const DeleteCtx) };
+            let result = unsafe { mikui_app_remove_node(ctx.app, ctx.button.get()) };
+            ctx.removal_code.set(Some(result.code));
+        }
+
+        // SAFETY: every pointer below is owned by this test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("").unwrap();
+            let label = CString::new("delete").unwrap();
+
+            let ctx = DeleteCtx {
+                app,
+                button: std::cell::Cell::new(invalid_node()),
+                removal_code: std::cell::Cell::new(None),
+            };
+            let action = mikui_app_register_callback(
+                app,
+                Some(on_delete),
+                &ctx as *const DeleteCtx as *mut c_void,
+            );
+            let button = mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                class.as_ptr(),
+                action,
+            );
+            ctx.button.set(button);
+
+            let result = mikui_app_press(app, label_selector(&label));
+            assert!(
+                matches!(result.code, MikuiErrorCode::MikuiSuccess),
+                "the outer press must still report success, not a RefCell panic \
+                 caught as MikuiRuntimeError: {:?}",
+                result.code
+            );
+            assert!(
+                matches!(ctx.removal_code.get(), Some(MikuiErrorCode::MikuiSuccess)),
+                "the reentrant remove_node (inside the callback) must itself \
+                 succeed: {:?}",
+                ctx.removal_code.get()
+            );
+            assert!(
+                matches!(
+                    mikui_app_remove_node(app, button).code,
+                    MikuiErrorCode::MikuiInvalidParameter
+                ),
+                "the button must actually be gone after the reentrant removal"
+            );
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn press_via_selector_rejects_a_disabled_button() {
+        // SAFETY: see `press_via_selector_fires_the_foreign_callback`.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let empty = CString::new("").unwrap();
+            let label = CString::new("Cancel").unwrap();
+            let button = mikui_app_button_child_with_disabled(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_SECONDARY,
+                empty.as_ptr(),
+                invalid_action(),
+                1,
+            );
+            assert_ne!(button, invalid_node());
+
+            let result = mikui_app_press(app, label_selector(&label));
+            assert!(matches!(result.code, MikuiErrorCode::MikuiNodeDisabled));
+            mikui_free_error_message(result.message as *mut c_char);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn text_field_child_builds_a_field_set_value_and_set_focus_find_it() {
+        // SAFETY: every pointer below is owned by this test.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let placeholder = CString::new("Email").unwrap();
+            let empty = CString::new("").unwrap();
+            let field = mikui_app_text_field_child(
+                app,
+                root,
+                empty.as_ptr(),
+                placeholder.as_ptr(),
+                empty.as_ptr(),
+                0,
+                0,
+                ptr::null(),
+            );
+            assert_ne!(field, invalid_node());
+
+            let resolved = mikui_app_resolve(app, placeholder_selector(&placeholder));
+            assert_eq!(resolved, field);
+
+            let value = CString::new("hello@example.com").unwrap();
+            let result =
+                mikui_app_set_value(app, placeholder_selector(&placeholder), value.as_ptr());
+            assert!(matches!(result.code, MikuiErrorCode::MikuiSuccess));
+
+            let json_ptr = mikui_app_snapshot_json(app);
+            let json = CStr::from_ptr(json_ptr).to_str().unwrap();
+            assert!(json.contains("hello@example.com"));
+            mikui_free_error_message(json_ptr);
+
+            let app_ref = &*app;
+            assert_eq!(app_ref.tree.borrow().focused_text_field(), None);
+            let focus_result = mikui_app_set_focus(app, id_selector(field));
+            assert!(matches!(focus_result.code, MikuiErrorCode::MikuiSuccess));
+            assert_eq!(
+                app_ref.tree.borrow().focused_text_field(),
+                Some(field.into())
+            );
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn set_value_rejects_a_selector_resolving_to_a_non_text_field() {
+        // SAFETY: see `text_field_child_builds_a_field_set_value_and_set_focus_find_it`.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let empty = CString::new("").unwrap();
+            let label = CString::new("Save").unwrap();
+            let button = mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                empty.as_ptr(),
+                invalid_action(),
+            );
+            assert_ne!(button, invalid_node());
+
+            let value = CString::new("x").unwrap();
+            let result = mikui_app_set_value(app, label_selector(&label), value.as_ptr());
+            assert!(matches!(result.code, MikuiErrorCode::MikuiWrongNodeKind));
+            mikui_free_error_message(result.message as *mut c_char);
+
+            mikui_app_free(app);
+        }
     }
 }

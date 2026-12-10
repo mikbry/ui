@@ -82,6 +82,58 @@ private:
     MikuiNodeId raw_ = kInvalidNode;
 };
 
+/// Strongly-typed wrapper around `MikuiSelector` (#592) — mirrors
+/// `mikui_runtime::interact::Selector` via named factories instead of raw
+/// field assignment. `raw()` is only valid for the lifetime of `*this`
+/// (it borrows `text_`'s storage the same way the Rust `Selector<'a>` it
+/// mirrors borrows a `&'a str`); a temporary `Selector` passed directly
+/// into an `App` method lives long enough, per C++'s own
+/// full-expression lifetime rule.
+class Selector {
+public:
+    /// A `Button`'s visible label, or a `Text` node's content, matched
+    /// exactly.
+    static Selector label(const std::string& text) {
+        return Selector(MIKUI_SELECTOR_LABEL, text);
+    }
+    /// A `TextField`'s placeholder, matched exactly.
+    static Selector placeholder(const std::string& text) {
+        return Selector(MIKUI_SELECTOR_PLACEHOLDER, text);
+    }
+    /// One whitespace-separated token in the node's raw class string,
+    /// matched exactly. Named `byClass` (not `class`, a C++ keyword).
+    static Selector byClass(const std::string& token) {
+        return Selector(MIKUI_SELECTOR_CLASS, token);
+    }
+    /// The `NodeId` handle itself — see
+    /// `mikui_runtime::interact::Selector::Id`'s own doc for why a caller
+    /// that already has one still goes through this path.
+    static Selector id(NodeId node) { return Selector(node); }
+
+    MikuiSelector raw() const {
+        MikuiSelector sel{};
+        sel.kind = kind_;
+        // Unlike `viewChild`'s `className`, `text` is never NULL here even
+        // when empty: `read_str` (unlike `read_class`) rejects a NULL
+        // pointer outright, and `label("")`/`placeholder("")` are
+        // legitimate selectors (an empty label/placeholder is still a
+        // value a node can match) — `kind_ == MIKUI_SELECTOR_ID`'s own
+        // `text_` is simply unused on the C side, so passing it
+        // unconditionally is safe either way.
+        sel.text = text_.c_str();
+        sel.id = id_.raw();
+        return sel;
+    }
+
+private:
+    Selector(int kind, std::string text) : kind_(kind), text_(std::move(text)) {}
+    explicit Selector(NodeId node) : kind_(MIKUI_SELECTOR_ID), id_(node) {}
+
+    int kind_;
+    std::string text_;
+    NodeId id_;
+};
+
 /// RAII wrapper for mikui applications using the Sprint 4 handle-based API.
 class App {
 public:
@@ -166,6 +218,22 @@ public:
             disabled ? 1 : 0));
     }
 
+    /// Append a `TextField` under `parent` (#592 follow-up to #312's
+    /// runtime shape): the node kind `setValue`/`setFocus` operate on.
+    /// `id` is the HTML `id` attribute `mikui-web` sets on the rendered
+    /// `<input>` when present; empty renders none.
+    NodeId textFieldChild(NodeId parent, const std::string& value = "",
+                          const std::string& placeholder = "",
+                          const std::string& className = "",
+                          bool disabled = false, bool invalid = false,
+                          const std::string& id = "") {
+        return NodeId(mikui_app_text_field_child(
+            app_, parent.raw(), value.c_str(), placeholder.c_str(),
+            className.empty() ? nullptr : className.c_str(),
+            disabled ? 1 : 0, invalid ? 1 : 0,
+            id.empty() ? nullptr : id.c_str()));
+    }
+
     /// Remove `node` and every descendant from the tree, unregistering any
     /// action a removed `Button` held (#83). Throws via `checkResult` if
     /// `node` is stale/missing or names the root (#562).
@@ -195,6 +263,39 @@ public:
     void fireAction(MikuiActionId id) {
         MikuiResult result = mikui_app_fire_action(app_, id);
         rethrowPendingCallbackException();
+        checkResult(result);
+    }
+
+    /// Resolve `selector` to exactly one live node (#592). Returns an
+    /// invalid `NodeId` (see `NodeId::valid()`) if it matched zero or
+    /// more than one — mirrors every `*Child` constructor's
+    /// sentinel-on-failure convention rather than throwing, since "not
+    /// found" is an ordinary, expected outcome for a selector lookup.
+    NodeId resolve(const Selector& selector) {
+        return NodeId(mikui_app_resolve(app_, selector.raw()));
+    }
+
+    /// Resolve `selector` to an enabled `Button` with a registered
+    /// `on_press` and fire it — the C++-equivalent of a real click,
+    /// through a selector instead of the `MikuiActionId` `fireAction`
+    /// already takes.
+    void press(const Selector& selector) {
+        MikuiResult result = mikui_app_press(app_, selector.raw());
+        rethrowPendingCallbackException();
+        checkResult(result);
+    }
+
+    /// Resolve `selector` to an enabled `TextField` and replace its
+    /// value — the C++-equivalent of typing into it.
+    void setValue(const Selector& selector, const std::string& value) {
+        MikuiResult result = mikui_app_set_value(app_, selector.raw(), value.c_str());
+        checkResult(result);
+    }
+
+    /// Resolve `selector` to an enabled `TextField` and focus it — the
+    /// C++-equivalent of a click/Tab landing on it.
+    void setFocus(const Selector& selector) {
+        MikuiResult result = mikui_app_set_focus(app_, selector.raw());
         checkResult(result);
     }
 
