@@ -483,10 +483,28 @@ impl OverlayBinding {
         menu: &mut impl OverlayMenu,
         key: Key,
     ) -> KeyOutcome {
+        // Only the topmost entry's dismissal scope is ever live (#271
+        // acceptance criterion #4) — a covered menu must not react to
+        // *any* key, not just Escape. Checked once, here, before either
+        // branch below ever touches `menu`.
+        if stack.top_node() != Some(self.node) {
+            return KeyOutcome {
+                consumed: false,
+                confirmed: None,
+                refocus: None,
+            };
+        }
+
         if matches!(key, Key::Escape) {
             if stack.escape_target() != Some(self.node) {
+                // On top, but this entry didn't opt into escape-dismissal
+                // (not reachable through `Self::open`, which always
+                // requests `DismissOn::popover()` — kept correct anyway
+                // for a caller that pushed this entry's `OverlayEntry`
+                // some other way). Still consumed: the overlay owns the
+                // key, it just has no reaction to it.
                 return KeyOutcome {
-                    consumed: false,
+                    consumed: true,
                     confirmed: None,
                     refocus: None,
                 };
@@ -507,13 +525,24 @@ impl OverlayBinding {
     /// half of [`Self::handle_key`] on its own — shared with
     /// `mikui-wgpu::components::OverlayBinding`, whose own Escape/outside-
     /// press/Tab dismissal is decided by `InputRouter` instead of by this
-    /// call.
+    /// call. Guards the same "only the topmost entry is live" invariant
+    /// [`Self::handle_key`] does — a covered entry's `menu` is never
+    /// forwarded a key, even when called directly rather than through
+    /// `handle_key`.
     pub fn confirm_key(
         &self,
         stack: &mut OverlayStack,
         menu: &mut impl OverlayMenu,
         key: Key,
     ) -> KeyOutcome {
+        if stack.top_node() != Some(self.node) {
+            return KeyOutcome {
+                consumed: false,
+                confirmed: None,
+                refocus: None,
+            };
+        }
+
         let selected_before = menu.selected_index();
         if let Some(key_str) = key.as_str() {
             menu.handle_key_down(key_str);
@@ -525,11 +554,9 @@ impl OverlayBinding {
                 refocus: None,
             };
         }
-        let popped = if stack.top_node() == Some(self.node) {
-            stack.pop()
-        } else {
-            None
-        };
+        // `top_node() == Some(self.node)` above guarantees this pop is
+        // ours.
+        let popped = stack.pop();
         let confirmed = if key.is_activation() {
             selected_before
         } else {
@@ -914,6 +941,49 @@ mod tests {
         assert!(!outcome.consumed);
         assert_eq!(outcome.refocus, None);
         assert!(menu.is_open(), "the lower entry's menu must stay untouched");
+        assert_eq!(stack.len(), 2, "neither entry was popped");
+    }
+
+    #[test]
+    fn handle_key_does_not_forward_a_nav_key_to_a_covered_entrys_menu() {
+        // Criterion #4 isn't just about Escape: ArrowDown/Enter must not
+        // reach a menu that's covered by something else either, or the
+        // lower entry would silently move its own highlight (or worse,
+        // fire an item) while invisible underneath the top entry.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let selected_before = menu.selected;
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        stack.push(popover_entry(node(2), rect(0.0, 0.0, 10.0, 10.0), vec![]));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Down);
+        assert!(!outcome.consumed);
+        assert_eq!(outcome.confirmed, None);
+        assert_eq!(outcome.refocus, None);
+        assert_eq!(
+            menu.selected_index(),
+            selected_before,
+            "a covered entry's menu must not even see the key"
+        );
+        assert_eq!(stack.len(), 2);
+    }
+
+    #[test]
+    fn handle_key_does_not_let_a_covered_entrys_menu_confirm() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        stack.push(popover_entry(node(2), rect(0.0, 0.0, 10.0, 10.0), vec![]));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Enter);
+        assert!(!outcome.consumed);
+        assert_eq!(outcome.confirmed, None);
+        assert!(
+            menu.is_open(),
+            "a covered entry's own Enter must never fire/close it"
+        );
         assert_eq!(stack.len(), 2, "neither entry was popped");
     }
 

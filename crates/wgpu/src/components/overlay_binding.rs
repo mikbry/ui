@@ -100,7 +100,9 @@ impl OverlayBinding {
     /// outside press, a non-modal Tab boundary) stay in
     /// [`Self::sync_after_route`], since those are decided autonomously
     /// by `InputRouter` between events, not by this call. `None` when
-    /// `menu` is still open after `key` (nothing to sync yet) or when
+    /// this binding's entry isn't the router's topmost (a covered
+    /// entry's `menu` is never forwarded the key at all), when `menu` is
+    /// still open after `key` (nothing to sync yet), or when
     /// `sync_after_close` finds nothing of this binding's left to pop.
     pub fn confirm_key(
         &self,
@@ -108,6 +110,12 @@ impl OverlayBinding {
         menu: &mut impl OverlayMenu,
         key: Key,
     ) -> Option<NodeId> {
+        // Only the router's topmost entry is ever live (#271 acceptance
+        // criterion #4) — a covered entry's `menu` must not see the key
+        // at all, not even to navigate it.
+        if router.top_modal() != Some(self.node) {
+            return None;
+        }
         if let Some(key_str) = key.as_str() {
             menu.handle_key_down(key_str);
         }
@@ -209,6 +217,33 @@ mod tests {
         );
         assert!(dropdown.is_open());
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+    }
+
+    #[test]
+    fn confirm_key_does_not_forward_the_key_when_covered_by_another_entry() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let mut dropdown = mikui_core::headless::Dropdown::builder()
+            .item("A")
+            .item("B")
+            .build();
+        dropdown.open();
+        binding.open(&mut router, rect(), vec![]);
+        // Something else got pushed on top — not this binding's turn.
+        router.push_modal(NodeId::from_raw(2, 0), rect(), vec![]);
+
+        let selected_before = dropdown.selected_index();
+        assert_eq!(
+            binding.confirm_key(&mut router, &mut dropdown, Key::Enter),
+            None
+        );
+        assert_eq!(
+            dropdown.selected_index(),
+            selected_before,
+            "a covered entry's menu must not even see the key"
+        );
+        assert!(dropdown.is_open(), "a covered entry must not fire/close");
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(2, 0)));
     }
 
     #[test]
