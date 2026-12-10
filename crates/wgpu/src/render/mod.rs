@@ -83,6 +83,7 @@ use crate::types::QuadAA;
 use crate::types::Rect;
 use crate::CornerRadii;
 use crate::GuiTriangle;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::Scene;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::error::MikuiError;
