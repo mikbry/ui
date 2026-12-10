@@ -499,6 +499,13 @@ jobs:
       # exercises atoms-on-wgpu's Slug-on path at all.
       - run: cargo clippy -p atoms-on-wgpu --features slug --all-targets --locked -- -D warnings
       - run: cargo build -p atoms-on-wgpu --features slug --locked
+      # #165: `cargo test --workspace` never turns this crate's own `slug`
+      # feature on (nothing in the workspace depends on `atoms-on-wgpu`), so
+      # this is the only CI leg that exercises `title_text_routes_through_
+      # the_slug_lane_once_a_slug_font_is_selected` — the regression test
+      # proving `main`'s `with_slug_font` wiring actually routes the title
+      # text through the Slug lane instead of silently staying bitmap.
+      - run: cargo test -p atoms-on-wgpu --features slug --locked
       # #67's text example: the GPU smoke (Abel Slug + bitmap) with `slug` on
       # (redundant with default; resilience leg).
       - run: cargo clippy -p text --features slug --all-targets --locked -- -D warnings

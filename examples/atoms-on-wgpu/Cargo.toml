@@ -8,8 +8,11 @@ license.workspace = true
 [features]
 # Forward the Slug vector-glyph lane (#66) down to the wgpu backend. Default
 # off — the demo stays bitmap-only and v0.9.3-compatible unless built with
-# `--features slug`.
-slug = ["mikui-wgpu/slug"]
+# `--features slug`. `dep:mikui-vector2d` (#165) mirrors `host-embed-wgpu`'s
+# identical feature line: only `mod tests`' own `#[cfg(feature = "slug")]`
+# Slug-lane regression test needs `SlugBlobCache`/`SlugConfig` directly, so
+# it rides the same forward rather than becoming its own feature.
+slug = ["mikui-wgpu/slug", "dep:mikui-vector2d"]
 
 [dependencies]
 mikui-core = { path = "../../crates/core" }
@@ -22,8 +25,15 @@ mikui-runtime = { path = "../../crates/runtime" }
 # path to turning it on.
 mikui-wgpu = { path = "../../crates/wgpu", default-features = false }
 serde_json = { workspace = true }
-
-[dev-dependencies]
-# Needed only by the test below to construct a `WalkOptions` directly —
-# `WalkOptions::text_system` (#179) takes a `&dyn mikui_text::TextSystem`.
+# #165: `main`'s own `#[cfg(feature = "slug")]` block registers an embedded
+# Slug face via `CompositeTextSystem::register_sfnt_face` and pairs it with
+# `Mikui::with_slug_font` — the same seam `register_sfnt_face`'s doc describes
+# and `examples/host-embed-wgpu`/`native-showcase` already wire. Unconditional
+# dependency (not feature-gated here) since only the *usage* in `main.rs` is
+# behind `cfg(feature = "slug")`, same shape as `host-embed-wgpu`'s identical
+# `mikui-text` entry.
 mikui-text = { path = "../../crates/text" }
+# Only for `mod tests`' own `#[cfg(feature = "slug")]` regression test
+# (`SlugBlobCache`/`SlugConfig`) — optional, forwarded by `slug` above, same
+# as `examples/host-embed-wgpu`'s own identical `mikui-vector2d` dependency.
+mikui-vector2d = { path = "../../crates/vector2d", optional = true }

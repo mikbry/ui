@@ -8,6 +8,38 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **`examples/atoms-on-wgpu` now actually selects a Slug font before
+  `.run()` when built with `--features slug` (#165), closing the same gap
+  #311/#330 closed for `native-showcase`/`component-gallery`.** `main.rs`
+  forwarded `slug` down to `mikui-wgpu` already, but never called
+  `Mikui::with_slug_font` — so even a `--features slug` build left
+  `slug_font_id` unset and kept rendering the title text through the
+  bitmap fallback regardless of the flag. `main` now registers the same
+  per-example Lato fixture `examples/native-showcase` embeds (#381/#568 —
+  a closer visual match for this example's shadcn/ui-styled badges than
+  `examples/host-embed-wgpu`/`examples/text`'s own Abel) via a new
+  `mikui-text` dependency, factored into a `slug_text_system()` helper, and
+  pairs it with `Mikui::from_core(core)?.with_slug_font(text_system,
+  font_id)` under `#[cfg(feature = "slug")]`. A new CPU-only regression test
+  (`title_text_routes_through_the_slug_lane_once_a_slug_font_is_selected`)
+  walks this example's own tree with the font selected and asserts
+  `expand_slug_text` actually produces a `Primitive::SlugGlyph` for the
+  title — the proof this was previously silently false — and a dedicated
+  CI step (`cargo test -p atoms-on-wgpu --features slug`) runs it, since
+  nothing in `--workspace` turns this crate's own `slug` feature on
+  otherwise. Unlike #311/#330, this does **not** flip `slug` to
+  default-on: #323 deliberately keeps `atoms-on-wgpu`'s default (and
+  `--no-default-features`) build bitmap-only, and CI's existing `cargo
+  tree` assertions pinning that stay green unchanged — only the
+  `--features slug` leg's actual runtime behavior changes. A GPU
+  golden-image/screenshot check for this example's badge/dot atoms is out
+  of scope here — #354's screenshot pipeline (now the
+  `shadcn-parity-screenshot` binary under `examples/wgpu-screenshot`) only
+  captures `examples/shadcn-parity`'s own Card/Button/Input/ScrollArea
+  fixture (the `component-gallery` example it originally targeted was
+  removed in #551/#553), and has no coverage of this example's badge/dot
+  content either way; tracked as a follow-up (#604).
+
 - **BREAKING: the Python binding now publishes and imports as plain
   `mikui`, not `mikui-py` / `mikui_py` (#561).** The PyPI distribution name
   (`[project] name` in `crates/py/pyproject.toml`) and the importable
