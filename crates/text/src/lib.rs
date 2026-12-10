@@ -73,7 +73,7 @@ pub use canonical::{Affine2Fixed, Fixed16_16, OpenTypeTag, VariationAxis, Variat
 pub use composite::{CompositeTextSystem, FontSource, SfntRegisterError};
 pub use engine::{LineMetrics, PreparedText, TextEngine, TextLayout};
 pub use font_id::{FontId, FontIdAllocator};
-pub use hinting::hint_outline;
+pub use hinting::{compute_blue_zones, hint_outline, hint_outline_with_zones, BlueZones};
 pub use outline::{GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{

@@ -161,7 +161,14 @@ pub fn place_slug_run(
                     // `extract_slug_glyph` to apply hinting inside — grid-fit
                     // here instead, using the same `blob_key.hint` the cache
                     // key already carries, so an unhinted run (`hint: None`)
-                    // takes the exact pre-#261 path.
+                    // takes the exact pre-#261 path. Calling the real
+                    // `hint_outline` (not `hint_outline_with_zones`) means
+                    // `HintingMode::Autohint` degrades to plain `Normal`
+                    // here specifically — this path has no `SfntFace` to
+                    // read a cmap-backed reference-glyph set from, so there
+                    // is no `BlueZones` to pass; `extract_slug_glyph`'s own
+                    // `SfntFace`-backed path is the only one blue zones
+                    // actually reach (#261 follow-up scope item 3).
                     let path = match blob_key.hint {
                         Some(spec) => {
                             let hinted = hint_outline(
@@ -189,6 +196,11 @@ pub fn place_slug_run(
                     scale_px_per_unit: run.font_size_px / units_per_em,
                     color: rgba,
                     cap_height_px: run.font_size_px,
+                    // #261 follow-up scope item 1: `Full`'s own x-axis
+                    // grid-fit needs `pack`'s pen-x snap to actually land
+                    // on a device pixel — see `PlacedSlugGlyph::snap_pen_x`'s
+                    // own doc.
+                    snap_pen_x: run.hinting == HintingMode::Full,
                 });
             }
             // `sfnt_face` was `Some` but extraction failed with a typed
@@ -655,6 +667,18 @@ mod tests {
         font_size_px: f32,
         hinting: HintingMode,
     ) -> (CompositeTextSystem, LayoutRun) {
+        registered_run_with_hinting_and_text("M", font_size_px, hinting)
+    }
+
+    /// [`registered_run_with_hinting`], with the laid-out text as a
+    /// parameter instead of hard-coded to `"M"` — lets a test exercise a
+    /// specific glyph (e.g. `'o'`, for a blue-zone fixture) through the
+    /// exact same production path.
+    fn registered_run_with_hinting_and_text(
+        text: &str,
+        font_size_px: f32,
+        hinting: HintingMode,
+    ) -> (CompositeTextSystem, LayoutRun) {
         let mut sys = CompositeTextSystem::new();
         let id = sys
             .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
@@ -665,7 +689,7 @@ mod tests {
             hinting,
             ..Default::default()
         };
-        let runs = sys.layout("M", &spec, None);
+        let runs = sys.layout(text, &spec, None);
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].render_class, TextRenderClass::Slug);
         assert_eq!(
@@ -739,6 +763,62 @@ mod tests {
             "placement scale stays logical — only the hint key's own grid-fit \
              scale is physical (see SlugHintSpec::scale_px_per_unit's doc)"
         );
+    }
+
+    /// #261 follow-up scope item 3, exercised at the same renderer-glue
+    /// boundary as the two tests above: `Autohint`'s blue-zone pass must
+    /// actually be reachable through the real production path
+    /// (`place_slug_run`'s `sfnt_face.is_some()` branch, which calls
+    /// `extract_slug_glyph` with `face.blue_zones()`) and not just through
+    /// `hint_outline_with_zones` called directly in `mikui-text`'s own
+    /// tests — catches the same silent-no-op risk the DPR test above
+    /// catches for `device_pixel_ratio`. `'o'` at 73.3px is the exact
+    /// fixture `mikui-text`'s own
+    /// `autohint_restores_an_overshoot_normal_independently_collapses`
+    /// uses, where `Normal`'s independent rounding collapses `'o'`'s true
+    /// overshoot and `Autohint`'s zone restores it.
+    #[test]
+    fn autohint_blue_zones_change_the_placed_blob_through_the_real_layout_to_render_path() {
+        let (sys_normal, run_normal) =
+            registered_run_with_hinting_and_text("o", 73.3, HintingMode::Normal);
+        let (sys_autohint, run_autohint) =
+            registered_run_with_hinting_and_text("o", 73.3, HintingMode::Autohint);
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let normal = place(&sys_normal, &mut cache, &run_normal, 0.0);
+        let autohint = place(&sys_autohint, &mut cache, &run_autohint, 0.0);
+
+        assert_ne!(
+            normal.blob.curves, autohint.blob.curves,
+            "Autohint's blue-zone pass must reach the real production path and \
+             restore 'o'’s overshoot that Normal's independent rounding collapses \
+             at 73.3px, not silently fall back to Normal's own output"
+        );
+    }
+
+    /// #261 follow-up scope item 1: `place_slug_run` must set
+    /// `PlacedSlugGlyph::snap_pen_x` exactly for `HintingMode::Full`, and
+    /// leave it `false` for every other mode — a regression here would
+    /// pass every other test (`pack`'s own tests cover the flag once set;
+    /// the hinting tests above cover the x-axis grid-fit itself) while
+    /// `Full`'s pen-x snap silently stops reaching production.
+    #[test]
+    fn place_slug_run_sets_snap_pen_x_only_for_full() {
+        for (hinting, expected) in [
+            (HintingMode::None, false),
+            (HintingMode::Light, false),
+            (HintingMode::Normal, false),
+            (HintingMode::Full, true),
+            (HintingMode::Autohint, false),
+        ] {
+            let (sys, run) = registered_run_with_hinting(13.0, hinting);
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let placed = place(&sys, &mut cache, &run, 0.0);
+            assert_eq!(
+                placed.snap_pen_x, expected,
+                "{hinting:?} must set snap_pen_x = {expected}"
+            );
+        }
     }
 
     /// `HintingMode::None` is the default on every `LayoutSpec`, so a caller

@@ -76,7 +76,11 @@ pub enum GlyphFormat {
     ColorBitmap,
 }
 
-/// Hinting level passed through to the rasterizer.
+/// Hinting level passed through to the rasterizer — the Slug (vector)
+/// lane's `mikui_text::hint_outline`/`hint_outline_with_zones`. Each
+/// variant beyond `None` strictly adds to the one before it; see
+/// `hint_outline`'s own module docs for the from-scratch algorithm behind
+/// all of this.
 ///
 /// The Sprint 2 bitmap path ignores hinting (each glyph is a fixed 5×7 bit
 /// pattern); the enum is part of the API so consumers can already key caches
@@ -84,11 +88,50 @@ pub enum GlyphFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum HintingMode {
+    /// No grid-fitting at all — a true pass-through, byte-identical to the
+    /// un-hinted outline.
     #[default]
     None,
+    /// Snap every touched (locally-extreme) on-curve height independently
+    /// to the nearest device pixel, glyph-wide (not per-contour — see
+    /// `snap_levels`'s own doc for why that distinction matters). Crisper
+    /// than `None`, but a stem or crossbar's two edges can round onto the
+    /// same row (vanishing entirely) or drift apart by up to a pixel's
+    /// rounding error, since each edge is rounded with no knowledge of its
+    /// partner.
     Light,
+    /// `Light`'s own baseline pass, refined: touched edges are paired into
+    /// stems first (`snap_stems_and_edges`), and each pair's *width* is
+    /// snapped as a whole device pixel rather than letting independent
+    /// rounding decide where the gap lands. Fixes both of `Light`'s own
+    /// failure modes above for any stem this pairs — real stem-width
+    /// preservation, y-axis only.
     Normal,
+    /// `Normal`, plus the identical pairing/width-preservation pass
+    /// applied to x as well (`hint_x_axis`) — a stem's *horizontal* width
+    /// (e.g. a vertical stroke's two sides) is preserved the same way
+    /// `Normal` preserves a horizontal stem's vertical width. This x-axis
+    /// grid-fit is only meaningful relative to a pen x that itself lands
+    /// on the physical pixel grid, so `Full` also makes `mikui-vector2d-
+    /// wgpu`'s own `pack` snap this glyph's pen x there (see
+    /// `PlacedSlugGlyph::snap_pen_x`), the same way `#157` Phase 3
+    /// optionally snaps y for small text — except this snap isn't gated
+    /// on text size, since `Full`'s own x-axis widths matter at every
+    /// size `Normal`'s y-axis widths already matter at.
     Full,
+    /// `Normal`'s own y-axis pass, plus font-wide cross-glyph alignment:
+    /// every capital's cap-height, every x-height letter's top, and a
+    /// round glyph's own natural overshoot above its flat counterpart
+    /// line up on the exact same rows glyph-to-glyph, read once from a
+    /// fixed reference-glyph set (see `mikui_text::compute_blue_zones`)
+    /// rather than each glyph's own independently-resolved extremum. Fixes
+    /// the one gap `Normal`'s own per-glyph pin leaves open: two glyphs
+    /// whose true cap-heights (or x-heights) differ by only a font-design
+    /// rounding artifact can still independently round to *different*
+    /// device-pixel rows under `Normal`, which this consolidates onto one
+    /// shared row instead. Does not include `Full`'s own x-axis pass —
+    /// blue zones are a purely vertical, height-based concept with no
+    /// x-axis analogue.
     Autohint,
 }
 

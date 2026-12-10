@@ -480,6 +480,7 @@ mod tests {
                 scale_px_per_unit: 1.0,
                 color: [1.0, 1.0, 1.0, 1.0],
                 cap_height_px: f32::INFINITY,
+                snap_pen_x: false,
             })
         };
 
@@ -571,6 +572,7 @@ mod tests {
             scale_px_per_unit: 1.0,
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px: f32::INFINITY,
+            snap_pen_x: false,
         });
 
         // UI, VectorPath, SlugGlyph, VectorPath, UI — five ordered commands on

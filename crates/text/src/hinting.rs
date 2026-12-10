@@ -6,21 +6,28 @@
 //! reason hinted text looks crisper than an unhinted outline at the same
 //! pixel density, independent of anti-aliasing quality.
 //!
-//! This module implements a simplified, single-axis (y-only) variant of
-//! TrueType's classic two-pass algorithm: touch every **on-curve** point
-//! that is a local y extremum relative to its nearest on-curve neighbours
-//! (off-curve [`OutlineCommand::QuadTo`] control points are never touch
-//! candidates — they aren't rasterized points themselves, only the curve
-//! they help define is, and touching one directly can warp a small round
-//! feature like a dotted 'i'’s dot into a visibly broken shape), snap those
+//! This module implements a simplified variant of TrueType's classic
+//! two-pass algorithm, y-axis only for [`HintingMode::Light`]/`Normal`/
+//! `Autohint`: touch every **on-curve** point that is a local y extremum
+//! relative to its nearest on-curve neighbours (off-curve
+//! [`OutlineCommand::QuadTo`] control points are never touch candidates —
+//! they aren't rasterized points themselves, only the curve they help
+//! define is, and touching one directly can warp a small round feature
+//! like a dotted 'i'’s dot into a visibly broken shape), snap those
 //! touched heights to the pixel grid **glyph-wide** (see `snap_levels`
 //! for why per-contour snapping is wrong), then interpolate every other
 //! point's y proportionally between its two nearest touched neighbours —
 //! the same "interpolate untouched points" (IUP) rule TrueType bytecode
 //! hints apply, without the bytecode VM or any stem/zone metadata a real
-//! hinter would also consult. `x` is left untouched: advances, kerning, and
-//! layout never see a different result under hinting, only the rasterized
-//! shape does.
+//! hinter would also consult. [`HintingMode::Full`] additionally runs the
+//! identical pass on x (see `hint_x_axis`); every mode leaves advances,
+//! kerning, and layout — a glyph's pen position relative to its
+//! neighbours — untouched *within this module*: only the rasterized shape
+//! this module returns ever differs under hinting. (`Full` is the one
+//! exception one layer up: `mikui-vector2d-wgpu`'s own `pack` additionally
+//! snaps a `Full`-hinted glyph's own pen x to the physical pixel grid, so
+//! its x-axis grid-fit here actually lands on a device pixel — see
+//! [`HintingMode::Full`]'s own doc.)
 //!
 //! A single glyph outline is frequently built from *several* contours whose
 //! features are coupled — an 'e'’s crossbar has its top edge on the inner
@@ -38,6 +45,14 @@
 //! off some other zone) onto one shared row instead, so collapsing an
 //! overshoot stays "crisper", and separating a real stroke stays intact.
 //!
+//! [`HintingMode::Autohint`] goes one step further than `Normal`'s own
+//! per-glyph stem pass: it re-anchors a matching edge onto a font-wide
+//! alignment zone (see `BlueZones`/`compute_blue_zones`/`apply_blue_zones`)
+//! instead of that glyph's own independently-resolved row, so every
+//! capital's cap-height and every x-height letter's top land on the exact
+//! same row glyph-to-glyph — real cross-glyph consistency, not just a
+//! single glyph's own internal consistency.
+//!
 //! Per the workspace's "own the stack" commitment ([`crate`] module docs),
 //! this is written from scratch — no external hinting/shaping crate.
 
@@ -47,7 +62,24 @@ use crate::system::HintingMode;
 
 /// Grid-fit `outline`'s y-coordinates for rendering at `scale_px_per_unit`
 /// (device pixels per font design unit — e.g. `font_size_px / units_per_em`)
-/// under `mode`.
+/// under `mode`. Equivalent to [`hint_outline_with_zones`] with `zones:
+/// None` — every mode but `Autohint` ignores zones entirely, so this is the
+/// right entry point for every caller except `mikui-vector2d`'s own
+/// `sfnt_bridge::extract_slug_glyph` (one crate up — see this crate's own
+/// "own the stack"/layering docs), which has a real [`BlueZones`] on hand
+/// for `Autohint` and calls [`hint_outline_with_zones`] directly instead.
+pub fn hint_outline(
+    outline: &GlyphOutline,
+    scale_px_per_unit: f32,
+    mode: HintingMode,
+) -> GlyphOutline {
+    hint_outline_with_zones(outline, scale_px_per_unit, mode, None)
+}
+
+/// [`hint_outline`]'s full implementation, with an optional font-wide
+/// [`BlueZones`] for [`HintingMode::Autohint`] to re-anchor matching edges
+/// onto (see `apply_blue_zones`) — every other mode ignores `zones`
+/// entirely, even when `Some`.
 ///
 /// [`HintingMode::None`] is a true pass-through: an identical clone of
 /// `outline`, no grid-fitting applied. [`HintingMode::Light`] snaps every
@@ -58,10 +90,11 @@ use crate::system::HintingMode;
 /// pass. A non-positive `scale_px_per_unit` (never produced by a real
 /// layout, but not a type error either) also passes the outline through
 /// unchanged rather than dividing by zero.
-pub fn hint_outline(
+pub fn hint_outline_with_zones(
     outline: &GlyphOutline,
     scale_px_per_unit: f32,
     mode: HintingMode,
+    zones: Option<&BlueZones>,
 ) -> GlyphOutline {
     // `scale_px_per_unit > 0.0` is false for NaN too, so the `!` below
     // passes a non-finite scale through unhinted rather than dividing by
@@ -69,6 +102,16 @@ pub fn hint_outline(
     let scale_is_positive = scale_px_per_unit > 0.0;
     if mode == HintingMode::None || !scale_is_positive {
         return outline.clone();
+    }
+
+    // `Full` grid-fits x the same way every other non-`Light` mode grid-fits
+    // y — see `hint_x_axis` — as a genuinely separate pass on top of this
+    // function's own (always-run) y-axis pass below, rather than replacing
+    // it.
+    if mode == HintingMode::Full {
+        let y_hinted =
+            hint_outline_with_zones(outline, scale_px_per_unit, HintingMode::Normal, None);
+        return hint_x_axis(&y_hinted, scale_px_per_unit);
     }
 
     let mut commands = outline.commands.clone();
@@ -122,7 +165,20 @@ pub fn hint_outline(
             .iter()
             .flat_map(|c| edges_of_contour(&c.xs, &c.ys, &c.on_curve, &c.touched, orientation_sign))
             .collect();
-        snap_stems_and_edges(&edges, scale_px_per_unit, outline.units_per_em as f32)
+        let levels = snap_stems_and_edges(&edges, scale_px_per_unit, outline.units_per_em as f32);
+        // `Autohint` (#261 follow-up scope item 3) refines the stem pass's
+        // own per-glyph rows onto font-wide alignment zones, when one was
+        // actually supplied — see `apply_blue_zones`.
+        match (mode, zones) {
+            (HintingMode::Autohint, Some(zones)) => apply_blue_zones(
+                &edges,
+                levels,
+                scale_px_per_unit,
+                outline.units_per_em as f32,
+                zones,
+            ),
+            _ => levels,
+        }
     };
 
     // Pass 3: snap each contour's touched points to their glyph-wide level,
@@ -133,6 +189,87 @@ pub fn hint_outline(
         contour.write_back(&mut commands, &hinted_ys);
     }
 
+    GlyphOutline {
+        units_per_em: outline.units_per_em,
+        ink_bounds: bounds_of(&commands),
+        commands,
+    }
+}
+
+// ---- `Full`: x-axis grid-fitting ---------------------------------------
+
+/// `Full`'s own addition on top of `Normal`'s y-axis pass: grid-fit x the
+/// same way, by transposing x/y, running the existing y-axis pipeline
+/// (`hint_outline_with_zones` at `Normal`, no zones — blue zones are a
+/// purely vertical, height-based concept with no x-axis analogue), then
+/// transposing back and keeping only the result's x — `y_hinted`'s own y
+/// is left exactly as that already-applied y-axis pass resolved it.
+///
+/// This pass's own grid-fit is relative to the glyph's own x origin, so it
+/// only lands on an absolute device pixel if the pen x it's relative to
+/// does too — `mikui-vector2d-wgpu`'s own `pack()` is what actually makes
+/// that true: it snaps a `Full`-hinted glyph's pen x to the physical pixel
+/// grid (via `PlacedSlugGlyph::snap_pen_x`, set by `place_slug_run`
+/// whenever a run requests `Full`), the x-axis counterpart of #157 Phase
+/// 3's own y-axis small-text baseline snap — except unconditional on text
+/// size, since `Full`'s x-axis widths matter at every size, not only below
+/// the small-text threshold #157 gates y on.
+fn hint_x_axis(y_hinted: &GlyphOutline, scale_px_per_unit: f32) -> GlyphOutline {
+    let transposed = swap_xy(y_hinted);
+    let x_hinted_transposed =
+        hint_outline_with_zones(&transposed, scale_px_per_unit, HintingMode::Normal, None);
+    let x_hinted = swap_xy(&x_hinted_transposed);
+
+    let mut commands = y_hinted.commands.clone();
+    for (dst, src) in commands.iter_mut().zip(x_hinted.commands.iter()) {
+        match (dst, src) {
+            (OutlineCommand::MoveTo { x, .. }, OutlineCommand::MoveTo { x: new_x, .. })
+            | (OutlineCommand::LineTo { x, .. }, OutlineCommand::LineTo { x: new_x, .. }) => {
+                *x = *new_x;
+            }
+            (
+                OutlineCommand::QuadTo { cx, x, .. },
+                OutlineCommand::QuadTo {
+                    cx: new_cx,
+                    x: new_x,
+                    ..
+                },
+            ) => {
+                *cx = *new_cx;
+                *x = *new_x;
+            }
+            (OutlineCommand::Close, OutlineCommand::Close) => {}
+            _ => unreachable!("swap_xy preserves command structure 1:1"),
+        }
+    }
+    GlyphOutline {
+        units_per_em: y_hinted.units_per_em,
+        ink_bounds: bounds_of(&commands),
+        commands,
+    }
+}
+
+/// Swap every command's x/y (and a [`OutlineCommand::QuadTo`]'s cx/cy)
+/// coordinate — [`hint_outline_with_zones`]'s own pipeline always grid-fits
+/// "y" using "x" only for a stem's x-span overlap test; transposing in and
+/// back out ([`hint_x_axis`]) reuses that exact pipeline to grid-fit x as a
+/// genuinely independent pass, rather than duplicating it.
+fn swap_xy(outline: &GlyphOutline) -> GlyphOutline {
+    let commands: Vec<OutlineCommand> = outline
+        .commands
+        .iter()
+        .map(|cmd| match *cmd {
+            OutlineCommand::MoveTo { x, y } => OutlineCommand::MoveTo { x: y, y: x },
+            OutlineCommand::LineTo { x, y } => OutlineCommand::LineTo { x: y, y: x },
+            OutlineCommand::QuadTo { cx, cy, x, y } => OutlineCommand::QuadTo {
+                cx: cy,
+                cy: cx,
+                x: y,
+                y: x,
+            },
+            OutlineCommand::Close => OutlineCommand::Close,
+        })
+        .collect();
     GlyphOutline {
         units_per_em: outline.units_per_em,
         ink_bounds: bounds_of(&commands),
@@ -1100,6 +1237,240 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
         }
     }
     snapped
+}
+
+// ---- `Autohint`: blue zones --------------------------------------------
+//
+// `Normal`/`Full` preserve each *glyph's own* stem widths and keep its own
+// baseline/cap-height pinned (see `snap_levels`'s doc), but that pin is
+// still computed per glyph, from that glyph's own min/max touched height.
+// Real cross-glyph consistency — every capital's cap-height on the exact
+// same row, every x-height letter's top on the exact same row, round
+// overshoot glyphs (O/C/o/e) rising a small, *consistent* amount above
+// their flat counterparts rather than each independently rounding — needs
+// font-wide reference heights, not a per-glyph extremum. These are the
+// classic FreeType-autofit "blue zones": a handful of alignment heights
+// read once from a fixed reference-glyph set, reused for every glyph at
+// every size.
+
+/// One font-wide alignment zone: `flat` is the reference height real,
+/// non-overshooting glyphs land on (e.g. 'H'/'E'/'T'/'Z'’s cap height);
+/// `overshoot` is the reference height a *rounded* glyph in the same
+/// family naturally rises past it to (e.g. 'O'/'C'’s cap height) —
+/// equal to `flat` when no overshoot reference glyph was available, which
+/// `apply_blue_zones` reads as "this family has no overshoot distinct
+/// from flat for this zone".
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct BlueZone {
+    flat: f32,
+    overshoot: f32,
+}
+
+/// This face's alignment zones (#261 follow-up scope item 3), computed once
+/// per face by [`compute_blue_zones`] and cached on [`crate::sfnt::SfntFace`]
+/// — see that type's own `blue_zones` method. A zone is `None` when none of
+/// its reference glyphs resolved in this face's cmap (e.g. a symbol-only
+/// font with no Latin letters); `apply_blue_zones` simply skips a `None`
+/// zone, so a glyph with nothing to match falls back to exactly `Normal`'s
+/// own per-glyph pin.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BlueZones {
+    cap: Option<BlueZone>,
+    baseline: Option<BlueZone>,
+    xheight: Option<BlueZone>,
+}
+
+/// Median of `chars`' resolved glyphs' ink-bounds edge (`top`: `max_y`,
+/// else `min_y`) in this face, skipping any character absent from its cmap
+/// or whose outline fails to decode. `None` when not a single reference
+/// character resolved.
+fn reference_edge(face: &crate::sfnt::SfntFace, chars: &[char], top: bool) -> Option<f32> {
+    let mut ys: Vec<f32> = chars
+        .iter()
+        .filter_map(|&ch| {
+            let gid = face.glyph_index(ch)?;
+            let outline = face.glyph_outline(gid).ok()?;
+            if outline.commands.is_empty() {
+                return None;
+            }
+            Some(if top {
+                outline.ink_bounds.max_y
+            } else {
+                outline.ink_bounds.min_y
+            })
+        })
+        .collect();
+    if ys.is_empty() {
+        return None;
+    }
+    ys.sort_by(|a, b| {
+        a.partial_cmp(b)
+            .expect("font-unit coordinates are never NaN")
+    });
+    Some(ys[ys.len() / 2])
+}
+
+/// Compute `face`'s blue zones from a fixed, FreeType-autofit-style
+/// reference-glyph set: flat cap-height from `H`/`E`/`T`/`Z`’s tops, cap
+/// overshoot from `O`/`C`’s tops; flat baseline from the same `H`/`E`/`T`/`Z`
+/// set's bottoms, baseline undershoot from `O`/`C`’s bottoms; flat x-height
+/// from `x`/`z`’s tops, x-height overshoot from `o`/`e`’s tops. Each zone's
+/// `flat` is `None` (so `apply_blue_zones` skips it) only if every one of
+/// its own flat-reference characters is absent from the face; `overshoot`
+/// falls back to `flat` (a zero-width zone — no overshoot allowance) when
+/// its own overshoot-reference characters are absent instead, rather than
+/// guessing a value nothing in the face actually supports.
+pub fn compute_blue_zones(face: &crate::sfnt::SfntFace) -> BlueZones {
+    let cap = reference_edge(face, &['H', 'E', 'T', 'Z'], true).map(|flat| BlueZone {
+        flat,
+        overshoot: reference_edge(face, &['O', 'C'], true).unwrap_or(flat),
+    });
+    let baseline = reference_edge(face, &['H', 'E', 'T', 'Z'], false).map(|flat| BlueZone {
+        flat,
+        overshoot: reference_edge(face, &['O', 'C'], false).unwrap_or(flat),
+    });
+    let xheight = reference_edge(face, &['x', 'z'], true).map(|flat| BlueZone {
+        flat,
+        overshoot: reference_edge(face, &['o', 'e'], true).unwrap_or(flat),
+    });
+    BlueZones {
+        cap,
+        baseline,
+        xheight,
+    }
+}
+
+/// Within this fraction of the font's own em square, an edge is considered
+/// a match for a blue zone's `flat`/`overshoot` reference — loose enough to
+/// absorb the handful of font-unit noise real glyph design leaves between,
+/// say, 'B'’s own cap height and 'H'’s, tight enough that an unrelated
+/// feature (a superscript figure, a diacritic) never falsely matches.
+const BLUE_ZONE_MATCH_EM_FRACTION: f32 = 0.02;
+
+/// Refine `levels` (already fully resolved by [`snap_stems_and_edges`]) by
+/// re-anchoring every edge that matches one of `zones`'s reference heights
+/// onto that zone's own font-wide row, instead of the per-glyph row the
+/// baseline/stem passes resolved it to independently. Only
+/// [`HintingMode::Autohint`] calls this — see [`hint_outline`].
+///
+/// An edge matches a zone when its ink side is the side that zone implies
+/// (a top zone — cap or x-height — only ever matches a `Below`-ink edge,
+/// since cap-height/x-height is always a ceiling over a feature; the
+/// baseline zone only ever matches an `Above`-ink edge, a floor) and its
+/// original height is within [`BLUE_ZONE_MATCH_EM_FRACTION`] of that zone's
+/// `flat` or `overshoot` reference, whichever is closer. The matched row is
+/// `flat` rounded to its own device-pixel row, or — for an edge closer to
+/// `overshoot` than to `flat`, when the family's own `overshoot` differs
+/// from `flat` at all — that same row offset by `flat`-to-`overshoot`'s own
+/// rounded pixel distance, deliberately with no forced minimum: classic
+/// hinting's own "overshoot suppression" is exactly this plain rounding, so
+/// a true overshoot too small to round to a whole device pixel at this
+/// size collapses onto the flat row rather than being shown exaggerated.
+///
+/// A matched edge that is one side of a [`Stem`] (the same pairing
+/// [`snap_stems_and_edges`] already computed) moves together with its own
+/// partner, holding the stem's true width (`max(1, round(width_px))`,
+/// exactly `snap_stems_and_edges`'s own formula) rather than moving only
+/// the matched edge in isolation — a round glyph's outer stroke is
+/// routinely paired with its own inner-counter edge a handful of pixels
+/// away, and moving just the outer edge to a zone's row would otherwise
+/// collide with wherever that inner edge already landed, which the
+/// validator below would then have no choice but to reject.
+///
+/// Every reassignment (the matched edge alone, or the matched edge plus
+/// its stem partner together) is proposed on a scratch copy and kept only
+/// if [`proposal_keeps_invariants`] accepts it — the same transactional
+/// contract [`snap_stems_and_edges`]'s own stem refinement uses, so a zone
+/// match can only ever improve on `Normal`'s own resolution, never
+/// introduce a fresh collapse or inversion.
+fn apply_blue_zones(
+    edges: &[GlyphEdge],
+    mut levels: Vec<SnappedLevel>,
+    scale_px_per_unit: f32,
+    units_per_em: f32,
+    zones: &BlueZones,
+) -> Vec<SnappedLevel> {
+    let tolerance = units_per_em * BLUE_ZONE_MATCH_EM_FRACTION;
+    let top_zones = [zones.cap, zones.xheight];
+    // A matched edge that is one side of a `Stem` (see `pair_stems`) moves
+    // together with its own partner, preserving the stem's true width —
+    // moving only the matched edge in isolation routinely collides with
+    // whatever row its own partner (a real, nearby feature, not an
+    // unrelated occupant) already resolved to, which the validator then
+    // has no choice but to reject.
+    let (stems, _unpaired) = pair_stems(edges, units_per_em);
+
+    for edge in edges {
+        let Some(level_idx) = levels
+            .iter()
+            .position(|l| (l.original_y - edge.y).abs() < COINCIDENT_EPSILON)
+        else {
+            continue;
+        };
+
+        let candidate_zones: &[Option<BlueZone>] = match edge.side {
+            Some(InkSide::Below) => &top_zones,
+            Some(InkSide::Above) => std::slice::from_ref(&zones.baseline),
+            None => &[],
+        };
+        let Some(zone) = candidate_zones.iter().copied().flatten().find(|zone| {
+            (edge.y - zone.flat)
+                .abs()
+                .min((edge.y - zone.overshoot).abs())
+                <= tolerance
+        }) else {
+            continue;
+        };
+
+        let dist_to_flat = (edge.y - zone.flat).abs();
+        let dist_to_overshoot = (edge.y - zone.overshoot).abs();
+        let is_overshoot = zone.overshoot != zone.flat && dist_to_overshoot < dist_to_flat;
+
+        // Plain rounding, deliberately with no forced minimum: a true
+        // overshoot that rounds to 0 device pixels at this size — the
+        // common case at small sizes, classic hinting's own "overshoot
+        // suppression" — lands on exactly the flat row instead of an
+        // exaggerated one; only a true overshoot that actually rounds to a
+        // whole pixel or more is ever shown as a distinct row.
+        let flat_row_px = (zone.flat * scale_px_per_unit).round();
+        let target_px = if is_overshoot {
+            let delta_px = (zone.overshoot - zone.flat) * scale_px_per_unit;
+            flat_row_px + delta_px.round()
+        } else {
+            flat_row_px
+        };
+
+        let mut trial = levels.clone();
+        let mut moved = vec![level_idx];
+        trial[level_idx].snapped_y = target_px / scale_px_per_unit;
+
+        if let Some(stem) = stems.iter().find(|s| {
+            (s.top_y - edge.y).abs() < COINCIDENT_EPSILON
+                || (s.bottom_y - edge.y).abs() < COINCIDENT_EPSILON
+        }) {
+            let is_bottom = (stem.bottom_y - edge.y).abs() < COINCIDENT_EPSILON;
+            let partner_y = if is_bottom { stem.top_y } else { stem.bottom_y };
+            if let Some(partner_idx) = levels
+                .iter()
+                .position(|l| (l.original_y - partner_y).abs() < COINCIDENT_EPSILON)
+            {
+                let true_width_px = (stem.top_y - stem.bottom_y) * scale_px_per_unit;
+                let snapped_width_px = true_width_px.round().max(1.0);
+                let partner_target_px = if is_bottom {
+                    target_px + snapped_width_px
+                } else {
+                    target_px - snapped_width_px
+                };
+                trial[partner_idx].snapped_y = partner_target_px / scale_px_per_unit;
+                moved.push(partner_idx);
+            }
+        }
+
+        if proposal_keeps_invariants(&levels, &trial, scale_px_per_unit, &moved) {
+            levels = trial;
+        }
+    }
+    levels
 }
 
 /// Fill in the untouched run `[gap_start, end)` (cyclic, may wrap past the

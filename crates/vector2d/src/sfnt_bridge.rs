@@ -46,7 +46,7 @@
 
 use std::sync::Arc;
 
-use mikui_text::{hint_outline, GlyphOutline, OutlineCommand, SfntError, SfntFace};
+use mikui_text::{hint_outline_with_zones, GlyphOutline, OutlineCommand, SfntError, SfntFace};
 
 use crate::path::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 use crate::slug::{SlugBlobCache, SlugEncodeError, SlugGlyph, SlugGlyphKey};
@@ -125,11 +125,16 @@ impl From<SlugEncodeError> for TextExtractionError {
 /// [`TextExtractionError::MissingOutlineData`], not undefined behavior.
 ///
 /// When `key.hint` is `Some` (#261), the decoded outline is grid-fit via
-/// [`mikui_text::hint_outline`] at that spec's pixel size *before* it is
-/// converted/encoded — `key` already folds the size into the cache identity
-/// (see [`SlugGlyphKey::hint`]), so a hinted miss at a new size never aliases
-/// onto an unhinted or differently-sized hinted blob. `key.hint == None`
-/// takes the exact pre-#261 path: no outline mutation, byte-identical output.
+/// [`mikui_text::hint_outline_with_zones`] at that spec's pixel size *before*
+/// it is converted/encoded — `key` already folds the size into the cache
+/// identity (see [`SlugGlyphKey::hint`]), so a hinted miss at a new size
+/// never aliases onto an unhinted or differently-sized hinted blob.
+/// `key.hint == None` takes the exact pre-#261 path: no outline mutation,
+/// byte-identical output. `spec.mode == HintingMode::Autohint` (#261
+/// follow-up scope item 3) passes `face`'s own [`SfntFace::blue_zones`] —
+/// computed once per face and cached there — so Autohint's cross-glyph
+/// alignment actually has font-wide zones to work with; every other mode
+/// ignores them.
 pub fn extract_slug_glyph(
     cache: &mut SlugBlobCache,
     key: SlugGlyphKey,
@@ -143,7 +148,16 @@ pub fn extract_slug_glyph(
     cache.get_or_try_encode_with_units_per_em(key, units_per_em, || {
         let outline = face.glyph_outline(glyph_id).map_err(map_sfnt_error)?;
         let outline = match hint {
-            Some(spec) => hint_outline(&outline, spec.scale_px_per_unit(units_per_em), spec.mode),
+            Some(spec) => {
+                let zones =
+                    (spec.mode == mikui_text::HintingMode::Autohint).then(|| face.blue_zones());
+                hint_outline_with_zones(
+                    &outline,
+                    spec.scale_px_per_unit(units_per_em),
+                    spec.mode,
+                    zones,
+                )
+            }
             None => outline,
         };
         outline_to_vector_path(&outline)

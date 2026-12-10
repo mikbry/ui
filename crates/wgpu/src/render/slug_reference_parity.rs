@@ -151,6 +151,7 @@ fn render_mikui(glyph: &SlugGlyph, dpi: f32) -> (u32, Vec<u8>) {
         // external adapter has no cap-height-snap concept at all; opt out so
         // the Phase 1/2/3 parity comparisons stay byte-exact against it.
         cap_height_px: f32::INFINITY,
+        snap_pen_x: false,
     };
     let prepared = adapter.prepare(
         renderer.device(),
