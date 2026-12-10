@@ -977,15 +977,15 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
     ),
     (
         "wgpu/light/button-outline/fill",
-        "theme.rs's own ButtonVariant::Outline doc comment already names this (#482): \
-         idle_fill shares its formula with TextField's own InputStyle::fill, including \
-         input_idle_fill_opacity, which is 0.0 in light mode — a deliberate shortcut \
+        "theme.rs's own ButtonVariant::Outline doc comment already names this: idle_fill \
+         deliberately shares its formula with TextField's own InputStyle::fill (#482), \
+         including input_idle_fill_opacity, which is 0.0 in light mode — a shortcut \
          treating 'the fill matches the page's own background exactly' as 'fully \
          transparent', correct for a real light Input (shadcn's own recipe really does \
          paint no background there) but not for a real light Outline button (shadcn's \
-         own recipe is an opaque `bg-background`, not transparent) — a pre-existing, \
-         deliberately deferred gap, surfaced for the first time by #589 making Outline's \
-         fill comparable at all",
+         own recipe is an opaque `bg-background`, not transparent) — a pre-existing gap \
+         that same doc comment already calls out as deliberately deferred (#509), \
+         surfaced for the first time by #589 making Outline's fill comparable at all",
     ),
     (
         "wgpu/dark/button-outline/fill",
@@ -994,8 +994,12 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
          (2/255 vs shadcn's raw CSS 11/255, same RGB 255,255,255) is a deliberate \
          rendering-space choice, not an imprecision: linear_alpha_for_srgb_blend (theme.rs) \
          solves for the lower linear-light alpha this renderer needs to reproduce shadcn's \
-         sRGB-composited look (ADR 0006) — the same category of deliberate dark-mode \
-         divergence as Card's 0.92 fill alpha above, just for a different token",
+         sRGB-composited look under a BlendSpace::Linear target (ADR 0006), which every \
+         native WgpuApp mode is — the same category of deliberate dark-mode divergence as \
+         Card's 0.92 fill alpha above, just for a different token. button_style itself \
+         never branches on BlendSpace the way input_resolve does (#546), so this specific \
+         compensation would also be wrong on a BlendSpace::SrgbDirect target — pre-existing \
+         staleness relative to #546, not something #589 introduces or fixes",
     ),
     (
         "wgpu/light/card-footer-cancel (button, outline)/fill",
