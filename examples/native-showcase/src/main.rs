@@ -43,10 +43,17 @@ use mikui_core::headless::ButtonVariant;
 /// always resize smaller still, so the content must stay reachable rather
 /// than clip. Factored into its own function (rather than inlined in
 /// `main`) so `mod tests` below can pin its exact shape.
+///
+/// #587: `harness: false` — this window has no `shadcn.html` counterpart
+/// to pair `canvas_root()`'s fixture-only `parity-*` marker classes
+/// against, so it skips them entirely rather than silently inheriting the
+/// comparison-only noise (and the `mikui-runtime: unrecognized class
+/// token` log spam that came with it — see `canvas_root()`'s own doc
+/// comment).
 fn showcase_root() -> mikui_core::components::ScrollArea {
     mikui_core::components::ScrollArea::new()
         .class("flex-1")
-        .child(shadcn_parity::canvas_root())
+        .child(shadcn_parity::canvas_root(false))
 }
 
 /// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this

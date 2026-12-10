@@ -13,6 +13,26 @@
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
+/// #587: drops every `parity-*` token from `classes` unless `harness` is
+/// set — the single place that decides whether a node carries the
+/// fixture-only comparison hooks `shadcn.html`'s own CSS pairs against
+/// (see `canvas_root()`'s own doc comment for which consumers need
+/// `harness: true`). The non-`parity-*` tokens in `classes` (the real
+/// `mikui-layout` utility classes `mikui-wgpu`'s canvas-pane walker lays
+/// out against) survive either way — only the marker-only tokens are
+/// conditional.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+fn harness_class(classes: &str, harness: bool) -> String {
+    if harness {
+        return classes.to_string();
+    }
+    classes
+        .split_whitespace()
+        .filter(|token| !token.starts_with("parity-"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Card: header (title + description), content, and a two-button footer —
 /// the shadcn `Card`/`CardHeader`/`CardTitle`/`CardDescription`/
 /// `CardContent`/`CardFooter` slots, mirrored in `shadcn.html`.
@@ -30,7 +50,7 @@ use mikui_core::prelude::*;
 // lays out against them. Without these, the canvas pane block-stacks every
 // node top to bottom in raw tree order regardless of what the semantic
 // class *means* on the DOM/CSS side — mikui-wgpu has no stylesheet concept.
-pub fn card() -> Card {
+pub fn card(harness: bool) -> Card {
     Card::new()
         // `py-6` = `mikui.css`'s `padding-block: 1.5rem` (top/bottom only —
         // the card's own left/right inset comes from each child row's own
@@ -39,12 +59,18 @@ pub fn card() -> Card {
         // `max-w-96` = 384px = `mikui.css`'s `.card.parity-card { max-width:
         // 24rem }` (#380 — mikui-runtime/mikui-layout had no `max-w-*` scale
         // beyond the single `max-w-4xl` literal until now).
-        .class("parity-card flex flex-col gap-6 py-6 max-w-96")
+        .class(harness_class(
+            "parity-card flex flex-col gap-6 py-6 max-w-96",
+            harness,
+        ))
         .child(
             // `px-6` = that same file's `.parity-card-header`'s
             // `padding-inline: 1.5rem`.
             View::new()
-                .class("parity-card-header flex flex-col gap-2 px-6")
+                .class(harness_class(
+                    "parity-card-header flex flex-col gap-2 px-6",
+                    harness,
+                ))
                 // #431: `parity-card-title`/`parity-card-description` were
                 // marker-only classes with no real typography tokens, so
                 // the canvas pane rendered both at the same weight/size/
@@ -76,13 +102,15 @@ pub fn card() -> Card {
                 // shadcn's exact 1:1 `leading-none`, shifting the
                 // description/footer rows below it down relative to
                 // shadcn's layout even once the glyph size itself matches.
+                .child(Text::new("Team members").class(harness_class(
+                    "parity-card-title font-semibold text-sm leading-none",
+                    harness,
+                )))
                 .child(
-                    Text::new("Team members")
-                        .class("parity-card-title font-semibold text-sm leading-none"),
-                )
-                .child(
-                    Text::new("Invite teammates to collaborate.")
-                        .class("parity-card-description text-sm text-muted-foreground"),
+                    Text::new("Invite teammates to collaborate.").class(harness_class(
+                        "parity-card-description text-sm text-muted-foreground",
+                        harness,
+                    )),
                 ),
         )
         // #432: `px-6` = `.parity-card-content`'s own `padding-inline:
@@ -96,20 +124,26 @@ pub fn card() -> Card {
         // CardContent also carries no explicit text-size utility, so it
         // inherits the page's 14px body size rather than falling back to
         // `TextVariant::Body`'s 16px default.
-        .child(Text::new("3 members · 2 pending invites").class("parity-card-content px-6 text-sm"))
+        .child(
+            Text::new("3 members · 2 pending invites")
+                .class(harness_class("parity-card-content px-6 text-sm", harness)),
+        )
         .child(
             // `px-6` = `.parity-card-footer`'s `padding-inline: 1.5rem`.
             View::new()
-                .class("parity-card-footer flex items-center gap-2 px-6")
+                .class(harness_class(
+                    "parity-card-footer flex items-center gap-2 px-6",
+                    harness,
+                ))
                 .child(
                     Button::new("Cancel")
                         .variant(ButtonVariant::Outline)
-                        .class("parity-btn"),
+                        .class(harness_class("parity-btn", harness)),
                 )
                 .child(
                     Button::new("Invite")
                         .variant(ButtonVariant::Primary)
-                        .class("parity-btn"),
+                        .class(harness_class("parity-btn", harness)),
                 ),
         )
 }
@@ -119,33 +153,36 @@ pub fn card() -> Card {
 /// programmatic keyboard focus on load so every screenshot already shows
 /// the `:focus-visible` ring (see README.md's screenshot workflow).
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
-pub fn buttons() -> View {
+pub fn buttons(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-button-row { margin-top: 1.5rem }` —
     // read off this node's own style regardless of container kind (see
     // `crates/layout/src/flex.rs`'s column-children margin handling), so
     // it applies to this top-level sibling the same as any nested one.
     View::new()
-        .class("parity-button-row flex flex-wrap gap-3 mt-6")
+        .class(harness_class(
+            "parity-button-row flex flex-wrap gap-3 mt-6",
+            harness,
+        ))
         .child(
             Button::new("Default")
                 .variant(ButtonVariant::Primary)
-                .class("parity-btn"),
+                .class(harness_class("parity-btn", harness)),
         )
         .child(
             Button::new("Outline")
                 .variant(ButtonVariant::Outline)
-                .class("parity-btn"),
+                .class(harness_class("parity-btn", harness)),
         )
         .child(
             Button::new("Disabled")
                 .variant(ButtonVariant::Primary)
                 .disabled(true)
-                .class("parity-btn"),
+                .class(harness_class("parity-btn", harness)),
         )
         .child(
             Button::new("Keyboard focus")
                 .variant(ButtonVariant::Primary)
-                .class("parity-btn parity-btn-focus-target"),
+                .class(harness_class("parity-btn parity-btn-focus-target", harness)),
         )
 }
 
@@ -156,31 +193,37 @@ pub fn buttons() -> View {
 /// button row's fourth button already covers `?focus=button` (the default,
 /// see `buttons()` above and README.md's screenshot workflow).
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
-pub fn inputs() -> View {
+pub fn inputs(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-input-row { margin-top: 1.5rem }`.
     // `max-w-80` = 320px = that same rule's `max-width: 20rem` (#380).
     View::new()
-        .class("parity-input-row flex flex-col gap-3 mt-6 max-w-80")
+        .class(harness_class(
+            "parity-input-row flex flex-col gap-3 mt-6 max-w-80",
+            harness,
+        ))
         .child(
             TextField::new("")
                 .placeholder("Email")
-                .class("parity-input parity-input-default"),
+                .class(harness_class("parity-input parity-input-default", harness)),
         )
         .child(
             TextField::new("disabled@example.com")
                 .disabled(true)
-                .class("parity-input parity-input-disabled"),
+                .class(harness_class("parity-input parity-input-disabled", harness)),
         )
         .child(
             TextField::new("not-an-email")
                 .placeholder("Email")
                 .invalid(true)
-                .class("parity-input parity-input-invalid"),
+                .class(harness_class("parity-input parity-input-invalid", harness)),
         )
         .child(
             TextField::new("")
                 .placeholder("Keyboard focus")
-                .class("parity-input parity-input-focus-target"),
+                .class(harness_class(
+                    "parity-input parity-input-focus-target",
+                    harness,
+                )),
         )
 }
 
@@ -193,7 +236,7 @@ pub fn inputs() -> View {
 /// proves the box is bounded (see README.md's comparison table for the
 /// scrollbar-chrome gap this leaves undocumented-by-screenshot).
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
-pub fn scroll_area() -> ScrollArea {
+pub fn scroll_area(harness: bool) -> ScrollArea {
     // `h-48` = 192px = `mikui.css`'s `.scroll-area.parity-scroll { height:
     // 12rem }` — without a bounded height the canvas pane's `ScrollArea`
     // has nothing to clip against, so all 10 rows render unclipped (#374).
@@ -241,7 +284,10 @@ pub fn scroll_area() -> ScrollArea {
     // `canvas.toDataURL()`, which this fixture's own history already found
     // unreliable here) — see
     // `screenshots/webgpu-scroll-area-414-{before,after}.png`.
-    let mut area = ScrollArea::new().class("parity-scroll h-48 w-80 mt-6 flex flex-col shrink-0");
+    let mut area = ScrollArea::new().class(harness_class(
+        "parity-scroll h-48 w-80 mt-6 flex flex-col shrink-0",
+        harness,
+    ));
     for n in 1..=10 {
         // #431 audit: `parity-scroll-item` had the same marker-only-class
         // gap as the card title/description above — `mikui.css`'s rule
@@ -259,7 +305,7 @@ pub fn scroll_area() -> ScrollArea {
         } else {
             "parity-scroll-item text-sm py-2 px-3"
         };
-        area = area.child(Text::new(format!("Item {n:02}")).class(class));
+        area = area.child(Text::new(format!("Item {n:02}")).class(harness_class(class, harness)));
     }
     area
 }
@@ -294,18 +340,34 @@ pub fn scroll_area() -> ScrollArea {
 /// builds its interactive window's app from this same tree under that same
 /// feature, so its window, the real WebGPU canvas pane, and the native-GPU
 /// screenshot binary are all now verifiably the same interface.
+///
+/// #587: `harness` gates whether `card()`/`buttons()`/`inputs()`/
+/// `scroll_area()` apply their fixture-only `parity-*` marker classes
+/// (the ones that exist solely to pair with `shadcn.html`'s own CSS for
+/// the side-by-side comparison, and that `mikui-runtime`'s utility-class
+/// parser otherwise logs as unrecognized once per frame — see
+/// `crates/runtime/src/style.rs`'s `apply_class_token`). `true` is for the
+/// two consumers actually diffing against `shadcn.html` pixel-for-pixel:
+/// `examples/wgpu-screenshot/src/bin/shadcn-parity-screenshot.rs` and this
+/// crate's own `canvas_demo::canvas_start` (the browser canvas pane
+/// `webgpu.html` mounts, paired with `shadcn.html` in the same page).
+/// `false` is for `examples/native-showcase`, a general demo window with
+/// no `shadcn.html` counterpart to pair with — same tree shape, no
+/// comparison-only classes, no log spam. The tree's node kinds/variants/
+/// disabled flags (and every non-`parity-*` layout utility class) are
+/// identical either way; only the marker tokens differ.
 #[cfg(any(
     test,
     all(target_arch = "wasm32", feature = "webgpu-canvas"),
     feature = "native-screenshot"
 ))]
-pub fn canvas_root() -> View {
+pub fn canvas_root(harness: bool) -> View {
     View::new()
         .class("flex flex-col p-6")
-        .child(card())
-        .child(buttons())
-        .child(inputs())
-        .child(scroll_area())
+        .child(card(harness))
+        .child(buttons(harness))
+        .child(inputs(harness))
+        .child(scroll_area(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -324,11 +386,15 @@ mod web {
         let style = document.create_element("style")?;
         style.set_text_content(Some(mikui_web::DEFAULT_COMPONENT_CSS));
         document.head().unwrap().append_child(&style)?;
+        // #587: always harness mode — this DOM pane pairs with
+        // `shadcn.html`'s own CSS (see `card()`'s own doc comment), so it
+        // always needs the `parity-*` marker classes those selectors key
+        // off of, unlike `canvas_root()`'s own non-DOM consumers.
         mikui_web::Mikui::new()?
-            .child(card())
-            .child(buttons())
-            .child(inputs())
-            .child(scroll_area())
+            .child(card(true))
+            .child(buttons(true))
+            .child(inputs(true))
+            .child(scroll_area(true))
             .run()
     }
 }
@@ -593,8 +659,11 @@ mod canvas_demo {
         // `canvas_root()` is the one real difference from `web::start`'s
         // own `card()`/`buttons()`/`inputs()`/`scroll_area()` chain — see
         // its doc comment for why the canvas pane alone needs an explicit
-        // page-margin wrapper.
-        let core = mikui_core::components::Mikui::new().child(canvas_root());
+        // page-margin wrapper. #587: `harness: true` — this pane is paired
+        // with `shadcn.html` in the same page (`webgpu.html`/`index.html`)
+        // for pixel-level diffing, so it keeps the `parity-*` marker
+        // classes `canvas_root()`'s own doc comment describes.
+        let core = mikui_core::components::Mikui::new().child(canvas_root(true));
         let registry = WgpuRendererRegistry::with_defaults();
 
         // #374: real anti-aliased glyphs via the Slug lane instead of
@@ -830,9 +899,15 @@ mod tests {
     /// still grows the `<canvas>` element itself to match this tree's
     /// natural content height, so this pane needs no page-level *scroll*
     /// chrome of its own any more than the DOM pane does — #483's wrapper
-    /// is a margin, not a scroll container.
+    /// is a margin, not a scroll container. #587: `harness: true`, matching
+    /// `canvas_demo::canvas_start`'s own call — this suite's existing
+    /// `parity-*`-class assertions (e.g.
+    /// `fixture_has_one_scroll_area_with_ten_rows`) pin that real pane's
+    /// shape; `canvas_root_without_harness_drops_every_parity_class_but_
+    /// keeps_the_same_shape` below covers the `harness: false` side
+    /// separately.
     fn fixture() -> Mikui {
-        Mikui::new().child(canvas_root())
+        Mikui::new().child(canvas_root(true))
     }
 
     /// #517 regression: pins `light_theme()`'s corrected `--ring`/
@@ -1474,6 +1549,64 @@ mod tests {
             .filter(|node| node.class.raw().contains("parity-scroll-item"))
             .count();
         assert_eq!(rows, 10, "ten rows, taller than the bounded box");
+    }
+
+    /// #587: `examples/native-showcase` has no `shadcn.html` counterpart to
+    /// pair fixture-only `parity-*` marker classes against, so
+    /// `canvas_root(false)` must drop every one of them while keeping the
+    /// tree's shape (node count/kind/order) and every real layout utility
+    /// class (`flex`, `gap-*`, `text-sm`, …) byte-identical to the
+    /// `harness: true` tree — otherwise this stops being the same
+    /// byte-identical-tree guarantee `canvas_root()`'s own doc comment
+    /// promises, just with fewer classes.
+    #[test]
+    fn canvas_root_without_harness_drops_every_parity_class_but_keeps_the_same_shape() {
+        let harness_app = Mikui::new().child(canvas_root(true));
+        let plain_app = Mikui::new().child(canvas_root(false));
+
+        let harness_classes: Vec<String> = harness_app
+            .tree()
+            .nodes()
+            .map(|node| node.class.raw().to_string())
+            .collect();
+        let plain_classes: Vec<String> = plain_app
+            .tree()
+            .nodes()
+            .map(|node| node.class.raw().to_string())
+            .collect();
+
+        assert_eq!(
+            harness_classes.len(),
+            plain_classes.len(),
+            "harness: false must not add/remove any node"
+        );
+        assert!(
+            harness_classes
+                .iter()
+                .any(|c| c.split_whitespace().any(|t| t.starts_with("parity-"))),
+            "sanity: the harness: true tree must actually carry parity-* \
+             classes, or this test proves nothing"
+        );
+
+        for (harness_class, plain_class) in harness_classes.iter().zip(plain_classes.iter()) {
+            assert!(
+                !plain_class
+                    .split_whitespace()
+                    .any(|t| t.starts_with("parity-")),
+                "harness: false must drop every parity-* token, got {plain_class:?}"
+            );
+
+            let harness_non_parity: Vec<&str> = harness_class
+                .split_whitespace()
+                .filter(|t| !t.starts_with("parity-"))
+                .collect();
+            let plain_tokens: Vec<&str> = plain_class.split_whitespace().collect();
+            assert_eq!(
+                harness_non_parity, plain_tokens,
+                "every non-parity-* utility class must survive unchanged \
+                 (harness={harness_class:?}, plain={plain_class:?})"
+            );
+        }
     }
 
     /// #374 host-side (no browser/WebGPU needed) regression coverage for
