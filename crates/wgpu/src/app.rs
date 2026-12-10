@@ -179,6 +179,18 @@ pub struct WgpuApp {
     /// (`cfg(not(wasm32))`) keyboard-handling methods below actually read
     /// it.
     platform_host: Option<Rc<dyn mikui_core::platform::PlatformHost>>,
+    /// Opt-in F6 light/dark theme-toggle keybinding (#552) — `false` by
+    /// default, matching `platform_host`/[`WgpuApp::set_theme`]'s own
+    /// "the host decides, the library ships no default binding" shape.
+    /// When enabled via [`WgpuApp::set_theme_toggle_enabled`], pressing F6
+    /// swaps the active theme between [`WgpuTheme::default`] (light,
+    /// #549) and [`WgpuTheme::dark`] via [`WgpuApp::toggle_theme`] — the
+    /// native-window equivalent of `examples/shadcn-parity`'s own
+    /// `set_canvas_theme` toggle. Not `cfg`-gated, matching `platform_host`
+    /// above: the flag itself carries no winit dependency, even though
+    /// only the native `WindowEvent::KeyboardInput` handling below reads
+    /// it.
+    theme_toggle_enabled: bool,
     /// Most recent `(physical_width, physical_height, os_scale_factor)` an
     /// embedding host pushed via [`WgpuApp::set_surface_size`] (#179).
     /// `None` until the first call. Lets [`WgpuApp::set_ui_scale`] recompute
@@ -573,6 +585,7 @@ impl WgpuApp {
             last_resize_frame: None,
             ui_scale: 1.0,
             platform_host: None,
+            theme_toggle_enabled: false,
             #[cfg(not(target_arch = "wasm32"))]
             last_surface_size: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -748,6 +761,24 @@ impl WgpuApp {
         }
     }
 
+    /// Swap the active theme between [`WgpuTheme::default`] (light, #549)
+    /// and [`WgpuTheme::dark`] — the catalog-sourced pair #552's F6
+    /// keybinding toggles between, mirroring `examples/shadcn-parity`'s
+    /// own `set_canvas_theme` toggle. Goes through [`WgpuApp::set_theme`],
+    /// so it inherits that method's identical-theme no-op guard and its
+    /// clear-color/tree-dirty side effects. If some *other* custom theme
+    /// is currently active (neither preset), this picks `WgpuTheme::dark()`
+    /// — the same "not currently dark, so go dark" rule applied to every
+    /// other non-dark starting point.
+    pub fn toggle_theme(&mut self) {
+        let next = if self.theme == WgpuTheme::dark() {
+            WgpuTheme::default()
+        } else {
+            WgpuTheme::dark()
+        };
+        self.set_theme(next);
+    }
+
     /// Current UI-scale (text/size) multiplier (#179). `1.0` is the
     /// default/no-op scale. See [`WgpuApp::set_ui_scale`].
     pub fn ui_scale(&self) -> f32 {
@@ -777,6 +808,22 @@ impl WgpuApp {
     /// silent data loss, not a safe no-op.
     pub fn set_platform_host(&mut self, host: Rc<dyn mikui_core::platform::PlatformHost>) {
         self.platform_host = Some(host);
+    }
+
+    /// Whether the F6 light/dark theme-toggle keybinding (#552) is
+    /// currently armed. See [`WgpuApp::set_theme_toggle_enabled`].
+    pub fn theme_toggle_enabled(&self) -> bool {
+        self.theme_toggle_enabled
+    }
+
+    /// Arm (or disarm) the F6 light/dark theme-toggle keybinding (#552).
+    /// `false` by default on every `mikui-wgpu` consumer until it opts
+    /// in — matching [`WgpuApp::set_platform_host`]'s own "the host
+    /// decides, the library ships no default binding" shape. When armed,
+    /// `WindowEvent::KeyboardInput`'s F6 branch calls
+    /// [`WgpuApp::toggle_theme`] and requests a redraw.
+    pub fn set_theme_toggle_enabled(&mut self, enabled: bool) {
+        self.theme_toggle_enabled = enabled;
     }
 
     /// Set the user-facing UI-scale multiplier, folded into the same
@@ -3325,6 +3372,27 @@ impl ApplicationHandler for WgpuApp {
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
                         }
+                    }
+                    return;
+                }
+                if self.theme_toggle_enabled
+                    && matches!(event.physical_key, PhysicalKey::Code(KeyCode::F6))
+                    && event.state == ElementState::Pressed
+                    && !event.repeat
+                {
+                    // #552: opt-in light/dark toggle, checked before the
+                    // focused-`TextField`/scroll-area key paths below —
+                    // same "always wins" ordering as Escape/Tab above. F6
+                    // is never a `TextField` character or a scroll-area
+                    // navigation key, so this never needs to yield to
+                    // either. `toggle_theme` already marks the tree dirty
+                    // via `set_theme`; only a redraw request is needed
+                    // here to actually repaint it. `!event.repeat` keeps a
+                    // held key from strobing the theme back and forth on
+                    // every OS auto-repeat tick — a press-only toggle.
+                    self.toggle_theme();
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
                     }
                     return;
                 }
@@ -6818,6 +6886,125 @@ mod tests {
         assert!(
             app.core().unwrap().borrow().tree().is_dirty(),
             "a changed theme must dirty the tree so update_frame rebuilds"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn theme_toggle_enabled_defaults_to_false() {
+        // #552: the library ships no default keybinding — a host must
+        // opt in via `set_theme_toggle_enabled`, same "host decides"
+        // shape as `platform_host`.
+        let app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert!(!app.theme_toggle_enabled());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn set_theme_toggle_enabled_round_trips() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        app.set_theme_toggle_enabled(true);
+        assert!(app.theme_toggle_enabled());
+        app.set_theme_toggle_enabled(false);
+        assert!(!app.theme_toggle_enabled());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn toggle_theme_switches_between_the_light_default_and_dark() {
+        // #552/#549: `WgpuTheme::default()` is the light palette; a
+        // freshly constructed app starts there, so the first toggle must
+        // land on `WgpuTheme::dark()`.
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert_eq!(*app.theme(), WgpuTheme::default());
+
+        app.toggle_theme();
+        assert_eq!(
+            *app.theme(),
+            WgpuTheme::dark(),
+            "toggling away from the light default must select the dark preset"
+        );
+
+        app.toggle_theme();
+        assert_eq!(
+            *app.theme(),
+            WgpuTheme::default(),
+            "toggling away from dark must return to the light default"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn toggle_theme_dirties_a_runtime_tree() {
+        let core = mikui_core::components::Mikui::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.update_frame();
+
+        app.toggle_theme();
+        assert!(
+            app.core().unwrap().borrow().tree().is_dirty(),
+            "toggle_theme goes through set_theme, which must dirty the tree \
+             so the next frame rebuilds with the new palette"
+        );
+    }
+
+    /// #552 review: `toggle_theme_dirties_a_runtime_tree` above only
+    /// proves the dirty bit flips — not that the *next frame actually
+    /// paints the new palette*, which is what #552 asks for ("triggers a
+    /// redraw with the new palette"). The real risk is #229's
+    /// `WalkCache`: `set_theme` does not reset it the way
+    /// `set_text_system`/`set_slug_font_id` do, so a cached, unchanged
+    /// subtree could in principle be spliced back in with its *old*
+    /// theme's colors baked in. Exercise the real `update_frame` path
+    /// end to end against a live `Button` and assert its painted `Quad`
+    /// fill actually changes.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn toggle_theme_repaints_a_button_fill_on_the_next_frame() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+        use mikui_runtime::ButtonVariant;
+
+        let core = CoreMikui::new().child(Button::new("Press").variant(ButtonVariant::Primary));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.update_frame();
+
+        let button_fill = |app: &WgpuApp| {
+            app.scene()
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    crate::types::Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("the Button must paint at least one Quad")
+        };
+
+        let light_fill = button_fill(&app);
+        assert_eq!(
+            light_fill,
+            WgpuTheme::default().tokens.button_default_idle_fill,
+            "sanity check: the first frame must already reflect the light default"
+        );
+
+        app.toggle_theme();
+        assert!(
+            app.update_frame(),
+            "a dirtied tree after toggle_theme must actually rebuild on the \
+             next update_frame call"
+        );
+        let dark_fill = button_fill(&app);
+        assert_eq!(
+            dark_fill,
+            WgpuTheme::dark().tokens.button_default_idle_fill,
+            "the repainted frame must carry the dark preset's button fill, \
+             not a stale WalkCache subtree still painted with the light one"
+        );
+        assert_ne!(
+            light_fill, dark_fill,
+            "the two presets' button fills must actually differ for this \
+             test to prove anything"
         );
     }
 
