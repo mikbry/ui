@@ -13,7 +13,7 @@
 //! candidates — they aren't rasterized points themselves, only the curve
 //! they help define is, and touching one directly can warp a small round
 //! feature like a dotted 'i'’s dot into a visibly broken shape), snap those
-//! touched heights to the pixel grid **glyph-wide** (see [`snap_levels`]
+//! touched heights to the pixel grid **glyph-wide** (see `snap_levels`
 //! for why per-contour snapping is wrong), then interpolate every other
 //! point's y proportionally between its two nearest touched neighbours —
 //! the same "interpolate untouched points" (IUP) rule TrueType bytecode
@@ -30,7 +30,7 @@
 //! isolation can't see that coupling, so two edges a fixed, often
 //! sub-pixel, distance apart can independently round onto the very same
 //! row and erase the whole feature — a regression, not a crisper glyph.
-//! [`snap_levels`] builds one glyph-wide, ascending table of distinct
+//! `snap_levels` builds one glyph-wide, ascending table of distinct
 //! touched heights (gathered from *every* contour before any rounding
 //! happens) and enforces a minimum 1-device-pixel gap between any two
 //! levels that were genuinely distinct — merging levels close enough in
