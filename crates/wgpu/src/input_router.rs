@@ -2079,6 +2079,7 @@ mod neutral_tests {
             action: None,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }
     }
 

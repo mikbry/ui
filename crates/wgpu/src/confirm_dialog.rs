@@ -333,6 +333,7 @@ impl ConfirmDialogController {
                 disabled: false,
                 corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
+                value_rect: None,
             },
             HitTestEntry {
                 node: cancel_node(),
@@ -341,6 +342,7 @@ impl ConfirmDialogController {
                 disabled: false,
                 corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
+                value_rect: None,
             },
         ]
     }
@@ -499,6 +501,12 @@ impl ConfirmDialogController {
                     click: Some(ClickHit {
                         node: trapped,
                         action: None,
+                        rect: if trapped == ok_node() {
+                            self.ok_rect
+                        } else {
+                            self.cancel_rect
+                        },
+                        value_rect: None,
                     }),
                 };
             }
