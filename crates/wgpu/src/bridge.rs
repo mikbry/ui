@@ -577,9 +577,10 @@ pub mod builtins {
     /// `mikui-console`'s `activate_selected` and `mikui-web`'s `onchange`
     /// handler both call. Props:
     ///
-    /// - `label` (string, optional) — unused for painting (the track/thumb
-    ///   carry no text); kept only so a future accessible-name pass has
-    ///   somewhere to read it from without changing the schema.
+    /// - `label` (string, optional) — painted to the right of the track via
+    ///   [`crate::components::toggle_with_label`]; omitted/empty paints
+    ///   only the track/thumb, identical to calling
+    ///   [`crate::components::toggle`] directly.
     /// - `checked` (bool, default `false`)
     /// - `disabled` (bool, default `false`) — dims the track/thumb by a
     ///   fixed alpha factor and omits the hit entry's action (mirrors
@@ -608,6 +609,7 @@ pub mod builtins {
                 .get("disabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let label = props.get("label").and_then(|v| v.as_str());
             let width = props
                 .get("width")
                 .and_then(|v| v.as_f64())
@@ -636,7 +638,8 @@ pub mod builtins {
             } else {
                 style
             };
-            let regions = crate::components::toggle(ctx.scene, rect, checked, &style);
+            let regions =
+                crate::components::toggle_with_label(ctx.scene, rect, checked, label, &style);
 
             ctx.hits.push(HitTestEntry {
                 rect: regions.hit_rect,
@@ -1176,6 +1179,69 @@ mod tests {
             "a disabled toggle's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn toggle_renderer_paints_a_non_empty_label_and_widens_its_hit_entry() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "toggle");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+
+        let mut unlabeled_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut unlabeled_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut unlabeled_scene,
+                &theme,
+                &mut unlabeled_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node(
+                    "toggle",
+                    &node,
+                    &serde_json::json!({ "checked": true }),
+                    &mut ctx,
+                )
+                .expect("toggle dispatch ok");
+        }
+
+        let mut labeled_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut labeled_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut labeled_scene,
+                &theme,
+                &mut labeled_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node(
+                    "toggle",
+                    &node,
+                    &serde_json::json!({ "checked": true, "label": "Airplane Mode" }),
+                    &mut ctx,
+                )
+                .expect("toggle dispatch ok");
+        }
+
+        assert!(
+            labeled_scene.primitives.iter().any(
+                |p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Airplane Mode")
+            ),
+            "a non-empty label prop must be painted"
+        );
+        assert!(
+            labeled_hits[0].rect.size.width > unlabeled_hits[0].rect.size.width,
+            "a labeled toggle's hit entry must widen to cover the label too"
+        );
     }
 
     // ---- #192: Tooltip renders only when visible, floats over layout ----

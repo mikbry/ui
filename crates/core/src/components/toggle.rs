@@ -58,12 +58,10 @@ impl Toggle {
     /// "flat, no-nested-box-model" console rule), so this builder carries
     /// an optional label directly. `mikui-console` renders it as `[x]
     /// label`/`[ ] label`; `mikui-web` renders it in a `<span
-    /// class="toggle-label">` next to the `<input>`. `mikui-wgpu`'s
-    /// `components::toggle` scene primitive paints only the track/thumb —
-    /// it carries no text-drawing call of its own (unlike `Badge`'s own
-    /// atom) — so `bridge::builtins::ToggleRenderer` accepts and passes
-    /// through `label`, but does not yet paint it; a future pass can add
-    /// that without a schema change.
+    /// class="toggle-label">` next to the `<input>`; `mikui-wgpu`'s
+    /// `bridge::builtins::ToggleRenderer` paints it via
+    /// `components::toggle_with_label` to the right of the track, and
+    /// widens the hit rect to cover it too.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
         self

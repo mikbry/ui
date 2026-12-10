@@ -900,6 +900,12 @@ pub struct ToggleStyle {
     /// Extra padding added to the hit rect, mirroring
     /// [`SliderStyle::hit_padding`].
     pub hit_padding: f32,
+    /// Text style for the optional label
+    /// [`toggle_with_label`](crate::components::toggle_with_label) paints
+    /// to the right of the track (#580).
+    pub label_style: TextStyle,
+    /// Horizontal gap between the track's right edge and the label.
+    pub label_gap: f32,
 }
 
 /// Concrete, resolved segmented-select look-and-feel — one continuous pill
@@ -1769,6 +1775,8 @@ impl WgpuTheme {
             thumb_stroke: self.tokens.surface,
             thumb_inset: 2.0,
             hit_padding: 6.0,
+            label_style: self.body_style(),
+            label_gap: crate::components::TOGGLE_LABEL_GAP_PX,
         }
     }
 

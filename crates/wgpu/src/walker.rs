@@ -866,7 +866,18 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
     ) -> Measured {
         let (default_width, default_height) = match type_name {
             "badge" => (80.0, 22.0),
-            "toggle" => (44.0, 24.0),
+            "toggle" => {
+                let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+                let label_width = if label.is_empty() {
+                    0.0
+                } else {
+                    crate::components::TOGGLE_LABEL_GAP_PX
+                        + label.chars().count() as f32
+                            * crate::components::TOGGLE_LABEL_FONT_SIZE_PX
+                            * 0.6
+                };
+                (44.0 + label_width, 24.0)
+            }
             _ => return Measured::default(),
         };
         let width = props
@@ -4197,6 +4208,75 @@ mod tests {
              primitive once a bold face is registered, even with no \
              regular face configured"
         );
+    }
+
+    /// #580: `ToggleRenderer::render` paints a non-empty `label` to the
+    /// right of the track (`components::toggle_with_label`) — this
+    /// measurer must reserve width for it too, or a sibling laid out
+    /// after the toggle in a row would overlap the label `render` paints.
+    #[test]
+    fn measure_custom_widens_a_toggle_with_a_label_and_leaves_badge_untouched() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let unlabeled = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true }),
+            &style,
+            None,
+        );
+        let labeled = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true, "label": "Airplane Mode" }),
+            &style,
+            None,
+        );
+        assert!(
+            labeled.size.width > unlabeled.size.width,
+            "a toggle with a label must reserve more width than one without"
+        );
+        assert_eq!(
+            unlabeled.size.width, 44.0,
+            "an unlabeled toggle keeps the plain track-only default width"
+        );
+
+        let empty_label = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true, "label": "" }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            empty_label.size.width, unlabeled.size.width,
+            "an empty label string must not reserve any extra width"
+        );
+
+        // An explicit `width` override still wins over the label-aware
+        // default, exactly like it already did pre-#580.
+        let overridden = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true, "label": "Airplane Mode", "width": 50.0 }),
+            &style,
+            None,
+        );
+        assert_eq!(overridden.size.width, 50.0);
+
+        // `badge`'s own fixed default must stay exactly as it was — this
+        // change only touches the `"toggle"` arm.
+        let badge =
+            measure.measure_custom("badge", &serde_json::json!({ "label": "x" }), &style, None);
+        assert_eq!(badge.size.width, 80.0);
     }
 
     /// #311 review follow-up (second gap). `measure_text_inner` reduced a

@@ -293,10 +293,9 @@ fn is_dynamically_activated_custom(type_name: &str) -> bool {
 /// …) instead of reading `ClickHit::action` — the real action (or a
 /// value write-back with no action at all) depends on where/how the
 /// click landed, not something a `HitTestEntry` can carry fixed at
-/// render time. Returns `None` when `node` isn't one of
-/// [`is_dynamically_activated_custom`]'s type names — the caller should
-/// fall back to its own `click.action` for everything else (`Button`,
-/// `MenuList`, …). A `Some(action)` — including `Some(None)`, meaning
+/// render time. Returns `None` when `node` isn't one of this module's
+/// dynamically-activated type names — the caller should fall back to its
+/// own `click.action` for everything else (`Button`, `MenuList`, …). A `Some(action)` — including `Some(None)`, meaning
 /// "activated, but nothing registered to fire" — always means the tree
 /// was mutated and is already marked dirty; the caller never needs its
 /// own `mark_dirty` call for this path.

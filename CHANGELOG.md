@@ -33,17 +33,17 @@ breaking changes can land on minor bumps).
   `Selectable` — same as `Line::Image`'s own stub), rendered as a
   `(label)` chip colored by variant (filled for `Default`/`Destructive`/
   `Secondary`, plain for `Outline`/`Ghost`, underlined blue for `Link`).
-  Dialog, Toast, Tooltip, Menu/Dropdown, Slider, and Toggle Group — the
-  rest of #580's P0 tier — are deferred to follow-up issues (Switch/
-  Toggle is finished too, in the entry just below this one):
-  Dialog/Tooltip/Menu/Toast need #271's shared overlay/dismissal contract
-  first (the issue's own "coordinate with that issue" note); Slider and
-  Toggle Group have headless (`mikui_core::headless`) logic and
-  standalone wgpu scene-primitives already, but — unlike
-  `Badge`/`Dot`/`Tooltip` — have *no* `AppTree`/`NodeKind::Custom` wiring
-  on any backend yet (wgpu included), so finishing them is new
-  tree-integration work on all three backends,
-  not a web/console backfill of an existing wgpu schema.
+  Dialog, Toast, Tooltip, and Menu/Dropdown — the rest of #580's P0 tier
+  — need #271's shared overlay/dismissal contract first (the issue's own
+  "coordinate with that issue" note) and are deferred to follow-up
+  issues. Switch/Toggle, Slider, and Toggle Group (segmented select) are
+  all finished to 3/3 backends in this same PR (see the entries below):
+  Slider and Toggle Group had headless (`mikui_core::headless`) logic
+  and standalone wgpu scene-primitives already, but — unlike
+  `Badge`/`Dot`/`Tooltip` — no `AppTree`/`NodeKind::Custom` wiring on any
+  backend yet (wgpu included), so finishing them was new tree-integration
+  work on all three backends, not a web/console backfill of an existing
+  wgpu schema.
 - **`Switch`/`Toggle` finished to 3/3 backends (#580).** Unlike `Badge`,
   this is a new schema, not a backfill: `mikui-wgpu`'s
   `components::toggle` scene primitive and `mikui_core::headless::Toggle`
@@ -67,11 +67,15 @@ breaking changes can land on minor bumps).
   one isn't known until `activate` runs) and renders a `[x] label`/
   `[ ] label` row; `mikui-wgpu` paints the existing track/thumb primitive
   and registers a `HitTestEntry` whose `action` is always `None` for the
-  same reason — `WgpuApp::fire_action` special-cases a `"toggle"` node
-  and resolves the real action dynamically instead of reading
-  `click_hit.action`; `mikui-web`'s own `wgpu`-registry-backed canvas
-  mode (`CanvasApp::fire_action`, same `WgpuRendererRegistry` and thus
-  the same gap) gets the identical special-case. `mikui-web`'s ordinary
+  same reason. Both `WgpuApp::fire_action` and `mikui-web`'s own
+  `wgpu`-registry-backed canvas mode (`CanvasApp::fire_action`, same
+  `WgpuRendererRegistry` and thus the same gap) route a dynamically-
+  activated Custom node (currently just `"toggle"`) through one shared
+  `mikui_wgpu::dispatch_custom_click(tree, node)` helper instead of two
+  hand-copied `is_toggle` checks that could only ever drift apart —
+  `cursor_for_hit` delegates to the same `is_dynamically_activated_custom`
+  predicate so the "clickable" cursor can never disagree with what a
+  click actually does. `mikui-web`'s ordinary
   DOM mode is the one exception, rendering a real
   `<input type="checkbox" role="switch">` and leaning on the browser's
   native click-to-flip semantics (the same "native primitive" choice
@@ -84,12 +88,17 @@ breaking changes can land on minor bumps).
   `mikui-wgpu`'s `fire_action` both rebuild/mark-dirty unconditionally in
   that case too, so a handler-less toggle still redraws correctly rather
   than going stale until some unrelated action happens to trigger a
-  rebuild. `mikui-wgpu`'s scene primitive paints only the track/thumb —
-  `label` is carried in the schema but not yet painted there (console
-  and web both render it). Slider and Toggle Group remain deferred (same
-  from-scratch, three-backend tree-integration shape `Toggle` needed,
-  not a backfill); Dialog/Toast/Tooltip/Menu-Dropdown remain blocked on
-  #271.
+  rebuild. `mikui-wgpu`'s scene primitive now also paints a non-empty
+  `label` via the new `components::toggle_with_label` (to the right of
+  the track, via the existing `components::label`/`Scene::text`
+  primitive), widening the `HitTestEntry` to cover the label too —
+  matching the web backend's `<label>` wrapper, where clicking the text
+  also flips the control; `walker::measure_custom` reserves the extra
+  layout width for it ahead of render time (an approximation, pending
+  real glyph measurement — same caveat `slider_with_label` already
+  documents, #182). Slider and Toggle Group are being finished to 3/3
+  backends in this same PR (see the entry below); Dialog/Toast/Tooltip/
+  Menu-Dropdown remain blocked on #271.
 
 ### Changed
 - **`native-showcase` now renders `examples/shadcn-parity`'s own canonical
