@@ -888,20 +888,43 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         _style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
+        if type_name == "toggle" {
+            // `"toggle"` is the one `measure_custom` arm an explicit `width`
+            // prop can't simply replace the whole reservation for: both
+            // `ToggleRenderer::render` and `components::toggle_with_label`
+            // always treat `width` as the *track*'s own width and paint any
+            // label starting right after it (`rect.origin.x +
+            // rect.size.width + style.label_gap`), regardless of what
+            // `width` is — so the label's own reservation has to be added
+            // on top of whatever track width is in effect, not dropped by
+            // falling into the generic override below. A review finding
+            // caught the pre-fix version of this: `width: 44.0` alongside a
+            // long label painted that label on top of the *next* sibling,
+            // since the generic override reserved only the bare 44px track
+            // and threw away the measured label width entirely.
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let label_width = if label.is_empty() {
+                0.0
+            } else {
+                crate::components::TOGGLE_LABEL_GAP_PX
+                    + label.chars().count() as f32
+                        * crate::components::TOGGLE_LABEL_FONT_SIZE_PX
+                        * 0.6
+            };
+            let track_width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(44.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(24.0);
+            return Measured::new(track_width + label_width, height);
+        }
         let (default_width, default_height) = match type_name {
             "badge" => (80.0, 22.0),
-            "toggle" => {
-                let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
-                let label_width = if label.is_empty() {
-                    0.0
-                } else {
-                    crate::components::TOGGLE_LABEL_GAP_PX
-                        + label.chars().count() as f32
-                            * crate::components::TOGGLE_LABEL_FONT_SIZE_PX
-                            * 0.6
-                };
-                (44.0 + label_width, 24.0)
-            }
             "segmented_select" => {
                 let option_count = props
                     .get("options")
@@ -4311,21 +4334,117 @@ mod tests {
             "an empty label string must not reserve any extra width"
         );
 
-        // An explicit `width` override still wins over the label-aware
-        // default, exactly like it already did pre-#580.
-        let overridden = measure.measure_custom(
+        // An explicit `width` overrides only the *track*'s own width — a
+        // label alongside it still reserves its own extra space on top,
+        // the same as the unlabeled/labeled pair above, since
+        // `ToggleRenderer::render`/`components::toggle_with_label` always
+        // paint the label starting right after the track rect `width`
+        // describes, never inside it (review finding: a prior version of
+        // this measurer let `width` silently swallow the label's own
+        // reservation, so a sibling laid out after this toggle overlapped
+        // the label `render` still painted).
+        let overridden_unlabeled = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true, "width": 50.0 }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            overridden_unlabeled.size.width, 50.0,
+            "with no label, an explicit `width` is the whole reservation"
+        );
+        let overridden_labeled = measure.measure_custom(
             "toggle",
             &serde_json::json!({ "checked": true, "label": "Airplane Mode", "width": 50.0 }),
             &style,
             None,
         );
-        assert_eq!(overridden.size.width, 50.0);
+        assert_eq!(
+            overridden_labeled.size.width,
+            50.0 + (labeled.size.width - unlabeled.size.width),
+            "with a label, an explicit `width` sets only the track's own \
+             width — the label still reserves the same extra width on top \
+             of it that it does over the plain 44px default track"
+        );
 
         // `badge`'s own fixed default must stay exactly as it was — this
         // change only touches the `"toggle"` arm.
         let badge =
             measure.measure_custom("badge", &serde_json::json!({ "label": "x" }), &style, None);
         assert_eq!(badge.size.width, 80.0);
+    }
+
+    /// Review finding reproduction: a real `flex` row walk (not just the
+    /// measurer in isolation, like the test above) with an explicit
+    /// `width: 44.0` *and* a long label on the first toggle — before the
+    /// fix, `measure_custom`'s generic `width` override replaced the whole
+    /// reservation with the bare 44px track, so the second toggle's hit
+    /// rect started at x=44 while the first toggle's own label (painted by
+    /// `render`, which always treats `width` as track-only) still
+    /// physically extended well past that — the exact "next toggle at
+    /// x=44 while the first label still occupied x=50-151.4" overlap the
+    /// finding reported.
+    #[test]
+    fn an_explicit_width_on_a_labeled_toggle_does_not_let_the_next_sibling_overlap_its_label() {
+        // No cross-platform builder method sets `width` (#580 shipped no
+        // such knob) — both nodes are pushed directly to reach the same
+        // raw-prop shape the finding's own repro used, the same way
+        // `non_overlay_badge_still_participates_in_normal_flow` above
+        // reaches `badge`'s own `height` prop.
+        let mut core = CoreMikui::new();
+        let root = core.tree().root();
+        let row = core
+            .tree_mut()
+            .push_view(root, "flex gap-0")
+            .expect("row");
+        core.tree_mut()
+            .push_custom(
+                row,
+                "toggle",
+                serde_json::json!({ "checked": true, "label": "Airplane mode", "width": 44.0 }),
+                "",
+            )
+            .expect("first toggle");
+        core.tree_mut()
+            .push_custom(row, "toggle", serde_json::json!({ "checked": false }), "")
+            .expect("second toggle");
+
+        let out = walk(&core);
+        // `NodeKind::Custom` records no `out.layouts` entry of its own
+        // (only `render_custom_node`'s painted primitives/hit entries), and
+        // `out.hit_tests`'s rects are `render`'s own `hit_padding`-expanded
+        // silhouettes, not the plain measured box — adjacent hit zones are
+        // meant to interlock a little, so comparing those would report an
+        // overlap even for two perfectly-placed toggles. Read the actual
+        // painted geometry instead: the first toggle's label text (it has
+        // the only one in this tree) versus the second toggle's own track
+        // quad — the first toggle's own track+thumb quads both sit inside
+        // its explicit 44px width, so filtering for quads starting at or
+        // past that isolates the second toggle's.
+        let label_right_edge = text_primitives(&out.scene)
+            .iter()
+            .find(|t| t.content == "Airplane mode")
+            .expect("first toggle's label text primitive")
+            .rect
+            .width_end();
+        let second_toggle_left_edge = out
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.rect.origin.x >= 44.0 - 0.01 => Some(q.rect.origin.x),
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            second_toggle_left_edge >= label_right_edge - 0.01,
+            "the second toggle's track quad (left edge {second_toggle_left_edge}) \
+             must not start before the first toggle's label text ends \
+             (right edge {label_right_edge}) — starting earlier means the \
+             first toggle's reserved width (track + label) didn't actually \
+             cover where its label gets painted, so the second toggle \
+             overlaps it"
+        );
     }
 
     /// #580/#598: `bridge::builtins::SegmentedSelectRenderer`'s default
