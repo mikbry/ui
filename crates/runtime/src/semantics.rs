@@ -323,7 +323,7 @@ mod tests {
         let mut tree = AppTree::new();
         let root = tree.root();
         let field = tree
-            .push_text_field(root, "", "Email", "", false, false, None, None)
+            .push_text_field(root, "", "Email", "", false, false, None)
             .unwrap();
         let semantics = access_semantics(tree.get(field).unwrap());
         assert_eq!(semantics.role, AccessRole::TextField);
@@ -340,7 +340,7 @@ mod tests {
         let mut tree = AppTree::new();
         let root = tree.root();
         let field = tree
-            .push_text_field(root, "", "Email", "", false, false, None, None)
+            .push_text_field(root, "", "Email", "", false, false, None)
             .unwrap();
         assert!(tree.set_text_field_value(field, "alice@example.com", 17, None));
         let semantics = access_semantics(tree.get(field).unwrap());

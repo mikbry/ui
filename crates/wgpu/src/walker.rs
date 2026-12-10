@@ -510,7 +510,7 @@ struct CacheEntry {
 /// looked up again — [`AppTree::remove_node`] bumps the freed slot's
 /// generation at removal time, and a later `alloc_node` reuse of that same
 /// slot mints a different `NodeId` — so nothing would otherwise ever evict
-/// its entry; [`Self::prune_removed`] is what does.
+/// its entry; the private `prune_removed` method is what does.
 ///
 /// A theme or viewport change is not part of the per-node cache key (every
 /// entry would otherwise need to carry both, just to invalidate on the rare
