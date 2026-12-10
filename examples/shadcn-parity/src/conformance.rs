@@ -61,11 +61,11 @@ use mikui_core::components::Mikui;
 use mikui_layout::Size as LayoutSize;
 use mikui_runtime::snapshot::{KindSnapshot, Rgba};
 use mikui_text::BitmapTextSystem;
-use mikui_wgpu::conformance::conformance_snapshot;
+use mikui_wgpu::conformance::{conformance_snapshot, ConformanceInteractionState};
 use mikui_wgpu::theme::WgpuTheme;
 use mikui_wgpu::walker::WgpuLeafMeasure;
 
-use crate::{buttons, card, dark_theme, light_theme};
+use crate::{buttons, card, dark_theme, inputs, light_theme};
 
 /// The pinned real shadcn/ui reference every check in this module compares
 /// against — see README.md's "Pinned reference" section. Shared with
@@ -306,14 +306,48 @@ fn parse_px(raw: &str) -> Option<f32> {
     raw.strip_suffix("px")?.parse().ok()
 }
 
-/// One theme's worth of [`CaseResult`]s: `button-default`/`button-outline`
-/// idle fill/border/text/font-size (per [`conformance_snapshot`]'s own
-/// documented scope — no disabled button, no hover/active/focus) and
-/// `Card` idle fill/border, each checked against `theme_name`'s own
-/// `shadcn_raw` capture (any `*-desktop-button` combo — none of these
-/// properties vary by viewport width or focus mode).
+/// One theme's worth of [`CaseResult`]s: `button-default`/`button-outline`/
+/// `button-disabled`/`button-focus-target` fill/border/text/font-size (per
+/// [`conformance_snapshot`]'s own documented scope — #589 added disabled
+/// and `TextField`), `Card` idle fill/border, and `input-default`/
+/// `input-disabled`/`input-invalid`/`input-focus-target` fill/border/text/
+/// font-size, each checked against `theme_name`'s own `shadcn_raw`
+/// capture. Button/Card properties read the `*-desktop-button` combo (none
+/// of them vary by viewport width, and that combo is the one where the
+/// *button* row's own fourth button is really keyboard-focused);
+/// input-row properties read the separate `*-desktop-input` combo instead
+/// — `compare-computed-styles.mjs` only ever focuses one row's fourth
+/// control per page load (`?focus=button` xor `?focus=input`), so
+/// `input-focus-target`'s real focused chrome (the `border-ring` switch)
+/// only shows up in `*-desktop-input`'s own capture, not `*-desktop-button`'s
+/// (verified against the committed `oracle/web-report.json`: in the
+/// `-button` combo `input-focus-target`'s `borderTopColor` is the same
+/// idle value every other input reports; in the `-input` combo it's the
+/// real `--ring` token).
 fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> {
-    let app = Mikui::new().child(buttons(true)).child(card(true));
+    let mut app = Mikui::new()
+        .child(buttons(true))
+        .child(card(true))
+        .child(inputs(true));
+    // #589: `TextField` focus is tree state (`AppTree::focused_text_field`),
+    // not a `ConformanceInteractionState` opt-in (see `conformance.rs`'s
+    // own "Interaction state" doc section) — focus the input row's own
+    // fourth field here, mirroring `shadcn.html`/`mikui.html`'s
+    // `?focus=input` behavior, so `input-focus-target`'s snapshot reflects
+    // its real focused chrome.
+    let focus_target_field_id = app
+        .tree()
+        .nodes()
+        .find(|node| {
+            matches!(
+                &node.kind,
+                mikui_runtime::NodeKind::TextField(f) if f.placeholder == "Keyboard focus"
+            )
+        })
+        .expect("fixture has a Keyboard-focus TextField")
+        .id;
+    app.tree_mut().focus_text_field(focus_target_field_id);
+
     let text_system = BitmapTextSystem::new();
     let measure = WgpuLeafMeasure {
         theme,
@@ -323,17 +357,32 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
         slug_font_id_medium: None,
         viewport_width: 1280.0,
     };
-    let mut snapshot = conformance_snapshot(app.tree(), LayoutSize::new(1280.0, 800.0), &measure);
+    let mut snapshot = conformance_snapshot(
+        app.tree(),
+        LayoutSize::new(1280.0, 800.0),
+        &measure,
+        ConformanceInteractionState::default(),
+    );
 
     let mut default_btn = None;
     let mut outline_btn = None;
+    let mut disabled_btn = None;
+    let mut focus_target_btn = None;
     let mut card_theme = None;
     let mut card_title_theme = None;
     let mut card_description_theme = None;
     let mut card_content_theme = None;
+    let mut input_default_theme = None;
+    let mut input_disabled_theme = None;
+    let mut input_invalid_theme = None;
+    let mut input_focus_target_theme = None;
     snapshot.for_each_node_mut(&mut |node| match &node.kind {
         KindSnapshot::Button { label, .. } if label == "Default" => default_btn = node.theme,
         KindSnapshot::Button { label, .. } if label == "Outline" => outline_btn = node.theme,
+        KindSnapshot::Button { label, .. } if label == "Disabled" => disabled_btn = node.theme,
+        KindSnapshot::Button { label, .. } if label == "Keyboard focus" => {
+            focus_target_btn = node.theme
+        }
         KindSnapshot::Card => card_theme = node.theme,
         // Matched by content, the same way `default_btn`/`outline_btn`
         // above match by label — `card()`'s own fixture text, verbatim.
@@ -346,24 +395,56 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
         KindSnapshot::Text { content, .. } if content == "3 members \u{b7} 2 pending invites" => {
             card_content_theme = node.theme
         }
+        // Matched by `inputs()`'s own fixture classes (each unique, so a
+        // plain `contains` can't cross-match another row).
+        KindSnapshot::TextField { .. } if node.class.contains("parity-input-default") => {
+            input_default_theme = node.theme
+        }
+        KindSnapshot::TextField { .. } if node.class.contains("parity-input-disabled") => {
+            input_disabled_theme = node.theme
+        }
+        KindSnapshot::TextField { .. } if node.class.contains("parity-input-invalid") => {
+            input_invalid_theme = node.theme
+        }
+        KindSnapshot::TextField { .. } if node.class.contains("parity-input-focus-target") => {
+            input_focus_target_theme = node.theme
+        }
         _ => {}
     });
     let default_btn = default_btn.expect("fixture has a Default button");
     let outline_btn = outline_btn.expect("fixture has an Outline button");
+    let disabled_btn = disabled_btn.expect("fixture has a Disabled button");
+    let focus_target_btn = focus_target_btn.expect("fixture has a Keyboard-focus button");
     let card_theme = card_theme.expect("fixture has a Card");
     let card_title_theme = card_title_theme.expect("fixture has a card title Text node");
     let card_description_theme =
         card_description_theme.expect("fixture has a card description Text node");
     let card_content_theme = card_content_theme.expect("fixture has a card content Text node");
+    let input_default_theme = input_default_theme.expect("fixture has a default TextField");
+    let input_disabled_theme = input_disabled_theme.expect("fixture has a disabled TextField");
+    let input_invalid_theme = input_invalid_theme.expect("fixture has an invalid TextField");
+    let input_focus_target_theme =
+        input_focus_target_theme.expect("fixture has a Keyboard-focus TextField");
 
-    let shadcn = &load_export().shadcn_raw[&format!("{theme_name}-desktop-button")];
-    let shadcn_rgba = |target: &str, prop: &str| -> Rgba {
-        let raw = &shadcn[target][prop];
+    let export = load_export();
+    let shadcn_button = &export.shadcn_raw[&format!("{theme_name}-desktop-button")];
+    let shadcn_input = &export.shadcn_raw[&format!("{theme_name}-desktop-input")];
+    let shadcn_rgba_button = |target: &str, prop: &str| -> Rgba {
+        let raw = &shadcn_button[target][prop];
         parse_oklch_to_rgba(raw)
             .unwrap_or_else(|| panic!("{target}/{prop}: not an oklch() value: {raw:?}"))
     };
-    let shadcn_px = |target: &str, prop: &str| -> f32 {
-        let raw = &shadcn[target][prop];
+    let shadcn_px_button = |target: &str, prop: &str| -> f32 {
+        let raw = &shadcn_button[target][prop];
+        parse_px(raw).unwrap_or_else(|| panic!("{target}/{prop}: not a px value: {raw:?}"))
+    };
+    let shadcn_rgba_input = |target: &str, prop: &str| -> Rgba {
+        let raw = &shadcn_input[target][prop];
+        parse_oklch_to_rgba(raw)
+            .unwrap_or_else(|| panic!("{target}/{prop}: not an oklch() value: {raw:?}"))
+    };
+    let shadcn_px_input = |target: &str, prop: &str| -> f32 {
+        let raw = &shadcn_input[target][prop];
         parse_px(raw).unwrap_or_else(|| panic!("{target}/{prop}: not a px value: {raw:?}"))
     };
 
@@ -390,69 +471,155 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
             )
         }
     };
+    // #589: a disabled control's `opacity-50` dimming is a CSS *compositing*
+    // effect — `getComputedStyle` reports the same pre-opacity
+    // backgroundColor/color/borderTopColor an enabled control would
+    // (verified against the committed oracle: `button-disabled`'s values
+    // are byte-identical to `button-default`'s), while `conformance_snapshot`
+    // now reports the real, already-dimmed color `render_button`/
+    // `render_text_field` actually paint. Comparing them would be a false
+    // regression, not a real one, so these stay `Unsupported` with this
+    // shared, accurate reason instead.
+    let unsupported_disabled_color = |case_id: String| {
+        CaseResult::unsupported(
+            case_id,
+            "the browser's computed style for a disabled control reports the same \
+             pre-opacity color an enabled one would (`opacity` is a compositing \
+             effect getComputedStyle never reflects), while conformance_snapshot \
+             reports the real, already-dimmed color render_button/render_text_field \
+             actually paint — not a comparable pair (#589)",
+        )
+    };
+    // #589: shadcn's real Input paints no background at all
+    // (`backgroundColor: rgba(0, 0, 0, 0)` — not even an `oklch()` value
+    // `parse_oklch_to_rgba` can parse) while `mikui-wgpu`'s `TextField`
+    // always paints an opaque fill — the same gap `WEB_KNOWN_GAPS` already
+    // tracks for the DOM backend (`input-*/backgroundColor`), not something
+    // `conformance_snapshot` can close by resolving more ancestor state.
+    let unsupported_input_fill = |case_id: String| {
+        CaseResult::unsupported(
+            case_id,
+            "shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an \
+             oklch() value) while mikui-wgpu's TextField always paints an opaque fill — \
+             the same gap WEB_KNOWN_GAPS already tracks for the DOM backend \
+             (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)",
+        )
+    };
+    // #589: `compare-computed-styles.mjs` only captures `getComputedStyle`
+    // on the real element, never on its `::placeholder` pseudo-element — the
+    // oracle export simply has no comparable value here at all, enabled or
+    // disabled alike, so this is a missing-fixture-data gap, not a
+    // conformance_snapshot ancestor-state one.
+    let unsupported_placeholder = |case_id: String| {
+        CaseResult::unsupported(
+            case_id,
+            "the oracle export never captures getComputedStyle on the ::placeholder \
+             pseudo-element — there is no comparable value to check \
+             TextField's new placeholder color against here (#589)",
+        )
+    };
 
     cases.push(color_case(
         id("button-default/fill"),
         default_btn.fill.expect("enabled button has idle fill"),
-        shadcn_rgba("button-default", "backgroundColor"),
+        shadcn_rgba_button("button-default", "backgroundColor"),
     ));
     cases.push(color_case(
         id("button-default/text"),
         default_btn.text.expect("enabled button has idle label"),
-        shadcn_rgba("button-default", "color"),
+        shadcn_rgba_button("button-default", "color"),
     ));
     cases.push(font_size_case(
         id("button-default/font-size"),
         default_btn
             .font_size_px
             .expect("enabled button has a label font size"),
-        shadcn_px("button-default", "fontSize"),
+        shadcn_px_button("button-default", "fontSize"),
     ));
 
     cases.push(color_case(
         id("button-outline/border"),
         outline_btn.border.expect("enabled button has idle border"),
-        shadcn_rgba("button-outline", "borderTopColor"),
+        shadcn_rgba_button("button-outline", "borderTopColor"),
     ));
     cases.push(color_case(
         id("button-outline/text"),
         outline_btn.text.expect("enabled button has idle label"),
-        shadcn_rgba("button-outline", "color"),
+        shadcn_rgba_button("button-outline", "color"),
     ));
     cases.push(font_size_case(
         id("button-outline/font-size"),
         outline_btn
             .font_size_px
             .expect("enabled button has a label font size"),
-        shadcn_px("button-outline", "fontSize"),
+        shadcn_px_button("button-outline", "fontSize"),
     ));
     // Outline's idle fill is a near-zero-alpha tint of `input`
     // (`WgpuTheme::button_style`'s `Outline` branch) that only reads as
     // shadcn's opaque `background`/translucent `input/30` recipe once
-    // composited against its ambient backdrop — exactly the ambient state
-    // `conformance_snapshot`'s own module doc says this builder doesn't
-    // track. Comparing the raw (pre-composite) value against shadcn's
-    // post-composite `backgroundColor` would either flag a false
-    // regression or require guessing the backdrop here; `Unsupported`
-    // names the real gap (no live compositing data to check against) that
-    // it is.
+    // composited against its ambient backdrop. This fixture's buttons sit
+    // directly on the bare page (no ancestor `Card`/`bg-*` `View`), so
+    // #589's ambient tracking resolves to the same guessed `tokens.surface`
+    // backdrop either way — comparing the raw composited value against
+    // shadcn's post-composite `backgroundColor` would still either flag a
+    // false regression or require guessing a *real* page backdrop this
+    // fixture doesn't have; `Unsupported` names that real gap.
     cases.push(CaseResult::unsupported(
         id("button-outline/fill"),
-        "idle_fill is a near-zero-alpha token tint only meaningful once \
-         composited against its ambient backdrop, which conformance_snapshot \
-         doesn't track (see its own module doc) — not comparable against \
-         shadcn's post-composite backgroundColor without that",
+        "idle_fill is a near-zero-alpha token tint whose composited appearance depends on \
+         the real page backdrop behind it, which this fixture (buttons sitting directly on \
+         the bare page) gives conformance_snapshot no better answer for than a guessed \
+         tokens.surface — not comparable against shadcn's post-composite backgroundColor \
+         without a real one",
     ));
+
+    // #589: `button-disabled`'s font size is unaffected by opacity, so it's
+    // genuinely comparable; its colors are not (see `unsupported_disabled_color`).
+    cases.push(font_size_case(
+        id("button-disabled/font-size"),
+        disabled_btn
+            .font_size_px
+            .expect("disabled button has a label font size"),
+        shadcn_px_button("button-disabled", "fontSize"),
+    ));
+    for prop in ["fill", "border", "text"] {
+        cases.push(unsupported_disabled_color(id(&format!(
+            "button-disabled/{prop}"
+        ))));
+    }
+
+    // #589: `button-focus-target`'s font size is unaffected by focus;
+    // `render_button` paints no `focus:` color override at all (only a
+    // ring, outside `ResolvedTheme`'s own fields — see `conformance.rs`'s
+    // "Interaction state" doc section), so its colors stay `Unsupported`
+    // even though a `TextField`'s equivalent (`input-focus-target`, below)
+    // is now resolvable.
+    cases.push(font_size_case(
+        id("button-focus-target/font-size"),
+        focus_target_btn
+            .font_size_px
+            .expect("focus-target button has a label font size"),
+        shadcn_px_button("button-focus-target", "fontSize"),
+    ));
+    for prop in ["fill", "border", "text"] {
+        cases.push(CaseResult::unsupported(
+            id(&format!("button-focus-target/{prop}")),
+            "render_button paints no focus: color override at all — only a focus ring, \
+             outside ResolvedTheme's own fields (see conformance.rs's \"Interaction state\" \
+             doc section) — so there is nothing for conformance_snapshot to extract and \
+             compare against shadcn's real focus-visible:border-ring switch here (#589)",
+        ));
+    }
 
     cases.push(color_case(
         id("card/fill"),
         card_theme.fill.expect("card has idle fill"),
-        shadcn_rgba("card", "backgroundColor"),
+        shadcn_rgba_button("card", "backgroundColor"),
     ));
     cases.push(color_case(
         id("card/border"),
         card_theme.border.expect("card has idle border"),
-        shadcn_rgba("card", "borderTopColor"),
+        shadcn_rgba_button("card", "borderTopColor"),
     ));
 
     cases.push(font_size_case(
@@ -460,52 +627,143 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
         card_title_theme
             .font_size_px
             .expect("Text node has a font size"),
-        shadcn_px("card-title", "fontSize"),
+        shadcn_px_button("card-title", "fontSize"),
     ));
     cases.push(font_size_case(
         id("card-description/font-size"),
         card_description_theme
             .font_size_px
             .expect("Text node has a font size"),
-        shadcn_px("card-description", "fontSize"),
+        shadcn_px_button("card-description", "fontSize"),
     ));
     cases.push(font_size_case(
         id("card-content/font-size"),
         card_content_theme
             .font_size_px
             .expect("Text node has a font size"),
-        shadcn_px("card-content", "fontSize"),
+        shadcn_px_button("card-content", "fontSize"),
     ));
 
-    // Every other `TARGETS` row (`parity-targets.mjs`) this fixture's
-    // real fixture tree contains a node for, but `conformance_snapshot`
-    // can't yet resolve a comparable theme value for: `TextField` (idle
-    // or otherwise), every interaction-state override, the card footer's
-    // own two buttons (a second, unmatched pair of `Button` nodes this
-    // function doesn't disambiguate from the row above), and `ScrollArea`
-    // — all real, named gaps in `conformance_snapshot`'s own module doc
-    // (#577), not this test's. `Unsupported`, not left out of the
-    // `Report` entirely, so the coverage table's row for each still shows
-    // up instead of looking covered-and-passing by omission.
+    // #589: `TextField` idle colors + font size are now resolvable —
+    // `fill` stays `Unsupported` (shadcn's real Input paints no background
+    // at all; see `unsupported_input_fill`).
+    cases.push(color_case(
+        id("input-default/text"),
+        input_default_theme
+            .text
+            .expect("TextField has idle text color"),
+        shadcn_rgba_input("input-default", "color"),
+    ));
+    cases.push(color_case(
+        id("input-default/border"),
+        input_default_theme
+            .border
+            .expect("TextField has idle border"),
+        shadcn_rgba_input("input-default", "borderTopColor"),
+    ));
+    cases.push(font_size_case(
+        id("input-default/font-size"),
+        input_default_theme
+            .font_size_px
+            .expect("TextField has a font size"),
+        shadcn_px_input("input-default", "fontSize"),
+    ));
+    cases.push(unsupported_input_fill(id("input-default/fill")));
+    cases.push(unsupported_placeholder(id("input-default/placeholder")));
+
+    // #589: font size is unaffected by opacity; colors are not (same
+    // reasoning as `button-disabled` above).
+    cases.push(font_size_case(
+        id("input-disabled/font-size"),
+        input_disabled_theme
+            .font_size_px
+            .expect("TextField has a font size"),
+        shadcn_px_input("input-disabled", "fontSize"),
+    ));
+    for prop in ["fill", "border", "text"] {
+        cases.push(unsupported_disabled_color(id(&format!(
+            "input-disabled/{prop}"
+        ))));
+    }
+    cases.push(unsupported_placeholder(id("input-disabled/placeholder")));
+
+    cases.push(color_case(
+        id("input-invalid/text"),
+        input_invalid_theme
+            .text
+            .expect("TextField has idle text color"),
+        shadcn_rgba_input("input-invalid", "color"),
+    ));
+    cases.push(color_case(
+        id("input-invalid/border"),
+        input_invalid_theme
+            .border
+            .expect("TextField has an invalid border"),
+        shadcn_rgba_input("input-invalid", "borderTopColor"),
+    ));
+    cases.push(font_size_case(
+        id("input-invalid/font-size"),
+        input_invalid_theme
+            .font_size_px
+            .expect("TextField has a font size"),
+        shadcn_px_input("input-invalid", "fontSize"),
+    ));
+    cases.push(unsupported_input_fill(id("input-invalid/fill")));
+    cases.push(unsupported_placeholder(id("input-invalid/placeholder")));
+
+    // #589: really focused (`app.tree_mut().focus_text_field` above), so
+    // this reflects `render_text_field`'s real focused chrome — including
+    // the `focus-visible:border-ring` switch, read from the `-desktop-input`
+    // combo where this row's own fourth field is the one actually focused.
+    cases.push(color_case(
+        id("input-focus-target/text"),
+        input_focus_target_theme
+            .text
+            .expect("TextField has a text color"),
+        shadcn_rgba_input("input-focus-target", "color"),
+    ));
+    cases.push(color_case(
+        id("input-focus-target/border"),
+        input_focus_target_theme
+            .border
+            .expect("TextField has a border"),
+        shadcn_rgba_input("input-focus-target", "borderTopColor"),
+    ));
+    cases.push(font_size_case(
+        id("input-focus-target/font-size"),
+        input_focus_target_theme
+            .font_size_px
+            .expect("TextField has a font size"),
+        shadcn_px_input("input-focus-target", "fontSize"),
+    ));
+    cases.push(unsupported_input_fill(id("input-focus-target/fill")));
+    cases.push(unsupported_placeholder(id(
+        "input-focus-target/placeholder",
+    )));
+
+    // Every other `TARGETS` row (`parity-targets.mjs`) this fixture's real
+    // fixture tree contains a node for, but `conformance_snapshot` can't
+    // yet resolve a comparable theme value for: the card footer's own two
+    // buttons (a second, unmatched pair of `Button` nodes this function
+    // doesn't disambiguate from the row above — a pre-existing #590 gap,
+    // not an ambient-state one #589 closes), and `ScrollArea` — real,
+    // named gaps in `conformance_snapshot`'s own module doc, not this
+    // test's. `Unsupported`, not left out of the `Report` entirely, so the
+    // coverage table's row for each still shows up instead of looking
+    // covered-and-passing by omission.
     for target in [
         "card-header",
         "card-footer",
         "card-footer-cancel (button, outline)",
         "card-footer-invite (button, default)",
-        "button-disabled",
-        "button-focus-target",
-        "input-default",
-        "input-disabled",
-        "input-invalid",
-        "input-focus-target",
         "scroll-area",
         "scroll-item (representative)",
     ] {
         cases.push(CaseResult::unsupported(
             id(target),
-            "conformance_snapshot (#577) doesn't resolve a comparable idle \
-             theme value for this target yet — see crates/wgpu/src/conformance.rs's \
-             own module doc for its documented scope",
+            "conformance_snapshot doesn't resolve a comparable theme value for this \
+             target yet — see crates/wgpu/src/conformance.rs's own module doc for its \
+             documented scope",
         ));
     }
 
@@ -546,6 +804,14 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
         "card_border is a hand-picked white-alpha overlay (0.08) close to but not \
          exactly the --border token's own alpha (0.10) — see theme.rs's doc comment \
          on WgpuTheme::dark",
+    ),
+    (
+        "wgpu/dark/input-invalid/border",
+        "destructive's dark-mode alpha (0.92) is WgpuTheme::dark's own deliberate choice \
+         (theme.rs: \"--destructive: alpha kept at this backend's own 0.92\"), not shadcn's \
+         opaque 1.0 — same RGB, different alpha (255,100,103,235 vs 255,100,103,255); #589 \
+         is the first case to make TextField's invalid border comparable at all, surfacing \
+         a pre-existing WgpuTheme::dark choice, not a new regression",
     ),
 ];
 

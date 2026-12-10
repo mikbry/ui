@@ -106,6 +106,10 @@ pub struct ResolvedTheme {
     pub border: Option<Rgba>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<Rgba>,
+    /// `TextField`'s placeholder color (#589) — only ever set for that
+    /// `NodeKind`; every other kind leaves it `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<Rgba>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size_px: Option<f32>,
 }
@@ -385,6 +389,7 @@ mod tests {
                 }),
                 border: None,
                 text: None,
+                placeholder: None,
                 font_size_px: None,
             });
         });
@@ -406,6 +411,7 @@ mod tests {
             }),
             border: None,
             text: None,
+            placeholder: None,
             font_size_px: None,
         };
         let json = serde_json::to_string(&colors).unwrap();
