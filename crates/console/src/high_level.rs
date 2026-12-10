@@ -552,7 +552,17 @@ impl Mikui {
             } else {
                 let mut parts = Vec::new();
                 if !self.selectables.is_empty() {
-                    parts.push("↑↓/←→: Select | Space/Enter: Activate");
+                    parts.push("↑↓: Select | Space/Enter: Activate");
+                    // #580/#598: ←→ adjust a Slider/SegmentedSelect row
+                    // instead of navigating — see `ConsoleSlider`'s own
+                    // doc for why. The hint reflects whatever is
+                    // currently selected, since the key's own meaning
+                    // depends on it.
+                    parts.push(if self.selected_is_adjustable() {
+                        "←→: Adjust"
+                    } else {
+                        "←→: Select"
+                    });
                 }
                 if self.has_scroll_area() {
                     parts.push("PgUp/PgDn: Scroll");
