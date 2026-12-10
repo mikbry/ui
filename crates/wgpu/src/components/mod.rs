@@ -118,7 +118,10 @@ pub use panel::{glass_panel, panel, titled_panel};
 pub use progress_bar::progress_bar;
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
-pub use segmented_select::segmented_select;
+pub use segmented_select::{
+    segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
+    SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+};
 pub use slider::{slider, slider_with_label, SliderRegions};
 pub use swatch::swatch;
 pub use text::{heading, label, text};

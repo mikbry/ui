@@ -1699,22 +1699,33 @@ impl WgpuApp {
     /// Caller must have already resolved `click_hit` via the press-to-
     /// arm state machine (see [`crate::pointer::PointerState::on_release`]).
     #[cfg(not(target_arch = "wasm32"))]
-    fn fire_action(&mut self, click_hit: crate::pointer::ClickHit) -> bool {
+    fn fire_action(
+        &mut self,
+        click_hit: crate::pointer::ClickHit,
+        cursor: crate::types::Point,
+    ) -> bool {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
 
-        // #580/#597: a dynamically-activated Custom node (`"toggle"`, …)
-        // has a `HitTestEntry` that carries no `action` at render time —
-        // the real action isn't known until the click/drag has actually
-        // run. `dispatch_custom_click` resolves it through the node's own
-        // core write-back helper (the same one every backend's
-        // activation path calls) instead of reimplementing it here;
-        // `None` means `click_hit.node` isn't one of those, so fall back
-        // to the ordinary fixed action.
+        // #580/#597/#598: a dynamically-activated Custom node
+        // (`"toggle"`, `"segmented_select"`, …) has a `HitTestEntry` that
+        // carries no `action` at render time — the real action isn't
+        // known until the click/drag has actually run, and (for
+        // `"segmented_select"`) depends on exactly where within the
+        // entry's own `rect` the release landed. `dispatch_custom_click`
+        // resolves it through the node's own core write-back helper (the
+        // same one every backend's activation path calls) instead of
+        // reimplementing it here; `None` means `click_hit.node` isn't one
+        // of those, so fall back to the ordinary fixed action.
         let action_id = {
             let mut core_mut = core.borrow_mut();
-            match crate::pointer::dispatch_custom_click(core_mut.tree_mut(), click_hit.node) {
+            match crate::pointer::dispatch_custom_click(
+                core_mut.tree_mut(),
+                click_hit.node,
+                click_hit.rect,
+                cursor,
+            ) {
                 Some(action_id) => {
                     // Already marked dirty by `dispatch_custom_click`. A
                     // dynamically-activated node with nothing registered
@@ -2920,7 +2931,7 @@ impl WgpuApp {
                 || drag_node.is_some()
                 || gesture_node.is_some();
         };
-        self.fire_action(click) || focus_changed || keyboard_focus_changed || armed_changed
+        self.fire_action(click, cursor) || focus_changed || keyboard_focus_changed || armed_changed
     }
 
     /// `WindowEvent::CursorLeft`'s full decision, factored out so it's
@@ -7257,10 +7268,17 @@ mod tests {
             )
         };
 
-        app.fire_action(crate::pointer::ClickHit {
-            node: button_node,
-            action: Some(action_id),
-        });
+        app.fire_action(
+            crate::pointer::ClickHit {
+                node: button_node,
+                action: Some(action_id),
+                rect: crate::types::Rect::new(
+                    crate::types::Point::new(0.0, 0.0),
+                    crate::types::Size::new(0.0, 0.0),
+                ),
+            },
+            crate::types::Point::new(0.0, 0.0),
+        );
 
         assert!(
             !flag.get(),
@@ -7306,10 +7324,17 @@ mod tests {
             )
         };
 
-        app.fire_action(crate::pointer::ClickHit {
-            node: button_node,
-            action: Some(action_id),
-        });
+        app.fire_action(
+            crate::pointer::ClickHit {
+                node: button_node,
+                action: Some(action_id),
+                rect: crate::types::Rect::new(
+                    crate::types::Point::new(0.0, 0.0),
+                    crate::types::Size::new(0.0, 0.0),
+                ),
+            },
+            crate::types::Point::new(0.0, 0.0),
+        );
 
         assert_eq!(
             *app.theme(),

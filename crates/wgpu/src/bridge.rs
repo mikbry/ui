@@ -268,6 +268,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
+        registry.register(builtins::SegmentedSelectRenderer);
         registry
     }
 
@@ -356,9 +357,12 @@ pub mod builtins {
     use mikui_runtime::Node;
 
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-    use crate::components::{TooltipPlacement, DISABLED_ALPHA_FACTOR, TOOLTIP_GAP_PX};
-    use crate::theme::{BadgeSize, BadgeVariant, DotSize, DotVariant, ToggleStyle};
-    use crate::types::{CornerRadii, DotAnimation, Point, Rect, Size};
+    use crate::components::{
+        TooltipPlacement, DISABLED_ALPHA_FACTOR, SEGMENTED_SELECT_HEIGHT_PX,
+        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, TOOLTIP_GAP_PX,
+    };
+    use crate::theme::{BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, ToggleStyle};
+    use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
     use crate::walker::HitTestEntry;
 
     /// Built-in `Badge` renderer. Props:
@@ -664,6 +668,125 @@ pub mod builtins {
             track_stroke: style.track_stroke.multiply_alpha(factor),
             thumb_fill: style.thumb_fill.multiply_alpha(factor),
             thumb_stroke: style.thumb_stroke.multiply_alpha(factor),
+            ..style
+        }
+    }
+
+    /// Built-in `SegmentedSelect`/"Toggle Group" renderer (#580/#598).
+    /// Like [`ToggleRenderer`], this is interactive: it registers one
+    /// [`HitTestEntry`] covering the *whole* track rather than one per
+    /// segment — multiple entries sharing this node's id would each
+    /// resolve to the same `ClickHit::node` with no way to tell them
+    /// apart, so `dispatch_custom_click`
+    /// (`crate::pointer::dispatch_custom_click`) instead works out which
+    /// segment the release landed on from the one entry's `rect` and the
+    /// release cursor, exactly like `mikui_core::components::
+    /// segmented_select::select`'s own index parameter expects. The
+    /// entry's `action` is always `None` for the same reason `Toggle`'s
+    /// is: the real action (if any `option_actions[i]` was registered)
+    /// isn't known until the click lands. Props:
+    ///
+    /// - `options` (array of string, required) — segment labels
+    /// - `selected` (number, default `0`)
+    /// - `disabled` (bool, default `false`)
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width` (number, optional) — defaults to
+    ///   `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX`
+    /// - `height` (number, optional) — defaults to
+    ///   `SEGMENTED_SELECT_HEIGHT_PX`
+    pub struct SegmentedSelectRenderer;
+
+    impl WgpuRenderable for SegmentedSelectRenderer {
+        fn type_name(&self) -> &str {
+            "segmented_select"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let options: Vec<String> = props
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let default_width = options.len().max(1) as f32 * SEGMENTED_SELECT_SEGMENT_WIDTH_PX;
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(default_width);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(SEGMENTED_SELECT_HEIGHT_PX);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.segmented_select();
+            let style = if disabled {
+                dim_segmented_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+
+            let labels: Vec<&str> = options.iter().map(String::as_str).collect();
+            // `PanelLayout<usize>` is a scratch value here, not this
+            // module's own hit-testing mechanism — see this renderer's
+            // own doc for why one whole-track `HitTestEntry` is what
+            // actually gets pushed below instead.
+            let mut scratch_layout: PanelLayout<usize> = PanelLayout::default();
+            crate::components::segmented_select(
+                ctx.scene,
+                &mut scratch_layout,
+                rect,
+                &labels,
+                selected,
+                &style,
+                |i| i,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.track_corner_radius),
+                clip_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`SegmentedStyle`] by `factor`, mirroring
+    /// [`dim_toggle_style`]'s own disabled treatment — geometry fields
+    /// (`track_stroke_width`, `track_corner_radius`, `highlight_inset`,
+    /// `segment_corner_radius`) are untouched.
+    fn dim_segmented_style(style: SegmentedStyle, factor: f32) -> SegmentedStyle {
+        SegmentedStyle {
+            track_fill: style.track_fill.multiply_alpha(factor),
+            track_stroke: style.track_stroke.multiply_alpha(factor),
+            highlight_fill: style.highlight_fill.multiply_alpha(factor),
+            label_idle: style.label_idle.multiply_alpha(factor),
+            label_active: style.label_active.multiply_alpha(factor),
             ..style
         }
     }
@@ -1242,6 +1365,104 @@ mod tests {
             labeled_hits[0].rect.size.width > unlabeled_hits[0].rect.size.width,
             "a labeled toggle's hit entry must widen to cover the label too"
         );
+    }
+
+    // ---- #580/#598: SegmentedSelect paints a track+segments and
+    // registers a single whole-track hit entry ----
+
+    #[test]
+    fn segmented_select_renderer_registers_one_whole_track_hit_entry_with_no_fixed_action() {
+        // Unlike one-entry-per-segment, a single whole-track entry is
+        // what `dispatch_custom_click` expects to compute the clicked
+        // segment's index from (see its own doc).
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "segmented_select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["EN", "FR", "DE"], "selected": 1, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("segmented_select", &node, &props, &mut ctx)
+            .expect("segmented_select dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "segmented_select must register exactly one whole-track hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect.size.width,
+            3.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+            "default width must cover every option"
+        );
+        assert!(
+            scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Quad(_))),
+            "segmented_select must paint the track and highlight quads"
+        );
+        for label in ["EN", "FR", "DE"] {
+            assert!(
+                scene
+                    .primitives
+                    .iter()
+                    .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == label)),
+                "every option label must be painted, missing {label:?}"
+            );
+        }
+        assert_eq!(
+            cursor_y,
+            10.0 + crate::components::SEGMENTED_SELECT_HEIGHT_PX,
+            "segmented_select must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn segmented_select_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "segmented_select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["A", "B"], "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("segmented_select", &node, &props, &mut ctx)
+            .expect("segmented_select dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled segmented_select's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
     }
 
     // ---- #192: Tooltip renders only when visible, floats over layout ----

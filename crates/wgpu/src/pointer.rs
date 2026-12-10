@@ -39,7 +39,7 @@ use mikui_text::{FontId, TextSystem};
 
 use crate::components::{caret_for_x, word_click_byte_at_x};
 use crate::theme::WgpuTheme;
-use crate::types::{rect_contains, rect_contains_rounded, Point};
+use crate::types::{rect_contains, rect_contains_rounded, Point, Rect};
 use crate::walker::HitTestEntry;
 
 /// Pointer-state machine. One instance owned by `WgpuApp`; updated each
@@ -285,27 +285,53 @@ pub fn cursor_for_hit(
 /// copying the same `type_name == "toggle"` check and it only being
 /// applied to one of them.
 fn is_dynamically_activated_custom(type_name: &str) -> bool {
-    matches!(type_name, "toggle")
+    matches!(type_name, "toggle" | "segmented_select")
+}
+
+/// Index of the segment at `cursor_x` within a `"segmented_select"`'s
+/// whole-track `hit_rect` — a single `HitTestEntry` covers every segment
+/// at once (unlike one-entry-per-segment, which would collapse every
+/// segment's `ClickHit::node` to the same id anyway, carrying no way to
+/// tell them apart), so which segment was actually clicked is worked out
+/// here from the release position instead. Clamped to the last option
+/// rather than panicking/wrapping when the cursor sits exactly on (or a
+/// hair past, from float error) the track's right edge.
+fn segment_index_at(hit_rect: Rect, cursor_x: f32, option_count: usize) -> usize {
+    if option_count == 0 || hit_rect.size.width <= 0.0 {
+        return 0;
+    }
+    let fraction = ((cursor_x - hit_rect.origin.x) / hit_rect.size.width).clamp(0.0, 1.0);
+    ((fraction * option_count as f32) as usize).min(option_count - 1)
 }
 
 /// Route a click on `node` through its own "dynamically activated"
 /// Custom-node core helper (`mikui_core::components::toggle::activate`,
-/// …) instead of reading `ClickHit::action` — the real action (or a
-/// value write-back with no action at all) depends on where/how the
-/// click landed, not something a `HitTestEntry` can carry fixed at
-/// render time. Returns `None` when `node` isn't one of this module's
+/// `segmented_select::select`, …) instead of reading `ClickHit::action` —
+/// the real action (or a value write-back with no action at all) depends
+/// on where/how the click landed, not something a `HitTestEntry` can
+/// carry fixed at render time. `hit_rect`/`cursor` (the matched entry's
+/// rect and the release position, both already in `ClickHit`/the
+/// release handler) are what a `"segmented_select"` needs to work out
+/// *which* segment was clicked — see this module's own `segment_index_at`
+/// helper; a `"toggle"` ignores both. Returns `None` when `node` isn't one of this module's
 /// dynamically-activated type names — the caller should fall back to its
-/// own `click.action` for everything else (`Button`, `MenuList`, …). A `Some(action)` — including `Some(None)`, meaning
-/// "activated, but nothing registered to fire" — always means the tree
-/// was mutated and is already marked dirty; the caller never needs its
-/// own `mark_dirty` call for this path.
+/// own `click.action` for everything else (`Button`, `MenuList`, …). A
+/// `Some(action)` — including `Some(None)`, meaning "activated, but
+/// nothing registered to fire" — always means the tree was mutated and
+/// is already marked dirty; the caller never needs its own `mark_dirty`
+/// call for this path.
 ///
 /// Shared by the native `WgpuApp` and `mikui-web`'s registry-backed
 /// canvas mode (both route clicks through the same
 /// `WgpuRendererRegistry`/`HitTestEntry` contract this module defines) —
 /// a single call site each, rather than two copies of the same `match`
 /// that can only ever drift apart.
-pub fn dispatch_custom_click(tree: &mut AppTree, node: NodeId) -> Option<Option<ActionId>> {
+pub fn dispatch_custom_click(
+    tree: &mut AppTree,
+    node: NodeId,
+    hit_rect: Rect,
+    cursor: Point,
+) -> Option<Option<ActionId>> {
     let type_name = match tree.get(node).map(|n| &n.kind) {
         Some(NodeKind::Custom { type_name, .. }) if is_dynamically_activated_custom(type_name) => {
             type_name.clone()
@@ -314,6 +340,18 @@ pub fn dispatch_custom_click(tree: &mut AppTree, node: NodeId) -> Option<Option<
     };
     let action = match type_name.as_str() {
         "toggle" => mikui_core::components::toggle::activate(tree, node),
+        "segmented_select" => {
+            let option_count = match tree.get(node).map(|n| &n.kind) {
+                Some(NodeKind::Custom { props, .. }) => props
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            let index = segment_index_at(hit_rect, cursor.x, option_count);
+            mikui_core::components::segmented_select::select(tree, node, index)
+        }
         _ => unreachable!(
             "is_dynamically_activated_custom only admits type names this match also handles"
         ),
@@ -342,10 +380,18 @@ pub fn left_button_state(button: MouseButton, state: ElementState) -> Option<Ele
 ///
 /// Field names mirror the round-10 §"Concrete Shape" sketch's
 /// [`HitTestEntry`] (`node`, `action`).
+///
+/// `rect` (#580/#598) is the matched `HitTestEntry`'s own rect —
+/// `dispatch_custom_click` needs it (alongside the release cursor) to
+/// work out *where within the control* a click on a dynamically-
+/// activated node like `"segmented_select"` landed, since a single
+/// `HitTestEntry` can cover many selectable segments at once and the
+/// `action: None` it always carries resolves nothing on its own.
 #[derive(Debug, Clone, Copy)]
 pub struct ClickHit {
     pub node: NodeId,
     pub action: Option<ActionId>,
+    pub rect: Rect,
 }
 
 /// Reverse paint-order hit-test. Iterates `hit_entries` from the end
@@ -369,6 +415,7 @@ pub fn hit_test(hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit>
         .map(|entry| ClickHit {
             node: entry.node,
             action: entry.action,
+            rect: entry.rect,
         })
 }
 
@@ -1166,6 +1213,93 @@ mod tests {
             p.cursor_icon(app.tree(), &hits, 1.0),
             PointerCursor::Default,
             "leaving the window must reset the cursor even mid-hover"
+        );
+    }
+
+    #[test]
+    fn segment_index_at_divides_the_track_into_equal_slices_and_clamps() {
+        let rect = Rect::new(Point::new(10.0, 0.0), Size::new(300.0, 32.0));
+        assert_eq!(segment_index_at(rect, 10.0, 3), 0);
+        assert_eq!(segment_index_at(rect, 109.0, 3), 0);
+        assert_eq!(segment_index_at(rect, 111.0, 3), 1);
+        assert_eq!(segment_index_at(rect, 250.0, 3), 2);
+        assert_eq!(
+            segment_index_at(rect, 310.0, 3),
+            2,
+            "must clamp past the right edge rather than panic/overflow"
+        );
+        assert_eq!(
+            segment_index_at(rect, -5.0, 3),
+            0,
+            "must clamp before the left edge"
+        );
+    }
+
+    #[test]
+    fn segment_index_at_with_zero_options_or_zero_width_never_panics() {
+        let zero_width = Rect::new(Point::new(0.0, 0.0), Size::new(0.0, 32.0));
+        assert_eq!(segment_index_at(zero_width, 10.0, 3), 0);
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 32.0));
+        assert_eq!(segment_index_at(rect, 10.0, 0), 0);
+    }
+
+    #[test]
+    fn dispatch_custom_click_resolves_a_segmented_select_segment_from_the_cursor() {
+        use mikui_core::components::{Mikui as CoreMikui, SegmentedSelect};
+
+        let mut app =
+            CoreMikui::new().child(SegmentedSelect::new().option("A").option("B").option("C"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(300.0, 32.0));
+
+        let result = dispatch_custom_click(app.tree_mut(), id, rect, Point::new(250.0, 16.0));
+        assert!(
+            result.is_some(),
+            "segmented_select must be dynamically activated"
+        );
+        assert_eq!(result.unwrap(), None, "no on_change was registered");
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(2),
+            "a release at x=250 of a 300-wide, 3-option track must land on the third segment"
+        );
+    }
+
+    #[test]
+    fn dispatch_custom_click_returns_none_for_a_non_dynamic_node() {
+        use mikui_core::components::{Badge, Mikui as CoreMikui};
+
+        let mut app = CoreMikui::new().child(Badge::new("x"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 22.0));
+
+        assert!(dispatch_custom_click(app.tree_mut(), id, rect, Point::new(5.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn cursor_for_hit_shows_pointer_over_a_segmented_select_despite_no_fixed_action() {
+        use mikui_core::components::{Mikui as CoreMikui, SegmentedSelect};
+
+        let app = CoreMikui::new().child(SegmentedSelect::new().option("A").option("B"));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let hits = vec![entry(0.0, 0.0, 120.0, 32.0, 0)]
+            .into_iter()
+            .map(|mut e| {
+                e.node = id;
+                e
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            cursor_for_hit(app.tree(), &hits, Point::new(10.0, 10.0)),
+            PointerCursor::Pointer
         );
     }
 }

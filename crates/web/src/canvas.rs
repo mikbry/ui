@@ -1118,7 +1118,7 @@ impl CanvasApp {
         // about, same as the native `WgpuApp::sync_focused_node_on_click`.
         self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         if let Some(click) = click {
-            self.fire_action(click);
+            self.fire_action(click, cursor);
         }
         self.rebuild_and_render();
     }
@@ -1794,8 +1794,8 @@ impl CanvasApp {
         }
     }
 
-    fn fire_action(&mut self, click: ClickHit) {
-        // #580/#597: mirrors the native `WgpuApp::fire_action`'s own
+    fn fire_action(&mut self, click: ClickHit, cursor: Point) {
+        // #580/#597/#598: mirrors the native `WgpuApp::fire_action`'s own
         // special case (same `WgpuRendererRegistry`, so the same gap
         // applies here) — a dynamically-activated Custom node's
         // `HitTestEntry` always carries `action: None`, since the real
@@ -1806,10 +1806,11 @@ impl CanvasApp {
         // `mark_dirty`/redraw bookkeeping needed here (unlike the native
         // version): the caller always calls `rebuild_and_render` after a
         // release regardless of whether an action fired.
-        let action_id = match dispatch_custom_click(self.core.tree_mut(), click.node) {
-            Some(action_id) => action_id,
-            None => click.action,
-        };
+        let action_id =
+            match dispatch_custom_click(self.core.tree_mut(), click.node, click.rect, cursor) {
+                Some(action_id) => action_id,
+                None => click.action,
+            };
         let Some(action_id) = action_id else {
             return;
         };

@@ -142,6 +142,22 @@ breaking changes can land on minor bumps).
   matching the `Button as HeadlessButton`/`Toggle as HeadlessToggle`
   precedent the prelude already uses for every other component that has
   both a headless and a cross-platform name.
+- **`SegmentedSelect` finished on `mikui-wgpu` (#580/#598).** New
+  `bridge::builtins::SegmentedSelectRenderer` (`"segmented_select"`)
+  paints the existing `components::segmented_select` primitive and
+  registers exactly *one* whole-track `HitTestEntry` — unlike `Toggle`'s
+  entry-per-node (there's only one possible outcome to resolve), N
+  per-segment entries would each collapse to the same `ClickHit::node`
+  with no way to tell them apart. `pointer::dispatch_custom_click` now
+  takes the matched entry's `rect` and the release cursor (both newly
+  carried on `ClickHit`) so it can work out *which* segment a release
+  landed on (`segment_index_at`) before calling `mikui_core::
+  components::segmented_select::select`. `walker::measure_custom`
+  reserves `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` — exact,
+  not an approximation, since every segment paints into a fixed-size
+  slot the renderer itself also controls (unlike `Toggle`'s free-text
+  label). Console and web wiring, plus `Slider`'s own wgpu wiring
+  (click-to-position + drag), follow in later entries in this same PR.
 
 ### Changed
 - **`native-showcase` now renders `examples/shadcn-parity`'s own canonical

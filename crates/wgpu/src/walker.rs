@@ -878,6 +878,18 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 };
                 (44.0 + label_width, 24.0)
             }
+            "segmented_select" => {
+                let option_count = props
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                (
+                    option_count.max(1) as f32
+                        * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+                    crate::components::SEGMENTED_SELECT_HEIGHT_PX,
+                )
+            }
             _ => return Measured::default(),
         };
         let width = props
@@ -4277,6 +4289,60 @@ mod tests {
         let badge =
             measure.measure_custom("badge", &serde_json::json!({ "label": "x" }), &style, None);
         assert_eq!(badge.size.width, 80.0);
+    }
+
+    /// #580/#598: `bridge::builtins::SegmentedSelectRenderer`'s default
+    /// width is `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` — not
+    /// an approximation like the toggle label case above, since every
+    /// segment is drawn into a fixed-size slot `render` itself also
+    /// controls. This measurer must reserve exactly that, or a sibling
+    /// laid out after the control would overlap the later segments.
+    #[test]
+    fn measure_custom_sizes_a_segmented_select_by_its_option_count() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let three_options = measure.measure_custom(
+            "segmented_select",
+            &serde_json::json!({ "options": ["A", "B", "C"], "selected": 0 }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            three_options.size.width,
+            3.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX
+        );
+        assert_eq!(
+            three_options.size.height,
+            crate::components::SEGMENTED_SELECT_HEIGHT_PX
+        );
+
+        let zero_options =
+            measure.measure_custom("segmented_select", &serde_json::json!({}), &style, None);
+        assert_eq!(
+            zero_options.size.width,
+            crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+            "a missing/empty `options` array must still reserve at least one segment's width"
+        );
+
+        let overridden = measure.measure_custom(
+            "segmented_select",
+            &serde_json::json!({ "options": ["A", "B"], "width": 300.0 }),
+            &style,
+            None,
+        );
+        assert_eq!(overridden.size.width, 300.0, "an explicit width still wins");
     }
 
     /// #311 review follow-up (second gap). `measure_text_inner` reduced a
