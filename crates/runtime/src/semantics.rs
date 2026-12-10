@@ -1,8 +1,8 @@
 //! Backend-neutral accessibility semantics for [`crate::tree::Node`] (#68).
 //!
-//! This module is the "runtime/core API [that] expose[s] a way for
-//! built-in and custom components to provide role/name/action metadata"
-//! the issue's acceptance criteria call for. It owns the *vocabulary*
+//! This module is the "runtime/core API that exposes a way for built-in
+//! and custom components to provide role/name/action metadata" the
+//! issue's acceptance criteria call for. It owns the *vocabulary*
 //! ([`AccessRole`], [`AccessAction`]) and the *derivation rule* per
 //! [`crate::tree::NodeKind`] ([`access_semantics`]) — both backend-neutral,
 //! same posture as [`crate::props::ButtonVariant`]/[`crate::props::TextVariant`].
@@ -49,8 +49,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::tree::{Node, NodeKind};
 
-/// Semantic role of an [`AccessNode`](mikui role vocabulary) — the backend-
-/// neutral equivalent of an ARIA role / `AccessKit::Role`. `#[non_exhaustive]`
+/// Semantic role of an `AccessNode` (`mikui-a11y`'s own node type, which
+/// cannot be linked from here — this crate has no dependency on it) — the
+/// backend-neutral equivalent of an ARIA role / `AccessKit::Role`.
+/// `#[non_exhaustive]`
 /// so a future role (e.g. a checkbox/toggle once #68's "future toggle/select
 /// actions" land) can be added without a breaking change, same posture as
 /// [`crate::props::ButtonVariant`].
@@ -78,8 +80,9 @@ pub enum AccessRole {
     Image,
 }
 
-/// An action a backend can invoke against an [`AccessNode`](mikui action
-/// vocabulary) — the backend-neutral equivalent of an `AccessKit::Action`.
+/// An action a backend can invoke against an `AccessNode` (see
+/// [`AccessRole`]'s doc comment on why that type can't be linked from
+/// here) — the backend-neutral equivalent of an `AccessKit::Action`.
 /// `#[non_exhaustive]`: the issue scopes today's set to `press`, naming
 /// future `toggle`/`select` actions explicitly as later additions, not
 /// omissions.
