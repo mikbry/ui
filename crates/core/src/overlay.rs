@@ -20,12 +20,12 @@
 //!
 //! ## What migrates onto this, and what doesn't
 //!
-//! - [`mikui_wgpu::input_router::InputRouter`]'s dialog modal stack migrates
+//! - `mikui-wgpu::input_router::InputRouter`'s dialog modal stack migrates
 //!   its storage onto [`OverlayStack`] (#271) — the Tab focus-trap cycling
 //!   and the press-to-arm pointer gesture stay exactly where they are, in
 //!   the backend; they are not part of the layering/dismissal *contract*,
 //!   they're `InputRouter`-specific mechanics built on top of it.
-//! - [`mikui_wgpu`]'s tooltip placement (`components::tooltip_rect`)
+//! - `mikui-wgpu`'s tooltip placement (`components::tooltip_rect`)
 //!   migrates onto [`place_anchored`]; `TooltipState`'s hover/focus
 //!   *visibility* timing is a separate concern (when to show, not where, or
 //!   how to dismiss) and is out of this issue's scope.
