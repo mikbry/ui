@@ -681,6 +681,15 @@ jobs:
       # `mikui-wgpu-no-slug` test leg one layer up the declarative bridge.
       - name: Build native-showcase (wgpu backend, --no-default-features)
         run: cargo build -p native-showcase --no-default-features --features wgpu --locked
+      # #570: native-showcase's own `mod tests` (pinning that `main` renders
+      # `shadcn-parity`'s canonical `canvas_root()` fixture, not a separate
+      # component list) is excluded from every aggregate `--workspace` test
+      # job above (same #102 one-backend reason this whole job exists), so
+      # it needs its own explicit step here or it never runs in CI at all.
+      # Backend-free (`mikui_core::components::Mikui`, no GPU/display
+      # server), so it runs fine on this job's plain ubuntu runner.
+      - name: Test native-showcase
+        run: cargo test -p native-showcase --locked
       # A build succeeding above proves neither configuration FAILS to
       # compile — it does not prove the resolver actually picked the
       # Slug lane (or didn't), so each step below also asserts against

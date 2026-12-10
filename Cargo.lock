@@ -1273,7 +1273,8 @@ dependencies = [
  "arboard",
  "mikui",
  "mikui-core",
- "showcase-common",
+ "mikui-runtime",
+ "shadcn-parity",
 ]
 
 [[package]]

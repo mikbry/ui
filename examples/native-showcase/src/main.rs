@@ -1,14 +1,21 @@
-//! Native showcase — drives `examples/showcase-common::create_showcase_ui`
-//! through the mikui-wgpu declarative bridge (issue #56 §7, AC #1 + #4).
+//! Native showcase — drives `examples/shadcn-parity::canvas_root()` through
+//! the mikui-wgpu declarative bridge (issue #56 §7, AC #1 + #4).
 //!
-//! The showcase function's *content* (every section's text and component
-//! usage) is byte-unchanged from main (AC #3 — audit-grade preservation
-//! per Codex round-7 Q6 ratification); this binary is the wgpu-side
-//! consumer that proves the bridge runs the shared tree end-to-end.
-//! #328 is the one exception to date — a purely structural, additive
-//! swap of the page's outermost `View` for a `ScrollArea` so content
-//! taller than the window scrolls instead of overlapping; no visible
-//! section changed.
+//! #570: this binary used to render `examples/showcase-common::
+//! create_showcase_ui`'s own marketing-style landing page — a component
+//! list independently maintained from, and visually unrelated to,
+//! `examples/shadcn-parity`'s pixel-checked Card/Button/Input/ScrollArea
+//! fixture. That made the two examples useless for direct side-by-side
+//! comparison: a visual difference between this window and the shadcn/ui
+//! reference could be a real parity gap, or just the two examples showing
+//! different content. Rendering `shadcn-parity`'s own `canvas_root()` here
+//! instead means this window is now verifiably the *same* interface the
+//! native-GPU screenshot tool (`examples/wgpu-screenshot`'s
+//! `shadcn-parity-screenshot` binary, #542/#545) already captures and the
+//! real WebGPU canvas pane (`examples/shadcn-parity`'s `canvas_demo`)
+//! already mounts in a browser — so a human (or that screenshot tool) can
+//! diff them directly. Font/color/sizing parity with the browser pane is a
+//! separate concern, tracked in #568.
 //!
 //! `HEADLESS=1 cargo run -p native-showcase --release` exits
 //! after a single walker pass — useful for CI smoke validation when
@@ -22,7 +29,20 @@
 //! font in between; `main` below is `run!`'s own `wgpu` arm, expanded by
 //! hand with the Slug step inserted.
 
-use showcase_common::create_showcase_ui;
+/// #570: the exact tree this binary renders — `shadcn-parity`'s own
+/// canonical `canvas_root()` fixture, wrapped in a `ScrollArea` the same
+/// way #328 wrapped `create_showcase_ui`'s own content: this fixture's
+/// measured natural height (724px at the default 1280×720 window — see
+/// `examples/wgpu-screenshot/screenshots/shadcn-parity/manifest.json`)
+/// already exceeds that default window by a few pixels, and a user can
+/// always resize smaller still, so the content must stay reachable rather
+/// than clip. Factored into its own function (rather than inlined in
+/// `main`) so `mod tests` below can pin its exact shape.
+fn showcase_root() -> mikui_core::components::ScrollArea {
+    mikui_core::components::ScrollArea::new()
+        .class("flex-1")
+        .child(shadcn_parity::canvas_root())
+}
 
 /// Abel (Google Fonts, SIL Open Font License 1.1) — embedded for this
 /// example only, mirroring `examples/host-embed-wgpu`'s own per-example
@@ -91,8 +111,8 @@ impl mikui_core::platform::PlatformHost for ArboardClipboardHost {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let app = match create_showcase_ui() {
-        Ok(app) => app,
+    let app = match mikui::Mikui::new() {
+        Ok(app) => app.child(showcase_root()),
         Err(e) => {
             eprintln!("Failed to create app: {}", e);
             return Err(Box::<dyn std::error::Error>::from(e.to_string()));
@@ -148,5 +168,83 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Failed to run app: {}", e);
             Err(Box::<dyn std::error::Error>::from(e.to_string()))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::showcase_root;
+    use mikui_core::components::Mikui as CoreMikui;
+    use mikui_runtime::NodeKind;
+
+    /// #570 — `main`'s app (built from this file's own `showcase_root()`,
+    /// the exact function `main` calls) must carry `shadcn-parity`'s own
+    /// canonical `canvas_root()` fixture (Card, then the Button row, then
+    /// the Input row, then the ScrollArea, in that order) inside
+    /// `showcase_root()`'s `ScrollArea` wrapper, not a separate,
+    /// independently maintained component list — the whole point of this
+    /// crate's switch away from `showcase-common::create_showcase_ui` (see
+    /// this file's own module doc). Lowers into a backend-free
+    /// `mikui_core::components::Mikui` tree, same pattern
+    /// `examples/showcase-common`'s and `examples/shadcn-parity`'s own
+    /// tests already use, so this runs under the default `--workspace`
+    /// test leg with no GPU/display server required.
+    #[test]
+    fn renders_shadcn_paritys_canonical_fixture_in_order() {
+        let app = CoreMikui::new().child(showcase_root());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let scroll_wrapper = app.tree().get(root.children[0]).unwrap();
+        assert!(
+            matches!(scroll_wrapper.kind, NodeKind::ScrollArea(_)),
+            "showcase_root's own ScrollArea wrapper (#570/#328)"
+        );
+
+        let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
+        assert_eq!(
+            wrapper.children.len(),
+            4,
+            "canvas_root's own card + button row + input row + scroll area"
+        );
+
+        let card = app.tree().get(wrapper.children[0]).unwrap();
+        assert!(
+            matches!(card.kind, NodeKind::Card(_)),
+            "first section must be the Card"
+        );
+
+        let button_row = app.tree().get(wrapper.children[1]).unwrap();
+        assert_eq!(
+            button_row.children.len(),
+            4,
+            "default/outline/disabled/keyboard-focus buttons"
+        );
+        for &id in &button_row.children {
+            let node = app.tree().get(id).unwrap();
+            assert!(
+                matches!(node.kind, NodeKind::Button(_)),
+                "every button-row child must be a Button"
+            );
+        }
+
+        let input_row = app.tree().get(wrapper.children[2]).unwrap();
+        assert_eq!(
+            input_row.children.len(),
+            4,
+            "default/disabled/invalid/keyboard-focus fields"
+        );
+        for &id in &input_row.children {
+            let node = app.tree().get(id).unwrap();
+            assert!(
+                matches!(node.kind, NodeKind::TextField(_)),
+                "every input-row child must be a TextField"
+            );
+        }
+
+        let scroll_area = app.tree().get(wrapper.children[3]).unwrap();
+        assert!(
+            matches!(scroll_area.kind, NodeKind::ScrollArea(_)),
+            "last section must be the ScrollArea"
+        );
+        assert_eq!(scroll_area.children.len(), 10, "ten overflowing rows");
     }
 }

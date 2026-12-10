@@ -290,7 +290,10 @@ pub fn scroll_area() -> ScrollArea {
 /// 1). #542: also compiled `pub` for a native target under
 /// `native-screenshot`, so `examples/wgpu-screenshot`'s native-GPU capture
 /// binary can build this exact tree, `canvas_demo::canvas_start`'s own
-/// `#[wasm_bindgen(start)]` shape included.
+/// `#[wasm_bindgen(start)]` shape included. #570: `examples/native-showcase`
+/// builds its interactive window's app from this same tree under that same
+/// feature, so its window, the real WebGPU canvas pane, and the native-GPU
+/// screenshot binary are all now verifiably the same interface.
 #[cfg(any(
     test,
     all(target_arch = "wasm32", feature = "webgpu-canvas"),
