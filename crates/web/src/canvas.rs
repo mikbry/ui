@@ -42,20 +42,24 @@
 //!   As of #385, `CanvasApp::confirm_dialog` *is* a real
 //!   `mikui_wgpu::input_router::InputRouter` caller: a
 //!   `mikui_wgpu::confirm_dialog::ConfirmDialogController` this module
-//!   feeds every DOM pointer/keyboard event (`route_confirm_dialog_pointer`/
-//!   `route_confirm_dialog_keyboard`, called from the top of
+//!   feeds every DOM pointer/keyboard press *and* release (from the top of
 //!   [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_pointer_up`]/
-//!   [`CanvasApp::on_pointer_move`]/[`CanvasApp::on_key_down`]), the same
-//!   modal-stack/Escape/Tab-trap contract the native `InputRouter`
-//!   (#176/#188) exercises. This module's own body only runs when no
-//!   dialog was already open *before* the event — nothing here opens one
-//!   on its own behalf, so this addition is a no-op for every pre-#385
-//!   caller. `CanvasHandle::debug_open_confirm_dialog` and the
-//!   `shadcn-parity` fixture's `?testConfirmDialog=1` scenario
-//!   (`webgpu-smoke.mjs`) are this PR's own proof that the wiring fires
-//!   for real, not dead code: open → Tab/Shift+Tab cycles OK/Cancel →
-//!   Enter/Space or a click fires the trapped control → a backdrop click
-//!   or Escape cancels.
+//!   [`CanvasApp::on_pointer_move`]/[`CanvasApp::on_key_down`]/
+//!   `CanvasApp::on_key_up`), the same modal-stack/Escape/Tab-trap
+//!   contract the native `InputRouter` (#176/#188) exercises. This
+//!   module's own body only runs when a dialog was *not* already open
+//!   before the event and the dialog's own outcome doesn't report it
+//!   consumed either (review round 2: a press/release or a held key's OS
+//!   repeat can straddle the dialog's own close, and still be its to
+//!   swallow — see [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_key_down`]'s
+//!   own doc comments for why) — nothing here opens a dialog on its own
+//!   behalf, so this addition is a no-op for every pre-#385 caller.
+//!   `CanvasHandle::debug_open_confirm_dialog` and the `shadcn-parity`
+//!   fixture's `?testConfirmDialog=1` scenario (`webgpu-smoke.mjs`) are
+//!   this PR's own proof that the wiring fires for real, not dead code:
+//!   open → Tab/Shift+Tab cycles OK/Cancel → Enter/Space or a click fires
+//!   the trapped control → a backdrop click or Escape cancels → a held
+//!   key's trailing repeat/release after any of those stays swallowed.
 //! - **The caller** (e.g. `examples/shadcn-parity`'s canvas pane): the
 //!   component tree's content, the `<canvas>` element's existence and its
 //!   own CSS otherwise, and whatever light/dark [`mikui_wgpu::WgpuTheme`]
@@ -432,16 +436,20 @@ struct CanvasApp {
     /// A real `mikui_wgpu::input_router::InputRouter` caller (#385 PR
     /// review: expanding this PR's scope to a genuine wiring rather than
     /// deferring it — see the module doc's "#385" section). Every DOM
-    /// pointer/keyboard event this type's own `on_pointer_*`/`on_key_down`
-    /// handlers see is fed into this controller first ([`CanvasApp::
-    /// route_confirm_dialog_pointer`]/[`CanvasApp::
-    /// route_confirm_dialog_keyboard`]); the existing body below only
-    /// runs when no dialog was already open before that event, so this
-    /// addition is a provable no-op for every pre-#385 caller — nothing
-    /// in this module calls [`ConfirmDialogController::open`] on its own
-    /// behalf. `debug_open_confirm_dialog` ([`CanvasHandle`]'s own new
-    /// method) and the `shadcn-parity` fixture's `?testConfirmDialog=1`
-    /// scenario are this PR's own proof of use.
+    /// pointer/keyboard press *and* release this type's own
+    /// `on_pointer_*`/`on_key_down`/`on_key_up` handlers see is fed into
+    /// this controller first; each handler's own body below only runs
+    /// when a dialog wasn't already open before that event *and* this
+    /// controller's own outcome doesn't report it consumed either (review
+    /// round 2: a gesture or a held key can straddle the dialog's own
+    /// close and still be its to swallow — see
+    /// [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_key_down`]'s own doc
+    /// comments), so this addition is a provable no-op for every pre-#385
+    /// caller — nothing in this module calls
+    /// [`ConfirmDialogController::open`] on its own behalf.
+    /// `debug_open_confirm_dialog` ([`CanvasHandle`]'s own new method) and
+    /// the `shadcn-parity` fixture's `?testConfirmDialog=1` scenario are
+    /// this PR's own proof of use.
     confirm_dialog: ConfirmDialogController,
 }
 
@@ -1065,13 +1073,12 @@ impl CanvasApp {
     /// failure there is exactly this shape), so the drag is settled right
     /// here instead of left dangling.
     fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
-        // #385: fed unconditionally (not gated on `confirm_dialog.is_open()`)
-        // so its own latched cursor position is never stale the instant a
-        // dialog opens — see `route_confirm_dialog_pointer`'s own doc for
-        // why the *pointer-input* half of this contract, unlike cursor
-        // moves, stays gated.
-        self.confirm_dialog.route_cursor_moved(x, y);
-        if self.confirm_dialog.is_open() {
+        // #385: fed unconditionally so its own latched cursor position is
+        // never stale the instant a dialog opens. The gate below also
+        // honors the outcome itself, not just `is_open()` (review round 2)
+        // — see [`CanvasApp::on_pointer_down`]'s own doc for why.
+        let dialog_outcome = self.confirm_dialog.route_cursor_moved(x, y);
+        if self.confirm_dialog.is_open() || dialog_outcome.routed.is_consumed() {
             self.rebuild_and_render();
             return;
         }
@@ -1106,16 +1113,24 @@ impl CanvasApp {
         // concurrent gestures, so the simplest correct behavior is to
         // ignore this press outright while that's the case, leaving the
         // existing drag completely undisturbed.
-        // #385: `confirm_dialog` must see every press (its own private
-        // `InputRouter` scopes arming to its own OK/Cancel identity set
-        // regardless), but this module's own existing body below only
-        // yields to it when a dialog was already open *before* this press
-        // — see `route_confirm_dialog_pointer`'s own doc.
+        // #385: `confirm_dialog` must see every press unconditionally —
+        // `ConfirmDialogController::route_pointer_input`'s own doc covers
+        // why that's safe even while it's closed (empty hit targets, not
+        // stale ones). This module's own existing body below yields to it
+        // either when a dialog was already open *before* this press, or
+        // when the outcome itself reports consumed (review round 2): a
+        // press/release pair can straddle a dialog's close — e.g. press on
+        // OK, Escape while still held, then release — and
+        // `InputRouter::pop_modal`'s own doc says a gesture it already
+        // owns at press time stays `Consumed` on release regardless, so
+        // that release must still be swallowed here even though
+        // `dialog_was_open` is already `false` by then.
         let dialog_was_open = self.confirm_dialog.is_open();
         self.confirm_dialog.route_cursor_moved(x, y);
-        if dialog_was_open {
-            self.confirm_dialog
-                .route_pointer_input(true, self.device_pixel_ratio);
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_pointer_input(true, self.device_pixel_ratio);
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
             self.rebuild_and_render();
             return;
         }
@@ -1177,9 +1192,10 @@ impl CanvasApp {
         // site's comment.
         let dialog_was_open = self.confirm_dialog.is_open();
         self.confirm_dialog.route_cursor_moved(x, y);
-        if dialog_was_open {
-            self.confirm_dialog
-                .route_pointer_input(false, self.device_pixel_ratio);
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_pointer_input(false, self.device_pixel_ratio);
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
             self.rebuild_and_render();
             return;
         }
@@ -1559,20 +1575,31 @@ impl CanvasApp {
         // already be current the instant a dialog opens, not just once
         // one already has — see `route_confirm_dialog_pointer`'s doc
         // comment (above `on_pointer_down`) for why this split (feed
-        // always, act only when already open) is the right one. No real
-        // keyup listener exists on this canvas at all (`wire_listeners`
-        // registers none), so `confirm_dialog` never sees a release
-        // either — harmless for Escape/Tab, the only two keys it ever
-        // treats specially (see `mikui_wgpu::input_router::RouterKey`'s
-        // own doc): a fresh, non-repeat press always re-decides its own
-        // verdict regardless of a stale `key_ownership` entry.
+        // always, act only when already open) is the right one.
+        //
+        // The swallow gate below is deliberately `dialog_was_open ||
+        // dialog_outcome...is_consumed()`, not `dialog_was_open` alone
+        // (review round 2, #385): an OS key-repeat for a still-held key
+        // can arrive *after* the very press that closed the dialog (e.g.
+        // holding Escape, or holding Space through a button activation),
+        // at which point `dialog_was_open` is already `false` even though
+        // this repeat is still that same physical press's to own —
+        // `ConfirmDialogController::route_keyboard` reports it `Consumed`
+        // regardless of whether its own modal is still open (see that
+        // method's own doc), so checking its outcome here, not just
+        // `dialog_was_open`, is what stops that repeat from leaking
+        // through to whatever the dialog had been covering (e.g.
+        // re-blurring a field Escape already blurred, or inserting a
+        // stray space into a now-exposed `TextField`). `on_key_up`
+        // (`wire_listeners`'s `keyup` closure) feeds the matching release
+        // through the same controller for the same reason.
         let dialog_was_open = self.confirm_dialog.is_open();
         self.confirm_dialog
             .route_modifiers_changed(event.shift_key());
         let dialog_outcome =
             self.confirm_dialog
                 .route_keyboard(&event.code(), true, event.repeat());
-        if dialog_was_open {
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
             if dialog_outcome.routed.is_consumed() {
                 event.prevent_default();
             }
@@ -1711,6 +1738,27 @@ impl CanvasApp {
             self.rebuild_and_render();
         }
         false
+    }
+
+    /// DOM `keyup` entry point (review round 2, #385) — `confirm_dialog`
+    /// alone; `CanvasApp`'s own key handling has no release-side logic of
+    /// its own to run here (text entry, Tab, Escape, and the clipboard
+    /// shortcuts in [`Self::on_key_down`] all act on the press). Without
+    /// this, `confirm_dialog` would never see the matching release for an
+    /// Enter/Space activation, which is exactly what
+    /// `ConfirmDialogController::route_keyboard`'s own `activated_keys`
+    /// doc warns a stale `InputRouter::key_ownership` entry would
+    /// otherwise replay wrong on a release that never arrives.
+    fn on_key_up(&mut self, event: &web_sys::KeyboardEvent) {
+        self.confirm_dialog
+            .route_modifiers_changed(event.shift_key());
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_keyboard(&event.code(), false, false);
+        if dialog_outcome.routed.is_consumed() {
+            event.prevent_default();
+        }
+        self.rebuild_and_render();
     }
 
     /// DOM `blur` entry point (#372): the canvas itself losing real DOM
@@ -3675,6 +3723,17 @@ fn wire_listeners(
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // Review round 2, #385: `confirm_dialog`'s own Enter/Space activation
+    // needs the matching release — see `CanvasApp::on_key_up`'s own doc.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            app.borrow_mut().on_key_up(&event);
+        }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+        let _ = canvas.add_event_listener_with_callback("keyup", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 

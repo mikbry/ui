@@ -1027,6 +1027,28 @@ try {
       throw new Error(`expected Escape to fire a "cancel" result, got data-confirm-dialog-escape-result="${escapeResult}"\n${dom}`);
     }
     console.log('PASS: CanvasApp::confirm_dialog opens for real and its Tab-trap/Enter/Escape all fire through real DOM keydown events, end to end');
+
+    // Review round 2 (#385 PR review): a held key's trailing OS repeat,
+    // or its eventual key-up, must stay swallowed even after the very
+    // press that closed the dialog -- `dispatchEvent` returns `false`
+    // exactly when `preventDefault()` ran.
+    const escapeRepeat = dataAttr(dom, 'confirm-dialog-escape-repeat-after-close-dispatch-return');
+    if (escapeRepeat !== 'false') {
+      throw new Error(`expected a held Escape's repeat after the dialog it closed to still be prevented, got data-confirm-dialog-escape-repeat-after-close-dispatch-return="${escapeRepeat}"\n${dom}`);
+    }
+    const spaceActivation = dataAttr(dom, 'confirm-dialog-space-activation-dispatch-return');
+    if (spaceActivation !== 'false') {
+      throw new Error(`expected Space to activate the Tab-trapped control (and be prevented), got data-confirm-dialog-space-activation-dispatch-return="${spaceActivation}"\n${dom}`);
+    }
+    const spaceRepeat = dataAttr(dom, 'confirm-dialog-space-repeat-after-activation-dispatch-return');
+    if (spaceRepeat !== 'false') {
+      throw new Error(`expected a held Space's repeat after it activated OK to still be prevented, got data-confirm-dialog-space-repeat-after-activation-dispatch-return="${spaceRepeat}"\n${dom}`);
+    }
+    const spaceKeyup = dataAttr(dom, 'confirm-dialog-space-keyup-after-activation-dispatch-return');
+    if (spaceKeyup !== 'false') {
+      throw new Error(`expected the key-up of the Space that activated OK to still be prevented, got data-confirm-dialog-space-keyup-after-activation-dispatch-return="${spaceKeyup}"\n${dom}`);
+    }
+    console.log('PASS: a held key\'s trailing repeat/key-up after CanvasApp::confirm_dialog already closed stays swallowed, not leaked to whatever it had been covering');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

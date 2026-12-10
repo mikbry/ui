@@ -912,19 +912,30 @@
         // Tab lands on OK -> Tab again lands on Cancel -> Shift+Tab
         // returns to OK -> Enter activates it (fires an "ok" result and
         // closes) -> reopening and pressing Escape instead closes with a
-        // "cancel" result. Backdrop-click dismiss and a literal pointer
-        // click on OK/Cancel are *not* re-driven here — they need exact
-        // on-screen button coordinates (device-pixel-ratio-scaled, same
-        // conversion `wire_listeners` itself applies) this fixture has no
-        // simple way to recompute; `mikui-wgpu`'s own native test suite
+        // "cancel" result. Also covers review round 2's own regression:
+        // a still-held key's trailing OS repeat/key-up after the very
+        // press that closed the dialog must stay swallowed by
+        // `CanvasApp::on_key_down`/`on_key_up`, not leak through to
+        // whatever the dialog had been covering (see those methods' own
+        // doc comments) — `dispatchEvent`'s boolean return is the
+        // real, DOM-level proof `preventDefault()` actually ran.
+        // Backdrop-click dismiss and a literal pointer click on OK/Cancel
+        // are *not* re-driven here — they need exact on-screen button
+        // coordinates (device-pixel-ratio-scaled, same conversion
+        // `wire_listeners` itself applies) this fixture has no simple way
+        // to recompute; `mikui-wgpu`'s own native test suite
         // (`crates/wgpu/src/confirm_dialog.rs`) already covers that
-        // pointer-geometry math directly against the same
+        // pointer-geometry math (and the equivalent press/Escape/release
+        // straddle for a pointer gesture) directly against the same
         // `ConfirmDialogController` this canvas path owns, and this check
         // only needs to prove the *DOM wiring* fires for real, which the
         // keyboard path already does end to end.
         if (params.get('testConfirmDialog') === '1') {
           canvas.focus();
           const key = (code, extra = {}) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            code, bubbles: true, cancelable: true, ...extra,
+          }));
+          const keyUp = (code, extra = {}) => canvas.dispatchEvent(new KeyboardEvent('keyup', {
             code, bubbles: true, cancelable: true, ...extra,
           }));
 
@@ -954,6 +965,26 @@
             String(debug_confirm_dialog_is_open());
           document.documentElement.dataset.confirmDialogEscapeResult =
             debug_confirm_dialog_result();
+
+          // Review round 2 (#385 PR review): a held key's trailing OS
+          // repeat, or its eventual key-up, must stay swallowed even
+          // after the very press it belongs to already closed the
+          // dialog out from under it -- `dispatchEvent`'s own return
+          // value is `false` exactly when `preventDefault()` ran (every
+          // dispatch here is `cancelable: true`), which is what
+          // `CanvasApp::on_key_down`/`on_key_up`'s own `prevent_default`
+          // calls are the real, DOM-level evidence of.
+          document.documentElement.dataset.confirmDialogEscapeRepeatAfterCloseDispatchReturn =
+            String(key('Escape', { repeat: true }));
+
+          debug_open_confirm_dialog('Are you sure?');
+          key('Tab');
+          document.documentElement.dataset.confirmDialogSpaceActivationDispatchReturn =
+            String(key('Space'));
+          document.documentElement.dataset.confirmDialogSpaceRepeatAfterActivationDispatchReturn =
+            String(key('Space', { repeat: true }));
+          document.documentElement.dataset.confirmDialogSpaceKeyupAfterActivationDispatchReturn =
+            String(keyUp('Space'));
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));
