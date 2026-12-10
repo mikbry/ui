@@ -36,6 +36,7 @@
 use mikui_runtime::NodeId;
 
 use crate::geometry::{Point, Rect, Size};
+use crate::input::Key;
 
 // ---------------------------------------------------------------------------
 // Anchored placement
@@ -388,6 +389,164 @@ impl PopoverState {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Composed-menu binding (console/web share this; mikui-wgpu's own
+// `components::OverlayBinding` wraps `InputRouter` instead — see its doc)
+// ---------------------------------------------------------------------------
+
+/// What a headless composed-menu component ([`crate::headless::Dropdown`] /
+/// [`crate::headless::Select`]) needs to expose for [`OverlayBinding`] to
+/// drive it generically (#271). Promoted out of what used to be a private,
+/// duplicated trait: `menu_conformance`'s own reference harness had one
+/// copy, and `mikui-console`/`mikui-web`'s sync-glue modules each had a
+/// second, byte-identical one wrapping their own `OverlayStack` — bespoke
+/// per-backend code the shared contract is supposed to replace, not
+/// reproduce three times.
+pub trait OverlayMenu {
+    fn is_open(&self) -> bool;
+    fn selected_index(&self) -> Option<usize>;
+    fn handle_key_down(&mut self, key: &str);
+    fn open(&mut self);
+    fn close(&mut self);
+}
+
+/// What handling one key decided, from [`OverlayBinding::handle_key`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyOutcome {
+    /// Whether this key belonged to the overlay. `false` only means
+    /// "Escape, but it wasn't actually this entry's turn" — every other
+    /// key this method sees is already known to belong to an open menu.
+    pub consumed: bool,
+    /// `Some(index)` the one time this key caused the menu to confirm and
+    /// close on its own (an activation key — see
+    /// [`crate::input::Key::is_activation`] — that closed it); `None`
+    /// otherwise, including on Escape, which never fires anything.
+    pub confirmed: Option<usize>,
+    /// The trigger to refocus, the one time this key closed the overlay
+    /// (Escape or a confirm); `None` on every key that leaves it open.
+    pub refocus: Option<NodeId>,
+}
+
+/// Binds one overlay's `NodeId`/trigger identity to an [`OverlayStack`]
+/// entry, and drives any [`OverlayMenu`] against it in sync with that
+/// entry — the generalized shape of the state machine `mikui-console`'s
+/// and `mikui-web`'s own per-backend `OverlayBinding`s used to hand-roll
+/// separately, now shared. `mikui-wgpu`'s own `components::OverlayBinding`
+/// stays its own type (it syncs against `InputRouter`, which makes
+/// dismissal decisions on its own between events — Escape, an outside
+/// press, a non-modal Tab boundary — that this simpler, caller-drives-
+/// everything shape has no equivalent of) but still reuses
+/// [`OverlayMenu`]/[`KeyOutcome`]'s own "forward a key, detect a
+/// confirm-driven close" half (see that type's `confirm_key`).
+pub struct OverlayBinding {
+    node: NodeId,
+    trigger: NodeId,
+}
+
+impl OverlayBinding {
+    pub fn new(node: NodeId, trigger: NodeId) -> Self {
+        Self { node, trigger }
+    }
+
+    /// Opens `menu` and pushes its `OverlayStack` entry together, so the
+    /// two can never go out of sync at the moment that matters most.
+    pub fn open(
+        &self,
+        stack: &mut OverlayStack,
+        menu: &mut impl OverlayMenu,
+        rect: Rect,
+        owned: Vec<NodeId>,
+    ) {
+        menu.open();
+        stack.push(OverlayEntry {
+            node: self.node,
+            rect,
+            owned,
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(self.trigger),
+        });
+    }
+
+    /// Forwards one key to an already-open `menu`, keeping `stack` in
+    /// sync with whatever it decides: Escape pops `stack`'s entry — but
+    /// only when [`OverlayStack::escape_target`] says it's actually this
+    /// entry's turn, the same "only the topmost entry is live" invariant
+    /// every other dismissal path relies on — and closes `menu`; any
+    /// other key that makes `menu` confirm and close on its own pops the
+    /// now-stale `stack` entry to match. Does **not** handle *opening* —
+    /// that's the caller's own trigger-button concern, outside this
+    /// contract (#601) — call [`Self::open`] for that first.
+    pub fn handle_key(
+        &self,
+        stack: &mut OverlayStack,
+        menu: &mut impl OverlayMenu,
+        key: Key,
+    ) -> KeyOutcome {
+        if matches!(key, Key::Escape) {
+            if stack.escape_target() != Some(self.node) {
+                return KeyOutcome {
+                    consumed: false,
+                    confirmed: None,
+                    refocus: None,
+                };
+            }
+            let refocus = stack.pop().and_then(|entry| entry.trigger);
+            menu.close();
+            return KeyOutcome {
+                consumed: true,
+                confirmed: None,
+                refocus: refocus.or(Some(self.trigger)),
+            };
+        }
+
+        self.confirm_key(stack, menu, key)
+    }
+
+    /// The "forward a key, detect a confirm-driven close, sync the stack"
+    /// half of [`Self::handle_key`] on its own — shared with
+    /// `mikui-wgpu::components::OverlayBinding`, whose own Escape/outside-
+    /// press/Tab dismissal is decided by `InputRouter` instead of by this
+    /// call.
+    pub fn confirm_key(
+        &self,
+        stack: &mut OverlayStack,
+        menu: &mut impl OverlayMenu,
+        key: Key,
+    ) -> KeyOutcome {
+        let selected_before = menu.selected_index();
+        if let Some(key_str) = key.as_str() {
+            menu.handle_key_down(key_str);
+        }
+        if menu.is_open() {
+            return KeyOutcome {
+                consumed: true,
+                confirmed: None,
+                refocus: None,
+            };
+        }
+        let popped = if stack.top_node() == Some(self.node) {
+            stack.pop()
+        } else {
+            None
+        };
+        let confirmed = if key.is_activation() {
+            selected_before
+        } else {
+            None
+        };
+        KeyOutcome {
+            consumed: true,
+            confirmed,
+            refocus: Some(
+                popped
+                    .and_then(|entry| entry.trigger)
+                    .unwrap_or(self.trigger),
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,5 +832,137 @@ mod tests {
         assert!(state.is_open());
         state.toggle();
         assert!(!state.is_open());
+    }
+
+    // ---- OverlayBinding ----
+
+    /// Minimal `OverlayMenu` test double — a real `Dropdown`/`Select`
+    /// would pull in `crate::headless`, which this module has no other
+    /// reason to depend on; a fake with a `confirms_on` setting is enough
+    /// to exercise `OverlayBinding` on its own, independent of either
+    /// component.
+    struct FakeMenu {
+        open: bool,
+        selected: Option<usize>,
+        confirms_on: &'static str,
+    }
+
+    impl OverlayMenu for FakeMenu {
+        fn is_open(&self) -> bool {
+            self.open
+        }
+        fn selected_index(&self) -> Option<usize> {
+            self.selected
+        }
+        fn handle_key_down(&mut self, key: &str) {
+            if key == self.confirms_on {
+                self.open = false;
+            }
+        }
+        fn open(&mut self) {
+            self.open = true;
+        }
+        fn close(&mut self) {
+            self.open = false;
+        }
+    }
+
+    fn fake_menu() -> FakeMenu {
+        FakeMenu {
+            open: false,
+            selected: Some(0),
+            confirms_on: "Enter",
+        }
+    }
+
+    #[test]
+    fn binding_open_opens_the_menu_and_pushes_its_entry_with_the_trigger() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        assert!(menu.is_open());
+        assert_eq!(stack.top_node(), Some(node(1)));
+        assert_eq!(stack.top().unwrap().trigger, Some(node(5)));
+    }
+
+    #[test]
+    fn handle_key_escape_closes_the_menu_pops_the_entry_and_refocuses_the_trigger() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Escape);
+        assert!(outcome.consumed);
+        assert_eq!(outcome.confirmed, None);
+        assert_eq!(outcome.refocus, Some(node(5)));
+        assert!(!menu.is_open());
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn handle_key_escape_is_not_consumed_when_a_different_entry_is_on_top() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        // Something else got pushed on top — not this binding's turn.
+        stack.push(popover_entry(node(2), rect(0.0, 0.0, 10.0, 10.0), vec![]));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Escape);
+        assert!(!outcome.consumed);
+        assert_eq!(outcome.refocus, None);
+        assert!(menu.is_open(), "the lower entry's menu must stay untouched");
+        assert_eq!(stack.len(), 2, "neither entry was popped");
+    }
+
+    #[test]
+    fn handle_key_forwards_a_non_confirming_key_and_leaves_everything_open() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Down);
+        assert!(outcome.consumed);
+        assert_eq!(outcome.confirmed, None);
+        assert_eq!(outcome.refocus, None);
+        assert!(menu.is_open());
+        assert_eq!(stack.len(), 1, "still open: nothing to pop");
+    }
+
+    #[test]
+    fn handle_key_on_a_confirming_key_pops_the_now_stale_entry_and_refocuses() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        menu.selected = Some(2);
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Enter);
+        assert!(outcome.consumed);
+        assert_eq!(outcome.confirmed, Some(2));
+        assert_eq!(outcome.refocus, Some(node(5)));
+        assert!(!menu.is_open());
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn handle_key_does_not_report_confirmed_when_the_closing_key_was_not_an_activation_key() {
+        // A menu closing itself for a reason other than Enter/Space
+        // (hypothetically) must not be misread as "fired".
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        menu.confirms_on = "Tab";
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Tab);
+        assert_eq!(
+            outcome.confirmed, None,
+            "Tab is not an activation key, even though it closed the menu"
+        );
+        assert_eq!(outcome.refocus, Some(node(5)));
     }
 }

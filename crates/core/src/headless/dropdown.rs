@@ -1,6 +1,6 @@
 use super::menu_list::{MenuList, MenuListBuilder, MenuListItem};
 use super::traits::{Focusable, KeyboardInteractable};
-use crate::overlay::PopoverState;
+use crate::overlay::{OverlayMenu, PopoverState};
 
 /// Headless state for a dropdown menu (#271): a trigger opens an overlay
 /// of one-shot actions, and picking one runs it and closes the overlay in
@@ -125,6 +125,30 @@ impl KeyboardInteractable for Dropdown {
 
     fn handle_key_up(&mut self, key: &str) {
         self.menu.handle_key_up(key);
+    }
+}
+
+/// Lets [`crate::overlay::OverlayBinding`] drive a `Dropdown` generically,
+/// alongside any other composed menu — see that trait's own doc.
+impl OverlayMenu for Dropdown {
+    fn is_open(&self) -> bool {
+        Dropdown::is_open(self)
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        Dropdown::selected_index(self)
+    }
+
+    fn handle_key_down(&mut self, key: &str) {
+        KeyboardInteractable::handle_key_down(self, key)
+    }
+
+    fn open(&mut self) {
+        Dropdown::open(self)
+    }
+
+    fn close(&mut self) {
+        Dropdown::close(self)
     }
 }
 
@@ -254,7 +278,7 @@ mod tests {
             .on_select(move |_| *fired_in.borrow_mut() += 1)
             .build();
         dropdown.open();
-        dropdown.handle_key_down("Enter");
+        KeyboardInteractable::handle_key_down(&mut dropdown, "Enter");
         assert_eq!(*fired.borrow(), 1);
         assert!(!dropdown.is_open());
     }
@@ -263,7 +287,7 @@ mod tests {
     fn arrow_keys_navigate_without_closing() {
         let mut dropdown = Dropdown::builder().item("A").item("B").build();
         dropdown.open();
-        dropdown.handle_key_down("ArrowDown");
+        KeyboardInteractable::handle_key_down(&mut dropdown, "ArrowDown");
         assert_eq!(dropdown.selected_index(), Some(1));
         assert!(dropdown.is_open());
     }

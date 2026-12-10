@@ -160,78 +160,38 @@ pub fn run_menu_conformance(harness: &mut impl MenuHarness) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::headless::{Dropdown, KeyboardInteractable, Select};
+    use crate::geometry::{Point, Rect, Size};
+    use crate::headless::{Dropdown, Select};
+    use crate::overlay::{OverlayBinding, OverlayMenu, OverlayStack};
+    use mikui_runtime::NodeId;
+
+    fn rect() -> Rect {
+        Rect::new(Point::new(0.0, 0.0), Size::new(120.0, 24.0))
+    }
 
     /// Reference harness, built directly on the headless `Dropdown`/
-    /// `Select` with no backend at all — proves the script itself is
-    /// correct (and stays green) independent of any wgpu/web/console
-    /// integration, and that it holds for both components per the struct
-    /// doc's own fixture.
+    /// `Select` plus a real [`OverlayStack`]/[`OverlayBinding`] — no
+    /// backend at all — proves the script itself is correct (and stays
+    /// green) independent of any wgpu/web/console integration, and that
+    /// it holds for both components per the struct doc's own fixture.
+    /// Uses the exact same `OverlayBinding::handle_key` every backend's
+    /// own sync-glue module does, rather than a hand-rolled Escape
+    /// branch, so this harness exercises the real shared mechanism too.
     struct ReferenceHarness<M> {
+        stack: OverlayStack,
+        binding: OverlayBinding,
         menu: M,
         fired: Vec<usize>,
         focus: MenuFocus,
         consumed: bool,
     }
 
-    trait ReferenceMenu {
-        fn is_open(&self) -> bool;
-        fn selected_index(&self) -> Option<usize>;
-        fn handle_key_down(&mut self, key: &str);
-        fn open(&mut self);
-        fn close(&mut self);
-    }
-
-    impl ReferenceMenu for Dropdown {
-        fn is_open(&self) -> bool {
-            Dropdown::is_open(self)
-        }
-        fn selected_index(&self) -> Option<usize> {
-            Dropdown::selected_index(self)
-        }
-        fn handle_key_down(&mut self, key: &str) {
-            KeyboardInteractable::handle_key_down(self, key)
-        }
-        fn open(&mut self) {
-            Dropdown::open(self)
-        }
-        fn close(&mut self) {
-            Dropdown::close(self)
-        }
-    }
-
-    impl ReferenceMenu for Select {
-        fn is_open(&self) -> bool {
-            Select::is_open(self)
-        }
-        fn selected_index(&self) -> Option<usize> {
-            // `Select` highlights via the keyboard-focus concept, not the
-            // committed value — matching `Dropdown`'s own "highlighted"
-            // meaning (`menu_list`'s `selected_index`) rather than
-            // `Select::value`.
-            self.items()
-                .iter()
-                .enumerate()
-                .find(|(i, _)| self.is_selected(*i))
-                .map(|(i, _)| i)
-        }
-        fn handle_key_down(&mut self, key: &str) {
-            KeyboardInteractable::handle_key_down(self, key)
-        }
-        fn open(&mut self) {
-            Select::open(self)
-        }
-        fn close(&mut self) {
-            Select::close(self)
-        }
-    }
-
-    impl<M: ReferenceMenu> MenuHarness for ReferenceHarness<M> {
+    impl<M: OverlayMenu> MenuHarness for ReferenceHarness<M> {
         fn press(&mut self, key: Key) {
-            let was_open = self.menu.is_open();
-            if !was_open {
+            if !self.menu.is_open() {
                 if key.is_activation() {
-                    self.menu.open();
+                    self.binding
+                        .open(&mut self.stack, &mut self.menu, rect(), vec![]);
                     self.focus = MenuFocus::Item(self.menu.selected_index().unwrap_or(0));
                     self.consumed = true;
                 } else {
@@ -239,38 +199,18 @@ mod tests {
                 }
                 return;
             }
-            if matches!(key, Key::Escape) {
-                // The headless component itself never reacts to Escape —
-                // by design (see `MenuList`'s own doc) that's a
-                // surrounding focus trap's job, which on a real backend
-                // is `InputRouter`/`OverlayStack`'s dismissal contract.
-                // This stands in for the minimal slice of that glue the
-                // script actually exercises: close, and hand focus back
-                // to the trigger.
-                self.menu.close();
-                self.focus = MenuFocus::Trigger;
-                self.consumed = true;
-                return;
+
+            let outcome = self
+                .binding
+                .handle_key(&mut self.stack, &mut self.menu, key);
+            self.consumed = outcome.consumed;
+            if let Some(index) = outcome.confirmed {
+                self.fired.push(index);
             }
-            let fired_before = self.fired.clone();
-            if let Some(key_str) = key.as_str() {
-                self.menu.handle_key_down(key_str);
-            }
-            if let Some(index) = self.menu.selected_index() {
-                if key.is_activation() && !self.menu.is_open() {
-                    self.fired = {
-                        let mut f = fired_before;
-                        f.push(index);
-                        f
-                    };
-                }
-            }
-            self.focus = if self.menu.is_open() {
-                MenuFocus::Item(self.menu.selected_index().unwrap_or(0))
-            } else {
-                MenuFocus::Trigger
+            self.focus = match outcome.refocus {
+                Some(_) => MenuFocus::Trigger,
+                None => MenuFocus::Item(self.menu.selected_index().unwrap_or(0)),
             };
-            self.consumed = true;
         }
 
         fn observe(&self) -> MenuObservation {
@@ -288,6 +228,17 @@ mod tests {
         }
     }
 
+    fn harness<M>(menu: M) -> ReferenceHarness<M> {
+        ReferenceHarness {
+            stack: OverlayStack::new(),
+            binding: OverlayBinding::new(NodeId::from_raw(100, 0), NodeId::from_raw(99, 0)),
+            menu,
+            fired: Vec::new(),
+            focus: MenuFocus::Trigger,
+            consumed: false,
+        }
+    }
+
     #[test]
     fn reference_dropdown_passes_the_shared_script() {
         let menu = Dropdown::builder()
@@ -295,13 +246,7 @@ mod tests {
             .item_disabled("Second")
             .item("Third")
             .build();
-        let mut harness = ReferenceHarness {
-            menu,
-            fired: Vec::new(),
-            focus: MenuFocus::Trigger,
-            consumed: false,
-        };
-        run_menu_conformance(&mut harness);
+        run_menu_conformance(&mut harness(menu));
     }
 
     #[test]
@@ -311,12 +256,6 @@ mod tests {
             .item_disabled("Second")
             .item("Third")
             .build();
-        let mut harness = ReferenceHarness {
-            menu,
-            fired: Vec::new(),
-            focus: MenuFocus::Trigger,
-            consumed: false,
-        };
-        run_menu_conformance(&mut harness);
+        run_menu_conformance(&mut harness(menu));
     }
 }

@@ -1,6 +1,6 @@
 use super::menu_list::{MenuList, MenuListBuilder, MenuListItem};
 use super::traits::{Focusable, KeyboardInteractable};
-use crate::overlay::PopoverState;
+use crate::overlay::{OverlayMenu, PopoverState};
 
 /// Headless state for a single-value select (#271) — the same overlay
 /// shape as [`super::dropdown::Dropdown`], but its options are a
@@ -139,6 +139,38 @@ impl KeyboardInteractable for Select {
 
     fn handle_key_up(&mut self, key: &str) {
         self.menu.handle_key_up(key);
+    }
+}
+
+/// Lets [`crate::overlay::OverlayBinding`] drive a `Select` generically,
+/// alongside any other composed menu — see that trait's own doc.
+impl OverlayMenu for Select {
+    fn is_open(&self) -> bool {
+        Select::is_open(self)
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        // The keyboard-highlight concept (`menu_list`'s own
+        // `selected_index`), matching `Dropdown`'s "highlighted" meaning
+        // — not the committed `value()`, which `is_selected`/`is_value`
+        // already keep independent of each other.
+        self.items()
+            .iter()
+            .enumerate()
+            .find(|(i, _)| self.is_selected(*i))
+            .map(|(i, _)| i)
+    }
+
+    fn handle_key_down(&mut self, key: &str) {
+        KeyboardInteractable::handle_key_down(self, key)
+    }
+
+    fn open(&mut self) {
+        Select::open(self)
+    }
+
+    fn close(&mut self) {
+        Select::close(self)
     }
 }
 
@@ -292,8 +324,8 @@ mod tests {
     fn enter_key_confirms_the_highlighted_item() {
         let mut select = Select::builder().item("Small").item("Large").build();
         select.open();
-        select.handle_key_down("ArrowDown");
-        select.handle_key_down("Enter");
+        KeyboardInteractable::handle_key_down(&mut select, "ArrowDown");
+        KeyboardInteractable::handle_key_down(&mut select, "Enter");
         assert_eq!(select.value(), Some(1));
         assert!(!select.is_open());
     }

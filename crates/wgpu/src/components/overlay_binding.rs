@@ -21,7 +21,8 @@
 //! wherever this module's own doc says to; this module never reaches into
 //! it.
 
-use mikui_core::overlay::DismissOn;
+use mikui_core::input::Key;
+use mikui_core::overlay::{DismissOn, OverlayMenu};
 use mikui_runtime::NodeId;
 
 use crate::input_router::InputRouter;
@@ -86,6 +87,34 @@ impl OverlayBinding {
         router
             .pop_overlay_with_trigger()
             .map(|(_, trigger)| trigger.unwrap_or(self.trigger))
+    }
+
+    /// Forwards `key` into an already-open `menu`, then syncs a
+    /// resulting confirm-driven close back onto `router`
+    /// ([`Self::sync_after_close`]) — the production version of
+    /// "forward the key, then notice it closed itself", rather than each
+    /// caller re-deriving that sequence. Mirrors
+    /// [`mikui_core::overlay::OverlayBinding::confirm_key`]'s own shape,
+    /// but syncs against [`InputRouter`] instead of a plain
+    /// `OverlayStack` — the router's *own* dismissal paths (Escape, an
+    /// outside press, a non-modal Tab boundary) stay in
+    /// [`Self::sync_after_route`], since those are decided autonomously
+    /// by `InputRouter` between events, not by this call. `None` when
+    /// `menu` is still open after `key` (nothing to sync yet) or when
+    /// `sync_after_close` finds nothing of this binding's left to pop.
+    pub fn confirm_key(
+        &self,
+        router: &mut InputRouter,
+        menu: &mut impl OverlayMenu,
+        key: Key,
+    ) -> Option<NodeId> {
+        if let Some(key_str) = key.as_str() {
+            menu.handle_key_down(key_str);
+        }
+        if menu.is_open() {
+            return None;
+        }
+        self.sync_after_close(router)
     }
 }
 
@@ -161,5 +190,43 @@ mod tests {
         let mut router = InputRouter::new();
         let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
         assert_eq!(binding.sync_after_close(&mut router), None);
+    }
+
+    #[test]
+    fn confirm_key_returns_none_while_the_menu_stays_open() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let mut dropdown = mikui_core::headless::Dropdown::builder()
+            .item("A")
+            .item("B")
+            .build();
+        dropdown.open();
+        binding.open(&mut router, rect(), vec![]);
+
+        assert_eq!(
+            binding.confirm_key(&mut router, &mut dropdown, Key::Down),
+            None
+        );
+        assert!(dropdown.is_open());
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+    }
+
+    #[test]
+    fn confirm_key_pops_the_router_entry_once_the_menu_confirms_and_closes() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let mut dropdown = mikui_core::headless::Dropdown::builder()
+            .item("A")
+            .item("B")
+            .build();
+        dropdown.open();
+        binding.open(&mut router, rect(), vec![]);
+
+        assert_eq!(
+            binding.confirm_key(&mut router, &mut dropdown, Key::Enter),
+            Some(NodeId::from_raw(5, 0))
+        );
+        assert!(!dropdown.is_open());
+        assert!(router.top_modal().is_none());
     }
 }

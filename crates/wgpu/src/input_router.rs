@@ -2469,6 +2469,7 @@ mod tests {
         binding: crate::components::OverlayBinding,
         dropdown: mikui_core::headless::Dropdown,
         rect: Rect,
+        expected_trigger: NodeId,
         fired: Vec<usize>,
         focus: mikui_core::menu_conformance::MenuFocus,
         consumed: bool,
@@ -2476,7 +2477,6 @@ mod tests {
 
     impl mikui_core::menu_conformance::MenuHarness for DropdownHarness {
         fn press(&mut self, key: mikui_core::input::Key) {
-            use mikui_core::headless::KeyboardInteractable;
             use mikui_core::input::Key;
             use mikui_core::menu_conformance::MenuFocus;
 
@@ -2513,32 +2513,40 @@ mod tests {
                 .router
                 .route_key(physical, ElementState::Pressed, false);
             self.consumed = outcome.routed.is_consumed();
-            if self.binding.sync_after_route(&mut self.router).is_some() {
+            if let Some(trigger) = self.binding.sync_after_route(&mut self.router) {
+                assert_eq!(
+                    trigger, self.expected_trigger,
+                    "sync_after_route returned the wrong trigger"
+                );
                 self.dropdown.close();
                 self.focus = MenuFocus::Trigger;
                 return;
             }
 
             // Direction 2 (the headless state decides on its own, e.g.
-            // confirm): forward the same key into it, then sync a
-            // resulting close back onto the router.
-            let fired_before = self.fired.clone();
-            if let Some(key_str) = key.as_str() {
-                self.dropdown.handle_key_down(key_str);
-            }
-            if self.dropdown.is_open() {
-                self.focus = MenuFocus::Item(self.dropdown.selected_index().unwrap_or(0));
+            // confirm): the production `OverlayBinding::confirm_key`
+            // forwards the key and syncs a resulting close back onto the
+            // router, in one call — mirrors `mikui_core::overlay::
+            // OverlayBinding::confirm_key`'s own shape.
+            let selected_before = self.dropdown.selected_index();
+            let was_activation = key.is_activation();
+            if let Some(trigger) =
+                self.binding
+                    .confirm_key(&mut self.router, &mut self.dropdown, key)
+            {
+                assert_eq!(
+                    trigger, self.expected_trigger,
+                    "confirm_key returned the wrong trigger"
+                );
+                if was_activation {
+                    if let Some(index) = selected_before {
+                        self.fired.push(index);
+                    }
+                }
+                self.focus = MenuFocus::Trigger;
                 return;
             }
-            self.binding.sync_after_close(&mut self.router);
-            if key.is_activation() {
-                if let Some(index) = self.dropdown.selected_index() {
-                    let mut fired = fired_before;
-                    fired.push(index);
-                    self.fired = fired;
-                }
-            }
-            self.focus = MenuFocus::Trigger;
+            self.focus = MenuFocus::Item(self.dropdown.selected_index().unwrap_or(0));
         }
 
         fn observe(&self) -> mikui_core::menu_conformance::MenuObservation {
@@ -2571,6 +2579,7 @@ mod tests {
             ),
             dropdown,
             rect: popover_rect(),
+            expected_trigger: NodeId::from_raw(99, 0),
             fired: Vec::new(),
             focus: mikui_core::menu_conformance::MenuFocus::Trigger,
             consumed: false,
