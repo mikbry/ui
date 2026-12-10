@@ -1410,7 +1410,32 @@ fn walk_app_tree_inner(
         };
 
         if let Some(root) = tree.get(tree.root()) {
-            walk_children(
+            // #267 review follow-up: `walk_node` applies this same
+            // push/pop bracket for *every other* node in the tree, reading
+            // `node.transform` — but the root is never itself passed to
+            // `walk_node` (this is the one spot that starts painting from
+            // `root.children` directly, same as `mikui_layout::
+            // compute_layout`'s own `flatten` — see that function's doc:
+            // "the synthetic Root never gets a rect of its own"), so a
+            // transform mutator (`set_rotation`/`set_scale`/`set_opacity`)
+            // called on `tree.root()` was silently never rendered. The
+            // root never has a laid-out rect to center on (confirmed by
+            // the same `compute_layout` doc above), so its pivot is the
+            // viewport's own center — the same default `transform-origin:
+            // 50% 50%` a CSS `transform` uses with no explicit origin,
+            // matching `mikui-web`'s own default for the same mutator.
+            let root_transform = root.transform;
+            let has_root_transform = !root_transform.is_identity();
+            if has_root_transform {
+                let pivot = Rect::new(Point::new(0.0, 0.0), options.viewport).center();
+                ctx.scene.push_transform(crate::types::NodeTransform {
+                    pivot,
+                    rotation: root_transform.rotation,
+                    scale: root_transform.scale,
+                    opacity: root_transform.opacity,
+                });
+            }
+            let result = walk_children(
                 tree,
                 &root.children,
                 &mut ctx,
@@ -1419,7 +1444,11 @@ fn walk_app_tree_inner(
                 &mut layouts,
                 cache,
                 &mut stats,
-            )?;
+            );
+            if has_root_transform {
+                ctx.scene.pop_transform();
+            }
+            result?;
         }
     }
 
@@ -11871,5 +11900,135 @@ mod tests {
         // if `set_rotation` silently did nothing, or if the splice dropped
         // the markers.
         assert!(transform_marker_bounds(&stable_out.scene.primitives).is_some());
+    }
+
+    // #267 review follow-up: the root node's own `transform` field was
+    // accepted by `set_rotation`/`set_scale`/`set_opacity` (they operate on
+    // any `NodeId`, root included — `AppTree::set_opacity`'s own doc has no
+    // root special-case) but never actually rendered — traversal started at
+    // `root.children` directly, bypassing the push/pop bracket `walk_node`
+    // applies to every other node. These tests pin the fix: the walker now
+    // brackets `walk_children(&root.children, ...)` itself, reading
+    // `root.transform` the same way `walk_node` reads any other node's.
+
+    #[test]
+    fn root_opacity_brackets_the_entire_walk_in_push_pop_transform() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        assert!(tree.set_opacity(root, 0.0));
+        tree.push_view(root, "bg-card").unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+
+        let (first, last) = transform_marker_bounds(&out.scene.primitives)
+            .expect("a zero-opacity root must emit a PushTransform/PopTransform pair");
+        assert_eq!(first, 0, "the root's own bracket must wrap the *entire* walk, so its PushTransform is the very first primitive");
+        assert_eq!(
+            last,
+            out.scene.primitives.len() - 1,
+            "the root's own PopTransform must be the very last primitive"
+        );
+
+        let Primitive::PushTransform(local) = &out.scene.primitives[first] else {
+            unreachable!("transform_marker_bounds already located a PushTransform here");
+        };
+        assert_eq!(local.opacity, 0.0);
+        assert_eq!(local.rotation, 0.0);
+        assert_eq!(local.scale, 1.0);
+        assert_eq!(
+            local.pivot,
+            Rect::new(Point::new(0.0, 0.0), options.viewport).center(),
+            "the root has no laid-out rect of its own (`mikui_layout::compute_layout`'s \
+             `flatten` never assigns it one) — its pivot must fall back to the viewport's \
+             own center, matching a CSS `transform` with no explicit `transform-origin`"
+        );
+    }
+
+    #[test]
+    fn root_scale_zero_collapses_every_triangle_through_the_public_tessellator() {
+        // End-to-end repro of the review's own literal example — chains
+        // this fix with the public-tessellator fix
+        // (`tessellation::tests::transform_scope_at_scale_zero_collapses_
+        // every_point_to_the_pivot`): `set_scale(tree.root(), 0.0)` must
+        // make every triangle this tree ever paints collapse to the
+        // viewport's own pivot once walked and tessellated, through the
+        // exact same public API (`tessellate_scene`) a host would call.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        assert!(tree.set_scale(root, 0.0));
+        let view = tree.push_view(root, "bg-card").unwrap();
+        tree.push_button(view, "Save", ButtonVariant::Primary, "", None)
+            .unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let viewport = Size::new(800.0, 600.0);
+        let options = hud_options(&text_system, viewport);
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+
+        let triangles = crate::tessellation::tessellate_scene(&out.scene);
+        assert!(
+            !triangles.is_empty(),
+            "a bg-card view + button must still paint real geometry under scale 0.0"
+        );
+        let pivot = Rect::new(Point::new(0.0, 0.0), viewport).center();
+        for t in &triangles {
+            for p in t.points {
+                assert_eq!(
+                    (p.x, p.y),
+                    (pivot.x, pivot.y),
+                    "every triangle in the whole tree must collapse to the viewport's \
+                     pivot under a zero-scale root transform"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn toggling_root_opacity_is_reflected_on_the_very_next_cached_walk() {
+        // The root's own bracket (above) sits *outside* `walk_children`'s
+        // cache-splice mechanism entirely — it reads `root.transform`
+        // fresh on every call to `walk_app_tree_cached`, never through a
+        // per-node `WalkCache` entry (those are keyed by child `NodeId`,
+        // never the root). So unlike a *child's* rotation/scale/opacity
+        // change (which only takes effect once that child's own
+        // `subtree_revision` invalidates its cache entry), a root-only
+        // change must be visible on the very next walk — cached or not —
+        // even if every child's own entry is still a clean cache hit.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        tree.push_view(root, "bg-card").unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let mut cache = WalkCache::new();
+
+        let (first_out, first_stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("first walk");
+        assert!(transform_marker_bounds(&first_out.scene.primitives).is_none());
+
+        assert!(tree.set_opacity(root, 0.25));
+        let (second_out, second_stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("second walk");
+
+        assert!(
+            transform_marker_bounds(&second_out.scene.primitives).is_some(),
+            "the opacity change on the root must be reflected on the very next walk"
+        );
+        assert_eq!(
+            second_stats.reused, first_stats.walked,
+            "the child view's own cache entry (unaffected by a root-only change) must \
+             still be a real cache hit — the root's own bracket is not part of that \
+             entry at all"
+        );
+        assert_eq!(
+            second_stats.walked, 0,
+            "no node needed a real re-walk — only the root's own, cache-exempt bracket \
+             changed"
+        );
     }
 }

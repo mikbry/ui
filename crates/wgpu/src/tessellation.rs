@@ -15,8 +15,8 @@ use mikui_text::{
 };
 
 use crate::types::{
-    Color, CornerRadii, FontFaceId, FontWeight, GuiTriangle, Icon, Point, Primitive, Quad, QuadAA,
-    Rect, Scene, Shadow, Size, Text, TextAlign, TextStyle,
+    ActiveTransform, Color, CornerRadii, FontFaceId, FontWeight, GuiTriangle, Icon, Point,
+    Primitive, Quad, QuadAA, Rect, Scene, Shadow, Size, Text, TextAlign, TextStyle,
 };
 
 /// Number of straight-line segments approximating each 90° corner arc of a
@@ -89,12 +89,20 @@ pub fn tessellate_primitives(
     tessellate_primitives_with_scale(primitives, text_system, device_pixel_ratio, 1.0)
 }
 
-/// [`tessellate_primitives`], plus `node_scale` — the active transform's
-/// own uniform scale factor (#267 review follow-up), `1.0` for every
-/// pre-#267 caller and every caller above that has no per-range transform
-/// to report (this crate's own `render::mod.rs`/`render::embedded.rs`
-/// dispatch do; the public ADR-0006 escape hatch above does not, so it
-/// stays fixed at `1.0` rather than taking on a new parameter). A rounded
+/// [`tessellate_primitives`], plus `node_scale` — the *external* active
+/// transform's own uniform scale factor a caller has already decomposed
+/// outside this function (#267 review follow-up), `1.0` for every
+/// pre-#267 caller. This crate's own `render::mod.rs`/`render::embedded.rs`
+/// dispatch report theirs here, since they split a scene's primitives into
+/// per-`RenderCommand` ranges and never hand this function a slice
+/// containing a `Primitive::PushTransform`/`PopTransform` marker in the
+/// first place. The public ADR-0006 escape hatch above instead hands this
+/// function the *whole*, marker-bearing scene — it tracks its own internal
+/// transform stack (below) and composes *that* scale into the per-
+/// primitive feather alongside this parameter, rather than reporting one
+/// up front; see `transform_stack`'s own doc comment for why a per-triangle
+/// transform, not a single value, is what that case actually needs. A
+/// rounded
 /// `Quad`'s fill/stroke geometry is padded by [`QUAD_AA_FEATHER_PX`] logical
 /// pixels so `ui_triangles.wgsl`'s SDF coverage test has real geometry to
 /// feather into — sized to stay >= 1 physical pixel at device pixel ratio
@@ -129,7 +137,6 @@ pub(crate) fn tessellate_primitives_with_scale(
     device_pixel_ratio: f32,
     node_scale: f32,
 ) -> Vec<GuiTriangle> {
-    let feather_px = (1.0 / (device_pixel_ratio * node_scale).max(1e-4)).max(QUAD_AA_FEATHER_PX);
     let mut triangles = Vec::new();
     // #504 sixth follow-up review: the real (GPU) render path never hands
     // this function a slice containing `PushClip`/`PopClip` — `render::
@@ -165,10 +172,41 @@ pub(crate) fn tessellate_primitives_with_scale(
     // against it ([`clip_triangle_to_edges`], which reads `x0, y0, x1, y1`
     // directly and never reconstructs a size at all).
     let mut clip_stack: Vec<ClipEdges> = Vec::new();
+    // #267 review follow-up: this low-level entry point used to skip
+    // `PushTransform`/`PopTransform` outright (see the removed doc comment
+    // this replaced, below) — a scene pushed through it directly rendered
+    // every transformed node at its untransformed identity size/position,
+    // diverging from what the real GPU dispatchers actually draw for the
+    // exact same scene. `transform_stack` tracks the same composed
+    // `ActiveTransform` the GPU dispatchers do, via the *same*
+    // `render::apply_transform_primitive` they call — copied, not
+    // re-derived, so the two paths can't drift out of composition order.
+    // Every triangle this loop emits is baked into *screen* space before it
+    // reaches `triangles` (see the end of the loop body, below) — a host
+    // reading `GuiTriangle::points` directly, with no further transform
+    // step, now sees exactly what the real GPU dispatchers would draw for
+    // the same scene; `GuiTriangle::local_points` keeps the pre-transform
+    // coordinates `aa`'s SDF test needs. Because of that, `PushClip`/
+    // `PushSelectionPass` below map their rect through the active
+    // transform too, into the *same* screen space the geometry is about to
+    // land in — narrowing against the untransformed rect here (as a prior
+    // version of this fix did) would be wrong for a clip pushed outside
+    // the scope it bounds (a `ScrollArea`'s clip around a `set_scale(2.0)`
+    // child, or any nested scope) even though it happens to look right for
+    // a clip pushed *inside* the same scope. `Affine2::transform_rect_
+    // bounds` is exact under a pure scale, and, under rotation, the same
+    // axis-aligned-bounding-box approximation `render::apply_clip_
+    // primitive` already uses for the real GPU scissor path — this
+    // function's own clip now matches that path's precision instead of
+    // deliberately exceeding it.
+    let mut transform_stack: Vec<ActiveTransform> = Vec::new();
     for primitive in primitives {
         if let Primitive::PushClip(rect) = primitive {
+            let screen_rect = transform_stack
+                .last()
+                .map_or(*rect, |t| t.affine.transform_rect_bounds(*rect));
             let ancestor = clip_stack.last().copied().unwrap_or(ClipEdges::UNBOUNDED);
-            clip_stack.push(ancestor.intersect(ClipEdges::from_rect(*rect)));
+            clip_stack.push(ancestor.intersect(ClipEdges::from_rect(screen_rect)));
             continue;
         }
         // `PushSelectionPass` (#504 sixth follow-up review, fourth round)
@@ -199,6 +237,9 @@ pub(crate) fn tessellate_primitives_with_scale(
         // fundamentally different precision — not a drifting duplicate
         // implementation of Rule 2 to keep in lock-step with it.
         if let Primitive::PushSelectionPass(highlight, pass) = primitive {
+            let highlight = transform_stack
+                .last()
+                .map_or(*highlight, |t| t.affine.transform_rect_bounds(*highlight));
             let ancestor = clip_stack.last().copied().unwrap_or(ClipEdges::UNBOUNDED);
             let (sl, sr, st, sb) = (
                 highlight.origin.x,
@@ -235,28 +276,35 @@ pub(crate) fn tessellate_primitives_with_scale(
             clip_stack.pop();
             continue;
         }
-        // #267: this documented low-level entry point tessellates the
-        // whole, unsplit primitive list in one flat pass, with no notion
-        // of "the active transform for this sub-range" — unlike the real
-        // GPU render path (`render::Renderer::render`/`EmbeddedRenderer::
-        // render_into`), which never hands this function a slice
-        // containing these markers at all (see this function's own
-        // `clip_stack` doc, above): it consumes
-        // `Primitive::PushTransform`/`PopTransform` itself, per
-        // `RenderCommand::Transform` range, before any transform-affected
-        // geometry reaches here. A caller that drives a transformed scene
-        // through *this* low-level entry point directly instead sees that
-        // geometry rendered as if its transform were identity — a narrow,
-        // disclosed gap (same shape as every other backend-documented
-        // #267 gap), not a silent wrong answer: these markers carry no
-        // geometry of their own, so skipping them paints exactly what an
-        // identity transform would.
+        // #267 review follow-up: `apply_transform_primitive` is the exact
+        // function the real GPU dispatchers call for these two markers —
+        // see `transform_stack`'s own doc comment, above, for why this
+        // function now actually tracks the active transform instead of
+        // skipping it.
         if matches!(
             primitive,
             Primitive::PushTransform(_) | Primitive::PopTransform
         ) {
+            crate::render::apply_transform_primitive(primitive, &mut transform_stack);
             continue;
         }
+        let active_transform = transform_stack.last().copied();
+        // `node_scale` is the *external* active scale a caller with its own
+        // transform stack already decomposed (the real GPU dispatchers'
+        // own case — `transform_stack` here always stays empty for them,
+        // since they never hand this function a slice containing
+        // `PushTransform`/`PopTransform` in the first place); the just-
+        // pushed `active_transform`'s own scale is this function's *own*
+        // stack's case (every caller above that hands this function a
+        // whole, marker-bearing scene). Multiplying them composes both —
+        // harmlessly, since in every caller today at most one of the two
+        // is ever not `1.0`.
+        let feather_px = (1.0
+            / (device_pixel_ratio
+                * node_scale
+                * active_transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b)))
+            .max(1e-4))
+        .max(QUAD_AA_FEATHER_PX);
         let mut emitted = Vec::new();
         match primitive {
             // `Shadow` (#481 round 8) draws on its own analytic
@@ -325,6 +373,22 @@ pub(crate) fn tessellate_primitives_with_scale(
                     "PushClip/PushSelectionPass/PopClip/PushTransform/PopTransform are matched \
                      and `continue`d before this match is reached"
                 )
+            }
+        }
+        // Bake the active transform into screen space (#267 review
+        // follow-up) *before* clipping — `local_points` keeps the
+        // pre-transform coordinates `aa`'s SDF test reads, `points` becomes
+        // what a host (or `gui_vertices`, further downstream) actually
+        // rasterizes. Baking before, not after, clipping means
+        // `clip_triangle_to_edges`'s own screen-space clip edges (from the
+        // already-screen-space `clip_stack` above) compare directly against
+        // `points`, with no separate local/screen clip path to keep in
+        // sync.
+        if let Some(t) = active_transform {
+            for triangle in &mut emitted {
+                triangle.local_points = triangle.points;
+                triangle.points = triangle.points.map(|p| t.affine.apply(p));
+                triangle.opacity = t.opacity;
             }
         }
         match clip_stack.last() {
@@ -411,66 +475,98 @@ fn clip_triangle_to_edges(triangle: &GuiTriangle, edges: ClipEdges) -> Vec<GuiTr
     }
     let ClipEdges { x0, y0, x1, y1 } = edges;
 
-    let mut polygon: Vec<Point> = triangle.points.to_vec();
-    polygon = clip_polygon_edge(&polygon, |p| p.x >= x0, |a, b| lerp_at_x(a, b, x0));
-    polygon = clip_polygon_edge(&polygon, |p| p.x <= x1, |a, b| lerp_at_x(a, b, x1));
-    polygon = clip_polygon_edge(&polygon, |p| p.y >= y0, |a, b| lerp_at_y(a, b, y0));
-    polygon = clip_polygon_edge(&polygon, |p| p.y <= y1, |a, b| lerp_at_y(a, b, y1));
+    // (screen, local) pairs (#267 review follow-up) — `inside`/`t_at` below
+    // test and interpolate the *screen* half of each pair, but every
+    // crossing point this produces interpolates both halves at the same
+    // `t`, so `local_points` survives clipping exactly: an affine map
+    // commutes with linear interpolation, so lerping the screen points at
+    // `t` and lerping the local points at that same `t` land on the same
+    // pair of corresponding positions a single lerp-then-transform would.
+    // This needs no inverse of the active transform (undefined at a
+    // zero-scale node) to recover a clipped point's local coordinates.
+    let mut polygon: Vec<(Point, Point)> = triangle
+        .points
+        .into_iter()
+        .zip(triangle.local_points)
+        .collect();
+    polygon = clip_polygon_edge(&polygon, |p| p.x >= x0, |a, b| lerp_t_at_x(a, b, x0));
+    polygon = clip_polygon_edge(&polygon, |p| p.x <= x1, |a, b| lerp_t_at_x(a, b, x1));
+    polygon = clip_polygon_edge(&polygon, |p| p.y >= y0, |a, b| lerp_t_at_y(a, b, y0));
+    polygon = clip_polygon_edge(&polygon, |p| p.y <= y1, |a, b| lerp_t_at_y(a, b, y1));
 
     if polygon.len() < 3 {
         return Vec::new();
     }
     (1..polygon.len() - 1)
         .map(|i| GuiTriangle {
-            points: [polygon[0], polygon[i], polygon[i + 1]],
+            points: [polygon[0].0, polygon[i].0, polygon[i + 1].0],
+            local_points: [polygon[0].1, polygon[i].1, polygon[i + 1].1],
             color: triangle.color,
             aa: triangle.aa,
+            opacity: triangle.opacity,
         })
         .collect()
 }
 
 /// One Sutherland-Hodgman clip pass against a single half-plane: `inside`
-/// tests which side of that half-plane a point is on, `intersect` finds
-/// where a segment crossing it lands. Standard algorithm shape — walk the
-/// polygon's edges in order, keeping each point that's inside, and
-/// inserting the crossing point wherever an edge crosses from inside to
-/// outside or back.
+/// tests which side of that half-plane the *screen* half of a pair is on,
+/// `t_at` finds how far along a crossing segment the half-plane boundary
+/// lands (#267 review follow-up: used to interpolate both the screen and
+/// local half of the pair at that same point, see `clip_triangle_to_edges`'
+/// own doc). Standard algorithm shape otherwise — walk the polygon's edges
+/// in order, keeping each point that's inside, and inserting the crossing
+/// point wherever an edge crosses from inside to outside or back.
 fn clip_polygon_edge(
-    polygon: &[Point],
+    polygon: &[(Point, Point)],
     inside: impl Fn(Point) -> bool,
-    intersect: impl Fn(Point, Point) -> Point,
-) -> Vec<Point> {
+    t_at: impl Fn(Point, Point) -> f32,
+) -> Vec<(Point, Point)> {
     if polygon.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
     for i in 0..polygon.len() {
-        let curr = polygon[i];
-        let prev = polygon[(i + polygon.len() - 1) % polygon.len()];
-        let curr_in = inside(curr);
-        let prev_in = inside(prev);
+        let (curr_screen, curr_local) = polygon[i];
+        let (prev_screen, prev_local) = polygon[(i + polygon.len() - 1) % polygon.len()];
+        let curr_in = inside(curr_screen);
+        let prev_in = inside(prev_screen);
         if curr_in {
             if !prev_in {
-                out.push(intersect(prev, curr));
+                let t = t_at(prev_screen, curr_screen);
+                out.push((
+                    lerp_point(prev_screen, curr_screen, t),
+                    lerp_point(prev_local, curr_local, t),
+                ));
             }
-            out.push(curr);
+            out.push((curr_screen, curr_local));
         } else if prev_in {
-            out.push(intersect(prev, curr));
+            let t = t_at(prev_screen, curr_screen);
+            out.push((
+                lerp_point(prev_screen, curr_screen, t),
+                lerp_point(prev_local, curr_local, t),
+            ));
         }
     }
     out
 }
 
-/// Where segment `a`-`b` crosses the vertical line `x = at_x`.
-fn lerp_at_x(a: Point, b: Point, at_x: f32) -> Point {
-    let t = (at_x - a.x) / (b.x - a.x);
-    Point::new(at_x, a.y + t * (b.y - a.y))
+/// How far, as a fraction of segment `a`-`b`, the vertical line `x = at_x`
+/// crosses it. Only ever called (via [`clip_polygon_edge`]) when `a`/`b`
+/// are on opposite sides of `at_x`, so the denominator is never zero.
+fn lerp_t_at_x(a: Point, b: Point, at_x: f32) -> f32 {
+    (at_x - a.x) / (b.x - a.x)
 }
 
-/// Where segment `a`-`b` crosses the horizontal line `y = at_y`.
-fn lerp_at_y(a: Point, b: Point, at_y: f32) -> Point {
-    let t = (at_y - a.y) / (b.y - a.y);
-    Point::new(a.x + t * (b.x - a.x), at_y)
+/// How far, as a fraction of segment `a`-`b`, the horizontal line
+/// `y = at_y` crosses it. Same never-zero-denominator guarantee as
+/// [`lerp_t_at_x`].
+fn lerp_t_at_y(a: Point, b: Point, at_y: f32) -> f32 {
+    (at_y - a.y) / (b.y - a.y)
+}
+
+/// Linear interpolation between `a` and `b` at fraction `t`.
+fn lerp_point(a: Point, b: Point, t: f32) -> Point {
+    Point::new(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))
 }
 
 /// Pre-#481 fallback for direct callers of the public `tessellate_*` API
@@ -718,13 +814,17 @@ fn push_quad(triangles: &mut Vec<GuiTriangle>, rect: Rect, color: Color, aa: Qua
     let bottom_right = Point::new(rect.width_end(), rect.height_end());
     triangles.push(GuiTriangle {
         points: [top_left, top_right, bottom_right],
+        local_points: [top_left, top_right, bottom_right],
         color,
         aa,
+        opacity: 1.0,
     });
     triangles.push(GuiTriangle {
         points: [top_left, bottom_right, bottom_left],
+        local_points: [top_left, bottom_right, bottom_left],
         color,
         aa,
+        opacity: 1.0,
     });
 }
 
@@ -1851,5 +1951,290 @@ mod tests {
                 }
             }
         }
+    }
+
+    // #267 review follow-up: the public ADR-0006 escape hatch
+    // (`tessellate_scene`/`WgpuRenderer::tessellate`) used to skip
+    // `PushTransform`/`PopTransform` outright, so a direct caller always
+    // saw untransformed, full-size geometry no matter what the scene's
+    // own transform scopes said — a real divergence from what the GPU
+    // dispatchers draw for the identical scene, since those apply the
+    // transform downstream of their own `tessellate_primitives_with_scale`
+    // call. These tests exercise the fix entirely on the CPU, with no GPU
+    // adapter needed: a scene built with `Scene::push_transform`/
+    // `pop_transform` now bakes that transform directly into
+    // `GuiTriangle::points`.
+
+    #[test]
+    fn transform_scope_at_scale_zero_collapses_every_point_to_the_pivot() {
+        let pivot = crate::Point::new(40.0, 40.0);
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        scene.push_transform(crate::types::NodeTransform {
+            pivot,
+            rotation: 0.0,
+            scale: 0.0,
+            opacity: 1.0,
+        });
+        scene.quad(Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(20.0, 20.0)),
+            fill: Color::rgba(1.0, 0.0, 0.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_transform();
+
+        let triangles = tessellate_scene(&scene);
+        assert!(!triangles.is_empty(), "a quad must still tessellate to real geometry even under scale 0.0 — only its *baked position* collapses, not its existence");
+        for t in &triangles {
+            for p in t.points {
+                assert_eq!(
+                    (p.x, p.y),
+                    (pivot.x, pivot.y),
+                    "every baked point under an active scale-0.0 transform must collapse to the pivot, matching what the real GPU dispatchers render for the same scene"
+                );
+            }
+            // `local_points` must still carry the real, untransformed
+            // geometry — the SDF reference frame survives the collapse
+            // even though the baked screen position doesn't.
+            assert_ne!(
+                t.local_points[0], t.local_points[1],
+                "local_points must keep the quad's real local shape, not also collapse to a point"
+            );
+        }
+    }
+
+    #[test]
+    fn transform_scope_at_scale_two_bakes_the_affine_into_points_exactly() {
+        let pivot = crate::Point::new(5.0, 5.0);
+        let node_transform = crate::types::NodeTransform {
+            pivot,
+            rotation: 0.0,
+            scale: 2.0,
+            opacity: 1.0,
+        };
+        let affine = crate::types::Affine2::around_pivot(pivot, 0.0, 2.0);
+
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        scene.push_transform(node_transform);
+        scene.quad(Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0)),
+            fill: Color::rgba(0.0, 1.0, 0.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_transform();
+
+        let transformed = tessellate_scene(&scene);
+        let untransformed = tessellate_scene(&{
+            let mut s = Scene::new(Size::new(100.0, 100.0));
+            s.quad(Quad {
+                rect: Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0)),
+                fill: Color::rgba(0.0, 1.0, 0.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+            s
+        });
+
+        assert_eq!(transformed.len(), untransformed.len());
+        for (t, u) in transformed.iter().zip(untransformed.iter()) {
+            assert_eq!(
+                t.local_points, u.points,
+                "local_points must match an untransformed tessellation of the same quad exactly"
+            );
+            for i in 0..3 {
+                let expected = affine.apply(t.local_points[i]);
+                assert_eq!(
+                    t.points[i], expected,
+                    "baked points[{i}] must equal affine.apply(local_points[{i}]) exactly"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ancestor_clip_pushed_outside_a_scale_scope_still_narrows_in_screen_space() {
+        // The clip is pushed *before* (outside) the transform scope, in the
+        // outer frame — a `ScrollArea` wrapping a `set_scale` child is
+        // exactly this shape. The child quad's local rect is small (so it
+        // sits entirely inside the clip rect if tested in local space,
+        // the pre-fix bug), but scales up to massively overflow the clip
+        // rect in screen space once the active transform is applied.
+        let clip_rect = Rect::new(Point::new(0.0, 0.0), Size::new(3.0, 3.0));
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        scene.push_clip(clip_rect);
+        scene.push_transform(crate::types::NodeTransform {
+            pivot: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            scale: 10.0,
+            opacity: 1.0,
+        });
+        scene.quad(Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(1.0, 1.0)),
+            fill: Color::rgba(1.0, 1.0, 0.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_transform();
+        scene.pop_clip();
+
+        let triangles = tessellate_scene(&scene);
+        assert!(!triangles.is_empty());
+        for t in &triangles {
+            for p in t.points {
+                assert!(
+                    p.x >= clip_rect.origin.x - 1e-4
+                        && p.x <= clip_rect.width_end() + 1e-4
+                        && p.y >= clip_rect.origin.y - 1e-4
+                        && p.y <= clip_rect.height_end() + 1e-4,
+                    "baked point {p:?} escapes the ancestor clip rect {clip_rect:?} — \
+                     clipping must narrow in screen space, against where the scaled \
+                     geometry actually lands, not the quad's small pre-scale local rect"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn clip_pushed_inside_a_scale_scope_is_bounded_by_the_transformed_rect() {
+        // Here the clip is pushed *inside* the transform scope — `PushClip`
+        // itself must map its own rect through the active transform before
+        // narrowing, so this clip ends up bounding the same screen-space
+        // region a GPU scissor rect built from the same scene would.
+        let local_clip = Rect::new(Point::new(0.0, 0.0), Size::new(2.0, 2.0));
+        let scale = 5.0;
+        let screen_clip = crate::types::Affine2::around_pivot(Point::new(0.0, 0.0), 0.0, scale)
+            .transform_rect_bounds(local_clip);
+
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        scene.push_transform(crate::types::NodeTransform {
+            pivot: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            scale,
+            opacity: 1.0,
+        });
+        scene.push_clip(local_clip);
+        scene.quad(Quad {
+            rect: Rect::new(Point::new(-10.0, -10.0), Size::new(40.0, 40.0)),
+            fill: Color::rgba(0.2, 0.4, 0.8, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_clip();
+        scene.pop_transform();
+
+        let triangles = tessellate_scene(&scene);
+        assert!(!triangles.is_empty());
+        for t in &triangles {
+            for p in t.points {
+                assert!(
+                    p.x >= screen_clip.origin.x - 1e-4
+                        && p.x <= screen_clip.width_end() + 1e-4
+                        && p.y >= screen_clip.origin.y - 1e-4
+                        && p.y <= screen_clip.height_end() + 1e-4,
+                    "baked point {p:?} escapes the transformed clip bound {screen_clip:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_transform_scopes_compose_their_affine_and_opacity() {
+        let outer = crate::types::NodeTransform {
+            pivot: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            scale: 2.0,
+            opacity: 1.0,
+        };
+        let inner = crate::types::NodeTransform {
+            pivot: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            scale: 3.0,
+            opacity: 0.5,
+        };
+        let expected = ActiveTransform::IDENTITY
+            .compose_local(outer)
+            .compose_local(inner);
+
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        scene.push_transform(outer);
+        scene.push_transform(inner);
+        scene.quad(Quad {
+            rect: Rect::new(Point::new(1.0, 1.0), Size::new(2.0, 2.0)),
+            fill: Color::rgba(1.0, 1.0, 1.0, 1.0),
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        });
+        scene.pop_transform();
+        scene.pop_transform();
+
+        let triangles = tessellate_scene(&scene);
+        assert!(!triangles.is_empty());
+        for t in &triangles {
+            assert_eq!(
+                t.opacity, expected.opacity,
+                "composed opacity must multiply both scopes'"
+            );
+            for i in 0..3 {
+                assert_eq!(
+                    t.points[i],
+                    expected.affine.apply(t.local_points[i]),
+                    "baked points[{i}] must match the two scopes' composed affine"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn opacity_on_a_fillstroke_quad_never_touches_color_or_stroke_color() {
+        // Round 6's own hard-won rule: folding opacity into `color.a`/
+        // `stroke_color.a` directly is exact for `QuadAA::None`/`Fill`, but
+        // wrong for `FillStroke`, whose fill-over-stroke compositing is
+        // non-linear in its two input alphas. A transform scope's opacity
+        // must stay a separate multiplier, not get baked into either color.
+        let fill = Color::rgba(0.8, 0.2, 0.1, 1.0);
+        let stroke_color = Color::rgba(0.0, 0.0, 0.0, 1.0);
+
+        let mut scene = Scene::new(Size::new(100.0, 100.0));
+        scene.push_transform(crate::types::NodeTransform {
+            pivot: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            scale: 1.0,
+            opacity: 0.5,
+        });
+        scene.quad(Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(20.0, 20.0)),
+            fill,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: Some(Stroke {
+                color: stroke_color,
+                width: 2.0,
+            }),
+        });
+        scene.pop_transform();
+
+        let triangles = tessellate_scene(&scene);
+        let mut saw_fill_stroke = false;
+        for t in &triangles {
+            assert_eq!(
+                t.opacity, 0.5,
+                "the active transform's opacity must land on every triangle, unmixed into color"
+            );
+            assert_eq!(t.color, fill, "color must stay exactly as authored");
+            if let QuadAA::FillStroke {
+                stroke_color: sc, ..
+            } = t.aa
+            {
+                saw_fill_stroke = true;
+                assert_eq!(
+                    sc, stroke_color,
+                    "stroke_color must stay exactly as authored"
+                );
+            }
+        }
+        assert!(
+            saw_fill_stroke,
+            "a zero-radius quad with a stroke must route through QuadAA::FillStroke (Round 6's fix)"
+        );
     }
 }

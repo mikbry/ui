@@ -434,6 +434,18 @@ pub fn walk_tree(
     let Some(root) = tree.get(tree.root()) else {
         return stats;
     };
+    // #267 review follow-up: the root's own `transform.opacity` (settable
+    // via `AppTree::set_opacity(tree.root(), ...)`, same as any other
+    // node) used to be silently dropped here — this function always
+    // seeded the cascade at `1.0` regardless of what the root itself
+    // carried, so a root-only opacity change rendered fully visible
+    // console output while wgpu/web both dimmed. Seeding with the root's
+    // own opacity instead makes it cascade into every descendant exactly
+    // the way any other ancestor's opacity already does (see
+    // `walk_children`'s own doc on `ancestor_opacity`) — rotation/scale
+    // stay the documented no-ops they always were on this backend (see
+    // `Line::Dimmed`'s own doc: "rotation/scale have no representable
+    // effect in this backend at all").
     walk_children(
         tree,
         &root.children,
@@ -441,7 +453,7 @@ pub fn walk_tree(
         selectables,
         Some(scroll),
         &mut stats,
-        1.0,
+        root.transform.opacity,
     );
     stats
 }
@@ -935,6 +947,37 @@ mod tests {
             layout,
             vec![
                 Line::Dimmed(Box::new(Line::Body("hp: 10".into()))),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_dims_every_line_when_the_root_itself_has_opacity_below_identity() {
+        // #267 review follow-up: `set_opacity` on `tree.root()` is the
+        // literal repro the review named ("accepting the call while
+        // silently ignoring it is the bug") — before this fix, `walk_tree`
+        // always seeded its cascade at `1.0` regardless of what the root
+        // itself carried, so this produced the exact same plain `Line`s as
+        // `walk_tree_does_not_dim_a_default_opacity_text_node` above, even
+        // though wgpu/web both dim a root-opacity scene. The root's own
+        // opacity must now cascade exactly like any other ancestor's.
+        let mut app = Mikui::new().child(Text::new("hp: 100"));
+        let root_id = app.tree().root();
+        assert!(app.tree_mut().set_opacity(root_id, 0.0));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(
+            layout,
+            vec![
+                Line::Dimmed(Box::new(Line::Body("hp: 100".into()))),
                 Line::Spacer,
             ]
         );

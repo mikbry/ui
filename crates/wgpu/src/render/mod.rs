@@ -2599,28 +2599,34 @@ impl Vertex {
 ///
 /// #496: also lowers each triangle's [`QuadAA`] into the SDF attributes
 /// `fs_ui_triangles`/`fs_ui_triangles_encode_srgb` test against — `local_pos`
-/// is computed per vertex (`point` relative to the SDF reference rect's own
-/// origin), everything else is constant across a shape's vertices.
+/// is computed per vertex (`local_point` relative to the SDF reference
+/// rect's own origin), everything else is constant across a shape's
+/// vertices.
 /// `transform` (#267) is the composed rotation/scale/opacity active for
 /// every triangle in `triangles` (`None` for an untransformed caller, same
-/// as every pre-#267 call site). It is applied here, rather than earlier in
-/// `tessellation.rs`, deliberately *after* `local_pos`/`rect_size` are
-/// derived from the untransformed `point` below: those feed the rounded-
-/// rect SDF anti-aliasing test, which must stay in the shape's own local
-/// space regardless of how the shape is rotated/scaled on screen — rotating
-/// `point` first (and so, transitively, `local_pos`) would make a rotated
-/// rounded corner's SDF test compare against the wrong local coordinates.
-/// Rotation/scale is applied in logical-pixel space (`transform.affine`),
-/// never in NDC — NDC's x/y axes are independently rescaled by `width`/
-/// `height`, so rotating there would shear a non-square viewport. Opacity is
-/// carried as its own `Vertex::opacity` field, deliberately *not*
-/// pre-multiplied into `color`/`stroke_color`'s own alpha here —
-/// `ui_triangles.wgsl`'s `aa_mode == 2.0` fill+stroke combine is non-linear
-/// in its two input alphas, so scaling them independently before
-/// compositing would not scale the composited result by the same factor
-/// (see that shader's `VertexInput::opacity` doc for the exact repro). The
-/// shader applies `opacity` to its own final composited alpha instead,
-/// which is exact for every `aa_mode`.
+/// as every pre-#267 call site) — the real GPU dispatchers' own case, one
+/// shared value for a whole `RenderCommand` range, applied here to
+/// `GuiTriangle::points`. A triangle tessellated by the ADR-0006 escape
+/// hatch inside its *own* active transform scope (#267 review follow-up)
+/// instead arrives with that transform already baked into `points` (see
+/// that field's own doc) — `transform` here is `None` for that caller, so
+/// `position_point` below is just `point`, unchanged. `local_pos` is
+/// derived from `GuiTriangle::local_points`, never `points`, deliberately:
+/// those feed the rounded-rect SDF anti-aliasing test, which must stay in
+/// the shape's own local space regardless of how the shape is rotated/
+/// scaled on screen — reading it from a rotated `points` instead would make
+/// a rotated rounded corner's SDF test compare against the wrong local
+/// coordinates. Rotation/scale is applied in logical-pixel space
+/// (`transform.affine`), never in NDC — NDC's x/y axes are independently
+/// rescaled by `width`/`height`, so rotating there would shear a
+/// non-square viewport. Opacity is carried as its own `Vertex::opacity`
+/// field, deliberately *not* pre-multiplied into `color`/`stroke_color`'s
+/// own alpha here — `ui_triangles.wgsl`'s `aa_mode == 2.0` fill+stroke
+/// combine is non-linear in its two input alphas, so scaling them
+/// independently before compositing would not scale the composited result
+/// by the same factor (see that shader's `VertexInput::opacity` doc for the
+/// exact repro). The shader applies `opacity` to its own final composited
+/// alpha instead, which is exact for every `aa_mode`.
 pub(crate) fn gui_vertices(
     triangles: &[GuiTriangle],
     width: f32,
@@ -2629,13 +2635,22 @@ pub(crate) fn gui_vertices(
 ) -> Vec<Vertex> {
     let width = width.max(1.0);
     let height = height.max(1.0);
-    let opacity = transform.map_or(1.0, |t| t.opacity);
+    let outer_opacity = transform.map_or(1.0, |t| t.opacity);
     triangles
         .iter()
         .flat_map(|triangle| {
             let color = triangle.color.to_linear_rgba();
             let aa = triangle.aa;
-            triangle.points.into_iter().map(move |point| {
+            // `triangle.opacity` (#267 review follow-up) is the ADR-0006
+            // escape hatch's own per-triangle case, `1.0` for every
+            // pre-#267 triangle and every real-GPU-dispatcher triangle —
+            // composed with `outer_opacity` rather than replacing it, so
+            // either source (or, in principle, both at once) lands
+            // correctly on the final vertex.
+            let opacity = triangle.opacity * outer_opacity;
+            (0..3).map(move |i| {
+                let point = triangle.points[i];
+                let local_point = triangle.local_points[i];
                 let (rect, radii, stroke_width, stroke_color, aa_mode) = match aa {
                     QuadAA::None => (None, CornerRadii::all(0.0), 0.0, [0.0; 4], 0.0),
                     QuadAA::Fill { rect, radii } => (Some(rect), radii, 0.0, [0.0; 4], 1.0),
@@ -2653,7 +2668,7 @@ pub(crate) fn gui_vertices(
                     ),
                 };
                 let local_pos = match rect {
-                    Some(rect) => [point.x - rect.origin.x, point.y - rect.origin.y],
+                    Some(rect) => [local_point.x - rect.origin.x, local_point.y - rect.origin.y],
                     None => [0.0, 0.0],
                 };
                 let rect_size = match rect {
@@ -2665,7 +2680,7 @@ pub(crate) fn gui_vertices(
                 // shape's own unrotated local space (see this function's
                 // own doc comment).
                 let position_point = match transform {
-                    Some(transform) => transform.affine.apply(point),
+                    Some(t) => t.affine.apply(point),
                     None => point,
                 };
                 Vertex {
@@ -3475,11 +3490,17 @@ mod tests {
                 crate::Point::new(10.0, 0.0),
                 crate::Point::new(0.0, 10.0),
             ],
+            local_points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
             color: crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
             aa: crate::types::QuadAA::Fill {
                 rect,
                 radii: crate::types::CornerRadii::all(2.0),
             },
+            opacity: 1.0,
         };
         let without = gui_vertices(&[triangle], 100.0, 100.0, None);
         let transform = crate::types::ActiveTransform {
@@ -3545,6 +3566,11 @@ mod tests {
                 crate::Point::new(10.0, 0.0),
                 crate::Point::new(0.0, 10.0),
             ],
+            local_points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
             color: crate::Color::rgba(0.8, 0.4, 0.2, 1.0),
             aa: QuadAA::FillStroke {
                 rect: crate::Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(10.0, 10.0)),
@@ -3552,6 +3578,7 @@ mod tests {
                 stroke_color: crate::Color::rgba(0.1, 0.1, 0.1, 1.0),
                 stroke_width: 2.0,
             },
+            opacity: 1.0,
         };
         let transform = crate::types::ActiveTransform {
             affine: crate::types::Affine2::IDENTITY,
@@ -3850,8 +3877,14 @@ mod tests {
                 crate::Point::new(50.0, 20.0),
                 crate::Point::new(10.0, 50.0),
             ],
+            local_points: [
+                crate::Point::new(10.0, 20.0),
+                crate::Point::new(50.0, 20.0),
+                crate::Point::new(10.0, 50.0),
+            ],
             color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
             aa: QuadAA::Fill { rect, radii },
+            opacity: 1.0,
         };
         let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
 
@@ -3882,6 +3915,11 @@ mod tests {
                 crate::Point::new(20.0, 0.0),
                 crate::Point::new(0.0, 20.0),
             ],
+            local_points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(20.0, 0.0),
+                crate::Point::new(0.0, 20.0),
+            ],
             color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
             aa: QuadAA::FillStroke {
                 rect,
@@ -3889,6 +3927,7 @@ mod tests {
                 stroke_color: crate::Color::rgba(0.0, 0.0, 1.0, 1.0),
                 stroke_width: 1.5,
             },
+            opacity: 1.0,
         };
         let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
         for v in &vertices {

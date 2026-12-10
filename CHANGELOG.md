@@ -359,7 +359,7 @@ breaking changes can land on minor bumps).
   pre-multiplying is only exact for a plain fill; a combined fill+stroke
   quad's "stroke over fill" compositing is non-linear in its two input
   alphas, so scaling them independently before compositing does not scale
-  the result by the same factor. **Review follow-up, three more bugs:**
+  the result by the same factor. **Review follow-up, five more bugs:**
   (1) a sharp-cornered (zero-radius) `Quad`'s fill and stroke used to draw
   as separate hard-edged geometry sharing the fill's own outer boundary —
   two independently alpha-blended draws of that shared border compounded a
@@ -402,7 +402,54 @@ breaking changes can land on minor bumps).
   regardless of scale or device pixel ratio — no CPU-side change, since
   `local_pos`/`rect_size` already stay in the box's own unscaled local
   space for the SDF's sign test to stay correct under rotation.
-  **Disclosed, not fixed (unrelated to any of the three bugs above,
+  (4) `tessellation.rs`'s public, documented ADR-0006 "escape hatch"
+  (`tessellate_scene`/`tessellate_scene_with_text`/`tessellate_primitives`/
+  `WgpuRenderer::tessellate`) used to skip `Primitive::PushTransform`/
+  `PopTransform` outright, so a host calling it directly on a transformed
+  scene always got back full-size, untransformed geometry — a real
+  divergence from what the real GPU dispatchers draw for the identical
+  scene (a quad inside a `set_scale(node, 0.0)` scope rendered at its full
+  original size instead of collapsing). Fixed by giving this entry point
+  its own internal transform stack, driven through the same
+  `render::apply_transform_primitive`/`apply_clip_primitive` the real
+  dispatchers already use, so composition order can't drift between the
+  two paths. `GuiTriangle` gains `local_points` (the pre-transform
+  coordinates `QuadAA`'s SDF test reads — kept exact under rotation,
+  since baking the transform into `points` never touches this field) and
+  `opacity` (carried separately from `color`/`stroke_color`, for the same
+  non-linear-FillStroke-compositing reason as the base feature's own
+  opacity field, above); `points` itself becomes the final, already-
+  transformed position a host can rasterize directly, with no further
+  transform step of its own needed. A `PushClip`/`PushSelectionPass`
+  pushed inside this entry point's own active transform scope now maps
+  its rect through that transform before narrowing, matching
+  `apply_clip_primitive`'s own axis-aligned-bounding-box precision under
+  rotation, and exact under a pure scale — clipping against the stale,
+  untransformed rect (an earlier cut of this fix) narrowed correctly only
+  for a clip pushed *inside* the same scope it bounds, and silently wrong
+  for the common "ancestor `ScrollArea` clip around a scaled child"
+  shape. (5) A tree's root node accepted `set_rotation`/`set_scale`/
+  `set_opacity` (they operate on any `NodeId`, root included — no
+  special-case excluded it) but the root's own transform was never
+  actually applied on any of the three backends: `mikui-wgpu`'s walker
+  started painting from `root.children` directly, bypassing the
+  push/pop transform bracket every other node goes through;
+  `mikui-web`'s `render_tree` built its top-level wrapper `<div>` with no
+  transform applied to it at all; `mikui-console`'s cascade always seeded
+  at opacity `1.0` regardless of what the root itself carried. Fixed on
+  all three: the wgpu walker now brackets the root's own `walk_children`
+  call exactly like `walk_node` does for any other node, pivoting on the
+  viewport's own center (the root never has a laid-out rect of its own to
+  center on instead — same CSS `transform-origin: 50% 50%` default the
+  web backend already assumes); the web backend applies `transform_css`
+  to the wrapper itself, through the same merge-not-replace helper
+  (`merge_style`, newly extracted from `render_node`'s own inline logic so
+  the merge rule itself can be unit tested natively) that already protects
+  a `NodeKind::Custom` element's own inline style; the console backend
+  seeds its cascade with the root's own `transform.opacity` instead of a
+  hardcoded `1.0` (rotation/scale stay the documented no-ops they always
+  were there).
+  **Disclosed, not fixed (unrelated to any of the five bugs above,
   pre-existing, out of this round's scope):** a
   default-themed `Card`'s `slug`-feature chrome (#141) pushes its fill and
   border as two separate `PlacedVectorPath`s whose outer contours

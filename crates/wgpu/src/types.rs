@@ -543,7 +543,30 @@ pub struct Scene {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GuiTriangle {
+    /// The position a renderer actually rasterizes — screen/scene pixel
+    /// space, with any active [`ActiveTransform`] already baked in. Equal
+    /// to `local_points` for every pre-#267 triangle and every triangle
+    /// either real GPU dispatcher (`render::mod.rs::Renderer::render`/
+    /// `render::embedded::EmbeddedRenderer::render_into`) produces, since
+    /// their own active transform is applied later, externally, by
+    /// `render::gui_vertices`'s own `transform` parameter — this field and
+    /// `local_points` only diverge for a triangle the ADR-0006 escape
+    /// hatch (`tessellate_scene`/`tessellate_scene_with_text`/
+    /// `tessellate_primitives`, or `tessellate_primitives_with_scale`
+    /// directly) tessellated from a scene with an active
+    /// `Primitive::PushTransform` scope (#267 review follow-up): that
+    /// path's own internal transform stack bakes the transform in here
+    /// directly, so a host reading `points` with no further transform
+    /// step sees exactly what the real GPU dispatchers would draw for the
+    /// same scene.
     pub points: [Point; 3],
+    /// This triangle's pre-transform coordinates — the same frame `aa`'s
+    /// `rect`/`radii` (when present) are in, and the frame `gui_vertices`
+    /// derives the SDF's `local_pos` from. Exact under rotation: baking
+    /// `points` above never touches this field, so a rotated rounded
+    /// corner's SDF test always compares against its own true local
+    /// coordinates, never a rotated approximation of them.
+    pub local_points: [Point; 3],
     pub color: Color,
     /// Analytic coverage-based anti-aliasing this triangle's fragments are
     /// tested against (#496) — `None` for every triangle that isn't a
@@ -551,17 +574,33 @@ pub struct GuiTriangle {
     /// straight/zero-radius quad edges), which already render crisp
     /// axis-aligned edges with no curve to alias.
     pub aa: QuadAA,
+    /// This triangle's own opacity multiplier, `1.0` unless the ADR-0006
+    /// escape hatch tessellated it inside an active transform scope with
+    /// `opacity < 1.0` (#267 review follow-up). Deliberately carried
+    /// separately from `color`/`aa`'s own `stroke_color`, never folded
+    /// into either one's alpha: that would be exact for `QuadAA::None`/
+    /// `Fill`, but wrong for `FillStroke`, whose fill-over-stroke
+    /// compositing is non-linear in its two input alphas (see
+    /// `ui_triangles.wgsl`'s own `VertexInput::opacity` doc for the exact
+    /// repro this would reintroduce — the same Round 6 rule `render::
+    /// gui_vertices`'s own `opacity` parameter already follows for the
+    /// real GPU dispatchers' case).
+    pub opacity: f32,
 }
 
 impl GuiTriangle {
-    /// A plain flat-color triangle with no SDF coverage test — the common
-    /// case every call site outside `tessellation::push_rounded_rect_fill`/
-    /// `push_rounded_rect_fill_and_stroke` wants.
+    /// A plain flat-color triangle with no SDF coverage test and no active
+    /// transform — the common case every call site outside
+    /// `tessellation::push_rounded_rect_fill`/
+    /// `push_rounded_rect_fill_and_stroke`/`tessellate_primitives_with_scale`
+    /// itself wants.
     pub fn solid(points: [Point; 3], color: Color) -> Self {
         Self {
             points,
+            local_points: points,
             color,
             aa: QuadAA::None,
+            opacity: 1.0,
         }
     }
 }

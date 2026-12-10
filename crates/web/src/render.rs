@@ -176,6 +176,20 @@ pub fn render_tree(
         let element = render_node(tree, *child_id, document, registry, owner)?;
         wrapper.append_child(&element)?;
     }
+    // #267 review follow-up: the root's own `transform` was accepted by
+    // `set_rotation`/`set_scale`/`set_opacity` but never rendered — this
+    // wrapper is the one DOM element that owns *every* one of the root's
+    // children, so it is this backend's own equivalent of `render_node`'s
+    // per-node `transform_css` application, below. Always a freshly
+    // created element with only `wrapper_class` set so far, so
+    // `merge_style`'s "append, don't replace" rule never actually has
+    // anything to merge with here — called anyway, for the same reason
+    // `render_node` always does: a caller that one day passes an
+    // already-styled wrapper must not get silently clobbered.
+    if let Some(css) = transform_css(&root.transform) {
+        let style = merge_style(wrapper.get_attribute("style").as_deref(), css);
+        wrapper.set_attribute("style", &style)?;
+    }
     Ok(wrapper)
 }
 
@@ -310,17 +324,7 @@ fn render_node(
     // those declarations out the moment the node's transform went
     // non-identity.
     if let Some(css) = transform_css(&node.transform) {
-        let style = match element.get_attribute("style") {
-            Some(existing) if !existing.is_empty() => {
-                let separator = if existing.trim_end().ends_with(';') {
-                    " "
-                } else {
-                    "; "
-                };
-                format!("{existing}{separator}{css}")
-            }
-            _ => css,
-        };
+        let style = merge_style(element.get_attribute("style").as_deref(), css);
         element.set_attribute("style", &style)?;
     }
     Ok(element)
@@ -782,6 +786,29 @@ fn sync_segmented_select(
     ctx.drain_emitted();
 }
 
+/// Append `css` to `existing`'s own `style` attribute value rather than
+/// replacing it outright (#267 review follow-up) — both `render_node`
+/// (above) and `render_tree`'s own root-transform application share this,
+/// since each can hand back an element that already carries a `style`
+/// attribute the new declaration must not clobber. Extracted as pure Rust,
+/// with no `Document`/`Element` of its own, specifically so this merge rule
+/// can be unit tested natively — unlike the DOM-touching call sites around
+/// it (see `tests::` module doc for why those need `tests/web_smoke.rs`'s
+/// `wasm_bindgen_test` harness instead).
+fn merge_style(existing: Option<&str>, css: String) -> String {
+    match existing {
+        Some(existing) if !existing.is_empty() => {
+            let separator = if existing.trim_end().ends_with(';') {
+                " "
+            } else {
+                "; "
+            };
+            format!("{existing}{separator}{css}")
+        }
+        _ => css,
+    }
+}
+
 /// Build `id`'s inline `style` attribute value for its `#267`
 /// rotation/scale/opacity (`None` for the identity transform every node
 /// starts with) — the one deliberate exception to this module's "styling
@@ -924,6 +951,51 @@ mod transform_css_tests {
         assert_eq!(
             transform_css(&t),
             Some("transform: rotate(-0.5rad);".to_string())
+        );
+    }
+}
+
+#[cfg(test)]
+mod merge_style_tests {
+    use super::merge_style;
+
+    #[test]
+    fn no_existing_style_returns_the_new_css_verbatim() {
+        assert_eq!(
+            merge_style(None, "opacity:0.5;".to_string()),
+            "opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn empty_existing_style_returns_the_new_css_verbatim() {
+        assert_eq!(
+            merge_style(Some(""), "opacity:0.5;".to_string()),
+            "opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_without_a_trailing_semicolon_gets_a_separating_semicolon() {
+        assert_eq!(
+            merge_style(Some("color: red"), "opacity:0.5;".to_string()),
+            "color: red; opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_with_a_trailing_semicolon_gets_only_a_space() {
+        assert_eq!(
+            merge_style(Some("color: red;"), "opacity:0.5;".to_string()),
+            "color: red; opacity:0.5;"
+        );
+    }
+
+    #[test]
+    fn existing_style_with_trailing_whitespace_after_the_semicolon_is_still_detected() {
+        assert_eq!(
+            merge_style(Some("color: red;  "), "opacity:0.5;".to_string()),
+            "color: red;   opacity:0.5;"
         );
     }
 }
