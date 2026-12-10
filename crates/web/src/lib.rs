@@ -58,6 +58,7 @@ pub mod app;
 pub mod canvas;
 pub mod components;
 pub mod high_level;
+pub mod platform;
 pub mod prelude;
 pub mod render;
 pub mod renderer;
@@ -66,6 +67,12 @@ pub mod utils;
 pub use app::WebApp;
 pub use components::{WebButton, WebToggle};
 pub use high_level::Mikui;
+// A real `mikui_core::platform::PlatformHost` backed by `navigator.clipboard`
+// / `navigator.share` (#220) — see `platform`'s own module doc. Not part of
+// the "five-module shape" list above: it's a standalone, application-wired
+// type (same role `platform`'s own doc shows), not a per-component backend
+// projection.
+pub use platform::WebPlatformHost;
 // `ThemeSelector` was removed in Sprint 4 (issue #51) — the v0.4.x version
 // implemented `WebRenderable` directly, which the runtime substrate
 // rewrite obsoleted. Restoring it as a real component that lowers through
