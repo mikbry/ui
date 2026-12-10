@@ -1,16 +1,23 @@
-//! First real consumer of `mikui-conformance` (#591): runs
-//! `mikui_wgpu::conformance::conformance_snapshot` (#577) over a fixture
-//! tree and turns its own module doc's prose gap list — "`TextField`
-//! (idle or otherwise), every `hover:`/`active:`/`focus:` override, and
-//! `Text`/`TextField` color" — into a [`mikui_conformance::KnownGaps`]
-//! manifest that's actually checked, instead of only documented.
+//! A `mikui-conformance` (#591) consumer that tracks
+//! `mikui_wgpu::conformance::conformance_snapshot` (#577)'s own *extraction
+//! coverage* — not an external-oracle comparison; `conformance_snapshot`
+//! resolves theme values against `mikui-wgpu`'s own `WgpuTheme`, so there
+//! is no outside ground truth here to pin, only "does this node kind's
+//! theme get attached at all". It turns `conformance.rs`'s own module
+//! doc's prose gap list — "`TextField` (idle or otherwise), every
+//! `hover:`/`active:`/`focus:` override, and `Text`/`TextField` color" —
+//! into a [`mikui_conformance::KnownGaps`] manifest that's actually
+//! checked, instead of only documented.
 //!
 //! Each case below asserts one `NodeSnapshot::theme` field is resolved (a
 //! pass) or left unset (a tracked gap). If a future change resolves one of
 //! the gaps listed here, this test fails with a "stale known gaps" error
 //! until the corresponding entry is removed from `known_gaps()` below —
 //! #591's anti-silent-rot half, same discipline as pretext's own
-//! known-failing-case list.
+//! known-failing-case list. See `crates/style/src/tokens.rs`'s
+//! `light_and_dark_tokens_as_a_mikui_conformance_report_has_no_known_gaps`
+//! for this crate's other consumer, which does pin a real external oracle
+//! (`examples/shadcn-parity/tokens.css`).
 
 use mikui_conformance::{CaseResult, KnownGaps, Oracle, Report};
 use mikui_core::components::{Button, Card, Mikui, Text as CoreText, TextField, View};
@@ -121,9 +128,9 @@ fn build_report() -> Report {
 
     Report::new(
         Oracle {
-            id: "wgpu-theme-resolution",
+            id: "wgpu-conformance-snapshot-coverage",
             version: "mikui-wgpu WgpuTheme::default()",
-            source: "crates/wgpu/src/theme.rs",
+            source: "crates/wgpu/src/conformance.rs",
         },
         cases,
     )

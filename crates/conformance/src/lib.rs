@@ -14,11 +14,18 @@
 //! mikui already has two independently-invented, ad hoc instances of this
 //! exact shape:
 //!
-//! - `mikui-style`'s `tokens_css_drift` test (#548, `crates/style/src/
-//!   tokens.rs`): pins `examples/shadcn-parity/tokens.css` (a hand-vendored
-//!   real shadcn/ui file) as the oracle, parses it as the extraction step,
-//!   and diffs it against `ColorTokens::light()`/`dark()` in both
-//!   directions.
+//! - `mikui-style`'s `light_matches_pinned_tokens_css_root_block` /
+//!   `dark_matches_pinned_tokens_css_dark_block` tests (#548, `crates/
+//!   style/src/tokens.rs`): pin `examples/shadcn-parity/tokens.css` (a
+//!   hand-vendored real shadcn/ui file) as the oracle, parse it as the
+//!   extraction step, and diff it against `ColorTokens::light()`/`dark()`
+//!   in both directions — pin/extract/compare, no gap tracking (every
+//!   token is expected to match exactly, with no known exceptions). This
+//!   crate adds a second test alongside them,
+//!   `light_and_dark_tokens_as_a_mikui_conformance_report_has_no_known_gaps`,
+//!   that re-runs the same comparison as a [`Report`] checked through
+//!   [`KnownGaps`], proving the harness's types fit a real pinned-file
+//!   oracle, not only #577's own.
 //! - `mikui-wgpu`'s `conformance_snapshot` (#577, `crates/wgpu/src/
 //!   conformance.rs`): extracts computed layout + a bounded slice of
 //!   resolved theme from a real `mikui-layout` pass, attached to a

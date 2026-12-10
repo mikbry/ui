@@ -1128,6 +1128,9 @@ dependencies = [
 [[package]]
 name = "mikui-style"
 version = "0.10.0"
+dependencies = [
+ "mikui-conformance",
+]
 
 [[package]]
 name = "mikui-text"

@@ -25,54 +25,74 @@ impl KnownGaps {
         }
     }
 
-    /// Checks `report` against this manifest in both directions:
+    /// Checks `report` against this manifest, by `case_id` (not by
+    /// position — a `case_id` can appear more than once in a [`Report`],
+    /// e.g. one case per fixture variant sharing a gap) in three
+    /// directions:
     ///
-    /// - a failing case whose `case_id` is **not** listed here is an
-    ///   *unexpected failure* — a real regression, not a known gap;
-    /// - a listed gap whose case **now passes** is a *stale gap* — #591's
-    ///   anti-silent-rot half, the same discipline pretext's known-failing
-    ///   list enforces: a gap list that can only grow, never shrink, stops
-    ///   being trustworthy. Fixing the underlying case must also update
-    ///   this manifest, in the same change.
+    /// - a failing `case_id` that is **not** listed here is an *unexpected
+    ///   failure* — a real regression, not a known gap;
+    /// - a listed gap whose every case **now passes** is a *stale gap* —
+    ///   #591's anti-silent-rot half, the same discipline pretext's
+    ///   known-failing list enforces: a gap list that can only grow, never
+    ///   shrink, stops being trustworthy. Fixing the underlying case must
+    ///   also update this manifest, in the same change.
+    /// - a listed gap whose `case_id` **never appears** in `report` at all
+    ///   is an *orphaned gap* — the fixture/case was renamed or removed out
+    ///   from under the manifest, which would otherwise let that entry sit
+    ///   unchecked forever (the same rot the stale-gap check exists to
+    ///   catch, just from the other side).
     pub fn check(&self, report: &Report) -> Result<(), GapCheckError> {
-        let unexpected_failures: Vec<String> = report
-            .cases
+        let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
+        let mut failing_ids: BTreeSet<&str> = BTreeSet::new();
+        for case in &report.cases {
+            seen_ids.insert(case.case_id.as_str());
+            if !case.passed {
+                failing_ids.insert(case.case_id.as_str());
+            }
+        }
+
+        let unexpected_failures: Vec<String> = failing_ids
             .iter()
-            .filter(|c| !c.passed && !self.reasons.contains_key(c.case_id.as_str()))
-            .map(|c| c.case_id.clone())
+            .filter(|id| !self.reasons.contains_key(**id))
+            .map(|id| id.to_string())
             .collect();
 
-        let passing: BTreeSet<&str> = report
-            .cases
-            .iter()
-            .filter(|c| c.passed)
-            .map(|c| c.case_id.as_str())
-            .collect();
         let stale_gaps: Vec<String> = self
             .reasons
             .keys()
-            .filter(|id| passing.contains(id.as_str()))
+            .filter(|id| seen_ids.contains(id.as_str()) && !failing_ids.contains(id.as_str()))
             .cloned()
             .collect();
 
-        if unexpected_failures.is_empty() && stale_gaps.is_empty() {
+        let orphaned_gaps: Vec<String> = self
+            .reasons
+            .keys()
+            .filter(|id| !seen_ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+
+        if unexpected_failures.is_empty() && stale_gaps.is_empty() && orphaned_gaps.is_empty() {
             Ok(())
         } else {
             Err(GapCheckError {
                 unexpected_failures,
                 stale_gaps,
+                orphaned_gaps,
             })
         }
     }
 }
 
-/// [`KnownGaps::check`]'s failure: a case failed that wasn't a known gap,
-/// a known gap now passes and should be removed from the manifest, or
-/// both.
+/// [`KnownGaps::check`]'s failure: a case failed that wasn't a known gap, a
+/// known gap now passes and should be removed from the manifest, a known
+/// gap's `case_id` no longer appears in the report at all, or any
+/// combination of the three.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GapCheckError {
     pub unexpected_failures: Vec<String>,
     pub stale_gaps: Vec<String>,
+    pub orphaned_gaps: Vec<String>,
 }
 
 impl fmt::Display for GapCheckError {
@@ -89,6 +109,13 @@ impl fmt::Display for GapCheckError {
                 f,
                 "stale known gaps (now passing — remove from the manifest): {:?}",
                 self.stale_gaps
+            )?;
+        }
+        if !self.orphaned_gaps.is_empty() {
+            writeln!(
+                f,
+                "orphaned known gaps (case_id no longer appears in the report — remove from the manifest): {:?}",
+                self.orphaned_gaps
             )?;
         }
         Ok(())
@@ -130,6 +157,7 @@ mod tests {
         let err = gaps.check(&report).unwrap_err();
         assert_eq!(err.unexpected_failures, vec!["b".to_string()]);
         assert!(err.stale_gaps.is_empty());
+        assert!(err.orphaned_gaps.is_empty());
     }
 
     #[test]
@@ -139,28 +167,56 @@ mod tests {
         let err = gaps.check(&report).unwrap_err();
         assert_eq!(err.stale_gaps, vec!["b".to_string()]);
         assert!(err.unexpected_failures.is_empty());
+        assert!(err.orphaned_gaps.is_empty());
     }
 
     #[test]
-    fn check_reports_both_kinds_of_mismatch_at_once() {
+    fn check_rejects_a_known_gap_whose_case_id_never_appears() {
+        let report = Report::new(sample_oracle(), vec![CaseResult::pass("a")]);
+        let gaps = KnownGaps::new([("b", "tracked in #1")]);
+        let err = gaps.check(&report).unwrap_err();
+        assert_eq!(err.orphaned_gaps, vec!["b".to_string()]);
+        assert!(err.unexpected_failures.is_empty());
+        assert!(err.stale_gaps.is_empty());
+    }
+
+    #[test]
+    fn check_reports_all_three_kinds_of_mismatch_at_once() {
         let report = Report::new(
             sample_oracle(),
             vec![CaseResult::pass("stale"), CaseResult::fail("new", "drift")],
         );
-        let gaps = KnownGaps::new([("stale", "tracked in #1")]);
+        let gaps = KnownGaps::new([("stale", "tracked in #1"), ("orphaned", "tracked in #2")]);
         let err = gaps.check(&report).unwrap_err();
         assert_eq!(err.unexpected_failures, vec!["new".to_string()]);
         assert_eq!(err.stale_gaps, vec!["stale".to_string()]);
+        assert_eq!(err.orphaned_gaps, vec!["orphaned".to_string()]);
     }
 
     #[test]
-    fn display_mentions_both_sections_when_present() {
+    fn a_known_gap_with_one_failing_and_one_passing_case_of_the_same_id_is_not_stale() {
+        // Two fixture variants can share a `case_id` (one gap, several
+        // cases). As long as at least one instance still fails, the gap is
+        // real — it must not be judged stale just because some other
+        // instance of the same id happens to pass.
+        let report = Report::new(
+            sample_oracle(),
+            vec![CaseResult::pass("b"), CaseResult::fail("b", "still broken")],
+        );
+        let gaps = KnownGaps::new([("b", "tracked in #1")]);
+        assert!(gaps.check(&report).is_ok());
+    }
+
+    #[test]
+    fn display_mentions_all_three_sections_when_present() {
         let err = GapCheckError {
             unexpected_failures: vec!["new".to_string()],
             stale_gaps: vec!["stale".to_string()],
+            orphaned_gaps: vec!["orphaned".to_string()],
         };
         let message = err.to_string();
         assert!(message.contains("unexpected conformance failures"));
         assert!(message.contains("stale known gaps"));
+        assert!(message.contains("orphaned known gaps"));
     }
 }
