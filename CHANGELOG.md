@@ -39,7 +39,26 @@ breaking changes can land on minor bumps).
   fixture (the `component-gallery` example it originally targeted was
   removed in #551/#553), and has no coverage of this example's badge/dot
   content either way; tracked as a follow-up (#604).
-
+- **CI: `fmt`, `clippy`, `test`, and `build-release` now run on `macos-latest`
+  in addition to `ubuntu-latest` (#23).** Follow-up to #17 / #22, which
+  deferred macOS coverage to land the Linux floor first; it pays off most
+  behind the Sprint 2+ renderer work, where platform-specific font/surface/
+  windowing behavior actually diverges from Linux. Each job gains a
+  `strategy.matrix.os: [ubuntu-latest, macos-latest]` axis (`runs-on:
+  ${{ matrix.os }}`); the `test` job's existing package-aware legs move from
+  a flat `include:` list to an object-valued `leg:` dimension crossed with
+  `os:` (36 combinations: 18 legs x 2 OSes) — `include:`'s merge semantics
+  against a sibling base dimension are underspecified/surprising enough to
+  risk silently collapsing or duplicating legs instead of a clean cross
+  product. `mikui-py` is excluded from the new macOS legs (`clippy`'s
+  `--workspace` line, `test`'s `workspace-default` leg, and
+  `build-release`) as a scope decision, not a workaround for an observed
+  failure — `cargo clippy/test/build -p mikui-py` were verified locally on
+  macOS and all succeed with no extra linker config; the issue predates
+  #5's Linux-only re-inclusion of `mikui-py`, and extending that to a
+  second platform is scope this template issue doesn't ask for. Linux
+  coverage of `mikui-py` is unchanged. Windows coverage and reworking the
+  existing Linux jobs beyond what the matrix requires are out of scope.
 - **BREAKING: the Python binding now publishes and imports as plain
   `mikui`, not `mikui-py` / `mikui_py` (#561).** The PyPI distribution name
   (`[project] name` in `crates/py/pyproject.toml`) and the importable
