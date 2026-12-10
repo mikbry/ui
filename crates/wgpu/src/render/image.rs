@@ -32,10 +32,15 @@ pub(crate) struct ImageVertex {
     corner_radius: f32,
     /// Per-node opacity (#267), `1.0` for an untransformed node — multiplied
     /// into the sampled texture's alpha in `image.wgsl`'s fragment stage.
-    /// Rotation/scale, unlike opacity, needs no shader change at all: it is
-    /// applied directly to `position` on the CPU side in [`image_vertices`],
-    /// the same "rotate in pixel space before the NDC map" approach
-    /// `render::gui_vertices` uses for the triangle lane.
+    /// Rotation/scale need no *vertex* change: `position` is rotated/scaled
+    /// directly on the CPU side in [`image_vertices`] (the same "rotate in
+    /// pixel space before the NDC map" approach `render::gui_vertices` uses
+    /// for the triangle lane), while `local_pos`/`rect_size` deliberately
+    /// stay in the box's own unrotated, unscaled local space so the rounded-
+    /// corner SDF's sign test stays correct under either. The SDF's *AA
+    /// ramp width*, unlike its sign test, did need a shader fix (#267 review
+    /// follow-up) — see `image.wgsl`'s `fs_image` for why a fixed local-unit
+    /// ramp blurred/aliased under scale and how `fwidth` corrects it.
     alpha: f32,
 }
 

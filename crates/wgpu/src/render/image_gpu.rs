@@ -22,7 +22,9 @@ use super::image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
 use super::offscreen::OffscreenRenderer;
 use crate::components::image as place_image;
 use crate::theme::ImageStyle;
-use crate::types::{ImageSource as WgpuImageSource, Point, Rect, Scene, Size};
+use crate::types::{
+    ActiveTransform, Affine2, ImageSource as WgpuImageSource, Point, Rect, Scene, Size,
+};
 use mikui_runtime::ImageFit;
 
 const W: u32 = 64;
@@ -131,6 +133,39 @@ fn render_one(
         &WgpuImageSource,
     ) -> wgpu::BindGroup,
 ) -> Vec<u8> {
+    render_one_with_transform(
+        renderer,
+        rect,
+        natural,
+        fit,
+        corner_radius,
+        source,
+        None,
+        resolve,
+    )
+}
+
+/// [`render_one`], plus an active transform (#267 review follow-up) —
+/// `image.wgsl`'s `fs_image` derives its AA feather width from `fwidth`,
+/// which needs a real scale baked into `position` (via `image_vertices`'
+/// own `transform` parameter) to exercise at all. `None` behaves exactly
+/// like [`render_one`].
+#[allow(clippy::too_many_arguments)]
+fn render_one_with_transform(
+    renderer: &OffscreenRenderer,
+    rect: Rect,
+    natural: Size,
+    fit: ImageFit,
+    corner_radius: f32,
+    source: WgpuImageSource,
+    transform: Option<&ActiveTransform>,
+    resolve: impl FnOnce(
+        &mut ImageTextures,
+        &wgpu::Device,
+        &wgpu::Queue,
+        &WgpuImageSource,
+    ) -> wgpu::BindGroup,
+) -> Vec<u8> {
     let mut scene = Scene::new(Size::new(W as f32, H as f32));
     place_image(
         &mut scene,
@@ -157,7 +192,7 @@ fn render_one(
         1,
         textures.bind_group_layout(),
     );
-    let buffer = image_vertex_buffer(renderer.device(), placed, W as f32, H as f32, None);
+    let buffer = image_vertex_buffer(renderer.device(), placed, W as f32, H as f32, transform);
 
     let mut encoder = renderer
         .device()
@@ -468,5 +503,142 @@ fn small_image_with_oversized_radius_clamps_to_a_rounded_shape_not_a_distorted_o
         pixel(&buf, 0, 0)[0..3],
         RED[0..3],
         "the true corner must still be clipped by the (clamped) radius"
+    );
+}
+
+/// #267 review follow-up (bug: scaled-up blur): `fs_image`'s AA feather used
+/// to be a fixed `clamp(0.5 - sdf, 0, 1)` ramp in `local_pos` units — at 8x
+/// scale, 1 local unit covers 8 screen pixels, so a screen pixel well past
+/// the true (scaled) edge could still read inside that oversized ramp.
+///
+/// Box: local rect origin `(3, 3)` size `(4, 4)` (`half_size = (2, 2)`),
+/// corner radius `1.0`, scale `8.0` pivot `(0, 0)` (`Affine2::around_pivot`
+/// with a `(0, 0)` pivot reduces to `screen = 8 * local`). Screen box spans
+/// `(24, 24)..(56, 56)`, screen radius `8`.
+///
+/// Hand-derivation for the fragment centered at screen `(24.5, 24.5)` —
+/// `local_pos = ((24.5, 24.5) - (24, 24)) / 8 = (0.0625, 0.0625)`, centered
+/// `p = local_pos - half_size = (-1.9375, -1.9375)`, `rounded_box_sdf`'s own
+/// `d = abs(p) - half_size + (r, r) = (0.9375, 0.9375)`, `sdf =
+/// length(max(d, 0)) - r + min(max(d.x, d.y), 0) = 0.9375*sqrt(2) - 1 ≈
+/// 0.3258` (just past the true edge). `fwidth(local_pos)` is `1/scale =
+/// 0.125` per axis here, so the fixed fragment's `px = 0.125`:
+/// - old (fixed-unit) ramp: `clamp(0.5 - 0.3258, 0, 1) ≈ 0.174` — a clearly
+///   visible, wrongly-blurred-outward pixel (~17% coverage, matching the
+///   review's own "~25% coverage ~2 screen pixels outside" report).
+/// - new (`fwidth`-scaled) ramp: `clamp(0.5 - 0.3258 / 0.125, 0, 1) = 0`
+///   (`0.3258 / 0.125 ≈ 2.61`, well past the ramp's `[-0.5, 0.5]` range) —
+///   pure background, correctly crisp at the true scaled edge.
+///
+/// `0` is a fixed point of any monotonic color-space encoding, so asserting
+/// a near-zero byte here is robust regardless of whether the target applies
+/// an sRGB OETF on top of the linear blend.
+#[test]
+fn scaled_up_rounded_corner_stays_crisp_not_blurred_outward() {
+    let renderer = harness();
+    let view = solid_color_view(renderer.device(), renderer.queue(), 4, 4, RED);
+    let transform = ActiveTransform {
+        affine: Affine2::around_pivot(Point::new(0.0, 0.0), 0.0, 8.0),
+        opacity: 1.0,
+    };
+    let buf = render_one_with_transform(
+        &renderer,
+        Rect::new(Point::new(3.0, 3.0), Size::new(4.0, 4.0)),
+        Size::new(4.0, 4.0),
+        ImageFit::Cover,
+        1.0,
+        WgpuImageSource::Host(0),
+        Some(&transform),
+        |textures, device, queue, _source| {
+            let handle = textures.register_host_texture(device, &view);
+            textures
+                .resolve(device, queue, &WgpuImageSource::Host(handle))
+                .unwrap()
+                .clone()
+        },
+    );
+    assert!(
+        pixel(&buf, 24, 24)[0] < 10,
+        "a pixel just past the scaled-up corner's true edge must read as \
+         background, not a blurred-outward fringe; got {:?}",
+        pixel(&buf, 24, 24)
+    );
+    // Sanity: the box's own interior is unaffected by the fix.
+    assert_eq!(
+        pixel(&buf, 40, 40),
+        RED,
+        "the scaled-up box's center must still render fully opaque"
+    );
+}
+
+/// #267 review follow-up (bug: scaled-down aliasing): the same fixed-unit
+/// ramp narrows under a sub-1.0 scale instead of widening — at scale `0.1`
+/// the old ramp's full `[-0.5, 0.5]`-local-unit transition covers only
+/// `0.1` screen pixels, so almost every fragment lands fully inside or
+/// fully outside instead of catching a genuine partial-coverage sample,
+/// i.e. a hard aliased edge instead of an antialiased one.
+///
+/// Box: local rect origin `(220, 220)` size `(200, 200)` (`half_size =
+/// (100, 100)`), corner radius `40.0`, scale `0.1` pivot `(0, 0)`. Screen
+/// box spans `(22, 22)..(42, 42)`.
+///
+/// Hand-derivation for the fragment centered at screen `(23.5, 22.5)` —
+/// `local_pos = ((23.5, 22.5) - (22, 22)) / 0.1 = (15, 5)`, centered `p =
+/// (-85, -95)`, `d = abs(p) - half_size + (r, r) = (25, 35)`, `sdf =
+/// length(max(d, 0)) - r + min(max(d.x, d.y), 0) = sqrt(25² + 35²) - 40 ≈
+/// 3.0116` (just past the true edge). `fwidth(local_pos)` is `1/scale = 10`
+/// per axis here, so `px = 10`:
+/// - old (fixed-unit) ramp: `clamp(0.5 - 3.0116, 0, 1) = 0` — already fully
+///   clipped to background at a sub-screen-pixel distance past the edge, no
+///   genuine antialiasing left to see (the aliasing bug).
+/// - new (`fwidth`-scaled) ramp: `clamp(0.5 - 3.0116 / 10, 0, 1) ≈ 0.199` —
+///   a real, non-background partial-coverage sample.
+///
+/// The true linear coverage is comfortably away from either boundary
+/// (`0.199`, not `~0` or `~1`), so it stays a clearly non-background byte
+/// under any monotonic color-space encoding, keeping this robust the same
+/// way the scaled-up test's `0`-boundary case is.
+#[test]
+fn scaled_down_rounded_corner_keeps_a_genuine_aa_fringe_not_a_hard_alias() {
+    let renderer = harness();
+    let view = solid_color_view(renderer.device(), renderer.queue(), 200, 200, RED);
+    let transform = ActiveTransform {
+        affine: Affine2::around_pivot(Point::new(0.0, 0.0), 0.0, 0.1),
+        opacity: 1.0,
+    };
+    let buf = render_one_with_transform(
+        &renderer,
+        Rect::new(Point::new(220.0, 220.0), Size::new(200.0, 200.0)),
+        Size::new(200.0, 200.0),
+        ImageFit::Cover,
+        40.0,
+        WgpuImageSource::Host(0),
+        Some(&transform),
+        |textures, device, queue, _source| {
+            let handle = textures.register_host_texture(device, &view);
+            textures
+                .resolve(device, queue, &WgpuImageSource::Host(handle))
+                .unwrap()
+                .clone()
+        },
+    );
+    assert!(
+        pixel(&buf, 23, 22)[0] > 5,
+        "a pixel just past the scaled-down corner's true edge must show \
+         genuine partial AA coverage, not a hard-aliased jump straight to \
+         background; got {:?}",
+        pixel(&buf, 23, 22)
+    );
+    // Sanity: deep interior is opaque, deep exterior (outside the whole
+    // 20x20 screen box) is pure background.
+    assert_eq!(
+        pixel(&buf, 32, 32),
+        RED,
+        "the scaled-down box's center must still render fully opaque"
+    );
+    assert_eq!(
+        pixel(&buf, 5, 5)[0..3],
+        [0, 0, 0],
+        "well outside the scaled-down box's bbox must stay pure background"
     );
 }

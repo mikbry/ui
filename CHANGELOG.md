@@ -359,7 +359,7 @@ breaking changes can land on minor bumps).
   pre-multiplying is only exact for a plain fill; a combined fill+stroke
   quad's "stroke over fill" compositing is non-linear in its two input
   alphas, so scaling them independently before compositing does not scale
-  the result by the same factor. **Review follow-up, two more bugs:**
+  the result by the same factor. **Review follow-up, three more bugs:**
   (1) a sharp-cornered (zero-radius) `Quad`'s fill and stroke used to draw
   as separate hard-edged geometry sharing the fill's own outer boundary —
   two independently alpha-blended draws of that shared border compounded a
@@ -385,8 +385,25 @@ breaking changes can land on minor bumps).
   pre-#267 caller already shipped), threaded into tessellation alongside
   the `transform` that already reaches `gui_vertices`. `render::shadow`'s
   own analogous device-pixel-ratio-only margin had the identical gap for
-  the same reason and gets the same fix. **Disclosed, not fixed (unrelated
-  to either bug above, pre-existing, out of this round's scope):** a
+  the same reason and gets the same fix. (3) `image.wgsl`'s per-fragment
+  rounded-corner AA had the same fixed-local-unit problem as (2), but in
+  its coverage ramp's *width* rather than its geometry padding — `Image`'s
+  SDF clip has no separate padded geometry at all (the textured quad
+  already covers its own bounding box), so the symptom was different: a
+  scaled-up node blurred its rounded corners outward (a pixel a couple of
+  screen pixels past the true scaled edge still read partial coverage,
+  visibly blurry on an enlarged image) and a scaled-down one narrowed the
+  ramp down into a near-hard alias (a sub-screen-pixel-wide transition,
+  visibly jagged) instead of a smooth ~1px fringe either way. Fixed the
+  same way `ui_triangles.wgsl`'s `quad_color` already measures its own
+  feather (#496): `fwidth(local_pos)` gives the real local-units-per-
+  screen-pixel ratio at each fragment, so dividing the signed distance by
+  it before the ramp keeps the transition pinned to ~1 screen pixel
+  regardless of scale or device pixel ratio — no CPU-side change, since
+  `local_pos`/`rect_size` already stay in the box's own unscaled local
+  space for the SDF's sign test to stay correct under rotation.
+  **Disclosed, not fixed (unrelated to any of the three bugs above,
+  pre-existing, out of this round's scope):** a
   default-themed `Card`'s `slug`-feature chrome (#141) pushes its fill and
   border as two separate `PlacedVectorPath`s whose outer contours
   coincide exactly — if that lane's own coverage test applies independent

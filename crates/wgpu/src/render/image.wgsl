@@ -87,10 +87,22 @@ fn fs_image(input: VertexOutput) -> @location(0) vec4<f32> {
     let centered = input.local_pos - input.rect_size * 0.5;
     let half_size = input.rect_size * 0.5;
     let sdf = rounded_box_sdf(centered, half_size, input.corner_radius);
-    // ~1px analytic-AA feather, same shape every other coverage-based mask
-    // in this crate uses (no `fwidth` dependency, so this behaves the same
-    // under MSAA and on the offscreen/Lavapipe harness).
-    let coverage = clamp(0.5 - sdf, 0.0, 1.0);
+    // #267 review follow-up: `sdf` is measured in `local_pos` units — the
+    // box's own unrotated, unscaled local space (see `ImageVertex::alpha`'s
+    // doc in `image.rs` for why rotation/scale apply to `position` instead).
+    // A fixed `0.5 - sdf` ramp assumed 1 local unit was always ~1 screen
+    // pixel; under the active transform's scale it isn't, so a scaled-up
+    // node blurred its rounded corners (the ramp's local-unit width maps to
+    // many screen pixels) and a scaled-down one aliased them (the opposite).
+    // `fwidth(local_pos)` measures the real local-units-per-screen-pixel
+    // ratio at this fragment, the same derivative-based fix `quad_color`'s
+    // `px` already uses in `ui_triangles.wgsl` for the identical problem —
+    // must run unconditionally, before any branch on its result (naga's
+    // uniformity analysis rejects a derivative call that isn't on every
+    // invocation's control-flow path), which this function already satisfies.
+    let fw = fwidth(input.local_pos);
+    let px = max(0.5 * (fw.x + fw.y), 1e-4);
+    let coverage = clamp(0.5 - sdf / px, 0.0, 1.0);
 
     return vec4<f32>(color.rgb, color.a * coverage * bounds_mask * input.alpha);
 }
