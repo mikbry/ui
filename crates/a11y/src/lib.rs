@@ -56,6 +56,15 @@ use mikui_runtime::{access_semantics, AccessAction, AccessRole, AppTree, NodeId}
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccessNode {
     pub id: NodeId,
+    /// `None` for a top-level node (a direct child of `AppTree`'s
+    /// synthetic root) — the root itself never gets an entry in this
+    /// tree (same convention `mikui_layout::LayoutResult` uses, "same
+    /// precedent as the `mikui-wgpu` walker, which starts painting from
+    /// `root.children`"), so `Some(tree.root())` would be a dangling
+    /// reference no `AccessTree::get` call could ever resolve. A
+    /// consumer walking ancestry, or looking for the tree's roots,
+    /// should treat `parent == None` as "this is a root", not as
+    /// "unknown".
     pub parent: Option<NodeId>,
     /// Only children that themselves have an entry in this tree — a
     /// hidden/overlay-dropped child never appears here, so a consumer
@@ -125,14 +134,10 @@ pub fn compute_accessibility_tree(tree: &AppTree, layout: &LayoutResult) -> Acce
     // reshuffle after a remove (#83).
     if let Some(root_node) = tree.get(tree.root()) {
         for &child in &root_node.children {
-            visit(
-                tree,
-                layout,
-                child,
-                Some(tree.root()),
-                &mut out,
-                &mut focus_counter,
-            );
+            // `None`, not `Some(tree.root())`: the synthetic root never
+            // gets its own entry in this tree, so a top-level node's
+            // parent must be `None` — see `AccessNode::parent`'s docs.
+            visit(tree, layout, child, None, &mut out, &mut focus_counter);
         }
     }
     out
@@ -346,6 +351,10 @@ mod tests {
         let view_node = access.get(view).expect("view must be in the tree");
         assert_eq!(view_node.id, view);
         assert_eq!(view_node.role, AccessRole::Generic);
+        assert_eq!(
+            view_node.parent, None,
+            "a top-level node's parent must be None, not a dangling Some(root)"
+        );
         assert_eq!(view_node.children, vec![text, button]);
         assert!(view_node.bounds.size.width > 0.0 && view_node.bounds.size.height > 0.0);
 
@@ -431,6 +440,29 @@ mod tests {
 
         assert_eq!(access.get(first).unwrap().focus_order, Some(0));
         assert_eq!(access.get(second).unwrap().focus_order, Some(1));
+    }
+
+    #[test]
+    fn top_level_nodes_have_no_dangling_parent_reference() {
+        // Regression: every direct child of `AppTree`'s synthetic root
+        // must report `parent == None`, not `Some(tree.root())` — the
+        // root never gets its own entry in this tree (same as
+        // `mikui_layout::LayoutResult`), so `Some(tree.root())` would be
+        // a reference `AccessTree::get` could never resolve, and no node
+        // would ever be discoverable as a root by checking `parent`.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let first = tree.push_view(root, "").unwrap();
+        let second = tree
+            .push_button(root, "Second", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        assert_eq!(access.get(first).unwrap().parent, None);
+        assert_eq!(access.get(second).unwrap().parent, None);
+        // The synthetic root itself is still never a resolvable node.
+        assert!(access.get(root).is_none());
     }
 
     #[test]

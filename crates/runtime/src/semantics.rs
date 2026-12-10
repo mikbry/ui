@@ -177,12 +177,18 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
         NodeKind::TextField(field) => AccessSemantics {
             role: AccessRole::TextField,
             // No accessible-name source exists yet beyond the field's own
-            // content (#405's `id`/`name` are DOM wiring attributes, not a
-            // label) — fall back to the placeholder, the same affordance a
-            // sighted user gets from an empty `<input placeholder>`. A real
-            // `<label for>`/ARIA-label association is a known gap, not
-            // silently approximated; see this crate's ADR 0016.
-            name: non_empty(&field.value).or_else(|| non_empty(&field.placeholder)),
+            // placeholder (#405's `id`/`name` are DOM wiring attributes,
+            // not a label) — the same affordance a sighted user gets from
+            // an empty `<input placeholder>`. Deliberately *not* derived
+            // from `field.value`: an accessible name identifies the
+            // control, independent of what the user has typed into it —
+            // using the live value would rename "Email" to
+            // "alice@example.com" the moment someone fills it in (W3C
+            // ARIA naming guidance:
+            // <https://www.w3.org/WAI/ARIA/apg/practices/names-and-descriptions/#naming-with-child-content>).
+            // A real `<label for>`/ARIA-label association is a known gap,
+            // not silently approximated; see this crate's ADR 0016.
+            name: non_empty(&field.placeholder),
             disabled: field.disabled,
             focusable: !field.disabled,
             ..Default::default()
@@ -280,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn text_field_falls_back_to_placeholder_when_value_is_empty() {
+    fn text_field_is_named_by_its_placeholder_when_value_is_empty() {
         let mut tree = AppTree::new();
         let root = tree.root();
         let field = tree
@@ -290,6 +296,22 @@ mod tests {
         assert_eq!(semantics.role, AccessRole::TextField);
         assert_eq!(semantics.name, Some("Email".to_string()));
         assert!(semantics.focusable);
+    }
+
+    #[test]
+    fn text_field_name_stays_its_placeholder_once_a_value_is_typed() {
+        // Regression: an accessible name must identify the *control*, not
+        // echo whatever the user has typed into it — a field named
+        // "Email" must not be renamed "alice@example.com" the moment it's
+        // filled in (W3C ARIA naming guidance).
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let field = tree
+            .push_text_field(root, "", "Email", "", false, false, None, None)
+            .unwrap();
+        assert!(tree.set_text_field_value(field, "alice@example.com", 17, None));
+        let semantics = access_semantics(tree.get(field).unwrap());
+        assert_eq!(semantics.name, Some("Email".to_string()));
     }
 
     #[test]
