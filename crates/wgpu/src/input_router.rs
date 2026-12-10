@@ -71,8 +71,21 @@
 //!   from the `HitTestEntry`s whose `NodeId` is in its *owned* set — never
 //!   from geometry — and cycles [`InputRouter::trapped_focus_node`]
 //!   forward (Tab) or backward (Shift+Tab) through exactly that set,
-//!   wrapping at both ends. With no modal open, Tab is untouched by this
-//!   contract and falls through like any other key.
+//!   wrapping at both ends. A **non-modal** overlay (#271 — a popover,
+//!   dropdown, select, or combobox) does not trap this way: Tab past its
+//!   last enabled control dismisses it instead, and whatever is newly
+//!   topmost (a dialog it was stacked on, say) takes the very same Tab —
+//!   see `InputRouter::decide_tab_press`'s own doc. With nothing open at
+//!   all, Tab is untouched by this contract and falls through like any
+//!   other key.
+//! - **An open overlay's own nav keys never reach the host's gameplay
+//!   input either** (#271) — `ArrowUp`/`ArrowDown`/`Enter`/`" "` driving a
+//!   popover/dropdown/select/combobox's `MenuList` have no dedicated
+//!   branch of their own, unlike Escape/Tab above, so `decide_key_press`
+//!   reports every key `Consumed` while [`InputRouter::top_modal`] is
+//!   `Some` — the keyboard equivalent of the pointer-side "every
+//!   primary-button press is `Consumed` while any modal is open"
+//!   invariant two bullets up.
 
 use std::collections::HashMap;
 
@@ -629,11 +642,15 @@ impl InputRouter {
 
     /// [`InputRouter::route_key_with_hits`] with an empty focusable set.
     /// Only the test suite calls this directly now (every pre-#188 test
-    /// that doesn't care about the Tab focus trap); production code always
-    /// goes through [`InputRouter::route`], which has real `HitTestEntry`s
-    /// to hand `route_key_with_hits`.
+    /// that doesn't care about the Tab focus trap, plus
+    /// `components::overlay_binding`'s own tests — `pub(crate)` rather
+    /// than private so a sibling module's `#[cfg(test)]` code can reach
+    /// it too, since a real `winit::event::KeyEvent` has no public
+    /// constructor to drive this through [`InputRouter::route`] instead);
+    /// production code always goes through `route`, which has real
+    /// `HitTestEntry`s to hand `route_key_with_hits`.
     #[cfg(test)]
-    fn route_key(
+    pub(crate) fn route_key(
         &mut self,
         physical_key: PhysicalKey,
         state: ElementState,
@@ -699,6 +716,21 @@ impl InputRouter {
             if let Some(consumed) = self.decide_tab_press(hit_entries) {
                 return Routed::from_consumed(consumed);
             }
+        }
+
+        if self.modal_stack.top().is_some() {
+            // An open modal/overlay claims every other key too — the
+            // keyboard equivalent of "while any modal is open, every
+            // primary-button press is Consumed" above (#188's pointer-side
+            // invariant). A dialog's own controls already relied on this
+            // implicitly, since nothing else could reach them without Tab;
+            // a non-modal overlay's own nav keys (#271 —
+            // ArrowUp/ArrowDown/Enter/`" "` driving its `MenuList`) need it
+            // stated explicitly here, since unlike Tab/Escape they have no
+            // dedicated branch above and would otherwise fall through to
+            // the text-focus-only check below, reaching the host's own
+            // gameplay input while an overlay is open.
+            return Routed::Consumed;
         }
 
         // A composing text field claims every other key — WASD, arrow
@@ -2383,5 +2415,166 @@ mod tests {
             router.take_dismissed(),
             Some((NodeId::from_raw(1, 0), Some(trigger)))
         );
+    }
+
+    #[test]
+    fn nav_keys_are_consumed_while_a_non_modal_overlay_is_open() {
+        // A popover's own ArrowUp/ArrowDown/Enter have no dedicated branch
+        // in `decide_key_press`, unlike Escape/Tab — without the blanket
+        // "an open overlay owns every key" check, these would fall through
+        // to the text-focus-only check and reach the host's own gameplay
+        // input while the popover is open.
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+        );
+        for key in [KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::Enter] {
+            let outcome = router.route_key(PhysicalKey::Code(key), ElementState::Pressed, false);
+            assert!(outcome.routed.is_consumed(), "{key:?} must be consumed");
+        }
+    }
+
+    #[test]
+    fn nav_keys_fall_through_to_the_host_with_nothing_open() {
+        let mut router = InputRouter::new();
+        let outcome = router.route_key(
+            PhysicalKey::Code(KeyCode::ArrowDown),
+            ElementState::Pressed,
+            false,
+        );
+        assert!(
+            outcome.routed.is_ignored(),
+            "with nothing open and no text focus, the host's own gameplay input must see it"
+        );
+    }
+
+    // ---- #271: the real InputRouter + OverlayBinding + Dropdown wiring
+    // satisfies the same shared conformance script `mikui-core`'s own
+    // reference harness does (built on the headless Dropdown alone, no
+    // router at all). This is what proves the actual sync glue — not just
+    // the headless state in isolation — gets every step right: opening
+    // pushes the router entry, nav/confirm forward into the headless
+    // state while the router's own blanket key-ownership check reports
+    // Consumed, a confirm that closes the headless state pops the now-
+    // stale router entry (`OverlayBinding::sync_after_close`), and Escape
+    // closes via the router's own dismissal and is synced back onto the
+    // headless state (`OverlayBinding::sync_after_route`) rather than the
+    // other way around.
+
+    struct DropdownHarness {
+        router: InputRouter,
+        binding: crate::components::OverlayBinding,
+        dropdown: mikui_core::headless::Dropdown,
+        rect: Rect,
+        fired: Vec<usize>,
+        focus: mikui_core::menu_conformance::MenuFocus,
+        consumed: bool,
+    }
+
+    impl mikui_core::menu_conformance::MenuHarness for DropdownHarness {
+        fn press(&mut self, key: mikui_core::input::Key) {
+            use mikui_core::headless::KeyboardInteractable;
+            use mikui_core::input::Key;
+            use mikui_core::menu_conformance::MenuFocus;
+
+            if !self.dropdown.is_open() {
+                // Opening is a trigger-button concern outside this
+                // contract (a separate `NodeKind` this PR doesn't touch —
+                // `Dropdown`/`Select`/`Combobox` aren't tree-integrated,
+                // #601) — simulate only its one real effect on this
+                // contract: pushing the overlay, the same call a real
+                // trigger's own click/Enter handler would make.
+                if key.is_activation() {
+                    self.dropdown.open();
+                    self.binding.open(&mut self.router, self.rect, vec![]);
+                    self.focus = MenuFocus::Item(self.dropdown.selected_index().unwrap_or(0));
+                    self.consumed = true;
+                } else {
+                    self.consumed = false;
+                }
+                return;
+            }
+
+            let physical = match key {
+                Key::Enter => PhysicalKey::Code(KeyCode::Enter),
+                Key::Down => PhysicalKey::Code(KeyCode::ArrowDown),
+                Key::Escape => PhysicalKey::Code(KeyCode::Escape),
+                other => panic!("unexpected key in the menu conformance script: {other:?}"),
+            };
+            // Direction 1 (router decides on its own, e.g. Escape): route
+            // through the real `InputRouter`, exercising the same
+            // blanket "an open overlay owns every key" check production
+            // code relies on, then sync any dismissal it made back onto
+            // the headless state.
+            let outcome = self
+                .router
+                .route_key(physical, ElementState::Pressed, false);
+            self.consumed = outcome.routed.is_consumed();
+            if self.binding.sync_after_route(&mut self.router).is_some() {
+                self.dropdown.close();
+                self.focus = MenuFocus::Trigger;
+                return;
+            }
+
+            // Direction 2 (the headless state decides on its own, e.g.
+            // confirm): forward the same key into it, then sync a
+            // resulting close back onto the router.
+            let fired_before = self.fired.clone();
+            if let Some(key_str) = key.as_str() {
+                self.dropdown.handle_key_down(key_str);
+            }
+            if self.dropdown.is_open() {
+                self.focus = MenuFocus::Item(self.dropdown.selected_index().unwrap_or(0));
+                return;
+            }
+            self.binding.sync_after_close(&mut self.router);
+            if key.is_activation() {
+                if let Some(index) = self.dropdown.selected_index() {
+                    let mut fired = fired_before;
+                    fired.push(index);
+                    self.fired = fired;
+                }
+            }
+            self.focus = MenuFocus::Trigger;
+        }
+
+        fn observe(&self) -> mikui_core::menu_conformance::MenuObservation {
+            mikui_core::menu_conformance::MenuObservation {
+                open: self.dropdown.is_open(),
+                highlighted: if self.dropdown.is_open() {
+                    self.dropdown.selected_index()
+                } else {
+                    None
+                },
+                fired: self.fired.clone(),
+                focus: self.focus,
+                consumed: self.consumed,
+            }
+        }
+    }
+
+    #[test]
+    fn dropdown_wired_through_input_router_satisfies_the_shared_menu_conformance_script() {
+        let dropdown = mikui_core::headless::Dropdown::builder()
+            .item("First")
+            .item_disabled("Second")
+            .item("Third")
+            .build();
+        let mut harness = DropdownHarness {
+            router: InputRouter::new(),
+            binding: crate::components::OverlayBinding::new(
+                NodeId::from_raw(100, 0),
+                NodeId::from_raw(99, 0),
+            ),
+            dropdown,
+            rect: popover_rect(),
+            fired: Vec::new(),
+            focus: mikui_core::menu_conformance::MenuFocus::Trigger,
+            consumed: false,
+        };
+        mikui_core::menu_conformance::run_menu_conformance(&mut harness);
     }
 }

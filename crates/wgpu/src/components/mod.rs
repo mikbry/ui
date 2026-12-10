@@ -39,7 +39,12 @@
 //!   placement primitive, and open/close is the caller's
 //!   [`mikui_core::overlay::PopoverState`] plus
 //!   [`crate::input_router::InputRouter::push_overlay`] — see
-//!   `components::popover`'s docs.
+//!   `components::popover`'s docs. A dropdown/select/combobox
+//!   (`mikui_core::headless::Dropdown`/`Select`/`Combobox`) layers
+//!   [`OverlayBinding`] on top of that same `push_overlay`/`pop_overlay`
+//!   pair, to keep the headless state's own open/closed flag and the
+//!   router's stack entry for it from going out of sync in either
+//!   direction — see `components::overlay_binding`'s docs.
 //!
 //! Built-in components registered with `WgpuRendererRegistry` (see `bridge.rs`)
 //! cover the shadcn-aligned atoms; custom components register via
@@ -68,6 +73,11 @@ mod dialog;
 mod dot;
 mod image;
 mod info_list;
+// `InputRouter` itself is native-only (#271's `OverlayBinding` has no
+// reason to exist on `wasm32` — `mikui-web`'s own overlay-sync glue is a
+// separate module, not this one).
+#[cfg(not(target_arch = "wasm32"))]
+mod overlay_binding;
 mod panel;
 mod popover;
 mod progress_bar;
@@ -121,6 +131,8 @@ pub use dialog::{dialog, titled_dialog};
 pub use dot::dot;
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
+#[cfg(not(target_arch = "wasm32"))]
+pub use overlay_binding::OverlayBinding;
 pub use panel::{glass_panel, panel, titled_panel};
 pub use popover::{popover, popover_rect};
 pub use progress_bar::progress_bar;
