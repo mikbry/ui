@@ -301,47 +301,7 @@ impl App {
     /// Fire an action by id. Used in tests; production renderers fire on
     /// real user interaction.
     pub fn fire_action(&self, py: Python<'_>, id: PyActionId) -> PyResult<()> {
-        // Consult the runtime registry first, and drop this borrow before
-        // calling into Python below (#83) — `sweep_stale_callbacks` clears
-        // this binding's own table on removal, but only from
-        // `remove_node`; asking the registry directly here is what
-        // actually rejects a stale id if this is ever reached without
-        // that sweep having run. Scoping the borrow also avoids holding
-        // it across `cb.func.call0`, in case the callable re-enters the
-        // tree.
-        let is_live = self.tree.borrow().actions().contains(id.into());
-        if !is_live {
-            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                "stale or removed action id",
-            ));
-        }
-        // Scoped so the `callbacks` borrow is dropped before `func.call0`
-        // runs below — the Python callable may re-enter the tree (e.g.
-        // `app.remove_node` on its own button, the delete-row pattern),
-        // and `remove_node`'s `sweep_stale_callbacks` needs a fresh
-        // `borrow_mut` on this same `RefCell`. `clone_ref` is a cheap
-        // refcount bump, not a deep clone of the underlying callable.
-        let func = {
-            let callbacks = self.callbacks.borrow();
-            let Some(slot) = callbacks.get(id.index as usize) else {
-                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                    "unknown action id",
-                ));
-            };
-            let Some(cb) = slot else {
-                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                    "empty action id",
-                ));
-            };
-            if cb.generation != id.generation {
-                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                    "stale action id",
-                ));
-            }
-            cb.func.clone_ref(py)
-        };
-        func.call0(py)?;
-        Ok(())
+        Self::invoke_callback(&self.tree, &self.callbacks, py, id.into())
     }
 
     /// Number of live nodes in the tree (includes the synthetic root).
@@ -368,8 +328,7 @@ impl App {
     /// dropped.
     #[cfg(feature = "console")]
     pub fn run_console(&self) -> PyResult<()> {
-        let tree = std::mem::replace(&mut *self.tree.borrow_mut(), AppTree::new());
-        let core = mikui_core::components::Mikui::with_tree(tree);
+        let core = self.build_console_core();
         let console = mikui_console::Mikui::from_core(core).map_err(|e| {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
                 "console backend init failed: {e}"
@@ -422,6 +381,143 @@ impl App {
             .actions_mut()
             .register_remote()
             .into()
+    }
+
+    /// Look up `id` in `callbacks` and invoke the stored Python callable.
+    /// Shared by [`Self::fire_action`] (explicit, host-driven firing) and
+    /// the remote console hook [`Self::install_remote_console_hook`]
+    /// installs (#594, mirroring mikui-c's `invoke_foreign_callback` from
+    /// #562), so a real interactive dispatch through the console loop
+    /// reaches the same Python callable a direct `fire_action` call does.
+    ///
+    /// Consults the runtime registry first, and drops that borrow before
+    /// calling into Python (#83) — `sweep_stale_callbacks` clears this
+    /// binding's own table on removal, but only from `remove_node`;
+    /// asking the registry directly here is what actually rejects a
+    /// stale id if this is ever reached without that sweep having run.
+    /// The `callbacks` borrow is scoped the same way, and dropped before
+    /// `func.call0` runs, since the Python callable may re-enter the
+    /// tree (e.g. `app.remove_node` on its own button, the delete-row
+    /// pattern) and needs a fresh `borrow_mut` on these same `RefCell`s.
+    /// `clone_ref` is a cheap refcount bump, not a deep clone of the
+    /// underlying callable.
+    fn invoke_callback(
+        tree: &Rc<RefCell<AppTree>>,
+        callbacks: &Rc<RefCell<Vec<Option<PyCallback>>>>,
+        py: Python<'_>,
+        id: ActionId,
+    ) -> PyResult<()> {
+        let is_live = tree.borrow().actions().contains(id);
+        if !is_live {
+            return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                "stale or removed action id",
+            ));
+        }
+        let func = {
+            let callbacks = callbacks.borrow();
+            let Some(slot) = callbacks.get(id.index() as usize) else {
+                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                    "unknown action id",
+                ));
+            };
+            let Some(cb) = slot else {
+                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                    "empty action id",
+                ));
+            };
+            if cb.generation != id.generation() {
+                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
+                    "stale action id",
+                ));
+            }
+            cb.func.clone_ref(py)
+        };
+        func.call0(py)?;
+        Ok(())
+    }
+
+    /// Install the hook that routes a live *remote* action's
+    /// `AppTree::fire_action` dispatch — the exact call a real
+    /// interactive activation makes (`mikui_console`'s
+    /// `activate_selected`) — to this binding's own Python-callback table
+    /// via [`Self::invoke_callback`] (#594). Mirrors mikui-c's
+    /// `install_remote_console_hook` from #562. Must run before
+    /// `run_console` moves the tree out of `self.tree` so the hook
+    /// travels with it.
+    ///
+    /// ## The empty-placeholder problem (#562 follow-up, mirrored here)
+    ///
+    /// Once the tree moves, `self.tree` no longer holds the live tree the
+    /// console is actually running — it holds the empty `AppTree::new()`
+    /// placeholder `run_console`'s `mem::replace` leaves behind. A Python
+    /// callback fired through this hook commonly re-enters the binding
+    /// (e.g. `app.remove_node` on its own button), and every one of those
+    /// methods reads `self.tree` — so without help, a reentrant call
+    /// during a real console session would observe only the empty
+    /// placeholder.
+    ///
+    /// The hook gets `&mut AppTree` — the SAME storage the console keeps
+    /// rendering from (see `AppTree::fire_action`) — specifically so it
+    /// can paper over this: `mem::swap` that live tree into `self.tree`
+    /// for the duration of the Python callback, so every reentrant method
+    /// call sees and mutates the real data, then swap back so the
+    /// console's own tree ends up with whatever the callback changed.
+    /// `self.tree` is empty again as soon as the hook returns, consistent
+    /// with the before-this-call invariant.
+    ///
+    /// Captures `Rc` clones of `self.tree`/`self.callbacks` rather than a
+    /// raw pointer (mikui-c's approach) — both point at the same
+    /// `RefCell`s `self` holds, and cloning an `Rc` keeps this crate's
+    /// `#![forbid(unsafe_code)]` intact.
+    #[cfg(feature = "console")]
+    fn install_remote_console_hook(&self) {
+        let tree = Rc::clone(&self.tree);
+        let callbacks = Rc::clone(&self.callbacks);
+        self.tree.borrow_mut().actions_mut().set_remote_hook(
+            move |live_tree: &mut AppTree, id: ActionId| {
+                std::mem::swap(&mut *tree.borrow_mut(), live_tree);
+                Python::attach(|py| {
+                    // No Python caller is on the stack to propagate an
+                    // `Err` to here (unlike `fire_action`) — print the
+                    // traceback for visibility rather than silently
+                    // discarding it. `PyErr::display` (not `::print`):
+                    // `print` calls `PyErr_PrintEx`, which special-cases
+                    // `SystemExit` by exiting the whole process — a
+                    // callback that calls `sys.exit()` would kill the
+                    // console mid-session with the terminal left in raw
+                    // mode. `display` only prints the traceback, with no
+                    // such special-casing.
+                    if let Err(err) = Self::invoke_callback(&tree, &callbacks, py, id) {
+                        err.display(py);
+                    }
+                });
+                std::mem::swap(&mut *tree.borrow_mut(), live_tree);
+            },
+        );
+    }
+
+    /// Install the console hook and hand the tree off to a fresh
+    /// `mikui_core::components::Mikui`, exactly as `run_console` needs
+    /// for its blocking `console.run()` loop — split out so a test can
+    /// drive the SAME production sequence (hook installed, tree moved,
+    /// placeholder left behind) without needing a real terminal (#594,
+    /// mirroring mikui-c's `build_console_core` from its #562 follow-up).
+    ///
+    /// `pub` (unlike mikui-c's private counterpart, whose tests live
+    /// inline in the same file) so the integration tests in `tests/`
+    /// — which need a live Python interpreter and so live behind the
+    /// `parity-test` feature — can reach it from outside this crate.
+    #[cfg(feature = "console")]
+    pub fn build_console_core(&self) -> mikui_core::components::Mikui {
+        // #594: install the remote-console hook before the tree below
+        // moves out of `self.tree`, so it travels with the real tree
+        // into the console loop and real interactive activation
+        // (`mikui_console`'s `activate_selected`, via
+        // `AppTree::fire_action`) reaches a registered Python callback
+        // the same way an explicit `fire_action` call already does.
+        self.install_remote_console_hook();
+        let tree = std::mem::replace(&mut *self.tree.borrow_mut(), AppTree::new());
+        mikui_core::components::Mikui::with_tree(tree)
     }
 
     /// Drop every `callbacks` table entry whose `ActionId` no longer

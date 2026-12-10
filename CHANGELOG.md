@@ -128,6 +128,38 @@ breaking changes can land on minor bumps).
   example/doc snippet rather than rewriting them. `App` also gains `scrollAreaChild`/`removeNode` wrappers
   for `mikui_app_scroll_area_child`/`mikui_app_remove_node` (mirroring `viewChild`'s and `buttonChild`'s
   own argument/`checkResult` conventions), closing the gap originally deferred to #584.
+- **`mikui-py`'s registered callbacks never fired through real console dispatch — the same gap #562 fixed
+  for `mikui-c`, explicitly deferred there (#594).** `App::register_callback` allocates a `register_remote()`
+  action with no local `ActionRegistry` closure; `run_console` moved the real `AppTree` out of `self.tree`
+  (via `mem::replace`) into the console loop with no `set_remote_hook` installed at all, so real
+  Enter/Space activation (`mikui_console::high_level`'s `activate_selected`, via `AppTree::fire_action`)
+  silently no-opped for every Python callback — only the explicit, host-driven `fire_action` test-harness
+  bypass ever reached one. Fixed by extracting `fire_action`'s existing lookup-and-invoke logic into a
+  shared `App::invoke_callback`, and installing a `set_remote_hook` (`App::install_remote_console_hook`)
+  before the tree moves, mirroring `mikui_c::install_remote_console_hook`'s `mem::swap` of the live
+  `&mut AppTree` into the binding's own tree handle for the duration of the callback — so a reentrant
+  `App::remove_node` on the callback's own button (the delete-row pattern) sees and mutates the live tree,
+  not the empty placeholder `run_console`'s move leaves behind, then swaps back so the console keeps
+  rendering from whatever the callback changed. Unlike `mikui-c`'s hook, the swap here is load-bearing for
+  *basic* firing too, not only reentrancy: `invoke_callback`'s liveness check reads the binding's own
+  `self.tree` directly, which is the empty placeholder without the swap, so the very first dispatch would
+  reject the action as stale before ever reaching Python. Dispatch itself needed no change — console's
+  `activate_selected` already called `AppTree::fire_action` after #562, which falls back to any installed
+  remote hook regardless of which binding installed it. A Python exception raised from inside a callback
+  fired this way has no caller to propagate to (unlike `fire_action`'s own `PyResult`), so it's printed via
+  `PyErr::display` instead of silently discarded — deliberately not `PyErr::print`, which special-cases
+  `SystemExit` by exiting the whole process, which would be surprising mid-console-session.
+
+  Regression coverage: `crates/py/tests/console_dispatch.rs` (gated behind `parity-test` + `console`, like
+  `tests/smoke_py.rs`, since constructing a `Py<PyAny>` callback needs a live interpreter) adds
+  `remote_console_hook_routes_fire_action_to_the_python_callback` (one layer below `run_console`, firing
+  through the moved tree's own `fire_action` via a new `App::build_console_core` test-only helper mirroring
+  `mikui-c`'s) and `remote_console_hook_gives_a_reentrant_callback_the_live_tree_not_the_empty_placeholder`,
+  which additionally asserts the console's own tree keeps a sibling node the callback never touched and the
+  callback's own reentrant registration, and that the binding's own tree handle is back to the empty
+  placeholder once the hook returns — confirming the swap-back, not just the swap-in. Both tests were
+  confirmed to fail without the fix; the reentrant test was additionally confirmed to fail with only the
+  swap-back half of the fix removed, isolating that it exercises more than the swap-in alone.
 
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
