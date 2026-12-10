@@ -2920,7 +2920,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/light/input-default/text
   PASS  wgpu/light/input-default/border
   PASS  wgpu/light/input-default/font-size
-  UNSUPPORTED  wgpu/light/input-default/fill — shadcn's real Input paints no background at all here (not a parseable oklch()/oklab() value) while mikui-wgpu's TextField always paints a fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  PASS  wgpu/light/input-default/fill
   UNSUPPORTED  wgpu/light/input-default/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/light/input-disabled/font-size
   UNSUPPORTED  wgpu/light/input-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
@@ -2930,12 +2930,12 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/light/input-invalid/text
   PASS  wgpu/light/input-invalid/border
   PASS  wgpu/light/input-invalid/font-size
-  UNSUPPORTED  wgpu/light/input-invalid/fill — shadcn's real Input paints no background at all here (not a parseable oklch()/oklab() value) while mikui-wgpu's TextField always paints a fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  PASS  wgpu/light/input-invalid/fill
   UNSUPPORTED  wgpu/light/input-invalid/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/light/input-focus-target/text
   PASS  wgpu/light/input-focus-target/border
   PASS  wgpu/light/input-focus-target/font-size
-  UNSUPPORTED  wgpu/light/input-focus-target/fill — shadcn's real Input paints no background at all here (not a parseable oklch()/oklab() value) while mikui-wgpu's TextField always paints a fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  PASS  wgpu/light/input-focus-target/fill
   UNSUPPORTED  wgpu/light/input-focus-target/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/light/card-footer-cancel (button, outline)/border
   PASS  wgpu/light/card-footer-cancel (button, outline)/text

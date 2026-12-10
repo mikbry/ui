@@ -51,21 +51,25 @@
 //!   `TARGETS` entry it can't resolve this way (a disabled control's
 //!   dimmed color — CSS `opacity` is invisible to `getComputedStyle`; an
 //!   `Input`'s `placeholder` — no `::placeholder` capture to compare
-//!   against at all; light theme's `Input`/`Outline` button fill — the
-//!   oracle reports no paint there at all (`rgba(0, 0, 0, 0)`) or a raw,
-//!   uncomposited tint neither `oklch()` nor `oklab()` can parse,
-//!   depending on the target; `card-header`/`card-footer` themselves — no
+//!   against at all; `card-header`/`card-footer` themselves — no
 //!   color/font-size `conformance_snapshot` resolves at all for those
 //!   rows; `ScrollArea` — no theme resolution for that `NodeKind` at all,
 //!   outside #589's own spec) is still given an explicit
 //!   [`mikui_conformance::Outcome::Unsupported`] case rather than left out
 //!   of the [`Report`] entirely — the same "enumerable, not silently
-//!   absent" discipline #590 itself asks for. Dark theme's `Input`/
-//!   `Outline` fill *is* comparable (the oracle's `oklab()` tint parses
-//!   fine), surfacing a real, pre-existing `WGPU_KNOWN_GAPS` finding
-//!   instead: `theme.rs`'s own doc comment already names `idle_fill` as
-//!   always applying shadcn's *dark-only* `dark:bg-input/30` recipe,
-//!   light or dark `WgpuTheme` instance alike.
+//!   absent" discipline #590 itself asks for. `Input`/`Outline`-button
+//!   fill *is* compared in every theme now ([`parse_rgba_to_rgba`] reads
+//!   light theme's literal `rgba(0, 0, 0, 0)` — "no paint at all" — and
+//!   two fully transparent colors with different RGB count as equal,
+//!   since they paint identically; [`parse_oklab_to_rgba`] reads dark
+//!   theme's raw `oklab()` tint), surfacing two real, pre-existing
+//!   `WGPU_KNOWN_GAPS` findings instead: light theme always gets the
+//!   *dark-only* `dark:bg-input/30` recipe (`theme.rs`'s own doc comment
+//!   on `ButtonVariant::Outline` already names this), and dark theme's
+//!   alpha is a deliberate `linear_alpha_for_srgb_blend` rendering-space
+//!   choice (`theme.rs`'s `input_resolve` doc comment), not an
+//!   imprecision — the same category of deliberate divergence as `Card`'s
+//!   own dark-mode fill alpha.
 //!
 //! Item 4 of #590 ("reserve LLM/vision judgment for genuinely subjective
 //! calls") needs no code here: every check above is a deterministic
@@ -351,6 +355,29 @@ fn oklab_to_rgba(l: f64, oklab_a: f64, oklab_b: f64, a: f64) -> Rgba {
     }
 }
 
+/// `rgba(r, g, b, a)` (#589) — Chrome's own `getComputedStyle` serialization
+/// for a color with no OKLab/OKLCH form at all (confirmed against the
+/// committed oracle: light theme's `Input`/`Outline`-button fill is fully
+/// transparent, `rgba(0, 0, 0, 0)`, not an `oklch()`/`oklab()` value).
+/// `r`/`g`/`b` are already final 0-255 sRGB bytes here (unlike the two
+/// OKLab-family parsers above, this needs no color-space conversion), and
+/// `a` is the same `0.0..=1.0` fraction [`parse_alpha_part`] already
+/// understands.
+fn parse_rgba_to_rgba(raw: &str) -> Option<Rgba> {
+    let inner = raw.strip_prefix("rgba(")?.strip_suffix(')')?;
+    let mut parts = inner.split(',').map(str::trim);
+    let r: u8 = parts.next()?.parse().ok()?;
+    let g: u8 = parts.next()?.parse().ok()?;
+    let b: u8 = parts.next()?.parse().ok()?;
+    let a = parse_alpha_part(parts.next())?;
+    Some(Rgba {
+        r,
+        g,
+        b,
+        a: (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    })
+}
+
 fn parse_px(raw: &str) -> Option<f32> {
     raw.strip_suffix("px")?.parse().ok()
 }
@@ -490,11 +517,15 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     // #589: a few properties (e.g. `button-outline`'s dark-mode
     // `backgroundColor`) come back as a raw `oklab(L a b[ / A])` rather
     // than `oklch(...)` — the browser's own uncomposited form for a color
-    // whose alpha doesn't round-trip through the polar notation. Try both.
+    // whose alpha doesn't round-trip through the polar notation — and a few
+    // others (light theme's `Input`/`Outline`-button fill: no background
+    // paint at all) come back as a literal `rgba(0, 0, 0, 0)` instead of
+    // either OKLab form. Try all three.
     let shadcn_rgba_of = |raw: &str| -> Rgba {
         parse_oklch_to_rgba(raw)
             .or_else(|| parse_oklab_to_rgba(raw))
-            .unwrap_or_else(|| panic!("not an oklch()/oklab() value: {raw:?}"))
+            .or_else(|| parse_rgba_to_rgba(raw))
+            .unwrap_or_else(|| panic!("not an oklch()/oklab()/rgba() value: {raw:?}"))
     };
     let shadcn_rgba_button =
         |target: &str, prop: &str| -> Rgba { shadcn_rgba_of(&shadcn_button[target][prop]) };
@@ -512,8 +543,13 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     let id = |suffix: &str| format!("wgpu/{theme_name}/{suffix}");
     let mut cases = Vec::new();
 
+    // #589: a fully transparent color paints identically regardless of its
+    // RGB channels, so two `a: 0` colors with different RGB (e.g. light
+    // theme's `input-default/fill`: this renderer's own near-zero-alpha
+    // `Input` tint, `Rgba { r: 229, g: 229, b: 229, a: 0 }`, vs. shadcn's
+    // real "no paint at all" `rgba(0, 0, 0, 0)`) are not a real mismatch.
     let color_case = |case_id: String, actual: Rgba, expected: Rgba| {
-        if actual == expected {
+        if actual == expected || (actual.a == 0 && expected.a == 0) {
             CaseResult::pass(case_id)
         } else {
             CaseResult::fail(
@@ -551,29 +587,16 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
              actually paint — not a comparable pair (#589)",
         )
     };
-    // #589: checked per theme, not assumed uniform — light theme's real
-    // Input paints no background at all (`backgroundColor: rgba(0, 0, 0, 0)`,
-    // not an `oklch()`/`oklab()` value either parser understands); dark
-    // theme's is the same raw, uncomposited near-zero-alpha tint the
-    // Outline button's fill is (`oklab(1 0 0 / 0.045)`, which
-    // `shadcn_rgba_of` *can* parse) — `TextField`'s own `InputStyle::fill`
-    // shares the exact `dark:bg-input/30`-always recipe the
-    // `button-outline/fill` `WGPU_KNOWN_GAPS` entries above already name,
-    // so a real comparison here lands in the same bucket: either a pass
-    // or a known gap, found by actually running the case, not guessed.
-    let input_fill_case = |case_id: String, actual: Rgba, raw: &str| match parse_oklch_to_rgba(raw)
-        .or_else(|| parse_oklab_to_rgba(raw))
-    {
-        Some(expected) => color_case(case_id, actual, expected),
-        None => CaseResult::unsupported(
-            case_id,
-            "shadcn's real Input paints no background at all here (not a parseable \
-                 oklch()/oklab() value) while mikui-wgpu's TextField always paints a fill \
-                 — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend \
-                 (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap \
-                 (#589)",
-        ),
-    };
+    // #589: every theme's raw oracle value for this property parses now
+    // (light: a literal `rgba(0, 0, 0, 0)`; dark: the same raw,
+    // uncomposited near-zero-alpha `oklab()` tint the Outline button's
+    // fill is) — `TextField`'s own `InputStyle::fill` shares the exact
+    // `dark:bg-input/30`-always recipe the `button-outline/fill`
+    // `WGPU_KNOWN_GAPS` entries above already name, so a real comparison
+    // here lands in the same bucket: either a pass or a known gap, found
+    // by actually running the case, not guessed.
+    let input_fill_case =
+        |case_id: String, actual: Rgba, raw: &str| color_case(case_id, actual, shadcn_rgba_of(raw));
     // #589: `compare-computed-styles.mjs` only captures `getComputedStyle`
     // on the real element, never on its `::placeholder` pseudo-element — the
     // oracle export simply has no comparable value here at all, enabled or
@@ -954,8 +977,11 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
     (
         "wgpu/dark/button-outline/fill",
         "same dark:bg-input/30 recipe as the light-theme entry above, correctly selected \
-         here, but theme.rs's own token alpha (2/255) doesn't exactly match shadcn's real \
-         dark:bg-input/30 computed alpha (11/255) — same RGB (255,255,255), different alpha",
+         here, but the alpha itself (2/255 vs shadcn's raw CSS 11/255, same RGB 255,255,255) \
+         is a deliberate rendering-space choice, not an imprecision: linear_alpha_for_srgb_blend \
+         (theme.rs) solves for the lower linear-light alpha this renderer needs to reproduce \
+         shadcn's sRGB-composited look (ADR 0006) — the same category of deliberate dark-mode \
+         divergence as Card's 0.92 fill alpha above, just for a different token",
     ),
     (
         "wgpu/light/card-footer-cancel (button, outline)/fill",
@@ -964,23 +990,24 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
     ),
     (
         "wgpu/dark/card-footer-cancel (button, outline)/fill",
-        "the Cancel button is Outline-variant too — same alpha-precision gap as the \
-         standalone Outline button's fill above",
+        "the Cancel button is Outline-variant too — same linear_alpha_for_srgb_blend \
+         rendering-space choice as the standalone Outline button's fill above",
     ),
     (
         "wgpu/dark/input-default/fill",
         "TextField's own InputStyle::fill shares the same dark:bg-input/30 recipe and the \
-         same token-alpha-precision gap as the standalone Outline button's fill above \
-         (same RGB 255,255,255, alpha 1/255 vs shadcn's real 11/255)",
+         same linear_alpha_for_srgb_blend rendering-space choice as the standalone Outline \
+         button's fill above (same RGB 255,255,255, alpha 1/255 vs shadcn's raw CSS 11/255) \
+         — theme.rs's own input_resolve doc comment names this explicitly",
     ),
     (
         "wgpu/dark/input-invalid/fill",
-        "same InputStyle::fill alpha-precision gap as input-default/fill above — invalid \
+        "same InputStyle::fill rendering-space choice as input-default/fill above — invalid \
          state only changes the border/text colors, not the fill recipe",
     ),
     (
         "wgpu/dark/input-focus-target/fill",
-        "same InputStyle::fill alpha-precision gap as input-default/fill above — focus \
+        "same InputStyle::fill rendering-space choice as input-default/fill above — focus \
          only changes the border/text colors, not the fill recipe",
     ),
 ];
