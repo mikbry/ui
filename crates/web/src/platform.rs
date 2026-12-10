@@ -80,9 +80,17 @@ fn navigator_share() -> Option<web_sys::Navigator> {
 /// A [`PlatformHost`] implementation backed by real browser APIs (#220):
 /// `navigator.clipboard` (`writeText`/`readText`) and `navigator.share`.
 /// Unlike [`mikui_core::platform::NoopPlatformHost`], every method here can
-/// genuinely fail — no such API in this browser/context, a denied
-/// permission, or (for `share`) the user dismissing the share sheet all
-/// surface as `Err`/the callback's `Err` branch, never a silent success.
+/// genuinely fail — but not always through the same channel. "No such API
+/// in this browser/context" is always a synchronous `Err` (or the
+/// callback's `Err` branch, for the two methods that take one). A denied
+/// permission or the user dismissing the share sheet, though, rejects the
+/// real `Promise` *after* [`copy_to_clipboard`](Self::copy_to_clipboard)/
+/// [`share`](Self::share) have already returned `Ok` (neither has a
+/// callback to report that through) — those two only log the rejection to
+/// the console; [`copy_to_clipboard_then`](Self::copy_to_clipboard_then)
+/// and [`paste_from_clipboard`](Self::paste_from_clipboard) are the ones
+/// whose callback actually reports it as `Err`. See each method's own doc
+/// for which bucket it falls into.
 ///
 /// Applications wire this in themselves, the same way
 /// [`mikui_core::platform::PlatformHost`]'s own module doc shows:
@@ -280,7 +288,7 @@ mod tests {
 
     #[wasm_bindgen_test::wasm_bindgen_test]
     fn copy_to_clipboard_then_reports_unavailable_with_no_window() {
-        let host = WebPlatformHost::default();
+        let host = WebPlatformHost;
         let result = Rc::new(RefCell::new(None));
         let result_in = Rc::clone(&result);
         host.copy_to_clipboard_then(
