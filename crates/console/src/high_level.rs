@@ -16,7 +16,8 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleToggle, Line, ScrollWindow, Selectable,
+    walk_tree, ConsoleBadgeVariant, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line,
+    ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -149,6 +150,19 @@ impl Mikui {
                     _ => {}
                 },
                 Event::Key(KeyEvent { code, .. }) => match code {
+                    // #580/#598: on a `Slider`/`SegmentedSelect` row,
+                    // Left/Right adjust the control's own value instead
+                    // of moving the selection cursor — these guarded arms
+                    // must come before the generic `Left | Up`/`Right |
+                    // Down` navigation arms below, which stay bound to
+                    // Up/Down only once a row claims Left/Right for
+                    // itself. See `ConsoleSlider`'s own doc for why.
+                    KeyCode::Left if self.selected_is_adjustable() => {
+                        self.adjust_selected(false);
+                    }
+                    KeyCode::Right if self.selected_is_adjustable() => {
+                        self.adjust_selected(true);
+                    }
                     KeyCode::Left | KeyCode::Up => {
                         self.app.select_prev(self.selectables.len());
                     }
@@ -242,6 +256,69 @@ impl Mikui {
         // immediately rather than waiting for the next event. The cursor
         // itself lives in `self.app`, not in the rebuilt `self.selectables`,
         // so this refresh does not reset it.
+        self.build_layout();
+    }
+
+    /// Whether Left/Right should adjust the currently-selected row's own
+    /// value rather than move the selection cursor — see
+    /// `ConsoleSlider`'s own doc for why this split exists only on the
+    /// console backend.
+    fn selected_is_adjustable(&self) -> bool {
+        self.selectables
+            .get(self.app.selected_index())
+            .is_some_and(Selectable::is_adjustable)
+    }
+
+    /// Step the currently-selected `Slider`/`SegmentedSelect` row
+    /// (`forward = true` for Right, `false` for Left) and unconditionally
+    /// mark the tree dirty + rebuild — mirrors `activate_selected`'s own
+    /// "always redraw, the write-back already happened whether or not an
+    /// action fired" contract. A `Slider` never has an action to fire at
+    /// all (see `mikui_core::components::Slider`'s own doc), so an
+    /// unconditional rebuild is the only way its row would ever reflect
+    /// the new value; a `SegmentedSelect` at an already-clamped end still
+    /// writes back (its own `select`'s contract), so the same
+    /// unconditional rebuild keeps both rows consistent with one rule.
+    /// No-op if nothing adjustable is selected.
+    fn adjust_selected(&mut self, forward: bool) {
+        let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
+            return;
+        };
+
+        match selectable {
+            Selectable::Slider(slider) => {
+                let node = slider.node;
+                if forward {
+                    mikui_core::components::slider::increment(self.core.tree_mut(), node);
+                } else {
+                    mikui_core::components::slider::decrement(self.core.tree_mut(), node);
+                }
+                self.core.tree_mut().mark_dirty();
+            }
+            Selectable::SegmentedSelect(select) => {
+                let node = select.node;
+                let action_id = if forward {
+                    mikui_core::components::segmented_select::select_next(
+                        self.core.tree_mut(),
+                        node,
+                    )
+                } else {
+                    mikui_core::components::segmented_select::select_previous(
+                        self.core.tree_mut(),
+                        node,
+                    )
+                };
+                self.core.tree_mut().mark_dirty();
+                if let Some(action_id) = action_id {
+                    let ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                }
+            }
+            _ => return,
+        }
+
         self.build_layout();
     }
 
@@ -439,6 +516,29 @@ impl Mikui {
                             4,
                             current_row,
                             toggle_styled_content(toggle, is_selected),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::Slider(index) => {
+                    if let Some(Selectable::Slider(slider)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            slider_styled_content(slider, is_selected),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::SegmentedSelect(index) => {
+                    if let Some(Selectable::SegmentedSelect(select)) = self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            segmented_select_styled_content(select, is_selected),
                         )?;
                         current_row += 1;
                     }
@@ -693,6 +793,74 @@ fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledCon
     let text = format!("[{mark}] {}", toggle.label);
 
     if toggle.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for one `Slider` row (#580/#598): a fixed-width
+/// `#`-filled bar (fraction of `[min, max]` `value` falls at) followed by
+/// the raw value — a no-color terminal still sees the fill level, the
+/// same reasoning `toggle_styled_content`'s bracketed mark follows.
+fn slider_styled_content(slider: &ConsoleSlider, is_selected: bool) -> StyledContent<String> {
+    const BAR_WIDTH: usize = 10;
+    let range = slider.max - slider.min;
+    let fraction = if range > 0.0 {
+        ((slider.value - slider.min) / range).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let filled = (fraction * BAR_WIDTH as f32).round() as usize;
+    let bar = "#".repeat(filled) + &"-".repeat(BAR_WIDTH - filled);
+    let text = format!("[{bar}] {}", slider.value);
+
+    if slider.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for one `SegmentedSelect` row (#580/#598):
+/// every option label, space-separated, with the selected one bracketed
+/// — the same "this is the active choice" convention `toggle_styled_
+/// content`'s `[x]` mark uses.
+fn segmented_select_styled_content(
+    select: &ConsoleSegmentedSelect,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let text = select
+        .options
+        .iter()
+        .enumerate()
+        .map(|(i, option)| {
+            if i == select.selected {
+                format!("[{option}]")
+            } else {
+                option.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if select.disabled {
         return if is_selected {
             text.dark_grey().underlined()
         } else {
@@ -1359,6 +1527,115 @@ mod tests {
         assert!(
             toggle.checked,
             "the rebuilt selectable must reflect the flip even with no on_change"
+        );
+    }
+
+    #[test]
+    fn left_right_on_a_slider_adjusts_its_value_and_does_not_move_the_cursor() {
+        // #580/#598: Left/Right are repurposed to adjust a Slider/
+        // SegmentedSelect row instead of navigating, unlike every other
+        // row where Left/Right duplicate Up/Down. `adjust_selected` must
+        // leave `self.app`'s own selection cursor untouched.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Slider::new()
+                .min(0.0)
+                .max(10.0)
+                .step(1.0)
+                .value(4.0),
+        );
+        app.build_layout();
+
+        assert!(app.selected_is_adjustable());
+        let cursor_before = app.app.selected_index();
+
+        app.adjust_selected(true);
+        let Selectable::Slider(slider) = &app.selectables[0] else {
+            panic!("expected a Slider selectable")
+        };
+        assert_eq!(slider.value, 5.0, "Right must increment by one step");
+        assert_eq!(
+            app.app.selected_index(),
+            cursor_before,
+            "the cursor must not move"
+        );
+
+        app.adjust_selected(false);
+        app.adjust_selected(false);
+        let Selectable::Slider(slider) = &app.selectables[0] else {
+            panic!("expected a Slider selectable")
+        };
+        assert_eq!(slider.value, 3.0, "two Lefts must decrement by two steps");
+    }
+
+    #[test]
+    fn left_right_on_a_button_still_moves_the_cursor() {
+        // The generic `Left | Up`/`Right | Down` navigation arms must
+        // still fire for every row that isn't `is_adjustable()` — the
+        // guarded Slider/SegmentedSelect arms sit ahead of them in
+        // `run()`'s match but must not shadow navigation for anything
+        // else.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app
+            .child(mikui_core::components::Button::new("one"))
+            .child(mikui_core::components::Button::new("two"));
+        app.build_layout();
+
+        assert!(!app.selected_is_adjustable());
+        assert_eq!(app.app.selected_index(), 0);
+        app.app.select_next(app.selectables.len());
+        assert_eq!(
+            app.app.selected_index(),
+            1,
+            "Right/Down must still move the cursor off a non-adjustable row"
+        );
+    }
+
+    #[test]
+    fn right_on_a_segmented_select_advances_the_selection_and_fires_on_change_once() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::SegmentedSelect::new()
+                .option("A")
+                .option("B")
+                .option("C")
+                .on_change(move |index| seen_in.borrow_mut().push(index)),
+        );
+        app.build_layout();
+
+        app.adjust_selected(true);
+
+        let Selectable::SegmentedSelect(select) = &app.selectables[0] else {
+            panic!("expected a SegmentedSelect selectable")
+        };
+        assert_eq!(select.selected, 1);
+        assert_eq!(*seen.borrow(), vec![1], "on_change must fire exactly once");
+    }
+
+    #[test]
+    fn right_at_the_last_option_is_a_no_op_that_still_rebuilds() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::SegmentedSelect::new()
+                .option("A")
+                .option("B")
+                .selected(1),
+        );
+        app.build_layout();
+
+        // A no-op write-back still happens (mirrors Toggle's own
+        // "always write back, caller always marks dirty" contract) —
+        // this must not panic or leave `self.selectables` stale.
+        app.adjust_selected(true);
+
+        let Selectable::SegmentedSelect(select) = &app.selectables[0] else {
+            panic!("expected a SegmentedSelect selectable")
+        };
+        assert_eq!(
+            select.selected, 1,
+            "already at the last option, clamps in place"
         );
     }
 

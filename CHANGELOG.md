@@ -36,14 +36,14 @@ breaking changes can land on minor bumps).
   Dialog, Toast, Tooltip, and Menu/Dropdown — the rest of #580's P0 tier
   — need #271's shared overlay/dismissal contract first (the issue's own
   "coordinate with that issue" note) and are deferred to follow-up
-  issues. Switch/Toggle, Slider, and Toggle Group (segmented select) are
-  all finished to 3/3 backends in this same PR (see the entries below):
-  Slider and Toggle Group had headless (`mikui_core::headless`) logic
-  and standalone wgpu scene-primitives already, but — unlike
-  `Badge`/`Dot`/`Tooltip` — no `AppTree`/`NodeKind::Custom` wiring on any
-  backend yet (wgpu included), so finishing them was new tree-integration
-  work on all three backends, not a web/console backfill of an existing
-  wgpu schema.
+  issues. Switch/Toggle is finished to 3/3 backends in this same PR;
+  Slider and Toggle Group (segmented select) are in progress toward the
+  same goal in this same PR (see the entries below) — both had headless
+  (`mikui_core::headless`) logic and standalone wgpu scene-primitives
+  already, but — unlike `Badge`/`Dot`/`Tooltip` — no `AppTree`/
+  `NodeKind::Custom` wiring on any backend yet (wgpu included), so
+  finishing them is new tree-integration work on all three backends, not
+  a web/console backfill of an existing wgpu schema.
 - **`Switch`/`Toggle` finished to 3/3 backends (#580).** Unlike `Badge`,
   this is a new schema, not a backfill: `mikui-wgpu`'s
   `components::toggle` scene primitive and `mikui_core::headless::Toggle`
@@ -156,8 +156,37 @@ breaking changes can land on minor bumps).
   reserves `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` — exact,
   not an approximation, since every segment paints into a fixed-size
   slot the renderer itself also controls (unlike `Toggle`'s free-text
-  label). Console and web wiring, plus `Slider`'s own wgpu wiring
-  (click-to-position + drag), follow in later entries in this same PR.
+  label). Web wiring, plus `Slider`'s own wgpu wiring (click-to-position +
+  drag), follow in later entries in this same PR.
+- **`Slider`/`SegmentedSelect` finished on `mikui-console` (#580/#598).**
+  New `ConsoleSlider`/`ConsoleSegmentedSelect` projections and
+  `Line::Slider`/`Line::SegmentedSelect` rows, same shape as `ConsoleToggle`/
+  `Line::Toggle` — including a `push_scroll_area_lines` remap arm for
+  each, proactively, rather than waiting to hit the exact
+  `ScrollArea`-silently-discards-the-row bug this PR already fixed once
+  for `Toggle`. The console's Up/Down (and Left/Right, which duplicate
+  them) are globally bound to moving the selection cursor between rows —
+  there is no spare arrow-key pair left to also mean "adjust the
+  selected control," the mapping the headless `Slider`/`SegmentedSelect`
+  themselves use. Resolved by reserving Left/Right for "adjust the
+  currently-selected row" *only* when that row is a `Slider`/
+  `SegmentedSelect` (`Selectable::is_adjustable`, checked ahead of the
+  generic navigation arms in `run()`'s key match), leaving Up/Down as the
+  console's one unambiguous navigation pair — the W3C APG convention of
+  a dedicated "adjust" key pair separate from whatever moves focus,
+  applied to a backend that had already spent arrow keys twice over on
+  navigation alone. `Mikui::adjust_selected` calls
+  `mikui_core::components::slider::{increment, decrement}` (no action to
+  fire — see the entry above for why `Slider` has no `on_change` at all)
+  or `segmented_select::{select_next, select_previous}` (firing the
+  returned action if any), unconditionally marking the tree dirty and
+  rebuilding either way — the same "always redraw, the write-back
+  already happened" contract `activate_selected`'s own `Toggle` case
+  follows, since a `Slider` never returns anything to make that
+  conditional on, and a `SegmentedSelect` clamped at an end still writes
+  `selected` back. Space/Enter are no-ops on either row
+  (`on_activate` returns `None`, mirroring `Toggle`'s own reason — there
+  is nothing for either to confirm that Left/Right haven't already done).
 - **New `WebPlatformHost`: a real `mikui_core::platform::PlatformHost` implementation for `mikui-web` (#220), closing the gap #206 deliberately left open (see ADR 0009 — `mikui-core` ships only the trait + `NoopPlatformHost`).** Backed by `navigator.clipboard` (`writeText`/`readText`) for `copy_to_clipboard`/`copy_to_clipboard_then`/`paste_from_clipboard`, and `navigator.share` for `share`. Lives in a new `mikui_web::platform` module, exported as `mikui_web::WebPlatformHost`, and is not gated behind the `webgpu` feature — applications using the default DOM backend can wire it into `Button::on_press` the same way `PlatformHost`'s own module doc shows. Distinct from `crate::canvas`'s private, `webgpu`-feature-only `WebClipboardHost` (#447), which stays scoped to routing the WebGPU `<canvas>` path's own hand-rolled `TextField` Ctrl/Cmd+C/X/V and is left untouched. `wasm-bindgen-futures` moves from an optional, `webgpu`-only dependency to an unconditional one, since the new host awaits `Promise`s the same way; `web-sys` gains the `ShareData` feature for `Navigator::share_with_data`. `paste_from_clipboard` checks `Clipboard::readText` is actually present before calling it — Firefox has long shipped `navigator.clipboard`/`writeText` without `readText` for ordinary web content, and the unconditional call used to throw a JS `TypeError` there instead of reporting it through the callback as documented.
 
 ### Changed
