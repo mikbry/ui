@@ -1109,6 +1109,7 @@ dependencies = [
  "pyo3",
  "pyo3-build-config",
  "showcase-common",
+ "toml",
 ]
 
 [[package]]

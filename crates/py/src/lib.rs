@@ -5,18 +5,18 @@
 //! same [`mikui_runtime::AppTree`] every other binding consumes:
 //!
 //! ```python
-//! import mikui_py
+//! import mikui
 //!
-//! app = mikui_py.App()
+//! app = mikui.App()
 //! root = app.root()
 //! header = app.view_child(root, "border-b")
-//! app.text_child(header, "Title", mikui_py.TEXT_HEADING_1, "text-xl")
+//! app.text_child(header, "Title", mikui.TEXT_HEADING_1, "text-xl")
 //!
 //! def on_click():
 //!     print("clicked")
 //!
 //! action = app.register_callback(on_click)
-//! app.button_child(header, "OK", mikui_py.BUTTON_PRIMARY, "", action)
+//! app.button_child(header, "OK", mikui.BUTTON_PRIMARY, "", action)
 //!
 //! app.run_console()
 //! ```
@@ -478,10 +478,14 @@ fn run_showcase() -> PyResult<()> {
 /// Python module definition.
 ///
 /// `pub` so the embedded-interpreter smoke test (`tests/smoke_py.rs`) can
-/// register it via `pyo3::append_to_inittab!` and `import mikui_py` from a
+/// register it via `pyo3::append_to_inittab!` and `import mikui` from a
 /// live interpreter. The `maturin develop` cdylib path uses the same
 /// `#[pymodule]`-generated entry point.
-#[pymodule]
+///
+/// The Rust fn (and crate) keep the `mikui_py` name — `mikui` is already
+/// taken in this workspace by `crates/mikui` — but the `name` override
+/// makes the published Python-facing module plain `mikui` (#561).
+#[pymodule(name = "mikui")]
 pub fn mikui_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<App>()?;
     m.add_class::<PyNodeId>()?;

@@ -38,19 +38,19 @@ runtime API.
 ## API Example
 
 ```python
-import mikui_py
+import mikui
 
 def main():
-    app = mikui_py.App()
+    app = mikui.App()
     root = app.root()
 
     container = app.view_child(root, "flex-1")
     app.text_child(container, "Hello World!",
-                   mikui_py.TEXT_HEADING_1, "text-xl font-bold")
+                   mikui.TEXT_HEADING_1, "text-xl font-bold")
 
     on_click = app.register_callback(lambda: print("Clicked"))
     app.button_child(container, "Click me",
-                     mikui_py.BUTTON_PRIMARY, "", on_click)
+                     mikui.BUTTON_PRIMARY, "", on_click)
 
     app.run_console()
 
@@ -68,7 +68,7 @@ shape matches every other binding (`mikui_app_view_child` in C,
 `mikui-py` is in the CI build/test matrix. Its default test path does not
 link `libpython` (PyO3's `extension-module` provides the symbols at load
 time), so `cargo test --workspace` covers it with no Python toolchain. The
-two interpreter-linked tests (snapshot parity + `import mikui_py` smoke) are
+two interpreter-linked tests (snapshot parity + `import mikui` smoke) are
 feature-gated behind `parity-test` and run against any Python 3.9–3.14:
 
 ```bash

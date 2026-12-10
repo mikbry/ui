@@ -14,9 +14,9 @@ else:
     sys.path.insert(0, "../../target/release")
 
 try:
-    import mikui_py
+    import mikui
 except ImportError:
-    print("Error: mikui_py module not found.")
+    print("Error: mikui module not found.")
     print("Build it with: cd ../../crates/py && maturin develop --release")
     sys.exit(1)
 
@@ -26,33 +26,33 @@ def on_primary():
 
 
 def main():
-    print(f"mikui Python Example - Version: {mikui_py.version()}")
+    print(f"mikui Python Example - Version: {mikui.version()}")
 
-    app = mikui_py.App()
+    app = mikui.App()
     root = app.root()
 
     header = app.view_child(root, "border-b")
     app.text_child(header, "miklabs/ui Python Example",
-                   mikui_py.TEXT_HEADING_2, "text-xl font-semibold")
+                   mikui.TEXT_HEADING_2, "text-xl font-semibold")
     app.text_child(header, "Python bindings for mikui",
-                   mikui_py.TEXT_CAPTION, "text-sm text-muted-foreground")
+                   mikui.TEXT_CAPTION, "text-sm text-muted-foreground")
 
     content = app.view_child(root, "flex-1")
     hero = app.view_child(content, "text-center mb-12")
     app.text_child(hero, "mikui Python Bindings Demo",
-                   mikui_py.TEXT_HEADING_1,
+                   mikui.TEXT_HEADING_1,
                    "text-4xl font-bold tracking-tight text-foreground mb-4")
     app.text_child(hero, "Cross-platform UI library with Pythonic API",
-                   mikui_py.TEXT_CAPTION, "text-xl text-muted-foreground")
+                   mikui.TEXT_CAPTION, "text-xl text-muted-foreground")
 
     button_row = app.view_child(content, "flex flex-wrap gap-4")
     on_click = app.register_callback(on_primary)
-    app.button_child(button_row, "Primary", mikui_py.BUTTON_PRIMARY, "", on_click)
-    app.button_child(button_row, "Secondary", mikui_py.BUTTON_SECONDARY, "")
-    app.button_child(button_row, "Destructive", mikui_py.BUTTON_DESTRUCTIVE, "")
-    app.button_child(button_row, "Outline", mikui_py.BUTTON_OUTLINE, "")
-    app.button_child(button_row, "Ghost", mikui_py.BUTTON_GHOST, "")
-    app.button_child(button_row, "Link", mikui_py.BUTTON_LINK, "")
+    app.button_child(button_row, "Primary", mikui.BUTTON_PRIMARY, "", on_click)
+    app.button_child(button_row, "Secondary", mikui.BUTTON_SECONDARY, "")
+    app.button_child(button_row, "Destructive", mikui.BUTTON_DESTRUCTIVE, "")
+    app.button_child(button_row, "Outline", mikui.BUTTON_OUTLINE, "")
+    app.button_child(button_row, "Ghost", mikui.BUTTON_GHOST, "")
+    app.button_child(button_row, "Link", mikui.BUTTON_LINK, "")
 
     print(f"Tree size: {app.node_count()} nodes")
     print("Starting mikui application...")
