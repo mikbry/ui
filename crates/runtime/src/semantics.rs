@@ -238,6 +238,18 @@ fn custom_access_semantics(props: &serde_json::Value) -> AccessSemantics {
     }
 }
 
+/// Does a [`NodeKind::Custom`] node's `props` carry an explicit `"a11y"`
+/// hint? A `CustomWebRenderable` (or any other adapter) that supplies one
+/// is opting into [`access_semantics`] deriving its ARIA attributes for
+/// it; one that doesn't is managing its own role/attributes directly
+/// (e.g. a hand-written `role="dialog"`), and a generic apply-attributes
+/// pass must leave those alone rather than overwriting them with the
+/// `Generic`-role default `custom_access_semantics` falls back to when no
+/// hint is present (#605 review).
+pub fn custom_has_explicit_access_hint(props: &serde_json::Value) -> bool {
+    props.get("a11y").is_some()
+}
+
 /// `Some(s)` unless `s` is empty — an empty label/content is not a
 /// meaningful accessible name.
 fn non_empty(s: &str) -> Option<String> {

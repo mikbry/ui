@@ -234,9 +234,15 @@ pub struct AriaAttributes {
     /// always-present noise.
     pub disabled: Option<bool>,
     /// `tabindex`. `Some(0)` for a focusable node (document tab order);
-    /// `None` for a non-focusable one (no attribute at all — not `-1`,
-    /// which would make it programmatically focusable, a stronger claim
-    /// than "not part of the tree's focus order" warrants).
+    /// `Some(-1)` for a non-focusable one. This is always present, never
+    /// omitted: a merely-absent `tabindex` does nothing to a native
+    /// element the HTML spec already puts in the default tab order
+    /// (`<button>`, `<input>`, …), so a handlerless `Button` would stay a
+    /// real Tab stop in `mikui-web` despite being excluded from this
+    /// crate's own focus order — `tabindex="-1"` is the only attribute
+    /// value that actually removes an element from sequential keyboard
+    /// navigation
+    /// (<https://html.spec.whatwg.org/multipage/interaction.html#the-tabindex-attribute>).
     pub tabindex: Option<i32>,
 }
 
@@ -347,7 +353,7 @@ fn resolve_aria_attributes(
             name.map(str::to_string)
         },
         disabled: if disabled { Some(true) } else { None },
-        tabindex: if focusable { Some(0) } else { None },
+        tabindex: Some(if focusable { 0 } else { -1 }),
     }
 }
 
@@ -538,7 +544,11 @@ mod tests {
         assert!(!handlerless_node.focusable);
         assert_eq!(handlerless_node.focus_order, None);
         assert!(handlerless_node.actions.is_empty());
-        assert_eq!(aria_attributes(handlerless_node).tabindex, None);
+        assert_eq!(
+            aria_attributes(handlerless_node).tabindex,
+            Some(-1),
+            "an absent tabindex would leave the native <button> a real Tab stop"
+        );
 
         assert_eq!(access.get(with_handler).unwrap().focus_order, Some(0));
     }
@@ -667,13 +677,18 @@ mod tests {
         assert_eq!(aria.role, Some("button"));
         assert_eq!(aria.label, Some("Delete".to_string()));
         assert_eq!(aria.disabled, Some(true));
-        assert_eq!(aria.tabindex, None, "a disabled button is not in tab order");
+        assert_eq!(
+            aria.tabindex,
+            Some(-1),
+            "a disabled button is not in tab order"
+        );
         assert_eq!(
             aria.attribute_pairs(),
             vec![
                 ("role", "button".to_string()),
                 ("aria-label", "Delete".to_string()),
                 ("aria-disabled", "true".to_string()),
+                ("tabindex", "-1".to_string()),
             ]
         );
     }
@@ -695,7 +710,7 @@ mod tests {
         let aria = aria_attributes(access.get(text).unwrap());
         assert_eq!(aria.role, None);
         assert_eq!(aria.label, None);
-        assert_eq!(aria.tabindex, None);
+        assert_eq!(aria.tabindex, Some(-1));
     }
 
     #[test]
@@ -739,7 +754,7 @@ mod tests {
         let aria = aria_attributes(node);
         assert_eq!(aria.role, Some("group"));
         assert_eq!(aria.label, None);
-        assert_eq!(aria.tabindex, None);
+        assert_eq!(aria.tabindex, Some(-1));
     }
 
     #[test]
@@ -820,6 +835,6 @@ mod tests {
         assert_eq!(from_semantics.role, Some("button"));
         assert_eq!(from_semantics.label, Some("Delete".to_string()));
         assert_eq!(from_semantics.disabled, Some(true));
-        assert_eq!(from_semantics.tabindex, None);
+        assert_eq!(from_semantics.tabindex, Some(-1));
     }
 }

@@ -74,7 +74,9 @@ pub use props::{
     ButtonVariant, ButtonVariantParseError, ImageFit, ImageFormat, TextVariant,
     TextVariantParseError,
 };
-pub use semantics::{access_semantics, AccessAction, AccessRole, AccessSemantics};
+pub use semantics::{
+    access_semantics, custom_has_explicit_access_hint, AccessAction, AccessRole, AccessSemantics,
+};
 pub use style::{
     ClassParseError, ColorRole, ResolvedStyle, ResponsiveOverride, StateStyle, StyleClass,
     BREAKPOINT_MD_PX, BREAKPOINT_SM_PX,

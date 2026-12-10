@@ -262,7 +262,21 @@ fn render_node(
             registry.render_custom_node(document, type_name, props, tree)?
         }
     };
-    apply_aria_attributes(&element, node)?;
+    // #605 review: a `Custom` node whose props carry no explicit `"a11y"`
+    // hint is managing its own semantics directly (e.g. a renderer that
+    // sets `role="dialog"` itself) — `custom_access_semantics` only has a
+    // `Generic`-role/unnamed/non-focusable default to fall back to in
+    // that case, and applying that here would silently clobber whatever
+    // real role/attributes the renderer already set. Every other node
+    // kind is one this module fully owns the semantics of, so it always
+    // applies.
+    let apply_generic_aria = match &node.kind {
+        NodeKind::Custom { props, .. } => mikui_runtime::custom_has_explicit_access_hint(props),
+        _ => true,
+    };
+    if apply_generic_aria {
+        apply_aria_attributes(document, &element, node)?;
+    }
     Ok(element)
 }
 
@@ -271,22 +285,47 @@ fn render_node(
 /// `mikui-web` half of issue #68's web adapter (the `mikui-wgpu`/native
 /// `AccessKit` half stays separately tracked, blocked on #56).
 ///
-/// Every node gets this, including a `NodeKind::Custom` one: the "a11y"
-/// props-key convention (`mikui_runtime::semantics::CustomAccessHint`) is
-/// exactly how a `CustomWebRenderable` communicates its own role/name/
-/// disabled/focusable state instead of setting these attributes itself,
-/// so applying it centrally here — the same way for every node kind —
-/// is what makes that convention meaningful. This only ever adds
-/// attributes; it never reads or clears one a node's own render path set
-/// (`aria-invalid` on `TextField`, `disabled`/`src` et al.), since none of
-/// those overlap with `role`/`aria-label`/`aria-disabled`/`tabindex`.
-fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Result<(), JsValue> {
+/// This only ever adds attributes; it never reads or clears one a node's
+/// own render path set (`aria-invalid` on `TextField`, `disabled`/`src`
+/// et al.), since none of those overlap with
+/// `role`/`aria-label`/`aria-disabled`/`tabindex` — except `aria-label`
+/// itself, conditionally: per the accname computation order
+/// (<https://www.w3.org/TR/accname-1.2/#computation-steps>), an
+/// `aria-label` takes precedence over a real native `<label for>`
+/// association, so setting one derived from a mere fallback name (e.g.
+/// `TextField`'s placeholder, #68's only naming source today) would
+/// silently replace a field's *real* accessible name rather than losing
+/// a tie-break to it. Skip `aria-label` whenever the element's `id`
+/// already has a matching `<label for>` elsewhere in the document.
+fn apply_aria_attributes(
+    document: &Document,
+    element: &Element,
+    node: &mikui_runtime::Node,
+) -> Result<(), JsValue> {
     let semantics = mikui_runtime::access_semantics(node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
+    let skip_label = aria.label.is_some() && has_native_label_association(document, element)?;
     for (name, value) in aria.attribute_pairs() {
+        if name == "aria-label" && skip_label {
+            continue;
+        }
         element.set_attribute(name, &value)?;
     }
     Ok(())
+}
+
+/// Does a real `<label for="...">` already reference `element`'s `id`
+/// elsewhere in `document`? Only `TextField` ever sets an `id` (#405) —
+/// the HTML attribute that association is keyed on — so this is a no-op
+/// for every other node kind, which never has one.
+fn has_native_label_association(document: &Document, element: &Element) -> Result<bool, JsValue> {
+    let id = element.id();
+    if id.is_empty() {
+        return Ok(false);
+    }
+    Ok(document
+        .query_selector(&format!("label[for=\"{id}\"]"))?
+        .is_some())
 }
 
 fn render_button(
