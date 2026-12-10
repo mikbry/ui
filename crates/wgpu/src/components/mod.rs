@@ -44,7 +44,10 @@
 //!   [`OverlayBinding`] on top of that same `push_overlay`/`pop_overlay`
 //!   pair, to keep the headless state's own open/closed flag and the
 //!   router's stack entry for it from going out of sync in either
-//!   direction — see `components::overlay_binding`'s docs.
+//!   direction — see `components::overlay_binding`'s docs. Painting one
+//!   is [`menu_rows`]: the same panel chrome placed at the same
+//!   `popover_rect`, plus one row per [`MenuRow`] — see
+//!   `components::menu`'s docs.
 //!
 //! Built-in components registered with `WgpuRendererRegistry` (see `bridge.rs`)
 //! cover the shadcn-aligned atoms; custom components register via
@@ -73,6 +76,7 @@ mod dialog;
 mod dot;
 mod image;
 mod info_list;
+mod menu;
 // `InputRouter` itself is native-only (#271's `OverlayBinding` has no
 // reason to exist on `wasm32` — `mikui-web`'s own overlay-sync glue is a
 // separate module, not this one).
@@ -131,6 +135,7 @@ pub use dialog::{dialog, titled_dialog};
 pub use dot::dot;
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
+pub use menu::{menu_rows, MenuRow};
 #[cfg(not(target_arch = "wasm32"))]
 pub use overlay_binding::OverlayBinding;
 pub use panel::{glass_panel, panel, titled_panel};
