@@ -44,6 +44,8 @@ pub mod card;
 pub mod image;
 pub mod menu_list;
 pub mod scroll_area;
+pub mod segmented_select;
+pub mod slider;
 pub mod text;
 pub mod text_field;
 pub mod toggle;
@@ -55,6 +57,8 @@ pub use card::*;
 pub use image::*;
 pub use menu_list::*;
 pub use scroll_area::*;
+pub use segmented_select::*;
+pub use slider::*;
 pub use text::*;
 pub use text_field::*;
 pub use toggle::*;
@@ -133,6 +137,8 @@ impl LoweringRegistry {
         reg.register::<MenuList>();
         reg.register::<Badge>();
         reg.register::<Toggle>();
+        reg.register::<Slider>();
+        reg.register::<SegmentedSelect>();
         reg
     }
 

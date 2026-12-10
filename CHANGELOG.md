@@ -99,6 +99,49 @@ breaking changes can land on minor bumps).
   documents, #182). Slider and Toggle Group are being finished to 3/3
   backends in this same PR (see the entry below); Dialog/Toast/Tooltip/
   Menu-Dropdown remain blocked on #271.
+- **`Slider`/`SegmentedSelect` ("Toggle Group") core lowering layer
+  (#580).** Same from-scratch, three-backend tree-integration shape
+  `Toggle` needed — `mikui-wgpu`'s `components::slider`/
+  `components::segmented_select` scene primitives and
+  `mikui_core::headless::{Slider, SegmentedSelect}` state machines
+  predate this issue, but neither had *any* `AppTree` wiring on any
+  backend. This entry covers the shared `mikui-core` half; per-backend
+  rendering/interaction wiring (console, wgpu, web) lands in the entries
+  below. `mikui_core::components::Slider` lowers to a new `"slider"`
+  `NodeKind::Custom` node (`min`/`max`/`step`/`value`/`disabled`, snapped
+  through the headless builder's own degenerate-input guards at
+  construction time). `mikui_core::components::SegmentedSelect` lowers
+  to a new `"segmented_select"` node (`options`/`selected`/`disabled`,
+  plus one fixed-outcome `option_actions[i]` `ActionId` per option,
+  registered only if `.on_change(...)` was set — the same "bake the
+  outcome into the registered closure" trick `Toggle`/`MenuList::
+  on_select` use, generalized from two outcomes to N since the option
+  count is fixed at construction time).
+  `mikui_core::components::segmented_select::{select, select_next,
+  select_previous}` are the single place a transient
+  `headless::SegmentedSelect` actually runs (mirrors `toggle::activate`:
+  always writes `selected` back via `AppTree::set_custom_props`
+  regardless of whether the selection actually moved, and returns the
+  matching `option_actions` entry only when it did — a backend always
+  marks dirty on its own regardless of the return value, so a click/key
+  press that lands on the already-selected option still redraws).
+  `Slider` has **no** `on_change`/payload-carrying callback at all — the
+  same scope decision `TextField`'s own doc already makes:
+  `ActionRegistry` actions take no live value, so a continuous value
+  (unlike `SegmentedSelect`'s fixed, small option count) has no "one
+  action per outcome" trick to fall back on. `mikui_core::components::
+  slider::{set_value, set_fraction, increment, decrement,
+  page_increment, page_decrement, jump_to_min, jump_to_max}` write the
+  new value straight to the tree's `value` prop; any code holding the
+  `NodeId` reads it back directly, the same way `TextField`'s value
+  already is. **Prelude rename (breaking):** `mikui_core::prelude`'s
+  headless `Slider`/`SegmentedSelect`/`SegmentedSelectBuilder`/
+  `SliderBuilder` plain names collided with these new cross-platform
+  component names — the headless ones are now `HeadlessSlider`/
+  `HeadlessSegmentedSelect` (their `*Builder` names are unchanged),
+  matching the `Button as HeadlessButton`/`Toggle as HeadlessToggle`
+  precedent the prelude already uses for every other component that has
+  both a headless and a cross-platform name.
 
 ### Changed
 - **`native-showcase` now renders `examples/shadcn-parity`'s own canonical
