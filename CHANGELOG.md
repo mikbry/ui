@@ -7,6 +7,431 @@ breaking changes can land on minor bumps).
 
 ## [Unreleased]
 
+### Added
+- **`Badge` finished to 3/3 backends (#580, P0 of the shadcn/ui coverage
+  review, #276/#577).** `mikui-wgpu`'s `"badge"` `NodeKind::Custom` node
+  (`bridge::builtins::BadgeRenderer`, #192) had no `mikui-web`/
+  `mikui-console` counterpart — a declarative `Badge` only ever rendered on
+  wgpu. `mikui_core::components::Badge` is now the cross-platform builder
+  (`.variant(BadgeVariant::...)`/`.size(BadgeSize::...)`/`.class(...)`),
+  lowering to that *exact same* `"badge"` schema (`label`/`variant`/`size`)
+  rather than a new mechanism, so `examples/atoms-on-wgpu`'s existing
+  `tree.push_custom(parent, "badge", json!({...}), "")` call sites and
+  `BadgeRenderer` are unchanged. Like `MenuList` (#580's own template),
+  `Badge` lowers through `NodeKind::Custom` rather than a dedicated
+  `NodeKind` variant — `NodeKind` is not `#[non_exhaustive]`, so a new
+  built-in variant would break every backend's exhaustive match; `Custom`
+  is the designated extension point (`NodeKind`'s own doc, `MenuList`'s).
+  No new `mikui-core::headless` module: a badge is non-interactive
+  (construction-time data only), so there is no interaction state to
+  extract. `mikui-web` special-cases `"badge"` in `render_node` (ahead of
+  the `WebRendererRegistry` dispatch, so it can merge the author's own
+  `class` the way `.card`/`.scroll-area` do) and emits a `<span
+  class="badge badge-{variant}[ badge-sm]">`; variant/size color recipes
+  are an application-level CSS concern, same as `.btn`/`.btn-{variant}`.
+  `mikui-console` adds a non-interactive `Line::Badge` row (no
+  `Selectable` — same as `Line::Image`'s own stub), rendered as a
+  `(label)` chip colored by variant (filled for `Default`/`Destructive`/
+  `Secondary`, plain for `Outline`/`Ghost`, underlined blue for `Link`).
+  Dialog, Toast, Tooltip, and Menu/Dropdown — the rest of #580's P0 tier
+  — need #271's shared overlay/dismissal contract first (the issue's own
+  "coordinate with that issue" note) and are deferred to follow-up
+  issues. Switch/Toggle, Slider, and Toggle Group (segmented select) are
+  all finished to 3/3 backends in this same PR (see the entries below)
+  — Slider and Toggle Group had headless (`mikui_core::headless`) logic
+  and standalone wgpu scene-primitives already, but — unlike
+  `Badge`/`Dot`/`Tooltip` — no `AppTree`/
+  `NodeKind::Custom` wiring on any backend yet (wgpu included), so
+  finishing them is new tree-integration work on all three backends, not
+  a web/console backfill of an existing wgpu schema.
+- **`Switch`/`Toggle` finished to 3/3 backends (#580).** Unlike `Badge`,
+  this is a new schema, not a backfill: `mikui-wgpu`'s
+  `components::toggle` scene primitive and `mikui_core::headless::Toggle`
+  state machine predate this issue, but neither had *any* `AppTree`
+  wiring on *any* backend — a host had to paint the primitive and drive
+  the headless type by hand. `mikui_core::components::Toggle` is now the
+  cross-platform builder, lowering to a new `"toggle"`
+  `NodeKind::Custom` node (`label`/`checked`/`disabled`, plus two
+  fixed-outcome actions — `on_check_action`/`on_uncheck_action` —
+  registered only if `.on_change(...)` was set, the same "bake the
+  outcome into the registered closure" trick `MenuList::on_select` uses
+  per item, generalized to a boolean's two possible values: a fired
+  `ActionRegistry` closure takes no live value, so there is no way to
+  thread a freshly-computed `bool` through a single action). The single
+  place a transient `headless::Toggle` actually runs is the new
+  `mikui_core::components::toggle::activate(tree, id)` — flips `checked`,
+  writes it back via `AppTree::set_custom_props`, and returns whichever
+  action matches the new value. Every backend's activation path calls
+  only this: `mikui-console`'s `activate_selected` special-cases
+  `Selectable::Toggle` (it never has a precomputed action, since the real
+  one isn't known until `activate` runs) and renders a `[x] label`/
+  `[ ] label` row; `mikui-wgpu` paints the existing track/thumb primitive
+  and registers a `HitTestEntry` whose `action` is always `None` for the
+  same reason. Both `WgpuApp::fire_action` and `mikui-web`'s own
+  `wgpu`-registry-backed canvas mode (`CanvasApp::fire_action`, same
+  `WgpuRendererRegistry` and thus the same gap) route a dynamically-
+  activated Custom node (currently just `"toggle"`) through one shared
+  `mikui_wgpu::dispatch_custom_click(tree, node)` helper instead of two
+  hand-copied `is_toggle` checks that could only ever drift apart —
+  `cursor_for_hit` delegates to the same `is_dynamically_activated_custom`
+  predicate so the "clickable" cursor can never disagree with what a
+  click actually does. `mikui-web`'s ordinary
+  DOM mode is the one exception, rendering a real
+  `<input type="checkbox" role="switch">` and leaning on the browser's
+  native click-to-flip semantics (the same "native primitive" choice
+  already made for `TextField`/`ScrollArea`), but still calls `activate`
+  from its `onchange` handler to keep the tree's `checked` prop and
+  `on_change` firing in lockstep. `activate` always writes the flipped
+  `checked` back to the tree even when the click's direction has no
+  `on_change` registered (it only returns `None` for firing, not for
+  whether anything changed) — `mikui-console`'s `activate_selected` and
+  `mikui-wgpu`'s `fire_action` both rebuild/mark-dirty unconditionally in
+  that case too, so a handler-less toggle still redraws correctly rather
+  than going stale until some unrelated action happens to trigger a
+  rebuild. `mikui-wgpu`'s scene primitive now also paints a non-empty
+  `label` via the new `components::toggle_with_label` (to the right of
+  the track, via the existing `components::label`/`Scene::text`
+  primitive), widening the `HitTestEntry` to cover the label too —
+  matching the web backend's `<label>` wrapper, where clicking the text
+  also flips the control; `walker::measure_custom` reserves the extra
+  layout width for it ahead of render time (an approximation, pending
+  real glyph measurement — same caveat `slider_with_label` already
+  documents, #182). Slider and Toggle Group are also finished to 3/3
+  backends in this same PR (see the entries below); Dialog/Toast/
+  Tooltip/Menu-Dropdown remain blocked on #271.
+- **`Slider`/`SegmentedSelect` ("Toggle Group") core lowering layer
+  (#580).** Same from-scratch, three-backend tree-integration shape
+  `Toggle` needed — `mikui-wgpu`'s `components::slider`/
+  `components::segmented_select` scene primitives and
+  `mikui_core::headless::{Slider, SegmentedSelect}` state machines
+  predate this issue, but neither had *any* `AppTree` wiring on any
+  backend. This entry covers the shared `mikui-core` half; per-backend
+  rendering/interaction wiring (console, wgpu, web) lands in the entries
+  below. `mikui_core::components::Slider` lowers to a new `"slider"`
+  `NodeKind::Custom` node (`min`/`max`/`step`/`value`/`disabled`, snapped
+  through the headless builder's own degenerate-input guards at
+  construction time). `mikui_core::components::SegmentedSelect` lowers
+  to a new `"segmented_select"` node (`options`/`selected`/`disabled`,
+  plus one fixed-outcome `option_actions[i]` `ActionId` per option,
+  registered only if `.on_change(...)` was set — the same "bake the
+  outcome into the registered closure" trick `Toggle`/`MenuList::
+  on_select` use, generalized from two outcomes to N since the option
+  count is fixed at construction time).
+  `mikui_core::components::segmented_select::{select, select_next,
+  select_previous}` are the single place a transient
+  `headless::SegmentedSelect` actually runs (mirrors `toggle::activate`:
+  always writes `selected` back via `AppTree::set_custom_props`
+  regardless of whether the selection actually moved, and returns the
+  matching `option_actions` entry only when it did — a backend always
+  marks dirty on its own regardless of the return value, so a click/key
+  press that lands on the already-selected option still redraws).
+  `Slider` has **no** `on_change`/payload-carrying callback at all — the
+  same scope decision `TextField`'s own doc already makes:
+  `ActionRegistry` actions take no live value, so a continuous value
+  (unlike `SegmentedSelect`'s fixed, small option count) has no "one
+  action per outcome" trick to fall back on. `mikui_core::components::
+  slider::{set_value, set_fraction, increment, decrement,
+  page_increment, page_decrement, jump_to_min, jump_to_max}` write the
+  new value straight to the tree's `value` prop; any code holding the
+  `NodeId` reads it back directly, the same way `TextField`'s value
+  already is. **Prelude rename (breaking):** `mikui_core::prelude`'s
+  headless `Slider`/`SegmentedSelect`/`SegmentedSelectBuilder`/
+  `SliderBuilder` plain names collided with these new cross-platform
+  component names — the headless ones are now `HeadlessSlider`/
+  `HeadlessSegmentedSelect` (their `*Builder` names are unchanged),
+  matching the `Button as HeadlessButton`/`Toggle as HeadlessToggle`
+  precedent the prelude already uses for every other component that has
+  both a headless and a cross-platform name.
+- **`SegmentedSelect` finished on `mikui-wgpu` (#580/#598).** New
+  `bridge::builtins::SegmentedSelectRenderer` (`"segmented_select"`)
+  paints the existing `components::segmented_select` primitive and
+  registers exactly *one* whole-track `HitTestEntry` — unlike `Toggle`'s
+  entry-per-node (there's only one possible outcome to resolve), N
+  per-segment entries would each collapse to the same `ClickHit::node`
+  with no way to tell them apart. `pointer::dispatch_custom_click` now
+  takes the matched entry's `rect` and the release cursor (both newly
+  carried on `ClickHit`) so it can work out *which* segment a release
+  landed on (`segment_index_at`) before calling `mikui_core::
+  components::segmented_select::select`. `walker::measure_custom`
+  reserves `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` — exact,
+  not an approximation, since every segment paints into a fixed-size
+  slot the renderer itself also controls (unlike `Toggle`'s free-text
+  label).
+- **`Slider` finished on `mikui-wgpu` (#580/#598), including real
+  press-and-hold drag.** New `bridge::builtins::SliderRenderer`
+  (`"slider"`) paints the existing `components::slider` primitive and
+  registers one whole-track `HitTestEntry` with `action: None` — a
+  `Slider` has no action to fire at all (see the core-layer entry
+  above), so unlike `SegmentedSelect` there's no later-resolved action
+  to leave `None` *for*, only ever a value write-back.
+  `components::slider::fraction_at` (new, lives next to `slider` itself
+  so the paint-time `fraction -> thumb_center_x` mapping and its
+  hit-time inverse can never drift apart the way #513 kept finding for
+  the scroll thumb's own paint-vs-hit geometry) turns a cursor x
+  position into the fraction `mikui_core::components::slider::
+  set_fraction` writes back. `pointer::is_dynamically_activated_custom`/
+  `dispatch_custom_click` gain a `"slider"` arm doing exactly that —
+  the single piece of click-to-position math every surface (`mikui-web`'s
+  canvas mode included, see its own entry below) drives real drag
+  through. `WgpuApp` gets real drag on top of that shared
+  click-to-position: `begin_slider_drag`/`update_slider_drag`/
+  `end_slider_drag`, wired into `handle_mouse_press`/`CursorMoved`/
+  `handle_mouse_release` exactly where `begin_scroll_thumb_drag`/
+  `update_scroll_thumb_drag`/`end_scroll_thumb_drag` already are — a
+  press anywhere on the track jumps the value to that position
+  immediately (matching a native `<input type="range">`), and every
+  subsequent move re-reads the node's *current* `HitTestEntry` rect from
+  `self.hit_tests` (not a rect cached at drag start), so a resize
+  mid-drag re-targets against fresh geometry instead of a stale
+  snapshot. `walker::measure_custom` reserves a fixed
+  `SLIDER_WIDTH_PX`/`SLIDER_HEIGHT_PX` box, matching `SegmentedSelect`'s
+  own "exact, not approximated" sizing. `bridge::builtins::SliderRenderer`
+  centers a thin `SLIDER_TRACK_HEIGHT_PX` track inside that box (a thin
+  track under a larger thumb, not a track as tall as the whole hit box),
+  so the registered hit rect lands exactly on the measured box.
+- **`Slider` real press-and-hold drag also shipped on `mikui-web`'s
+  canvas mode.** `CanvasApp` already had a press-and-hold drag
+  precedent for `TextField` selection (`text_field_drag`/
+  `drag_pointer_id`, #446) that `Slider` generalizes cleanly onto. New
+  `CanvasApp::slider_drag: Option<NodeId>`, mutually exclusive with
+  `text_field_drag` by construction (`on_pointer_down` only tries a
+  slider drag when the press didn't land on a `TextField`), sharing the
+  same `drag_pointer_id` capture/release and the same Escape-cancels and
+  lost-capture/interrupted-drag settling `text_field_drag` already has.
+  `begin_slider_drag`/`update_slider_drag` mirror the native `WgpuApp`
+  pair exactly (same fresh-rect-every-move contract), calling the same
+  `dispatch_custom_click` the native side and the plain click-only path
+  both already use.
+- **`Slider`/`SegmentedSelect` finished on `mikui-web` (#580/#598).**
+  `Slider` renders as a real `<input type="range">` — the same
+  native-primitive choice `render_toggle` makes for `checkbox`/
+  `switch` — listening on `oninput` (every drag tick) rather than
+  `onchange` (release only): with no `on_change`/action to fire at all
+  (see the core-layer entry above), there is nothing a release-only
+  listener would buy over a live one, and a live `oninput` keeps the
+  tree's own `value` prop from lagging a whole drag behind what the
+  user already sees on screen. `SegmentedSelect` renders as a
+  `role="radiogroup"` of `role="radio"` buttons (`aria-checked` on the
+  selected one) — the W3C APG single-select "radio group" pattern,
+  matching the exactly-one-selected semantics `headless::
+  SegmentedSelect` already enforces, rather than a multi-select
+  `aria-pressed` toggle-button group. Both `oninput`/`onclick` handlers
+  call `slider::set_value`/`segmented_select::select` (mirroring
+  `sync_toggle`'s write-back shape), so the native DOM interaction and
+  every other backend's activation path still agree by construction.
+  Click-driven only for `SegmentedSelect` (no arrow-key roving tabindex
+  yet), the same scope `render_toggle`'s click-only wiring already
+  keeps. Unlike `render_toggle`'s native checkbox, a `role="radio"`
+  button has no native checked state of its own, and `mikui-web`'s DOM
+  mode has no tree-driven re-render yet (`Mikui::run`'s own module doc:
+  "full re-render is a Sprint 5+ follow-up") — so each option's
+  `onclick` updates every sibling's `aria-checked` directly, rather
+  than relying on a redraw that doesn't happen yet. `aria-checked` alone
+  is accessibility-tree only and paints nothing on a plain `<button>`
+  (unlike `.toggle`'s native checkbox, which *is* its own visual
+  indicator), so `styles.css` also carries an opt-in `.segmented-select`/
+  `.segmented-select-option[aria-checked="true"]` rule (matching the
+  pinned `toggle-group.tsx`'s own default look: a flat, background-less
+  track with `hover:bg-muted`/`data-[state=on]:bg-accent` options — not
+  `TabsList`'s muted-track, lifted-active-segment look, which an earlier
+  draft of this entry incorrectly claimed), so the selection is now both
+  correct in the accessibility tree and visibly distinguishable to a
+  sighted user.
+- **`Slider`/`SegmentedSelect` finished on `mikui-console` (#580/#598).**
+  New `ConsoleSlider`/`ConsoleSegmentedSelect` projections and
+  `Line::Slider`/`Line::SegmentedSelect` rows, same shape as `ConsoleToggle`/
+  `Line::Toggle` — including a `push_scroll_area_lines` remap arm for
+  each, proactively, rather than waiting to hit the exact
+  `ScrollArea`-silently-discards-the-row bug this PR already fixed once
+  for `Toggle`. The console's Up/Down (and Left/Right, which duplicate
+  them) are globally bound to moving the selection cursor between rows —
+  there is no spare arrow-key pair left to also mean "adjust the
+  selected control," the mapping the headless `Slider`/`SegmentedSelect`
+  themselves use. Resolved by reserving Left/Right for "adjust the
+  currently-selected row" *only* when that row is a `Slider`/
+  `SegmentedSelect` (`Selectable::is_adjustable`, checked ahead of the
+  generic navigation arms in `run()`'s key match), leaving Up/Down as the
+  console's one unambiguous navigation pair — the W3C APG convention of
+  a dedicated "adjust" key pair separate from whatever moves focus,
+  applied to a backend that had already spent arrow keys twice over on
+  navigation alone. `Mikui::adjust_selected` calls
+  `mikui_core::components::slider::{increment, decrement}` (no action to
+  fire — see the entry above for why `Slider` has no `on_change` at all)
+  or `segmented_select::{select_next, select_previous}` (firing the
+  returned action if any), unconditionally marking the tree dirty and
+  rebuilding either way — the same "always redraw, the write-back
+  already happened" contract `activate_selected`'s own `Toggle` case
+  follows, since a `Slider` never returns anything to make that
+  conditional on, and a `SegmentedSelect` clamped at an end still writes
+  `selected` back. Space/Enter are no-ops on either row
+  (`on_activate` returns `None`, mirroring `Toggle`'s own reason — there
+  is nothing for either to confirm that Left/Right haven't already done).
+  The footer's key hint now reflects whatever is currently selected
+  (`←→: Adjust` vs. `←→: Select`), since Left/Right's own meaning
+  depends on it.
+- **`examples/shadcn-parity` gains the parity-comparison *tool* #577 itself
+  deferred — a component × state × backend coverage table, checked through
+  the shared `mikui_conformance` harness (#591), rather than gaps found by
+  hand (#590).** `compare-computed-styles.mjs --export` (new on #406's
+  existing real-browser computed-style diff) writes every captured
+  (combo, target, property) comparable pair — not just mismatches — to a
+  committed `oracle/web-report.json`, alongside pinned `Oracle` metadata
+  and the raw shadcn-side values. `known-gaps.mjs` names the 34 (target,
+  property) gaps that export's first run already finds, so a future
+  refresh can tell "a known gap, still open" from "a new regression." A
+  new `src/conformance.rs` (`cargo test -p shadcn-parity conformance`)
+  reads that export back into a `mikui_conformance::Report` for the
+  web/DOM backend, and builds a second `Report` for the wgpu backend from
+  `conformance_snapshot`'s (#577) real idle Button/Card/Text colors and
+  font size, checked against the same oracle's `oklch(...)` strings via a
+  from-scratch OKLab→linear-sRGB conversion (independent of `mikui-wgpu`'s
+  own private `oklch_to_color`). Since `getComputedStyle` never exposes
+  Chrome's own converted display bytes for a plain `var(--token)` color
+  (confirmed empirically, not assumed), a match proves the variant→token
+  mapping is right and this from-scratch conversion agrees with
+  `mikui-wgpu`'s own — both anchored to the oracle's resolved tokens, not
+  that the two renderers agree pixel-for-pixel, which neither can observe;
+  every color this fixture exercises is also achromatic, so the
+  conversion's chromatic path stays untested. Every `TARGETS` row
+  `conformance_snapshot` can't yet resolve (`TextField`, every
+  interaction-state override, the card footer's own buttons, `ScrollArea`
+  — #577's own documented extraction gaps) gets an explicit `Unsupported`
+  case instead of being left out of the `Report`. Surfaced two real,
+  pre-existing gaps that were previously only a comment in
+  `crates/wgpu/src/theme.rs`: `Card`'s dark-mode fill alpha (0.92, a
+  deliberate HUD-panel translucency choice, not shadcn's opaque 1.0) and
+  `Card`'s border (a hand-picked overlay technique, not the
+  `--border`/`--input` token shadcn's real `Card` resolves) — both now
+  tracked as machine-checked `KnownGaps` entries instead of prose alone.
+  The combined table is a real component × state × backend grid committed
+  at `oracle/COVERAGE.md` (`UPDATE_COVERAGE=1 cargo test` to refresh), with
+  a drift test regenerating and asserting it matches, plus an explicit
+  N/A column for the `console` backend (no DOM/CSS or GPU scene to extract
+  comparable structured data from) rather than a silent omission.
+- **New `WebPlatformHost`: a real `mikui_core::platform::PlatformHost` implementation for `mikui-web` (#220), closing the gap #206 deliberately left open (see ADR 0009 — `mikui-core` ships only the trait + `NoopPlatformHost`).** Backed by `navigator.clipboard` (`writeText`/`readText`) for `copy_to_clipboard`/`copy_to_clipboard_then`/`paste_from_clipboard`, and `navigator.share` for `share`. Lives in a new `mikui_web::platform` module, exported as `mikui_web::WebPlatformHost`, and is not gated behind the `webgpu` feature — applications using the default DOM backend can wire it into `Button::on_press` the same way `PlatformHost`'s own module doc shows. Distinct from `crate::canvas`'s private, `webgpu`-feature-only `WebClipboardHost` (#447), which stays scoped to routing the WebGPU `<canvas>` path's own hand-rolled `TextField` Ctrl/Cmd+C/X/V and is left untouched. `wasm-bindgen-futures` moves from an optional, `webgpu`-only dependency to an unconditional one, since the new host awaits `Promise`s the same way; `web-sys` gains the `ShareData` feature for `Navigator::share_with_data`. `paste_from_clipboard` checks `Clipboard::readText` is actually present before calling it — Firefox has long shipped `navigator.clipboard`/`writeText` without `readText` for ordinary web content, and the unconditional call used to throw a JS `TypeError` there instead of reporting it through the callback as documented.
+- **`Badge`, `Toggle`, `Slider`, and `SegmentedSelect` added to `examples/shadcn-parity`'s fixture and `examples/native-showcase`'s pinned-shape test (#580/#598 review follow-up).** Four new row-builders in `examples/shadcn-parity/src/lib.rs` (`badges`/`toggles`/`sliders`/`toggle_groups`) follow the existing `card`/`buttons`/`inputs` pattern, appended after `scroll_area` in `canvas_root`, so all four now render in both the `mikui.html` DOM pane and the `webgpu.html` canvas pane of the parity fixture, and in `examples/native-showcase`; `native-showcase`'s own pinned-shape test grew matching `NodeKind::Custom` assertions for each new row. `shadcn.html` also gained real, hand-vendored shadcn/Radix reference markup for all four (verified against the pinned `badge.tsx`/`toggle-group.tsx`/`switch.tsx`/`slider.tsx` sources and `cn()`/`tailwind-merge`'s own real output, not hand-concatenated classes), and `parity-targets.mjs` gained matching `TARGETS` entries for Badge (6 variants) and ToggleGroup (4 items) — both now show zero computed-style mismatches under `compare-computed-styles.mjs` across all 8 theme/width/focus combinations. Switch and Slider are listed in `NOT_COMPARABLE` instead: both swap a native interactive primitive (`<input type="checkbox">`/`<input type="range">`) for Radix's own custom-primitive DOM shape, the same native-vs-custom divergence already documented for ScrollArea's scrollbar/thumb. Reaching zero mismatches also required two library-level `crates/web/styles.css` fixes, not just fixture-local CSS: new `.toggle`/`.toggle-input`/`.slider` rules give the native checkbox/range controls a themed `accent-color` instead of the browser's default blue, and `.segmented-select-option`'s box model was rewritten (explicit `height`/`font-size`/`line-height` matching real `toggleVariants`' `size="default"`, instead of unwanted vertical padding plus an inherited font-size) — both affect every `mikui-web` consumer, not just this fixture.
+
+### Fixed
+- **DOM `Slider` could never actually reach an off-grid `min`/`max` endpoint through drag or keyboard, silently diverging from the rest of the application's own state (#580/#598 review follow-up, `crates/web/src/render.rs`).** A native `<input type="range">`'s own value-sanitization algorithm snaps an assigned value to the nearest point on the step grid measured from `min` — including `max` itself, when `max - min` isn't an exact multiple of `step` (e.g. `min=0, max=10, step=3`: grid points are `0, 3, 6, 9`, so the browser silently rewrote an assigned `10` down to `9`). `mikui_core::headless::Slider::snap` deliberately never snaps `min`/`max` so `End`/`jump_to_max`/a full-width drag can always reach the real endpoints on every backend — `render_slider` now sets `step="any"` unconditionally (not just on grids a tolerance heuristic classified as "uneven": that heuristic itself was a second review-round bug, see below) and replays `ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End` through `mikui_core::components::slider`'s own entry points unconditionally too, writing the result straight back into the control. A new browser test (`crates/web/tests/slider_off_grid_endpoint.rs`) covers initial render, drag, and keyboard reachability — CI currently only compiles `mikui-web`'s wasm-bindgen-test suites (`--no-run`), it does not execute them in a real browser yet, so this one still needs a local `wasm-pack test --headless --firefox crates/web` (or `--chrome`) run to verify.
+- **The grid-alignment classifier the previous fix used to decide `step="any"` had its own false negative (#580/#598 review round 2, `crates/web/src/render.rs`).** For `min=0, max=10.0005, step=1`, the endpoint gap (`0.0005`) fell below the classifier's `1e-3`-scaled tolerance, so it called the grid "aligned" and trusted the native `step="1"` — which then silently capped the control at `10.0`, short of the tree's real `10.0005` max. Fixed not by tuning the tolerance but by removing the classifier entirely: `render_slider` sets `step="any"` and installs the keyboard replay on every slider now, aligned or not, so there is no "is this grid even?" question left to get wrong. A new regression test (`a_max_a_hair_past_the_last_even_step_still_reaches_its_real_value`) covers the exact reported `min`/`max`/`step` triple.
+- **An explicit `width` on a labeled `Toggle` dropped its label's layout reservation on wgpu instead of adding to it (#580/#598 review follow-up, `crates/wgpu/src/walker.rs`).** `measure_custom`'s `"toggle"` case computed `track_width + label_width` as the default reservation, but then an explicit `width` prop unconditionally replaced that *entire* sum rather than composing with it — `ToggleRenderer`/`toggle_with_label` always paint the label starting right after the track rect regardless of what `width` is, so a labeled toggle with an explicit width overlapped its own label with whatever sat after it. `measure_custom` now always adds the label width on top of the (possibly explicit) track width.
+- **`Slider`'s hit-test rectangle on wgpu and `mikui-web`'s WebGPU canvas path spanned only the track's width, not the thumb's own full visual extent — pressing the visible far half of a min/max-position thumb registered no hit at all (#580/#598 review follow-up).** `components::slider`'s thumb is centered exactly on the track's edge at fraction 0.0/1.0, so half its diameter always overhangs past either end, but `SliderRenderer` pushed a `HitTestEntry` sized to the track alone. Widening that entry's `rect` to the thumb's full extent would have broken `pointer::dispatch_custom_click`'s `"slider"` arm, which also reads `rect` to compute the resulting value from a click/drag position — so `HitTestEntry` gained a new `value_rect: Option<Rect>` field (same precedent as `clip_rect`, #349 round 3): `None` everywhere except `SliderRenderer`, which sets it to the *unwidened* track rect. Every `dispatch_custom_click` call site (native `WgpuApp` and `mikui-web`'s `CanvasApp`, both press and drag) now resolves `value_rect.unwrap_or(rect)` before computing a value, so hit-testing can grow to reach the thumb without shifting what a given cursor position resolves to.
+- **`Toggle`'s label width was sized by a flat `chars().count() * font_size_px * 0.6` per-glyph average that undershoots the bundled Lato font's real advance widths — an ordinary label like "On" (15.6px under that formula) was narrower than Lato's own advance for those two glyphs, forcing `slug_text`'s box-too-narrow ellipsis/truncation fallback on both native wgpu and `mikui-web`'s WebGPU canvas path despite ample available space (#580/#598 review follow-up).** `components::toggle` gained `measure_label_width`, a real glyph-measurement helper (mirrors `walker::WgpuLeafMeasure::measure_sized_text`'s own single-line reduction over `TextSystem::layout`) that both `toggle_with_label`'s paint-time `label_rect` sizing and `walker::measure_custom`'s `"toggle"` layout-reservation arm now call with the same `&dyn TextSystem`/`FontId` the render pass itself paints with, so painting, layout reservation, and hit testing (derived from the same `label_rect` inside `toggle_with_label`) can no longer drift from each other or from what the real font actually needs. Removes the now-unused `TOGGLE_LABEL_FONT_SIZE_PX` constant. `examples/shadcn-parity`'s toggle row, which previously dodged this bug with "Enabled" instead of "On", now uses "On" again to exercise the fix end to end.
+- **`Slider` ignored a layout-class-driven width/height on wgpu and `mikui-web`'s WebGPU canvas path — `Slider::new().class("w-80")` still painted (and hit-tested) a hardcoded 200px track instead of the real 320px the class allocated (#580/#598 review follow-up).** `WgpuLeafMeasure::measure_custom`'s `"slider"` arm read only an explicit `width`/`height` prop or a hardcoded default, never `node.resolved`'s own `w-*`/`h-*` class — unlike every built-in container, which already gets this via `layout_container`'s own `explicit_width_px`/`explicit_height_px` read. `mikui_layout` now exports those two helpers (`pub`, same precedent as `leaf_padding_px`) so `measure_custom`'s `"slider"` arm can apply the same class-wins-over-default precedence, and the real post-layout size now flows all the way to paint via a new `WgpuRenderCtx::resolved_size: Option<Size>` field that `SliderRenderer::render` reads ahead of its own `width`/`height` props — fixing rendering and hit-testing together, since both derive from the same `width`/`height` locals. Scoped to `Slider` only; `Badge`/`Toggle`/`SegmentedSelect` share the same underlying gap but were not reported and are left untouched.
+- **Clicking or dragging a `Slider` on wgpu left a previously-focused `TextField` focused, so subsequent typing kept editing that stale field (#580/#598 review follow-up, `crates/wgpu/src/app.rs`).** `handle_mouse_release`'s `end_slider_drag()` branch returned early (correctly skipping the redundant action-fire a slider's value-already-written-on-drag doesn't need), but that also skipped the ordinary click's focus cleanup (`handle_text_field_focus_click`/`sync_focused_node_on_click`) every other interactive control still runs through. Unlike a `ScrollArea`'s scrollbar thumb (not a focusable form control, so skipping that cleanup there is correct), a `Slider` maps to a real `<input type="range">` and must blur stale focus like any other control. `mikui-web`'s `CanvasApp::on_pointer_up` was checked and does not share this bug — it never short-circuits before its own focus cleanup for a slider release.
+- **`mikui-wgpu`'s `conformance_snapshot` resolves ancestor-aware and opt-in live-interaction theme state (#589), closing #577's own deliberately narrow scope.** **Breaking:** `conformance_snapshot` gains a 4th parameter, `ConformanceInteractionState` — opt-in `hovered_node`/`armed_node`/`root_backdrop`/`blend_space`, mirroring `WalkOptions`' own fields, with no `focused_node` field at all: `render_button` paints no `focus:` color override, only a ring, so there is nothing such a field could ever report. `mikui_runtime::snapshot::ResolvedTheme` (not `#[non_exhaustive]`) also gains a `placeholder: Option<Rgba>` field, which breaks any external exhaustive struct literal. The flat per-node callback #577 shipped is replaced with a real depth-first descent threading the same ambient-foreground/-background cascade `render_view`/`render_card` use, with `render_button`/`render_text`/`render_text_field`'s own color-resolution logic extracted into shared `pub(crate)` functions in `walker.rs` (`resolve_button_colors`, `resolve_text_color`, `resolve_text_field_style`, `view_ambient_foreground`/`view_ambient_background`, `card_ambient_foreground`/`card_ambient_background`) so the snapshot and the real paint walk can never drift into two disagreeing copies. Closes every gap #577's own module doc named: a disabled `Button`'s colors, dimmed against the tracked ambient backdrop exactly like `render_button`'s own `disabled_dim`; an enabled `Button`'s `hover:`/`active:` class-override or built-in `active_*` fallback colors, when the caller opts a `NodeId` into `hovered_node`/`armed_node`; `TextField`'s full idle/invalid/disabled/focused fill, border, text, and placeholder color plus font size — `TextField` focus is tree-intrinsic (`AppTree::focused_text_field`), not a live-interaction opt-in, so it's always visible to a headless snapshot with no opt-in needed; and `Text`'s color, inherited from the tracked ambient foreground the same way `render_text` resolves it. `examples/shadcn-parity`'s wgpu-backend conformance report gains real cases for all of the above, including the card footer's own `Cancel`/`Invite` buttons (disabled/focus-target Button rows stay `Unsupported` for color — CSS `opacity` dimming is invisible to `getComputedStyle`, and `render_button` has no `focus:` override to compare at all — but gain real font-size cases; `TextField`'s `placeholder` has no comparable oracle value in any theme) and `Input`/`Outline`-button fill in every theme (a new `parse_rgba_to_rgba` reads light theme's real `Input`'s literal `rgba(0, 0, 0, 0)` oracle value — no background paint at all — and two fully transparent colors with different RGB now count as equal in `color_case`, since they paint identically), surfacing three more real, pre-existing gaps: `destructive`'s own dark-mode 0.92 alpha choice; `ButtonVariant::Outline`'s `idle_fill` sharing its exact formula with `TextField`'s own `InputStyle::fill` (`theme.rs`'s doc comment on that variant), where light theme's `input_idle_fill_opacity = 0.0` deliberately collapses that shared formula to fully transparent — matching shadcn's real light `Input` exactly but not its real light `Outline` button (an opaque `bg-background`); and, separately, dark theme's alpha for that same shared formula being `linear_alpha_for_srgb_blend`'s deliberate linear-light-blend compensation, not an imprecision — all three now tracked in `wgpu_known_gaps` alongside `Card`'s existing two.
+
+### Fixed
+- **`mikui_c`'s public C header filename is now `mikui.h`, not `mikui_c.h` (#562).** The `_c` suffix leaked
+  the Cargo crate name (`mikui-c`) into the public-facing header filename even though cbindgen's output
+  path has always been configured independently of it. The crate is still named `mikui-c` and the linked
+  library is still `mikui_c` (`-lmikui_c`); only the checked-in header's filename and include guard
+  (`MIKUI_C_H` → `MIKUI_H`) changed. Every `#include` across the C/C++ examples, `bindings/README.md`,
+  the root `README.md`, and the `cbindgen-header-clean` CI job is updated to match.
+- **`bindings/cpp/mikui.hpp`'s `App::registerCallback` callbacks could never actually fire — in two
+  independent ways, both fixed here (#562):**
+  1. Its `trampoline` looked up the registering `App` instance through a thread-local "current app"
+     pointer that nothing ever set, so every callback silently no-opped — including the button-press
+     handlers wired up in `examples/cpp-example/main.cpp` and the root README's/`bindings/README.md`'s
+     Qt-comparison snippet. Fixed by heap-allocating each `std::function<void()>` and passing its own
+     address straight through as the C binding's `user_data`, matching the ownership contract
+     `mikui_app_register_callback` already documents; no lookup table or thread-local state needed.
+  2. Even with (1) fixed, a callback registered via the C ABI (`mikui_app_register_callback`, a
+     `register_remote()` action with no local `ActionRegistry` closure) still never fired through *real*
+     interactive dispatch — only `mikui_app_fire_action`'s explicit test-harness bypass reached it.
+     `mikui_console`'s `activate_selected` (what Enter/Space actually calls) fires through
+     `ActionRegistry::fire`, which silently no-opped for a remote slot by design; the binding's own
+     foreign-callback table lives on `MikuiApp`, which the console loop never sees once
+     `mikui_app_run_console` moves the `AppTree` into it. Fixed in `mikui_runtime::ActionRegistry` with a
+     `set_remote_hook` a binding can install before its tree moves anywhere; `mikui_app_run_console`
+     installs one routing to the same `invoke_foreign_callback` helper `mikui_app_fire_action` now shares.
+     `mikui-py` has the identical gap and is not fixed here (out of scope for this PR).
+  3. A C++ callback that throws must not cross the `extern "C"` boundary into Rust — Rust cannot catch a
+     foreign exception and the process aborts. `trampoline` now catches and stashes it; `App::fireAction`/
+     `App::runConsole` rethrow it on the C++ side once the Rust call that invoked it returns.
+  4. Even with (2) fixed, a foreign callback fired through real console dispatch ran against an `app`
+     handle whose tree had already been replaced with an empty placeholder — `mikui_app_run_console`
+     moves the real `AppTree` out of `MikuiApp.tree` (via `mem::replace`) into the console loop, and
+     `app_ref.tree` is left holding `AppTree::new()` for the rest of the session. A reentrant
+     `mikui_app_*` call from inside the callback (e.g. `mikui_app_remove_node` on its own button, the
+     delete-row pattern) therefore operated on that empty tree instead of the one actually on screen:
+     removal failed with `MikuiInvalidParameter`, and a reentrant `mikui_app_snapshot_json` showed only
+     an empty root — reproduced through a real console session driven over a PTY. Fixed by giving
+     `ActionRegistry`'s remote-dispatch hook `&mut AppTree` access (a new `AppTree::fire_action`, which
+     console's `activate_selected` now calls instead of `ActionRegistry::fire` — web/wgpu register every
+     action locally and never reach the remote-hook branch, so they keep using `fire` unchanged) and having
+     `install_remote_console_hook`'s hook `mem::swap` that live tree into `app_ref.tree` for the
+     duration of the foreign callback, then swap it back — so every reentrant `mikui_app_*` call during
+     the callback sees and mutates the real data, and the console keeps rendering from whatever the
+     callback changed.
+  5. `mikui_app_view_child`/`_scroll_area_child`/`_text_child`/`_button_child_with_disabled`/
+     `_register_callback` each built a `&mut MikuiApp` from the raw `app` pointer.
+     `mikui_app_fire_action` and the console hook above already hold a `&MikuiApp` across the foreign
+     callback they invoke, so a reentrant call into any of those five from inside that callback created
+     a second, mutable reference to the same `MikuiApp` while the first, shared one was still live — the
+     same hazard `mikui_app_remove_node` was already fixed for. Switched all five to `&MikuiApp`; nothing
+     in any of them ever needed exclusive access, since both of `MikuiApp`'s fields are `RefCell`s.
+
+  Regression coverage: `mikui_runtime`'s own tests cover `AppTree::fire_action` routing a live remote
+  slot through the installed hook with `&mut AppTree` access, a stale id not reaching it, and the hook
+  surviving a second fire; `mikui_console::high_level::tests` adds
+  `activate_selected_routes_a_remote_action_through_the_installed_hook`, which calls the real (private)
+  `activate_selected` — not a copy of its body — against a tree with a live remote action and an
+  installed hook. `mikui-c`'s own test suite gets
+  `remote_console_hook_routes_fire_action_to_the_foreign_callback` (one layer below `run()`, firing
+  through the moved tree's own `fire_action`) and
+  `remote_console_hook_gives_a_reentrant_callback_the_live_tree_not_the_empty_placeholder`, which drives
+  the exact `build_console_core` sequence `mikui_app_run_console` runs and fires *after* the tree has
+  moved — the gap the previous round's test, which fired before any move, missed. All of the above were
+  confirmed to actually fail without their respective fixes before being left in place.
+  `crates/c/tests/cpp_wrapper.cpp` gets a callback that throws, asserting it's caught at the `fireAction`
+  call site rather than aborting, and that the `App` is still usable afterward. Reentrant construction
+  and registration (not just removal) now has coverage too — a standalone test driving all five entry
+  points through `mikui_app_fire_action`, and the reentrant-removal console-hook test above extended to
+  also exercise them; `cargo +nightly miri test` (Stacked Borrows and Tree Borrows both) is clean on this
+  particular trace before and after (5), since every `MikuiApp` field is a `RefCell` — the fix removes a
+  fragile reliance on that exemption, not a diagnosed Miri failure.
+
+  Scope decision: the issue that reported this also claimed `mikui.hpp` was "missing entirely" — it
+  already existed (added alongside the mkui→mikui rename, see below) but had the bugs above. `mikui.hpp`'s
+  `App` is the RAII type (constructor/destructor manage the `MikuiApp*` handle regardless of storage);
+  `mikui::createApp()` is kept as a `std::make_unique<App>()` convenience factory, matching every existing
+  example/doc snippet rather than rewriting them. `App` also gains `scrollAreaChild`/`removeNode` wrappers
+  for `mikui_app_scroll_area_child`/`mikui_app_remove_node` (mirroring `viewChild`'s and `buttonChild`'s
+  own argument/`checkResult` conventions), closing the gap originally deferred to #584.
+- **`mikui-py`'s registered callbacks never fired through real console dispatch — the same gap #562 fixed
+  for `mikui-c`, explicitly deferred there (#594).** `App::register_callback` allocates a `register_remote()`
+  action with no local `ActionRegistry` closure; `run_console` moved the real `AppTree` out of `self.tree`
+  (via `mem::replace`) into the console loop with no `set_remote_hook` installed at all, so real
+  Enter/Space activation (`mikui_console::high_level`'s `activate_selected`, via `AppTree::fire_action`)
+  silently no-opped for every Python callback — only the explicit, host-driven `fire_action` test-harness
+  bypass ever reached one. Fixed by extracting `fire_action`'s existing lookup-and-invoke logic into a
+  shared `App::invoke_callback`, and installing a `set_remote_hook` (`App::install_remote_console_hook`)
+  before the tree moves, mirroring `mikui_c::install_remote_console_hook`'s `mem::swap` of the live
+  `&mut AppTree` into the binding's own tree handle for the duration of the callback — so a reentrant
+  `App::remove_node` on the callback's own button (the delete-row pattern) sees and mutates the live tree,
+  not the empty placeholder `run_console`'s move leaves behind, then swaps back so the console keeps
+  rendering from whatever the callback changed. Unlike `mikui-c`'s hook, the swap here is load-bearing for
+  *basic* firing too, not only reentrancy: `invoke_callback`'s liveness check reads the binding's own
+  `self.tree` directly, which is the empty placeholder without the swap, so the very first dispatch would
+  reject the action as stale before ever reaching Python. Dispatch itself needed no change — console's
+  `activate_selected` already called `AppTree::fire_action` after #562, which falls back to any installed
+  remote hook regardless of which binding installed it. A Python exception raised from inside a callback
+  fired this way has no caller to propagate to (unlike `fire_action`'s own `PyResult`), so it's printed via
+  `PyErr::display` instead of silently discarded — deliberately not `PyErr::print`, which special-cases
+  `SystemExit` by exiting the whole process, which would be surprising mid-console-session.
+
+  Regression coverage: `crates/py/tests/console_dispatch.rs` (gated behind `parity-test` + `console`, like
+  `tests/smoke_py.rs`, since constructing a `Py<PyAny>` callback needs a live interpreter) adds
+  `remote_console_hook_routes_fire_action_to_the_python_callback` (one layer below `run_console`, firing
+  through the moved tree's own `fire_action` via a new `App::build_console_core` test-only helper mirroring
+  `mikui-c`'s) and `remote_console_hook_gives_a_reentrant_callback_the_live_tree_not_the_empty_placeholder`,
+  which additionally asserts the console's own tree keeps a sibling node the callback never touched and the
+  callback's own reentrant registration, and that the binding's own tree handle is back to the empty
+  placeholder once the hook returns — confirming the swap-back, not just the swap-in. Both tests were
+  confirmed to fail without the fix; the reentrant test was additionally confirmed to fail with only the
+  swap-back half of the fix removed, isolating that it exercises more than the swap-in alone.
+
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
   and now backs `Component::id()` directly (#564).** `Component::id()`

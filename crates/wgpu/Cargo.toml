@@ -113,3 +113,8 @@ pollster = { workspace = true }
 # crate decodes a node's `Image` pixels through `mikui_core::image`
 # (a real, non-dev dependency there), never its own `png`/`image-webp`.
 png = { workspace = true }
+# Known-gaps enforcement for `crates/wgpu/tests/conformance_known_gaps.rs`
+# (#591) — turns `conformance.rs`'s own module-doc gap list (`TextField`,
+# every `hover:`/`active:`/`focus:` override, `Text`/`TextField` color)
+# into a checked manifest instead of prose only.
+mikui-conformance = { path = "../conformance" }

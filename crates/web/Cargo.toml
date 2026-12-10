@@ -25,6 +25,10 @@ web-sys = { workspace = true, features = [
     "Event",
     "MouseEvent",
     "KeyboardEvent",
+    # Browser-test-only (#580/#598): synthesizes a `keydown` to drive
+    # `render_slider`'s manual off-grid-endpoint keyboard handling in
+    # `crates/web/tests/slider_off_grid_endpoint.rs`.
+    "KeyboardEventInit",
     "EventTarget",
     "DomTokenList",
     "CssStyleDeclaration",
@@ -39,12 +43,17 @@ web-sys = { workspace = true, features = [
     "DomRect",
     "ResizeObserver",
     "FocusEvent",
-    # Real OS clipboard for the `webgpu` canvas path's Ctrl/Cmd+C/X/V
-    # (#447) — `Navigator::clipboard()` returns `Clipboard`, so both
-    # features are needed even though only `Clipboard`'s own methods
-    # (`writeText`/`readText`) are called directly.
+    # Real OS clipboard, both for the `webgpu` canvas path's Ctrl/Cmd+C/X/V
+    # (#447) and for the default DOM path's `WebPlatformHost` (#220) —
+    # `Navigator::clipboard()` returns `Clipboard`, so both features are
+    # needed even though only `Clipboard`'s own methods (`writeText`/
+    # `readText`) are called directly.
     "Navigator",
     "Clipboard",
+    # `navigator.share()` for `WebPlatformHost::share` (#220) —
+    # `ShareData` is the dictionary type `Navigator::share_with_data`
+    # takes; `Navigator::can_share_with_data` also requires it.
+    "ShareData",
     # Caret-blink timer (#425/#444) — `Window::performance()` is the
     # wasm-safe clock `mikui-web` anchors the shared `mikui_runtime::
     # animation` primitive against (`std::time::Instant` panics on
@@ -54,6 +63,12 @@ web-sys = { workspace = true, features = [
 js-sys = { workspace = true }
 thiserror = { workspace = true }
 console_error_panic_hook = { version = "0.1", optional = true }
+# `WebPlatformHost::share`/`copy_to_clipboard_then`/`paste_from_clipboard`
+# (#220) await a `web_sys`/`js_sys::Promise` without blocking the
+# single-threaded wasm32 event loop — same reasoning as the `webgpu`
+# canvas path's own `WebClipboardHost` (#447), which is why this is no
+# longer gated behind that feature.
+wasm-bindgen-futures = { workspace = true }
 
 # Opt-in WebGPU canvas path (#277) — only pulled in by the `webgpu` feature.
 # `mikui-wgpu`'s own default (`slug`, the real-font/vector-glyph lane) stays
@@ -65,7 +80,6 @@ console_error_panic_hook = { version = "0.1", optional = true }
 mikui-wgpu = { path = "../wgpu", optional = true }
 mikui-text = { path = "../text", optional = true }
 wgpu = { workspace = true, optional = true }
-wasm-bindgen-futures = { workspace = true, optional = true }
 
 [features]
 default = []
@@ -78,7 +92,6 @@ webgpu = [
     "dep:mikui-wgpu",
     "dep:mikui-text",
     "dep:wgpu",
-    "dep:wasm-bindgen-futures",
 ]
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

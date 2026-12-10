@@ -250,7 +250,11 @@ fn headless_toggle_only_fires_on_change() {
     let changes = Rc::new(Cell::new(0u32));
     let changes_in = Rc::clone(&changes);
 
-    let mut toggle = Toggle::builder()
+    // #580: the prelude's plain `Toggle` now names the declarative
+    // `mikui_core::components::Toggle` (matching `Button`/`MenuList`'s own
+    // "component gets the plain name" convention) — the headless type this
+    // test actually exercises is `HeadlessToggle`.
+    let mut toggle = HeadlessToggle::builder()
         .on_change(move |_| changes_in.set(changes_in.get() + 1))
         .build();
 

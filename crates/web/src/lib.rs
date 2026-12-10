@@ -63,6 +63,7 @@ pub mod high_level;
 // not gated on wasm32/webgpu, unlike `canvas`, so its tests run under
 // CI's native `test` leg.
 pub mod overlay;
+pub mod platform;
 pub mod prelude;
 pub mod render;
 pub mod renderer;
@@ -71,6 +72,12 @@ pub mod utils;
 pub use app::WebApp;
 pub use components::{WebButton, WebToggle};
 pub use high_level::Mikui;
+// A real `mikui_core::platform::PlatformHost` backed by `navigator.clipboard`
+// / `navigator.share` (#220) — see `platform`'s own module doc. Not part of
+// the "five-module shape" list above: it's a standalone, application-wired
+// type (same role `platform`'s own doc shows), not a per-component backend
+// projection.
+pub use platform::WebPlatformHost;
 // `ThemeSelector` was removed in Sprint 4 (issue #51) — the v0.4.x version
 // implemented `WebRenderable` directly, which the runtime substrate
 // rewrite obsoleted. Restoring it as a real component that lowers through
@@ -201,6 +208,22 @@ mod tests {
         assert!(
             DEFAULT_COMPONENT_CSS.contains(&text_field_rule),
             "`.text-field:focus-visible` rule shape changed — update this test's expected CSS to match"
+        );
+    }
+
+    // #580/#598 review follow-up: `render_segmented_select`'s buttons have
+    // no native "checked" appearance (unlike `.toggle`'s `<input
+    // type="checkbox">`), so `aria-checked` alone painted nothing — the
+    // selected option looked identical to the rest despite the attribute
+    // itself being correct. Pins the opt-in rule that actually makes the
+    // selection visible, so it can't silently regress back to invisible.
+    #[test]
+    fn segmented_select_has_a_visible_selected_state_rule() {
+        assert!(
+            DEFAULT_COMPONENT_CSS
+                .contains(":where(.segmented-select-option[aria-checked=\"true\"])"),
+            "DEFAULT_COMPONENT_CSS is missing a `.segmented-select-option[aria-checked=\"true\"]` \
+             rule — without it, `aria-checked` alone paints nothing on a plain <button>"
         );
     }
 

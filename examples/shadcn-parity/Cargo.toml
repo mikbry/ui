@@ -71,4 +71,13 @@ mikui-runtime = { path = "../../crates/runtime" }
 # pair `canvas_demo::canvas_start` builds, without needing a browser/WebGPU.
 mikui-wgpu = { path = "../../crates/wgpu" }
 mikui-text = { path = "../../crates/text" }
+# #590: `conformance_snapshot`'s own `viewport` parameter.
+mikui-layout = { path = "../../crates/layout" }
+# #590: the shared pin-oracle/extract/gen-tests/track-gaps conformance
+# harness — this crate's `src/conformance.rs` plugs its own CaseResults
+# into it, the same way `crates/style/src/tokens.rs` and
+# `crates/wgpu/tests/conformance_known_gaps.rs` already do.
+mikui-conformance = { path = "../../crates/conformance" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 mikui-vector2d = { path = "../../crates/vector2d" }

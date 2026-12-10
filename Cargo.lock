@@ -1063,6 +1063,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mikui-conformance"
+version = "0.10.0"
+
+[[package]]
 name = "mikui-console"
 version = "0.10.0"
 dependencies = [
@@ -1125,6 +1129,9 @@ dependencies = [
 [[package]]
 name = "mikui-style"
 version = "0.10.0"
+dependencies = [
+ "mikui-conformance",
+]
 
 [[package]]
 name = "mikui-text"
@@ -1185,6 +1192,7 @@ name = "mikui-wgpu"
 version = "0.10.0"
 dependencies = [
  "bytemuck",
+ "mikui-conformance",
  "mikui-core",
  "mikui-layout",
  "mikui-runtime",
@@ -2142,12 +2150,16 @@ name = "shadcn-parity"
 version = "0.10.0"
 dependencies = [
  "js-sys",
+ "mikui-conformance",
  "mikui-core",
+ "mikui-layout",
  "mikui-runtime",
  "mikui-text",
  "mikui-vector2d",
  "mikui-web",
  "mikui-wgpu",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -2987,7 +2999,6 @@ dependencies = [
  "mikui-wgpu",
  "png",
  "shadcn-parity",
- "showcase-common",
  "wgpu",
 ]
 

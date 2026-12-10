@@ -53,16 +53,20 @@ pub struct NodeSnapshot {
     /// cross-binding byte-identity parity gate (issue #51) is unaffected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<LayoutBox>,
-    /// Resolved theme values (#577), same "filled in later by a backend"
-    /// story as [`Self::layout`] — `mikui-runtime` has no theme. Scoped
-    /// today to: an enabled `Button`'s idle (unfocused/unhovered/unpressed)
-    /// fill/border/text color + label font size; a `Card`'s idle fill/
-    /// border; a `Text` node's font size only (not color). A `disabled`
-    /// `Button`, `Text`/`TextField` color, `TextField`'s own idle colors,
-    /// and every `hover:`/`active:`/`focus:`/`disabled:` override are a
-    /// known gap (tracked as a follow-up), not silently approximated — each
-    /// needs either live interaction state or ambient-ancestor tracking
-    /// this crate's flat per-node callback has neither of.
+    /// Resolved theme values (#577, extended #589), same "filled in later
+    /// by a backend" story as [`Self::layout`] — `mikui-runtime` has no
+    /// theme. Scoped today to: a `Button`'s fill/border/text color + label
+    /// font size, idle or `disabled` (dimmed against the tracked ambient
+    /// backdrop), plus its `hover:`/`active:` class-override or built-in
+    /// fallback colors when the backend opts in to live interaction state;
+    /// a `Card`'s idle fill/border; a `Text` node's font size and color
+    /// (inherited from the tracked ambient foreground); a `TextField`'s
+    /// fill/border/text/[`ResolvedTheme::placeholder`] color + font size,
+    /// idle, `invalid`, `disabled`, or really focused (tree-intrinsic —
+    /// `mikui_runtime::tree::AppTree::focused_text_field`, not a live
+    /// opt-in). A real `render_button` `focus:` color override has no
+    /// gap left to close here: it only ever paints a focus *ring*, which
+    /// has no corresponding field on `ResolvedTheme` to populate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ResolvedTheme>,
     pub children: Vec<NodeSnapshot>,
@@ -106,6 +110,10 @@ pub struct ResolvedTheme {
     pub border: Option<Rgba>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<Rgba>,
+    /// `TextField`'s placeholder color (#589) — only ever set for that
+    /// `NodeKind`; every other kind leaves it `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<Rgba>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_size_px: Option<f32>,
 }
@@ -385,6 +393,7 @@ mod tests {
                 }),
                 border: None,
                 text: None,
+                placeholder: None,
                 font_size_px: None,
             });
         });
@@ -406,6 +415,7 @@ mod tests {
             }),
             border: None,
             text: None,
+            placeholder: None,
             font_size_px: None,
         };
         let json = serde_json::to_string(&colors).unwrap();

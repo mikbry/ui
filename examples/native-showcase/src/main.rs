@@ -17,19 +17,23 @@
 //! diff them directly. Sizing/color parity follows from sharing that exact
 //! tree; #568 closed the remaining font gap below (this binary's Slug face
 //! was still Abel, while the browser canvas pane had already moved to
-//! Lato in #381).
+//! Lato in #381), and #434 closed the remaining bold/medium-weight gap
+//! (this binary registered only the regular Lato face, so a Card title's
+//! `font-semibold` or a themed Button's label fell back to it instead of
+//! a dedicated bold/medium face, while the browser canvas pane already
+//! registered all three).
 //!
 //! `HEADLESS=1 cargo run -p native-showcase --release` exits
 //! after a single walker pass — useful for CI smoke validation when
 //! there is no display server.
 //!
-//! With the (default-on) `slug` feature, `main` below also selects a Slug
-//! font before `.run()` (#311) — the declarative-bridge counterpart of
-//! `examples/host-embed-wgpu`'s hand-wired `EmbeddedRenderer::set_slug_font`
-//! call (#259). This can no longer go through the one-line `mikui::run!`
-//! macro, since that macro only calls `.run()` with no seam to select a
-//! font in between; `main` below is `run!`'s own `wgpu` arm, expanded by
-//! hand with the Slug step inserted.
+//! With the (default-on) `slug` feature, `main` below also selects Slug
+//! fonts before `.run()` (#311, #434) — the declarative-bridge counterpart
+//! of `examples/host-embed-wgpu`'s hand-wired `EmbeddedRenderer::
+//! set_slug_font` call (#259). This can no longer go through the one-line
+//! `mikui::run!` macro, since that macro only calls `.run()` with no seam
+//! to select a font in between; `main` below is `run!`'s own `wgpu` arm,
+//! expanded by hand with the Slug step inserted.
 
 use mikui_core::components::{Button, View};
 use mikui_core::headless::ButtonVariant;
@@ -69,6 +73,23 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
 /// build never decodes it and stays on the original bitmap lane.
 #[cfg(feature = "slug")]
 const LATO_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+
+/// Bold counterpart of [`LATO_TTF`] (#434) — closes the remaining
+/// native-vs-browser visual-parity gap: `examples/shadcn-parity`'s own
+/// `canvas_demo` (the browser WebGPU canvas pane) already registers this
+/// same face for `FontWeight::Bold` runs (a Card title's `font-semibold`),
+/// but this native binary had no bold-face API to register it against
+/// until `Mikui::with_slug_font_weights` (#434).
+#[cfg(feature = "slug")]
+const LATO_BOLD_TTF: &[u8] =
+    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Bold.ttf");
+
+/// Medium counterpart of [`LATO_TTF`] (#434) — same reasoning as
+/// [`LATO_BOLD_TTF`], for `FontWeight::Medium` runs (every themed
+/// `Button` label, via `WgpuTheme::button_style`).
+#[cfg(feature = "slug")]
+const LATO_MEDIUM_TTF: &[u8] =
+    include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Medium.ttf");
 
 /// Real-OS-clipboard [`mikui_core::platform::PlatformHost`] for this
 /// showcase's `TextField`s (#447) — the `arboard`-backed demonstration
@@ -166,7 +187,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 0,
             )
             .expect("Lato registers");
-        match app.with_slug_font(text_system, font_id) {
+        // #434: register the bold/medium counterparts alongside the
+        // regular face, same three-face pattern `examples/shadcn-parity`'s
+        // `canvas_demo` already uses for the browser WebGPU canvas pane.
+        let bold_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(LATO_BOLD_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Lato Bold registers");
+        let medium_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(LATO_MEDIUM_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Lato Medium registers");
+        match app.with_slug_font_weights(
+            text_system,
+            font_id,
+            Some(bold_font_id),
+            Some(medium_font_id),
+        ) {
             Ok(app) => app,
             Err(e) => {
                 eprintln!("Failed to select Slug font: {}", e);
@@ -219,10 +260,11 @@ mod tests {
     /// #570 — `main`'s app (built from this file's own `showcase_root()`,
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
-    /// the Input row, then the ScrollArea, then the #271 `menu_triggers`
-    /// row, in that order) inside `showcase_root()`'s `ScrollArea`
-    /// wrapper, not a separate, independently maintained component list —
-    /// the whole point of this crate's switch away from
+    /// the Input row, then the ScrollArea, then the #580 Badge/Toggle/
+    /// Slider/Toggle-Group rows, then the #271 `menu_triggers` row, in
+    /// that order) inside `showcase_root()`'s `ScrollArea` wrapper, not a
+    /// separate, independently maintained component list — the whole
+    /// point of this crate's switch away from
     /// `showcase-common::create_showcase_ui` (see this file's own module
     /// doc). Lowers into a backend-free `mikui_core::components::Mikui`
     /// tree, same pattern `examples/showcase-common`'s and
@@ -242,9 +284,10 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            5,
+            9,
             "canvas_root's own card + button row + input row + scroll \
-             area + #271 menu_triggers row"
+             area + #580's badge/toggle/slider/toggle-group rows + #271 \
+             menu_triggers row"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -288,10 +331,37 @@ mod tests {
         );
         assert_eq!(scroll_area.children.len(), 10, "ten overflowing rows");
 
+        // #580: Badge/Toggle/Slider/Toggle-Group each lower through
+        // `NodeKind::Custom` (see `mikui_core::components::Badge`'s own doc
+        // comment for why — not a dedicated `NodeKind` variant), so these
+        // four rows are asserted by their `type_name` rather than a
+        // `NodeKind` pattern match the way Button/TextField/ScrollArea
+        // above are.
+        let assert_custom_row =
+            |row_index: usize, expected_len: usize, type_name: &str, what: &str| {
+                let row = app.tree().get(wrapper.children[row_index]).unwrap();
+                assert_eq!(row.children.len(), expected_len, "{what} row length");
+                for &id in &row.children {
+                    let node = app.tree().get(id).unwrap();
+                    let NodeKind::Custom {
+                        type_name: actual, ..
+                    } = &node.kind
+                    else {
+                        panic!("every {what}-row child must be a Custom(\"{type_name}\") node");
+                    };
+                    assert_eq!(actual, type_name, "{what}-row child's type_name");
+                }
+            };
+
+        assert_custom_row(4, 6, "badge", "badge");
+        assert_custom_row(5, 3, "toggle", "toggle");
+        assert_custom_row(6, 2, "slider", "slider");
+        assert_custom_row(7, 2, "segmented_select", "toggle-group");
+
         // #271: decorative-only Dropdown/Select/Combobox trigger visuals —
         // see `shadcn_parity::menu_triggers`'s own doc comment for why
         // these are three plain Buttons, not a live composed menu.
-        let menu_triggers = app.tree().get(wrapper.children[4]).unwrap();
+        let menu_triggers = app.tree().get(wrapper.children[8]).unwrap();
         assert_eq!(
             menu_triggers.children.len(),
             3,

@@ -144,8 +144,8 @@ use crate::components::{
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
 use crate::theme::{
-    ButtonSize, ButtonVariant as ThemeButtonVariant, InputStyle, TextVariant as ThemeTextVariant,
-    WgpuTheme,
+    ButtonSize, ButtonStyle, ButtonVariant as ThemeButtonVariant, InputStyle,
+    TextVariant as ThemeTextVariant, WgpuTheme,
 };
 use crate::types::{
     Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
@@ -197,6 +197,27 @@ pub struct HitTestEntry {
     /// [`crate::pointer::hit_test`] (the `pub(crate)` helper it delegates
     /// to applies this field directly).
     pub clip_rect: Option<Rect>,
+    /// The rect [`crate::pointer::dispatch_custom_click`]'s position-
+    /// mapping arms (`"segmented_select"`'s `segment_index_at`,
+    /// `"slider"`'s `fraction_at`) should measure a click/drag position
+    /// against, when it differs from this entry's own hit-test `rect` —
+    /// `None` means use `rect` itself, the common case (and the only case
+    /// before #580/#598's review follow-up). `bridge::builtins::
+    /// SliderRenderer` is the one renderer that sets this: review found a
+    /// thumb that visually overhangs the track at its min/max positions
+    /// (half the thumb's own diameter past either end) was still
+    /// hit-tested against a `rect` no wider than the track, so pressing
+    /// the visible far half of an at-the-end thumb registered no hit at
+    /// all. Widening `rect`
+    /// itself to the thumb's full extent fixes that, but `rect` is also
+    /// what [`crate::pointer::dispatch_custom_click`] measures the
+    /// resulting *value* against — widening it there too would shift
+    /// every click's fraction by however far hit-testing was widened to
+    /// reach the thumb, not just the ones that actually land in the
+    /// overhang. `value_rect` carries the *track's* own, unwidened
+    /// geometry instead, so `rect` can grow for hit-testing without
+    /// disturbing what a press at any given x position resolves to.
+    pub value_rect: Option<Rect>,
 }
 
 /// Per-node layout snapshot captured during the walk. The bridge
@@ -885,22 +906,116 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         &self,
         type_name: &str,
         props: &serde_json::Value,
-        _style: &ResolvedStyle,
+        style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        if type_name != "badge" {
-            return Measured::default();
+        if type_name == "slider" {
+            // #580/#598 review follow-up: every built-in container honors
+            // an explicit `w-*`/`h-*` class by having `layout_container`
+            // read `mikui_layout::explicit_width_px`/`explicit_height_px`
+            // and let it win over whatever its own intrinsic/`avail_width`
+            // default would be — a `Custom` leaf never got the same
+            // treatment, since `mikui_layout`'s leaf-size arm takes this
+            // function's returned `Measured` as final with no separate
+            // override layered on top (`layout_container` is only used
+            // for View/Card/Root/ScrollArea). Without this, `class("w-80")`
+            // on a `Slider` silently did nothing: the renderer painted
+            // (and hit-tested — `SliderRenderer` reads the real layout
+            // size via `ctx.resolved_size`, not a second independent
+            // derivation) whatever `props`/the hardcoded default below
+            // resolved to, never the wider box the class asked for.
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SLIDER_WIDTH_PX);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SLIDER_HEIGHT_PX);
+            return Measured::new(width, height);
         }
+        if type_name == "toggle" {
+            // `"toggle"` is the one `measure_custom` arm an explicit `width`
+            // prop can't simply replace the whole reservation for: both
+            // `ToggleRenderer::render` and `components::toggle_with_label`
+            // always treat `width` as the *track*'s own width and paint any
+            // label starting right after it (`rect.origin.x +
+            // rect.size.width + style.label_gap`), regardless of what
+            // `width` is — so the label's own reservation has to be added
+            // on top of whatever track width is in effect, not dropped by
+            // falling into the generic override below. A review finding
+            // caught the pre-fix version of this: `width: 44.0` alongside a
+            // long label painted that label on top of the *next* sibling,
+            // since the generic override reserved only the bare 44px track
+            // and threw away the measured label width entirely.
+            let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let label_width = if label.is_empty() {
+                0.0
+            } else {
+                // #580/#598 review follow-up: real glyph measurement, against the same
+                // `text_system`/`slug_font_id` `ToggleRenderer::render`
+                // paints this label with (`FontWeight::Regular` resolves
+                // to `self.slug_font_id` the same way `ctx.slug_font_id`
+                // does there) — not a flat per-glyph average, which
+                // undershot the bundled Lato font badly enough that an
+                // ordinary label like "On" underflowed the render path's
+                // own ellipsis-fallback threshold.
+                let label_style = self.theme.toggle().label_style;
+                crate::components::TOGGLE_LABEL_GAP_PX
+                    + crate::components::measure_label_width(
+                        self.text_system,
+                        self.slug_font_id.unwrap_or(FontId::BITMAP),
+                        label_style.font_size_px,
+                        label_style.line_height_px,
+                        label,
+                    )
+            };
+            let track_width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(44.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(24.0);
+            return Measured::new(track_width + label_width, height);
+        }
+        let (default_width, default_height) = match type_name {
+            "badge" => (80.0, 22.0),
+            "segmented_select" => {
+                let option_count = props
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                (
+                    option_count.max(1) as f32
+                        * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+                    crate::components::SEGMENTED_SELECT_HEIGHT_PX,
+                )
+            }
+            _ => return Measured::default(),
+        };
         let width = props
             .get("width")
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
-            .unwrap_or(80.0);
+            .unwrap_or(default_width);
         let height = props
             .get("height")
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
-            .unwrap_or(22.0);
+            .unwrap_or(default_height);
         Measured::new(width, height)
     }
 
@@ -1271,7 +1386,8 @@ fn walk_app_tree_inner(
             viewport_width: options.viewport.width,
             cursor_y: 0.0,
             content_x: 0.0,
-            current_foreground: options.theme.body_style().color,
+            resolved_size: None,
+            current_foreground: seed_ambient_foreground(&options.theme),
             // #506 review round 6: prefer the caller's own
             // `root_backdrop` — the real, concretely-known color behind
             // the whole tree (see that field's own doc comment for why
@@ -1279,10 +1395,7 @@ fn walk_app_tree_inner(
             // back to the `tokens.surface` guess (round 5's own seed,
             // forced opaque: nothing sits further behind the root) when
             // the caller doesn't know it.
-            current_background: options.root_backdrop.unwrap_or(Color {
-                a: 1.0,
-                ..options.theme.tokens.surface
-            }),
+            current_background: seed_ambient_background(&options.theme, options.root_backdrop),
             text_system: options.text_system,
             scroll_offsets: &clamped_scroll_offsets,
             scroll_content_lens: &scroll_content_lens,
@@ -1329,7 +1442,10 @@ fn walk_app_tree_inner(
 /// (an overlay node, per [`WgpuLeafMeasure::is_overlay`]) gets handed
 /// through `ctx.content_x`/`ctx.cursor_y` — every other node's position
 /// comes straight from the precomputed layout, not from any running
-/// cursor this function tracks itself.
+/// cursor this function tracks itself. `ctx.resolved_size` mirrors this
+/// same fallback-vs-real split on the size axis (#580/#598 review
+/// follow-up) — `None` for that same overlay case, the node's own
+/// computed [`crate::types::Size`] otherwise.
 #[allow(clippy::too_many_arguments)] // #287 added `layout`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
 fn walk_children(
     tree: &AppTree,
@@ -1365,6 +1481,12 @@ fn walk_children(
         // gets a sane default.
         ctx.content_x = rect.map(|r| r.origin.x).unwrap_or(container_content_x);
         ctx.cursor_y = rect.map(|r| r.origin.y).unwrap_or(flow_cursor_y);
+        // #580/#598 review follow-up: the same `rect`'s own `size`, for a
+        // custom renderer (`SliderRenderer`) that needs its real allocated
+        // width/height — already honoring a class like `w-80` via
+        // `WgpuLeafMeasure::measure_custom`'s own `"slider"` arm — not
+        // just its position.
+        ctx.resolved_size = rect.map(|r| r.size);
         walk_node_or_cached(
             tree,
             node,
@@ -1609,6 +1731,61 @@ fn walk_node(
     Ok(())
 }
 
+/// Seeds [`WgpuRenderCtx::current_foreground`] for the whole walk (#589) —
+/// the exact value [`walk_app_tree`]'s own `WgpuRenderCtx` construction uses
+/// (`options.theme.body_style().color`), pulled out so
+/// `crate::conformance`'s ancestor-aware snapshot builder seeds its own
+/// ambient-foreground stack identically rather than re-deriving it by hand.
+pub(crate) fn seed_ambient_foreground(theme: &WgpuTheme) -> Color {
+    theme.body_style().color
+}
+
+/// Seeds [`WgpuRenderCtx::current_background`] for the whole walk (#589) —
+/// the exact fallback [`walk_app_tree`]'s own `WgpuRenderCtx` construction
+/// uses when the caller passes no [`WalkOptions::root_backdrop`] (`None`
+/// falls back to `theme.tokens.surface`, forced opaque: nothing sits
+/// further behind the root). Pulled out for the same reason as
+/// [`seed_ambient_foreground`].
+pub(crate) fn seed_ambient_background(theme: &WgpuTheme, root_backdrop: Option<Color>) -> Color {
+    root_backdrop.unwrap_or(Color {
+        a: 1.0,
+        ..theme.tokens.surface
+    })
+}
+
+/// `render_view`'s own `text-*` ambient-foreground cascade (#589), pulled
+/// out so `crate::conformance`'s ancestor-aware snapshot builder can push
+/// the same ambient update its own `View` nodes encounter, rather than a
+/// second copy that could drift from this one. A `View` with no `text-*`
+/// class of its own is fully transparent to foreground inheritance — its
+/// children see straight through to whatever `inherited` already carries.
+pub(crate) fn view_ambient_foreground(
+    resolved: &ResolvedStyle,
+    theme: &WgpuTheme,
+    inherited: Color,
+) -> Color {
+    resolved
+        .foreground
+        .map_or(inherited, |role| color_role_foreground(role, theme))
+}
+
+/// `render_view`'s own `bg-*` ambient-background cascade (#589) — see
+/// [`view_ambient_foreground`]'s doc for why this is pulled out. Only a
+/// `View` that actually paints a background quad changes the ambient
+/// backdrop its children (and any disabled descendant dimming against it)
+/// see; one with no `style.background` is fully transparent.
+pub(crate) fn view_ambient_background(
+    resolved: &ResolvedStyle,
+    theme: &WgpuTheme,
+    inherited: Color,
+    blend_space: BlendSpace,
+) -> Color {
+    match resolved.background {
+        Some(role) => composite_over(color_role_fill(role, theme), inherited, blend_space),
+        None => inherited,
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
 fn render_view(
     tree: &AppTree,
@@ -1658,9 +1835,7 @@ fn render_view(
     // that set no color of their own — the same inheritance `mikui-web`
     // gets for free from CSS.
     let saved_foreground = ctx.current_foreground;
-    if let Some(role) = style.foreground {
-        ctx.current_foreground = color_role_foreground(role, ctx.theme);
-    }
+    ctx.current_foreground = view_ambient_foreground(style, ctx.theme, ctx.current_foreground);
 
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
     // dims toward that fill, same reasoning as `render_card` above — only
@@ -1668,10 +1843,8 @@ fn render_view(
     // with no `style.background` is fully transparent, so its children
     // see straight through to whatever's already inherited.
     let saved_background = ctx.current_background;
-    if let Some(role) = style.background {
-        let fill = color_role_fill(role, ctx.theme);
-        ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
-    }
+    ctx.current_background =
+        view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space);
 
     walk_children(
         tree,
@@ -1693,6 +1866,32 @@ fn render_view(
     });
 
     Ok(())
+}
+
+/// `render_card`'s own unconditional ambient-foreground cascade (#589),
+/// pulled out the same way [`view_ambient_foreground`] is — unlike a
+/// `View`, a `Card` always resolves its children's inherited foreground
+/// (defaulting to `theme.tokens.surface_foreground` with no `text-*` class
+/// of its own), never passing the parent's `inherited` value straight
+/// through.
+pub(crate) fn card_ambient_foreground(resolved: &ResolvedStyle, theme: &WgpuTheme) -> Color {
+    resolved
+        .foreground
+        .map_or(theme.tokens.surface_foreground, |role| {
+            color_role_foreground(role, theme)
+        })
+}
+
+/// `render_card`'s own unconditional ambient-background cascade (#589) —
+/// see [`card_ambient_foreground`]'s doc. A `Card` always paints
+/// `theme.tokens.card_fill`, so (unlike [`view_ambient_background`]) this
+/// has no "transparent, pass `inherited` straight through" branch.
+pub(crate) fn card_ambient_background(
+    theme: &WgpuTheme,
+    inherited: Color,
+    blend_space: BlendSpace,
+) -> Color {
+    composite_over(theme.tokens.card_fill, inherited, blend_space)
 }
 
 /// Renders [`mikui_runtime::NodeKind::Card`] (#270): `mikui-wgpu` as a
@@ -1733,12 +1932,7 @@ fn render_card(
     // cascades `text-card-foreground` to descendants that set no color of
     // their own (see `render_view`).
     let saved_foreground = ctx.current_foreground;
-    ctx.current_foreground = node
-        .resolved
-        .foreground
-        .map_or(ctx.theme.tokens.surface_foreground, |role| {
-            color_role_foreground(role, ctx.theme)
-        });
+    ctx.current_foreground = card_ambient_foreground(&node.resolved, ctx.theme);
 
     // #506 review round 5: a disabled `Button` inside this `Card` dims
     // toward the card's own fill, not the page behind it — composited
@@ -1746,11 +1940,8 @@ fn render_card(
     // `card_fill` itself is translucent in the default dark theme (#506
     // review round 3's own lesson, one level up the tree).
     let saved_background = ctx.current_background;
-    ctx.current_background = composite_over(
-        ctx.theme.tokens.card_fill,
-        ctx.current_background,
-        ctx.blend_space,
-    );
+    ctx.current_background =
+        card_ambient_background(ctx.theme, ctx.current_background, ctx.blend_space);
 
     walk_children(
         tree,
@@ -2217,6 +2408,24 @@ fn rounded_corner_inset(edge_dist: f32, corner_radius: f32) -> f32 {
     r - (r * r - (r - y) * (r - y)).max(0.0).sqrt()
 }
 
+/// A `Text` node's own `text-*` class (e.g. `text-foreground`) wins; absent
+/// one, it inherits the nearest ancestor `View`/`Card`'s foreground role
+/// (set in `render_view`/`render_card`), falling back to whatever the
+/// ambient cascade itself seeded (`inherited`). Promoted out of
+/// `render_text` (#589) so `crate::conformance`'s ancestor-aware snapshot
+/// builder resolves a `Text` node's color through the exact same function —
+/// one source of truth, not a second copy that could drift from it.
+pub(crate) fn resolve_text_color(
+    style: &ResolvedStyle,
+    theme: &WgpuTheme,
+    inherited: Color,
+) -> Color {
+    match style.foreground {
+        Some(role) => color_role_foreground(role, theme),
+        None => inherited,
+    }
+}
+
 fn render_text(
     node: &mikui_runtime::Node,
     text: &mikui_runtime::TextProps,
@@ -2230,13 +2439,7 @@ fn render_text(
     let line_height = leading_none_line_height_px(font_size, style);
 
     let body_style = ctx.theme.body_style();
-    // The node's own `text-*` class (e.g. `text-foreground`) wins; absent
-    // one, it inherits the nearest ancestor `View`'s foreground role (set
-    // in `render_view`), falling back to the theme's default body color.
-    let color = match style.foreground {
-        Some(role) => color_role_foreground(role, ctx.theme),
-        None => ctx.current_foreground,
-    };
+    let color = resolve_text_color(style, ctx.theme, ctx.current_foreground);
 
     let align = if style.text_center {
         TextAlign::Center
@@ -2369,33 +2572,55 @@ fn render_text_borders(ctx: &mut WgpuRenderCtx<'_>, style: &ResolvedStyle, rect:
     }
 }
 
-/// Renders [`mikui_runtime::NodeKind::Button`]. `button.disabled`,
-/// `ctx.armed_node` (#366), and `ctx.hovered_node` (#294) each may pick a
-/// `ResolvedStyle`-carried color override — or, for armed/hover with no
-/// override, the style's own `active_*` tokens — for this node's
-/// fill/stroke/label. Precedence, highest first: disabled; then, while
-/// armed and/or hovered, a class-declared `active:`/`hover:` override
-/// resolved **per color channel** (background, foreground independently)
-/// — `active:` (while armed) wins a channel over `hover:` (while hovered)
-/// per #359 review, matching Tailwind's cascade, and a press always
-/// implies hover (#366) so without per-channel precedence `active:` could
-/// never actually apply to a button that also declares `hover:`; a
-/// channel neither declares falls back to the generic `active_*` token —
-/// plain idle only when neither armed nor hovered at all. See
-/// [`mikui_runtime::style`]'s module docs ("Backend wiring of state
-/// variants") for how `ctx.hovered_node`/`ctx.armed_node` get here in the
-/// first place (`WgpuApp`'s real pointer hover/press tracking, threaded
-/// through [`WalkOptions::hovered_node`]/[`WalkOptions::armed_node`]).
-fn render_button(
-    node: &mikui_runtime::Node,
-    button: &mikui_runtime::ButtonProps,
-    ctx: &mut WgpuRenderCtx<'_>,
-    rect: Rect,
-    layouts: &mut Vec<NodeLayout>,
-) {
-    let theme = ctx.theme;
-    let variant = map_button_variant(button.variant);
-    let style = theme.button_style(variant, ButtonSize::Default);
+/// What a particular [`mikui_runtime::NodeKind::Button`] sees of the state
+/// [`resolve_button_colors`] needs: the node's own class-resolved
+/// `ResolvedStyle`, `disabled`, and whether the real pointer currently
+/// hovers/arms it (#589) — bundled into one struct rather than five loose
+/// arguments (`clippy::too_many_arguments`), and so a second caller
+/// (`crate::conformance`'s snapshot builder) can build one without reaching
+/// into a live [`WgpuRenderCtx`] it doesn't have.
+pub(crate) struct ButtonColorInput<'a> {
+    pub resolved: &'a ResolvedStyle,
+    pub disabled: bool,
+    pub hovered: bool,
+    pub armed: bool,
+    pub backdrop: Color,
+    pub blend_space: BlendSpace,
+}
+
+/// Resolves a [`mikui_runtime::NodeKind::Button`]'s fill/stroke/label for
+/// the current frame (#589, promoted from `render_button`'s own inline
+/// logic so `crate::conformance`'s ancestor-aware snapshot builder can
+/// compute the exact same colors `render_button` paints — one source of
+/// truth, not a second copy that could drift from it per the #577 "known
+/// gaps" discipline). `input.disabled`, `input.armed` (#366), and
+/// `input.hovered` (#294) each may pick a `ResolvedStyle`-carried color
+/// override — or, for armed/hover with no override, the style's own
+/// `active_*` tokens — for this node's fill/stroke/label. Precedence,
+/// highest first: disabled; then, while armed and/or hovered, a
+/// class-declared `active:`/`hover:` override resolved **per color
+/// channel** (background, foreground independently) — `active:` (while
+/// armed) wins a channel over `hover:` (while hovered) per #359 review,
+/// matching Tailwind's cascade, and a press always implies hover (#366) so
+/// without per-channel precedence `active:` could never actually apply to a
+/// button that also declares `hover:`; a channel neither declares falls
+/// back to the generic `active_*` token — plain idle only when neither
+/// armed nor hovered at all. See [`mikui_runtime::style`]'s module docs
+/// ("Backend wiring of state variants") for how a real render's
+/// `hovered`/`armed` get here in the first place (`WgpuApp`'s real pointer
+/// hover/press tracking, threaded through
+/// [`WalkOptions::hovered_node`]/[`WalkOptions::armed_node`]). Returns the
+/// `(variant, size)`-resolved [`ButtonStyle`] alongside the three resolved
+/// colors so a caller never has to call [`WgpuTheme::button_style`] a
+/// second time (and risk passing a different `(variant, size)` than the one
+/// these colors were actually resolved against).
+pub(crate) fn resolve_button_colors(
+    theme: &WgpuTheme,
+    variant: ThemeButtonVariant,
+    size: ButtonSize,
+    input: ButtonColorInput<'_>,
+) -> (ButtonStyle, Color, Color, Color) {
+    let style = theme.button_style(variant, size);
 
     // #245: a disabled button dims fill/stroke/label by the exact same
     // sRGB-correct `disabled_dim` helper `components::button::button_with`
@@ -2412,8 +2637,8 @@ fn render_button(
     // invariant). `StateStyle` carries no border role, so `stroke_color`
     // is always the dimmed idle stroke, override or not — same as hover's
     // treatment below leaves the border alone.
-    let armed_here = ctx.armed_node == Some(node.id);
-    let hovered_here = ctx.hovered_node == Some(node.id);
+    let armed_here = input.armed;
+    let hovered_here = input.hovered;
     // #359 review: `active:` (while armed) and `hover:` (while hovered)
     // must resolve *per color channel* (background, foreground
     // independently), never as two competing all-or-nothing override
@@ -2423,42 +2648,29 @@ fn render_button(
     // the unrelated `hover:bg-accent` background the instant the button
     // is armed, even though `active:` never said anything about
     // background.
-    let active_pair = armed_here.then(|| node.resolved.active_colors()).flatten();
-    let hover_pair = hovered_here.then(|| node.resolved.hover_colors()).flatten();
+    let active_pair = armed_here.then(|| input.resolved.active_colors()).flatten();
+    let hover_pair = hovered_here
+        .then(|| input.resolved.hover_colors())
+        .flatten();
 
-    // #245: a disabled button dims fill/stroke/label by the exact same
-    // sRGB-correct `disabled_dim` helper `components::button::button_with`
-    // applies (#506), and — below — retains an inert silhouette to block
-    // controls painted underneath. Only enabled buttons get the expanded
-    // touch-target strips.
-    //
-    // #294: a `disabled:*` class override (`ResolvedStyle::disabled_colors`)
-    // picks the fill/label *role* in place of the button's own idle
-    // fill/label — `mikui-console`'s `button_styled_content` mirrors this —
-    // but `disabled_dim` still dims whatever color results, so a
-    // disabled button stays visually distinct from its enabled look even
-    // when the class string authors a disabled-specific color (#245's
-    // invariant). `StateStyle` carries no border role, so `stroke_color`
-    // is always the dimmed idle stroke, override or not — same as hover's
-    // treatment below leaves the border alone.
-    let (fill, stroke_color, label_color) = if button.disabled {
-        let (bg_override, fg_override) = node.resolved.disabled_colors().unwrap_or((None, None));
+    let (fill, stroke_color, label_color) = if input.disabled {
+        let (bg_override, fg_override) = input.resolved.disabled_colors().unwrap_or((None, None));
         // #506 review round 5: `disabled_dim` reproduces CSS group
         // opacity (see its own doc comment), override or not, with no
-        // per-variant precomputation. `ctx.current_background` — not
+        // per-variant precomputation. `input.backdrop` — not
         // `style.disabled_backdrop`'s theme-level guess — is the button's
         // real ambient backdrop: the nearest ancestor `Card`/`bg-*` fill,
         // or the page itself with neither. The border/label paint on top
         // of the *fill*, not directly on that backdrop, so they resolve
         // against the fill's own real composited appearance first.
-        let backdrop = ctx.current_background;
+        let backdrop = input.backdrop;
         let fill_color = bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme));
         let label = fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme));
-        let visible_fill = composite_over(fill_color, backdrop, ctx.blend_space);
+        let visible_fill = composite_over(fill_color, backdrop, input.blend_space);
         (
-            disabled_dim(fill_color, backdrop, backdrop, ctx.blend_space),
-            disabled_dim(style.idle_stroke, visible_fill, backdrop, ctx.blend_space),
-            disabled_dim(label, visible_fill, backdrop, ctx.blend_space),
+            disabled_dim(fill_color, backdrop, backdrop, input.blend_space),
+            disabled_dim(style.idle_stroke, visible_fill, backdrop, input.blend_space),
+            disabled_dim(label, visible_fill, backdrop, input.blend_space),
         )
     } else if active_pair.is_some() || hover_pair.is_some() {
         // #359: at least one of `active:`/`hover:` declared a color for
@@ -2502,6 +2714,34 @@ fn render_button(
     } else {
         (style.idle_fill, style.idle_stroke, style.idle_label)
     };
+
+    (style, fill, stroke_color, label_color)
+}
+
+/// Renders [`mikui_runtime::NodeKind::Button`] — resolves its colors via
+/// [`resolve_button_colors`] (#589), then paints them.
+fn render_button(
+    node: &mikui_runtime::Node,
+    button: &mikui_runtime::ButtonProps,
+    ctx: &mut WgpuRenderCtx<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+) {
+    let theme = ctx.theme;
+    let variant = map_button_variant(button.variant);
+    let (style, fill, stroke_color, label_color) = resolve_button_colors(
+        theme,
+        variant,
+        ButtonSize::Default,
+        ButtonColorInput {
+            resolved: &node.resolved,
+            disabled: button.disabled,
+            hovered: ctx.hovered_node == Some(node.id),
+            armed: ctx.armed_node == Some(node.id),
+            backdrop: ctx.current_background,
+            blend_space: ctx.blend_space,
+        },
+    );
 
     let corner_radii = CornerRadii::all(style.corner_radius);
     ctx.scene.quad(Quad {
@@ -2581,6 +2821,7 @@ fn render_button(
         disabled: button.disabled,
         corner_radii,
         clip_rect: None,
+        value_rect: None,
     });
     if !button.disabled {
         let hit_rect = rect.expand_to_min_size(Size::new(MIN_TOUCH_TARGET_PX, MIN_TOUCH_TARGET_PX));
@@ -2595,6 +2836,7 @@ fn render_button(
                 disabled: false,
                 corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
+                value_rect: None,
             });
         }
     }
@@ -2625,16 +2867,39 @@ fn render_button(
 /// class-declared `focus:` override (`ResolvedStyle::focus_colors`) wins
 /// over the theme's own built-in focus look, the same way #294's `hover:`
 /// override wins in `render_button`.
-fn render_text_field(
-    tree: &AppTree,
-    node: &mikui_runtime::Node,
-    field: &mikui_runtime::TextFieldProps,
-    ctx: &mut WgpuRenderCtx<'_>,
-    rect: Rect,
-    layouts: &mut Vec<NodeLayout>,
-) {
-    let theme = ctx.theme;
-    let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
+/// What [`resolve_text_field_style`] needs about a particular
+/// [`mikui_runtime::NodeKind::TextField`] and the frame it's painting into
+/// (#589) — bundled for the same `clippy::too_many_arguments` reason as
+/// [`ButtonColorInput`]. `focused` is the caller's own
+/// `!disabled && tree.focused_text_field() == Some(node.id)` check (#312) —
+/// deliberately *not* resolved inside this struct/function, since that
+/// needs a live `&AppTree` + this node's id, which a context-free pure
+/// resolver has no business reaching for; both `render_text_field` and
+/// `crate::conformance`'s snapshot builder compute it the identical way at
+/// their own call site instead.
+pub(crate) struct TextFieldStyleInput<'a> {
+    pub resolved: &'a ResolvedStyle,
+    pub invalid: bool,
+    pub disabled: bool,
+    pub focused: bool,
+    pub viewport_width: f32,
+    pub blend_space: BlendSpace,
+    pub backdrop: Color,
+    /// Mirrors [`WalkOptions::focus_ring_fade_delta`] — `1.0` (fully
+    /// focused chrome, no lerp) is the correct value for any caller with no
+    /// live fade timer of its own, same as that field's own doc comment.
+    pub focus_ring_fade_delta: f32,
+}
+
+/// Resolves a [`mikui_runtime::NodeKind::TextField`]'s full chrome
+/// (fill/stroke/text/caret color, corner radius, text style) for the
+/// current frame (#589, promoted from `render_text_field`'s own inline
+/// logic for the same "one source of truth" reason as
+/// [`resolve_button_colors`]).
+pub(crate) fn resolve_text_field_style(
+    theme: &WgpuTheme,
+    input: TextFieldStyleInput<'_>,
+) -> InputStyle {
     // #437: resolved against the real viewport width this frame is laying
     // out against, not always the desktop (`md:text-sm`) branch — matching
     // whatever width `WgpuLeafMeasure::measure_text_field` reserved this
@@ -2642,26 +2907,26 @@ fn render_text_field(
     // #546: the idle fill's correct alpha depends on which `BlendSpace`
     // this frame's actual render target composites in, *and* on the real
     // backdrop this field paints on top of (`input_resolve`'s own doc
-    // comment) — `ctx.blend_space` is this walk's real answer
+    // comment) — `input.blend_space` is this walk's real answer
     // (`WalkOptions::blend_space`, threaded from `EmbeddedRenderer::
-    // color_space` on the browser-canvas path), and `ctx.current_background`
-    // is the real ambient ancestor fill (bare page, or a `Card`'s own fill
+    // color_space` on the browser-canvas path), and `input.backdrop` is
+    // the real ambient ancestor fill (bare page, or a `Card`'s own fill
     // when this field is nested in one — the same cascade
     // `render_card`/`render_view` already maintain for disabled-dimming,
     // #506). Neither is always `BlendSpace::Linear`/`tokens.surface`.
-    let backdrop = ctx.current_background;
-    let (idle_style, active_style) = if field.invalid {
+    let backdrop = input.backdrop;
+    let (idle_style, active_style) = if input.invalid {
         (
             theme.input_invalid_for_viewport_and_blend_space(
                 false,
-                ctx.viewport_width,
-                ctx.blend_space,
+                input.viewport_width,
+                input.blend_space,
                 backdrop,
             ),
             theme.input_invalid_for_viewport_and_blend_space(
                 true,
-                ctx.viewport_width,
-                ctx.blend_space,
+                input.viewport_width,
+                input.blend_space,
                 backdrop,
             ),
         )
@@ -2669,14 +2934,14 @@ fn render_text_field(
         (
             theme.input_for_viewport_and_blend_space(
                 false,
-                ctx.viewport_width,
-                ctx.blend_space,
+                input.viewport_width,
+                input.blend_space,
                 backdrop,
             ),
             theme.input_for_viewport_and_blend_space(
                 true,
-                ctx.viewport_width,
-                ctx.blend_space,
+                input.viewport_width,
+                input.blend_space,
                 backdrop,
             ),
         )
@@ -2684,7 +2949,7 @@ fn render_text_field(
     // #457: fade the ring/stroke color from idle to focused chrome over
     // the shared text-field focus-ring fade — the second, oneshot,
     // non-boolean consumer of `mikui_runtime::animation`'s #425
-    // primitive — instead of snapping instantly. `ctx.focus_ring_fade_delta`
+    // primitive — instead of snapping instantly. `input.focus_ring_fade_delta`
     // is the host's own elapsed-based mix factor: `0.0` right as focus
     // lands, `1.0` once the fade completes (or for a host with no live
     // fade timer of its own — see `WgpuApp::rebuild_scene_from_tree`'s
@@ -2695,11 +2960,11 @@ fn render_text_field(
     // invalid field's `idle_style.stroke`/`active_style.stroke` are the
     // same `destructive` token either way (`WgpuTheme::input_invalid`),
     // so this lerp is a no-op there — the destructive ring never fades.
-    let base_style = if focused {
+    let base_style = if input.focused {
         InputStyle {
             stroke: idle_style
                 .stroke
-                .lerp(active_style.stroke, ctx.focus_ring_fade_delta),
+                .lerp(active_style.stroke, input.focus_ring_fade_delta),
             ..active_style
         }
     } else {
@@ -2708,11 +2973,13 @@ fn render_text_field(
     // #359: while focused, a class-declared `focus:` override picks the
     // fill/text-color *role* in place of the theme's own built-in focus
     // look — mirroring how #294's `hover:` override wins over
-    // `render_button`'s built-in hover look. `node.resolved.focus_colors()`
+    // `render_button`'s built-in hover look. `input.resolved.focus_colors()`
     // is `None` unless the class string carried a `focus:` token, so an
     // unstyled field keeps exactly `theme.input(true)`'s look, unchanged.
-    let base_style = if let Some((bg_override, fg_override)) =
-        focused.then(|| node.resolved.focus_colors()).flatten()
+    let base_style = if let Some((bg_override, fg_override)) = input
+        .focused
+        .then(|| input.resolved.focus_colors())
+        .flatten()
     {
         InputStyle {
             fill: bg_override.map_or(base_style.fill, |role| color_role_fill(role, theme)),
@@ -2724,7 +2991,7 @@ fn render_text_field(
     } else {
         base_style
     };
-    let style = if field.disabled {
+    if input.disabled {
         InputStyle {
             fill: base_style.fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
             stroke: base_style.stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
@@ -2734,7 +3001,47 @@ fn render_text_field(
         }
     } else {
         base_style
-    };
+    }
+}
+
+/// A `TextField`'s placeholder color (#589, promoted from
+/// `render_text_field`'s own inline logic for the same reason as
+/// [`resolve_text_field_style`]): the theme's `muted_foreground`, dimmed by
+/// [`DISABLED_ALPHA_FACTOR`] while disabled.
+pub(crate) fn resolve_text_field_placeholder_color(theme: &WgpuTheme, disabled: bool) -> Color {
+    if disabled {
+        theme
+            .tokens
+            .muted_foreground
+            .multiply_alpha(DISABLED_ALPHA_FACTOR)
+    } else {
+        theme.tokens.muted_foreground
+    }
+}
+
+fn render_text_field(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    field: &mikui_runtime::TextFieldProps,
+    ctx: &mut WgpuRenderCtx<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+) {
+    let theme = ctx.theme;
+    let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
+    let style = resolve_text_field_style(
+        theme,
+        TextFieldStyleInput {
+            resolved: &node.resolved,
+            invalid: field.invalid,
+            disabled: field.disabled,
+            focused,
+            viewport_width: ctx.viewport_width,
+            blend_space: ctx.blend_space,
+            backdrop: ctx.current_background,
+            focus_ring_fade_delta: ctx.focus_ring_fade_delta,
+        },
+    );
 
     let state =
         crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
@@ -2794,14 +3101,7 @@ fn render_text_field(
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
     if field.value.is_empty() && !field.placeholder.is_empty() {
-        let muted = if field.disabled {
-            theme
-                .tokens
-                .muted_foreground
-                .multiply_alpha(DISABLED_ALPHA_FACTOR)
-        } else {
-            theme.tokens.muted_foreground
-        };
+        let muted = resolve_text_field_placeholder_color(theme, field.disabled);
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
             color: muted,
@@ -2825,6 +3125,7 @@ fn render_text_field(
         disabled: field.disabled,
         corner_radii: CornerRadii::all(style.corner_radius),
         clip_rect: None,
+        value_rect: None,
     });
 
     layouts.push(NodeLayout {
@@ -4228,6 +4529,372 @@ mod tests {
              primitive once a bold face is registered, even with no \
              regular face configured"
         );
+    }
+
+    /// #580: `ToggleRenderer::render` paints a non-empty `label` to the
+    /// right of the track (`components::toggle_with_label`) — this
+    /// measurer must reserve width for it too, or a sibling laid out
+    /// after the toggle in a row would overlap the label `render` paints.
+    #[test]
+    fn measure_custom_widens_a_toggle_with_a_label_and_leaves_badge_untouched() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let unlabeled = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true }),
+            &style,
+            None,
+        );
+        let labeled = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true, "label": "Airplane Mode" }),
+            &style,
+            None,
+        );
+        assert!(
+            labeled.size.width > unlabeled.size.width,
+            "a toggle with a label must reserve more width than one without"
+        );
+        assert_eq!(
+            unlabeled.size.width, 44.0,
+            "an unlabeled toggle keeps the plain track-only default width"
+        );
+
+        let empty_label = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true, "label": "" }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            empty_label.size.width, unlabeled.size.width,
+            "an empty label string must not reserve any extra width"
+        );
+
+        // An explicit `width` overrides only the *track*'s own width — a
+        // label alongside it still reserves its own extra space on top,
+        // the same as the unlabeled/labeled pair above, since
+        // `ToggleRenderer::render`/`components::toggle_with_label` always
+        // paint the label starting right after the track rect `width`
+        // describes, never inside it (review finding: a prior version of
+        // this measurer let `width` silently swallow the label's own
+        // reservation, so a sibling laid out after this toggle overlapped
+        // the label `render` still painted).
+        let overridden_unlabeled = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true, "width": 50.0 }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            overridden_unlabeled.size.width, 50.0,
+            "with no label, an explicit `width` is the whole reservation"
+        );
+        let overridden_labeled = measure.measure_custom(
+            "toggle",
+            &serde_json::json!({ "checked": true, "label": "Airplane Mode", "width": 50.0 }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            overridden_labeled.size.width,
+            50.0 + (labeled.size.width - unlabeled.size.width),
+            "with a label, an explicit `width` sets only the track's own \
+             width — the label still reserves the same extra width on top \
+             of it that it does over the plain 44px default track"
+        );
+
+        // `badge`'s own fixed default must stay exactly as it was — this
+        // change only touches the `"toggle"` arm.
+        let badge =
+            measure.measure_custom("badge", &serde_json::json!({ "label": "x" }), &style, None);
+        assert_eq!(badge.size.width, 80.0);
+    }
+
+    /// #580/#598 review follow-up: `measure_custom`'s `"toggle"` arm and
+    /// `components::toggle_with_label` both used to size the label purely
+    /// from `chars().count() * font_size_px * 0.6` — a flat per-glyph
+    /// average that undershoots the bundled Lato font's real advance
+    /// widths. "On" at 13px/0.6 reserved only 15.6px, narrower than
+    /// Lato's own advance for those two glyphs, so the real tessellation
+    /// pass's `max_width_px` clip (`slug_text::expand_slug_text`,
+    /// constrained to the painted `Text` primitive's own rect width)
+    /// ellipsized/truncated it despite the row having ample space. Drives
+    /// the real `WgpuLeafMeasure`/render path end to end (not a mock
+    /// measurer, and not the formula directly) with a real Lato
+    /// `CompositeTextSystem` — the toggle's painted label `Text`
+    /// primitive, once run through the real tessellation pipeline, must
+    /// keep both of "On"'s glyphs as Slug glyphs with zero bitmap/ellipsis
+    /// fallback.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+    #[test]
+    fn toggle_label_survives_real_tessellation_without_ellipsis_fallback() {
+        use mikui_core::components::{Mikui as CoreMikui, Toggle};
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+
+        let core = CoreMikui::new().child(Toggle::new().label("On").checked(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let label = text_primitives(&out.scene)
+            .into_iter()
+            .find(|t| t.content == "On")
+            .expect("toggle label text primitive present")
+            .clone();
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let expanded = crate::slug_text::expand_slug_text(
+            &[Primitive::Text(label)],
+            Some(font_id),
+            None,
+            None,
+            &text_system,
+            &mut cache,
+        );
+        let slug_glyphs = expanded
+            .iter()
+            .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
+            .count();
+        assert_eq!(
+            slug_glyphs, 2,
+            "both of \"On\"'s glyphs must survive as Slug glyphs — fewer \
+             means the painted box was too narrow and the real tessellation \
+             pass ellipsized/truncated it, exactly that bug"
+        );
+        assert!(
+            !expanded
+                .iter()
+                .any(|p| matches!(p, Primitive::Text(t) if t.content == "On")),
+            "\"On\" must not survive as an unexpanded bitmap Text primitive"
+        );
+    }
+
+    /// Review finding reproduction: a real `flex` row walk (not just the
+    /// measurer in isolation, like the test above) with an explicit
+    /// `width: 44.0` *and* a long label on the first toggle — before the
+    /// fix, `measure_custom`'s generic `width` override replaced the whole
+    /// reservation with the bare 44px track, so the second toggle's hit
+    /// rect started at x=44 while the first toggle's own label (painted by
+    /// `render`, which always treats `width` as track-only) still
+    /// physically extended well past that — the exact "next toggle at
+    /// x=44 while the first label still occupied x=50-151.4" overlap the
+    /// finding reported.
+    #[test]
+    fn an_explicit_width_on_a_labeled_toggle_does_not_let_the_next_sibling_overlap_its_label() {
+        // No cross-platform builder method sets `width` (#580 shipped no
+        // such knob) — both nodes are pushed directly to reach the same
+        // raw-prop shape the finding's own repro used, the same way
+        // `non_overlay_badge_still_participates_in_normal_flow` above
+        // reaches `badge`'s own `height` prop.
+        let mut core = CoreMikui::new();
+        let root = core.tree().root();
+        let row = core.tree_mut().push_view(root, "flex gap-0").expect("row");
+        core.tree_mut()
+            .push_custom(
+                row,
+                "toggle",
+                serde_json::json!({ "checked": true, "label": "Airplane mode", "width": 44.0 }),
+                "",
+            )
+            .expect("first toggle");
+        core.tree_mut()
+            .push_custom(row, "toggle", serde_json::json!({ "checked": false }), "")
+            .expect("second toggle");
+
+        let out = walk(&core);
+        // `NodeKind::Custom` records no `out.layouts` entry of its own
+        // (only `render_custom_node`'s painted primitives/hit entries), and
+        // `out.hit_tests`'s rects are `render`'s own `hit_padding`-expanded
+        // silhouettes, not the plain measured box — adjacent hit zones are
+        // meant to interlock a little, so comparing those would report an
+        // overlap even for two perfectly-placed toggles. Read the actual
+        // painted geometry instead: the first toggle's label text (it has
+        // the only one in this tree) versus the second toggle's own track
+        // quad — the first toggle's own track+thumb quads both sit inside
+        // its explicit 44px width, so filtering for quads starting at or
+        // past that isolates the second toggle's.
+        let label_right_edge = text_primitives(&out.scene)
+            .iter()
+            .find(|t| t.content == "Airplane mode")
+            .expect("first toggle's label text primitive")
+            .rect
+            .width_end();
+        let second_toggle_left_edge = out
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.rect.origin.x >= 44.0 - 0.01 => Some(q.rect.origin.x),
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            second_toggle_left_edge >= label_right_edge - 0.01,
+            "the second toggle's track quad (left edge {second_toggle_left_edge}) \
+             must not start before the first toggle's label text ends \
+             (right edge {label_right_edge}) — starting earlier means the \
+             first toggle's reserved width (track + label) didn't actually \
+             cover where its label gets painted, so the second toggle \
+             overlaps it"
+        );
+    }
+
+    /// #580/#598 review follow-up: the same sibling-overlap invariant
+    /// [`an_explicit_width_on_a_labeled_toggle_does_not_let_the_next_sibling_overlap_its_label`]
+    /// checks for `Toggle`'s own `width` prop, but for a `Slider`'s
+    /// `w-*` class — proving the fix lives in the actual layout
+    /// reservation (`measure_custom`'s `"slider"` arm), not just in what
+    /// `SliderRenderer` happens to paint for itself. A paint-only fix
+    /// would still report the slider's own `value_rect` as 320px wide
+    /// while leaving every *other* node in the row sized against the
+    /// old, un-widened 200px reservation.
+    #[test]
+    fn a_width_class_on_a_slider_reserves_room_for_the_next_sibling() {
+        use mikui_core::components::{Mikui as CoreMikui, Slider, Toggle, View};
+
+        let core = CoreMikui::new().child(
+            View::new()
+                .class("flex gap-0")
+                .child(Slider::new().min(0.0).max(10.0).value(5.0).class("w-80"))
+                .child(Toggle::new()),
+        );
+
+        let out = walk(&core);
+        let slider_hit = out
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let slider_track_right_edge = slider_hit
+            .value_rect
+            .expect("SliderRenderer always sets value_rect to its own unwidened track rect")
+            .width_end();
+        assert_eq!(
+            slider_track_right_edge, 320.0,
+            "a `w-80` class must resolve to the real 320px-wide allocated \
+             track, not the hardcoded 200px SLIDER_WIDTH_PX default"
+        );
+        // Read the toggle's own painted track quad rather than its
+        // hit-test `rect` — like the labeled-toggle test above, hit-test
+        // rects are `render`'s own `hit_padding`-expanded silhouettes,
+        // not the plain measured/laid-out box, so comparing those would
+        // report a false overlap even for two perfectly-placed controls.
+        let toggle_track_left_edge = out
+            .scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.rect.origin.x >= slider_track_right_edge - 10.0 => {
+                    Some(q.rect.origin.x)
+                }
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+
+        // Tight equality, not `>=`: with `gap-0` and no padding, the
+        // toggle's own track must start *exactly* at the slider's right
+        // edge — a `>=` here would also pass if the filter above found no
+        // qualifying quad at all (an empty iterator's `fold` returns
+        // `f32::MAX`, which is `>=` anything), silently accepting a
+        // paint-only fix that never actually widened the row's own
+        // layout reservation.
+        assert!(
+            (toggle_track_left_edge - slider_track_right_edge).abs() < 0.5,
+            "the toggle sibling's track quad (left edge {toggle_track_left_edge}) \
+             must start exactly at the slider's own `w-80`-resolved track \
+             right edge ({slider_track_right_edge}) — a mismatch means the \
+             row's layout reservation for the slider was never actually \
+             widened to 320px, even if the slider's own painted track was"
+        );
+    }
+
+    /// #580/#598: `bridge::builtins::SegmentedSelectRenderer`'s default
+    /// width is `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` — not
+    /// an approximation like the toggle label case above, since every
+    /// segment is drawn into a fixed-size slot `render` itself also
+    /// controls. This measurer must reserve exactly that, or a sibling
+    /// laid out after the control would overlap the later segments.
+    #[test]
+    fn measure_custom_sizes_a_segmented_select_by_its_option_count() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let three_options = measure.measure_custom(
+            "segmented_select",
+            &serde_json::json!({ "options": ["A", "B", "C"], "selected": 0 }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            three_options.size.width,
+            3.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX
+        );
+        assert_eq!(
+            three_options.size.height,
+            crate::components::SEGMENTED_SELECT_HEIGHT_PX
+        );
+
+        let zero_options =
+            measure.measure_custom("segmented_select", &serde_json::json!({}), &style, None);
+        assert_eq!(
+            zero_options.size.width,
+            crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+            "a missing/empty `options` array must still reserve at least one segment's width"
+        );
+
+        let overridden = measure.measure_custom(
+            "segmented_select",
+            &serde_json::json!({ "options": ["A", "B"], "width": 300.0 }),
+            &style,
+            None,
+        );
+        assert_eq!(overridden.size.width, 300.0, "an explicit width still wins");
     }
 
     /// #311 review follow-up (second gap). `measure_text_inner` reduced a
@@ -5954,6 +6621,186 @@ mod tests {
                  the first offset's stale position for node {id:?}"
             );
         }
+    }
+
+    /// #580's own cache-poisoning requirement, exercised end to end
+    /// through the *cached* walk entry point `WgpuApp` actually calls
+    /// (not just `bridge.rs`'s isolated-ctx tests, nor `pointer.rs`'s
+    /// direct `dispatch_custom_click` tests — neither exercises walk →
+    /// activate → walk). `NodeKind::Custom`'s `stats.saw_custom`
+    /// bookkeeping (this module's own doc) already forces every subtree
+    /// containing one to never be cache-served at all; this test proves
+    /// that guarantee actually holds for `"toggle"` rather than just
+    /// trusting the doc comment.
+    #[test]
+    fn walk_app_tree_cached_repaints_a_toggle_after_activate_not_a_stale_frame() {
+        use mikui_core::components::{toggle::activate, Toggle};
+
+        let mut core = CoreMikui::new().child(Toggle::new().checked(false));
+        let toggle_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let style = WgpuTheme::default().toggle();
+        let mut cache = WalkCache::new();
+        let scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+
+        let has_on_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::Quad(q) if q.fill == style.on_fill))
+        };
+
+        let (out_off, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk off");
+        assert!(!has_on_fill(&out_off), "must start painted off");
+
+        activate(core.tree_mut(), toggle_id);
+
+        let (out_on, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk on");
+        assert!(
+            has_on_fill(&out_on),
+            "a second cached walk after activate must repaint the toggle's \
+             ON fill, not replay a stale OFF frame"
+        );
+    }
+
+    /// Same cache-poisoning guarantee as the toggle test above, for
+    /// `"segmented_select"`.
+    #[test]
+    fn walk_app_tree_cached_repaints_a_segmented_select_after_select_not_a_stale_frame() {
+        use mikui_core::components::{segmented_select::select, SegmentedSelect};
+
+        let mut core =
+            CoreMikui::new().child(SegmentedSelect::new().option("A").option("B").option("C"));
+        let select_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let style = WgpuTheme::default().segmented_select();
+        let mut cache = WalkCache::new();
+        let scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+
+        let highlight_x = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) if q.fill == style.highlight_fill => Some(q.rect.origin.x),
+                    _ => None,
+                })
+                .next()
+                .expect("highlight quad present")
+        };
+
+        let (out_0, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 0");
+        let x_0 = highlight_x(&out_0);
+
+        select(core.tree_mut(), select_id, 2);
+
+        let (out_2, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 2");
+        assert!(
+            highlight_x(&out_2) > x_0,
+            "a second cached walk after select(2) must repaint the highlight \
+             at the new segment, not replay a stale frame"
+        );
+    }
+
+    /// Same cache-poisoning guarantee as the toggle/segmented_select
+    /// tests above, for `"slider"`.
+    #[test]
+    fn walk_app_tree_cached_repaints_a_slider_after_set_value_not_a_stale_frame() {
+        use mikui_core::components::{slider::set_value, Slider};
+
+        let mut core =
+            CoreMikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(0.0));
+        let slider_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+        let scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+
+        let thumb_x = |out: &WalkOutput, style: &WgpuTheme| {
+            let style = style.slider();
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q)
+                        if (q.rect.size.width - style.thumb_diameter).abs() < 0.01 =>
+                    {
+                        Some(q.rect.origin.x)
+                    }
+                    _ => None,
+                })
+                .next()
+                .expect("thumb quad present")
+        };
+
+        let theme = WgpuTheme::default();
+        let (out_0, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 0");
+        let x_0 = thumb_x(&out_0, &theme);
+
+        set_value(core.tree_mut(), slider_id, 10.0);
+
+        let (out_10, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 10");
+        assert!(
+            thumb_x(&out_10, &theme) > x_0,
+            "a second cached walk after set_value(10.0) must repaint the \
+             thumb at the new position, not replay a stale frame"
+        );
     }
 
     /// #312: `NodeKind::TextField` paints the same input chrome + value

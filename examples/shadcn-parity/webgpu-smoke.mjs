@@ -926,23 +926,32 @@ try {
     console.log(`PASS: #result (top: ${resultTop}px, below the 500px viewport) scrolls into view when the document scrolls to its own bottom, instead of staying fixed in place`);
   }
 
-  // 24. `#result` must land at the ScrollArea's own bottom edge, not
+  // 24. `#result` must land right at the *last row's* own bottom edge, not
   // `canvas_root()`'s wrapper's (#518 review round 2): `data-content-
   // height` is that wrapper's own bottom edge, which includes its `p-6`
-  // bottom padding (24px, #483) past the ScrollArea -- positioning
-  // `#result` straight from it (no correction) leaves it 24px too low.
-  // Checking that against `data-content-height` itself (as check 22
-  // does) can't catch this: it's the same padded value on both sides of
-  // the comparison, so a consistently-wrong offset still "matches".
-  // Instead, compare a genuinely independent measurement from each
-  // page: shadcn.html's own self-check (`data-result-gap-from-scroll-
-  // area`) reads the REAL gap between `[data-slot="scroll-area"]`'s
-  // bottom border and `#result`'s top edge via `getBoundingClientRect()`
-  // -- the two panes' cards aren't offset-aligned to begin with (a
-  // pre-existing ~5px baseline difference unrelated to this issue), so
-  // this compares that RELATIVE gap against the canvas pane's own
-  // (`resultTop` minus the wrapper's bottom edge with its `p-6` padding
-  // subtracted back out), not an absolute y-coordinate.
+  // bottom padding (24px, #483) past the last row -- positioning `#result`
+  // straight from it (no correction) leaves it 24px too low. Checking
+  // that against `data-content-height` itself (as check 22 does) can't
+  // catch this: it's the same padded value on both sides of the
+  // comparison, so a consistently-wrong offset still "matches". Instead,
+  // compare a genuinely independent measurement from each page:
+  // shadcn.html's own self-check (`data-result-gap-from-last-row`) reads
+  // the REAL gap between `#result`'s own previous sibling's bottom border
+  // and `#result`'s top edge via `getBoundingClientRect()` -- the two
+  // panes' cards aren't offset-aligned to begin with (a pre-existing ~5px
+  // baseline difference unrelated to this issue), so this compares that
+  // RELATIVE gap against the canvas pane's own (`resultTop` minus the
+  // wrapper's bottom edge with its `p-6` padding subtracted back out), not
+  // an absolute y-coordinate.
+  //
+  // "Last row" rather than "the ScrollArea" (#580/#598 review round 3):
+  // this check predates Badge/Toggle/Slider/SegmentedSelect rendering
+  // after the ScrollArea in both `canvas_root()` and `shadcn.html` — back
+  // when the ScrollArea genuinely was the last row, "gap from the
+  // ScrollArea" and "gap from the last row" were the same measurement.
+  // They aren't any more, so both sides of this comparison were updated to
+  // the more general one, which (unlike a ScrollArea-specific measurement)
+  // also needs no change the next time a row is appended after this one.
   {
     const dom = await dumpDom(chrome, base, { windowSize: '900,1000' });
     if (smokeState(dom) !== 'pass') {
@@ -960,15 +969,15 @@ try {
     if (smokeState(shadcnDom) !== 'pass') {
       throw new Error(`shadcn.html reference run did not mount cleanly\n${shadcnDom}`);
     }
-    const domGap = Number(dataAttr(shadcnDom, 'result-gap-from-scroll-area'));
+    const domGap = Number(dataAttr(shadcnDom, 'result-gap-from-last-row'));
     if (!Number.isFinite(domGap)) {
-      throw new Error(`expected shadcn.html's own self-check to have written a numeric data-result-gap-from-scroll-area\n${shadcnDom}`);
+      throw new Error(`expected shadcn.html's own self-check to have written a numeric data-result-gap-from-last-row\n${shadcnDom}`);
     }
 
     if (Math.abs(canvasGap - domGap) > 1) {
-      throw new Error(`expected the canvas pane's #result-to-ScrollArea gap (${canvasGap}px) to match shadcn.html's own reference gap (${domGap}px) within a px, got a ${Math.abs(canvasGap - domGap)}px difference -- #result is landing at the wrong distance from the ScrollArea's own bottom edge\n${dom}`);
+      throw new Error(`expected the canvas pane's #result-to-last-row gap (${canvasGap}px) to match shadcn.html's own reference gap (${domGap}px) within a px, got a ${Math.abs(canvasGap - domGap)}px difference -- #result is landing at the wrong distance from the last row's own bottom edge\n${dom}`);
     }
-    console.log(`PASS: #result sits ${canvasGap}px from the ScrollArea's own bottom edge in the canvas pane, matching shadcn.html's reference gap (${domGap}px)`);
+    console.log(`PASS: #result sits ${canvasGap}px from the last row's own bottom edge in the canvas pane, matching shadcn.html's reference gap (${domGap}px)`);
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

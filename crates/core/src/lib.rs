@@ -68,8 +68,9 @@ pub mod theme;
 pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
-        Button, Card, Component, Image, ImageFit, ImageSource, MenuList, Mikui, ScrollArea, Text,
-        TextField, TextureHandle, View,
+        Badge, BadgeSize, BadgeVariant, Button, Card, Component, Image, ImageFit, ImageSource,
+        MenuList, Mikui, ScrollArea, SegmentedSelect, Slider, Text, TextField, TextureHandle,
+        Toggle, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -80,9 +81,10 @@ pub mod prelude {
     pub use crate::headless::{
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant, Combobox,
         ComboboxBuilder, Dropdown, DropdownBuilder, Focusable, KeyboardInteractable,
-        MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem, SegmentedSelect,
-        SegmentedSelectBuilder, Select, SelectBuilder, Slider, SliderBuilder, Text as HeadlessText,
-        TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight, Toggle, ToggleBuilder,
+        MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
+        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder, Select, SelectBuilder,
+        Slider as HeadlessSlider, SliderBuilder, Text as HeadlessText, TextAlign, TextBuilder,
+        TextEditState, TextVariant, TextWeight, Toggle as HeadlessToggle, ToggleBuilder,
     };
 
     // Overlay contract (#271) — shared layering/dismissal + anchored

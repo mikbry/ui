@@ -17,6 +17,14 @@
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
+/// #590: this directory's shadcn/ui browser oracle (`compare-computed-
+/// styles.mjs`'s `--export`, committed at `oracle/web-report.json`) and
+/// `mikui-wgpu`'s `conformance_snapshot` (#577) extraction primitive,
+/// diffed and checked through the shared `mikui_conformance` harness
+/// (#591) — see that module's own doc comment for what it covers.
+#[cfg(test)]
+mod conformance;
+
 /// #587: drops every `parity-*` token from `classes` unless `harness` is
 /// set — the single place that decides whether a node carries the
 /// fixture-only comparison hooks `shadcn.html`'s own CSS pairs against
@@ -314,9 +322,197 @@ pub fn scroll_area(harness: bool) -> ScrollArea {
     area
 }
 
+/// Badge row (#580): all six variants the pinned `badge.tsx`
+/// (`shadcn-ui/ui@0e5b2e6…`, `apps/v4/registry/new-york-v4/ui/badge.tsx`)
+/// defines — `default`/`secondary`/`destructive`/`outline`/`ghost`/`link` —
+/// in that file's own declaration order. That pinned revision carries no
+/// size variant at all (no `size` prop, no `cva` `size` axis), unlike
+/// `mikui_core::components::BadgeSize`'s own `Default`/`Sm`; every badge
+/// below stays at `BadgeSize::default()` so this row has a real pinned-file
+/// counterpart for every state it shows, rather than inventing a "small
+/// badge" demo state the reference page has no equivalent for.
+///
+/// Labels are short, generic status words rather than the variant names
+/// themselves (unlike `buttons()`'s "Default"/"Outline") — `"badge"`'s
+/// `NodeKind::Custom` wgpu renderer reserves a fixed 80px box regardless of
+/// label length (`measure_custom`'s own locked
+/// `measure_custom_widens_a_toggle_with_a_label_and_leaves_badge_untouched`
+/// test, `crates/wgpu/src/walker.rs`); a label like "Destructive" or
+/// "Secondary" overflows that box and hits the renderer's ellipsis-
+/// truncation fallback, which this fixture's own
+/// `canvas_walker_lays_out_the_footer_buttons_side_by_side_with_a_bounded_
+/// scroll_area` test asserts never happens for any real (non-blank) label
+/// in this tree.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn badges(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-badge-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-badge-row flex flex-wrap gap-2 mt-6",
+            harness,
+        ))
+        .child(
+            Badge::new("New")
+                .variant(BadgeVariant::Default)
+                .class(harness_class("parity-badge", harness)),
+        )
+        .child(
+            Badge::new("Beta")
+                .variant(BadgeVariant::Secondary)
+                .class(harness_class("parity-badge", harness)),
+        )
+        .child(
+            Badge::new("Error")
+                .variant(BadgeVariant::Destructive)
+                .class(harness_class("parity-badge", harness)),
+        )
+        .child(
+            Badge::new("Draft")
+                .variant(BadgeVariant::Outline)
+                .class(harness_class("parity-badge", harness)),
+        )
+        .child(
+            Badge::new("Muted")
+                .variant(BadgeVariant::Ghost)
+                .class(harness_class("parity-badge", harness)),
+        )
+        .child(
+            Badge::new("Link")
+                .variant(BadgeVariant::Link)
+                .class(harness_class("parity-badge", harness)),
+        )
+}
+
+/// Switch/Toggle row (#580): off, on, and disabled — the pinned
+/// `switch.tsx`'s `data-state="unchecked"|"checked"` pair plus Radix's
+/// `disabled`/`data-disabled` attribute, the same three-state matrix
+/// `inputs()` above covers for `TextField` minus the "invalid" axis (a
+/// `Switch` has no aria-invalid equivalent in the pinned source). shadcn's
+/// own `Switch` carries no visible label (it pairs with a sibling
+/// `<Label>`, `label.tsx`, in `shadcn.html` — see that file); `mikui_core::
+/// components::Toggle`'s own optional label is still set here so
+/// `mikui-console`'s flat `[x] label` rendering has something to show.
+///
+/// Uses the plain "On" (#580/#598 review follow-up): `measure_custom`'s `"toggle"` arm
+/// and `components::toggle_with_label` both now reserve/paint this label
+/// against its real, glyph-measured width (`components::
+/// measure_label_width`) rather than a flat per-glyph average that used
+/// to undershoot Lato's actual advance width for short strings like this
+/// one — this row exercises that fix end to end instead of dodging it
+/// with a longer label.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn toggles(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-toggle-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-toggle-row flex flex-wrap items-center gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            Toggle::new()
+                .label("Off")
+                .checked(false)
+                .class(harness_class("parity-toggle", harness)),
+        )
+        .child(
+            Toggle::new()
+                .label("On")
+                .checked(true)
+                .class(harness_class("parity-toggle", harness)),
+        )
+        .child(
+            Toggle::new()
+                .label("Disabled")
+                .checked(false)
+                .disabled(true)
+                .class(harness_class("parity-toggle", harness)),
+        )
+}
+
+/// Slider row (#580): a mid-value default and a disabled slider — the
+/// pinned `slider.tsx`'s single-thumb shape (`value={[v]}`, not the
+/// two-thumb range case, matching `mikui_core::components::Slider`'s own
+/// single-`value` builder). `min(0).max(100).step(1)` mirrors that file's
+/// own `min = 0, max = 100` defaults explicitly, rather than relying on
+/// `mikui-web`'s `render_slider`/the headless `Slider`'s own defaults
+/// (`max: 1.0, step: 0.1`, tuned for a 0-1 fraction, not shadcn's 0-100
+/// scale) — see README.md's comparison table for `mikui-wgpu`'s fixed
+/// 200px track width, the one layout divergence this row can't close
+/// (`mikui_core::components::Slider` has no `width` builder method yet;
+/// `crates/wgpu/src/components/slider.rs`'s `DEFAULT_WIDTH_PX` is the only
+/// width a `"slider"` node without an explicit `width` prop gets).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn sliders(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-slider-row { margin-top: 1.5rem }`.
+    // `max-w-80` = 320px, the same row-width cap `inputs()`/`scroll_area()`
+    // use above, so the DOM pane's `w-full` slider (shadcn's own
+    // `slider.tsx` class) has a real bound to stretch to instead of the
+    // page's full width.
+    View::new()
+        .class(harness_class(
+            "parity-slider-row flex flex-col gap-4 mt-6 max-w-80",
+            harness,
+        ))
+        .child(
+            Slider::new()
+                .min(0.0)
+                .max(100.0)
+                .step(1.0)
+                .value(60.0)
+                .class(harness_class("parity-slider", harness)),
+        )
+        .child(
+            Slider::new()
+                .min(0.0)
+                .max(100.0)
+                .step(1.0)
+                .value(30.0)
+                .disabled(true)
+                .class(harness_class("parity-slider", harness)),
+        )
+}
+
+/// Toggle Group / segmented-select row (#580): a single-select group with
+/// one option active, and the same group disabled — the pinned
+/// `toggle-group.tsx`'s `type="single"` shape (`role="radiogroup"` wrapper,
+/// `role="radio"`/`data-state="on"|"off"` items), matching `mikui_core::
+/// components::SegmentedSelect`'s own single-`selected(index)` builder (no
+/// multi-select counterpart exists on either side). Labels are a plain
+/// view-switcher ("List"/"Board"/"Table") rather than the pinned source's
+/// own icon-toolbar demo convention — `SegmentedSelect::option` only takes
+/// text labels, no icon slot, so an icon-only demo has no builder-level
+/// equivalent to show.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn toggle_groups(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-toggle-group-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-toggle-group-row flex flex-wrap items-center gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            SegmentedSelect::new()
+                .option("List")
+                .option("Board")
+                .option("Table")
+                .selected(0)
+                .class(harness_class("parity-toggle-group", harness)),
+        )
+        .child(
+            SegmentedSelect::new()
+                .option("List")
+                .option("Board")
+                .option("Table")
+                .selected(1)
+                .disabled(true)
+                .class(harness_class("parity-toggle-group-disabled", harness)),
+        )
+}
+
 /// Closed-state-only trigger visuals for `Dropdown`/`Select`/`Combobox`
-/// (#271). Unlike `card()`/`buttons()`/`inputs()`/`scroll_area()` above,
-/// these three composed menus have no `NodeKind` yet — confirmed directly:
+/// (#271). Unlike `card()`/`buttons()`/`inputs()`/`scroll_area()`/
+/// `badges()`/`toggles()`/`sliders()`/`toggle_groups()` above, these
+/// three composed menus have no `NodeKind` yet — confirmed directly:
 /// `crates/runtime/src/tree.rs`'s `NodeKind` enum carries no variant for
 /// any of them — so there is no live, open/closed, keyboard-navigable
 /// instance this fixture can mount, the way every sibling function here
@@ -332,7 +528,7 @@ pub fn scroll_area(harness: bool) -> ScrollArea {
 /// aren't invisible in the showcase, not a pixel-parity or interaction
 /// claim. No `parity-*` marker class (nothing in `shadcn.html` to pair
 /// against), so `harness` only exists here for signature symmetry with
-/// its three siblings above; the real interactive versions live in
+/// its siblings above; the real interactive versions live in
 /// `examples/host-embed-wgpu` instead, the one place in this codebase
 /// that already hand-wires a non-`NodeKind` headless component (its own
 /// `MenuList` pause menu) through its own event loop rather than through
@@ -405,6 +601,17 @@ pub fn canvas_root(harness: bool) -> View {
         .child(buttons(harness))
         .child(inputs(harness))
         .child(scroll_area(harness))
+        // #580: appended after every pre-existing row rather than
+        // interleaved, so the Card/button-row/input-row/scroll-area
+        // rects every pre-#580 test already pins stay exactly where they
+        // were — only the stack's total height (and everything measured
+        // relative to it) shifts, by exactly these four rows' own height.
+        .child(badges(harness))
+        .child(toggles(harness))
+        .child(sliders(harness))
+        .child(toggle_groups(harness))
+        // #271: appended last, after #580's rows too, for the same reason
+        // — every pre-existing row's rect stays exactly where it was.
         .child(menu_triggers(harness))
 }
 
@@ -415,7 +622,9 @@ pub fn canvas_root(harness: bool) -> View {
 // mount target for it to find (#277).
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
-    use super::{buttons, card, inputs, menu_triggers, scroll_area};
+    use super::{
+        badges, buttons, card, inputs, menu_triggers, scroll_area, sliders, toggle_groups, toggles,
+    };
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(start)]
@@ -428,15 +637,23 @@ mod web {
         // `shadcn.html`'s own CSS (see `card()`'s own doc comment), so it
         // always needs the `parity-*` marker classes those selectors key
         // off of, unlike `canvas_root()`'s own non-DOM consumers.
-        // `menu_triggers(true)` carries no `parity-*` markers of its own
-        // (see its own doc comment) — included here anyway so `Dropdown`/
-        // `Select`/`Combobox` are at least visually present in this pane
-        // too, not just the canvas one.
+        //
+        // #580: the four new rows are appended last, same order as
+        // `canvas_root()` above, so both panes stay in lockstep.
+        //
+        // #271: `menu_triggers(true)` carries no `parity-*` markers of its
+        // own (see its own doc comment) — included here anyway, after
+        // #580's rows too, so `Dropdown`/`Select`/`Combobox` are at least
+        // visually present in this pane too, not just the canvas one.
         mikui_web::Mikui::new()?
             .child(card(true))
             .child(buttons(true))
             .child(inputs(true))
             .child(scroll_area(true))
+            .child(badges(true))
+            .child(toggles(true))
+            .child(sliders(true))
+            .child(toggle_groups(true))
             .child(menu_triggers(true))
             .run()
     }
@@ -519,8 +736,7 @@ mod canvas_demo {
     /// `CompositeTextSystem` + registered-face pattern instead of the bare
     /// bitmap default, using the same condensed-display Abel face
     /// `examples/host-embed-wgpu`/`component-gallery` register for the
-    /// native Slug lane (`native-showcase` and `wgpu-screenshot`'s own
-    /// `showcase-common` gallery capture have since switched to Lato too,
+    /// native Slug lane (`native-showcase` has since switched to Lato too,
     /// #568); that cleared the "blocky bitmap glyph, garbled characters"
     /// bug, but Abel didn't match shadcn/ui's own sans-serif typeface
     /// shape — a tracked divergence (#381). Lato is
@@ -1761,31 +1977,6 @@ mod tests {
             (node, rect, content_len)
         }
 
-        // Helper: the layout rect of `canvas_root()`'s own last top-level
-        // child — `menu_triggers()`'s row (#271), the fixture's actual
-        // bottommost sibling now that it's been appended after
-        // `scroll_area()`. Looked up structurally (last child of
-        // `canvas_root()`'s own wrapping `View`) rather than by `NodeKind`
-        // the way `scroll_rect` above does, since `menu_triggers()` is
-        // itself a plain `View` — the same kind as several other nodes in
-        // this tree, so position is what actually identifies it here.
-        fn menu_triggers_rect(app: &Mikui, output: &WalkOutput) -> Rect {
-            let root = app.tree().get(app.tree().root()).expect("root node");
-            let canvas_root_view = app
-                .tree()
-                .get(root.children[0])
-                .expect("canvas_root's own wrapping View");
-            let last_child = *canvas_root_view
-                .children
-                .last()
-                .expect("canvas_root has at least one child");
-            output
-                .layouts
-                .iter()
-                .find_map(|NodeLayout { node, rect }| (*node == last_child).then_some(*rect))
-                .expect("menu_triggers row has a layout rect")
-        }
-
         // #374 review round 2 regression: card + button row + input row
         // above the `ScrollArea` in this column (now with real `py-*`/
         // `px-*`/`mt-*` spacing pixel-matched to `mikui.css`) have no
@@ -1839,26 +2030,55 @@ mod tests {
                  rebuild_and_render`'s grow-the-canvas fix (#374 review \
                  round 5) has nothing to prove itself against"
             );
-            // `menu_triggers()`'s row (#271) is this fixture's bottommost
-            // top-level sibling now, appended after the ScrollArea — not
-            // the ScrollArea itself any more — and nothing clips *it* —
-            // so the correct natural content height is exactly its own
-            // box's bottom edge plus `canvas_root()`'s own #483 `p-6`
-            // bottom padding (24px), not anything past *that*. A natural
-            // height noticeably taller than this (as opposed to merely
-            // "> 413") is exactly the symptom of accidentally counting the
-            // ScrollArea's own unclamped children instead of stopping at
-            // its clipped box.
+            // #580/#271: the ScrollArea stopped being this fixture's
+            // bottommost top-level sibling once the Badge/Toggle/Slider/
+            // Toggle-Group rows and then the `menu_triggers` row were
+            // appended after it (`canvas_root()`'s own doc comment) — the
+            // correct natural content height is now whichever top-level
+            // row's own box reaches furthest down, plus `canvas_root()`'s
+            // own #483 `p-6` bottom padding (24px), not the ScrollArea's
+            // bottom edge specifically. A natural height noticeably taller
+            // than this is exactly the symptom of accidentally counting
+            // the ScrollArea's own unclamped children instead of stopping
+            // at its clipped box.
             const PAGE_MARGIN_PX: f32 = 24.0;
-            let menu_triggers_rect = menu_triggers_rect(&app, &output);
-            let page_bottom =
-                menu_triggers_rect.origin.y + menu_triggers_rect.size.height + PAGE_MARGIN_PX;
+            let canvas_root_wrapper = app
+                .tree()
+                .get(app.tree().root())
+                .unwrap()
+                .children
+                .first()
+                .copied()
+                .expect("fixture()'s root has canvas_root()'s own View as its one child");
+            let top_level_rows = &app.tree().get(canvas_root_wrapper).unwrap().children;
+            let last_row_bottom = top_level_rows
+                .iter()
+                .map(|&id| {
+                    output
+                        .layouts
+                        .iter()
+                        .find(|layout| layout.node == id)
+                        .map(|layout| layout.rect.origin.y + layout.rect.size.height)
+                        .expect("every top-level row has a layout rect")
+                })
+                .fold(f32::MIN, f32::max)
+                + PAGE_MARGIN_PX;
             assert!(
-                (natural_height - page_bottom).abs() < 0.5,
+                (natural_height - last_row_bottom).abs() < 0.5,
                 "natural content height ({natural_height}) must equal the \
-                 menu_triggers row's own bottom edge plus the #483 page \
-                 margin ({page_bottom}), not reach past it into the \
-                 ScrollArea's clipped, independently-scrollable children"
+                 bottommost top-level row's own box's bottom edge plus the \
+                 #483 page margin ({last_row_bottom}), not reach past it \
+                 into the ScrollArea's own clipped, independently-\
+                 scrollable children"
+            );
+            // The ScrollArea itself must still be the row that was
+            // asserted above this edit — a sanity check that the new
+            // trailing rows didn't accidentally reflow it taller than the
+            // page.
+            assert!(
+                too_short_rect.origin.y + too_short_rect.size.height <= last_row_bottom + 0.5,
+                "the ScrollArea's own bottom edge must not exceed the \
+                 fixture's overall bottommost row"
             );
         }
 
