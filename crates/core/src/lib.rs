@@ -28,6 +28,13 @@
 //!   — a backend-agnostic state-transition value type + pure per-tick
 //!   driver (#425), re-exported from `mikui-runtime` the same way
 //!   [`style::StyleClass`] is.
+//! - **Overlay contract** ([`overlay::OverlayStack`], [`overlay::place_anchored`])
+//!   — the shared layering, dismissal, and anchored-placement primitives
+//!   every overlay-style surface (dialog, popover, dropdown, select,
+//!   combobox) builds on, instead of each reinventing its own (#271). Its
+//!   own small [`geometry::Rect`]/[`geometry::Point`]/[`geometry::Size`]
+//!   mirror `mikui-layout`'s, for the same reason: no renderer-crate
+//!   dependency here.
 //!
 //! ## What does *not* belong here
 //!
@@ -46,10 +53,12 @@ pub mod animation;
 pub mod components;
 pub mod error;
 pub mod event;
+pub mod geometry;
 pub mod headless;
 pub mod image;
 pub mod input;
 pub mod layout;
+pub mod overlay;
 pub mod platform;
 pub mod state;
 pub mod style;
@@ -74,6 +83,12 @@ pub mod prelude {
         TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight, Toggle, ToggleBuilder,
     };
 
+    // Overlay contract (#271) — shared layering/dismissal + anchored
+    // placement. See the `overlay` module doc.
+    pub use crate::overlay::{
+        place_anchored, Anchor, DismissOn, OverlayEntry, OverlayStack, PopoverState, Side,
+    };
+
     // Error handling
     pub use crate::error::MikuiError;
 
@@ -87,6 +102,7 @@ pub mod prelude {
 
     // Other modules
     pub use crate::event::*;
+    pub use crate::geometry::*;
     pub use crate::input::*;
     pub use crate::layout::*;
     pub use crate::state::*;

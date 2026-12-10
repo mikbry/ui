@@ -19,6 +19,18 @@
 //! produces (buttons); it generalizes to any future interactive node without
 //! a shape change.
 //!
+//! As of #271, the stack itself — push/pop/top, owned-set lookup, and the
+//! Escape/backdrop-click dismissal verdicts — is
+//! [`mikui_core::overlay::OverlayStack`], the same shared primitive a
+//! non-modal overlay (a popover, a dropdown, a select, a combobox) stacks
+//! on via [`InputRouter::push_overlay`]/[`InputRouter::pop_overlay`].
+//! [`InputRouter::push_modal`]/[`InputRouter::pop_modal`] are now the
+//! modal-flavored callers of that same pair ([`mikui_core::overlay::DismissOn::modal`]).
+//! The Tab focus-trap cycling and the press-to-arm pointer gesture below
+//! stay exactly where they were — they're `InputRouter`-specific mechanics
+//! built on top of the stack, not part of the shared layering/dismissal
+//! contract itself.
+//!
 //! ## Acceptance criteria → mechanism
 //!
 //! - **Clicking a HUD control never reaches the host's gameplay input** —
@@ -69,34 +81,33 @@ use winit::event::{ElementState, Modifiers, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use mikui_core::input::Routed;
+use mikui_core::overlay::{DismissOn, OverlayEntry, OverlayStack};
 use mikui_runtime::NodeId;
 
 use crate::pointer::{hit_entry, left_button_state, ClickHit, PointerState};
-use crate::types::{rect_contains, Rect};
+use crate::types::Rect;
 use crate::walker::HitTestEntry;
 
-/// One open dialog on [`InputRouter`]'s modal stack: the node identity
-/// [`InputRouter::top_modal`] reports, the panel rect
-/// [`InputRouter::route`] needs to tell a backdrop click (dismiss) apart
-/// from a click on the dialog's own interior (swallow, don't dismiss), and
-/// the explicit set of `NodeId`s this dialog owns (#188).
-///
-/// `owned` is **identity**, not geometry: it is exactly the list the
-/// caller handed [`InputRouter::push_modal`], and it is what both pointer
-/// arming and the Tab focus trap scope themselves to. An earlier revision
-/// derived "belongs to this dialog" from whether a `HitTestEntry`'s rect
-/// center fell inside `panel_rect` — geometry a host-supplied hit-test list
-/// does not actually guarantee: a lower stacked dialog's (now-covered)
-/// control, or an unrelated host control the host failed to omit once a
-/// modal opened, can sit at any rect, including one that happens to overlap
-/// this dialog's panel. Geometric containment would silently let such an
-/// entry fire its action or join the focus trap; explicit ownership cannot,
-/// because it's the dialog's own author who decides what's "in" it.
-#[derive(Debug, Clone)]
-struct ModalEntry {
-    node: NodeId,
-    panel_rect: Rect,
-    owned: Vec<NodeId>,
+/// `mikui-wgpu`'s own [`Rect`] into [`mikui_core::overlay::OverlayStack`]'s
+/// backend-neutral one — the same convert-at-the-call-site pattern
+/// `mikui-layout::geometry` documents, since `mikui-core` must not depend on
+/// a renderer crate.
+fn to_core_rect(rect: Rect) -> mikui_core::geometry::Rect {
+    mikui_core::geometry::Rect::new(
+        mikui_core::geometry::Point::new(rect.origin.x, rect.origin.y),
+        mikui_core::geometry::Size::new(rect.size.width, rect.size.height),
+    )
+}
+
+fn from_core_rect(rect: mikui_core::geometry::Rect) -> Rect {
+    Rect::new(
+        crate::types::Point::new(rect.origin.x, rect.origin.y),
+        crate::types::Size::new(rect.size.width, rect.size.height),
+    )
+}
+
+fn to_core_point(point: crate::types::Point) -> mikui_core::geometry::Point {
+    mikui_core::geometry::Point::new(point.x, point.y)
 }
 
 /// Outcome of routing one `winit::WindowEvent` through [`InputRouter::route`].
@@ -134,12 +145,18 @@ impl RouteOutcome {
 #[derive(Debug, Default)]
 pub struct InputRouter {
     pointer: PointerState,
-    /// Open dialogs/sheets, topmost last. Components that open a modal
-    /// surface (#188) call [`InputRouter::push_modal`]; closing it (by any
-    /// means — a button, a backdrop click, Escape) calls
-    /// [`InputRouter::pop_modal`]. Escape always targets
-    /// [`InputRouter::top_modal`] first.
-    modal_stack: Vec<ModalEntry>,
+    /// Open dialogs/sheets *and* any lighter-weight overlay (a popover, a
+    /// dropdown, a select, a combobox) stacked on top of them, topmost
+    /// last — [`mikui_core::overlay::OverlayStack`] (#271). Modal
+    /// components (#188) call [`InputRouter::push_modal`]; a non-modal
+    /// overlay calls [`InputRouter::push_overlay`] directly. Closing either
+    /// (by any means — a button, a backdrop click, Escape, focus loss)
+    /// calls [`InputRouter::pop_modal`]/[`InputRouter::pop_overlay`] (the
+    /// same pop underneath both). Escape always targets
+    /// [`InputRouter::top_modal`] first — "modal" here names the oldest
+    /// caller, not a restriction: it's whichever entry is topmost,
+    /// modal or not.
+    modal_stack: OverlayStack,
     /// Node currently claiming all keyboard input, e.g. a composing text
     /// field (#185). `Some` makes every non-Escape key event `Consumed`.
     text_focus: Option<NodeId>,
@@ -193,10 +210,27 @@ impl InputRouter {
     /// omit — can never fire or be focused while this dialog is topmost
     /// (#188).
     pub fn push_modal(&mut self, node: NodeId, panel_rect: Rect, owned: Vec<NodeId>) {
-        self.modal_stack.push(ModalEntry {
+        self.push_overlay(node, panel_rect, owned, DismissOn::modal());
+    }
+
+    /// Open a non-modal overlay (a popover, a dropdown, a select, a
+    /// combobox) — the generalized form of [`InputRouter::push_modal`]
+    /// (#271): same stacking, same Escape/backdrop-click precedence, but
+    /// `dismiss` controls which triggers actually apply (e.g. a popover
+    /// also dismisses on focus loss, which a modal's own Tab focus trap
+    /// never allows to happen — [`DismissOn::modal`] opts out of it).
+    pub fn push_overlay(
+        &mut self,
+        node: NodeId,
+        rect: Rect,
+        owned: Vec<NodeId>,
+        dismiss: DismissOn,
+    ) {
+        self.modal_stack.push(OverlayEntry {
             node,
-            panel_rect,
+            rect: to_core_rect(rect),
             owned,
+            dismiss,
         });
         self.trap_focus = None;
     }
@@ -204,7 +238,9 @@ impl InputRouter {
     /// Close a modal surface explicitly (a button inside it, a backdrop
     /// click — anything other than the Escape path, which pops internally).
     /// Pops whichever modal is topmost; callers close modals in
-    /// last-opened-first-closed order.
+    /// last-opened-first-closed order. An alias of
+    /// [`InputRouter::pop_overlay`] kept for callers that only ever push
+    /// modals.
     ///
     /// If a press is currently armed against one of *this* dialog's own
     /// controls, that arm is cancelled here (review round 4, #188): Escape
@@ -218,6 +254,13 @@ impl InputRouter {
     /// router (Escape, `CursorLeft`, focus loss) — `gesture_owned` is left
     /// untouched, so the eventual release still reports `Consumed`.
     pub fn pop_modal(&mut self) -> Option<NodeId> {
+        self.pop_overlay()
+    }
+
+    /// Close whichever overlay (modal or not) is topmost. See
+    /// [`InputRouter::pop_modal`]'s doc for the armed-press cancellation
+    /// this also performs.
+    pub fn pop_overlay(&mut self) -> Option<NodeId> {
         let popped = self.modal_stack.pop()?;
         self.trap_focus = None;
         if self
@@ -231,21 +274,32 @@ impl InputRouter {
     }
 
     pub fn top_modal(&self) -> Option<NodeId> {
-        self.modal_stack.last().map(|entry| entry.node)
+        self.modal_stack.top_node()
     }
 
-    /// Panel rect of the topmost open modal, if any.
+    /// Panel rect of the topmost open modal/overlay, if any.
     fn top_modal_panel_rect(&self) -> Option<Rect> {
-        self.modal_stack.last().map(|entry| entry.panel_rect)
+        self.modal_stack.top_rect().map(from_core_rect)
     }
 
-    /// `NodeId`s the topmost open modal explicitly owns (empty slice if no
-    /// modal is open, or if the open dialog declared no controls).
+    /// `NodeId`s the topmost open modal/overlay explicitly owns (empty
+    /// slice if none is open, or if it declared no controls).
     fn top_modal_owned(&self) -> &[NodeId] {
-        self.modal_stack
-            .last()
-            .map(|entry| entry.owned.as_slice())
-            .unwrap_or(&[])
+        self.modal_stack.top_owned()
+    }
+
+    /// Whether focus moving to `node` (`None` = focus left every known
+    /// control) should dismiss the topmost overlay — the focus-loss leg of
+    /// the shared dismissal contract (#271). A modal never dismisses this
+    /// way ([`DismissOn::modal`]); a popover-style overlay does. Pops and
+    /// returns the dismissed entry's node when it applies, same convention
+    /// as [`InputRouter::pop_modal`].
+    pub fn notify_focus_moved(&mut self, node: Option<NodeId>) -> Option<NodeId> {
+        if self.modal_stack.focus_loss_dismisses(node) {
+            self.pop_overlay()
+        } else {
+            None
+        }
     }
 
     /// The subset of `hit_entries` pointer arming/release may ever match
@@ -420,26 +474,31 @@ impl InputRouter {
         };
         match state {
             ElementState::Pressed => {
-                if let Some(panel_rect) = self.top_modal_panel_rect() {
-                    // A modal is open: pointer targets are restricted to
-                    // the topmost dialog's own controls (identity, not
-                    // geometry — see `ModalEntry`), so a press can never
-                    // arm a lower (now-covered) dialog's button or a host
-                    // control the caller forgot to omit, even if its rect
-                    // happens to overlap this dialog's panel (#188).
+                if self.top_modal_panel_rect().is_some() {
+                    // A modal/overlay is open: pointer targets are
+                    // restricted to the topmost entry's own controls
+                    // (identity, not geometry — see
+                    // `mikui_core::overlay::OverlayEntry`), so a press can
+                    // never arm a lower (now-covered) dialog's button or a
+                    // host control the caller forgot to omit, even if its
+                    // rect happens to overlap this entry's rect (#188).
                     let scoped = self.scope_to_topmost_modal(hit_entries).unwrap_or_default();
                     let armed = self.pointer.on_press(&scoped, cursor);
 
-                    // Nothing behind an open modal may react to a click,
-                    // so every outcome from here is `Consumed`. A press
-                    // that missed every owned entry is either a backdrop
-                    // click — outside the dialog's own panel, so it
-                    // dismisses the topmost modal — or a click on the
-                    // dialog's otherwise-inert interior (inside the
-                    // panel), which is swallowed without closing anything.
-                    if armed.is_none()
-                        && hit_entry(&scoped, cursor).is_none()
-                        && !rect_contains(panel_rect, cursor)
+                    // Nothing behind an open modal/overlay may react to a
+                    // click, so every outcome from here is `Consumed`. A
+                    // press that missed every owned entry (even a disabled
+                    // one — `hit_entry`, unlike `armed`, doesn't filter
+                    // those out) is either a backdrop click — outside the
+                    // entry's own rect, so it dismisses the topmost
+                    // overlay (#271's shared outside-press dismissal) — or
+                    // a click on the entry's otherwise-inert interior
+                    // (inside the rect), which is swallowed without
+                    // closing anything.
+                    let hit = hit_entry(&scoped, cursor).map(|entry| entry.node);
+                    if self
+                        .modal_stack
+                        .outside_press_dismisses(to_core_point(cursor), armed.or(hit))
                     {
                         self.pop_modal();
                     }
@@ -619,14 +678,17 @@ impl InputRouter {
         Some(true)
     }
 
-    /// Dialog precedence: the topmost open modal consumes Escape before
-    /// anything else — including a simultaneously in-flight pointer drag
-    /// or text focus — observes it. With no modal open, Escape still
-    /// cancels mikui's own in-progress state (an armed drag, a focused text
-    /// field) so a stray release can't resurrect it, but it falls through
-    /// to the host once that's done — e.g. the host's own pause menu.
+    /// Dialog/overlay precedence: the topmost open modal or overlay
+    /// consumes Escape before anything else — including a simultaneously
+    /// in-flight pointer drag or text focus — observes it
+    /// ([`mikui_core::overlay::OverlayStack::escape_target`], #271). With
+    /// nothing open, Escape still cancels mikui's own in-progress state (an
+    /// armed drag, a focused text field) so a stray release can't
+    /// resurrect it, but it falls through to the host once that's done —
+    /// e.g. the host's own pause menu.
     fn decide_escape_press(&mut self) -> bool {
-        if self.pop_modal().is_some() {
+        if self.modal_stack.escape_target().is_some() {
+            self.pop_modal();
             true
         } else {
             let had_armed = self.pointer.armed().is_some();
@@ -1838,5 +1900,106 @@ mod tests {
             router.trapped_focus_node().is_none(),
             "closing the dialog clears its focus-trap state"
         );
+    }
+
+    // ---- #271: generalized overlay stacking (popover on top of a dialog) ----
+
+    /// A popover-sized rect that sits *inside* `dialog_panel_rect()`, so a
+    /// click outside it but still inside the dialog is distinguishable from
+    /// a click outside the dialog entirely.
+    fn popover_rect() -> Rect {
+        Rect::new(Point::new(220.0, 220.0), Size::new(60.0, 40.0))
+    }
+
+    #[test]
+    fn escape_targets_a_popover_stacked_on_top_of_a_dialog_before_the_dialog() {
+        // Acceptance criterion #4: only one dismissal scope is ever active
+        // at a time when overlays stack.
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![]);
+        router.push_overlay(
+            NodeId::from_raw(2, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+        );
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(2, 0)));
+
+        let first = router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        );
+        assert!(first.routed.is_consumed());
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(1, 0)),
+            "Escape must dismiss only the popover, leaving the dialog open"
+        );
+
+        let second = router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        );
+        assert!(second.routed.is_consumed());
+        assert!(
+            router.top_modal().is_none(),
+            "a second Escape falls through to the now-topmost dialog"
+        );
+    }
+
+    #[test]
+    fn outside_press_dismisses_only_the_topmost_overlay_when_stacked() {
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![]);
+        router.push_overlay(
+            NodeId::from_raw(2, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+        );
+
+        // Inside the dialog's panel, but outside the popover's own rect.
+        router.route(&cursor_moved(205.0, 205.0), &[], 1.0);
+        router.route(&mouse_input(ElementState::Pressed), &[], 1.0);
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(1, 0)),
+            "the click dismisses only the popover"
+        );
+
+        // Now outside the (now-topmost) dialog's panel entirely.
+        router.route(&cursor_moved(5.0, 5.0), &[], 1.0);
+        router.route(&mouse_input(ElementState::Pressed), &[], 1.0);
+        assert!(
+            router.top_modal().is_none(),
+            "the second click dismisses the dialog in turn"
+        );
+    }
+
+    #[test]
+    fn notify_focus_moved_dismisses_a_popover_but_never_a_modal() {
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![]);
+        assert_eq!(
+            router.notify_focus_moved(None),
+            None,
+            "a modal's own Tab focus trap prevents focus from ever leaving it"
+        );
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+
+        router.push_overlay(
+            NodeId::from_raw(2, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+        );
+        assert_eq!(
+            router.notify_focus_moved(Some(NodeId::from_raw(99, 0))),
+            Some(NodeId::from_raw(2, 0)),
+            "focus moving to an unrelated node dismisses the popover"
+        );
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
     }
 }

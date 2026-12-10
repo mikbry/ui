@@ -29,11 +29,17 @@
 //!   [`toast_stack`], [`toast_history`], [`dialog`], [`titled_dialog`].
 //!   Each takes a variant / size / state and pulls concrete colors from
 //!   the theme. This is the layer view code calls.
-//! - **atoms** — [`badge`], [`dot`], [`counter_chip`], [`tooltip`].
-//!   Self-contained shadcn-aligned signals. `tooltip` additionally needs
-//!   caller-owned hover/focus state ([`crate::tooltip::TooltipState`]) to
-//!   decide visibility — see that module and `components::tooltip`'s docs
-//!   (#192).
+//! - **atoms** — [`badge`], [`dot`], [`counter_chip`], [`tooltip`],
+//!   [`popover`]. Self-contained shadcn-aligned signals. `tooltip`
+//!   additionally needs caller-owned hover/focus state
+//!   ([`crate::tooltip::TooltipState`]) to decide visibility — see that
+//!   module and `components::tooltip`'s docs (#192). `popover` is built
+//!   entirely from the shared overlay contract (#271,
+//!   [`mikui_core::overlay`]): [`popover_rect`] shares `tooltip_rect`'s
+//!   placement primitive, and open/close is the caller's
+//!   [`mikui_core::overlay::PopoverState`] plus
+//!   [`crate::input_router::InputRouter::push_overlay`] — see
+//!   `components::popover`'s docs.
 //!
 //! Built-in components registered with `WgpuRendererRegistry` (see `bridge.rs`)
 //! cover the shadcn-aligned atoms; custom components register via
@@ -63,6 +69,7 @@ mod dot;
 mod image;
 mod info_list;
 mod panel;
+mod popover;
 mod progress_bar;
 mod scroll_area;
 mod scrollbar;
@@ -115,6 +122,7 @@ pub use dot::dot;
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
 pub use panel::{glass_panel, panel, titled_panel};
+pub use popover::{popover, popover_rect};
 pub use progress_bar::progress_bar;
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
