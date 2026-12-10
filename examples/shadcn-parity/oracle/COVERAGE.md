@@ -16,16 +16,16 @@ classes; see mikui-wgpu's own conformance_known_gaps.rs for those).
 | card-description | GAP | PASS | PASS | N/A |
 | card-content | PASS | PASS | PASS | N/A |
 | card-footer | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
-| card-footer-cancel (button, outline) | GAP | PARTIAL | PARTIAL | N/A |
+| card-footer-cancel (button, outline) | GAP | GAP | GAP | N/A |
 | card-footer-invite (button, default) | GAP | PASS | PASS | N/A |
 | button-default | GAP | PASS | PASS | N/A |
-| button-outline | GAP | PARTIAL | PARTIAL | N/A |
+| button-outline | GAP | GAP | GAP | N/A |
 | button-disabled | GAP | PARTIAL | PARTIAL | N/A |
 | button-focus-target | GAP | PARTIAL | PARTIAL | N/A |
-| input-default | GAP | PARTIAL | PARTIAL | N/A |
+| input-default | GAP | PARTIAL | GAP | N/A |
 | input-disabled | GAP | PARTIAL | PARTIAL | N/A |
 | input-invalid | GAP | PARTIAL | GAP | N/A |
-| input-focus-target | GAP | PARTIAL | PARTIAL | N/A |
+| input-focus-target | GAP | PARTIAL | GAP | N/A |
 | scroll-area | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 | scroll-item (representative) | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 
@@ -2903,7 +2903,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/light/button-outline/border
   PASS  wgpu/light/button-outline/text
   PASS  wgpu/light/button-outline/font-size
-  UNSUPPORTED  wgpu/light/button-outline/fill — backgroundColor is only reliably parseable in one theme (light resolves to an opaque oklch(1 0 0); dark reports the raw, uncomposited near-zero-alpha tint as an unparseable oklab() function) — the same uncomposited-tint gap as card-footer-cancel's fill, kept Unsupported in both themes rather than special-cased per theme
+  FAIL  wgpu/light/button-outline/fill — conformance_snapshot Rgba { r: 229, g: 229, b: 229, a: 0 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 255 }
   PASS  wgpu/light/button-disabled/font-size
   UNSUPPORTED  wgpu/light/button-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
   UNSUPPORTED  wgpu/light/button-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
@@ -2920,7 +2920,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/light/input-default/text
   PASS  wgpu/light/input-default/border
   PASS  wgpu/light/input-default/font-size
-  UNSUPPORTED  wgpu/light/input-default/fill — shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an oklch() value) while mikui-wgpu's TextField always paints an opaque fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  UNSUPPORTED  wgpu/light/input-default/fill — shadcn's real Input paints no background at all here (not a parseable oklch()/oklab() value) while mikui-wgpu's TextField always paints a fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
   UNSUPPORTED  wgpu/light/input-default/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/light/input-disabled/font-size
   UNSUPPORTED  wgpu/light/input-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
@@ -2930,31 +2930,31 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/light/input-invalid/text
   PASS  wgpu/light/input-invalid/border
   PASS  wgpu/light/input-invalid/font-size
-  UNSUPPORTED  wgpu/light/input-invalid/fill — shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an oklch() value) while mikui-wgpu's TextField always paints an opaque fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  UNSUPPORTED  wgpu/light/input-invalid/fill — shadcn's real Input paints no background at all here (not a parseable oklch()/oklab() value) while mikui-wgpu's TextField always paints a fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
   UNSUPPORTED  wgpu/light/input-invalid/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/light/input-focus-target/text
   PASS  wgpu/light/input-focus-target/border
   PASS  wgpu/light/input-focus-target/font-size
-  UNSUPPORTED  wgpu/light/input-focus-target/fill — shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an oklch() value) while mikui-wgpu's TextField always paints an opaque fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  UNSUPPORTED  wgpu/light/input-focus-target/fill — shadcn's real Input paints no background at all here (not a parseable oklch()/oklab() value) while mikui-wgpu's TextField always paints a fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
   UNSUPPORTED  wgpu/light/input-focus-target/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/light/card-footer-cancel (button, outline)/border
   PASS  wgpu/light/card-footer-cancel (button, outline)/text
   PASS  wgpu/light/card-footer-cancel (button, outline)/font-size
-  UNSUPPORTED  wgpu/light/card-footer-cancel (button, outline)/fill — shadcn's own getComputedStyle reports this as the raw, uncomposited near-zero-alpha tint (an oklab() function, not oklch()) — not the final rendered pixel — the same gap as the standalone Outline button's fill above
+  FAIL  wgpu/light/card-footer-cancel (button, outline)/fill — conformance_snapshot Rgba { r: 229, g: 229, b: 229, a: 0 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 255 }
   PASS  wgpu/light/card-footer-invite (button, default)/fill
   PASS  wgpu/light/card-footer-invite (button, default)/text
   PASS  wgpu/light/card-footer-invite (button, default)/font-size
-  UNSUPPORTED  wgpu/light/card-header — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/card-footer — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/scroll-area — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/scroll-item (representative) — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
+  UNSUPPORTED  wgpu/light/card-header — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
+  UNSUPPORTED  wgpu/light/card-footer — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
+  UNSUPPORTED  wgpu/light/scroll-area — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
+  UNSUPPORTED  wgpu/light/scroll-item (representative) — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
   PASS  wgpu/dark/button-default/fill
   PASS  wgpu/dark/button-default/text
   PASS  wgpu/dark/button-default/font-size
   PASS  wgpu/dark/button-outline/border
   PASS  wgpu/dark/button-outline/text
   PASS  wgpu/dark/button-outline/font-size
-  UNSUPPORTED  wgpu/dark/button-outline/fill — backgroundColor is only reliably parseable in one theme (light resolves to an opaque oklch(1 0 0); dark reports the raw, uncomposited near-zero-alpha tint as an unparseable oklab() function) — the same uncomposited-tint gap as card-footer-cancel's fill, kept Unsupported in both themes rather than special-cased per theme
+  FAIL  wgpu/dark/button-outline/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 2 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
   PASS  wgpu/dark/button-disabled/font-size
   UNSUPPORTED  wgpu/dark/button-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
   UNSUPPORTED  wgpu/dark/button-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
@@ -2971,7 +2971,7 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/dark/input-default/text
   PASS  wgpu/dark/input-default/border
   PASS  wgpu/dark/input-default/font-size
-  UNSUPPORTED  wgpu/dark/input-default/fill — shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an oklch() value) while mikui-wgpu's TextField always paints an opaque fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  FAIL  wgpu/dark/input-default/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 1 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
   UNSUPPORTED  wgpu/dark/input-default/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/dark/input-disabled/font-size
   UNSUPPORTED  wgpu/dark/input-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
@@ -2981,22 +2981,22 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/dark/input-invalid/text
   FAIL  wgpu/dark/input-invalid/border — conformance_snapshot Rgba { r: 255, g: 100, b: 103, a: 235 } vs shadcn/ui oracle Rgba { r: 255, g: 100, b: 103, a: 255 }
   PASS  wgpu/dark/input-invalid/font-size
-  UNSUPPORTED  wgpu/dark/input-invalid/fill — shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an oklch() value) while mikui-wgpu's TextField always paints an opaque fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  FAIL  wgpu/dark/input-invalid/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 1 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
   UNSUPPORTED  wgpu/dark/input-invalid/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/dark/input-focus-target/text
   PASS  wgpu/dark/input-focus-target/border
   PASS  wgpu/dark/input-focus-target/font-size
-  UNSUPPORTED  wgpu/dark/input-focus-target/fill — shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an oklch() value) while mikui-wgpu's TextField always paints an opaque fill — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)
+  FAIL  wgpu/dark/input-focus-target/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 1 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
   UNSUPPORTED  wgpu/dark/input-focus-target/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
   PASS  wgpu/dark/card-footer-cancel (button, outline)/border
   PASS  wgpu/dark/card-footer-cancel (button, outline)/text
   PASS  wgpu/dark/card-footer-cancel (button, outline)/font-size
-  UNSUPPORTED  wgpu/dark/card-footer-cancel (button, outline)/fill — shadcn's own getComputedStyle reports this as the raw, uncomposited near-zero-alpha tint (an oklab() function, not oklch()) — not the final rendered pixel — the same gap as the standalone Outline button's fill above
+  FAIL  wgpu/dark/card-footer-cancel (button, outline)/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 2 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
   PASS  wgpu/dark/card-footer-invite (button, default)/fill
   PASS  wgpu/dark/card-footer-invite (button, default)/text
   PASS  wgpu/dark/card-footer-invite (button, default)/font-size
-  UNSUPPORTED  wgpu/dark/card-header — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/card-footer — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/scroll-area — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/scroll-item (representative) — conformance_snapshot doesn't resolve a comparable theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
+  UNSUPPORTED  wgpu/dark/card-header — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
+  UNSUPPORTED  wgpu/dark/card-footer — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
+  UNSUPPORTED  wgpu/dark/scroll-area — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
+  UNSUPPORTED  wgpu/dark/scroll-item (representative) — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
 ```

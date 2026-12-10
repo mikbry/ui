@@ -23,10 +23,11 @@
 //!   colors + font size, with no browser needed to *check* them (only to
 //!   have captured the
 //!   oracle values this file's `oracle/web-report.json` — the same export
-//!   the web backend reads — already committed). [`parse_oklch_to_rgba`]
-//!   independently re-derives sRGB bytes from the oracle's own `oklch(...)`
-//!   strings via the standard OKLab→linear-sRGB matrix, rather than calling
-//!   `mikui-wgpu`'s own `oklch_to_color` (private to that crate). **What
+//!   the web backend reads — already committed). [`parse_oklch_to_rgba`]/
+//!   [`parse_oklab_to_rgba`] independently re-derive sRGB bytes from the
+//!   oracle's own `oklch(...)`/`oklab(...)` strings via the standard
+//!   OKLab→linear-sRGB matrix, rather than calling `mikui-wgpu`'s own
+//!   `oklch_to_color` (private to that crate). **What
 //!   this does and doesn't prove**: `getComputedStyle` never exposes
 //!   Chrome's own *converted* display bytes for a plain `var(--token)`
 //!   color (Chrome passes the `oklch()` function form through unconverted
@@ -49,19 +50,22 @@
 //!   `conformance_snapshot`'s own module doc promises are compared; every
 //!   `TARGETS` entry it can't resolve this way (a disabled control's
 //!   dimmed color — CSS `opacity` is invisible to `getComputedStyle`; an
-//!   `Input`'s `fill`/`placeholder` — no background paint or
-//!   `::placeholder` capture to compare against; an `Outline` button's
-//!   idle fill, on the standalone row or the card footer's own `Cancel` —
-//!   `getComputedStyle` reports the raw, uncomposited near-zero-alpha tint
-//!   (sometimes not even an `oklch()` value), not the final rendered
-//!   pixel, regardless of whether a real backdrop is available to
-//!   composite against; `card-header`/`card-footer` themselves — no
+//!   `Input`'s `placeholder` — no `::placeholder` capture to compare
+//!   against at all; light theme's `Input`/`Outline` button fill — the
+//!   oracle reports no paint there at all (`rgba(0, 0, 0, 0)`) or a raw,
+//!   uncomposited tint neither `oklch()` nor `oklab()` can parse,
+//!   depending on the target; `card-header`/`card-footer` themselves — no
 //!   color/font-size `conformance_snapshot` resolves at all for those
 //!   rows; `ScrollArea` — no theme resolution for that `NodeKind` at all,
 //!   outside #589's own spec) is still given an explicit
 //!   [`mikui_conformance::Outcome::Unsupported`] case rather than left out
 //!   of the [`Report`] entirely — the same "enumerable, not silently
-//!   absent" discipline #590 itself asks for.
+//!   absent" discipline #590 itself asks for. Dark theme's `Input`/
+//!   `Outline` fill *is* comparable (the oracle's `oklab()` tint parses
+//!   fine), surfacing a real, pre-existing `WGPU_KNOWN_GAPS` finding
+//!   instead: `theme.rs`'s own doc comment already names `idle_fill` as
+//!   always applying shadcn's *dark-only* `dark:bg-input/30` recipe,
+//!   light or dark `WgpuTheme` instance alike.
 //!
 //! Item 4 of #590 ("reserve LLM/vision judgment for genuinely subjective
 //! calls") needs no code here: every check above is a deterministic
@@ -271,18 +275,51 @@ fn parse_oklch_to_rgba(raw: &str) -> Option<Rgba> {
     let l: f64 = parts.next()?.parse().ok()?;
     let c: f64 = parts.next()?.parse().ok()?;
     let h: f64 = parts.next()?.parse().ok()?;
-    let a: f64 = match alpha_part {
-        Some(p) => match p.strip_suffix('%') {
-            Some(pct) => pct.parse::<f64>().ok()? / 100.0,
-            None => p.parse().ok()?,
-        },
-        None => 1.0,
-    };
+    let a = parse_alpha_part(alpha_part)?;
 
     let h_rad = h.to_radians();
     let oklab_a = c * h_rad.cos();
     let oklab_b = c * h_rad.sin();
 
+    Some(oklab_to_rgba(l, oklab_a, oklab_b, a))
+}
+
+/// `oklab(L a b[ / A])` (#589) — the browser's own raw, uncomposited form
+/// for a color with an alpha channel that doesn't round-trip cleanly
+/// through `oklch()`'s polar notation (confirmed against the committed
+/// oracle: `button-outline`'s `backgroundColor` in dark mode). Cartesian
+/// `a`/`b` need no `cos`/`sin` step — otherwise the same pipeline as
+/// [`parse_oklch_to_rgba`], which is why that function delegates to
+/// [`oklab_to_rgba`] too, rather than duplicating it.
+fn parse_oklab_to_rgba(raw: &str) -> Option<Rgba> {
+    let inner = raw.strip_prefix("oklab(")?.strip_suffix(')')?;
+    let (triplet, alpha_part) = match inner.split_once('/') {
+        Some((t, a)) => (t.trim(), Some(a.trim())),
+        None => (inner.trim(), None),
+    };
+    let mut parts = triplet.split_whitespace();
+    let l: f64 = parts.next()?.parse().ok()?;
+    let oklab_a: f64 = parts.next()?.parse().ok()?;
+    let oklab_b: f64 = parts.next()?.parse().ok()?;
+    let a = parse_alpha_part(alpha_part)?;
+
+    Some(oklab_to_rgba(l, oklab_a, oklab_b, a))
+}
+
+fn parse_alpha_part(alpha_part: Option<&str>) -> Option<f64> {
+    match alpha_part {
+        Some(p) => match p.strip_suffix('%') {
+            Some(pct) => pct.parse::<f64>().ok().map(|v| v / 100.0),
+            None => p.parse().ok(),
+        },
+        None => Some(1.0),
+    }
+}
+
+/// The OKLab→linear-sRGB→gamma-encoded-sRGB pipeline shared by
+/// [`parse_oklch_to_rgba`] (after its own polar→Cartesian `cos`/`sin`
+/// step) and [`parse_oklab_to_rgba`] (already Cartesian).
+fn oklab_to_rgba(l: f64, oklab_a: f64, oklab_b: f64, a: f64) -> Rgba {
     let l_ = l + 0.3963377774 * oklab_a + 0.2158037573 * oklab_b;
     let m_ = l - 0.1055613458 * oklab_a - 0.0638541728 * oklab_b;
     let s_ = l - 0.0894841775 * oklab_a - 1.2914855480 * oklab_b;
@@ -306,12 +343,12 @@ fn parse_oklch_to_rgba(raw: &str) -> Option<Rgba> {
     let channel =
         |linear: f64| -> u8 { (gamma_encode(linear).clamp(0.0, 1.0) * 255.0).round() as u8 };
 
-    Some(Rgba {
+    Rgba {
         r: channel(linear_r),
         g: channel(linear_g),
         b: channel(linear_b),
         a: (a.clamp(0.0, 1.0) * 255.0).round() as u8,
-    })
+    }
 }
 
 fn parse_px(raw: &str) -> Option<f32> {
@@ -450,20 +487,23 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     let export = load_export();
     let shadcn_button = &export.shadcn_raw[&format!("{theme_name}-desktop-button")];
     let shadcn_input = &export.shadcn_raw[&format!("{theme_name}-desktop-input")];
-    let shadcn_rgba_button = |target: &str, prop: &str| -> Rgba {
-        let raw = &shadcn_button[target][prop];
+    // #589: a few properties (e.g. `button-outline`'s dark-mode
+    // `backgroundColor`) come back as a raw `oklab(L a b[ / A])` rather
+    // than `oklch(...)` — the browser's own uncomposited form for a color
+    // whose alpha doesn't round-trip through the polar notation. Try both.
+    let shadcn_rgba_of = |raw: &str| -> Rgba {
         parse_oklch_to_rgba(raw)
-            .unwrap_or_else(|| panic!("{target}/{prop}: not an oklch() value: {raw:?}"))
+            .or_else(|| parse_oklab_to_rgba(raw))
+            .unwrap_or_else(|| panic!("not an oklch()/oklab() value: {raw:?}"))
     };
+    let shadcn_rgba_button =
+        |target: &str, prop: &str| -> Rgba { shadcn_rgba_of(&shadcn_button[target][prop]) };
     let shadcn_px_button = |target: &str, prop: &str| -> f32 {
         let raw = &shadcn_button[target][prop];
         parse_px(raw).unwrap_or_else(|| panic!("{target}/{prop}: not a px value: {raw:?}"))
     };
-    let shadcn_rgba_input = |target: &str, prop: &str| -> Rgba {
-        let raw = &shadcn_input[target][prop];
-        parse_oklch_to_rgba(raw)
-            .unwrap_or_else(|| panic!("{target}/{prop}: not an oklch() value: {raw:?}"))
-    };
+    let shadcn_rgba_input =
+        |target: &str, prop: &str| -> Rgba { shadcn_rgba_of(&shadcn_input[target][prop]) };
     let shadcn_px_input = |target: &str, prop: &str| -> f32 {
         let raw = &shadcn_input[target][prop];
         parse_px(raw).unwrap_or_else(|| panic!("{target}/{prop}: not a px value: {raw:?}"))
@@ -511,20 +551,28 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
              actually paint — not a comparable pair (#589)",
         )
     };
-    // #589: shadcn's real Input paints no background at all
-    // (`backgroundColor: rgba(0, 0, 0, 0)` — not even an `oklch()` value
-    // `parse_oklch_to_rgba` can parse) while `mikui-wgpu`'s `TextField`
-    // always paints an opaque fill — the same gap `WEB_KNOWN_GAPS` already
-    // tracks for the DOM backend (`input-*/backgroundColor`), not something
-    // `conformance_snapshot` can close by resolving more ancestor state.
-    let unsupported_input_fill = |case_id: String| {
-        CaseResult::unsupported(
+    // #589: checked per theme, not assumed uniform — light theme's real
+    // Input paints no background at all (`backgroundColor: rgba(0, 0, 0, 0)`,
+    // not an `oklch()`/`oklab()` value either parser understands); dark
+    // theme's is the same raw, uncomposited near-zero-alpha tint the
+    // Outline button's fill is (`oklab(1 0 0 / 0.045)`, which
+    // `shadcn_rgba_of` *can* parse) — `TextField`'s own `InputStyle::fill`
+    // shares the exact `dark:bg-input/30`-always recipe the
+    // `button-outline/fill` `WGPU_KNOWN_GAPS` entries above already name,
+    // so a real comparison here lands in the same bucket: either a pass
+    // or a known gap, found by actually running the case, not guessed.
+    let input_fill_case = |case_id: String, actual: Rgba, raw: &str| match parse_oklch_to_rgba(raw)
+        .or_else(|| parse_oklab_to_rgba(raw))
+    {
+        Some(expected) => color_case(case_id, actual, expected),
+        None => CaseResult::unsupported(
             case_id,
-            "shadcn's real Input paints no background at all (rgba(0, 0, 0, 0), not an \
-             oklch() value) while mikui-wgpu's TextField always paints an opaque fill — \
-             the same gap WEB_KNOWN_GAPS already tracks for the DOM backend \
-             (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap (#589)",
-        )
+            "shadcn's real Input paints no background at all here (not a parseable \
+                 oklch()/oklab() value) while mikui-wgpu's TextField always paints a fill \
+                 — the same gap WEB_KNOWN_GAPS already tracks for the DOM backend \
+                 (input-*/backgroundColor), not a conformance_snapshot ancestor-state gap \
+                 (#589)",
+        ),
     };
     // #589: `compare-computed-styles.mjs` only captures `getComputedStyle`
     // on the real element, never on its `::placeholder` pseudo-element — the
@@ -575,31 +623,19 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
             .expect("enabled button has a label font size"),
         shadcn_px_button("button-outline", "fontSize"),
     ));
-    // Outline's idle fill is a near-zero-alpha tint of `input`
-    // (`WgpuTheme::button_style`'s `Outline` branch) that only reads as
-    // shadcn's opaque `background`/translucent `input/30` recipe once
-    // composited against its ambient backdrop. This fixture's buttons sit
-    // directly on the bare page (no ancestor `Card`/`bg-*` `View`), so
-    // #589's ambient tracking resolves to the same guessed `tokens.surface`
-    // backdrop either way — comparing the raw composited value against
-    // shadcn's post-composite `backgroundColor` would still either flag a
-    // false regression or require guessing a *real* page backdrop this
-    // fixture doesn't have; `Unsupported` names that real gap.
-    // Checked empirically, not assumed: `button-outline`'s `backgroundColor`
-    // is only sometimes parseable, and the split is purely theme-dependent
-    // (light theme resolves it to a fully opaque `oklch(1 0 0)`; dark
-    // theme reports the raw, uncomposited near-zero-alpha tint instead, an
-    // `oklab()` function `parse_oklch_to_rgba` can't parse at all) — the
-    // same gap `card-footer-cancel (button, outline)/fill` has, just with
-    // one theme coincidentally resolving to something parseable. Staying
-    // `Unsupported` in both themes rather than special-casing light only.
-    cases.push(CaseResult::unsupported(
+    // #589: `button_style`'s idle_fill is the raw, declared paint color
+    // `render_button` paints (not a value composited against a backdrop —
+    // `button_style` itself takes no backdrop parameter; see
+    // `conformance_snapshot_resolves_a_hovered_buttons_built_in_active_colors_only_when_opted_in`'s
+    // own `idle_theme.fill == to_rgba(style.idle_fill)` assertion for
+    // proof), and shadcn's own backgroundColor is reported the same
+    // uncomposited way (`oklch(1 0 0)` in light, the raw `oklab(1 0 0 / 0.045)`
+    // tint in dark — `shadcn_rgba_of` parses either) — both sides are the
+    // same kind of value, genuinely comparable.
+    cases.push(color_case(
         id("button-outline/fill"),
-        "backgroundColor is only reliably parseable in one theme (light resolves to an \
-         opaque oklch(1 0 0); dark reports the raw, uncomposited near-zero-alpha tint as \
-         an unparseable oklab() function) — the same uncomposited-tint gap as \
-         card-footer-cancel's fill, kept Unsupported in both themes rather than \
-         special-cased per theme",
+        outline_btn.fill.expect("enabled button has idle fill"),
+        shadcn_rgba_button("button-outline", "backgroundColor"),
     ));
 
     // #589: `button-disabled`'s font size is unaffected by opacity, so it's
@@ -697,7 +733,11 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
             .expect("TextField has a font size"),
         shadcn_px_input("input-default", "fontSize"),
     ));
-    cases.push(unsupported_input_fill(id("input-default/fill")));
+    cases.push(input_fill_case(
+        id("input-default/fill"),
+        input_default_theme.fill.expect("TextField has idle fill"),
+        &shadcn_input["input-default"]["backgroundColor"],
+    ));
     cases.push(unsupported_placeholder(id("input-default/placeholder")));
 
     // #589: font size is unaffected by opacity; colors are not (same
@@ -737,7 +777,13 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
             .expect("TextField has a font size"),
         shadcn_px_input("input-invalid", "fontSize"),
     ));
-    cases.push(unsupported_input_fill(id("input-invalid/fill")));
+    cases.push(input_fill_case(
+        id("input-invalid/fill"),
+        input_invalid_theme
+            .fill
+            .expect("TextField has an invalid fill"),
+        &shadcn_input["input-invalid"]["backgroundColor"],
+    ));
     cases.push(unsupported_placeholder(id("input-invalid/placeholder")));
 
     // #589: really focused (`app.tree_mut().focus_text_field` above), so
@@ -765,7 +811,11 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
             .expect("TextField has a font size"),
         shadcn_px_input("input-focus-target", "fontSize"),
     ));
-    cases.push(unsupported_input_fill(id("input-focus-target/fill")));
+    cases.push(input_fill_case(
+        id("input-focus-target/fill"),
+        input_focus_target_theme.fill.expect("TextField has a fill"),
+        &shadcn_input["input-focus-target"]["backgroundColor"],
+    ));
     cases.push(unsupported_placeholder(id(
         "input-focus-target/placeholder",
     )));
@@ -791,18 +841,14 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
             .expect("Cancel button has a label font size"),
         shadcn_px_button("card-footer-cancel (button, outline)", "fontSize"),
     ));
-    // Checked empirically, not assumed: shadcn's own `getComputedStyle`
-    // reports Cancel's `backgroundColor` as the raw, uncomposited
-    // near-zero-alpha tint too (`oklab(1 0 0 / 0.045)` — an `oklab()`
-    // function `parse_oklch_to_rgba` can't even parse), not the final
-    // rendered pixel — the same "only meaningful once composited" gap as
-    // the standalone Outline button's fill above, regardless of Cancel
-    // having a real `Card` backdrop to composite against.
-    cases.push(CaseResult::unsupported(
+    // Same reasoning as the standalone Outline button's fill above: Cancel
+    // is also an Outline-variant button, so its `idle_fill` is just as
+    // uncomposited, and `shadcn_rgba_of` parses its oracle value's
+    // `oklab()` form the same way.
+    cases.push(color_case(
         id("card-footer-cancel (button, outline)/fill"),
-        "shadcn's own getComputedStyle reports this as the raw, uncomposited \
-         near-zero-alpha tint (an oklab() function, not oklch()) — not the final \
-         rendered pixel — the same gap as the standalone Outline button's fill above",
+        cancel_btn.fill.expect("Cancel button has idle fill"),
+        shadcn_rgba_button("card-footer-cancel (button, outline)", "backgroundColor"),
     ));
 
     cases.push(color_case(
@@ -832,17 +878,20 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
     // `Unsupported`, not left out of the `Report` entirely, so the coverage
     // table's row for each still shows up instead of looking
     // covered-and-passing by omission.
-    for target in [
-        "card-header",
-        "card-footer",
-        "scroll-area",
-        "scroll-item (representative)",
-    ] {
+    for target in ["card-header", "card-footer"] {
         cases.push(CaseResult::unsupported(
             id(target),
-            "conformance_snapshot doesn't resolve a comparable theme value for this \
-             target yet — see crates/wgpu/src/conformance.rs's own module doc for its \
-             documented scope",
+            "card-header/card-footer are plain containers (a View, not a themed \
+             NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a \
+             container only ever contributes to its children's ambient cascade, never a \
+             theme value of its own",
+        ));
+    }
+    for target in ["scroll-area", "scroll-item (representative)"] {
+        cases.push(CaseResult::unsupported(
+            id(target),
+            "conformance_snapshot has no resolver for ScrollArea's own theme at all — \
+             outside #589's spec, not a deferral",
         ));
     }
 
@@ -891,6 +940,48 @@ const WGPU_KNOWN_GAPS: &[(&str, &str)] = &[
          opaque 1.0 — same RGB, different alpha (255,100,103,235 vs 255,100,103,255); #589 \
          is the first case to make TextField's invalid border comparable at all, surfacing \
          a pre-existing WgpuTheme::dark choice, not a new regression",
+    ),
+    (
+        "wgpu/light/button-outline/fill",
+        "theme.rs's own ButtonVariant::Outline doc comment already names this: idle_fill \
+         always applies real shadcn's dark-only `dark:bg-input/30` recipe, light or dark \
+         WgpuTheme instance alike, so a light-theme Outline button gets the wrong (and \
+         wrongly translucent) recipe instead of light mode's own opaque `bg-background` — \
+         a pre-existing, deliberately deferred gap (\"out of scope for this change; \
+         deferred\"), surfaced for the first time by #589 making Outline's fill comparable \
+         at all",
+    ),
+    (
+        "wgpu/dark/button-outline/fill",
+        "same dark:bg-input/30 recipe as the light-theme entry above, correctly selected \
+         here, but theme.rs's own token alpha (2/255) doesn't exactly match shadcn's real \
+         dark:bg-input/30 computed alpha (11/255) — same RGB (255,255,255), different alpha",
+    ),
+    (
+        "wgpu/light/card-footer-cancel (button, outline)/fill",
+        "the Cancel button is Outline-variant too — same pre-existing, deliberately \
+         deferred idle_fill gap as the standalone Outline button's fill above",
+    ),
+    (
+        "wgpu/dark/card-footer-cancel (button, outline)/fill",
+        "the Cancel button is Outline-variant too — same alpha-precision gap as the \
+         standalone Outline button's fill above",
+    ),
+    (
+        "wgpu/dark/input-default/fill",
+        "TextField's own InputStyle::fill shares the same dark:bg-input/30 recipe and the \
+         same token-alpha-precision gap as the standalone Outline button's fill above \
+         (same RGB 255,255,255, alpha 1/255 vs shadcn's real 11/255)",
+    ),
+    (
+        "wgpu/dark/input-invalid/fill",
+        "same InputStyle::fill alpha-precision gap as input-default/fill above — invalid \
+         state only changes the border/text colors, not the fill recipe",
+    ),
+    (
+        "wgpu/dark/input-focus-target/fill",
+        "same InputStyle::fill alpha-precision gap as input-default/fill above — focus \
+         only changes the border/text colors, not the fill recipe",
     ),
 ];
 
@@ -1132,6 +1223,19 @@ mod oklch_conversion_tests {
     fn fractional_alpha_is_read_directly_not_as_a_percent() {
         let rgba = parse_oklch_to_rgba("oklch(1 0 0 / 0.15)").expect("parses");
         assert_eq!(rgba.a, 38); // round(0.15 * 255)
+    }
+
+    #[test]
+    fn oklab_cartesian_white_with_alpha_matches_the_equivalent_oklch_rgb_channels() {
+        // Pinned against the committed oracle's own `button-outline`
+        // (dark theme) `backgroundColor` (#589) — Cartesian `a = b = 0` is
+        // the same achromatic white `oklch(1 0 0)` is, just with no
+        // `cos`/`sin` step needed to get there.
+        let rgba = parse_oklab_to_rgba("oklab(1 0 0 / 0.045)").expect("parses");
+        assert_eq!(rgba.r, 255);
+        assert_eq!(rgba.g, 255);
+        assert_eq!(rgba.b, 255);
+        assert_eq!(rgba.a, 11); // round(0.045 * 255)
     }
 
     #[test]

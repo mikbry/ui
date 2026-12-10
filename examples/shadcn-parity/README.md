@@ -362,11 +362,13 @@ cargo test -p shadcn-parity conformance
   independently builds a *second* `Report` for the wgpu backend from
   `conformance_snapshot`'s real Button (idle and disabled)/Card/Text/
   TextField colors and font size (#589 extended this past #590's original
-  idle-only Button/Card/Text scope; `hover:`/`active:`/`focus:`
-  interaction-state overrides are exercised by `mikui-wgpu`'s own
-  `conformance_known_gaps.rs` instead — this fixture's buttons carry no
-  such classes), checked against the same oracle file's `shadcn_raw`
-  `oklch(...)`
+  idle-only Button/Card/Text scope; `TextField`'s `focus:` is tree-intrinsic
+  so it's exercised right here (`input-focus-target`), but `Button`'s
+  `hover:`/`active:` class overrides and `focus:` are not — the former are
+  exercised by `mikui-wgpu`'s own `conformance_known_gaps.rs` instead
+  since this fixture's buttons carry no such classes, and the latter has
+  no color override to compare at all, in either harness), checked
+  against the same oracle file's `shadcn_raw` `oklch(...)`/`oklab(...)`
   strings via a from-scratch OKLab→linear-sRGB conversion (not
   `mikui-wgpu`'s own private `oklch_to_color`). **What this does and
   doesn't prove**: Chrome never exposes its own *converted* display bytes
@@ -383,22 +385,32 @@ cargo test -p shadcn-parity conformance
   chromatic value compared, added by #589. Scope is otherwise deliberately
   narrow: only the values `conformance_snapshot`'s own module doc promises
   are compared; every other `TARGETS` row still gets an explicit
-  `Outcome::Unsupported` case (not left out of the `Report`) — `Outline`'s
-  idle fill needs a real page backdrop this fixture doesn't have to mean
-  anything, a disabled control's dimmed color has no comparable oracle
-  value (CSS `opacity` is invisible to `getComputedStyle`), an `Input`'s
-  `fill`/`placeholder` have no comparable oracle value either (no
-  background paint, no `::placeholder` capture), and the card footer's own
-  buttons/`ScrollArea` are `conformance_snapshot`'s own already-documented
-  extraction gaps (#577/#589). Three real, pre-existing gaps this surfaced
-  (previously only a comment in `crates/wgpu/src/theme.rs`, now a
-  machine-checked, enumerable finding): `Card`'s dark-mode fill alpha
-  (0.92, a deliberate HUD-panel translucency choice, not shadcn's opaque
-  1.0), `Card`'s border (a hand-picked overlay technique, not the
-  `--border`/`--input` token shadcn's real `Card` resolves), and (#589)
-  `destructive`'s dark-mode alpha (also 0.92, the same deliberate choice,
-  surfaced for the first time by `input-invalid`'s now-comparable border)
-  — all three tracked in `wgpu_known_gaps`.
+  `Outcome::Unsupported` case (not left out of the `Report`) — a disabled
+  control's dimmed color has no comparable oracle value (CSS `opacity` is
+  invisible to `getComputedStyle`), an `Input`'s `placeholder` has no
+  comparable oracle value at all (no `::placeholder` capture), light
+  theme's `Input`/`Outline` fill has none either (the browser reports
+  `rgba(0, 0, 0, 0)`/no paint there, not an `oklch()`/`oklab()` value),
+  and `card-header`/`card-footer` (plain containers, no theme value of
+  their own) /`ScrollArea` (no resolver at all) are out of
+  `conformance_snapshot`'s own documented scope (#577/#589) — the card
+  footer's own `Cancel`/`Invite` buttons, by contrast, *are* resolved,
+  the same as the standalone fixture buttons above. Four real,
+  pre-existing gaps this surfaced (previously only a comment in
+  `crates/wgpu/src/theme.rs`, now a machine-checked, enumerable finding):
+  `Card`'s dark-mode fill alpha (0.92, a deliberate HUD-panel translucency
+  choice, not shadcn's opaque 1.0), `Card`'s border (a hand-picked overlay
+  technique, not the `--border`/`--input` token shadcn's real `Card`
+  resolves), `destructive`'s dark-mode alpha (also 0.92, the same
+  deliberate choice, surfaced by `input-invalid`'s now-comparable border),
+  and (#589) `ButtonVariant::Outline`'s `idle_fill`/`TextField`'s own
+  matching `InputStyle::fill` always applying real shadcn's *dark-only*
+  `dark:bg-input/30` recipe regardless of which theme is actually
+  resolving — already named in `theme.rs`'s own doc comment as a
+  deliberately deferred gap, now surfaced as several comparable (and
+  dark-mode-only alpha-precision) cases across `button-outline`/
+  `card-footer-cancel`/every `input-*`'s `fill` — all four tracked in
+  `wgpu_known_gaps`.
 - `oracle/COVERAGE.md`: the component × state × backend coverage table
   #590 itself asks for — one row per `parity-targets.mjs` `TARGETS` entry
   (component + state, e.g. `button-outline`, `input-invalid`), one column
