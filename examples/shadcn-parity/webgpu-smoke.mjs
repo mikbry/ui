@@ -1184,6 +1184,41 @@ try {
       throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after a pen press on OK was cancelled, got data-confirm-dialog-pen-cancel-result="${penCancelResult}"\n${dom}`);
     }
     console.log('PASS: mouse drag-release-outside, touch-cancel, and pen-cancel sequences all recover the dialog for later pointers');
+
+    // Review round 10 (#385 PR review): two more edge cases in the
+    // same area.
+    //
+    // (1) The round-3 recovery branch must only clear ownership for
+    // the pointer that actually owns it -- an unrelated pointer's own
+    // idle hover must not clear a different pointer's own still-pending
+    // backdrop-dismiss gesture early.
+    const foreignMoveGestureStillOwned = dataAttr(dom, 'confirm-dialog-foreign-move-gesture-still-owned');
+    if (foreignMoveGestureStillOwned !== 'true') {
+      throw new Error(`expected an unrelated pointer's own idle move to leave a different pointer's own pending gesture latched, got data-confirm-dialog-foreign-move-gesture-still-owned="${foreignMoveGestureStillOwned}"\n${dom}`);
+    }
+    const owningMoveGestureCleared = dataAttr(dom, 'confirm-dialog-owning-move-gesture-cleared');
+    if (owningMoveGestureCleared !== 'true') {
+      throw new Error(`expected the owning pointer's own move to still clear its own pending gesture, got data-confirm-dialog-owning-move-gesture-cleared="${owningMoveGestureCleared}"\n${dom}`);
+    }
+    console.log('PASS: the round-3 recovery branch only clears the owning pointer\'s own gesture, not an unrelated pointer\'s');
+
+    // (2) A chorded-button release (press left on OK, press middle
+    // while still held, release left then middle) ends the pointer via
+    // the middle button per the Pointer Events spec -- the primary-
+    // button-only pointerup listener filters that release out before
+    // on_pointer_up ever runs, so ownership must still clear once
+    // lostpointercapture fires (the one event that fires unconditionally
+    // once capture is genuinely lost, regardless of which button
+    // triggered it).
+    const chordedBeforeLostCapture = dataAttr(dom, 'confirm-dialog-chorded-release-before-lost-capture-result');
+    if (chordedBeforeLostCapture !== '') {
+      throw new Error(`expected ownership to still be held right after the filtered-out middle-button release, got data-confirm-dialog-chorded-release-before-lost-capture-result="${chordedBeforeLostCapture}"\n${dom}`);
+    }
+    const chordedAfterLostCapture = dataAttr(dom, 'confirm-dialog-chorded-release-after-lost-capture-result');
+    if (chordedAfterLostCapture !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to fire "ok" once lostpointercapture clears the chorded release's own stuck ownership, got data-confirm-dialog-chorded-release-after-lost-capture-result="${chordedAfterLostCapture}"\n${dom}`);
+    }
+    console.log('PASS: lostpointercapture recovers dialog ownership after a chorded-button release the pointerup listener filters out');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

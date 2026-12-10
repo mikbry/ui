@@ -488,6 +488,18 @@ struct CanvasApp {
     /// clearing site above stays in place as defense in depth regardless
     /// (capture can silently fail, same as
     /// [`CanvasApp::drag_pointer_id`]'s own).
+    ///
+    /// Review round 10: also cleared, for the owning pointer, on
+    /// [`CanvasApp::on_lost_pointer_capture`] — a chorded-button release
+    /// (press left, press middle, release left then middle) ends the
+    /// pointer via the *middle* button per the Pointer Events spec, and
+    /// `wire_listeners`' own `pointerup` listener filters out anything
+    /// but the primary button before `on_pointer_up` ever runs, so
+    /// `lostpointercapture` is the only reliable signal left for that
+    /// case. The round-3 recovery's own `pointer_owns_the_drag` gate
+    /// (see that branch's own doc) was also tightened this round — it
+    /// previously cleared this for *any* pointer's own buttons-released
+    /// move, not just the owning one.
     confirm_dialog_pointer_id: Option<i32>,
 }
 
@@ -1175,8 +1187,20 @@ impl CanvasApp {
             // `confirm_dialog_pointer_id` too (review round 6) — nothing
             // else will ever clear it for this orphaned gesture
             // otherwise.
-            self.confirm_dialog.route_focus_lost();
-            self.confirm_dialog_pointer_id = None;
+            //
+            // Review round 10, #385: gated to the *owning* pointer, same
+            // check as the round-8 recovery just above — this branch
+            // predates that one and was never updated to match. Without
+            // the gate, an unrelated pointer's own ordinary hover (e.g.
+            // an idle mouse moving while a touch's own backdrop press is
+            // still settling) incorrectly cleared the touch's own
+            // ownership before its real release ever arrived, letting
+            // that release fall through to whatever is underneath the
+            // dialog instead of being swallowed.
+            if pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+                self.confirm_dialog.route_focus_lost();
+                self.confirm_dialog_pointer_id = None;
+            }
         }
         self.pointer.update_cursor_raw(x, y);
         if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
@@ -2141,17 +2165,29 @@ impl CanvasApp {
     /// pointer losing capture must not disturb a drag some other pointer
     /// owns.
     ///
-    /// The ownership check below only ever covers
-    /// [`CanvasApp::drag_pointer_id`]'s own pointer, not
-    /// `confirm_dialog_pointer_id`'s, even though (review round 9,
-    /// #385) `confirm_dialog`'s own press now captures its pointer too
-    /// — `lostpointercapture` fires for it as well, but always *after*
-    /// whichever of [`CanvasApp::on_pointer_up`]'s own explicit release
-    /// or [`CanvasApp::on_pointer_cancel`]'s own handling already ran
-    /// for the exact same event and already cleared
-    /// `confirm_dialog_pointer_id`, so by the time this runs there's
-    /// nothing left for it to settle on that side.
+    /// Review round 10, #385: this also clears `confirm_dialog_pointer_
+    /// id` now, for the pointer that actually owns it — round 9's own
+    /// doc here claimed `on_pointer_up`'s explicit release or
+    /// `on_pointer_cancel` always already clear it before this runs,
+    /// but that assumed every release actually *reaches*
+    /// `on_pointer_up` at all. A chorded-button release doesn't: press
+    /// left on OK (arms it, captures the pointer), press middle while
+    /// still holding left, release left then middle — per the Pointer
+    /// Events spec the final `pointerup` (the one that actually ends
+    /// the pointer and releases capture) belongs to the *middle*
+    /// button, and `wire_listeners`' own `pointerup` listener filters
+    /// out anything but the primary button before ever calling
+    /// `on_pointer_up` at all. `lostpointercapture` is the one event
+    /// that still fires unconditionally once capture is genuinely lost,
+    /// regardless of which button's release triggered it — the
+    /// authoritative backstop for exactly this gap, same role
+    /// `on_pointer_cancel` already plays for cancellation.
     fn on_lost_pointer_capture(&mut self, pointer_id: i32) {
+        if pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            self.confirm_dialog.route_focus_lost();
+            self.confirm_dialog_pointer_id = None;
+            self.rebuild_and_render();
+        }
         if !pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }

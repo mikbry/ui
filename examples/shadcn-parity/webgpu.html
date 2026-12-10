@@ -1225,6 +1225,73 @@
             document.documentElement.dataset[`confirmDialog${key}CancelResult`] =
               debug_confirm_dialog_result();
           }
+
+          // Review round 10 (#385 PR review): two more edge cases in
+          // the same area as rounds 3/7/8/9's own.
+          //
+          // (1) The round-3 recovery branch (the one just below this
+          // scenario's own `?testConfirmDialog=1` backdrop-dismiss
+          // check near the top) cleared ownership for *any* pointer's
+          // own buttons-released move, not just the owning one -- an
+          // idle pointer (B) hovering while a different pointer (A)'s
+          // own backdrop-dismiss press is still pending its real
+          // release incorrectly cleared A's own ownership early.
+          // `debug_confirm_dialog_gesture_owned_after_close` (round 3's
+          // own introspection) proves it stays latched through B's
+          // move and only clears on A's own.
+          debug_open_confirm_dialog('Are you sure?');
+          canvas.dispatchEvent(new PointerEvent('pointerdown', {
+            pointerId: PRESSING_TOUCH, clientX: backdropX, clientY: backdropY,
+            button: 0, bubbles: true,
+          }));
+          canvas.dispatchEvent(new PointerEvent('pointermove', {
+            pointerId: OTHER_TOUCH, clientX: backdropX, clientY: backdropY,
+            buttons: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogForeignMoveGestureStillOwned =
+            String(debug_confirm_dialog_gesture_owned_after_close());
+          canvas.dispatchEvent(new PointerEvent('pointermove', {
+            pointerId: PRESSING_TOUCH, clientX: backdropX, clientY: backdropY,
+            buttons: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogOwningMoveGestureCleared =
+            String(!debug_confirm_dialog_gesture_owned_after_close());
+
+          // (2) A chorded-button release: press left on OK (arms and
+          // captures it), press middle while still holding left,
+          // release left then middle. Per the Pointer Events spec the
+          // final `pointerup` -- the one that actually ends the
+          // pointer -- belongs to the *middle* button, and
+          // `wire_listeners`' own `pointerup` listener filters out
+          // anything but the primary button before `on_pointer_up`
+          // ever runs, so ownership stays set until
+          // `lostpointercapture` (the one event that still fires
+          // unconditionally once capture is genuinely lost) clears it.
+          debug_open_confirm_dialog('Are you sure?');
+          canvas.dispatchEvent(new PointerEvent('pointerdown', {
+            pointerId: PRESSING_TOUCH, button: 0, clientX: okClientX, clientY: okClientY,
+            bubbles: true,
+          }));
+          // The middle button's own release -- `button() != 0`, so the
+          // listener filters it out before `on_pointer_up` runs at all.
+          canvas.dispatchEvent(new PointerEvent('pointerup', {
+            pointerId: PRESSING_TOUCH, button: 1, clientX: okClientX, clientY: okClientY,
+            bubbles: true,
+          }));
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogChordedReleaseBeforeLostCaptureResult =
+            debug_confirm_dialog_result();
+          // The browser releases capture once the pointer truly ends,
+          // regardless of which button's own release triggered it --
+          // `lostpointercapture` fires unconditionally for that.
+          canvas.dispatchEvent(
+            new PointerEvent('lostpointercapture', { pointerId: PRESSING_TOUCH, bubbles: true }),
+          );
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogChordedReleaseAfterLostCaptureResult =
+            debug_confirm_dialog_result();
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));
