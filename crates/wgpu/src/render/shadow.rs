@@ -151,7 +151,19 @@ pub(crate) fn shadow_vertices(
     // for headroom), `.max(1.0)` keeps every ratio >= 1.0 at exactly the
     // original fixed margin this crate has always shipped and tested
     // against.
-    let margin = (1.0 / device_pixel_ratio.max(0.0001)).max(1.0);
+    //
+    // #267 review follow-up: `node_scale` folds the active transform's own
+    // uniform scale factor into the same divisor, for the identical reason
+    // `device_pixel_ratio` is already there — `px`/`py` below apply
+    // `transform.affine` to this quad's corners *after* `margin` is baked
+    // into its size, so a scaled-down node shrinks the margin right along
+    // with the rest of the quad. Without this, a transformed shadow's
+    // falloff fringe can fall outside the drawn quad entirely at a small
+    // enough scale, the same hard-cutoff bug the device-pixel-ratio case
+    // above already fixed once. `1.0` for every untransformed caller
+    // (`transform: None`), leaving this margin exactly as before #267.
+    let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+    let margin = (1.0 / (device_pixel_ratio * node_scale).max(0.0001)).max(1.0);
     let quad = Rect::new(origin, shadow.rect.size).expand(hard_amount + blur_extent + margin);
 
     let corners = [
@@ -360,6 +372,33 @@ mod tests {
         // local_pos at vertex 0 (quad's own top-left) is relative to
         // `rect.origin`, so it must read exactly `-expand` on both axes.
         assert!((verts[0].local_pos[0] - (expected_origin - rect.origin.x)).abs() < 1e-4);
+        assert!((verts[0].local_pos[0] + expand).abs() < 1e-4);
+        assert!((verts[0].local_pos[1] + expand).abs() < 1e-4);
+    }
+
+    /// #267 review follow-up (bug 2, the shadow-side half): `margin` only
+    /// ever accounted for `device_pixel_ratio`, not the active transform's
+    /// own scale — which is applied to this quad's corners *after* `margin`
+    /// is baked into its (pre-transform) size, so a scaled-down node
+    /// shrinks the margin right along with the quad, the same clipped-AA-
+    /// fringe bug the triangle lane's `QUAD_AA_FEATHER_PX` padding had.
+    /// `local_pos` is built from the *untransformed* quad corners (see this
+    /// function's own doc), so it directly reflects `margin`'s pre-
+    /// transform size, same as the test above.
+    #[test]
+    fn shadow_vertices_grows_the_margin_as_the_active_transforms_scale_shrinks() {
+        let rect = Rect::new(Point::new(50.0, 50.0), Size::new(100.0, 100.0));
+        let s = shadow(rect, 2.0, 10.0, CornerRadii::all(0.0));
+        let transform = ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(Point::new(100.0, 100.0), 0.0, 0.25),
+            opacity: 1.0,
+        };
+        let verts = shadow_vertices(&s, 400.0, 400.0, 1.0, Some(&transform));
+        // margin grows from 1.0 (node_scale 1.0, device_pixel_ratio 1.0) to
+        // 1.0 / 0.25 = 4.0 at scale 0.25, so expand = spread (2.0) +
+        // blur_radius * 0.7 (7.0) + margin (4.0) = 13.0 — vs. 10.0 at
+        // scale 1.0 (the test above).
+        let expand = 13.0_f32;
         assert!((verts[0].local_pos[0] + expand).abs() < 1e-4);
         assert!((verts[0].local_pos[1] + expand).abs() < 1e-4);
     }

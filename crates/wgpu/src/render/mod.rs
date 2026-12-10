@@ -76,13 +76,14 @@ use shadow::{build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices_for_ra
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::tessellation::tessellate_primitives_with_scale;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::types::Backdrop;
 use crate::types::QuadAA;
 use crate::types::Rect;
 use crate::CornerRadii;
 use crate::GuiTriangle;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::{tessellate_primitives, Scene};
+use crate::Scene;
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::error::MikuiError;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1055,12 +1056,21 @@ impl Renderer {
         // applied inside `gui_vertices`, in pixel space, *after* `local_pos`/
         // `rect_size` are derived from the untransformed point (rotating the
         // point first would corrupt the rounded-corner SDF those feed).
+        // `node_scale` (#267 review follow-up) also reaches the tessellator
+        // itself, not just `gui_vertices` — see `tessellate_primitives_with_
+        // scale`'s own doc for why a rounded `Quad`'s AA feather padding
+        // needs to know it too, not just the position transform below.
         let make_triangles = |range: Range<usize>,
                               clip: ActiveClip,
                               transform: Option<crate::types::ActiveTransform>|
          -> Option<LaneDraw> {
-            let triangles =
-                tessellate_primitives(&primitives[range], text_system, device_pixel_ratio);
+            let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+            let triangles = tessellate_primitives_with_scale(
+                &primitives[range],
+                text_system,
+                device_pixel_ratio,
+                node_scale,
+            );
             let vertices = gui_vertices(
                 &triangles,
                 scene.viewport.width,

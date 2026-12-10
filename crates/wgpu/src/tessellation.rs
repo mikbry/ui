@@ -86,6 +86,50 @@ pub fn tessellate_primitives(
     text_system: &dyn TextSystem,
     device_pixel_ratio: f32,
 ) -> Vec<GuiTriangle> {
+    tessellate_primitives_with_scale(primitives, text_system, device_pixel_ratio, 1.0)
+}
+
+/// [`tessellate_primitives`], plus `node_scale` — the active transform's
+/// own uniform scale factor (#267 review follow-up), `1.0` for every
+/// pre-#267 caller and every caller above that has no per-range transform
+/// to report (this crate's own `render::mod.rs`/`render::embedded.rs`
+/// dispatch do; the public ADR-0006 escape hatch above does not, so it
+/// stays fixed at `1.0` rather than taking on a new parameter). A rounded
+/// `Quad`'s fill/stroke geometry is padded by [`QUAD_AA_FEATHER_PX`] logical
+/// pixels so `ui_triangles.wgsl`'s SDF coverage test has real geometry to
+/// feather into — sized to stay >= 1 physical pixel at device pixel ratio
+/// 1 with no active transform, the only case that padding amount was ever
+/// computed for. `render::mod.rs::gui_vertices`/`render::embedded`'s own
+/// `gui_vertices` call then apply the active transform's `affine` to
+/// *every* vertex position, padding corners included, strictly after this
+/// function returns — a `node_scale` below `1.0` (or a device pixel ratio
+/// below `1.0`) shrinks that already-fixed padding right along with the
+/// shape itself, so a pixel just outside the unpadded rect that should
+/// still get partial coverage can fall outside the padded geometry
+/// entirely, with no fragment invocation there at all to shade it (not a
+/// quantization error — a hard, silent clip of real partial coverage).
+/// `feather_px` below restores the padding to what it must be in *local*
+/// (pre-transform, pre-DPR) space so that, after both factors are applied,
+/// the net on-screen margin lands back at the original 1-physical-pixel
+/// target: dividing by `device_pixel_ratio * node_scale` is exactly the
+/// inverse of what both factors do to it downstream. `.max(1e-4)` keeps
+/// this finite at `node_scale == 0.0` (`set_scale(node, 0.0)`) — an
+/// unguarded `1.0 / 0.0` would feed `f32::INFINITY` into `Rect::expand`,
+/// and a zero-scale `Affine2::apply` on an infinite coordinate is `0.0 *
+/// f32::INFINITY == NaN`, not the collapsed-to-a-point vertex a zero-scale
+/// node should produce. `.max(QUAD_AA_FEATHER_PX)` never *shrinks* the
+/// margin below what every pre-#267 caller already shipped and tested
+/// against (a scale/DPR product above `1.0` would otherwise narrow it,
+/// which is harmless for correctness but an unnecessary behavior change
+/// with no bug to fix) — the same floor `render::shadow::shadow_vertices`'s
+/// own analogous margin already applies for the same reason.
+pub(crate) fn tessellate_primitives_with_scale(
+    primitives: &[Primitive],
+    text_system: &dyn TextSystem,
+    device_pixel_ratio: f32,
+    node_scale: f32,
+) -> Vec<GuiTriangle> {
+    let feather_px = (1.0 / (device_pixel_ratio * node_scale).max(1e-4)).max(QUAD_AA_FEATHER_PX);
     let mut triangles = Vec::new();
     // #504 sixth follow-up review: the real (GPU) render path never hands
     // this function a slice containing `PushClip`/`PopClip` — `render::
@@ -240,7 +284,7 @@ pub fn tessellate_primitives(
             // tessellator, the same category of approach rounds 1-8 already
             // found compositing bugs in.
             Primitive::Shadow(shadow) => tessellate_shadow(&mut emitted, *shadow),
-            Primitive::Quad(quad) => tessellate_quad(&mut emitted, *quad),
+            Primitive::Quad(quad) => tessellate_quad(&mut emitted, *quad, feather_px),
             Primitive::Text(text) => {
                 tessellate_text(&mut emitted, text, text_system, device_pixel_ratio)
             }
@@ -453,38 +497,31 @@ fn tessellate_shadow(triangles: &mut Vec<GuiTriangle>, shadow: Shadow) {
     );
 }
 
-fn tessellate_quad(triangles: &mut Vec<GuiTriangle>, quad: Quad) {
+fn tessellate_quad(triangles: &mut Vec<GuiTriangle>, quad: Quad, feather_px: f32) {
     let radii = clamp_corner_radii(quad.rect, quad.corner_radii);
 
-    if corner_radii_are_zero(radii) {
-        // Straight edges have no AA feather to double-count (#502 review
-        // round 2's bug is specific to the rounded lane below), so fill and
-        // stroke can stay two separate, hard-edged draws here.
-        push_rect(triangles, quad.rect, quad.fill);
-        if let Some(stroke) = quad.stroke {
-            let width = stroke.width.max(1.0);
-            let top = Rect::new(quad.rect.origin, Size::new(quad.rect.size.width, width));
-            let bottom = Rect::new(
-                Point::new(quad.rect.origin.x, quad.rect.height_end() - width),
-                Size::new(quad.rect.size.width, width),
-            );
-            let left = Rect::new(quad.rect.origin, Size::new(width, quad.rect.size.height));
-            let right = Rect::new(
-                Point::new(quad.rect.width_end() - width, quad.rect.origin.y),
-                Size::new(width, quad.rect.size.height),
-            );
-            push_rect(triangles, top, stroke.color);
-            push_rect(triangles, bottom, stroke.color);
-            push_rect(triangles, left, stroke.color);
-            push_rect(triangles, right, stroke.color);
-        }
-        return;
-    }
-
     match quad.stroke {
-        None => push_rounded_rect_fill(triangles, quad.rect, radii, quad.fill),
+        // A fill-only quad has no second draw to overlap it, so the
+        // straight-edge case is always safe as a plain hard-edged rect —
+        // #502 review round 2's double-composite bug, and this round's
+        // follow-up below, are both specifically about a *second* draw
+        // (the stroke bands) sharing the fill's own boundary.
+        None if corner_radii_are_zero(radii) => push_rect(triangles, quad.rect, quad.fill),
+        None => push_rounded_rect_fill(triangles, quad.rect, radii, quad.fill, feather_px),
         Some(stroke) => {
             let width = stroke.width.max(1.0);
+            // #267 review follow-up: a zero-radius quad's fill rect and its
+            // 4 straight stroke-band strips used to draw as separate
+            // hard-edged geometry. Every band overlaps the fill rect's own
+            // edge (and each other, at the four corners), so two
+            // independently alpha-blended draws of the same region compound
+            // instead of applying once — an opaque fill+stroke at node
+            // opacity 0.5 read border alpha 0.75, not 0.5, while the
+            // fill-only interior stayed correct. Routing the straight-edge
+            // case through the same combined fill+stroke SDF shape #502
+            // review round 2 already built for the rounded case fixes this
+            // too: `rounded_box_sdf_corners` degenerates exactly to a sharp
+            // box at radius 0, so no shader change is needed.
             push_rounded_rect_fill_and_stroke(
                 triangles,
                 quad.rect,
@@ -492,6 +529,7 @@ fn tessellate_quad(triangles: &mut Vec<GuiTriangle>, quad: Quad) {
                 quad.fill,
                 stroke.color,
                 width,
+                feather_px,
             );
         }
     }
@@ -598,22 +636,27 @@ fn push_corner_arc(
 /// Fill a rounded rect via one bounding-box quad (not a faceted polygon),
 /// its fragments clipped to the true analytic circular-arc corners by
 /// `ui_triangles.wgsl`'s SDF coverage test (#496) rather than a flat-color
-/// many-sided approximation — the box is padded by [`QUAD_AA_FEATHER_PX`]
-/// on every side so the feather's outward half has real geometry to shade;
-/// `aa`'s own `rect`/`radii` stay the *unpadded* shape, the SDF's reference
-/// boundary.
+/// many-sided approximation — the box is padded by `feather_px` on every
+/// side so the feather's outward half has real geometry to shade; `aa`'s
+/// own `rect`/`radii` stay the *unpadded* shape, the SDF's reference
+/// boundary. `feather_px` is [`QUAD_AA_FEATHER_PX`] for an untransformed,
+/// device-pixel-ratio-1 caller — see
+/// [`tessellate_primitives_with_scale`]'s own doc for why a scaled-down
+/// node or a sub-1 device pixel ratio needs a bigger one (#267 review
+/// follow-up).
 fn push_rounded_rect_fill(
     triangles: &mut Vec<GuiTriangle>,
     rect: Rect,
     radii: CornerRadii,
     color: Color,
+    feather_px: f32,
 ) {
     if rect.size.width <= 0.0 || rect.size.height <= 0.0 || color.a <= 0.0 {
         return;
     }
     push_quad(
         triangles,
-        rect.expand(QUAD_AA_FEATHER_PX),
+        rect.expand(feather_px),
         color,
         QuadAA::Fill { rect, radii },
     );
@@ -633,7 +676,8 @@ fn push_rounded_rect_fill(
 /// same contour exactly once. `inset_amount` mirrors the old geometric
 /// ring's own clamp — a `width` wider than half the rect's shorter side
 /// still produces a sensible (if solid) shape instead of an inverted inner
-/// boundary.
+/// boundary. `feather_px` is the same scale/DPR-aware margin
+/// [`push_rounded_rect_fill`] takes — see that function's own doc.
 fn push_rounded_rect_fill_and_stroke(
     triangles: &mut Vec<GuiTriangle>,
     rect: Rect,
@@ -641,6 +685,7 @@ fn push_rounded_rect_fill_and_stroke(
     fill_color: Color,
     stroke_color: Color,
     width: f32,
+    feather_px: f32,
 ) {
     if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
         return;
@@ -651,7 +696,7 @@ fn push_rounded_rect_fill_and_stroke(
     let inset_amount = width.min(rect.size.width * 0.5).min(rect.size.height * 0.5);
     push_quad(
         triangles,
-        rect.expand(QUAD_AA_FEATHER_PX),
+        rect.expand(feather_px),
         fill_color,
         QuadAA::FillStroke {
             rect,
@@ -1307,25 +1352,73 @@ mod tests {
     }
 
     #[test]
-    fn zero_corner_radii_use_the_plain_rect_fast_path() {
+    fn zero_corner_radii_fill_only_still_uses_the_plain_rect_fast_path() {
+        // No stroke means no second draw to overlap the fill's own edge, so
+        // this case has no #267-review-follow-up double-composite bug to
+        // fix (see `zero_corner_radii_fill_and_stroke_uses_the_combined_sdf_
+        // shape_not_two_overlapping_draws` below) — it stays the cheap,
+        // hard-edged `push_rect` path, same as pre-#212/#502.
         let quad = Quad {
             rect: Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 40.0)),
             fill: Color::rgb(1.0, 0.0, 0.0),
             corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        let mut triangles = Vec::new();
+        tessellate_quad(&mut triangles, quad, QUAD_AA_FEATHER_PX);
+        assert_eq!(triangles.len(), 2, "a fill-only plain rect is 2 triangles");
+        for triangle in &triangles {
+            assert_eq!(
+                triangle.aa,
+                QuadAA::None,
+                "a fill-only straight-edged quad needs no SDF test"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_corner_radii_fill_and_stroke_uses_the_combined_sdf_shape_not_two_overlapping_draws() {
+        // #267 review follow-up: this used to be a fill-rect draw plus 4
+        // separate stroke-band draws, each overlapping the fill's own edge
+        // (and each other, at the 4 corners) — two independently-blended
+        // draws of the same region compound a node's opacity instead of
+        // applying it once (opaque fill+stroke at opacity 0.5 read border
+        // alpha 0.75, not 0.5). Routing through the same combined
+        // fill+stroke SDF shape #502 review round 2 built for the rounded
+        // case — with all-zero radii — fixes this: one bounding-box quad
+        // (2 triangles), not 10.
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 40.0));
+        let radii = CornerRadii::all(0.0);
+        let quad = Quad {
+            rect,
+            fill: Color::rgb(1.0, 0.0, 0.0),
+            corner_radii: radii,
             stroke: Some(Stroke {
                 color: Color::rgb(0.0, 1.0, 0.0),
                 width: 2.0,
             }),
         };
         let mut triangles = Vec::new();
-        tessellate_quad(&mut triangles, quad);
-        // 2 for the plain rect fill, plus 2 each for the stroke's 4 straight
-        // strips — byte-for-byte the pre-#212 behavior.
+        tessellate_quad(&mut triangles, quad, QUAD_AA_FEATHER_PX);
         assert_eq!(
             triangles.len(),
-            2 + 4 * 2,
-            "a zero-radius quad must still use the cheap plain-rect path"
+            2,
+            "a zero-radius fill+stroke quad is one bounding-box quad (2 triangles), \
+             not a separate fill draw plus 4 separate stroke-band draws"
         );
+        for triangle in &triangles {
+            assert_eq!(
+                triangle.aa,
+                QuadAA::FillStroke {
+                    rect,
+                    radii,
+                    stroke_color: quad.stroke.unwrap().color,
+                    stroke_width: 2.0,
+                },
+                "the combined shape must carry zero radii through unchanged — the SDF \
+                 degenerates to a sharp box on its own, no special-casing needed"
+            );
+        }
     }
 
     #[test]
@@ -1346,7 +1439,7 @@ mod tests {
             stroke: None,
         };
         let mut triangles = Vec::new();
-        tessellate_quad(&mut triangles, quad);
+        tessellate_quad(&mut triangles, quad, QUAD_AA_FEATHER_PX);
 
         assert_eq!(
             triangles.len(),
@@ -1371,6 +1464,83 @@ mod tests {
                  reference boundary"
             );
         }
+    }
+
+    /// Area-of-the-bbox check for [`tessellate_primitives_with_scale`]'s own
+    /// `feather_px` computation (#267 review follow-up, bug 2) — the AA
+    /// feather padding a rounded `Quad`'s fill/stroke geometry carries must
+    /// grow as `device_pixel_ratio * node_scale` shrinks, so the *active
+    /// transform's* later position scaling doesn't clip it back down below
+    /// a real physical pixel. Checked through the bbox area it produces
+    /// (the same proxy `rounded_quad_fill_emits_one_feathered_bbox_quad_
+    /// tagged_for_the_sdf_test` above already uses), not by calling the
+    /// private `feather_px` formula directly, so a future refactor of how
+    /// it's computed can't silently stop testing the actual observable
+    /// contract.
+    #[test]
+    fn tessellate_primitives_with_scale_grows_the_quad_feather_as_scale_and_dpr_shrink() {
+        fn bbox_area_for(device_pixel_ratio: f32, node_scale: f32) -> f32 {
+            let width = 80.0;
+            let height = 40.0;
+            let rect = Rect::new(Point::new(0.0, 0.0), Size::new(width, height));
+            let quad = Primitive::Quad(Quad {
+                rect,
+                fill: Color::rgb(1.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(10.0),
+                stroke: None,
+            });
+            let system = BitmapTextSystem::new();
+            let triangles =
+                tessellate_primitives_with_scale(&[quad], &system, device_pixel_ratio, node_scale);
+            triangles.iter().map(fill_triangle_area).sum()
+        }
+
+        let width = 80.0;
+        let height = 40.0;
+
+        // Untransformed, DPR 1: byte-for-byte the pre-#267 margin (1
+        // logical unit on every side) — no behavior change for the common
+        // case.
+        let default_area = bbox_area_for(1.0, 1.0);
+        let default_expected = (width + 2.0) * (height + 2.0);
+        assert!(
+            (default_area - default_expected).abs() < 1e-3,
+            "untransformed, DPR 1 must match the original fixed 1-unit margin: \
+             got {default_area}, expected {default_expected}"
+        );
+
+        // Scale 0.25, DPR 1: the margin must grow to 4 local units on every
+        // side (1.0 / 0.25) so it still reaches 1 physical pixel after the
+        // position transform scales it back down by 0.25.
+        let scaled_area = bbox_area_for(1.0, 0.25);
+        let scaled_expected = (width + 2.0 * 4.0) * (height + 2.0 * 4.0);
+        assert!(
+            (scaled_area - scaled_expected).abs() < 1e-3,
+            "scale 0.25, DPR 1 must grow the margin to 4 local units: \
+             got {scaled_area}, expected {scaled_expected}"
+        );
+
+        // Untransformed node, DPR 0.5 (a zoomed-out browser tab, per
+        // `render::shadow::shadow_vertices`'s own analogous margin): the
+        // margin must grow to 2 local units on every side (1.0 / 0.5), the
+        // same formula applying to device pixel ratio alone.
+        let dpr_area = bbox_area_for(0.5, 1.0);
+        let dpr_expected = (width + 2.0 * 2.0) * (height + 2.0 * 2.0);
+        assert!(
+            (dpr_area - dpr_expected).abs() < 1e-3,
+            "DPR 0.5, untransformed must grow the margin to 2 local units: \
+             got {dpr_area}, expected {dpr_expected}"
+        );
+
+        // Scale/DPR above 1.0 must never *shrink* the margin below the
+        // original 1-unit floor — there is no bug to fix there, only
+        // wasted overdraw to avoid introducing.
+        let shrink_area = bbox_area_for(2.0, 2.0);
+        assert!(
+            (shrink_area - default_expected).abs() < 1e-3,
+            "scale/DPR above 1.0 must stay floored at the original 1-unit margin: \
+             got {shrink_area}, expected {default_expected}"
+        );
     }
 
     #[test]
@@ -1436,6 +1606,7 @@ mod tests {
             fill_color,
             stroke_color,
             width,
+            QUAD_AA_FEATHER_PX,
         );
 
         assert_eq!(
@@ -1481,6 +1652,7 @@ mod tests {
             Color::rgb(1.0, 1.0, 1.0),
             Color::rgb(0.0, 0.0, 1.0),
             1000.0,
+            QUAD_AA_FEATHER_PX,
         );
         for triangle in &triangles {
             match triangle.aa {

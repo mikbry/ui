@@ -98,7 +98,8 @@ use mikui_text::FontId;
 use mikui_text::TextSystem;
 
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
-use crate::{tessellate_primitives, Scene};
+use crate::tessellation::tessellate_primitives_with_scale;
+use crate::Scene;
 
 #[cfg(feature = "slug")]
 use mikui_vector2d::{SlugBlobCache, SlugConfig};
@@ -535,8 +536,13 @@ impl EmbeddedRenderer {
                                   clip: super::ActiveClip,
                                   transform: Option<crate::types::ActiveTransform>|
          -> Option<LaneDraw> {
-            let triangles =
-                tessellate_primitives(&primitives[range], text_system, device_pixel_ratio);
+            let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+            let triangles = tessellate_primitives_with_scale(
+                &primitives[range],
+                text_system,
+                device_pixel_ratio,
+                node_scale,
+            );
             let vertices = gui_vertices(
                 &triangles,
                 scene.viewport.width,
@@ -1024,6 +1030,198 @@ mod tests {
                 [128, 128, 0, 255],
                 2,
                 "blended pixel under the UI quad",
+            );
+        }
+
+        /// #267 review follow-up (bug 1): a zero-radius `Quad`'s fill rect
+        /// and its 4 straight stroke-band strips used to draw as separate
+        /// hard-edged geometry sharing the fill's own outer boundary — two
+        /// independently alpha-blended draws of that shared region compound
+        /// a transform's opacity instead of applying it once. Reproduced
+        /// exactly as the review described: an opaque fill+stroke `Quad`
+        /// under node opacity 0.5 read border alpha ~0.75 (two compounded
+        /// 50% draws), while the fill-only interior read the correct 0.5.
+        #[test]
+        fn render_into_a_sharp_cornered_stroked_quad_applies_opacity_once_not_twice_at_the_border()
+        {
+            let size = 64u32;
+            let host = host(size, size);
+            host.clear(wgpu::Color::BLACK);
+
+            let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+            scene.push_transform(crate::types::NodeTransform {
+                pivot: crate::Point::new(size as f32 / 2.0, size as f32 / 2.0),
+                rotation: 0.0,
+                scale: 1.0,
+                opacity: 0.5,
+            });
+            scene.push(crate::Primitive::Quad(crate::Quad {
+                rect: crate::Rect::new(crate::Point::new(8.0, 8.0), crate::Size::new(48.0, 48.0)),
+                fill: crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: Some(crate::Stroke {
+                    color: crate::Color::rgba(0.0, 1.0, 0.0, 1.0),
+                    width: 6.0,
+                }),
+            }));
+            scene.pop_transform();
+
+            let mut embedded = EmbeddedRenderer::new(
+                host.device(),
+                host.format(),
+                EmbeddedColorSpace::EncodedUnorm,
+            );
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("sharp-cornered opacity test encoder"),
+                    });
+            embedded.render_into(
+                host.device(),
+                host.queue(),
+                &mut encoder,
+                host.view(),
+                (size, size),
+                &scene,
+                &BitmapTextSystem::new(),
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let after = host.read_rgba().expect("post-UI readback");
+
+            // Interior: well inside the fill, away from the 6px stroke band
+            // (rect spans [8, 56), stroke band occupies the outer 6px on
+            // every side, so the fill-only interior is [14, 50)) — 50% red
+            // over black.
+            let interior = pixel_at(&after, size, 32, 32);
+            assert_close(
+                interior,
+                [128, 0, 0, 255],
+                4,
+                "fill interior at node opacity 0.5",
+            );
+
+            // Border: the middle of the top edge's 6px stroke band (y in
+            // [8, 14)), sampled at y=11 (3px of margin from both the
+            // band's own outer edge at y=8 and its inner edge at y=14 — the
+            // ~1-physical-pixel-wide AA feather sits right on each of
+            // those, never in the middle), x=32 (far from any corner) —
+            // 50% green over black, applied exactly once. Under the
+            // pre-fix bug, this would compound to ~75% coverage (two
+            // independent 50%-opacity draws of the same region), reading
+            // roughly [0, 191, 0, 255] instead.
+            let border = pixel_at(&after, size, 32, 11);
+            assert_close(
+                border,
+                [0, 128, 0, 255],
+                6,
+                "stroke border at node opacity 0.5, applied exactly once (not compounded)",
+            );
+        }
+
+        /// #267 review follow-up (bug 2): a rounded `Quad`'s AA feather
+        /// padding is a fixed 1-logical-pixel margin computed *before* the
+        /// active transform's own scale is applied to the vertex position —
+        /// so a scaled-down node shrinks that already-fixed padding right
+        /// along with the shape, clipping away screen pixels that should
+        /// still get real partial coverage (not a quantization error — no
+        /// geometry is rasterized there at all). Reproduced at scale 0.1:
+        /// a probe pixel 0.3 physical pixels past the scaled-down edge,
+        /// which should read ~20% coverage, used to read pure background
+        /// (the old margin only reached 0.1 physical pixels past the edge).
+        #[test]
+        fn render_into_a_scaled_down_rounded_quad_does_not_clip_its_aa_fringe() {
+            let size = 64u32;
+            let host = host(size, size);
+            host.clear(wgpu::Color::BLACK);
+
+            // Local (pre-transform) rect: a 202x202 square, right/bottom
+            // edge at local x/y = 202.0. Scaled by 0.1 about its own
+            // top-left corner (pivot (0,0), so `position = 0.1 * point`
+            // exactly — see `Affine2::around_pivot`), the right/bottom
+            // edge lands at screen x/y = 20.2. A small corner radius (4
+            // local units, far smaller than the 202-unit rect) keeps this
+            // a straight-edge test well away from either corner: at the
+            // probe point below, the rounded SDF reduces to the plain box
+            // distance exactly, independent of the radius.
+            let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+            scene.push_transform(crate::types::NodeTransform {
+                pivot: crate::Point::new(0.0, 0.0),
+                rotation: 0.0,
+                scale: 0.1,
+                opacity: 1.0,
+            });
+            scene.push(crate::Primitive::Quad(crate::Quad {
+                rect: crate::Rect::new(crate::Point::new(0.0, 0.0), crate::Size::new(202.0, 202.0)),
+                fill: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
+                corner_radii: crate::CornerRadii::all(4.0),
+                stroke: None,
+            }));
+            scene.pop_transform();
+
+            let mut embedded = EmbeddedRenderer::new(
+                host.device(),
+                host.format(),
+                EmbeddedColorSpace::EncodedUnorm,
+            );
+            let mut encoder =
+                host.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("scaled-down AA fringe test encoder"),
+                    });
+            embedded.render_into(
+                host.device(),
+                host.queue(),
+                &mut encoder,
+                host.view(),
+                (size, size),
+                &scene,
+                &BitmapTextSystem::new(),
+            );
+            host.queue().submit(Some(encoder.finish()));
+
+            let after = host.read_rgba().expect("post-UI readback");
+
+            // Deep interior (screen (10, 10), well inside the scaled-down
+            // edge at 20.2): must be fully covered white, confirming the
+            // shape itself rendered.
+            let interior = pixel_at(&after, size, 10, 10);
+            assert_close(
+                interior,
+                [255, 255, 255, 255],
+                4,
+                "deep interior is solid white",
+            );
+
+            // Well past the new margin (screen (24, 10), >= 1 physical
+            // pixel beyond the edge at 20.2): must be pure background,
+            // confirming the fix doesn't leak the fill arbitrarily far
+            // past the true edge.
+            let far_outside = pixel_at(&after, size, 24, 10);
+            assert_eq!(
+                far_outside,
+                [0, 0, 0, 255],
+                "well past both the old and new margin must stay pure background"
+            );
+
+            // The probe: fragment (20, 10)'s center sits at continuous
+            // (20.5, 10.5) — 0.3 physical pixels past the true edge at
+            // 20.2. The old, unscaled 1-logical-pixel margin only reached
+            // 0.1 physical pixels past the edge at this scale, so this
+            // fragment had no rasterized geometry at all (pure background).
+            // The fix's scale-aware margin reaches a full physical pixel
+            // past the edge, comfortably covering this point — it should
+            // read a real partial-coverage blend (computed ~20% white over
+            // black, ~51/255), clearly between pure background and pure
+            // fill, not pinned exactly (GPU rasterization/AA specifics can
+            // shift the precise value a little; what the pre-fix bug
+            // cannot produce under any rasterization is "clearly
+            // non-background").
+            let probe = pixel_at(&after, size, 20, 10);
+            assert!(
+                probe[0] > 15 && probe[0] < 150,
+                "a pixel just past the old (too-small) margin but within the fixed one \
+                 must show a real partial-coverage blend, not pure background: got {probe:?}"
             );
         }
 

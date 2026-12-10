@@ -359,7 +359,44 @@ breaking changes can land on minor bumps).
   pre-multiplying is only exact for a plain fill; a combined fill+stroke
   quad's "stroke over fill" compositing is non-linear in its two input
   alphas, so scaling them independently before compositing does not scale
-  the result by the same factor. The opt-in `VectorPath`/Slug-glyph lanes
+  the result by the same factor. **Review follow-up, two more bugs:**
+  (1) a sharp-cornered (zero-radius) `Quad`'s fill and stroke used to draw
+  as separate hard-edged geometry sharing the fill's own outer boundary —
+  two independently alpha-blended draws of that shared border compounded a
+  node's opacity instead of applying it once (opaque fill+stroke at
+  opacity `0.5` read border alpha `0.75`, not `0.5`, while the fill-only
+  interior stayed correct). Fixed by routing the zero-radius-*with-stroke*
+  case through the same combined fill+stroke SDF shape the rounded case
+  already used (the SDF math degenerates exactly to a sharp box at radius
+  `0`, so no shader change is needed) — a zero-radius *fill-only* `Quad`
+  has no second draw to overlap it, so it keeps the cheap hard-edged path.
+  (2) a rounded `Quad`'s (or now, a stroked sharp-cornered one's) AA
+  feather needs real geometry past its true edge to shade — a fixed
+  1-logical-pixel margin baked in *before* the active transform's own
+  scale (and device pixel ratio) is applied to the vertex position. A
+  scaled-down node (or a sub-`1.0` device pixel ratio, e.g. a zoomed-out
+  browser tab) shrinks that already-fixed margin right along with the
+  shape, so a pixel just past the true edge that should still get real
+  partial coverage can end up with no rasterized geometry at all — not a
+  quantization error, a hard, silent clip of real coverage (at scale
+  `0.25`, a pixel that should read ~15–20% coverage was fully omitted).
+  Fixed by sizing the margin as `1.0 / (device_pixel_ratio * node_scale)`
+  (floored at the original `1.0`, so nothing shrinks below what every
+  pre-#267 caller already shipped), threaded into tessellation alongside
+  the `transform` that already reaches `gui_vertices`. `render::shadow`'s
+  own analogous device-pixel-ratio-only margin had the identical gap for
+  the same reason and gets the same fix. **Disclosed, not fixed (unrelated
+  to either bug above, pre-existing, out of this round's scope):** a
+  default-themed `Card`'s `slug`-feature chrome (#141) pushes its fill and
+  border as two separate `PlacedVectorPath`s whose outer contours
+  coincide exactly — if that lane's own coverage test applies independent
+  per-path AA at that shared boundary, the same double-composite class of
+  bug could apply there too, just on the Slug/vector2d-wgpu lane instead
+  of `ui_triangles.wgsl`; `tessellation::push_text_cell`'s bitmap-text glow
+  halo likewise draws fully underneath its own opaque core, which can
+  read a few percent brighter than intended for a semi-transparent glyph
+  edge pixel. Neither was named by this round's review, both predate
+  #267, and neither is a `Quad`-lane bug. The opt-in `VectorPath`/Slug-glyph lanes
   (used by `slug`-feature text and a default-themed `Card`'s own
   fill/border) now apply rotation and uniform scale too, not just opacity
   — review follow-up: since `slug` is a default feature, the earlier cut of
