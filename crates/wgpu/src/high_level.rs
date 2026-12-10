@@ -69,6 +69,18 @@ pub struct Mikui {
     /// system it was registered on.
     #[cfg(feature = "slug")]
     slug_font_id: Option<FontId>,
+    /// Optional bold-weight counterpart of `slug_font_id` (#434), set via
+    /// [`Mikui::with_slug_font_weights`]. Threaded into the `WgpuApp` on
+    /// `.run()` via [`WgpuApp::set_slug_font_id_bold`], alongside
+    /// `slug_font_id`/`text_system` — same reasoning as `slug_font_id`.
+    #[cfg(feature = "slug")]
+    slug_font_id_bold: Option<FontId>,
+    /// Optional medium-weight counterpart of `slug_font_id` (#434), set via
+    /// [`Mikui::with_slug_font_weights`]. Threaded into the `WgpuApp` on
+    /// `.run()` via [`WgpuApp::set_slug_font_id_medium`], same reasoning as
+    /// `slug_font_id_bold`.
+    #[cfg(feature = "slug")]
+    slug_font_id_medium: Option<FontId>,
     /// Optional real-OS-clipboard seam (#447), set via
     /// [`Mikui::with_platform_host`]. Threaded into the `WgpuApp` on
     /// `.run()` via [`WgpuApp::set_platform_host`] — `None` keeps
@@ -112,6 +124,10 @@ impl Mikui {
             text_system: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_bold: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_medium: None,
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
@@ -131,6 +147,10 @@ impl Mikui {
             text_system: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_bold: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_medium: None,
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
@@ -159,6 +179,10 @@ impl Mikui {
             text_system: Some(text_system),
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_bold: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_medium: None,
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
@@ -196,6 +220,64 @@ impl Mikui {
         }
         self.text_system = Some(Arc::new(text_system));
         self.slug_font_id = Some(font_id);
+        Ok(self)
+    }
+
+    /// Bold/medium-aware sibling of [`Mikui::with_slug_font`] (#434) — pairs
+    /// a Slug-registered [`CompositeTextSystem`] with up to three
+    /// [`FontId`]s at once: `font_id` (regular), plus the optional bold and
+    /// medium counterparts a `font-semibold`/`font-bold`-resolving
+    /// [`crate::types::FontWeight::Bold`] run, or a themed `Button`'s
+    /// always-[`crate::types::FontWeight::Medium`] label, should route
+    /// through instead of falling back to `font_id`'s own metrics/glyphs.
+    /// Use this instead of `with_slug_font` when the native render path
+    /// should also close that gap — the same three-face pattern
+    /// `mikui_web::canvas::mount` (the browser WebGPU canvas pane) already
+    /// wires through on the web side.
+    ///
+    /// Rejects `bold_font_id`/`medium_font_id` (same as `font_id`) if
+    /// either is `Some` but not actually registered as a
+    /// [`TextRenderClass::Slug`] provider on `text_system` — same
+    /// "feature flag flipped, runtime behavior didn't" guard
+    /// `with_slug_font` already applies to the regular face.
+    ///
+    /// `run` threads all three into the live [`WgpuApp`] (via
+    /// [`WgpuApp::with_app_tree_and_text_system`] + [`WgpuApp::
+    /// set_slug_font_id`]/[`WgpuApp::set_slug_font_id_bold`]/[`WgpuApp::
+    /// set_slug_font_id_medium`]), and none are replaced during a
+    /// per-frame rebuild — same retention contract as
+    /// [`Mikui::with_slug_font`].
+    #[cfg(feature = "slug")]
+    pub fn with_slug_font_weights(
+        mut self,
+        text_system: CompositeTextSystem,
+        font_id: FontId,
+        bold_font_id: Option<FontId>,
+        medium_font_id: Option<FontId>,
+    ) -> Result<Self, MikuiError> {
+        if text_system.render_class(font_id) != Some(TextRenderClass::Slug) {
+            return Err(MikuiError::initialization(
+                "Mikui::with_slug_font_weights: font_id is not registered as a Slug-class face on the supplied text system",
+            ));
+        }
+        if let Some(bold_font_id) = bold_font_id {
+            if text_system.render_class(bold_font_id) != Some(TextRenderClass::Slug) {
+                return Err(MikuiError::initialization(
+                    "Mikui::with_slug_font_weights: bold_font_id is not registered as a Slug-class face on the supplied text system",
+                ));
+            }
+        }
+        if let Some(medium_font_id) = medium_font_id {
+            if text_system.render_class(medium_font_id) != Some(TextRenderClass::Slug) {
+                return Err(MikuiError::initialization(
+                    "Mikui::with_slug_font_weights: medium_font_id is not registered as a Slug-class face on the supplied text system",
+                ));
+            }
+        }
+        self.text_system = Some(Arc::new(text_system));
+        self.slug_font_id = Some(font_id);
+        self.slug_font_id_bold = bold_font_id;
+        self.slug_font_id_medium = medium_font_id;
         Ok(self)
     }
 
@@ -263,6 +345,10 @@ impl Mikui {
             text_system: None,
             #[cfg(feature = "slug")]
             slug_font_id: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_bold: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_medium: None,
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
@@ -370,6 +456,11 @@ impl Mikui {
             let app = {
                 let mut app = app;
                 app.set_slug_font_id(self.slug_font_id.take());
+                // #434: thread the bold/medium counterparts (if any)
+                // alongside the regular face above — same timing/ordering
+                // requirement.
+                app.set_slug_font_id_bold(self.slug_font_id_bold.take());
+                app.set_slug_font_id_medium(self.slug_font_id_medium.take());
                 app
             };
             let mut app = app;
@@ -386,6 +477,10 @@ impl Mikui {
             }
             #[cfg(feature = "slug")]
             app.set_slug_font_id(self.slug_font_id.take());
+            #[cfg(feature = "slug")]
+            app.set_slug_font_id_bold(self.slug_font_id_bold.take());
+            #[cfg(feature = "slug")]
+            app.set_slug_font_id_medium(self.slug_font_id_medium.take());
             if let Some(host) = self.platform_host.take() {
                 app.set_platform_host(host);
             }
@@ -503,6 +598,84 @@ mod tests {
         assert!(
             message.contains("with_slug_font"),
             "error should name the call site that rejected the pair: {message}"
+        );
+    }
+
+    /// #434 regression guard, mirrors
+    /// `with_slug_font_stores_the_pair_when_font_id_is_slug_class`: all
+    /// three `FontId`s — regular, bold, medium — must be retained for
+    /// `run` to thread into `WgpuApp`.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn with_slug_font_weights_stores_all_three_when_slug_class() {
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(TEST_ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers");
+        let bold_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(TEST_ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers a second time under a distinct FontId");
+        let medium_font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(TEST_ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers a third time under a distinct FontId");
+
+        let mikui = Mikui::new()
+            .expect("Mikui::new")
+            .with_slug_font_weights(
+                text_system,
+                font_id,
+                Some(bold_font_id),
+                Some(medium_font_id),
+            )
+            .expect("three Slug-class font_ids on their own text system must be accepted");
+
+        assert_eq!(mikui.slug_font_id, Some(font_id));
+        assert_eq!(mikui.slug_font_id_bold, Some(bold_font_id));
+        assert_eq!(mikui.slug_font_id_medium, Some(medium_font_id));
+        assert!(
+            mikui.text_system.is_some(),
+            "with_slug_font_weights must also install the text system it registered the ids on"
+        );
+    }
+
+    /// #434: a bold/medium `FontId` that isn't actually a
+    /// `TextRenderClass::Slug` face on the supplied text system must be
+    /// rejected too, not just the regular `font_id` — same guard
+    /// `with_slug_font_rejects_a_font_id_not_registered_as_slug` already
+    /// covers for the single-weight builder.
+    #[cfg(feature = "slug")]
+    #[test]
+    fn with_slug_font_weights_rejects_a_bold_font_id_not_registered_as_slug() {
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(
+                std::sync::Arc::from(TEST_ABEL_TTF.to_vec().into_boxed_slice()),
+                0,
+            )
+            .expect("Abel registers");
+
+        let result = Mikui::new().expect("Mikui::new").with_slug_font_weights(
+            text_system,
+            font_id,
+            Some(FontId::BITMAP),
+            None,
+        );
+        let message = match result {
+            Ok(_) => panic!("FontId::BITMAP is never a Slug-class face"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            message.contains("with_slug_font_weights") && message.contains("bold_font_id"),
+            "error should name the call site and field that rejected the pair: {message}"
         );
     }
 
