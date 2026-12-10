@@ -15,7 +15,7 @@ use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
-use crate::components::{walk_tree, Line, ScrollWindow, Selectable};
+use crate::components::{walk_tree, ConsoleBadgeVariant, Line, ScrollWindow, Selectable};
 use crate::renderer::ConsoleRenderer;
 
 /// Console backend for the shared `mikui-core` component tree.
@@ -330,6 +330,10 @@ impl Mikui {
                     )?;
                     current_row += 1;
                 }
+                Line::Badge { label, variant } => {
+                    renderer.print_styled(2, current_row, badge_styled_content(label, *variant))?;
+                    current_row += 1;
+                }
                 Line::Image { width, height } => {
                     // Documented stub (#196): no sixel/kitty-graphics
                     // support here, so an `Image` node's terminal-native
@@ -595,6 +599,34 @@ fn button_styled_content(
         // to the Primary style until their own arm lands.
         (true, _) => text.white().on_blue().bold(),
         (false, _) => text.white().on_blue(),
+    }
+}
+
+/// Decide the styled text for one `Badge` row (#580).
+///
+/// Parenthesized rather than `button_styled_content`'s `[ ]` brackets —
+/// deliberately: brackets are this crate's "this is a control" convention
+/// (`Button`/`TextField` rows), and a badge is never selectable, so it gets
+/// its own, visually distinct wrapper instead of looking like a dimmed
+/// button. Never selected/hovered/disabled — a badge has no such state —
+/// so, unlike `button_styled_content`, this has exactly one style per
+/// variant rather than a `(is_selected, variant)` match.
+fn badge_styled_content(label: &str, variant: ConsoleBadgeVariant) -> StyledContent<String> {
+    let text = format!("({label})");
+    match variant {
+        // Filled chip, mirroring `BadgeVariant::Default`'s
+        // `primary`/`primary-foreground` fill+label pair in `mikui-wgpu`'s
+        // `badge_style`.
+        ConsoleBadgeVariant::Default => text.black().on_white(),
+        ConsoleBadgeVariant::Destructive => text.white().on_red(),
+        ConsoleBadgeVariant::Secondary => text.black().on_grey(),
+        // No terminal "outline" primitive — a plain, undimmed foreground is
+        // this crate's closest equivalent to a hairline stroke with no
+        // fill, same spirit as `button_styled_content`'s unselected
+        // `Outline` arm.
+        ConsoleBadgeVariant::Outline => text.white(),
+        ConsoleBadgeVariant::Ghost => text.dark_grey(),
+        ConsoleBadgeVariant::Link => text.blue().underlined(),
     }
 }
 

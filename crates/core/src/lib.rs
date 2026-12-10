@@ -58,8 +58,8 @@ pub mod theme;
 pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
-        Button, Card, Component, Image, ImageFit, ImageSource, MenuList, Mikui, ScrollArea, Text,
-        TextField, TextureHandle, View,
+        Badge, BadgeSize, BadgeVariant, Button, Card, Component, Image, ImageFit, ImageSource,
+        MenuList, Mikui, ScrollArea, Text, TextField, TextureHandle, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half

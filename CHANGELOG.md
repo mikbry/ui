@@ -7,6 +7,43 @@ breaking changes can land on minor bumps).
 
 ## [Unreleased]
 
+### Added
+- **`Badge` finished to 3/3 backends (#580, P0 of the shadcn/ui coverage
+  review, #276/#577).** `mikui-wgpu`'s `"badge"` `NodeKind::Custom` node
+  (`bridge::builtins::BadgeRenderer`, #192) had no `mikui-web`/
+  `mikui-console` counterpart — a declarative `Badge` only ever rendered on
+  wgpu. `mikui_core::components::Badge` is now the cross-platform builder
+  (`.variant(BadgeVariant::...)`/`.size(BadgeSize::...)`/`.class(...)`),
+  lowering to that *exact same* `"badge"` schema (`label`/`variant`/`size`)
+  rather than a new mechanism, so `examples/atoms-on-wgpu`'s existing
+  `tree.push_custom(parent, "badge", json!({...}), "")` call sites and
+  `BadgeRenderer` are unchanged. Like `MenuList` (#580's own template),
+  `Badge` lowers through `NodeKind::Custom` rather than a dedicated
+  `NodeKind` variant — `NodeKind` is not `#[non_exhaustive]`, so a new
+  built-in variant would break every backend's exhaustive match; `Custom`
+  is the designated extension point (`NodeKind`'s own doc, `MenuList`'s).
+  No new `mikui-core::headless` module: a badge is non-interactive
+  (construction-time data only), so there is no interaction state to
+  extract. `mikui-web` special-cases `"badge"` in `render_node` (ahead of
+  the `WebRendererRegistry` dispatch, so it can merge the author's own
+  `class` the way `.card`/`.scroll-area` do) and emits a `<span
+  class="badge badge-{variant}[ badge-sm]">`; variant/size color recipes
+  are an application-level CSS concern, same as `.btn`/`.btn-{variant}`.
+  `mikui-console` adds a non-interactive `Line::Badge` row (no
+  `Selectable` — same as `Line::Image`'s own stub), rendered as a
+  `(label)` chip colored by variant (filled for `Default`/`Destructive`/
+  `Secondary`, plain for `Outline`/`Ghost`, underlined blue for `Link`).
+  Dialog, Toast, Tooltip, Menu/Dropdown, Switch/Toggle, Slider, and Toggle
+  Group — the rest of #580's P0 tier — are deferred to follow-up issues:
+  Dialog/Tooltip/Menu/Toast need #271's shared overlay/dismissal contract
+  first (the issue's own "coordinate with that issue" note); Switch/
+  Toggle, Slider, and Toggle Group have headless (`mikui_core::headless`)
+  logic and standalone wgpu scene-primitives already, but — unlike
+  `Badge`/`Dot`/`Tooltip` — have *no* `AppTree`/`NodeKind::Custom` wiring
+  on any backend yet (wgpu included), so finishing them is new
+  tree-integration work on all three backends, not a web/console backfill
+  of an existing wgpu schema.
+
 ### Changed
 - **`native-showcase` now renders `examples/shadcn-parity`'s own canonical
   `canvas_root()` fixture (#570), not `examples/showcase-common`'s separate

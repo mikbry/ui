@@ -69,6 +69,32 @@ fn card_and_disabled_button_lower_into_runtime_correctly() {
 }
 
 #[test]
+fn badge_lowers_into_runtime_as_a_custom_badge_node() {
+    // #580: `mikui-web`'s DOM construction (`render_node`'s "badge"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering it consumes is host-runnable, same as every other case
+    // above.
+    let core = mikui_core::components::Mikui::new().child(
+        Badge::new("v1.0")
+            .variant(BadgeVariant::Destructive)
+            .size(BadgeSize::Sm),
+    );
+
+    let mut badges = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "badge" {
+                badges += 1;
+                assert_eq!(props["label"], serde_json::json!("v1.0"));
+                assert_eq!(props["variant"], serde_json::json!("destructive"));
+                assert_eq!(props["size"], serde_json::json!("sm"));
+            }
+        }
+    }
+    assert_eq!(badges, 1);
+}
+
+#[test]
 fn text_field_lowers_into_runtime_with_its_props() {
     // #312: exercised through the same lowering path `render_tree`
     // consumes — DOM construction itself needs a real browser (see the

@@ -255,6 +255,20 @@ fn render_node(
         NodeKind::Button(b) => render_button(tree, node, b, document, owner)?,
         NodeKind::TextField(f) => render_text_field(node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
+        // `"badge"` (#580) is special-cased here, before the registry
+        // dispatch below, for the same reason `render_button`/`render_image`
+        // are hard-wired rather than going through `WebRendererRegistry`:
+        // this closure needs `node` itself (to merge the author's own
+        // `class`, matching `.card`/`.scroll-area`'s "preserve user classes"
+        // treatment above) which `CustomWebRenderable::render_custom`'s
+        // public signature does not carry. It is still a plain
+        // `NodeKind::Custom` node on the wire — `mikui_core::components::
+        // Badge` lowers to the exact same `"badge"` schema
+        // `mikui_wgpu::bridge::builtins::BadgeRenderer` already parses
+        // (#192), so this is `mikui-web`'s half of #580, not a new schema.
+        NodeKind::Custom { type_name, props } if type_name == "badge" => {
+            render_badge(node, props, document)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -263,6 +277,60 @@ fn render_node(
         }
     };
     Ok(element)
+}
+
+/// Render a `"badge"` `NodeKind::Custom` node (#580) as a `<span>` carrying
+/// semantic class names — `badge badge-{variant}[ badge-sm]`, mirroring the
+/// `.btn`/`.btn-{variant}` convention [`render_button`] already
+/// establishes. Like `Button`'s own variant colors, the actual chrome is an
+/// application-level CSS concern (see `examples/shadcn-parity/mikui.css`'s
+/// `.btn-primary` etc.) rather than something `DEFAULT_COMPONENT_CSS`
+/// ships — `crates/web/styles.css` only carries *structural* opt-in
+/// defaults (`.card`, `.text-field`, …), never per-variant color recipes.
+/// A badge has no children (same leaf shape as `mikui_wgpu::components::
+/// badge`), so this never recurses.
+fn render_badge(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    let label = props
+        .get("label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("badge");
+    let variant = props
+        .get("variant")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    let size = props
+        .get("size")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+
+    let variant_class = match variant {
+        "destructive" => "badge-destructive",
+        "outline" => "badge-outline",
+        "secondary" => "badge-secondary",
+        "ghost" => "badge-ghost",
+        "link" => "badge-link",
+        // Unknown variant strings fall back to "default", mirroring
+        // `mikui_wgpu::bridge::builtins::badge_variant`'s own fallback.
+        _ => "badge-default",
+    };
+
+    let mut class = format!("badge {variant_class}");
+    if size == "sm" {
+        class.push_str(" badge-sm");
+    }
+    if !node.class.raw().is_empty() {
+        class.push(' ');
+        class.push_str(node.class.raw());
+    }
+
+    let el = document.create_element("span")?;
+    el.set_class_name(&class);
+    el.set_text_content(Some(label));
+    Ok(el)
 }
 
 fn render_button(

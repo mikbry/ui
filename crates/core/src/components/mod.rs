@@ -38,6 +38,7 @@ use std::collections::HashMap;
 
 use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
+pub mod badge;
 pub mod button;
 pub mod card;
 pub mod image;
@@ -47,6 +48,7 @@ pub mod text;
 pub mod text_field;
 pub mod view;
 
+pub use badge::*;
 pub use button::*;
 pub use card::*;
 pub use image::*;
@@ -127,6 +129,7 @@ impl LoweringRegistry {
         reg.register::<TextField>();
         reg.register::<Image>();
         reg.register::<MenuList>();
+        reg.register::<Badge>();
         reg
     }
 

@@ -173,6 +173,48 @@ pub enum Line {
         page: usize,
         total_pages: usize,
     },
+    /// Console-native rendering of a `"badge"` `NodeKind::Custom` node
+    /// (#580) — `mikui_core::components::Badge` lowers to the exact same
+    /// schema `mikui_wgpu::bridge::builtins::BadgeRenderer` already parses
+    /// (#192); this is `mikui-console`'s half of finishing it to 3/3
+    /// backends. Non-interactive (no `Selectable` entry, same as
+    /// `Line::Image`) — a badge carries no focus/activation state. `size`
+    /// is parsed from the node's props but otherwise unused here: the
+    /// terminal has no font-size concept, same call `Button`/`Text`
+    /// already make for their own variant/size axes.
+    Badge {
+        label: String,
+        variant: ConsoleBadgeVariant,
+    },
+}
+
+/// Visual flavour of a [`Line::Badge`] row — mirrors
+/// `mikui_wgpu::theme::BadgeVariant` one-for-one (see
+/// `mikui_core::components::BadgeVariant`'s own doc for why every backend
+/// gets its own copy of this enum rather than a shared one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleBadgeVariant {
+    Default,
+    Destructive,
+    Outline,
+    Secondary,
+    Ghost,
+    Link,
+}
+
+/// Parse a `"badge"` node's `variant` prop string into a
+/// [`ConsoleBadgeVariant`], falling back to `Default` for an absent or
+/// unrecognized value — mirrors
+/// `mikui_wgpu::bridge::builtins::badge_variant`'s own fallback exactly.
+fn console_badge_variant(s: Option<&str>) -> ConsoleBadgeVariant {
+    match s.unwrap_or("default") {
+        "destructive" => ConsoleBadgeVariant::Destructive,
+        "outline" => ConsoleBadgeVariant::Outline,
+        "secondary" => ConsoleBadgeVariant::Secondary,
+        "ghost" => ConsoleBadgeVariant::Ghost,
+        "link" => ConsoleBadgeVariant::Link,
+        _ => ConsoleBadgeVariant::Default,
+    }
 }
 
 /// The console's view of a `ScrollArea`'s live scroll state (#337) — host-
@@ -359,6 +401,9 @@ fn walk_children(
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
                 push_menu_list_lines(props, layout, selectables);
             }
+            NodeKind::Custom { type_name, props } if type_name == "badge" => {
+                push_badge_line(props, layout);
+            }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
                 // unrecognized custom node has no built-in console
@@ -498,10 +543,25 @@ fn push_menu_list_lines(
     layout.push(Line::Spacer);
 }
 
+/// Push one [`Line::Badge`] row for a `"badge"` `NodeKind::Custom` node
+/// (#580). Non-interactive — unlike [`push_menu_list_lines`], this never
+/// touches `selectables`.
+fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>) {
+    let label = props
+        .get("label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("badge")
+        .to_string();
+    let variant = console_badge_variant(props.get("variant").and_then(|v| v.as_str()));
+    layout.push(Line::Badge { label, variant });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_core::components::{Button, MenuList, Mikui, Text, TextField, View};
+    use mikui_core::components::{
+        Badge, BadgeVariant, Button, MenuList, Mikui, Text, TextField, View,
+    };
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -600,6 +660,49 @@ mod tests {
         assert!(
             node.is_some(),
             "the carried NodeId must resolve in the tree"
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_badge_line_with_no_selectable() {
+        // #580: a badge is non-interactive — it must never add a
+        // `Selectable`, same as `Line::Image`'s own stub.
+        let app = Mikui::new().child(Badge::new("v1.0").variant(BadgeVariant::Destructive));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(
+            layout,
+            vec![Line::Badge {
+                label: "v1.0".to_string(),
+                variant: ConsoleBadgeVariant::Destructive,
+            }]
+        );
+    }
+
+    #[test]
+    fn badge_with_an_unrecognized_variant_falls_back_to_default() {
+        // Mirrors `mikui_wgpu::bridge::builtins::badge_variant`'s own
+        // fallback for a malformed/legacy prop value.
+        let mut layout = Vec::new();
+        push_badge_line(
+            &serde_json::json!({"label": "x", "variant": "nonsense"}),
+            &mut layout,
+        );
+        assert_eq!(
+            layout,
+            vec![Line::Badge {
+                label: "x".to_string(),
+                variant: ConsoleBadgeVariant::Default,
+            }]
         );
     }
 
