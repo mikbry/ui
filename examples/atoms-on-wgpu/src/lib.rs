@@ -24,7 +24,7 @@ use serde_json::json;
 #[cfg(feature = "slug")]
 const LATO_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
 
-/// Register [`LATO_TTF`] on a fresh [`mikui_text::CompositeTextSystem`] and
+/// Register `LATO_TTF` on a fresh [`mikui_text::CompositeTextSystem`] and
 /// return the [`mikui_text::FontId`] it was minted as (#165). Factored out of
 /// `main` so both `src/main.rs`'s `main` and `mod tests` below (plus
 /// `wgpu-screenshot`'s `atoms-slug-screenshot` binary, #604) exercise the
