@@ -177,7 +177,12 @@ breaking changes can land on minor bumps).
   every other backend's activation path still agree by construction.
   Click-driven only for `SegmentedSelect` (no arrow-key roving tabindex
   yet), the same scope `render_toggle`'s click-only wiring already
-  keeps.
+  keeps. Unlike `render_toggle`'s native checkbox, a `role="radio"`
+  button has no native checked state of its own, and `mikui-web`'s DOM
+  mode has no tree-driven re-render yet (`Mikui::run`'s own module doc:
+  "full re-render is a Sprint 5+ follow-up") — so each option's
+  `onclick` updates every sibling's `aria-checked` directly, rather
+  than relying on a redraw that doesn't happen yet.
 - **`Slider`/`SegmentedSelect` finished on `mikui-console` (#580/#598).**
   New `ConsoleSlider`/`ConsoleSegmentedSelect` projections and
   `Line::Slider`/`Line::SegmentedSelect` rows, same shape as `ConsoleToggle`/

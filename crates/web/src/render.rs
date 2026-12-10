@@ -529,6 +529,17 @@ fn sync_slider(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32, new_va
 /// multi-select `aria-pressed` toggle-button group). Click-driven only
 /// (no arrow-key roving tabindex yet), same scope `render_toggle`'s
 /// click-only web wiring keeps.
+///
+/// `mikui-web`'s DOM mode has no tree-driven re-render yet (`Mikui::run`'s
+/// own module doc: "full re-render is a Sprint 5+ follow-up") — unlike
+/// `render_toggle`'s native checkbox, which flips its own `checked` state
+/// without any help, a `role="radio"` button has no native checked state
+/// of its own. So each option's `onclick` updates every sibling's
+/// `aria-checked` directly (via the shared `buttons` list below) rather
+/// than relying on a redraw that doesn't happen yet — the new value is
+/// always just the clicked option's own index, since `segmented_select::
+/// select` always writes the exact index it's given (clamped, but every
+/// index here is already in range).
 fn render_segmented_select(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -555,6 +566,7 @@ fn render_segmented_select(
     group.set_class_name(&class);
     group.set_attribute("role", "radiogroup")?;
 
+    let mut buttons = Vec::with_capacity(options.len());
     for (option_index, option) in options.iter().enumerate() {
         let button = document
             .create_element("button")?
@@ -572,19 +584,27 @@ fn render_segmented_select(
             },
         )?;
         button.set_disabled(disabled);
+        group.append_child(&button)?;
+        buttons.push(button);
+    }
 
-        if !disabled {
+    if !disabled {
+        let buttons = Rc::new(buttons);
+        for (option_index, button) in buttons.iter().enumerate() {
             let owner = Rc::clone(owner);
+            let buttons = Rc::clone(&buttons);
             let node_index = id.index();
             let node_generation = id.generation();
             let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
                 sync_segmented_select(&owner, node_index, node_generation, option_index);
+                for (i, sibling) in buttons.iter().enumerate() {
+                    let checked = if i == option_index { "true" } else { "false" };
+                    let _ = sibling.set_attribute("aria-checked", checked);
+                }
             }) as Box<dyn FnMut(_)>);
             button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
             onclick.forget();
         }
-
-        group.append_child(&button)?;
     }
 
     Ok(group)
@@ -594,6 +614,9 @@ fn render_segmented_select(
 /// `"segmented_select"` node at `(index, generation)` in `owner`, then
 /// fire whichever action it returns — the `onclick` half of
 /// [`render_segmented_select`]'s write-back, mirroring [`sync_toggle`].
+/// The visual `aria-checked` update is the caller's own responsibility
+/// (see [`render_segmented_select`]'s doc for why) — this only drives the
+/// tree write-back and action firing.
 fn sync_segmented_select(
     owner: &Rc<RefCell<AppTree>>,
     index: u32,
