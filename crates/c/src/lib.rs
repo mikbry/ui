@@ -623,6 +623,65 @@ pub unsafe extern "C" fn mikui_app_register_callback(
     })
 }
 
+/// Look up `id` in `app_ref.callbacks` and invoke the stored foreign
+/// callback. Shared by [`mikui_app_fire_action`] (explicit, host-driven
+/// firing) and the `ActionRegistry` remote-fire hook
+/// [`mikui_app_run_console`] installs (#562), so a real interactive
+/// dispatch through the console loop reaches the same foreign callback a
+/// direct `mikui_app_fire_action` call does.
+///
+/// Scoped so the `callbacks` borrow is dropped before `func` runs below —
+/// `func` is the host's callback, which may re-enter mikui (e.g.
+/// `mikui_app_remove_node` on its own button, the delete-row pattern).
+/// `func`/`user_data` are both `Copy` (a fn pointer and a raw pointer), so
+/// copying them out of the borrow costs nothing.
+fn invoke_foreign_callback(app_ref: &MikuiApp, id: MikuiActionId) -> MikuiResult {
+    let (func, user_data) = {
+        let callbacks = app_ref.callbacks.borrow();
+        let Some(slot) = callbacks.get(id.index as usize) else {
+            return MikuiResult::error(MikuiErrorCode::MikuiInvalidParameter, "Unknown action id");
+        };
+        let Some(cb) = slot else {
+            return MikuiResult::error(MikuiErrorCode::MikuiInvalidParameter, "Action id is empty");
+        };
+        if cb.generation != id.generation {
+            return MikuiResult::error(MikuiErrorCode::MikuiInvalidParameter, "Action id is stale");
+        }
+        (cb.func, cb.user_data)
+    };
+    func(user_data);
+    MikuiResult::success()
+}
+
+/// Install the hook that routes a live *remote* action's
+/// `ActionRegistry::fire` dispatch — the exact call a real interactive
+/// activation makes (`mikui_console`'s `activate_selected`, and the
+/// web/wgpu equivalents) — to this binding's own foreign-callback table via
+/// [`invoke_foreign_callback`] (#562). Must run before the tree holding the
+/// registry moves anywhere (e.g. [`mikui_app_run_console`]'s `mem::replace`
+/// into the console loop) so the hook travels with it.
+///
+/// `app` is a raw pointer rather than a borrow so the closure it installs
+/// doesn't need to hold one: it stays valid as long as the caller doesn't
+/// free `app` while the hook can still fire. True for `mikui_app_run_console`
+/// (its blocking `console.run()` keeps `app` alive by contract) and for this
+/// function's own `#[cfg(test)]` callers below, which free `app` only after
+/// they're done firing through it.
+fn install_remote_console_hook(app: *const MikuiApp) {
+    // SAFETY: caller guarantees `app` is non-null and was produced by
+    // `mikui_app_new`.
+    let app_ref = unsafe { &*app };
+    app_ref
+        .tree
+        .borrow_mut()
+        .actions_mut()
+        .set_remote_hook(move |id: ActionId| {
+            // SAFETY: see this function's own doc.
+            let app_ref = unsafe { &*app };
+            let _ = invoke_foreign_callback(app_ref, id.into());
+        });
+}
+
 /// Fire a registered callback. Useful for test harnesses; the actual UI
 /// fires callbacks via the renderer (console / web / wgpu) when a button
 /// is pressed.
@@ -640,15 +699,12 @@ pub unsafe extern "C" fn mikui_app_fire_action(
         }
         // SAFETY: caller guarantees `app` was produced by `mikui_app_new`.
         let app_ref = unsafe { &*app };
-        // Consult the runtime registry first, and drop this borrow before
-        // invoking the callback below (#83): `sweep_stale_callbacks`
+        // Consult the runtime registry first (#83): `sweep_stale_callbacks`
         // clears this binding's own table on removal, but only from
         // `mikui_app_remove_node` — asking the registry directly here is
         // what actually rejects a stale id if this ever runs without that
         // sweep having happened (e.g. a future caller that frees a node
-        // through a path that skips it). Scoping the borrow also means a
-        // callback that re-enters the tree (another `mikui_app_*` call)
-        // does not hit an already-borrowed `RefCell` panic.
+        // through a path that skips it).
         let is_live = app_ref.tree.borrow().actions().contains(id.into());
         if !is_live {
             return MikuiResult::error(
@@ -656,35 +712,7 @@ pub unsafe extern "C" fn mikui_app_fire_action(
                 "Action id is stale or removed",
             );
         }
-        // Scoped so the `callbacks` borrow is dropped before `func` runs
-        // below — `func` is the host's callback, which may re-enter mikui
-        // (e.g. `mikui_app_remove_node` on its own button, the delete-row
-        // pattern). `func`/`user_data` are both `Copy` (a fn pointer and a
-        // raw pointer), so copying them out of the borrow costs nothing.
-        let (func, user_data) = {
-            let callbacks = app_ref.callbacks.borrow();
-            let Some(slot) = callbacks.get(id.index as usize) else {
-                return MikuiResult::error(
-                    MikuiErrorCode::MikuiInvalidParameter,
-                    "Unknown action id",
-                );
-            };
-            let Some(cb) = slot else {
-                return MikuiResult::error(
-                    MikuiErrorCode::MikuiInvalidParameter,
-                    "Action id is empty",
-                );
-            };
-            if cb.generation != id.generation {
-                return MikuiResult::error(
-                    MikuiErrorCode::MikuiInvalidParameter,
-                    "Action id is stale",
-                );
-            }
-            (cb.func, cb.user_data)
-        };
-        func(user_data);
-        MikuiResult::success()
+        invoke_foreign_callback(app_ref, id)
     })
 }
 
@@ -714,6 +742,18 @@ pub unsafe extern "C" fn mikui_app_run_console(app: *mut MikuiApp) -> MikuiResul
         }
         #[cfg(feature = "console")]
         {
+            // #562: a registered foreign callback has no local closure in
+            // the runtime's own `ActionRegistry` (it's a `register_remote`
+            // slot — this binding's own `callbacks` table is where the
+            // real function pointer lives). The console loop fires every
+            // action through `ActionRegistry::fire`, which silently
+            // no-ops for a remote slot unless a hook is installed; install
+            // one *before* the tree below moves into the console, so it
+            // travels with it and real Enter/Space activation reaches
+            // `invoke_foreign_callback` the same way an explicit
+            // `mikui_app_fire_action` call already does. Installed before
+            // taking the `&mut *app` borrow just below, not alongside it.
+            install_remote_console_hook(app);
             // SAFETY: caller guarantees `app` was produced by `mikui_app_new`.
             let app_ref = unsafe { &mut *app };
             // Move the tree out of the MikuiApp; the binding cannot be reused
@@ -899,6 +939,74 @@ mod tests {
             let result = mikui_app_fire_action(app, id);
             assert!(matches!(result.code, MikuiErrorCode::MikuiSuccess));
             assert_eq!(counter.get(), 1);
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn remote_console_hook_routes_action_registry_fire_to_the_foreign_callback() {
+        // #562 regression: a registered foreign callback must fire through
+        // `ActionRegistry::fire` — the exact dispatch a real interactive
+        // activation uses (`mikui_console::Mikui::activate_selected`'s
+        // `self.core.tree().actions().fire(action_id)`, and the web/wgpu
+        // equivalents), not only through the `mikui_app_fire_action`
+        // test-harness bypass `handle_callback_round_trip` above exercises.
+        // `install_remote_console_hook` is the exact helper
+        // `mikui_app_run_console` calls before handing the tree to the
+        // console loop; this test calls it directly and then fires
+        // through the registry itself — zero console/terminal involved,
+        // matching this codebase's own pattern for testing one layer below
+        // a blocking interactive loop (see
+        // `mikui_console::high_level::tests::
+        // menu_list_input_moves_the_rendered_highlight_and_confirms`).
+        //
+        // Before this fix, `ActionRegistry::fire` silently no-opped for a
+        // remote (FFI-registered) action id — the foreign callback only
+        // ever ran via the `mikui_app_fire_action` bypass, never through
+        // real Enter/Space console dispatch.
+        unsafe {
+            extern "C" fn cb(data: *mut c_void) {
+                let cell = data as *const std::cell::Cell<u32>;
+                let c = unsafe { &*cell };
+                c.set(c.get() + 1);
+            }
+
+            let counter = std::cell::Cell::new(0u32);
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let action =
+                mikui_app_register_callback(app, Some(cb), (&counter) as *const _ as *mut c_void);
+            let class = CString::new("").unwrap();
+            let label = CString::new("ok").unwrap();
+            let button = mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                class.as_ptr(),
+                action,
+            );
+            assert_ne!(button, invalid_node());
+
+            install_remote_console_hook(app);
+
+            // SAFETY: `app` was produced by `mikui_app_new` and is still
+            // live; this is the same `self.core.tree().actions().fire(...)`
+            // call `activate_selected` makes on Enter/Space.
+            let app_ref = &*app;
+            let ctx = app_ref.tree.borrow().actions().fire(action.into());
+            assert!(
+                !ctx.is_dirty(),
+                "a remote hook has no RuntimeCtx to populate"
+            );
+            assert_eq!(
+                counter.get(),
+                1,
+                "ActionRegistry::fire must route a live remote action to \
+                 the installed hook, which must in turn invoke the \
+                 foreign callback"
+            );
 
             mikui_app_free(app);
         }

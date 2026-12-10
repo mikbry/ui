@@ -108,10 +108,15 @@ int main() {
 - **`App::viewChild(parent, className)`**: Append a view under `parent`.
 - **`App::textChild(parent, content, variant, className)`**: Append text.
 - **`App::buttonChild(parent, label, variant, className, onPress)`**: Append an enabled button (original six-argument C ABI). Pass `mikui::kNoAction` for no callback.
-- **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`. `App` owns the callable for its own lifetime.
+- **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`. `App` owns the callable for its own lifetime. The callback fires both through `App::fireAction` and through real console-driven activation (Enter/Space on the button it's attached to) — the latter previously never reached a C++-registered callback at all (#562).
 - **`App::fireAction(id)`**: Fire a registered callback directly, without driving the console — for tests/harnesses (mirrors `mikui_app_fire_action`).
 - **`App::runConsole()`**: Start the real interactive console backend (Sprint 4 restored — pre-Sprint-4 round-7 shipped a stub).
 - **`App::snapshotJson()`**: Canonical JSON snapshot of the tree (parity test fixture).
+
+A callback that throws is caught at the FFI boundary (a C++ exception can
+never safely cross into Rust) and rethrown by whichever of
+`App::fireAction`/`App::runConsole` invoked it, once that call returns —
+wrap the call site in a normal `try`/`catch` (#562).
 
 `App` is the move-only RAII type — its constructor/destructor manage the
 underlying `MikuiApp*` whether an instance lives on the stack or behind a

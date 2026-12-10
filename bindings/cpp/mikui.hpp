@@ -5,6 +5,7 @@
 // landed. Include the generated header instead.
 #include "../../crates/c/include/mikui.h"
 
+#include <exception>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -104,8 +105,12 @@ public:
 
     // Move-only.
     App(App&& other) noexcept
-        : app_(other.app_), callbacks_(std::move(other.callbacks_)) {
+        : app_(other.app_),
+          callbacks_(std::move(other.callbacks_)),
+          pending_exception_(std::move(other.pending_exception_)) {
         other.app_ = nullptr;
+        other.pending_exception_ = nullptr;
+        rebindCallbackOwners();
     }
     App& operator=(App&& other) noexcept {
         if (this != &other) {
@@ -114,7 +119,10 @@ public:
             }
             app_ = other.app_;
             callbacks_ = std::move(other.callbacks_);
+            pending_exception_ = std::move(other.pending_exception_);
             other.app_ = nullptr;
+            other.pending_exception_ = nullptr;
+            rebindCallbackOwners();
         }
         return *this;
     }
@@ -159,7 +167,7 @@ public:
     /// keep in sync (the prior scheme set no such state, so a registered
     /// callback could never actually fire).
     MikuiActionId registerCallback(std::function<void()> fn) {
-        auto owned = std::make_unique<std::function<void()>>(std::move(fn));
+        auto owned = std::make_unique<CallbackEntry>(CallbackEntry{this, std::move(fn)});
         MikuiActionId id = mikui_app_register_callback(app_, &trampoline, owned.get());
         callbacks_.push_back(std::move(owned));
         return id;
@@ -168,11 +176,19 @@ public:
     /// Fire a registered callback directly, without driving the
     /// interactive console — mirrors `mikui_app_fire_action`, which the C
     /// header documents as existing for test harnesses.
-    void fireAction(MikuiActionId id) { checkResult(mikui_app_fire_action(app_, id)); }
+    void fireAction(MikuiActionId id) {
+        MikuiResult result = mikui_app_fire_action(app_, id);
+        rethrowPendingCallbackException();
+        checkResult(result);
+    }
 
     /// Run the real interactive console backend (Sprint 4 restored
     /// the actual backend invocation; the round-7 stub `println` is gone).
-    void runConsole() { checkResult(mikui_app_run_console(app_)); }
+    void runConsole() {
+        MikuiResult result = mikui_app_run_console(app_);
+        rethrowPendingCallbackException();
+        checkResult(result);
+    }
 
     /// Canonical JSON snapshot of the current tree — what the parity
     /// tests compare against the Rust reference.
@@ -200,18 +216,67 @@ private:
         }
     }
 
+    /// A registered callable plus a back-pointer to the owning `App`, so
+    /// `trampoline` — a bare C function pointer with no capture — has
+    /// somewhere to stash an exception it catches.
+    struct CallbackEntry {
+        App* app;
+        std::function<void()> fn;
+    };
+
+    /// Moving an `App` moves `callbacks_` (a vector of `unique_ptr`s, so
+    /// each `CallbackEntry`'s address — the `user_data` already handed to
+    /// `mikui_app_register_callback` — stays valid), but every entry's
+    /// `app` back-pointer still targets the old `App` object's address.
+    /// Re-point them at `this` after each move so `trampoline` stashes a
+    /// thrown exception on the `App` instance actually still alive.
+    void rebindCallbackOwners() {
+        for (auto& entry : callbacks_) {
+            entry->app = this;
+        }
+    }
+
+    /// Rethrow a callback exception `trampoline` caught during the most
+    /// recent `fireAction`/`runConsole` call, if any. Must be called right
+    /// after that Rust call returns and before `checkResult` — a thrown
+    /// callback is the real error; the `MikuiResult` the FFI call returns
+    /// alongside it is `MikuiSuccess` (Rust has no idea the callback
+    /// threw). If more than one callback throws during a single
+    /// `runConsole()` session (which can run many actions before
+    /// returning), only the most recent exception survives to be
+    /// rethrown here — same best-effort tradeoff the Rust side's own
+    /// panic-recovery path (`ffi_guard`) makes for Rust panics.
+    void rethrowPendingCallbackException() {
+        if (pending_exception_) {
+            std::exception_ptr ex = std::move(pending_exception_);
+            pending_exception_ = nullptr;
+            std::rethrow_exception(ex);
+        }
+    }
+
     static void trampoline(void* user_data) {
-        // `user_data` is the `std::function<void()>*` `registerCallback`
-        // handed to `mikui_app_register_callback` — the same pointer this
-        // `App` instance still owns in `callbacks_`.
-        auto* fn = static_cast<std::function<void()>*>(user_data);
-        if (fn && *fn) {
-            (*fn)();
+        // `user_data` is the `CallbackEntry*` `registerCallback` handed to
+        // `mikui_app_register_callback` — the same pointer this `App`
+        // instance still owns in `callbacks_`.
+        auto* entry = static_cast<CallbackEntry*>(user_data);
+        if (!entry || !entry->fn) {
+            return;
+        }
+        try {
+            entry->fn();
+        } catch (...) {
+            // A C++ exception must never unwind across this `extern "C"`
+            // boundary into Rust — Rust cannot catch a foreign exception
+            // and the process aborts. Capture it instead; the next
+            // `fireAction`/`runConsole` return rethrows it on the C++
+            // side via `rethrowPendingCallbackException`.
+            entry->app->pending_exception_ = std::current_exception();
         }
     }
 
     MikuiApp* app_;
-    std::vector<std::unique_ptr<std::function<void()>>> callbacks_;
+    std::vector<std::unique_ptr<CallbackEntry>> callbacks_;
+    std::exception_ptr pending_exception_;
 };
 
 /// Convenience factory, equivalent to `std::make_unique<App>()`. `App`

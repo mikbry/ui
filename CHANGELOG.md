@@ -17,23 +17,42 @@ breaking changes can land on minor bumps).
   library is still `mikui_c` (`-lmikui_c`); only the checked-in header's filename and include guard
   (`MIKUI_C_H` → `MIKUI_H`) changed. Every `#include` across the C/C++ examples, `bindings/README.md`,
   the root `README.md`, and the `cbindgen-header-clean` CI job is updated to match.
-- **`bindings/cpp/mikui.hpp`'s `App::registerCallback` callbacks could never actually fire.** The
-  trampoline it passed to `mikui_app_register_callback` looked up the registered `App` instance through a
-  thread-local "current app" pointer that nothing ever set, so every callback silently no-opped — including
-  the button-press handlers wired up in `examples/cpp-example/main.cpp` and the root README's/`bindings/
-  README.md`'s Qt-comparison snippet. Fixed by heap-allocating each `std::function<void()>` and passing its
-  own address straight through as the C binding's `user_data`, matching the ownership contract
-  `mikui_app_register_callback` already documents; no lookup table or thread-local state needed. Also adds
-  `App::fireAction(id)`, mirroring `mikui_app_fire_action`, so this path has a direct regression test
-  (`crates/c/tests/cpp_wrapper.cpp`) instead of only being exercised through the interactive console.
+- **`bindings/cpp/mikui.hpp`'s `App::registerCallback` callbacks could never actually fire — in two
+  independent ways, both fixed here (#562):**
+  1. Its `trampoline` looked up the registering `App` instance through a thread-local "current app"
+     pointer that nothing ever set, so every callback silently no-opped — including the button-press
+     handlers wired up in `examples/cpp-example/main.cpp` and the root README's/`bindings/README.md`'s
+     Qt-comparison snippet. Fixed by heap-allocating each `std::function<void()>` and passing its own
+     address straight through as the C binding's `user_data`, matching the ownership contract
+     `mikui_app_register_callback` already documents; no lookup table or thread-local state needed.
+  2. Even with (1) fixed, a callback registered via the C ABI (`mikui_app_register_callback`, a
+     `register_remote()` action with no local `ActionRegistry` closure) still never fired through *real*
+     interactive dispatch — only `mikui_app_fire_action`'s explicit test-harness bypass reached it.
+     `mikui_console`'s `activate_selected` (what Enter/Space actually calls) fires through
+     `ActionRegistry::fire`, which silently no-opped for a remote slot by design; the binding's own
+     foreign-callback table lives on `MikuiApp`, which the console loop never sees once
+     `mikui_app_run_console` moves the `AppTree` into it. Fixed in `mikui_runtime::ActionRegistry` with a
+     `set_remote_hook` a binding can install before its tree moves anywhere; `mikui_app_run_console`
+     installs one routing to the same `invoke_foreign_callback` helper `mikui_app_fire_action` now shares.
+     `mikui-py` has the identical gap and is not fixed here (out of scope for this PR).
+  3. A C++ callback that throws must not cross the `extern "C"` boundary into Rust — Rust cannot catch a
+     foreign exception and the process aborts. `trampoline` now catches and stashes it; `App::fireAction`/
+     `App::runConsole` rethrow it on the C++ side once the Rust call that invoked it returns.
 
-  Scope decision (#562): the issue that reported this also claimed `mikui.hpp` was "missing entirely" —
-  it already existed (added alongside the mkui→mikui rename, see below) but had the dead-callback bug
-  above. `mikui.hpp`'s `App` is the RAII type (constructor/destructor manage the `MikuiApp*` handle
-  regardless of storage); `mikui::createApp()` is kept as a `std::make_unique<App>()` convenience factory,
-  matching every existing example/doc snippet rather than rewriting them. `mikui_app_scroll_area_child`
-  and `mikui_app_remove_node` still have no `App` wrapper — deferred to a follow-up issue rather than
-  expanding this fix's scope.
+  Regression coverage: `mikui_runtime::actions::tests` gets direct unit tests for `set_remote_hook`/`fire`;
+  `mikui-c`'s own test suite gets `remote_console_hook_routes_action_registry_fire_to_the_foreign_callback`,
+  which calls the exact helper `mikui_app_run_console` uses and then fires through `ActionRegistry::fire`
+  itself (the real dispatch path, not the `mikui_app_fire_action` bypass) with no terminal involved — the
+  same one-layer-below-`run()` pattern `mikui_console`'s own existing tests already use.
+  `crates/c/tests/cpp_wrapper.cpp` gets a callback that throws, asserting it's caught at the `fireAction`
+  call site rather than aborting, and that the `App` is still usable afterward.
+
+  Scope decision: the issue that reported this also claimed `mikui.hpp` was "missing entirely" — it
+  already existed (added alongside the mkui→mikui rename, see below) but had the bugs above. `mikui.hpp`'s
+  `App` is the RAII type (constructor/destructor manage the `MikuiApp*` handle regardless of storage);
+  `mikui::createApp()` is kept as a `std::make_unique<App>()` convenience factory, matching every existing
+  example/doc snippet rather than rewriting them. `mikui_app_scroll_area_child` and `mikui_app_remove_node`
+  still have no `App` wrapper — deferred to a follow-up issue rather than expanding this fix's scope.
 
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,

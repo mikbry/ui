@@ -1,11 +1,18 @@
 // Compile and run against the generated header and built library; see
 // bindings/README.md. Exercises `bindings/cpp/mikui.hpp`'s `App` end to
-// end, including the registerCallback/fireAction round trip that the
-// pre-#562 trampoline never actually wired up (a registered callback
-// could never fire — this test is the regression guard for that fix).
+// end, including:
+//   - the registerCallback/fireAction round trip that the pre-#562
+//     trampoline never actually wired up (a registered callback could
+//     never fire);
+//   - a callback that throws: the pre-fix trampoline let the exception
+//     unwind across the `extern "C"` boundary into Rust, which aborts the
+//     process (Rust cannot catch a foreign exception) — this must instead
+//     surface as an ordinary C++ exception at the `fireAction`/`runConsole`
+//     call site.
 #include "../../../bindings/cpp/mikui.hpp"
 
 #include <cassert>
+#include <stdexcept>
 #include <string>
 
 int main() {
@@ -49,6 +56,28 @@ int main() {
     assert(json.find("\"disabled\":true") != std::string::npos);
 
     assert(!mikui::App::version().empty());
+
+    // A callback that throws must not abort the process: the trampoline
+    // catches it and `fireAction` rethrows it here, on the C++ side, once
+    // the Rust FFI call that invoked it has returned.
+    auto on_throw = app->registerCallback(
+        []() { throw std::runtime_error("callback blew up"); });
+    auto throw_button = app->buttonChild(container, "Throws", mikui::ButtonVariant::Destructive,
+                                          "", on_throw);
+    assert(throw_button.valid());
+    bool caught = false;
+    try {
+        app->fireAction(on_throw);
+    } catch (const std::runtime_error& e) {
+        caught = true;
+        assert(std::string(e.what()) == "callback blew up");
+    }
+    assert(caught);
+
+    // The App must still be usable after recovering from a callback
+    // exception — the pending-exception slot was cleared, not left stuck.
+    app->fireAction(on_click);
+    assert(fired == 2);
 
     return 0;
 }

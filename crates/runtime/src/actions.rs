@@ -60,6 +60,9 @@ impl ActionId {
 /// without forcing the caller to clone the underlying logic.
 pub type LocalAction = Rc<RefCell<dyn FnMut(&mut RuntimeCtx)>>;
 
+/// Hook type for [`ActionRegistry::set_remote_hook`] — see its docs.
+type RemoteHook = Box<dyn FnMut(ActionId)>;
+
 /// Single-threaded action table. Slots are addressed by `ActionId`. Each slot
 /// carries a `generation` so a stale id can be rejected on lookup;
 /// [`ActionRegistry::remove`] bumps it and returns the slot to `free` so a
@@ -70,6 +73,9 @@ pub struct ActionRegistry {
     /// Indices of removed slots, available for reuse by the next
     /// `register_local_action`/`register_remote` call (#83).
     free: Vec<u32>,
+    /// Optional hook [`fire`](Self::fire) calls for a live *remote* slot
+    /// (#562) — see [`set_remote_hook`](Self::set_remote_hook).
+    remote_hook: RefCell<Option<RemoteHook>>,
 }
 
 struct Slot {
@@ -104,6 +110,24 @@ impl ActionRegistry {
     /// allocate a stable id.
     pub fn register_remote(&mut self) -> ActionId {
         self.alloc_slot(None)
+    }
+
+    /// Install a hook [`fire`](Self::fire) invokes instead of no-opping
+    /// when the target `id` names a live remote slot (one allocated by
+    /// [`register_remote`](Self::register_remote), with no local closure
+    /// to run). A binding whose `AppTree` gets handed to another owner —
+    /// e.g. `mikui-c`'s `mikui_app_run_console` moving the tree into the
+    /// console loop via `mikui_core::components::Mikui::with_tree` — can
+    /// use this to still learn about a real interactive dispatch and route
+    /// it to its own foreign-callback table, without the runtime knowing
+    /// anything about that table's shape (#562). Replaces any
+    /// previously-installed hook; `AppTree::actions_mut()` reaches this
+    /// before the tree moves, so the hook travels with it.
+    pub fn set_remote_hook<F>(&mut self, hook: F)
+    where
+        F: FnMut(ActionId) + 'static,
+    {
+        *self.remote_hook.borrow_mut() = Some(Box::new(hook));
     }
 
     /// Shared allocation path for `register_local_action`/`register_remote`:
@@ -173,17 +197,32 @@ impl ActionRegistry {
         slot.action.as_ref()
     }
 
-    /// Fire the local action for `id` (no-op if the slot is FFI-only or the
-    /// id is stale). Returns the [`RuntimeCtx`] the action populated so the
-    /// caller can observe dirty + emitted signals.
+    /// Fire the local action for `id`, or — for a live remote slot with no
+    /// local closure — the installed [`set_remote_hook`](Self::set_remote_hook)
+    /// hook, if any (no-op if neither applies or `id` is stale). Returns the
+    /// [`RuntimeCtx`] the local action populated so the caller can observe
+    /// dirty + emitted signals; a remote hook has no `RuntimeCtx` to
+    /// populate (the binding it routes to owns its own dirty/redraw story),
+    /// so this always returns the default one for that path.
     ///
-    /// Bindings that own their own callback table do **not** route through
-    /// this method — they look up the id in their own table and fire from
-    /// there. The runtime stays callback-source-agnostic.
+    /// Bindings that own their own callback table historically did **not**
+    /// route through this method — they looked up the id in their own
+    /// table and fired from there directly (still true for e.g.
+    /// `mikui_app_fire_action`'s explicit, host-driven firing). The remote
+    /// hook above exists for the one case that can't: real interactive
+    /// dispatch (console/web/wgpu navigation) always calls through here,
+    /// and a binding whose `AppTree` has been moved into that dispatch loop
+    /// has no other way to learn a remote action fired (#562).
     pub fn fire(&self, id: ActionId) -> RuntimeCtx {
         let mut ctx = RuntimeCtx::default();
         if let Some(action) = self.get(id) {
             (action.borrow_mut())(&mut ctx);
+        } else if self.contains(id) {
+            if let Ok(mut hook) = self.remote_hook.try_borrow_mut() {
+                if let Some(hook) = hook.as_mut() {
+                    hook(id);
+                }
+            }
         }
         ctx
     }
@@ -297,6 +336,58 @@ mod tests {
         let stale = ActionId::from_raw(real.index(), real.generation().wrapping_add(1));
         let ctx = reg.fire(stale);
         assert!(!ctx.is_dirty(), "stale id must not fire");
+    }
+
+    #[test]
+    fn fire_on_a_remote_slot_with_no_hook_is_still_a_noop() {
+        // Baseline (unchanged behavior): a remote slot with nothing
+        // installed must not panic and must not mark the ctx dirty.
+        let mut reg = ActionRegistry::new();
+        let id = reg.register_remote();
+        let ctx = reg.fire(id);
+        assert!(!ctx.is_dirty());
+    }
+
+    #[test]
+    fn fire_on_a_remote_slot_routes_through_the_installed_hook() {
+        // #562: `fire` is the exact dispatch a real interactive activation
+        // (console `activate_selected`, and the web/wgpu equivalents) goes
+        // through — a binding whose foreign-callback table lives outside
+        // the registry (mikui-c, mikui-py) needs this to learn a remote
+        // action fired at all; previously `fire` only ever no-opped for a
+        // remote id, so a real button press never reached an FFI-
+        // registered callback.
+        let mut reg = ActionRegistry::new();
+        let id = reg.register_remote();
+        let fired = Rc::new(RefCell::new(Vec::<ActionId>::new()));
+        let fired_in = Rc::clone(&fired);
+        reg.set_remote_hook(move |hooked_id| fired_in.borrow_mut().push(hooked_id));
+
+        let ctx = reg.fire(id);
+
+        assert_eq!(fired.borrow().as_slice(), &[id]);
+        assert!(
+            !ctx.is_dirty(),
+            "a remote hook has no RuntimeCtx to populate — the binding it \
+             routes to owns its own dirty/redraw story"
+        );
+    }
+
+    #[test]
+    fn fire_on_a_stale_remote_id_does_not_invoke_the_hook() {
+        // A hook must only see ids `fire` would otherwise have dispatched —
+        // `contains(id)` already rejects a stale/removed slot before the
+        // hook is ever considered.
+        let mut reg = ActionRegistry::new();
+        let id = reg.register_remote();
+        reg.remove(id);
+        let called = Rc::new(Cell::new(false));
+        let called_in = Rc::clone(&called);
+        reg.set_remote_hook(move |_| called_in.set(true));
+
+        reg.fire(id);
+
+        assert!(!called.get(), "a stale remote id must not reach the hook");
     }
 
     #[test]
