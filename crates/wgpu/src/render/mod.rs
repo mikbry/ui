@@ -2149,6 +2149,7 @@ fn vector_path_paints(
 /// `rotate(−θ)`") — is exactly `R(−θ)`. So `T' = R(−θ) ∘ T_p`: a pure
 /// rotation by `-node_rotation`, with no scale or translation of its own,
 /// composed *outside* (applied after) the path's existing transform.
+#[cfg(feature = "slug")]
 fn rotate_path_transform(
     inner: mikui_vector2d::Affine2,
     node_rotation: f32,
