@@ -82,10 +82,17 @@ impl Dropdown {
         self.menu.move_down();
     }
 
-    /// Runs the highlighted item's `on_select` (a no-op if it's disabled
-    /// or nothing is selected, same as [`MenuList::confirm`]) and closes
-    /// the dropdown either way — see the struct doc for why.
+    /// Runs the highlighted item's `on_select` and closes the dropdown —
+    /// see the struct doc for why. A no-op in every sense (neither fires
+    /// nor closes) when nothing is selected or the selection is disabled,
+    /// matching [`super::select::Select::confirm`]'s guard: one shared
+    /// conformance script exercises Dropdown and Select the same way, so
+    /// a disabled item's `confirm` can't behave differently between them.
     pub fn confirm(&mut self) {
+        match self.menu.selected_index() {
+            Some(index) if !self.menu.is_item_disabled(index) => {}
+            _ => return,
+        }
         self.menu.confirm();
         self.popover.close();
     }
@@ -232,9 +239,10 @@ mod tests {
         assert_eq!(dropdown.selected_index(), None, "every item is disabled");
         dropdown.confirm();
         assert!(!*fired.borrow());
-        // A dropdown with nothing selected still closes on confirm — only
-        // the on_select call itself is guarded by MenuList::confirm.
-        assert!(!dropdown.is_open());
+        assert!(
+            dropdown.is_open(),
+            "a guarded confirm must not close either, matching Select::confirm"
+        );
     }
 
     #[test]
