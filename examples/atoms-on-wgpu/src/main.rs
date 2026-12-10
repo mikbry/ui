@@ -7,8 +7,8 @@
 //! `BadgeRenderer` and `DotRenderer` so the `NodeKind::Custom` payloads
 //! resolve without per-app wiring. The tree builder itself
 //! ([`atoms_on_wgpu::build_tree`]) and the Slug-font registration helper
-//! ([`atoms_on_wgpu::slug_text_system`]) now live in this crate's
-//! `src/lib.rs` (#604), so `examples/wgpu-screenshot`'s headless
+//! (`atoms_on_wgpu::slug_text_system`, `--features slug` only) now live in
+//! this crate's `src/lib.rs` (#604), so `examples/wgpu-screenshot`'s headless
 //! `atoms-slug-screenshot` golden-image binary can drive the exact same
 //! tree without copying this file's logic.
 //!

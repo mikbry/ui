@@ -1,6 +1,7 @@
 //! Library half of `atoms-on-wgpu` — the declarative `AppTree` builder
 //! ([`build_tree`]) and the Slug-font registration helper
-//! ([`slug_text_system`]) `src/main.rs`'s `main` uses, factored out so a
+//! (`slug_text_system`, `--features slug` only — see its own doc comment
+//! below) `src/main.rs`'s `main` uses, factored out so a
 //! second native binary (`examples/wgpu-screenshot`'s `atoms-slug-screenshot`,
 //! #604) can drive the exact same tree through a headless offscreen capture
 //! instead of a live window, without copying `main.rs`'s tree-building logic
