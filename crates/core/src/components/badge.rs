@@ -8,7 +8,8 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// the wgpu one, which this crate must not depend on) so a caller building a
 /// cross-platform `Badge` doesn't need a `mikui-wgpu` dependency just to name
 /// a variant — the same "this crate owns the public builder API's types"
-/// shape [`super::ButtonVariant`] already establishes via `mikui-runtime`.
+/// shape [`mikui_runtime::ButtonVariant`] already establishes via
+/// `mikui-runtime`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum BadgeVariant {
     #[default]

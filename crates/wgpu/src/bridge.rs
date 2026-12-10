@@ -581,9 +581,9 @@ pub mod builtins {
     ///   carry no text); kept only so a future accessible-name pass has
     ///   somewhere to read it from without changing the schema.
     /// - `checked` (bool, default `false`)
-    /// - `disabled` (bool, default `false`) — dims the track/thumb by
-    ///   [`DISABLED_ALPHA_FACTOR`] and omits the hit entry's action
-    ///   (mirrors `render_button`'s own disabled handling).
+    /// - `disabled` (bool, default `false`) — dims the track/thumb by a
+    ///   fixed alpha factor and omits the hit entry's action (mirrors
+    ///   `render_button`'s own disabled handling).
     /// - `x`, `y` (number, optional) — absolute origin; defaults to the
     ///   walker's current `(content_x, cursor_y)`
     /// - `width`, `height` (number, optional) — defaults to `(44, 24)`
