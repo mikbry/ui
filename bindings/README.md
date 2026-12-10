@@ -118,6 +118,11 @@ never safely cross into Rust) and rethrown by whichever of
 `App::fireAction`/`App::runConsole` invoked it, once that call returns —
 wrap the call site in a normal `try`/`catch` (#562).
 
+A callback fired during a real `App::runConsole` session can safely
+re-enter `App`/the C ABI on the same `app` handle — e.g. removing its own
+button — and will see and mutate the tree actually on screen, not a
+disconnected empty copy (#562 follow-up).
+
 `App` is the move-only RAII type — its constructor/destructor manage the
 underlying `MikuiApp*` whether an instance lives on the stack or behind a
 `unique_ptr`. `mikui::createApp()` (used by every example above) is a

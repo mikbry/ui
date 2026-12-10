@@ -27,6 +27,8 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::tree::AppTree;
+
 /// Opaque action handle. The `index` points into [`ActionRegistry`]'s slot
 /// vector; `generation` distinguishes a recycled slot from the id that
 /// originally occupied it (#83) — [`ActionRegistry::remove`] bumps it, so
@@ -60,8 +62,13 @@ impl ActionId {
 /// without forcing the caller to clone the underlying logic.
 pub type LocalAction = Rc<RefCell<dyn FnMut(&mut RuntimeCtx)>>;
 
-/// Hook type for [`ActionRegistry::set_remote_hook`] — see its docs.
-type RemoteHook = Box<dyn FnMut(ActionId)>;
+/// Hook type for [`ActionRegistry::set_remote_hook`] — see its docs. Takes
+/// `&mut AppTree` (not just the firing `ActionId`) so a binding whose
+/// `AppTree` has moved into another owner (e.g. the console loop) can give
+/// a reentrant FFI call — the callback calling back into `mikui_app_remove_node`,
+/// say — something live to operate on, instead of whatever placeholder the
+/// binding's own handle is left holding (#562 follow-up).
+type RemoteHook = Box<dyn FnMut(&mut AppTree, ActionId)>;
 
 /// Single-threaded action table. Slots are addressed by `ActionId`. Each slot
 /// carries a `generation` so a stale id can be rejected on lookup;
@@ -112,7 +119,7 @@ impl ActionRegistry {
         self.alloc_slot(None)
     }
 
-    /// Install a hook [`fire`](Self::fire) invokes instead of no-opping
+    /// Install a hook [`AppTree::fire_action`] invokes instead of no-opping
     /// when the target `id` names a live remote slot (one allocated by
     /// [`register_remote`](Self::register_remote), with no local closure
     /// to run). A binding whose `AppTree` gets handed to another owner —
@@ -123,11 +130,30 @@ impl ActionRegistry {
     /// anything about that table's shape (#562). Replaces any
     /// previously-installed hook; `AppTree::actions_mut()` reaches this
     /// before the tree moves, so the hook travels with it.
+    ///
+    /// Not consulted by [`fire`](Self::fire) — that method only has
+    /// `&self`, and the hook needs `&mut AppTree` (see `RemoteHook`).
+    /// Use [`AppTree::fire_action`] wherever a remote action must actually
+    /// reach this hook; real interactive dispatch (console today) does.
     pub fn set_remote_hook<F>(&mut self, hook: F)
     where
-        F: FnMut(ActionId) + 'static,
+        F: FnMut(&mut AppTree, ActionId) + 'static,
     {
         *self.remote_hook.borrow_mut() = Some(Box::new(hook));
+    }
+
+    /// Take the installed remote hook out, if any, so a caller holding
+    /// `&mut AppTree` can invoke it with that access and put it back
+    /// afterward (see [`AppTree::fire_action`]). Crate-internal: nothing
+    /// outside `mikui_runtime` needs the hook itself, only the ability to
+    /// fire through it.
+    pub(crate) fn take_remote_hook(&self) -> Option<RemoteHook> {
+        self.remote_hook.borrow_mut().take()
+    }
+
+    /// Restore a hook previously removed by [`take_remote_hook`](Self::take_remote_hook).
+    pub(crate) fn restore_remote_hook(&self, hook: RemoteHook) {
+        *self.remote_hook.borrow_mut() = Some(hook);
     }
 
     /// Shared allocation path for `register_local_action`/`register_remote`:
@@ -197,32 +223,23 @@ impl ActionRegistry {
         slot.action.as_ref()
     }
 
-    /// Fire the local action for `id`, or — for a live remote slot with no
-    /// local closure — the installed [`set_remote_hook`](Self::set_remote_hook)
-    /// hook, if any (no-op if neither applies or `id` is stale). Returns the
-    /// [`RuntimeCtx`] the local action populated so the caller can observe
-    /// dirty + emitted signals; a remote hook has no `RuntimeCtx` to
-    /// populate (the binding it routes to owns its own dirty/redraw story),
-    /// so this always returns the default one for that path.
+    /// Fire the local action for `id` (no-op if the slot is FFI-only or the
+    /// id is stale). Returns the [`RuntimeCtx`] the action populated so the
+    /// caller can observe dirty + emitted signals.
     ///
-    /// Bindings that own their own callback table historically did **not**
-    /// route through this method — they looked up the id in their own
-    /// table and fired from there directly (still true for e.g.
-    /// `mikui_app_fire_action`'s explicit, host-driven firing). The remote
-    /// hook above exists for the one case that can't: real interactive
-    /// dispatch (console/web/wgpu navigation) always calls through here,
-    /// and a binding whose `AppTree` has been moved into that dispatch loop
-    /// has no other way to learn a remote action fired (#562).
+    /// Bindings that own their own callback table do **not** route through
+    /// this method — they look up the id in their own table and fire from
+    /// there. The runtime stays callback-source-agnostic.
+    ///
+    /// This does **not** consult [`set_remote_hook`](Self::set_remote_hook)
+    /// — it only has `&self`, and the hook needs `&mut AppTree` to be of
+    /// any use to a reentrant FFI call (#562 follow-up). Real interactive
+    /// dispatch must go through [`AppTree::fire_action`] instead, which
+    /// does.
     pub fn fire(&self, id: ActionId) -> RuntimeCtx {
         let mut ctx = RuntimeCtx::default();
         if let Some(action) = self.get(id) {
             (action.borrow_mut())(&mut ctx);
-        } else if self.contains(id) {
-            if let Ok(mut hook) = self.remote_hook.try_borrow_mut() {
-                if let Some(hook) = hook.as_mut() {
-                    hook(id);
-                }
-            }
         }
         ctx
     }
@@ -349,45 +366,24 @@ mod tests {
     }
 
     #[test]
-    fn fire_on_a_remote_slot_routes_through_the_installed_hook() {
-        // #562: `fire` is the exact dispatch a real interactive activation
-        // (console `activate_selected`, and the web/wgpu equivalents) goes
-        // through — a binding whose foreign-callback table lives outside
-        // the registry (mikui-c, mikui-py) needs this to learn a remote
-        // action fired at all; previously `fire` only ever no-opped for a
-        // remote id, so a real button press never reached an FFI-
-        // registered callback.
+    fn fire_never_invokes_the_remote_hook_even_when_one_is_installed() {
+        // #562 follow-up: `fire(&self, ..)` cannot hand the hook `&mut
+        // AppTree`, which a reentrant FFI call needs to be any use (see
+        // that follow-up's root-cause note on `AppTree::fire_action`,
+        // `crates/runtime/src/tree.rs`) — so `fire` must never call it,
+        // even though one is installed. `AppTree::fire_action`'s own
+        // tests (`crates/runtime/src/tree.rs`) cover the hook actually
+        // firing.
         let mut reg = ActionRegistry::new();
         let id = reg.register_remote();
-        let fired = Rc::new(RefCell::new(Vec::<ActionId>::new()));
-        let fired_in = Rc::clone(&fired);
-        reg.set_remote_hook(move |hooked_id| fired_in.borrow_mut().push(hooked_id));
+        let called = Rc::new(Cell::new(false));
+        let called_in = Rc::clone(&called);
+        reg.set_remote_hook(move |_tree, _id| called_in.set(true));
 
         let ctx = reg.fire(id);
 
-        assert_eq!(fired.borrow().as_slice(), &[id]);
-        assert!(
-            !ctx.is_dirty(),
-            "a remote hook has no RuntimeCtx to populate — the binding it \
-             routes to owns its own dirty/redraw story"
-        );
-    }
-
-    #[test]
-    fn fire_on_a_stale_remote_id_does_not_invoke_the_hook() {
-        // A hook must only see ids `fire` would otherwise have dispatched —
-        // `contains(id)` already rejects a stale/removed slot before the
-        // hook is ever considered.
-        let mut reg = ActionRegistry::new();
-        let id = reg.register_remote();
-        reg.remove(id);
-        let called = Rc::new(Cell::new(false));
-        let called_in = Rc::clone(&called);
-        reg.set_remote_hook(move |_| called_in.set(true));
-
-        reg.fire(id);
-
-        assert!(!called.get(), "a stale remote id must not reach the hook");
+        assert!(!called.get(), "fire() must not consult the remote hook");
+        assert!(!ctx.is_dirty());
     }
 
     #[test]

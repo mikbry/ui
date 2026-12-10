@@ -653,33 +653,96 @@ fn invoke_foreign_callback(app_ref: &MikuiApp, id: MikuiActionId) -> MikuiResult
     MikuiResult::success()
 }
 
+/// Only referenced from the `console`-feature path (`build_console_core`,
+/// `mikui_app_run_console`) and this crate's own tests — gated so a
+/// `--no-default-features --features web` build doesn't see it as unused
+/// dead code.
+///
 /// Install the hook that routes a live *remote* action's
-/// `ActionRegistry::fire` dispatch — the exact call a real interactive
-/// activation makes (`mikui_console`'s `activate_selected`, and the
-/// web/wgpu equivalents) — to this binding's own foreign-callback table via
-/// [`invoke_foreign_callback`] (#562). Must run before the tree holding the
-/// registry moves anywhere (e.g. [`mikui_app_run_console`]'s `mem::replace`
-/// into the console loop) so the hook travels with it.
+/// `AppTree::fire_action` dispatch — the exact call a real interactive
+/// activation makes (`mikui_console`'s `activate_selected`) — to this
+/// binding's own foreign-callback table via [`invoke_foreign_callback`]
+/// (#562). Must run before the tree holding the registry moves anywhere
+/// (e.g. [`build_console_core`]'s `mem::replace` into the console loop) so
+/// the hook travels with it.
 ///
 /// `app` is a raw pointer rather than a borrow so the closure it installs
 /// doesn't need to hold one: it stays valid as long as the caller doesn't
-/// free `app` while the hook can still fire. True for `mikui_app_run_console`
-/// (its blocking `console.run()` keeps `app` alive by contract) and for this
-/// function's own `#[cfg(test)]` callers below, which free `app` only after
-/// they're done firing through it.
+/// free `app` while the hook can still fire. True for `build_console_core`'s
+/// caller, `mikui_app_run_console` (its blocking `console.run()` keeps `app`
+/// alive by contract), and for this function's own `#[cfg(test)]` callers
+/// below, which free `app` only after they're done firing through it.
+///
+/// ## The empty-placeholder problem (#562 follow-up)
+///
+/// Once the tree moves (see `build_console_core`), `app_ref.tree` no longer
+/// holds the live tree the console is actually running — it holds the empty
+/// `AppTree::new()` placeholder left behind by the move. A foreign callback
+/// fired through this hook commonly re-enters mikui (e.g.
+/// `mikui_app_remove_node` on its own button, the delete-row pattern), and
+/// every one of those `mikui_app_*` entry points reads `app_ref.tree` — so
+/// without help, a reentrant call during a real console session would
+/// observe only the empty placeholder: `remove_node` would fail with
+/// `MikuiInvalidParameter` and `snapshot_json` would show just an empty
+/// root, even though the real UI the user is looking at is anything but
+/// empty.
+///
+/// The hook gets `&mut AppTree` — the SAME storage the console keeps
+/// rendering from (see `AppTree::fire_action`) — specifically so it can
+/// paper over this: `mem::swap` that live tree into `app_ref.tree` for the
+/// duration of the foreign callback, so every reentrant `mikui_app_*` call
+/// sees and mutates the real data, then swap back so the console's own
+/// tree ends up with whatever the callback changed. `app_ref.tree` is
+/// empty again as soon as the hook returns — consistent with the
+/// before-this-call invariant — but for the callback's own duration it is
+/// the live tree.
+#[cfg(feature = "console")]
 fn install_remote_console_hook(app: *const MikuiApp) {
     // SAFETY: caller guarantees `app` is non-null and was produced by
     // `mikui_app_new`.
     let app_ref = unsafe { &*app };
-    app_ref
-        .tree
-        .borrow_mut()
-        .actions_mut()
-        .set_remote_hook(move |id: ActionId| {
+    app_ref.tree.borrow_mut().actions_mut().set_remote_hook(
+        move |live_tree: &mut AppTree, id: ActionId| {
             // SAFETY: see this function's own doc.
             let app_ref = unsafe { &*app };
+            {
+                std::mem::swap(&mut *app_ref.tree.borrow_mut(), live_tree);
+            }
             let _ = invoke_foreign_callback(app_ref, id.into());
-        });
+            {
+                std::mem::swap(&mut *app_ref.tree.borrow_mut(), live_tree);
+            }
+        },
+    );
+}
+
+/// Install the console hook and hand the tree off to a fresh
+/// `mikui_core::components::Mikui`, exactly as `mikui_app_run_console` needs
+/// for its blocking `console.run()` loop — split out so a test can drive
+/// the SAME production sequence (hook installed, tree moved, placeholder
+/// left behind) without needing a real terminal (#562 follow-up). Gated
+/// like `install_remote_console_hook` above, for the same reason.
+#[cfg(feature = "console")]
+fn build_console_core(app: *mut MikuiApp) -> mikui_core::components::Mikui {
+    // #562: a registered foreign callback has no local closure in the
+    // runtime's own `ActionRegistry` (it's a `register_remote` slot — this
+    // binding's own `callbacks` table is where the real function pointer
+    // lives). Real interactive dispatch fires every action through
+    // `AppTree::fire_action`, which silently no-ops for a remote slot
+    // unless a hook is installed; install one *before* the tree below
+    // moves into the console, so it travels with it and real Enter/Space
+    // activation reaches `invoke_foreign_callback` the same way an
+    // explicit `mikui_app_fire_action` call already does. Installed before
+    // taking the `&mut *app` borrow just below, not alongside it.
+    install_remote_console_hook(app);
+    // SAFETY: caller guarantees `app` was produced by `mikui_app_new`.
+    let app_ref = unsafe { &mut *app };
+    // Move the tree out of the MikuiApp; the binding cannot be reused
+    // after a successful `run_console`, mirroring the v0.4.x semantics
+    // where `app.run()` consumed the Rust `Mikui`. The C host calls
+    // `mikui_app_free` after run returns.
+    let tree = std::mem::replace(&mut *app_ref.tree.borrow_mut(), AppTree::new());
+    mikui_core::components::Mikui::with_tree(tree)
 }
 
 /// Fire a registered callback. Useful for test harnesses; the actual UI
@@ -742,26 +805,7 @@ pub unsafe extern "C" fn mikui_app_run_console(app: *mut MikuiApp) -> MikuiResul
         }
         #[cfg(feature = "console")]
         {
-            // #562: a registered foreign callback has no local closure in
-            // the runtime's own `ActionRegistry` (it's a `register_remote`
-            // slot — this binding's own `callbacks` table is where the
-            // real function pointer lives). The console loop fires every
-            // action through `ActionRegistry::fire`, which silently
-            // no-ops for a remote slot unless a hook is installed; install
-            // one *before* the tree below moves into the console, so it
-            // travels with it and real Enter/Space activation reaches
-            // `invoke_foreign_callback` the same way an explicit
-            // `mikui_app_fire_action` call already does. Installed before
-            // taking the `&mut *app` borrow just below, not alongside it.
-            install_remote_console_hook(app);
-            // SAFETY: caller guarantees `app` was produced by `mikui_app_new`.
-            let app_ref = unsafe { &mut *app };
-            // Move the tree out of the MikuiApp; the binding cannot be reused
-            // after a successful `run_console`, mirroring the v0.4.x
-            // semantics where `app.run()` consumed the Rust `Mikui`. The C
-            // host calls `mikui_app_free` after run returns.
-            let tree = std::mem::replace(&mut *app_ref.tree.borrow_mut(), AppTree::new());
-            let core = mikui_core::components::Mikui::with_tree(tree);
+            let core = build_console_core(app);
             let console = match mikui_console::Mikui::from_core(core) {
                 Ok(m) => m,
                 Err(e) => {
@@ -945,17 +989,18 @@ mod tests {
     }
 
     #[test]
-    fn remote_console_hook_routes_action_registry_fire_to_the_foreign_callback() {
+    #[cfg(feature = "console")]
+    fn remote_console_hook_routes_fire_action_to_the_foreign_callback() {
         // #562 regression: a registered foreign callback must fire through
-        // `ActionRegistry::fire` — the exact dispatch a real interactive
+        // `AppTree::fire_action` — the exact dispatch a real interactive
         // activation uses (`mikui_console::Mikui::activate_selected`'s
-        // `self.core.tree().actions().fire(action_id)`, and the web/wgpu
-        // equivalents), not only through the `mikui_app_fire_action`
-        // test-harness bypass `handle_callback_round_trip` above exercises.
-        // `install_remote_console_hook` is the exact helper
-        // `mikui_app_run_console` calls before handing the tree to the
-        // console loop; this test calls it directly and then fires
-        // through the registry itself — zero console/terminal involved,
+        // `self.core.tree_mut().fire_action(action_id)`), not only through
+        // the `mikui_app_fire_action` test-harness bypass
+        // `handle_callback_round_trip` above exercises.
+        // `build_console_core` is the exact helper `mikui_app_run_console`
+        // calls to install the hook and hand the tree to the console loop;
+        // this test calls it directly and then fires through the moved
+        // tree's own `fire_action` — zero console/terminal involved,
         // matching this codebase's own pattern for testing one layer below
         // a blocking interactive loop (see
         // `mikui_console::high_level::tests::
@@ -989,13 +1034,9 @@ mod tests {
             );
             assert_ne!(button, invalid_node());
 
-            install_remote_console_hook(app);
+            let mut core = build_console_core(app);
 
-            // SAFETY: `app` was produced by `mikui_app_new` and is still
-            // live; this is the same `self.core.tree().actions().fire(...)`
-            // call `activate_selected` makes on Enter/Space.
-            let app_ref = &*app;
-            let ctx = app_ref.tree.borrow().actions().fire(action.into());
+            let ctx = core.tree_mut().fire_action(action.into());
             assert!(
                 !ctx.is_dirty(),
                 "a remote hook has no RuntimeCtx to populate"
@@ -1003,9 +1044,124 @@ mod tests {
             assert_eq!(
                 counter.get(),
                 1,
-                "ActionRegistry::fire must route a live remote action to \
-                 the installed hook, which must in turn invoke the \
-                 foreign callback"
+                "fire_action must route a live remote action to the \
+                 installed hook, which must in turn invoke the foreign \
+                 callback"
+            );
+
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "console")]
+    fn remote_console_hook_gives_a_reentrant_callback_the_live_tree_not_the_empty_placeholder() {
+        // #562 follow-up: reproduced through the real console loop —
+        // pressing Enter on a button whose callback removed itself
+        // returned `MIKUI_INVALID_PARAMETER`, and the callback's own
+        // snapshot showed only an empty root. `build_console_core` is the
+        // exact sequence `mikui_app_run_console` runs before its blocking
+        // `console.run()` — install the hook, then move the real tree out
+        // of `app_ref.tree`, leaving the empty `AppTree::new()` placeholder
+        // behind. This test drives that SAME sequence (not a copy of its
+        // steps) and fires AFTER the move, through the moved tree's own
+        // `fire_action` — exactly what `activate_selected` does on a real
+        // Enter/Space — to prove a reentrant `mikui_app_*` call from
+        // inside the callback sees live data, not the placeholder.
+        unsafe {
+            struct Observed {
+                app: *mut MikuiApp,
+                button: std::cell::Cell<MikuiNodeId>,
+                saw_live_snapshot: std::cell::Cell<bool>,
+                removal_code: std::cell::Cell<Option<MikuiErrorCode>>,
+            }
+
+            extern "C" fn cb(data: *mut c_void) {
+                // SAFETY: the test owns `Observed` on the stack and passes
+                // its address as `user_data`; the callback runs before it
+                // goes out of scope.
+                let obs = unsafe { &*(data as *const Observed) };
+
+                // A reentrant snapshot — must show the real button, not an
+                // empty root.
+                let json_ptr = unsafe { mikui_app_snapshot_json(obs.app) };
+                assert!(!json_ptr.is_null());
+                // SAFETY: `mikui_app_snapshot_json` returns a valid
+                // NUL-terminated buffer on success, freed below.
+                let json = unsafe { CStr::from_ptr(json_ptr) }
+                    .to_str()
+                    .unwrap()
+                    .to_string();
+                obs.saw_live_snapshot
+                    .set(json.contains("\"label\":\"delete me\""));
+                unsafe { mikui_free_error_message(json_ptr) };
+
+                // A reentrant removal of the callback's own button — must
+                // succeed against the live tree.
+                let result = unsafe { mikui_app_remove_node(obs.app, obs.button.get()) };
+                obs.removal_code.set(Some(result.code));
+            }
+
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let class = CString::new("").unwrap();
+            let label = CString::new("delete me").unwrap();
+
+            let observed = Observed {
+                app,
+                button: std::cell::Cell::new(invalid_node()),
+                saw_live_snapshot: std::cell::Cell::new(false),
+                removal_code: std::cell::Cell::new(None),
+            };
+            let action = mikui_app_register_callback(
+                app,
+                Some(cb),
+                &observed as *const Observed as *mut c_void,
+            );
+            let button = mikui_app_button_child(
+                app,
+                root,
+                label.as_ptr(),
+                MIKUI_BUTTON_PRIMARY,
+                class.as_ptr(),
+                action,
+            );
+            assert_ne!(button, invalid_node());
+            observed.button.set(button);
+
+            // Mirrors exactly what `mikui_app_run_console` does before its
+            // blocking `console.run()`: install the hook, then move the
+            // real tree out of `app_ref.tree`, leaving the empty
+            // placeholder behind — the state a callback sees throughout a
+            // real console session.
+            let mut core = build_console_core(app);
+
+            // The console's own dispatch: fire through the MOVED tree's
+            // `fire_action`, exactly like `activate_selected`, while
+            // `app_ref.tree` is the empty placeholder.
+            core.tree_mut().fire_action(action.into());
+
+            assert!(
+                observed.saw_live_snapshot.get(),
+                "the callback's own snapshot must see the live tree, not \
+                 an empty placeholder"
+            );
+            assert!(
+                matches!(
+                    observed.removal_code.get(),
+                    Some(MikuiErrorCode::MikuiSuccess)
+                ),
+                "a reentrant remove_node from inside the callback must \
+                 succeed against the live tree, not fail with \
+                 MikuiInvalidParameter against an empty placeholder"
+            );
+
+            // And the moved tree — what the console keeps rendering from —
+            // must reflect the removal afterward.
+            assert!(
+                core.tree().get(button.into()).is_none(),
+                "the removal must have landed on the SAME tree the \
+                 console continues to render from"
             );
 
             mikui_app_free(app);

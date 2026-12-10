@@ -38,12 +38,34 @@ breaking changes can land on minor bumps).
   3. A C++ callback that throws must not cross the `extern "C"` boundary into Rust — Rust cannot catch a
      foreign exception and the process aborts. `trampoline` now catches and stashes it; `App::fireAction`/
      `App::runConsole` rethrow it on the C++ side once the Rust call that invoked it returns.
+  4. Even with (2) fixed, a foreign callback fired through real console dispatch ran against an `app`
+     handle whose tree had already been replaced with an empty placeholder — `mikui_app_run_console`
+     moves the real `AppTree` out of `MikuiApp.tree` (via `mem::replace`) into the console loop, and
+     `app_ref.tree` is left holding `AppTree::new()` for the rest of the session. A reentrant
+     `mikui_app_*` call from inside the callback (e.g. `mikui_app_remove_node` on its own button, the
+     delete-row pattern) therefore operated on that empty tree instead of the one actually on screen:
+     removal failed with `MikuiInvalidParameter`, and a reentrant `mikui_app_snapshot_json` showed only
+     an empty root — reproduced through a real console session driven over a PTY. Fixed by giving
+     `ActionRegistry`'s remote-dispatch hook `&mut AppTree` access (a new `AppTree::fire_action`, which
+     console's `activate_selected` now calls instead of `ActionRegistry::fire` — web/wgpu register every
+     action locally and never reach the remote-hook branch, so they keep using `fire` unchanged) and having
+     `install_remote_console_hook`'s hook `mem::swap` that live tree into `app_ref.tree` for the
+     duration of the foreign callback, then swap it back — so every reentrant `mikui_app_*` call during
+     the callback sees and mutates the real data, and the console keeps rendering from whatever the
+     callback changed.
 
-  Regression coverage: `mikui_runtime::actions::tests` gets direct unit tests for `set_remote_hook`/`fire`;
-  `mikui-c`'s own test suite gets `remote_console_hook_routes_action_registry_fire_to_the_foreign_callback`,
-  which calls the exact helper `mikui_app_run_console` uses and then fires through `ActionRegistry::fire`
-  itself (the real dispatch path, not the `mikui_app_fire_action` bypass) with no terminal involved — the
-  same one-layer-below-`run()` pattern `mikui_console`'s own existing tests already use.
+  Regression coverage: `mikui_runtime`'s own tests cover `AppTree::fire_action` routing a live remote
+  slot through the installed hook with `&mut AppTree` access, a stale id not reaching it, and the hook
+  surviving a second fire; `mikui_console::high_level::tests` adds
+  `activate_selected_routes_a_remote_action_through_the_installed_hook`, which calls the real (private)
+  `activate_selected` — not a copy of its body — against a tree with a live remote action and an
+  installed hook. `mikui-c`'s own test suite gets
+  `remote_console_hook_routes_fire_action_to_the_foreign_callback` (one layer below `run()`, firing
+  through the moved tree's own `fire_action`) and
+  `remote_console_hook_gives_a_reentrant_callback_the_live_tree_not_the_empty_placeholder`, which drives
+  the exact `build_console_core` sequence `mikui_app_run_console` runs and fires *after* the tree has
+  moved — the gap the previous round's test, which fired before any move, missed. All of the above were
+  confirmed to actually fail without their respective fixes before being left in place.
   `crates/c/tests/cpp_wrapper.cpp` gets a callback that throws, asserting it's caught at the `fireAction`
   call site rather than aborting, and that the `App` is still usable afterward.
 
