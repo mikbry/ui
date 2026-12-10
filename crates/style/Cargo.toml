@@ -9,3 +9,9 @@ repository.workspace = true
 description = "Shared color-token catalog (shadcn-sourced oklch spec data) for mikui's color-capable backends, refinement-based like Zed's ThemeColorsRefinement"
 
 [dependencies]
+
+[dev-dependencies]
+# Re-runs the drift tests below as a mikui-conformance (#591) Report/
+# KnownGaps check, proving the harness fits a real pinned-file oracle
+# (tokens.css) — not just mikui-wgpu's own extraction.
+mikui-conformance = { path = "../conformance" }
