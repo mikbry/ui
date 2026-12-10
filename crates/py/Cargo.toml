@@ -49,6 +49,11 @@ parity-test = ["pyo3/auto-initialize"]
 [dev-dependencies]
 # Parity test reaches for `mikui_runtime::snapshot::TreeSnapshot` directly.
 mikui-runtime = { path = "../runtime", features = ["snapshot"] }
+# `smoke_py.rs` parses `pyproject.toml` to pin its PyPI/maturin module
+# name against the `#[pymodule(name = ...)]` override in `src/lib.rs`
+# (#561) — already in the lockfile via `cbindgen`'s own dependency, so
+# this adds no new crate to the tree.
+toml = "0.9"
 
 [build-dependencies]
 pyo3-build-config = { workspace = true }
