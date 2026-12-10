@@ -301,6 +301,13 @@ pub struct ResolvedStyle {
     /// `unwrap_or_default()`) swallows silently, dropping every other class
     /// on the same string with no panic and no error).
     pub justify_center: bool,
+    /// `justify-around`. Main-axis space-around distribution (#295): each
+    /// child gets equal space on both sides, so the gap between children
+    /// ends up twice the gap at the row/column's own edges.
+    pub justify_around: bool,
+    /// `justify-evenly`. Main-axis space-evenly distribution (#295): every
+    /// gap — including the two edges — is equal.
+    pub justify_evenly: bool,
     /// `container` / `mx-auto`. Layout-container hints.
     pub container: bool,
     pub mx_auto: bool,
@@ -527,9 +534,11 @@ impl fmt::Display for ClassParseError {
 impl std::error::Error for ClassParseError {}
 
 /// Defined value set for `justify-*` (#269 acceptance criterion: a scale
-/// example). Only `center`/`between` currently resolve to a `ResolvedStyle`
-/// field — `mikui-layout`'s flex engine implements start/center/between —
-/// but every value here is accepted as a *valid* utility rather than an
+/// example). `center`/`between`/`around`/`evenly` resolve to a
+/// `ResolvedStyle` field — `mikui-layout`'s flex engine implements
+/// start/center/between/around/evenly (#295) — `start`/`end` do not: `start`
+/// is already the implicit default and `end` has no engine support yet.
+/// Every value here is still accepted as a *valid* utility rather than an
 /// unknown token, which is the generalization the issue asks for.
 const JUSTIFY_VALUES: &[&str] = &["start", "center", "between", "end", "around", "evenly"];
 
@@ -735,10 +744,12 @@ fn try_apply_scale(token: &str, out: &mut ResolvedStyle) -> bool {
             match value {
                 "center" => out.justify_center = true,
                 "between" => out.justify_between = true,
-                // start/end/around/evenly: a recognised scale value with no
-                // resolved-field effect yet (mikui-layout's flex engine only
-                // implements start/center/between, and start is already the
-                // default) — valid, not unknown.
+                "around" => out.justify_around = true,
+                "evenly" => out.justify_evenly = true,
+                // start/end: a recognised scale value with no
+                // resolved-field effect yet — start is already the implicit
+                // default, and end has no engine support yet — valid, not
+                // unknown.
                 _ => {}
             }
             true
@@ -970,8 +981,9 @@ mod tests {
     fn justify_value_set_accepts_values_beyond_center_and_between() {
         // #269's scale example: `justify-*` is valid for any value in a
         // defined set, not just the two literals the showcase used.
-        // start/end/around/evenly are accepted (not unknown) even though
-        // `mikui-layout` doesn't resolve them to a distinct field yet.
+        // start/end are accepted (not unknown) even though `mikui-layout`
+        // doesn't resolve them to a distinct field yet; around/evenly (#295)
+        // now resolve to their own dedicated fields, same as center/between.
         for value in ["start", "end", "around", "evenly"] {
             let s = StyleClass::from_str(format!("justify-{value}"));
             let r = s.parse().unwrap();
@@ -980,6 +992,11 @@ mod tests {
                 "justify-{value} must be a recognised scale value, not unknown",
             );
         }
+
+        let r = StyleClass::from_str("justify-around").parse().unwrap();
+        assert!(r.justify_around);
+        let r = StyleClass::from_str("justify-evenly").parse().unwrap();
+        assert!(r.justify_evenly);
 
         let r = StyleClass::from_str("justify-nonsense").parse().unwrap();
         assert_eq!(

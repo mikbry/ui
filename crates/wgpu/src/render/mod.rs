@@ -615,6 +615,22 @@ pub struct Renderer {
     /// pre-#171 bitmap-only renderer until a caller opts a font in.
     #[cfg(feature = "slug")]
     slug_font_id: Option<FontId>,
+    /// Bold-weight counterpart of `slug_font_id` (#434) — the registered
+    /// face a `font-semibold`/`font-bold`-resolving
+    /// [`crate::types::FontWeight::Bold`] run routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face. Set via
+    /// [`Renderer::set_slug_font_bold`]; mirrors [`embedded::EmbeddedRenderer`]'s
+    /// own `slug_font_id_bold` field.
+    #[cfg(feature = "slug")]
+    slug_font_id_bold: Option<FontId>,
+    /// Medium-weight counterpart of `slug_font_id` (#434) — the registered
+    /// face a themed `Button` label (always
+    /// [`crate::types::FontWeight::Medium`]) routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face. Set via
+    /// [`Renderer::set_slug_font_medium`]; mirrors [`embedded::EmbeddedRenderer`]'s
+    /// own `slug_font_id_medium` field.
+    #[cfg(feature = "slug")]
+    slug_font_id_medium: Option<FontId>,
     /// Persistent Slug blob cache backing #171 Part B.2's component call site
     /// ([`crate::slug_text::expand_slug_text`]). Held across frames so a warm
     /// cache never re-decodes or re-encodes an already-seen glyph (#171
@@ -774,6 +790,10 @@ impl Renderer {
             #[cfg(feature = "slug")]
             slug_font_id: None,
             #[cfg(feature = "slug")]
+            slug_font_id_bold: None,
+            #[cfg(feature = "slug")]
+            slug_font_id_medium: None,
+            #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
         })
     }
@@ -788,6 +808,32 @@ impl Renderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_font(&mut self, font_id: Option<FontId>) {
         self.slug_font_id = font_id;
+    }
+
+    /// Select the bold-weight counterpart of [`Self::set_slug_font`] — the
+    /// registered face a `font-semibold`/`font-bold`-resolving
+    /// [`crate::types::FontWeight::Bold`] run routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face (#434). `font_id`
+    /// must already be registered on whatever [`TextSystem`] this
+    /// renderer's `render` call draws against, same contract
+    /// [`Self::set_slug_font`] has for the regular face. Mirrors
+    /// [`embedded::EmbeddedRenderer::set_slug_font_bold`].
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font_bold(&mut self, font_id: Option<FontId>) {
+        self.slug_font_id_bold = font_id;
+    }
+
+    /// Select the medium-weight counterpart of [`Self::set_slug_font`] —
+    /// the registered face a themed `Button` label (always
+    /// [`crate::types::FontWeight::Medium`]) routes through, or `None` to
+    /// fall back to `slug_font_id`'s own (regular) face (#434). `font_id`
+    /// must already be registered on whatever [`TextSystem`] this
+    /// renderer's `render` call draws against, same contract
+    /// [`Self::set_slug_font`] has for the regular face. Mirrors
+    /// [`embedded::EmbeddedRenderer::set_slug_font_medium`].
+    #[cfg(feature = "slug")]
+    pub fn set_slug_font_medium(&mut self, font_id: Option<FontId>) {
+        self.slug_font_id_medium = font_id;
     }
 
     /// Effective MSAA sample count picked at adapter probe time. `1` when
@@ -941,21 +987,30 @@ impl Renderer {
         // already knows how to draw. With no font selected (the default) or
         // the `slug` feature off, `primitives` is exactly `scene.primitives`
         // — byte-identical to the pre-#171 bitmap-only renderer.
-        // #434: `Renderer` (the native `WgpuApp` path) has no bold/medium
-        // face API yet — see `WgpuApp`'s own `slug_font_id_bold`/
-        // `slug_font_id_medium: None` doc at its `WalkOptions` construction
-        // site. Only `EmbeddedRenderer` (the web canvas path
-        // `mikui_web::canvas::mount` drives) wires real ones through — so a
-        // native `Button` label still resolves `FontWeight::Medium` from
-        // `WgpuTheme::button_style`, but falls back to the regular face
-        // here, same no-op-when-absent contract as bold.
+        // #434: `Renderer` (the native `WgpuApp` path) now carries its own
+        // `slug_font_id_bold`/`slug_font_id_medium`, set via
+        // `Renderer::set_slug_font_bold`/`set_slug_font_medium` — mirrors
+        // `EmbeddedRenderer::render_into_timed`'s own expansion below. A
+        // native `Button` label resolving `FontWeight::Medium` from
+        // `WgpuTheme::button_style` now routes through the registered
+        // medium face when one is selected, falling back to the regular
+        // face only when it isn't (same no-op-when-absent contract as
+        // before).
+        //
+        // Gated on *any* registered weight, not just the regular face —
+        // mirrors `EmbeddedRenderer`'s own #441 review follow-up: a
+        // bold/medium-only configuration (no regular face registered) must
+        // still expand through Slug for the weight it does have.
         #[cfg(feature = "slug")]
-        let expanded_primitives = self.slug_font_id.is_some().then(|| {
+        let expanded_primitives = (self.slug_font_id.is_some()
+            || self.slug_font_id_bold.is_some()
+            || self.slug_font_id_medium.is_some())
+        .then(|| {
             crate::slug_text::expand_slug_text(
                 &scene.primitives,
                 self.slug_font_id,
-                None,
-                None,
+                self.slug_font_id_bold,
+                self.slug_font_id_medium,
                 text_system,
                 &mut self.slug_text_cache,
             )

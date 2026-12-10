@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "mikui_c.h"
+#include "mikui.h"
 
 static const MikuiActionId NO_CALLBACK = { UINT32_MAX, UINT32_MAX };
 

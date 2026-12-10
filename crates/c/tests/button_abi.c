@@ -1,5 +1,5 @@
 /* Compile and run against the generated header and built library; see bindings/README.md. */
-#include "mikui_c.h"
+#include "mikui.h"
 #include <assert.h>
 #include <string.h>
 

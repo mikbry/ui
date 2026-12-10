@@ -46,7 +46,7 @@ int main() {
 ### C
 
 ```c
-#include "mikui_c.h"
+#include "mikui.h"
 
 int main() {
     MikuiApp* app = mikui_app_new();
@@ -106,18 +106,37 @@ int main() {
 
 - **`App::root()`**: Return the runtime tree's root `NodeId`.
 - **`App::viewChild(parent, className)`**: Append a view under `parent`.
+- **`App::scrollAreaChild(parent, className)`**: Append a viewport-clipping scroll area under `parent` (#339). Mirrors `viewChild` exactly; only the `NodeKind` tag differs (#562).
 - **`App::textChild(parent, content, variant, className)`**: Append text.
 - **`App::buttonChild(parent, label, variant, className, onPress)`**: Append an enabled button (original six-argument C ABI). Pass `mikui::kNoAction` for no callback.
-- **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`.
+- **`App::removeNode(node)`**: Remove `node` and every descendant, unregistering any action a removed button held (#83). Throws `MikuiException` if `node` is stale/missing or names the root (#562).
+- **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`. `App` owns the callable for its own lifetime. The callback fires both through `App::fireAction` and through real console-driven activation (Enter/Space on the button it's attached to) — the latter previously never reached a C++-registered callback at all (#562).
+- **`App::fireAction(id)`**: Fire a registered callback directly, without driving the console — for tests/harnesses (mirrors `mikui_app_fire_action`).
 - **`App::runConsole()`**: Start the real interactive console backend (Sprint 4 restored — pre-Sprint-4 round-7 shipped a stub).
 - **`App::snapshotJson()`**: Canonical JSON snapshot of the tree (parity test fixture).
+
+A callback that throws is caught at the FFI boundary (a C++ exception can
+never safely cross into Rust) and rethrown by whichever of
+`App::fireAction`/`App::runConsole` invoked it, once that call returns —
+wrap the call site in a normal `try`/`catch` (#562).
+
+A callback fired during a real `App::runConsole` session can safely
+re-enter `App`/the C ABI on the same `app` handle — e.g. removing its own
+button — and will see and mutate the tree actually on screen, not a
+disconnected empty copy (#562 follow-up).
+
+`App` is the move-only RAII type — its constructor/destructor manage the
+underlying `MikuiApp*` whether an instance lives on the stack or behind a
+`unique_ptr`. `mikui::createApp()` (used by every example above) is a
+convenience factory equivalent to `std::make_unique<App>()`; it does not
+compete with `App` being RAII (#562).
 
 #### Enums
 
 - **`mikui::ButtonVariant`**: Primary, Secondary, Destructive, Outline, Ghost, Link.
 - **`mikui::TextVariant`**: Body, Heading1, Heading2, Heading3, Caption, Label, Code.
 
-### C API (mikui_c.h)
+### C API (mikui.h)
 
 #### Types
 
@@ -168,6 +187,17 @@ cc -std=c11 -Wall -Wextra -Werror -I crates/c/include \
   crates/c/tests/button_abi.c -L target/debug -lmikui_c \
   -Wl,-rpath,"$PWD/target/debug" -o /tmp/mikui-button-abi
 /tmp/mikui-button-abi
+```
+
+The C++ wrapper (`bindings/cpp/mikui.hpp`) has its own smoke test exercising
+`App` end to end, including a `registerCallback`/`fireAction` round trip:
+
+```sh
+cargo build -p mikui-c --locked
+c++ -std=c++17 -Wall -Wextra -Werror -I crates/c/include -I bindings/cpp \
+  crates/c/tests/cpp_wrapper.cpp -L target/debug -lmikui_c \
+  -Wl,-rpath,"$PWD/target/debug" -o /tmp/mikui-cpp-wrapper
+/tmp/mikui-cpp-wrapper
 ```
 
 ## Styling

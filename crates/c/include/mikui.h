@@ -1,5 +1,5 @@
-#ifndef MIKUI_C_H
-#define MIKUI_C_H
+#ifndef MIKUI_H
+#define MIKUI_H
 
 #pragma once
 
@@ -220,4 +220,4 @@ const char *mikui_version(void);
 }  // extern "C"
 #endif  // __cplusplus
 
-#endif  /* MIKUI_C_H */
+#endif  /* MIKUI_H */
