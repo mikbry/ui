@@ -943,7 +943,11 @@ fn emit_contour(out: &mut Vec<OutlineCommand>, xs: &[i32], ys: &[i32], flags: &[
 /// Axis-aligned bounds over every on- and off-curve point an outline emits.
 /// Control points are included so the bounds enclose the curve's control hull,
 /// matching the convention an outline rasterizer reports.
-fn bounds_of(commands: &[OutlineCommand]) -> OutlineBounds {
+///
+/// `pub(crate)` so [`crate::hinting`] can recompute bounds for a grid-fit
+/// outline using the exact same convention `apply_transform` already uses
+/// for a transformed one, instead of duplicating this scan.
+pub(crate) fn bounds_of(commands: &[OutlineCommand]) -> OutlineBounds {
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;

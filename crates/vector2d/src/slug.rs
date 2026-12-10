@@ -63,7 +63,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::path::{Affine2, FillRule, PathCommand, Vec2, VectorPath};
-use mikui_text::{Affine2Fixed, FontId, LayoutRun, VariationSettings};
+use mikui_text::{Affine2Fixed, FontId, HintingMode, LayoutRun, VariationSettings};
 
 /// Immutable encoder configuration. Held by the owning [`SlugBlobCache`]; it is
 /// **not** part of [`SlugGlyphKey`] so two caches with different configs form
@@ -126,10 +126,18 @@ impl SlugConfig {
 /// Collision-free outline-cache key built from canonical full values.
 ///
 /// Every field is a real value, never a pre-hashed surrogate, so equality and
-/// hashing are exact. Pixel size, hinting, subpixel position, scene/layout
-/// placement, and output format are deliberately **excluded** — the encoded
-/// outline blob is size-independent. `outline_transform` carries only
-/// outline-local synthesis/normalization, never the glyph quad position.
+/// hashing are exact. Subpixel position, scene/layout placement, and output
+/// format are always excluded. Pixel size and hinting are excluded too **as
+/// long as [`hint`](Self::hint) is `None`** (the unhinted case, and every
+/// caller that never requests hinting): that blob is size-independent, one
+/// per glyph regardless of size. Requesting a non-[`HintingMode::None`] mode
+/// sets `hint`, which folds the target pixel size into the key (#261) — a
+/// grid-fit outline is inherently a function of the pixel size it was fit
+/// to, so a hinted 13px blob and a hinted 20px blob must not alias. This
+/// keeps the `None` path's one-blob-per-glyph cache density completely
+/// unaffected by a caller that opts into hinting at several sizes.
+/// `outline_transform` carries only outline-local synthesis/normalization,
+/// never the glyph quad position.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SlugGlyphKey {
     pub font_id: FontId,
@@ -138,6 +146,29 @@ pub struct SlugGlyphKey {
     pub variation_axes: VariationSettings,
     pub synthesis_flags: u32,
     pub outline_transform: Affine2Fixed,
+    pub hint: Option<SlugHintSpec>,
+}
+
+/// The pixel-size-dependent half of a hinted [`SlugGlyphKey`]: which
+/// [`HintingMode`] to grid-fit with, and at which nominal pixel size.
+///
+/// `size_px_q26_6` mirrors `mikui_text::GlyphCacheKey::size_px_q26_6`'s
+/// fixed-point convention (`font_size_px * 64.0`, rounded) rather than
+/// storing `f32` directly, since `f32` implements neither `Eq` nor `Hash`
+/// and this type must key a `HashMap`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SlugHintSpec {
+    pub mode: HintingMode,
+    pub size_px_q26_6: i32,
+}
+
+impl SlugHintSpec {
+    /// Device pixels per font design unit at this spec's pixel size, for
+    /// `units_per_em`-scaled hinting (`mikui_text::hint_outline`'s
+    /// `scale_px_per_unit` parameter).
+    pub fn scale_px_per_unit(self, units_per_em: f32) -> f32 {
+        (self.size_px_q26_6 as f32 / 64.0) / units_per_em.max(f32::EPSILON)
+    }
 }
 
 impl SlugGlyphKey {
@@ -147,8 +178,10 @@ impl SlugGlyphKey {
     /// [`LayoutRun`] carries the registry-owned global [`FontId`], generation,
     /// and canonical variation coordinate; combined with a `glyph_id` and the
     /// outline-local `outline_transform` (canonical, **not** scene placement)
-    /// they form the size-independent [`SlugGlyphKey`]. Pixel size, hinting, and
-    /// layout position are deliberately excluded — one blob serves every size.
+    /// they form the [`SlugGlyphKey`]. `run.hinting` (#261) decides
+    /// [`Self::hint`]: `HintingMode::None` — every caller before #261, and
+    /// every caller that still doesn't opt in — carries `hint: None`, so
+    /// that outline blob stays exactly as size-independent as it always was.
     pub fn from_run(run: &LayoutRun, glyph_id: u32, outline_transform: Affine2Fixed) -> Self {
         Self {
             font_id: run.font_id,
@@ -157,6 +190,10 @@ impl SlugGlyphKey {
             variation_axes: run.variations.clone(),
             synthesis_flags: run.synthesis_flags,
             outline_transform,
+            hint: (run.hinting != HintingMode::None).then(|| SlugHintSpec {
+                mode: run.hinting,
+                size_px_q26_6: (run.font_size_px * 64.0).round() as i32,
+            }),
         }
     }
 }
@@ -704,6 +741,7 @@ mod tests {
             variation_axes: VariationSettings::empty(),
             synthesis_flags: 0,
             outline_transform: Affine2Fixed::IDENTITY,
+            hint: None,
         }
     }
 
@@ -1084,6 +1122,16 @@ mod tests {
                 },
                 ..base.clone()
             },
+            // #261: an unhinted key (`base`, `hint: None`) vs. a hinted one
+            // at some pixel size must also miss — `hint` is a real identity
+            // dimension once it's `Some`, not a size-independent no-op.
+            SlugGlyphKey {
+                hint: Some(SlugHintSpec {
+                    mode: HintingMode::Light,
+                    size_px_q26_6: 13 * 64,
+                }),
+                ..base.clone()
+            },
         ];
 
         let mut cache = SlugBlobCache::new(golden_config());
@@ -1125,6 +1173,71 @@ mod tests {
         cache.encode(key_ba, &path).unwrap();
         assert_eq!(cache.len(), 1, "canonical axis order makes the keys equal");
         assert_eq!(cache.hits(), 1);
+    }
+
+    /// Build a bare single-run [`LayoutRun`] with the given `hinting` /
+    /// `font_size_px`, everything else at an arbitrary fixed value —
+    /// `SlugGlyphKey::from_run` only reads a handful of its fields.
+    fn run_with(hinting: HintingMode, font_size_px: f32) -> LayoutRun {
+        LayoutRun {
+            font_id: font_id(),
+            render_class: mikui_text::TextRenderClass::Slug,
+            font_generation: 0,
+            font_size_px,
+            variations: VariationSettings::empty(),
+            synthesis_flags: 0,
+            hinting,
+            origin_x_px: 0.0,
+            origin_y_px: 0.0,
+            line_y_baseline_px: 0.0,
+            line_ascent_px: 0.0,
+            line_descent_px: 0.0,
+            glyphs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn from_run_leaves_hint_none_for_hinting_mode_none() {
+        let run = run_with(HintingMode::None, 13.0);
+        let key = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY);
+        assert_eq!(key.hint, None);
+    }
+
+    #[test]
+    fn from_run_captures_mode_and_quantized_size_when_hinting_is_requested() {
+        let run = run_with(HintingMode::Light, 13.0);
+        let key = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY);
+        assert_eq!(
+            key.hint,
+            Some(SlugHintSpec {
+                mode: HintingMode::Light,
+                size_px_q26_6: 13 * 64,
+            })
+        );
+    }
+
+    #[test]
+    fn from_run_at_two_sizes_yields_distinct_hint_specs() {
+        let small = SlugGlyphKey::from_run(
+            &run_with(HintingMode::Light, 13.0),
+            7,
+            Affine2Fixed::IDENTITY,
+        );
+        let large = SlugGlyphKey::from_run(
+            &run_with(HintingMode::Light, 31.0),
+            7,
+            Affine2Fixed::IDENTITY,
+        );
+        assert_ne!(small.hint, large.hint);
+    }
+
+    #[test]
+    fn scale_px_per_unit_matches_the_q26_6_convention() {
+        let spec = SlugHintSpec {
+            mode: HintingMode::Light,
+            size_px_q26_6: 13 * 64,
+        };
+        assert!((spec.scale_px_per_unit(1000.0) - 0.013).abs() < 1e-6);
     }
 
     #[test]

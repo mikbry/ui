@@ -46,7 +46,7 @@
 
 use std::sync::Arc;
 
-use mikui_text::{GlyphOutline, OutlineCommand, SfntError, SfntFace};
+use mikui_text::{hint_outline, GlyphOutline, OutlineCommand, SfntError, SfntFace};
 
 use crate::path::{Bounds, FillRule, PathCommand, Vec2, VectorPath};
 use crate::slug::{SlugBlobCache, SlugEncodeError, SlugGlyph, SlugGlyphKey};
@@ -123,6 +123,13 @@ impl From<SlugEncodeError> for TextExtractionError {
 /// of truth and no way for a caller to pass a `glyph_id` that disagrees with
 /// `key` — out-of-`u16`-range values are a typed
 /// [`TextExtractionError::MissingOutlineData`], not undefined behavior.
+///
+/// When `key.hint` is `Some` (#261), the decoded outline is grid-fit via
+/// [`mikui_text::hint_outline`] at that spec's pixel size *before* it is
+/// converted/encoded — `key` already folds the size into the cache identity
+/// (see [`SlugGlyphKey::hint`]), so a hinted miss at a new size never aliases
+/// onto an unhinted or differently-sized hinted blob. `key.hint == None`
+/// takes the exact pre-#261 path: no outline mutation, byte-identical output.
 pub fn extract_slug_glyph(
     cache: &mut SlugBlobCache,
     key: SlugGlyphKey,
@@ -130,9 +137,15 @@ pub fn extract_slug_glyph(
 ) -> Result<Arc<SlugGlyph>, TextExtractionError> {
     let glyph_id = u16::try_from(key.glyph_id)
         .map_err(|_| TextExtractionError::MissingOutlineData("glyph id exceeds u16 range"))?;
+    let hint = key.hint;
+    let units_per_em = face.units_per_em() as f32;
 
-    cache.get_or_try_encode_with_units_per_em(key, face.units_per_em() as f32, || {
+    cache.get_or_try_encode_with_units_per_em(key, units_per_em, || {
         let outline = face.glyph_outline(glyph_id).map_err(map_sfnt_error)?;
+        let outline = match hint {
+            Some(spec) => hint_outline(&outline, spec.scale_px_per_unit(units_per_em), spec.mode),
+            None => outline,
+        };
         outline_to_vector_path(&outline)
     })
 }

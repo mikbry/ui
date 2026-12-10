@@ -25,8 +25,8 @@
 //! conversion lives here, in the renderer crate, under the `slug` feature.
 
 use mikui_text::{
-    Affine2Fixed, FontId, HintingMode, LayoutRun, LayoutSpec, OutlineKey, TextRenderClass,
-    TextSystem, VariationSettings,
+    hint_outline, Affine2Fixed, FontId, HintingMode, LayoutRun, LayoutSpec, OutlineKey,
+    TextRenderClass, TextSystem, VariationSettings,
 };
 use mikui_vector2d::{extract_slug_glyph, glyph_outline_to_path, SlugBlobCache, SlugGlyphKey};
 use mikui_vector2d_wgpu::PlacedSlugGlyph;
@@ -143,7 +143,22 @@ pub fn place_slug_run(
                 };
                 text_system.glyph_outline(&key).ok().and_then(|outline| {
                     let units_per_em = outline.units_per_em.max(1) as f32;
-                    let path = glyph_outline_to_path(&outline);
+                    // #261: the generic (no concrete `SfntFace`) path has no
+                    // `extract_slug_glyph` to apply hinting inside — grid-fit
+                    // here instead, using the same `blob_key.hint` the cache
+                    // key already carries, so an unhinted run (`hint: None`)
+                    // takes the exact pre-#261 path.
+                    let path = match blob_key.hint {
+                        Some(spec) => {
+                            let hinted = hint_outline(
+                                &outline,
+                                spec.scale_px_per_unit(units_per_em),
+                                spec.mode,
+                            );
+                            glyph_outline_to_path(&hinted)
+                        }
+                        None => glyph_outline_to_path(&outline),
+                    };
                     cache
                         .encode_with_units_per_em(blob_key, &path, units_per_em)
                         .ok()
@@ -591,6 +606,70 @@ mod tests {
         );
         assert!(result.glyphs.is_empty());
         assert!(result.bitmap_fallback.is_empty());
+    }
+
+    /// Lay out a single-glyph "M" run with a given `hinting` mode, through
+    /// the concrete-`SfntFace` fast path `place_slug_run` takes in
+    /// production (the `sfnt_face.is_some()` branch) — the same path
+    /// `registered_run` above exercises, just with `hinting` threaded
+    /// through `LayoutSpec` instead of defaulted to `None`.
+    fn registered_run_with_hinting(
+        font_size_px: f32,
+        hinting: HintingMode,
+    ) -> (CompositeTextSystem, LayoutRun) {
+        let mut sys = CompositeTextSystem::new();
+        let id = sys
+            .register_sfnt_face(std::sync::Arc::from(ABEL.to_vec().into_boxed_slice()), 0)
+            .expect("Abel registers");
+        let spec = LayoutSpec {
+            font_id: id,
+            font_size_px,
+            hinting,
+            ..Default::default()
+        };
+        let runs = sys.layout("M", &spec, None);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].render_class, TextRenderClass::Slug);
+        assert_eq!(
+            runs[0].hinting, hinting,
+            "LayoutRun must carry the LayoutSpec's hinting mode through unchanged"
+        );
+        (sys, runs.into_iter().next().unwrap())
+    }
+
+    /// #261 acceptance, exercised at the renderer-glue boundary: a run laid
+    /// out with `HintingMode::Light` places a measurably different Slug blob
+    /// than the same run at `HintingMode::None`, through the exact
+    /// `place_slug_run` call site every component's text goes through.
+    #[test]
+    fn hinting_mode_changes_the_placed_blob_through_the_real_layout_to_render_path() {
+        let (sys_none, run_none) = registered_run_with_hinting(13.0, HintingMode::None);
+        let (sys_light, run_light) = registered_run_with_hinting(13.0, HintingMode::Light);
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let unhinted = place(&sys_none, &mut cache, &run_none, 0.0);
+        let hinted = place(&sys_light, &mut cache, &run_light, 0.0);
+
+        assert_ne!(
+            unhinted.blob.curves, hinted.blob.curves,
+            "HintingMode::Light must grid-fit at least one curve point \
+             differently from HintingMode::None at the same size"
+        );
+    }
+
+    /// `HintingMode::None` is the default on every `LayoutSpec`, so a caller
+    /// that never mentions hinting at all (every call site before #261) must
+    /// place byte-identical glyphs to one that explicitly asks for `None`.
+    #[test]
+    fn default_hinting_mode_is_none_and_unchanged() {
+        assert_eq!(LayoutSpec::default().hinting, HintingMode::None);
+        let (sys_default, run_default) = registered_run(13.0);
+        let (sys_explicit, run_explicit) = registered_run_with_hinting(13.0, HintingMode::None);
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let a = place(&sys_default, &mut cache, &run_default, 0.0);
+        let b = place(&sys_explicit, &mut cache, &run_explicit, 0.0);
+        assert_eq!(a.blob.curves, b.blob.curves);
     }
 
     // ---- `expand_slug_text` — #171 Part B.2's component call site ---------

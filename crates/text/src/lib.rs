@@ -59,6 +59,7 @@ pub mod canonical;
 pub mod composite;
 pub mod engine;
 pub mod font_id;
+pub mod hinting;
 pub mod outline;
 pub mod sfnt;
 pub mod system;
@@ -72,6 +73,7 @@ pub use canonical::{Affine2Fixed, Fixed16_16, OpenTypeTag, VariationAxis, Variat
 pub use composite::{CompositeTextSystem, FontSource, SfntRegisterError};
 pub use engine::{LineMetrics, PreparedText, TextEngine, TextLayout};
 pub use font_id::{FontId, FontIdAllocator};
+pub use hinting::hint_outline;
 pub use outline::{GlyphOutline, OutlineBounds, OutlineCommand, OutlineKey};
 pub use sfnt::{SfntError, SfntFace, SfntMetrics};
 pub use system::{
