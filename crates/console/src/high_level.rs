@@ -417,49 +417,34 @@ impl Mikui {
         let mut current_row: u16 = 2;
         for line in &self.layout {
             match line {
-                Line::Heading(text) => {
-                    renderer.print_styled(2, current_row, text.clone().white().bold())?;
-                    current_row += 1;
+                Line::Heading(_)
+                | Line::Body(_)
+                | Line::Muted(_)
+                | Line::CardTop
+                | Line::CardBottom
+                | Line::ScrollIndicator { .. }
+                | Line::Image { .. } => {
+                    if let Some(styled) = simple_line_styled_content(line) {
+                        renderer.print_styled(2, current_row, styled)?;
+                        current_row += 1;
+                    }
                 }
-                Line::Body(text) => {
-                    renderer.print_styled(2, current_row, text.clone().white())?;
-                    current_row += 1;
-                }
-                Line::Muted(text) => {
-                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
-                    current_row += 1;
+                // #267: the one representable piece of the per-node
+                // transform primitive this backend has — see
+                // `Line::Dimmed`'s own doc comment for why it's a binary
+                // dim-or-not cue, and `simple_line_styled_content`'s doc
+                // for why only the simple, position-independent variants
+                // can ever appear wrapped here (`walk_children` never
+                // wraps a `Button`/`MenuListItem`/`TextField` row).
+                Line::Dimmed(inner) => {
+                    if let Some(styled) = simple_line_styled_content(inner) {
+                        renderer.print_styled(2, current_row, styled.dim())?;
+                        current_row += 1;
+                    }
                 }
                 Line::Spacer => current_row += 1,
-                Line::CardTop => {
-                    renderer.print_styled(2, current_row, card_border_row(true).dark_grey())?;
-                    current_row += 1;
-                }
-                Line::CardBottom => {
-                    renderer.print_styled(2, current_row, card_border_row(false).dark_grey())?;
-                    current_row += 1;
-                }
-                Line::ScrollIndicator { page, total_pages } => {
-                    renderer.print_styled(
-                        2,
-                        current_row,
-                        format!("[{page}/{total_pages}]").dark_grey(),
-                    )?;
-                    current_row += 1;
-                }
                 Line::Badge { label, variant } => {
                     renderer.print_styled(2, current_row, badge_styled_content(label, *variant))?;
-                    current_row += 1;
-                }
-                Line::Image { width, height } => {
-                    // Documented stub (#196): no sixel/kitty-graphics
-                    // support here, so an `Image` node's terminal-native
-                    // visual cue is a bracketed placeholder carrying its
-                    // dimensions, same bracketing idiom
-                    // `button_styled_content`'s `[ ]` and `Line::CardTop`/
-                    // `CardBottom`'s border rows already use for "this is
-                    // chrome, not real content."
-                    let text = format!("[image {width}x{height}]");
-                    renderer.print_styled(2, current_row, text.dark_grey())?;
                     current_row += 1;
                 }
                 Line::Button(index) => {
@@ -670,6 +655,48 @@ fn build_layout_for_height(
     };
     let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
     (layout, selectables, stats)
+}
+
+/// The plain (non-dimmed) styled content for one of the simple,
+/// position-independent `Line` variants — every one `render()` prints at a
+/// fixed column (`2`) with no live selection/edit state to read. Pulled out
+/// of `render()`'s own match so `#267`'s `Line::Dimmed` arm can reuse the
+/// exact same styling logic and chain `.dim()` onto the result, rather than
+/// duplicating each variant's text/color decision a second time.
+///
+/// `None` for `Line::Spacer` (prints nothing, just advances the row) and
+/// for the three `Selectable`-indexed, interactive variants
+/// (`Line::Button`/`Line::MenuListItem`/`Line::TextField`) — those read live
+/// cursor/edit-mode state this helper has no access to, and
+/// `walk_children` never wraps one in `Line::Dimmed` in the first place
+/// (see that variant's own doc comment), so `render()`'s `Line::Dimmed`
+/// arm never actually calls this with one of those three nested inside.
+fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
+    match line {
+        Line::Heading(text) => Some(text.clone().white().bold()),
+        Line::Body(text) => Some(text.clone().white()),
+        Line::Muted(text) => Some(text.clone().dark_grey()),
+        Line::CardTop => Some(card_border_row(true).dark_grey()),
+        Line::CardBottom => Some(card_border_row(false).dark_grey()),
+        Line::ScrollIndicator { page, total_pages } => {
+            Some(format!("[{page}/{total_pages}]").dark_grey())
+        }
+        // Documented stub (#196): no sixel/kitty-graphics support here, so
+        // an `Image` node's terminal-native visual cue is a bracketed
+        // placeholder carrying its dimensions, same bracketing idiom
+        // `button_styled_content`'s `[ ]` and `Line::CardTop`/`CardBottom`'s
+        // border rows already use for "this is chrome, not real content."
+        Line::Image { width, height } => Some(format!("[image {width}x{height}]").dark_grey()),
+        Line::Spacer
+        | Line::Badge { .. }
+        | Line::Button(_)
+        | Line::MenuListItem(_)
+        | Line::TextField(_)
+        | Line::Toggle(_)
+        | Line::Slider(_)
+        | Line::SegmentedSelect(_)
+        | Line::Dimmed(_) => None,
+    }
 }
 
 /// One border row of a `Card`'s bordered box: `┌────┐` for the top,
@@ -1968,5 +1995,41 @@ mod tests {
              otherwise a later keystroke could silently edit a different \
              field than the one being edited before the resize"
         );
+    }
+
+    /// #267: `Line::Dimmed` must chain `Attribute::Dim` onto whatever
+    /// styling the wrapped line would otherwise get, on top of (not instead
+    /// of) that styling — a dimmed heading is still bold, just also dim.
+    #[test]
+    fn dimmed_line_adds_the_dim_attribute_on_top_of_the_inner_styling() {
+        use crossterm::style::Attribute;
+
+        let plain = simple_line_styled_content(&Line::Heading("hp: 100".into()))
+            .expect("Heading has styled content");
+        assert!(!plain.style().attributes.has(Attribute::Dim));
+        assert!(plain.style().attributes.has(Attribute::Bold));
+
+        let dimmed = simple_line_styled_content(&Line::Heading("hp: 100".into()))
+            .expect("Heading has styled content")
+            .dim();
+        assert!(dimmed.style().attributes.has(Attribute::Dim));
+        assert!(
+            dimmed.style().attributes.has(Attribute::Bold),
+            "dimming must not drop the inner line's own styling"
+        );
+    }
+
+    /// The three interactive, `Selectable`-indexed variants have no
+    /// position-independent styled content to hand back — `render()`'s own
+    /// `Line::Dimmed` arm relies on exactly this to know it can never
+    /// receive one of these nested inside a `Line::Dimmed` in practice (see
+    /// `Line::Dimmed`'s doc comment: `walk_children` never wraps one).
+    #[test]
+    fn simple_line_styled_content_has_no_answer_for_interactive_or_spacer_lines() {
+        assert!(simple_line_styled_content(&Line::Spacer).is_none());
+        assert!(simple_line_styled_content(&Line::Button(0)).is_none());
+        assert!(simple_line_styled_content(&Line::MenuListItem(0)).is_none());
+        assert!(simple_line_styled_content(&Line::TextField(0)).is_none());
+        assert!(simple_line_styled_content(&Line::Dimmed(Box::new(Line::Spacer))).is_none());
     }
 }

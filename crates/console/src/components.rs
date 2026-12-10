@@ -290,6 +290,44 @@ pub enum Line {
         label: String,
         variant: ConsoleBadgeVariant,
     },
+    /// A content-bearing line wrapped because its source node's `#267`
+    /// [`mikui_runtime::Transform::opacity`] was set below `1.0` (via
+    /// `AppTree::set_opacity`) — the console's only representable piece of
+    /// the per-node rotation/scale/opacity primitive. `walk_children` wraps
+    /// `Line::Text`'s/`Line::Image`'s own push in this when the source
+    /// node's opacity is less than `1.0`; `high_level::Mikui::render`
+    /// unwraps it and chains crossterm's `Attribute::Dim` onto whatever
+    /// styling the inner line would otherwise get.
+    ///
+    /// A `Box` because `Line` is otherwise a flat, unboxed enum and this is
+    /// the one variant that wraps another `Line` by value — cheap relative
+    /// to the `String`s `walk_tree`/`walk_children` already heap-allocate
+    /// building this `Vec<Line>` fresh every walk; this is not the
+    /// zero-per-frame-allocation path `AppTree`'s own `set_rotation`/
+    /// `set_scale`/`set_opacity` setters guarantee (see that type's doc
+    /// comment) — that contract covers mutating the tree, not re-flattening
+    /// it into lines for the terminal.
+    ///
+    /// Terminals have no fractional alpha, so this is a binary cue (dim or
+    /// not) rather than a continuous fade — a host animating opacity from
+    /// `1.0` to `0.0` sees one visible step here, not a smooth transition.
+    /// `0.0` still produces a (maximally dimmed) line rather than dropping
+    /// it from the flattened output: doing the latter would shift every
+    /// later line's row position, a more surprising behavior change than a
+    /// line the host asked to fade out still occupying its row.
+    ///
+    /// `rotation`/`scale` have **no representable effect in this backend at
+    /// all** — not even approximated — and this variant carries nothing for
+    /// either. The terminal has no pixel/geometry model (ADR 0015: "there is
+    /// no nested-box model"; a `Line` is a fixed-width text row, not
+    /// anything with an angle or a scale factor), so there is no sensible
+    /// terminal-native cue to invent (box-drawing "tilt" characters or a
+    /// resized glyph are not a real rotation/scale and would misrepresent
+    /// the primitive rather than document its absence). This is the
+    /// documented backend gap issue #267's acceptance criteria explicitly
+    /// allows ("console may only meaningfully support opacity/no-op the
+    /// others — document the gap explicitly rather than hide it").
+    Dimmed(Box<Line>),
 }
 
 /// Visual flavour of a [`Line::Badge`] row — mirrors
@@ -414,6 +452,21 @@ pub fn walk_tree(
 /// transparently, same as a plain `View` — see `push_scroll_area_lines`'s
 /// doc for why double-windowing an already-windowed stream is wrong rather
 /// than just a rarer case to also paginate.
+/// Wrap `line` in [`Line::Dimmed`] when `opacity` is below identity
+/// (`1.0`) — the one call `walk_children` needs at each content-bearing
+/// `Line` push to apply a node's own `#267` opacity. A plain pass-through
+/// at `opacity == 1.0` (the default for every node that never calls
+/// `AppTree::set_opacity`) keeps every pre-#267 tree producing the exact
+/// same `Vec<Line>` it always did — no `Line::Dimmed` ever appears unless a
+/// host actually set a non-default opacity.
+fn dim_if_transparent(line: Line, opacity: f32) -> Line {
+    if opacity < 1.0 {
+        Line::Dimmed(Box::new(line))
+    } else {
+        line
+    }
+}
+
 fn walk_children(
     tree: &AppTree,
     children: &[mikui_runtime::NodeId],
@@ -469,7 +522,11 @@ fn walk_children(
                     TextVariant::Body | TextVariant::Code => Line::Body(content),
                     _ => Line::Body(content),
                 };
-                layout.push(line);
+                // #267: wrap in `Line::Dimmed` when this node's own opacity
+                // was set below identity — see that variant's doc comment
+                // for the console's binary (dim-or-not) opacity cue and why
+                // rotation/scale have no equivalent here at all.
+                layout.push(dim_if_transparent(line, node.transform.opacity));
                 layout.push(Line::Spacer);
             }
             NodeKind::Button(b) => {
@@ -496,10 +553,11 @@ fn walk_children(
                 layout.push(Line::TextField(index));
             }
             NodeKind::Image(img) => {
-                layout.push(Line::Image {
+                let line = Line::Image {
                     width: img.width,
                     height: img.height,
-                });
+                };
+                layout.push(dim_if_transparent(line, node.transform.opacity));
                 layout.push(Line::Spacer);
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
@@ -777,6 +835,91 @@ mod tests {
         let action = selectables[0].on_activate().expect("on_press");
         app.tree().actions().fire(action);
         assert!(pressed.get());
+    }
+
+    #[test]
+    fn walk_tree_does_not_dim_a_default_opacity_text_node() {
+        // #267: a node that never had its opacity set must produce the
+        // exact same plain `Line` as before this feature existed — no
+        // `Line::Dimmed` wrapper unless a host actually set one.
+        let mut app = Mikui::new().child(Text::new("hp: 100"));
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(layout, vec![Line::Body("hp: 100".into()), Line::Spacer]);
+
+        // Setting it right back to identity makes no difference either —
+        // `set_opacity` itself is a no-op there, and `walk_tree` never
+        // wraps at `opacity == 1.0` regardless.
+        let text_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(text_id, 1.0);
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(layout, vec![Line::Body("hp: 100".into()), Line::Spacer]);
+    }
+
+    #[test]
+    fn walk_tree_dims_a_text_node_with_opacity_below_identity() {
+        let mut app = Mikui::new().child(Text::new("hp: 10"));
+        let text_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(text_id, 0.4);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(
+            layout,
+            vec![
+                Line::Dimmed(Box::new(Line::Body("hp: 10".into()))),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_dims_an_image_node_with_opacity_below_identity() {
+        let mut app = Mikui::new().child(mikui_core::components::Image::from_texture(
+            mikui_runtime::TextureHandle(1),
+            16,
+            16,
+        ));
+        let image_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(image_id, 0.0);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(
+            layout,
+            vec![
+                Line::Dimmed(Box::new(Line::Image {
+                    width: 16,
+                    height: 16
+                })),
+                Line::Spacer,
+            ]
+        );
     }
 
     #[test]
