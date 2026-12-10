@@ -333,6 +333,25 @@ pub struct WgpuApp {
     /// the same field be treated as a continuation of this chain.
     #[cfg(not(target_arch = "wasm32"))]
     last_text_field_press: Option<(NodeId, crate::types::Point, std::time::Instant, u8)>,
+    /// The `TextField` that owns the in-progress press/release gesture
+    /// (#571 follow-up review), independent of
+    /// [`WgpuApp::text_field_drag`] — `Some(node)` for every press that
+    /// resolves to a live, enabled `TextField` (a plain single click
+    /// *and* a double-/triple-click alike), until the matching
+    /// `MouseInput::Released`. `text_field_drag` is only ever `Some` for
+    /// a plain single click — a word-/select-all-click deliberately
+    /// never begins a drag (see [`WgpuApp::handle_mouse_press`]'s own
+    /// doc) — so [`WgpuApp::handle_mouse_release`]'s focus-retention
+    /// decision (a release landing outside the field's own hit-test
+    /// rect must still keep it focused, not blur it — #446's own fix)
+    /// can't derive that decision from `text_field_drag` alone: doing so
+    /// dropped focus, and the selection a double-/triple-click had just
+    /// made, whenever such a release landed outside the field. Cleared
+    /// alongside `text_field_drag` on `Escape` (same cancel semantics);
+    /// deliberately not cleared on `CursorLeft`, for the identical
+    /// reason `text_field_drag` isn't — see that field's own doc.
+    #[cfg(not(target_arch = "wasm32"))]
+    text_field_click_gesture: Option<NodeId>,
     /// The real pointer's currently-hovered `NodeId` (#294), as last
     /// computed by [`WgpuApp::update_hovered_node`] — threaded into
     /// [`WalkOptions::hovered_node`] every rebuild, same lifetime as
@@ -628,6 +647,8 @@ impl WgpuApp {
             text_field_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             last_text_field_press: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            text_field_click_gesture: None,
             #[cfg(not(target_arch = "wasm32"))]
             hovered_node: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2700,6 +2721,11 @@ impl WgpuApp {
             }
         };
         self.last_text_field_press = text_field_hit.map(|node| (node, cursor, now, click_count));
+        // #571 follow-up: record this press's field, independent of
+        // whether it began a drag, so a release landing outside the
+        // field still knows which one to keep focused — see
+        // `text_field_click_gesture`'s own doc.
+        self.text_field_click_gesture = text_field_hit;
         // #366: repaint the newly-armed button's `active_*` press
         // feedback immediately, rather than waiting for the eventual
         // release/action rebuild.
@@ -2764,6 +2790,15 @@ impl WgpuApp {
         // falling through to the ordinary click-miss path below, which
         // would otherwise blur it.
         let drag_node = self.text_field_drag.take().map(|(node, _)| node);
+        // #571 follow-up: a word-/select-all-click (double-/triple-
+        // click) never sets `text_field_drag` (see
+        // `WgpuApp::handle_mouse_press`'s own doc) — without this
+        // separate token, a release landing outside the field after one
+        // of those gestures had no way to know which field to keep
+        // focused, and fell through to the click-miss path below,
+        // wrongly blurring the field and dropping the selection the
+        // double-/triple-click had just made.
+        let gesture_node = self.text_field_click_gesture.take();
         // #335: ending a drag is not a click — it must not fire an
         // action or blur a focused text field just because the release
         // landed outside every hit-test entry.
@@ -2780,12 +2815,14 @@ impl WgpuApp {
         // else — a `None` miss, or a hit on some other node — blurs
         // whichever field was focused, matching a real `<input>` losing
         // focus to a click elsewhere on the page. A release that
-        // completes a text-field drag (`drag_node`) always resolves to
-        // that same field instead of `click`'s node — `on_release` only
-        // fires when the release lands back on the armed node, so this
-        // only ever overrides the miss case, never disagrees with a real
-        // hit.
-        let focus_target = drag_node.or_else(|| click.map(|c| c.node));
+        // completes a text-field drag or word-/select-all-click
+        // (`gesture_node`, falling back to `drag_node` for a caller that
+        // pokes `text_field_drag` directly without going through
+        // `handle_mouse_press`) always resolves to that same field
+        // instead of `click`'s node — `on_release` only fires when the
+        // release lands back on the armed node, so this only ever
+        // overrides the miss case, never disagrees with a real hit.
+        let focus_target = gesture_node.or(drag_node).or_else(|| click.map(|c| c.node));
         let focus_changed = self.handle_text_field_focus_click(focus_target);
         // #388: a click's keyboard-focus consequence, independent of
         // `focus_changed`'s text-editing one above — see
@@ -2796,9 +2833,13 @@ impl WgpuApp {
         let Some(click) = click else {
             // Release on different node / empty space / after cancel —
             // armed slot already cleared inside `on_release`. Nothing to
-            // fire, but a drag that just completed (or a focus/armed
-            // change) still needs a repaint.
-            return focus_changed || keyboard_focus_changed || armed_changed || drag_node.is_some();
+            // fire, but a drag/gesture that just completed (or a
+            // focus/armed change) still needs a repaint.
+            return focus_changed
+                || keyboard_focus_changed
+                || armed_changed
+                || drag_node.is_some()
+                || gesture_node.is_some();
         };
         self.fire_action(click) || focus_changed || keyboard_focus_changed || armed_changed
     }
@@ -3546,6 +3587,14 @@ impl ApplicationHandler for WgpuApp {
                     // `TextField` drag-selection too, same as the
                     // scrollbar-thumb drag just below.
                     self.text_field_drag = None;
+                    // #571 follow-up: and for an in-progress word-/
+                    // select-all-click gesture — `blur_focused_text_field`
+                    // below already blurs the field itself, but without
+                    // also clearing this, the *next* `MouseInput::Released`
+                    // would still see `text_field_click_gesture` pointing
+                    // at it and wrongly re-focus the field Escape just
+                    // blurred.
+                    self.text_field_click_gesture = None;
                     // #366: `cancel` also clears the armed slot — repaint
                     // a mid-press button back to idle on Escape, too.
                     let armed_changed = self.update_armed_node();
@@ -7938,6 +7987,129 @@ mod tests {
         let mut app = app;
         app.last_text_field_press = Some((field, press, now, 3));
         assert_eq!(app.text_field_click_count(Some(field), press, now), 3);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn releasing_a_double_click_outside_the_field_keeps_it_focused_and_the_selection() {
+        // #571 follow-up regression: a word-select never sets
+        // `text_field_drag` (it deliberately never begins a drag), so
+        // `handle_mouse_release` used to have no way to tell this
+        // release belongs to the field a double-click just selected a
+        // word in — it fell through to the ordinary click-miss path and
+        // blurred the field, dropping the selection the double-click had
+        // just made.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        // Comfortably inside "email" (bytes 7..12 of "not-an-email") —
+        // char index 9 ('a' of "email"), same spot the double-click
+        // tests above already use.
+        let advance = mikui_text::GLYPH_ADVANCE_PX
+            * mikui_text::bitmap_scale(app.theme.input(true).text_style.font_size_px);
+        let press =
+            crate::types::Point::new(text_rect.origin.x + 9.5 * advance, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+
+        // First click, released normally.
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+
+        // Second click, same spot: selects "email" instead of dragging.
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t1));
+        assert!(
+            app.text_field_drag.is_none(),
+            "a word-select must not begin a drag"
+        );
+
+        // The second click's release lands well outside the field
+        // entirely — the regression case.
+        let release =
+            crate::types::Point::new(field_rect.origin.x + field_rect.size.width + 500.0, press.y);
+        assert!(
+            app.handle_mouse_release(release),
+            "ending a word-select gesture still needs a repaint"
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(
+            core_ref.tree().focused_text_field(),
+            Some(field),
+            "a double-click word-select must survive a release outside the field"
+        );
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.anchor, Some("not-an-".len()));
+        assert_eq!(
+            f.caret,
+            "not-an-email".len(),
+            "the word selection itself must also survive the release"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn releasing_a_triple_click_outside_the_field_keeps_it_focused_and_the_selection() {
+        // Same regression as the double-click case above, for the
+        // triple-click (select-all) gesture.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let press = crate::types::Point::new(text_rect.origin.x, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t1));
+        app.handle_mouse_release(press);
+        let t2 = t1 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t2));
+        assert!(
+            app.text_field_drag.is_none(),
+            "a select-all must not begin a drag"
+        );
+
+        let release =
+            crate::types::Point::new(field_rect.origin.x + field_rect.size.width + 500.0, press.y);
+        assert!(
+            app.handle_mouse_release(release),
+            "ending a select-all gesture still needs a repaint"
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(
+            core_ref.tree().focused_text_field(),
+            Some(field),
+            "a triple-click select-all must survive a release outside the field"
+        );
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.anchor, Some(0));
+        assert_eq!(f.caret, "not-an-email".len());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
