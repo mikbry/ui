@@ -98,8 +98,7 @@ fn navigator_share() -> Option<web_sys::Navigator> {
 /// ```ignore
 /// use std::rc::Rc;
 /// use mikui_core::platform::PlatformHost;
-/// use mikui_web::prelude::*;
-/// use mikui_web::WebPlatformHost;
+/// use mikui_web::prelude::*; // also re-exports `WebPlatformHost` itself
 ///
 /// let host: Rc<dyn PlatformHost> = Rc::new(WebPlatformHost::new());
 /// let button = Button::new("Copy link").on_press(move || {
