@@ -470,6 +470,28 @@ breaking changes can land on minor bumps).
   confirmed to fail without the fix; the reentrant test was additionally confirmed to fail with only the
   swap-back half of the fix removed, isolating that it exercises more than the swap-in alone.
 
+### Added
+- **A node can now carry a static per-node transform — rotation, uniform
+  scale, and opacity — independent of any animation system (#267).**
+  `Node` gains a `transform: Transform` field; `AppTree::set_rotation`/
+  `set_scale`/`set_opacity` follow #177's no-op-on-equal, no-per-frame-
+  allocation setter contract, so a host can drive a rotation from live
+  state every frame (e.g. a needle-style indicator) with no interpolation
+  and no allocation. `mikui-wgpu` applies rotation/scale/opacity on the
+  CPU side for the triangle (`Quad`/`Text`/`Icon`), `Image`, and `Shadow`
+  render lanes — no shader change for the triangle/Image lanes, a one-line
+  `image.wgsl` fragment multiply for `Image`'s opacity. `mikui-web` sets
+  it as an inline CSS `transform`/`opacity` style. `mikui-console` dims a
+  `Text`/`Image` row (`crossterm::Attribute::Dim`) when opacity drops
+  below `1.0` — its only representable piece of the primitive; rotation/
+  scale have no terminal-native equivalent. Nested transforms cascade the
+  same way nested CSS `transform`s do. Scope not built in this PR
+  (documented, not hidden): `transform-origin`/pivot customization,
+  hit-testing under transform, rotation/scale for the opt-in `VectorPath`/
+  Slug-glyph/`Backdrop` lanes, and per-field mutation setters in the C/
+  Python bindings (which expose no per-field setters for any property
+  today, not just this one).
+
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
   and now backs `Component::id()` directly (#564).** `Component::id()`
