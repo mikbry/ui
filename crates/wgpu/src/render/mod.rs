@@ -95,7 +95,7 @@ use mikui_text::TextSystem;
 // equivalents through `mikui_web::canvas` (#374) instead of through this
 // native-only `Renderer` type.
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
-use mikui_text::FontId;
+use mikui_text::{FontId, HintingMode};
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 use mikui_vector2d::{SlugBlobCache, SlugConfig};
 // Cross-platform: `PathPaint`/`PlacedSlugGlyph`/`AdapterPlacedStroke`/
@@ -631,6 +631,12 @@ pub struct Renderer {
     /// own `slug_font_id_medium` field.
     #[cfg(feature = "slug")]
     slug_font_id_medium: Option<FontId>,
+    /// Grid-fitting mode component text is laid out under on the Slug lane
+    /// (#261). Set via [`Renderer::set_slug_hinting`]; `HintingMode::None`
+    /// by default, so hinting stays opt-in and every caller that never
+    /// touches this field keeps the exact pre-#261 render output.
+    #[cfg(feature = "slug")]
+    slug_hinting: HintingMode,
     /// Persistent Slug blob cache backing #171 Part B.2's component call site
     /// ([`crate::slug_text::expand_slug_text`]). Held across frames so a warm
     /// cache never re-decodes or re-encodes an already-seen glyph (#171
@@ -794,6 +800,8 @@ impl Renderer {
             #[cfg(feature = "slug")]
             slug_font_id_medium: None,
             #[cfg(feature = "slug")]
+            slug_hinting: HintingMode::None,
+            #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
         })
     }
@@ -834,6 +842,15 @@ impl Renderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_font_medium(&mut self, font_id: Option<FontId>) {
         self.slug_font_id_medium = font_id;
+    }
+
+    /// Select the grid-fitting mode component text is laid out under on the
+    /// Slug lane (#261). `HintingMode::None` (the default) keeps every
+    /// existing caller's render output byte-identical; a caller that opts
+    /// into `Light` gets grid-fit glyph outlines for every subsequent frame.
+    #[cfg(feature = "slug")]
+    pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
+        self.slug_hinting = hinting;
     }
 
     /// Effective MSAA sample count picked at adapter probe time. `1` when
@@ -1011,6 +1028,7 @@ impl Renderer {
                 self.slug_font_id,
                 self.slug_font_id_bold,
                 self.slug_font_id_medium,
+                self.slug_hinting,
                 text_system,
                 &mut self.slug_text_cache,
             )

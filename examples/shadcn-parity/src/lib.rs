@@ -2346,6 +2346,7 @@ mod tests {
             Some(font_id),
             Some(bold_font_id),
             Some(medium_font_id),
+            mikui_text::HintingMode::None,
             &text_system,
             &mut cache,
         );

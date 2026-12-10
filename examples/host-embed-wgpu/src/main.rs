@@ -1557,6 +1557,15 @@ impl ApplicationHandler for HostApp {
         // of `EmbeddedRenderer`'s default bitmap-only lane (#259).
         #[cfg(feature = "slug")]
         gpu.embedded.set_slug_font(Some(self.abel_font_id));
+        // #261 manual visual check: `MIKUI_SLUG_HINTING=light` opts the HUD
+        // text into grid-fit glyph outlines, for an A/B screenshot against
+        // the unset (`HintingMode::None`, byte-identical pre-#261) default —
+        // see the #261 PR body for the exact comparison this drives.
+        #[cfg(feature = "slug")]
+        if std::env::var("MIKUI_SLUG_HINTING").as_deref() == Ok("light") {
+            gpu.embedded
+                .set_slug_hinting(mikui_text::HintingMode::Light);
+        }
         self.gpu = Some(gpu);
         self.window = Some(window.clone());
         window.request_redraw();
@@ -2024,6 +2033,7 @@ mod tests {
                 Some(abel_font_id),
                 None,
                 None,
+                mikui_text::HintingMode::None,
                 &text_system,
                 &mut cache,
             );

@@ -1247,6 +1247,7 @@ mod tests {
                 Some(font_id),
                 None,
                 None,
+                HintingMode::None,
                 &text_system,
                 &mut cache,
             );
@@ -2000,6 +2001,7 @@ mod tests {
                         Some(font_id),
                         None,
                         None,
+                        HintingMode::None,
                         &text_system,
                         &mut cache,
                     );

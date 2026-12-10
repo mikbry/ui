@@ -294,6 +294,7 @@ mod tests {
             options.slug_font_id,
             options.slug_font_id_bold,
             options.slug_font_id_medium,
+            mikui_text::HintingMode::None,
             &text_system,
             &mut cache,
         );

@@ -228,26 +228,27 @@ fn hinted_blobs_at_different_sizes_do_not_alias() {
     assert_eq!(cache.hits(), 0);
 }
 
-/// `hint: None` is the exact pre-#261 path: identical output to a build with
-/// no knowledge of hinting at all, byte-for-byte.
+/// `hint: None` must skip the #261 hinting step entirely, not merely apply
+/// it in a no-op shape. Reconstructs the exact pre-#261 call sequence
+/// inline — decode, convert, encode, with no `hint_outline` call anywhere —
+/// and checks it is byte-for-byte what `extract_slug_glyph` returns for the
+/// same unhinted key.
 #[test]
-fn unhinted_key_is_byte_for_byte_unchanged() {
+fn unhinted_key_takes_the_exact_pre_261_path() {
     let face = abel_face();
     let font_id = FontIdAllocator::new().allocate().unwrap();
-    let gid = face.glyph_index('H').unwrap() as u32;
-    let mut cache_a = cache();
-    let mut cache_b = cache();
+    let gid = face.glyph_index('H').unwrap();
+    let key = key_for(font_id, gid as u32);
 
-    let a = extract_slug_glyph(&mut cache_a, key_for(font_id, gid), &face).unwrap();
-    let b = extract_slug_glyph(
-        &mut cache_b,
-        SlugGlyphKey {
-            hint: None,
-            ..key_for(font_id, gid)
-        },
-        &face,
-    )
-    .unwrap();
+    let mut bridge_cache = cache();
+    let via_bridge = extract_slug_glyph(&mut bridge_cache, key.clone(), &face).unwrap();
 
-    assert_eq!(a, b);
+    let outline = face.glyph_outline(gid).unwrap();
+    let path = mikui_vector2d::glyph_outline_to_path(&outline);
+    let mut reference_cache = cache();
+    let reference = reference_cache
+        .encode_with_units_per_em(key, &path, face.units_per_em() as f32)
+        .unwrap();
+
+    assert_eq!(*via_bridge, *reference);
 }
