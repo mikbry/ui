@@ -8,6 +8,20 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
+  and now backs `Component::id()` directly (#564).** `Component::id()`
+  was dead code — its default returns `None` and nothing overrode it — so
+  `html_id` existed only to avoid colliding with a method nothing used.
+  `TextField` now implements `Component::id()` to return the builder-set
+  value instead of carrying a separate accessor; `TextFieldProps.id`
+  (`crates/runtime/src/tree.rs`) is unchanged, since the tree-level shape
+  was already named `id`. `TextField::name` (and the `name` plumbing
+  through `TextFieldProps`, `AppTree::push_text_field[_unchecked]`, and
+  `mikui-web`'s `set_attribute("name", ...)`) is removed entirely — there
+  is no `<form>`/submission concept anywhere in mikui yet, so nothing
+  in-tree ever consumed the real HTML `name` attribute it set. Re-add it
+  alongside a real form-submission concept if one is ever built, rather
+  than carrying unused scaffolding now.
 - **`examples/atoms-on-wgpu` now actually selects a Slug font before
   `.run()` when built with `--features slug` (#165), closing the same gap
   #311/#330 closed for `native-showcase`/`component-gallery`.** `main.rs`
