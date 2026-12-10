@@ -980,6 +980,55 @@ try {
     console.log(`PASS: #result sits ${canvasGap}px from the last row's own bottom edge in the canvas pane, matching shadcn.html's reference gap (${domGap}px)`);
   }
 
+  // 25. `CanvasApp::confirm_dialog` is a real, DOM-event-driven
+  // `InputRouter` caller (`?testConfirmDialog=1`, #385 PR review): opens
+  // a confirm dialog via `debug_open_confirm_dialog`, then drives its
+  // modal-stack/Tab-trap/Escape contract with real `canvas.dispatchEvent`
+  // `KeyboardEvent`s the same way check 7/10 above drive the main tree's
+  // own Tab-focus traversal -- proof this wiring isn't dead code, not
+  // just that it compiles. See `webgpu.html`'s own comment for why
+  // backdrop-click/pointer-click-on-OK aren't re-driven here (covered
+  // instead by `mikui-wgpu`'s native `confirm_dialog` test suite).
+  {
+    const dom = await dumpDom(chrome, `${base}?testConfirmDialog=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testConfirmDialog=1 run did not mount cleanly\n${dom}`);
+    }
+    const openedIsOpen = dataAttr(dom, 'confirm-dialog-opened-is-open');
+    if (openedIsOpen !== 'true') {
+      throw new Error(`expected debug_open_confirm_dialog to open a real dialog, got data-confirm-dialog-opened-is-open="${openedIsOpen}"\n${dom}`);
+    }
+    const firstTab = dataAttr(dom, 'confirm-dialog-first-tab-focus');
+    if (firstTab !== 'ok') {
+      throw new Error(`expected the first Tab inside an open dialog to land on OK, got data-confirm-dialog-first-tab-focus="${firstTab}"\n${dom}`);
+    }
+    const secondTab = dataAttr(dom, 'confirm-dialog-second-tab-focus');
+    if (secondTab !== 'cancel') {
+      throw new Error(`expected the second Tab to land on Cancel, got data-confirm-dialog-second-tab-focus="${secondTab}"\n${dom}`);
+    }
+    const shiftTab = dataAttr(dom, 'confirm-dialog-shift-tab-focus');
+    if (shiftTab !== 'ok') {
+      throw new Error(`expected Shift+Tab to cycle back to OK, got data-confirm-dialog-shift-tab-focus="${shiftTab}"\n${dom}`);
+    }
+    const enterClosedIsOpen = dataAttr(dom, 'confirm-dialog-enter-closed-is-open');
+    if (enterClosedIsOpen !== 'false') {
+      throw new Error(`expected Enter on the Tab-trapped OK control to close the dialog, got data-confirm-dialog-enter-closed-is-open="${enterClosedIsOpen}"\n${dom}`);
+    }
+    const enterResult = dataAttr(dom, 'confirm-dialog-enter-result');
+    if (enterResult !== 'ok') {
+      throw new Error(`expected Enter on OK to fire an "ok" result, got data-confirm-dialog-enter-result="${enterResult}"\n${dom}`);
+    }
+    const escapeClosedIsOpen = dataAttr(dom, 'confirm-dialog-escape-closed-is-open');
+    if (escapeClosedIsOpen !== 'false') {
+      throw new Error(`expected Escape to close a reopened dialog, got data-confirm-dialog-escape-closed-is-open="${escapeClosedIsOpen}"\n${dom}`);
+    }
+    const escapeResult = dataAttr(dom, 'confirm-dialog-escape-result');
+    if (escapeResult !== 'cancel') {
+      throw new Error(`expected Escape to fire a "cancel" result, got data-confirm-dialog-escape-result="${escapeResult}"\n${dom}`);
+    }
+    console.log('PASS: CanvasApp::confirm_dialog opens for real and its Tab-trap/Enter/Escape all fire through real DOM keydown events, end to end');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();

@@ -30,14 +30,32 @@
 //!   rebuild_and_render`] writes a taller one whenever the mounted tree's
 //!   natural content height exceeds it, so the element grows to fit its
 //!   content the same way ordinary page-flow content does, needing no
-//!   scroll chrome of its own. It does **not** reuse `InputRouter`
-//!   directly: that type's modal-stack/Tab-focus-trap contract is
-//!   winit-`WindowEvent`-shaped and this path has no dialog/modal surface
-//!   to trap focus inside. Tab-focus traversal (#391) instead ports
-//!   `mikui_wgpu::app::WgpuApp`'s own hand-rolled `focus_order`/
-//!   `apply_tab_press` approach (#388) directly onto [`CanvasApp`]'s
-//!   `layouts`/`focused_node` state — see [`focus_order`]/
-//!   [`next_tab_focus`]/[`CanvasApp::apply_tab_press`]'s own doc comments.
+//!   scroll chrome of its own. Its own main-tree Tab-focus traversal
+//!   (#391) still ports `mikui_wgpu::app::WgpuApp`'s own hand-rolled
+//!   `focus_order`/`apply_tab_press` approach (#388) directly onto
+//!   [`CanvasApp`]'s `layouts`/`focused_node` state, rather than through
+//!   `InputRouter` — see [`focus_order`]/[`next_tab_focus`]/
+//!   [`CanvasApp::apply_tab_press`]'s own doc comments — because that
+//!   traversal has no modal/dialog concept to begin with, not because
+//!   `InputRouter` itself was unusable here.
+//!
+//!   As of #385, `CanvasApp::confirm_dialog` *is* a real
+//!   `mikui_wgpu::input_router::InputRouter` caller: a
+//!   `mikui_wgpu::confirm_dialog::ConfirmDialogController` this module
+//!   feeds every DOM pointer/keyboard event (`route_confirm_dialog_pointer`/
+//!   `route_confirm_dialog_keyboard`, called from the top of
+//!   [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_pointer_up`]/
+//!   [`CanvasApp::on_pointer_move`]/[`CanvasApp::on_key_down`]), the same
+//!   modal-stack/Escape/Tab-trap contract the native `InputRouter`
+//!   (#176/#188) exercises. This module's own body only runs when no
+//!   dialog was already open *before* the event — nothing here opens one
+//!   on its own behalf, so this addition is a no-op for every pre-#385
+//!   caller. `CanvasHandle::debug_open_confirm_dialog` and the
+//!   `shadcn-parity` fixture's `?testConfirmDialog=1` scenario
+//!   (`webgpu-smoke.mjs`) are this PR's own proof that the wiring fires
+//!   for real, not dead code: open → Tab/Shift+Tab cycles OK/Cancel →
+//!   Enter/Space or a click fires the trapped control → a backdrop click
+//!   or Escape cancels.
 //! - **The caller** (e.g. `examples/shadcn-parity`'s canvas pane): the
 //!   component tree's content, the `<canvas>` element's existence and its
 //!   own CSS otherwise, and whatever light/dark [`mikui_wgpu::WgpuTheme`]
@@ -129,6 +147,7 @@ use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::components::ScrollAreaViewport;
+use mikui_wgpu::confirm_dialog::ConfirmDialogController;
 use mikui_wgpu::{
     clamped_physical_size, dispatch_custom_click, growth_target, rect_contains,
     text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
@@ -410,6 +429,20 @@ struct CanvasApp {
     /// through all three would touch far more of this module than owning
     /// a weak self-reference does.
     self_weak: Weak<RefCell<CanvasApp>>,
+    /// A real `mikui_wgpu::input_router::InputRouter` caller (#385 PR
+    /// review: expanding this PR's scope to a genuine wiring rather than
+    /// deferring it — see the module doc's "#385" section). Every DOM
+    /// pointer/keyboard event this type's own `on_pointer_*`/`on_key_down`
+    /// handlers see is fed into this controller first ([`CanvasApp::
+    /// route_confirm_dialog_pointer`]/[`CanvasApp::
+    /// route_confirm_dialog_keyboard`]); the existing body below only
+    /// runs when no dialog was already open before that event, so this
+    /// addition is a provable no-op for every pre-#385 caller — nothing
+    /// in this module calls [`ConfirmDialogController::open`] on its own
+    /// behalf. `debug_open_confirm_dialog` ([`CanvasHandle`]'s own new
+    /// method) and the `shadcn-parity` fixture's `?testConfirmDialog=1`
+    /// scenario are this PR's own proof of use.
+    confirm_dialog: ConfirmDialogController,
 }
 
 /// A focused `TextField`'s `(value, caret, anchor)` at some prior point in
@@ -884,7 +917,17 @@ impl CanvasApp {
                 .set_property("height", &format!("{target_height}px"));
         }
 
-        self.draw(&output.scene);
+        // #385: drawn after the main tree's own scene content (never
+        // before it), so a dialog's backdrop/panel composite on top — the
+        // same stacking contract `mikui_wgpu::components::titled_dialog`'s
+        // own doc documents. A no-op when `confirm_dialog` is closed,
+        // which — absent any real caller of `ConfirmDialogController::
+        // open` other than `CanvasHandle::debug_open_confirm_dialog` and
+        // the `shadcn-parity` fixture's own `?testConfirmDialog=1`
+        // scenario — is every pre-#385 frame.
+        let mut scene = output.scene;
+        self.confirm_dialog.render(&mut scene, &self.theme);
+        self.draw(&scene);
     }
 
     /// Writes the CSS `cursor` [`mikui_wgpu::PointerState::cursor_icon`]
@@ -1022,6 +1065,16 @@ impl CanvasApp {
     /// failure there is exactly this shape), so the drag is settled right
     /// here instead of left dangling.
     fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
+        // #385: fed unconditionally (not gated on `confirm_dialog.is_open()`)
+        // so its own latched cursor position is never stale the instant a
+        // dialog opens — see `route_confirm_dialog_pointer`'s own doc for
+        // why the *pointer-input* half of this contract, unlike cursor
+        // moves, stays gated.
+        self.confirm_dialog.route_cursor_moved(x, y);
+        if self.confirm_dialog.is_open() {
+            self.rebuild_and_render();
+            return;
+        }
         self.pointer.update_cursor_raw(x, y);
         if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             if buttons == 0 {
@@ -1053,6 +1106,19 @@ impl CanvasApp {
         // concurrent gestures, so the simplest correct behavior is to
         // ignore this press outright while that's the case, leaving the
         // existing drag completely undisturbed.
+        // #385: `confirm_dialog` must see every press (its own private
+        // `InputRouter` scopes arming to its own OK/Cancel identity set
+        // regardless), but this module's own existing body below only
+        // yields to it when a dialog was already open *before* this press
+        // — see `route_confirm_dialog_pointer`'s own doc.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog.route_cursor_moved(x, y);
+        if dialog_was_open {
+            self.confirm_dialog
+                .route_pointer_input(true, self.device_pixel_ratio);
+            self.rebuild_and_render();
+            return;
+        }
         if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }
@@ -1107,6 +1173,16 @@ impl CanvasApp {
     /// the drag-owning pointer armed and could blur its field — the
     /// exact failure this guard prevents.
     fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
+        // #385: same gate as `on_pointer_down`'s own — see that call
+        // site's comment.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog.route_cursor_moved(x, y);
+        if dialog_was_open {
+            self.confirm_dialog
+                .route_pointer_input(false, self.device_pixel_ratio);
+            self.rebuild_and_render();
+            return;
+        }
         if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }
@@ -1479,6 +1555,31 @@ impl CanvasApp {
     /// `self.core` can happen from inside this `&mut self` call without
     /// first returning from it. Every other path returns `false`.
     fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> bool {
+        // #385: fed unconditionally — `shift_held`/`key_ownership` must
+        // already be current the instant a dialog opens, not just once
+        // one already has — see `route_confirm_dialog_pointer`'s doc
+        // comment (above `on_pointer_down`) for why this split (feed
+        // always, act only when already open) is the right one. No real
+        // keyup listener exists on this canvas at all (`wire_listeners`
+        // registers none), so `confirm_dialog` never sees a release
+        // either — harmless for Escape/Tab, the only two keys it ever
+        // treats specially (see `mikui_wgpu::input_router::RouterKey`'s
+        // own doc): a fresh, non-repeat press always re-decides its own
+        // verdict regardless of a stale `key_ownership` entry.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog
+            .route_modifiers_changed(event.shift_key());
+        let dialog_outcome =
+            self.confirm_dialog
+                .route_keyboard(&event.code(), true, event.repeat());
+        if dialog_was_open {
+            if dialog_outcome.routed.is_consumed() {
+                event.prevent_default();
+            }
+            self.rebuild_and_render();
+            return false;
+        }
+
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
@@ -1632,6 +1733,12 @@ impl CanvasApp {
     /// Tab action move DOM focus off the canvas) must not leave that
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
+        // #385: mirrors `InputRouter::route`'s own `WindowEvent::Focused(false)`
+        // arm — cancels any gesture `confirm_dialog` has armed against its
+        // own OK/Cancel, same reasoning `route_focus_lost`'s own doc gives
+        // (a still-held mouse button's eventual release may never reach
+        // this host once focus is gone).
+        self.confirm_dialog.route_focus_lost();
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             // #457: no fade to animate into idle chrome on a canvas blur.
             self.focus_ring_fade_anchor_ms = None;
@@ -1711,6 +1818,12 @@ impl CanvasApp {
     }
 
     fn on_pointer_leave(&mut self) {
+        // #385: mirrors `InputRouter::route`'s own `WindowEvent::CursorLeft`
+        // arm on `self.pointer` just below — stops a dialog-armed click
+        // from firing on a stray re-entry/release, without disturbing
+        // `gesture_owned` (the physical button may still be held; see
+        // `InputRouter::route_cursor_left`'s own doc).
+        self.confirm_dialog.route_cursor_left();
         self.pointer_press_active = false;
         // #446 follow-up (codex review): deliberately does NOT clear
         // `text_field_drag` — a real text-selection drag (as in a
@@ -3093,6 +3206,53 @@ impl CanvasHandle {
         let c = self.inner.borrow().theme.tokens.surface;
         format!("{},{},{},{}", c.r, c.g, c.b, c.a)
     }
+
+    /// Test/debug + fixture trigger (#385) — opens
+    /// `CanvasApp::confirm_dialog` with `message`, centered in this
+    /// canvas's current logical size. Not part of this module's own
+    /// production input contract (nothing else in this crate ever calls
+    /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`] on
+    /// its own behalf — see that field's own doc) — this, and the
+    /// `shadcn-parity` fixture's `?testConfirmDialog=1` scenario that
+    /// calls it, are this PR's own proof that the wiring underneath
+    /// actually fires for real DOM events once a dialog is open.
+    pub fn debug_open_confirm_dialog(&self, message: &str) {
+        let mut app = self.inner.borrow_mut();
+        let viewport = Size::new(app.logical_size.0, app.logical_size.1);
+        app.confirm_dialog.open(message, viewport);
+        app.rebuild_and_render();
+    }
+
+    /// Test/debug introspection only — mirrors [`Self::debug_is_armed`]'s
+    /// own rationale: whether `CanvasApp::confirm_dialog` is currently
+    /// open, readable synchronously instead of off a WebGPU canvas's own
+    /// unreliable pixels.
+    pub fn debug_confirm_dialog_is_open(&self) -> bool {
+        self.inner.borrow().confirm_dialog.is_open()
+    }
+
+    /// Test/debug introspection only — `"ok"`/`"cancel"`/`""` for
+    /// whichever control `CanvasApp::confirm_dialog`'s own Tab-focus
+    /// trap currently sits on (or no dialog open / nothing focused yet).
+    /// A JSON/boolean-only return would need a second call to tell
+    /// "closed" apart from "open but unfocused" — a single sentinel
+    /// string keeps a smoke test's `webgpu-smoke.mjs` assertion to one
+    /// read.
+    pub fn debug_confirm_dialog_trapped_focus(&self) -> String {
+        self.inner
+            .borrow()
+            .confirm_dialog
+            .debug_trapped_focus_label()
+    }
+
+    /// Test/debug introspection only — `"ok"`/`"cancel"`/`""` for
+    /// `CanvasApp::confirm_dialog`'s own
+    /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_result_label`]; see that method's own doc for why this
+    /// reads rather than drains.
+    pub fn debug_confirm_dialog_result(&self) -> String {
+        self.inner.borrow().confirm_dialog.debug_result_label()
+    }
 }
 
 /// Mount a WebGPU canvas app (#277): negotiate a WebGPU adapter/device
@@ -3297,6 +3457,7 @@ pub async fn mount(
         // anywhere it's read — real below, once this `CanvasApp` actually
         // has an `Rc<RefCell<_>>` of its own to point back to.
         self_weak: Weak::new(),
+        confirm_dialog: ConfirmDialogController::new(),
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().self_weak = Rc::downgrade(&app);

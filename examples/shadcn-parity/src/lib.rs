@@ -829,6 +829,61 @@ mod canvas_demo {
         })
     }
 
+    /// Fixture trigger + test/debug entry point (#385) — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_open_confirm_dialog`]. A
+    /// no-op before `canvas_start` has mounted, same convention as
+    /// [`debug_is_armed`] — this fixture's own `webgpu.html` only ever
+    /// calls it after `canvas_start` resolves.
+    #[wasm_bindgen]
+    pub fn debug_open_confirm_dialog(message: String) {
+        CANVAS_HANDLE.with(|cell| {
+            if let Some(handle) = cell.borrow().as_ref() {
+                handle.debug_open_confirm_dialog(&message);
+            }
+        });
+    }
+
+    /// Test/debug introspection only (#385) — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_confirm_dialog_is_open`].
+    /// `false` (rather than a panic) before `canvas_start` has mounted,
+    /// same convention as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn debug_confirm_dialog_is_open() -> bool {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|h| h.debug_confirm_dialog_is_open())
+        })
+    }
+
+    /// Test/debug introspection only (#385) — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_confirm_dialog_trapped_focus`].
+    /// Empty string (rather than a panic) before `canvas_start` has
+    /// mounted, same convention as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn debug_confirm_dialog_trapped_focus() -> String {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|h| h.debug_confirm_dialog_trapped_focus())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Test/debug introspection only (#385) — see
+    /// [`mikui_web::canvas::CanvasHandle::debug_confirm_dialog_result`].
+    /// Empty string (rather than a panic) before `canvas_start` has
+    /// mounted, same convention as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn debug_confirm_dialog_result() -> String {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|h| h.debug_confirm_dialog_result())
+                .unwrap_or_default()
+        })
+    }
+
     /// Reads `?<name>=` from the page's own URL — same `?theme=` query
     /// param `mikui.html`/`shadcn.html` read on load (see `index.html`'s
     /// `src="./mikui.html?theme=light"`). This pane's own initial theme

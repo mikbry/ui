@@ -78,6 +78,14 @@ pub mod app;
 pub mod bridge;
 pub mod builder;
 pub mod components;
+// A real, hand-rolled caller of `input_router::InputRouter`'s modal-stack
+// contract (#385 PR review, expanding scope rather than deferring to a new
+// issue — see that module's own doc comment for why) — unlike every other
+// field in this crate, `InputRouter` itself had no production caller
+// anywhere in the workspace before this. Backend-neutral like
+// `input_router` itself, so `mikui-web`'s wasm32 canvas path can own one
+// directly.
+pub mod confirm_dialog;
 // Headless parity/conformance snapshot builder (#577): attaches computed
 // layout boxes + idle-state theme values to a `mikui_runtime` tree
 // snapshot. See this module's own doc comment for the exact scope.

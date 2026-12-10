@@ -289,7 +289,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -900,6 +900,60 @@
           if (windowErrors.length > 0) {
             document.documentElement.dataset.clickThenFocusInFirstError = windowErrors[0];
           }
+        }
+
+        // `?testConfirmDialog=1` (webgpu-smoke.mjs only, #385 PR review):
+        // the proof that `CanvasApp::confirm_dialog` is a real,
+        // DOM-event-driven `InputRouter` caller, not unconsumed dead
+        // code — same `debug_open_confirm_dialog`/`canvas.dispatchEvent`
+        // technique every other `?test*=1` scenario above already uses,
+        // just driving a dialog instead of the main tree. Covers the
+        // full modal-stack/Tab-trap/Escape contract end to end: open ->
+        // Tab lands on OK -> Tab again lands on Cancel -> Shift+Tab
+        // returns to OK -> Enter activates it (fires an "ok" result and
+        // closes) -> reopening and pressing Escape instead closes with a
+        // "cancel" result. Backdrop-click dismiss and a literal pointer
+        // click on OK/Cancel are *not* re-driven here — they need exact
+        // on-screen button coordinates (device-pixel-ratio-scaled, same
+        // conversion `wire_listeners` itself applies) this fixture has no
+        // simple way to recompute; `mikui-wgpu`'s own native test suite
+        // (`crates/wgpu/src/confirm_dialog.rs`) already covers that
+        // pointer-geometry math directly against the same
+        // `ConfirmDialogController` this canvas path owns, and this check
+        // only needs to prove the *DOM wiring* fires for real, which the
+        // keyboard path already does end to end.
+        if (params.get('testConfirmDialog') === '1') {
+          canvas.focus();
+          const key = (code, extra = {}) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            code, bubbles: true, cancelable: true, ...extra,
+          }));
+
+          debug_open_confirm_dialog('Are you sure?');
+          document.documentElement.dataset.confirmDialogOpenedIsOpen =
+            String(debug_confirm_dialog_is_open());
+
+          key('Tab');
+          document.documentElement.dataset.confirmDialogFirstTabFocus =
+            debug_confirm_dialog_trapped_focus();
+          key('Tab');
+          document.documentElement.dataset.confirmDialogSecondTabFocus =
+            debug_confirm_dialog_trapped_focus();
+          key('Tab', { shiftKey: true });
+          document.documentElement.dataset.confirmDialogShiftTabFocus =
+            debug_confirm_dialog_trapped_focus();
+
+          key('Enter');
+          document.documentElement.dataset.confirmDialogEnterClosedIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogEnterResult =
+            debug_confirm_dialog_result();
+
+          debug_open_confirm_dialog('Are you sure?');
+          key('Escape');
+          document.documentElement.dataset.confirmDialogEscapeClosedIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogEscapeResult =
+            debug_confirm_dialog_result();
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));
