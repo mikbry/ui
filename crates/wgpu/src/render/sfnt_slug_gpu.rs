@@ -246,6 +246,7 @@ fn font_backed_glyph_m_meets_calibrated_threshold_at_all_sizes() {
             &sys,
             &mut cache,
             &runs[0],
+            1.0,
             box_origin,
             Color::rgb(0.0, 1.0, 0.0),
         );
@@ -325,6 +326,7 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
         &sys,
         &mut cache,
         &runs[0],
+        1.0,
         box_origin,
         Color::rgb(0.0, 1.0, 0.0),
     );

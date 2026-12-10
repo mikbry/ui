@@ -7856,6 +7856,7 @@ mod tests {
             None,
             None,
             mikui_text::HintingMode::None,
+            1.0,
             app.text_system().as_ref(),
             &mut cache,
         );

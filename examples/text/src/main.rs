@@ -83,6 +83,7 @@ fn build_scene() -> mikui_wgpu::Scene {
             &sys,
             &mut cache,
             run,
+            1.0,
             [48.0, 140.0],
             Color::rgb(0.2, 0.9, 0.5),
         );

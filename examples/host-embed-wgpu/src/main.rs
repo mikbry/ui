@@ -2034,6 +2034,7 @@ mod tests {
                 None,
                 None,
                 mikui_text::HintingMode::None,
+                1.0,
                 &text_system,
                 &mut cache,
             );

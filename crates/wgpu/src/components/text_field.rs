@@ -1248,6 +1248,7 @@ mod tests {
                 None,
                 None,
                 HintingMode::None,
+                1.0,
                 &text_system,
                 &mut cache,
             );
@@ -2002,6 +2003,7 @@ mod tests {
                         None,
                         None,
                         HintingMode::None,
+                        1.0,
                         &text_system,
                         &mut cache,
                     );

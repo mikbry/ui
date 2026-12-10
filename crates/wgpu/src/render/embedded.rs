@@ -533,6 +533,7 @@ impl EmbeddedRenderer {
                 slug_font_id_bold,
                 slug_font_id_medium,
                 self.slug_hinting,
+                device_pixel_ratio,
                 text_system,
                 &mut self.slug_text_cache,
             )

@@ -155,7 +155,11 @@ pub struct SlugGlyphKey {
 /// `size_px_q26_6` mirrors `mikui_text::GlyphCacheKey::size_px_q26_6`'s
 /// fixed-point convention (`font_size_px * 64.0`, rounded) rather than
 /// storing `f32` directly, since `f32` implements neither `Eq` nor `Hash`
-/// and this type must key a `HashMap`.
+/// and this type must key a `HashMap`. Unlike that type, this one is a
+/// *physical* pixel size ([`SlugGlyphKey::from_run`] folds the frame's
+/// device-pixel-ratio in before rounding) — grid-fitting only means
+/// anything against the device pixel grid a glyph is actually sampled at,
+/// which is the logical size scaled by DPR, not the logical size alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SlugHintSpec {
     pub mode: HintingMode,
@@ -163,9 +167,14 @@ pub struct SlugHintSpec {
 }
 
 impl SlugHintSpec {
-    /// Device pixels per font design unit at this spec's pixel size, for
-    /// `units_per_em`-scaled hinting (`mikui_text::hint_outline`'s
-    /// `scale_px_per_unit` parameter).
+    /// Device pixels per font design unit at this spec's (physical) pixel
+    /// size, for `units_per_em`-scaled hinting (`mikui_text::hint_outline`'s
+    /// `scale_px_per_unit` parameter). The *rendered* placement scale
+    /// (`PlacedSlugGlyph::scale_px_per_unit`) stays logical — only the
+    /// grid-fit scale this function returns is physical — so a hinted
+    /// outline is still expressed in font units, chosen so that rendering
+    /// at the logical scale and then sampling at the physical resolution a
+    /// real display provides lands exactly on device pixels.
     pub fn scale_px_per_unit(self, units_per_em: f32) -> f32 {
         (self.size_px_q26_6 as f32 / 64.0) / units_per_em.max(f32::EPSILON)
     }
@@ -182,7 +191,21 @@ impl SlugGlyphKey {
     /// [`Self::hint`]: `HintingMode::None` — every caller before #261, and
     /// every caller that still doesn't opt in — carries `hint: None`, so
     /// that outline blob stays exactly as size-independent as it always was.
-    pub fn from_run(run: &LayoutRun, glyph_id: u32, outline_transform: Affine2Fixed) -> Self {
+    ///
+    /// `device_pixel_ratio` (#261 follow-up scope item 4) is folded into
+    /// [`SlugHintSpec::size_px_q26_6`] as a *physical* pixel size
+    /// (`font_size_px * device_pixel_ratio`) rather than carried as its own
+    /// field: grid-fitting is only meaningful against the actual device
+    /// pixel grid a glyph will be sampled at, which is the logical size
+    /// scaled by DPR, not the logical size alone. Ignored when `hint` ends
+    /// up `None` (the unhinted path), so an unhinted blob's identity still
+    /// never varies with DPR, exactly as it never varied with size.
+    pub fn from_run(
+        run: &LayoutRun,
+        glyph_id: u32,
+        outline_transform: Affine2Fixed,
+        device_pixel_ratio: f32,
+    ) -> Self {
         Self {
             font_id: run.font_id,
             font_generation: run.font_generation,
@@ -192,7 +215,7 @@ impl SlugGlyphKey {
             outline_transform,
             hint: (run.hinting != HintingMode::None).then(|| SlugHintSpec {
                 mode: run.hinting,
-                size_px_q26_6: (run.font_size_px * 64.0).round() as i32,
+                size_px_q26_6: (run.font_size_px * device_pixel_ratio * 64.0).round() as i32,
             }),
         }
     }
@@ -1293,14 +1316,14 @@ mod tests {
     #[test]
     fn from_run_leaves_hint_none_for_hinting_mode_none() {
         let run = run_with(HintingMode::None, 13.0);
-        let key = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY);
+        let key = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY, 1.0);
         assert_eq!(key.hint, None);
     }
 
     #[test]
     fn from_run_captures_mode_and_quantized_size_when_hinting_is_requested() {
         let run = run_with(HintingMode::Light, 13.0);
-        let key = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY);
+        let key = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY, 1.0);
         assert_eq!(
             key.hint,
             Some(SlugHintSpec {
@@ -1316,13 +1339,48 @@ mod tests {
             &run_with(HintingMode::Light, 13.0),
             7,
             Affine2Fixed::IDENTITY,
+            1.0,
         );
         let large = SlugGlyphKey::from_run(
             &run_with(HintingMode::Light, 31.0),
             7,
             Affine2Fixed::IDENTITY,
+            1.0,
         );
         assert_ne!(small.hint, large.hint);
+    }
+
+    #[test]
+    fn from_run_folds_device_pixel_ratio_into_the_physical_hint_size() {
+        let logical = SlugGlyphKey::from_run(
+            &run_with(HintingMode::Light, 13.0),
+            7,
+            Affine2Fixed::IDENTITY,
+            1.0,
+        );
+        let physical = SlugGlyphKey::from_run(
+            &run_with(HintingMode::Light, 13.0),
+            7,
+            Affine2Fixed::IDENTITY,
+            2.0,
+        );
+        assert_ne!(logical.hint, physical.hint);
+        assert_eq!(
+            physical.hint,
+            Some(SlugHintSpec {
+                mode: HintingMode::Light,
+                size_px_q26_6: 13 * 2 * 64,
+            })
+        );
+    }
+
+    #[test]
+    fn from_run_ignores_device_pixel_ratio_when_unhinted() {
+        let run = run_with(HintingMode::None, 13.0);
+        let a = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY, 1.0);
+        let b = SlugGlyphKey::from_run(&run, 7, Affine2Fixed::IDENTITY, 2.0);
+        assert_eq!(a, b);
+        assert_eq!(a.hint, None);
     }
 
     #[test]

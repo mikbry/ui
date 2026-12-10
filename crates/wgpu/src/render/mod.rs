@@ -1018,6 +1018,24 @@ impl Renderer {
         // mirrors `EmbeddedRenderer`'s own #441 review follow-up: a
         // bold/medium-only configuration (no regular face registered) must
         // still expand through Slug for the weight it does have.
+        //
+        // The frame's physical-pixels-per-logical-pixel ratio, derived from
+        // the physical surface config vs. the logical scene viewport (#97,
+        // ADR 0006) rather than threading `winit::Window::scale_factor`
+        // through — both describe the same ratio, and this stays entirely
+        // local to the render call. Computed fresh every frame (not cached
+        // from scene-construction time), so both the Slug dilation/baseline
+        // snap (#157 Phase 2/3) and the bitmap device-pixel snap (#157
+        // Phase 4 variant B) self-correct on a DPI change with no separate
+        // invalidation path. Sub-pixel snap/dilation only, not clip
+        // placement, so staying on one shared (width-derived) scalar here
+        // is fine — see `device_pixel_ratio_y`, just below, for the one
+        // call site (the clip scissor's own conversion) where reusing
+        // this across axes is not fine. Hoisted above `expand_slug_text`
+        // (#261 follow-up scope item 4): that call needs this same value
+        // for its own hinting key, computed fresh every frame exactly like
+        // every other per-frame use below.
+        let device_pixel_ratio = self.config.width as f32 / scene.viewport.width.max(1.0);
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
@@ -1029,6 +1047,7 @@ impl Renderer {
                 self.slug_font_id_bold,
                 self.slug_font_id_medium,
                 self.slug_hinting,
+                device_pixel_ratio,
                 text_system,
                 &mut self.slug_text_cache,
             )
@@ -1042,20 +1061,6 @@ impl Renderer {
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
 
-        // The frame's physical-pixels-per-logical-pixel ratio, derived from
-        // the physical surface config vs. the logical scene viewport (#97,
-        // ADR 0006) rather than threading `winit::Window::scale_factor`
-        // through — both describe the same ratio, and this stays entirely
-        // local to the render call. Computed fresh every frame (not cached
-        // from scene-construction time), so both the Slug dilation/baseline
-        // snap (#157 Phase 2/3) and the bitmap device-pixel snap (#157
-        // Phase 4 variant B) self-correct on a DPI change with no separate
-        // invalidation path. Sub-pixel snap/dilation only, not clip
-        // placement, so staying on one shared (width-derived) scalar here
-        // is fine — see `device_pixel_ratio_y`, just below, for the one
-        // call site (the clip scissor's own conversion) where reusing
-        // this across axes is not fine.
-        let device_pixel_ratio = self.config.width as f32 / scene.viewport.width.max(1.0);
         // The clip scissor's own y-axis ratio (#374 review follow-up
         // round 3) — computed the same way as `device_pixel_ratio` above,
         // just against the height axis, rather than reusing that one. See

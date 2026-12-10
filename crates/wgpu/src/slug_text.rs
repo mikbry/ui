@@ -106,10 +106,19 @@ pub struct SlugRunResult {
 /// correctly rejected an earlier revision that baked a caller-supplied DPR in
 /// here, at scene-construction time, before the real per-frame DPR is known
 /// and with no re-snap on a DPI change).
+///
+/// `device_pixel_ratio` (#261 follow-up scope item 4) does **not** revisit
+/// that decision — it never touches `origin_px` here. It only reaches
+/// [`SlugGlyphKey::from_run`], which folds it into the *hint key's* own
+/// physical pixel size (grid-fitting is meaningless against anything but
+/// the actual device pixel grid), computed fresh every call from the
+/// caller's own per-frame value, same as every other per-frame DPR use in
+/// this renderer.
 pub fn place_slug_run(
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
     run: &LayoutRun,
+    device_pixel_ratio: f32,
     box_origin_px: [f32; 2],
     color: Color,
 ) -> SlugRunResult {
@@ -121,7 +130,12 @@ pub fn place_slug_run(
     let sfnt_face = text_system.sfnt_face(run.font_id);
 
     for glyph in &run.glyphs {
-        let blob_key = SlugGlyphKey::from_run(run, glyph.glyph_id, Affine2Fixed::IDENTITY);
+        let blob_key = SlugGlyphKey::from_run(
+            run,
+            glyph.glyph_id,
+            Affine2Fixed::IDENTITY,
+            device_pixel_ratio,
+        );
         // Pen origin in screen space: the glyph's font-unit (0, 0) maps to the
         // baseline point at the glyph's advance position. The adapter applies
         // `bounds * scale` and the y-flip from here.
@@ -231,12 +245,20 @@ pub fn place_slug_run(
 /// exact pre-#261 path; a caller that opts into a non-`None` mode gets
 /// grid-fit glyphs without this function needing its own hinting logic
 /// (`place_slug_run` + `mikui_text::hint_outline` own that).
+///
+/// `device_pixel_ratio` (#261 follow-up scope item 4) reaches
+/// [`place_slug_run`] unchanged — see that function's own doc for exactly
+/// where it's used (the hint key only, never glyph placement). A caller
+/// with no real DPR concept (an offscreen render, or a test) passes `1.0`,
+/// matching every pre-#261-follow-up hinted key's own implicit assumption.
+#[allow(clippy::too_many_arguments)] // #261 follow-up scope item 4 added `device_pixel_ratio`; every argument is load-bearing expansion state, same escape hatch as `walker::render_view`/`components::button`.
 pub fn expand_slug_text(
     primitives: &[Primitive],
     slug_font_id: Option<FontId>,
     slug_font_id_bold: Option<FontId>,
     slug_font_id_medium: Option<FontId>,
     hinting: HintingMode,
+    device_pixel_ratio: f32,
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
 ) -> Vec<Primitive> {
@@ -250,6 +272,7 @@ pub fn expand_slug_text(
                     slug_font_id_bold,
                     slug_font_id_medium,
                     hinting,
+                    device_pixel_ratio,
                     text_system,
                     cache,
                 ));
@@ -260,12 +283,14 @@ pub fn expand_slug_text(
     out
 }
 
+#[allow(clippy::too_many_arguments)] // see `expand_slug_text`'s matching allow, just above.
 fn expand_text_primitive(
     text: &Text,
     slug_font_id: Option<FontId>,
     slug_font_id_bold: Option<FontId>,
     slug_font_id_medium: Option<FontId>,
     hinting: HintingMode,
+    device_pixel_ratio: f32,
     text_system: &dyn TextSystem,
     cache: &mut SlugBlobCache,
 ) -> Vec<Primitive> {
@@ -368,6 +393,7 @@ fn expand_text_primitive(
                 text_system,
                 cache,
                 run,
+                device_pixel_ratio,
                 [text.rect.origin.x, text.rect.origin.y],
                 text.style.color,
             );
@@ -505,6 +531,7 @@ mod tests {
             sys,
             cache,
             run,
+            1.0,
             [0.0, box_origin_y],
             Color::rgb(1.0, 1.0, 1.0),
         );
@@ -590,6 +617,7 @@ mod tests {
             &sys,
             &mut cache,
             &run,
+            1.0,
             [0.0, 0.0],
             Color::rgb(1.0, 1.0, 1.0),
         );
@@ -610,6 +638,7 @@ mod tests {
             &sys,
             &mut cache,
             &run,
+            1.0,
             [0.0, 0.0],
             Color::rgb(1.0, 1.0, 1.0),
         );
@@ -663,6 +692,52 @@ mod tests {
             unhinted.blob.curves, hinted.blob.curves,
             "HintingMode::Light must grid-fit at least one curve point \
              differently from HintingMode::None at the same size"
+        );
+    }
+
+    /// #261 follow-up scope item 4, exercised at the same renderer-glue
+    /// boundary as the test just above: `place_slug_run`'s own
+    /// `device_pixel_ratio` parameter must reach the hint key (so the same
+    /// logical size grid-fits differently at a different DPR, producing a
+    /// distinct cached blob) while leaving `PlacedSlugGlyph::scale_px_per_unit`
+    /// — the render-time placement scale `mikui-vector2d-wgpu::pack` uses —
+    /// untouched. Catches the exact silent-no-op failure mode where DPR
+    /// changes the cache key but the hinting pass itself still reads a
+    /// logical scale.
+    #[test]
+    fn device_pixel_ratio_changes_the_hinted_blob_but_not_the_placement_scale() {
+        let (sys, run) = registered_run_with_hinting(13.0, HintingMode::Light);
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+
+        let at_dpr_1 = place_slug_run(
+            &sys,
+            &mut cache,
+            &run,
+            1.0,
+            [0.0, 0.0],
+            Color::rgb(1.0, 1.0, 1.0),
+        );
+        let at_dpr_2 = place_slug_run(
+            &sys,
+            &mut cache,
+            &run,
+            2.0,
+            [0.0, 0.0],
+            Color::rgb(1.0, 1.0, 1.0),
+        );
+        assert_eq!(at_dpr_1.glyphs.len(), 1);
+        assert_eq!(at_dpr_2.glyphs.len(), 1);
+
+        assert_ne!(
+            at_dpr_1.glyphs[0].blob.curves, at_dpr_2.glyphs[0].blob.curves,
+            "a device_pixel_ratio change must reach the hint key and grid-fit \
+             a physically-larger outline, not silently hint at the same \
+             logical scale regardless of DPR"
+        );
+        assert_eq!(
+            at_dpr_1.glyphs[0].scale_px_per_unit, at_dpr_2.glyphs[0].scale_px_per_unit,
+            "placement scale stays logical — only the hint key's own grid-fit \
+             scale is physical (see SlugHintSpec::scale_px_per_unit's doc)"
         );
     }
 
@@ -722,6 +797,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -760,6 +836,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache_none,
         );
@@ -770,6 +847,7 @@ mod tests {
             None,
             None,
             HintingMode::Light,
+            1.0,
             &sys,
             &mut cache_light,
         );
@@ -829,6 +907,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -869,6 +948,7 @@ mod tests {
             Some(bold_font_id),
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -910,6 +990,7 @@ mod tests {
             Some(foreign_bold_font_id),
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -945,6 +1026,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1092,6 +1174,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1131,6 +1214,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1159,6 +1243,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1196,6 +1281,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1239,6 +1325,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1287,6 +1374,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1329,6 +1417,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1375,6 +1464,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1488,6 +1578,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );
@@ -1529,6 +1620,7 @@ mod tests {
             None,
             None,
             HintingMode::None,
+            1.0,
             &sys,
             &mut cache,
         );

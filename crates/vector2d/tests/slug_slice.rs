@@ -60,7 +60,7 @@ fn slice_at(
     };
     let outline = sys.glyph_outline(&okey).expect("routed outline");
     let path = glyph_outline_to_path(&outline);
-    let key = SlugGlyphKey::from_run(run, gid, Affine2Fixed::IDENTITY);
+    let key = SlugGlyphKey::from_run(run, gid, Affine2Fixed::IDENTITY, 1.0);
     (key, path)
 }
 
