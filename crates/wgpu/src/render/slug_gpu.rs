@@ -429,7 +429,7 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
             let range = command.primitives();
             match command {
                 RenderCommand::SlugGlyphs(_) => {
-                    let glyphs = super::scene_slug_glyphs(&scene.primitives[range]);
+                    let glyphs = super::scene_slug_glyphs(&scene.primitives[range], 1.0);
                     if let Some(prepared) = adapter.prepare(
                         renderer.device(),
                         renderer.queue(),
@@ -442,7 +442,7 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
                 }
                 RenderCommand::VectorPath(_) => {
                     let paths = super::scene_vector_paths(&scene.primitives[range]);
-                    let paints = super::vector_path_paints(&paths);
+                    let paints = super::vector_path_paints(&paths, 1.0);
                     if let Some(prepared) = adapter.prepare_path_paints(
                         renderer.device(),
                         renderer.queue(),

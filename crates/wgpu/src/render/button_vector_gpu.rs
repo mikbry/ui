@@ -105,7 +105,7 @@ fn render_triangulated(renderer: &OffscreenRenderer, scene: &Scene) -> Vec<u8> {
 /// `scene_vector_paths` + `vector_path_paints`) and read back RGBA bytes.
 fn render_vector(renderer: &OffscreenRenderer, adapter: &SlugAdapter, scene: &Scene) -> Vec<u8> {
     let paths = scene_vector_paths(&scene.primitives);
-    let paints = vector_path_paints(&paths);
+    let paints = vector_path_paints(&paths, 1.0);
     let prepared = adapter.prepare_path_paints(
         renderer.device(),
         renderer.queue(),

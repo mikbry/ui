@@ -637,7 +637,8 @@ impl EmbeddedRenderer {
                     // emits a `SlugGlyphs` command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
-                        let glyphs = scene_slug_glyphs(&primitives[range]);
+                        let opacity = transform_stack.last().map_or(1.0, |t| t.opacity);
+                        let glyphs = scene_slug_glyphs(&primitives[range], opacity);
                         if let Some(prepared) = self.slug_adapter.prepare(
                             device,
                             queue,
@@ -663,8 +664,9 @@ impl EmbeddedRenderer {
                     // emits a `VectorPath` command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
+                        let opacity = transform_stack.last().map_or(1.0, |t| t.opacity);
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths);
+                        let paints = vector_path_paints(&paths, opacity);
                         if let Some(prepared) = self.slug_adapter.prepare_path_paints(
                             device,
                             queue,

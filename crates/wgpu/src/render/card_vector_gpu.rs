@@ -186,7 +186,7 @@ fn render_vector(rect: Rect, style: &CardStyle) -> Vec<u8> {
         2,
         "card must emit a fill path and a separate border annulus path"
     );
-    let paints = vector_path_paints(&paths);
+    let paints = vector_path_paints(&paths, 1.0);
 
     render_to_offscreen(|renderer, encoder| {
         let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);

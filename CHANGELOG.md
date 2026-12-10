@@ -479,18 +479,44 @@ breaking changes can land on minor bumps).
   state every frame (e.g. a needle-style indicator) with no interpolation
   and no allocation. `mikui-wgpu` applies rotation/scale/opacity on the
   CPU side for the triangle (`Quad`/`Text`/`Icon`), `Image`, and `Shadow`
-  render lanes — no shader change for the triangle/Image lanes, a one-line
-  `image.wgsl` fragment multiply for `Image`'s opacity. `mikui-web` sets
-  it as an inline CSS `transform`/`opacity` style. `mikui-console` dims a
-  `Text`/`Image` row (`crossterm::Attribute::Dim`) when opacity drops
-  below `1.0` — its only representable piece of the primitive; rotation/
-  scale have no terminal-native equivalent. Nested transforms cascade the
-  same way nested CSS `transform`s do. Scope not built in this PR
-  (documented, not hidden): `transform-origin`/pivot customization,
-  hit-testing under transform, rotation/scale for the opt-in `VectorPath`/
-  Slug-glyph/`Backdrop` lanes, and per-field mutation setters in the C/
-  Python bindings (which expose no per-field setters for any property
-  today, not just this one).
+  render lanes — no shader change for rotation/scale on the triangle/Image
+  lanes, a one-line `image.wgsl` fragment multiply for `Image`'s opacity.
+  A `Quad`'s opacity is applied to the fragment shader's own *final*
+  composited alpha (both the plain-fill and the combined fill+stroke
+  case), not pre-multiplied into `color`/`stroke_color`'s own alpha —
+  pre-multiplying is only exact for a plain fill; a combined fill+stroke
+  quad's "stroke over fill" compositing is non-linear in its two input
+  alphas, so scaling them independently before compositing does not scale
+  the result by the same factor. The opt-in `VectorPath`/Slug-glyph lanes
+  (used by `slug`-feature text and a default-themed `Card`'s own
+  fill/border) also multiply their own opacity in — a plain CPU-side alpha
+  multiply on a color each lane already computes, unlike rotation/scale
+  there, which would need a real `mikui-vector2d-wgpu` adapter pipeline
+  change. A clip (`ScrollArea`/`TextField`) pushed inside an active
+  rotation/scale scope now narrows against the *transformed* box, not a
+  stale untransformed one — exact under a pure scale; under rotation, the
+  tightest axis-aligned bounding box, since a GPU scissor can't itself
+  rotate (so a rotated clip's content can still paint into the bounding
+  box's corners, and a `TextField`'s selection passes split along that
+  same looser bound). `mikui-web` sets rotation/scale/opacity as an inline
+  CSS `transform`/`opacity` style — note this composites a transformed
+  subtree's opacity as one group (CSS semantics), while `mikui-wgpu`
+  multiplies each primitive's own alpha independently, so overlapping
+  children under partial opacity can render differently between the two
+  backends. `mikui-console` dims a `Text`/`Image` row
+  (`crossterm::Attribute::Dim`) when opacity drops below `1.0` — its only
+  representable piece of the primitive; rotation/scale have no
+  terminal-native equivalent. Nested transforms cascade the same way
+  nested CSS `transform`s do. Scope not built in this PR (documented, not
+  hidden): `transform-origin`/pivot customization, hit-testing under
+  transform, rotation/scale for the opt-in `VectorPath`/Slug-glyph/
+  `Backdrop` lanes (so a default-themed `Card`'s now-transform-aware
+  `Shadow` can visually detach from its still-axis-aligned `VectorPath`
+  fill/border under rotation), `Backdrop`'s opacity (its pipeline draws
+  with blending disabled entirely, a real pipeline change unlike the
+  other lanes' plain color multiply), and per-field mutation setters in
+  the C/Python bindings (which expose no per-field setters for any
+  property today, not just this one).
 
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,

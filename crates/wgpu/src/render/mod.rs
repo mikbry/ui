@@ -1166,7 +1166,8 @@ impl Renderer {
                     // emits a SlugGlyphs command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
-                        let glyphs = scene_slug_glyphs(&primitives[range]);
+                        let opacity = transform_stack.last().map_or(1.0, |t| t.opacity);
+                        let glyphs = scene_slug_glyphs(&primitives[range], opacity);
                         // Slug glyphs are placed in the same logical-pixel
                         // viewport as everything else (#97, ADR 0006), but
                         // dilation (#157 Phase 2 step 4) and the small-text
@@ -1200,8 +1201,9 @@ impl Renderer {
                     // emits a VectorPath command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
+                        let opacity = transform_stack.last().map_or(1.0, |t| t.opacity);
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths);
+                        let paints = vector_path_paints(&paths, opacity);
                         if let Some(prepared) = self.slug_adapter.prepare_path_paints(
                             &self.device,
                             &self.queue,
@@ -1910,8 +1912,16 @@ pub(crate) fn resolved_scissor(
 /// this lane skipped linearization (it drew straight into an sRGB surface),
 /// which composited Slug text in a different space than the UI lane. The
 /// size-independent blob (curves/bands) is untouched.
+///
+/// `opacity` (#267 review follow-up) is the active transform's opacity —
+/// `1.0` for an untransformed caller. Unlike rotation/scale (a real
+/// `mikui-vector2d-wgpu` pipeline change this PR deliberately doesn't make —
+/// see the PR body's "not built" list), opacity is a plain CPU-side alpha
+/// multiply on a color this function already computes, so there is no
+/// reason to leave it out: a `set_opacity` on a node whose text renders
+/// through Slug must fade the same way the triangle/Image/Shadow lanes do.
 #[cfg(feature = "slug")]
-fn scene_slug_glyphs(primitives: &[crate::Primitive]) -> Vec<PlacedSlugGlyph> {
+fn scene_slug_glyphs(primitives: &[crate::Primitive], opacity: f32) -> Vec<PlacedSlugGlyph> {
     primitives
         .iter()
         .filter_map(|p| match p {
@@ -1919,7 +1929,12 @@ fn scene_slug_glyphs(primitives: &[crate::Primitive]) -> Vec<PlacedSlugGlyph> {
                 use crate::types::srgb_to_linear;
                 let [r, g, b, a] = glyph.color;
                 Some(PlacedSlugGlyph {
-                    color: [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a],
+                    color: [
+                        srgb_to_linear(r),
+                        srgb_to_linear(g),
+                        srgb_to_linear(b),
+                        a * opacity,
+                    ],
                     ..glyph.clone()
                 })
             }
@@ -1969,25 +1984,36 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::Plac
 /// with neither `fill_color` nor `stroke` set paints nothing and contributes
 /// no paint to the result (checked here, not deferred to
 /// `encode_fill`/`encode_stroke`, though those would also skip it).
+///
+/// `opacity` (#267 review follow-up) is the active transform's opacity —
+/// `1.0` for an untransformed caller — multiplied into both the fill and
+/// stroke paint's alpha here, same rationale as [`scene_slug_glyphs`]'s own
+/// `opacity` parameter: a plain CPU-side alpha multiply on a color this
+/// function already computes, unlike rotation/scale which would need a
+/// real adapter pipeline change (see the PR body's "not built" list).
 #[cfg(feature = "slug")]
-fn vector_path_paints(paths: &[crate::types::PlacedVectorPath]) -> Vec<PathPaint> {
+fn vector_path_paints(paths: &[crate::types::PlacedVectorPath], opacity: f32) -> Vec<PathPaint> {
     let mut paints = Vec::with_capacity(paths.len() * 2);
     for placed in paths {
         if let Some(fill_color) = placed.fill_color {
+            let mut color = fill_color.to_linear_rgba();
+            color[3] *= opacity;
             paints.push(PathPaint::Fill(AdapterPlacedVectorPath {
                 path: (*placed.path).clone(),
                 origin_px: placed.origin_px,
                 scale_px_per_unit: placed.scale_px_per_unit,
-                color: fill_color.to_linear_rgba(),
+                color,
             }));
         }
         if let Some(stroke) = &placed.stroke {
+            let mut color = placed.stroke_color.to_linear_rgba();
+            color[3] *= opacity;
             paints.push(PathPaint::Stroke(AdapterPlacedStroke {
                 path: (*placed.path).clone(),
                 stroke: stroke.clone(),
                 origin_px: placed.origin_px,
                 scale_px_per_unit: placed.scale_px_per_unit,
-                color: placed.stroke_color.to_linear_rgba(),
+                color,
             }));
         }
     }
@@ -2354,6 +2380,16 @@ fn create_present_bind_group(
 /// color for a combined fill+stroke `Quad` — see
 /// [`QuadAA::FillStroke`](crate::types::QuadAA::FillStroke) — unused padding
 /// otherwise, same as `stroke_width`.
+///
+/// `opacity` (#267 review follow-up) is the active transform's opacity —
+/// `1.0` for an untransformed vertex. It is deliberately carried as its own
+/// field rather than pre-multiplied into `color`/`stroke_color`'s own alpha
+/// here: `ui_triangles.wgsl`'s `aa_mode == 2.0` fill+stroke combine is
+/// non-linear in its two input alphas, so scaling them independently before
+/// compositing does not scale the composited result by the same factor —
+/// see that shader's `VertexInput::opacity` doc for the exact repro. The
+/// shader applies this to its own *final* composited alpha instead, which
+/// is exact for every `aa_mode`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Vertex {
@@ -2365,10 +2401,11 @@ pub(crate) struct Vertex {
     stroke_width: f32,
     stroke_color: [f32; 4],
     aa_mode: f32,
+    opacity: f32,
 }
 
 impl Vertex {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+    const ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
         0 => Float32x3,
         1 => Float32x4,
         2 => Float32x2,
@@ -2377,6 +2414,7 @@ impl Vertex {
         5 => Float32,
         6 => Float32x4,
         7 => Float32,
+        8 => Float32,
     ];
 
     fn layout() -> wgpu::VertexBufferLayout<'static> {
@@ -2410,11 +2448,15 @@ impl Vertex {
 /// rounded corner's SDF test compare against the wrong local coordinates.
 /// Rotation/scale is applied in logical-pixel space (`transform.affine`),
 /// never in NDC — NDC's x/y axes are independently rescaled by `width`/
-/// `height`, so rotating there would shear a non-square viewport. Opacity
-/// multiplies the triangle's own (already-linearized) alpha only — the UI
-/// pipeline blends with `wgpu::BlendState::ALPHA_BLENDING` (straight, not
-/// premultiplied, alpha: see its call site), so the fixed-function blend
-/// unit already scales RGB by alpha during compositing.
+/// `height`, so rotating there would shear a non-square viewport. Opacity is
+/// carried as its own `Vertex::opacity` field, deliberately *not*
+/// pre-multiplied into `color`/`stroke_color`'s own alpha here —
+/// `ui_triangles.wgsl`'s `aa_mode == 2.0` fill+stroke combine is non-linear
+/// in its two input alphas, so scaling them independently before
+/// compositing would not scale the composited result by the same factor
+/// (see that shader's `VertexInput::opacity` doc for the exact repro). The
+/// shader applies `opacity` to its own final composited alpha instead,
+/// which is exact for every `aa_mode`.
 pub(crate) fn gui_vertices(
     triangles: &[GuiTriangle],
     width: f32,
@@ -2423,13 +2465,11 @@ pub(crate) fn gui_vertices(
 ) -> Vec<Vertex> {
     let width = width.max(1.0);
     let height = height.max(1.0);
+    let opacity = transform.map_or(1.0, |t| t.opacity);
     triangles
         .iter()
         .flat_map(|triangle| {
-            let mut color = triangle.color.to_linear_rgba();
-            if let Some(transform) = transform {
-                color[3] *= transform.opacity;
-            }
+            let color = triangle.color.to_linear_rgba();
             let aa = triangle.aa;
             triangle.points.into_iter().map(move |point| {
                 let (rect, radii, stroke_width, stroke_color, aa_mode) = match aa {
@@ -2440,13 +2480,13 @@ pub(crate) fn gui_vertices(
                         radii,
                         stroke_color,
                         stroke_width,
-                    } => {
-                        let mut stroke_color = stroke_color.to_linear_rgba();
-                        if let Some(transform) = transform {
-                            stroke_color[3] *= transform.opacity;
-                        }
-                        (Some(rect), radii, stroke_width, stroke_color, 2.0)
-                    }
+                    } => (
+                        Some(rect),
+                        radii,
+                        stroke_width,
+                        stroke_color.to_linear_rgba(),
+                        2.0,
+                    ),
                 };
                 let local_pos = match rect {
                     Some(rect) => [point.x - rect.origin.x, point.y - rect.origin.y],
@@ -2482,6 +2522,7 @@ pub(crate) fn gui_vertices(
                     stroke_width,
                     stroke_color,
                     aa_mode,
+                    opacity,
                 }
             })
         })
@@ -2628,7 +2669,52 @@ mod tests {
             quad,
             crate::Primitive::SlugGlyph(g1.clone()),
         ];
-        assert_eq!(scene_slug_glyphs(&prims), vec![g0, g1]);
+        assert_eq!(scene_slug_glyphs(&prims, 1.0), vec![g0, g1]);
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn scene_slug_glyphs_opacity_multiplies_the_linearized_alpha() {
+        // #267 review follow-up: opacity is a plain CPU-side alpha
+        // multiply on the color this seam already linearizes, applied
+        // *after* linearization (alpha itself is never gamma-encoded, so
+        // there is nothing to linearize about it).
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use std::sync::Arc;
+
+        let glyph = PlacedSlugGlyph {
+            blob: Arc::new(SlugGlyph {
+                revision: 1,
+                fill_rule: FillRule::NonZero,
+                bounds: GlyphBounds {
+                    x_min: 0.0,
+                    y_min: 0.0,
+                    x_max: 1.0,
+                    y_max: 1.0,
+                },
+                curves: vec![SlugCurve {
+                    p0: Vec2::new(0.0, 0.0),
+                    p1: Vec2::new(1.0, 1.0),
+                    p2: Vec2::new(1.0, 1.0),
+                }],
+                horizontal_bands: Vec::new(),
+                horizontal_curve_indices: Vec::new(),
+                vertical_bands: Vec::new(),
+                vertical_curve_indices: Vec::new(),
+            }),
+            origin_px: [0.0, 0.0],
+            scale_px_per_unit: 1.0,
+            color: [1.0, 0.0, 0.0, 0.8],
+            cap_height_px: f32::INFINITY,
+        };
+        let prims = vec![crate::Primitive::SlugGlyph(glyph)];
+        let full = scene_slug_glyphs(&prims, 1.0);
+        let half = scene_slug_glyphs(&prims, 0.5);
+        assert_eq!(full[0].color[3], 0.8);
+        assert!((half[0].color[3] - 0.4).abs() < 1e-6);
+        // RGB untouched by opacity.
+        assert_eq!(full[0].color[0], half[0].color[0]);
     }
 
     #[cfg(feature = "slug")]
@@ -2700,7 +2786,7 @@ mod tests {
         };
         let fill_only = test_vector_path(1.0);
 
-        let paints = vector_path_paints(&[fill_and_stroke, fill_only]);
+        let paints = vector_path_paints(&[fill_and_stroke, fill_only], 1.0);
         assert_eq!(
             paints.len(),
             3,
@@ -2745,7 +2831,40 @@ mod tests {
             stroke: None,
             ..test_vector_path(1.0)
         };
-        assert!(vector_path_paints(&[nothing]).is_empty());
+        assert!(vector_path_paints(&[nothing], 1.0).is_empty());
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn vector_path_paints_opacity_multiplies_fill_and_stroke_alpha() {
+        use mikui_vector2d_wgpu::{LineCap, LineJoin, Stroke};
+
+        let fill_and_stroke = crate::PlacedVectorPath {
+            stroke: Some(Stroke {
+                width_px: 4.0,
+                cap: LineCap::Round,
+                join: LineJoin::Round,
+                dash: None,
+            }),
+            stroke_color: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+            ..test_vector_path(1.0)
+        };
+        let full = vector_path_paints(std::slice::from_ref(&fill_and_stroke), 1.0);
+        let half = vector_path_paints(std::slice::from_ref(&fill_and_stroke), 0.5);
+        let PathPaint::Fill(full_fill) = &full[0] else {
+            unreachable!()
+        };
+        let PathPaint::Fill(half_fill) = &half[0] else {
+            unreachable!()
+        };
+        assert!((half_fill.color[3] - full_fill.color[3] * 0.5).abs() < 1e-6);
+        let PathPaint::Stroke(full_stroke) = &full[1] else {
+            unreachable!()
+        };
+        let PathPaint::Stroke(half_stroke) = &half[1] else {
+            unreachable!()
+        };
+        assert!((half_stroke.color[3] - full_stroke.color[3] * 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -2964,11 +3083,17 @@ mod tests {
     }
 
     #[test]
-    fn gui_vertices_opacity_multiplies_alpha_not_rgb() {
-        // #267: the UI triangle pipeline uses straight (non-premultiplied)
-        // `wgpu::BlendState::ALPHA_BLENDING` — opacity must only scale the
-        // alpha channel; scaling RGB too would double-darken on top of
-        // what the blend unit already does.
+    fn gui_vertices_opacity_sets_the_vertex_opacity_field_not_color_alpha() {
+        // #267 review follow-up: opacity is carried as `Vertex::opacity`,
+        // untouched by `gui_vertices` itself — `color`/`stroke_color` stay
+        // exactly the triangle's own linearized colors regardless of
+        // `transform.opacity`. `ui_triangles.wgsl` applies `opacity` to its
+        // own *final* composited alpha (see that shader's
+        // `VertexInput::opacity` doc for why: pre-multiplying `color.a`
+        // and `stroke_color.a` independently is only exact for `aa_mode`
+        // 0.0/1.0 — `aa_mode == 2.0`'s fill+stroke combine is non-linear in
+        // its two input alphas, so scaling them before compositing would
+        // not scale the composited result by the same factor).
         let triangle = GuiTriangle::solid(
             [
                 crate::Point::new(0.0, 0.0),
@@ -2983,20 +3108,19 @@ mod tests {
         };
         let vertices = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
         let plain = gui_vertices(&[triangle], 100.0, 100.0, None);
-        assert_eq!(vertices[0].color[0], plain[0].color[0]);
-        assert_eq!(vertices[0].color[1], plain[0].color[1]);
-        assert_eq!(vertices[0].color[2], plain[0].color[2]);
-        assert!((vertices[0].color[3] - plain[0].color[3] * 0.5).abs() < 1e-6);
+        assert_eq!(vertices[0].color, plain[0].color);
+        assert_eq!(plain[0].opacity, 1.0);
+        assert_eq!(vertices[0].opacity, 0.5);
     }
 
     #[test]
-    fn gui_vertices_opacity_also_multiplies_fill_stroke_border_alpha() {
-        // Review follow-up: a `QuadAA::FillStroke` quad's `stroke_color`
-        // alpha is a completely separate vertex field from `color`'s own
-        // alpha (see `ui_triangles.wgsl`'s `stroke` local) — the fix above
-        // only ever touched `color[3]`. Without also scaling
-        // `stroke_color[3]`, `set_opacity(id, 0.0)` left a bordered quad's
-        // outline fully visible while its fill vanished.
+    fn gui_vertices_opacity_leaves_fill_stroke_colors_untouched_too() {
+        // Same invariant as the test above, for a `QuadAA::FillStroke`
+        // quad specifically — `stroke_color` must stay exactly as authored
+        // (the shader, not this function, is what must zero the
+        // composited result under `opacity: 0.0`; see
+        // `gui_vertices_opacity_sets_the_vertex_opacity_field_not_color_alpha`'s
+        // doc for why pre-scaling `stroke_color.a` here would be wrong).
         let triangle = GuiTriangle {
             points: [
                 crate::Point::new(0.0, 0.0),
@@ -3016,13 +3140,42 @@ mod tests {
             opacity: 0.0,
         };
         let vertices = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
-        assert_eq!(vertices[0].color[3], 0.0, "fill alpha must be zeroed");
-        assert_eq!(
-            vertices[0].stroke_color[3], 0.0,
-            "stroke/border alpha must also be zeroed by opacity 0.0 — a \
-             bordered quad must not stay visibly outlined when fully \
-             transparent"
+        let plain = gui_vertices(&[triangle], 100.0, 100.0, None);
+        assert_eq!(vertices[0].color, plain[0].color);
+        assert_eq!(vertices[0].stroke_color, plain[0].stroke_color);
+        assert_eq!(vertices[0].opacity, 0.0);
+    }
+
+    #[test]
+    fn fill_stroke_opacity_composite_is_exact_only_when_applied_to_the_final_alpha() {
+        // #267 review follow-up: a from-scratch Rust reimplementation of
+        // `ui_triangles.wgsl`'s `quad_color` fill+stroke "stroke-over-fill,
+        // in premultiplied space" combine, proving in a GPU-less unit test
+        // (no `gpu-tests` adapter needed) exactly what the shader's own doc
+        // comment claims — that pre-scaling each input alpha by `opacity`
+        // independently produces the *wrong* final alpha for an opaque
+        // stroke over an opaque fill, while post-scaling the composited
+        // result is exact.
+        fn composite_alpha(fill_a: f32, stroke_a: f32) -> f32 {
+            // Fully inside the stroke ring (t = 1.0, coverage = 1.0): the
+            // composite collapses to `stroke.a + fill.a * (1 - stroke.a)`.
+            stroke_a + fill_a * (1.0 - stroke_a)
+        }
+        let fill_a = 1.0;
+        let stroke_a = 1.0;
+        let opacity = 0.5;
+
+        // Wrong: scale each input alpha, then composite.
+        let pre_scaled = composite_alpha(fill_a * opacity, stroke_a * opacity);
+        assert!(
+            (pre_scaled - 0.75).abs() < 1e-6,
+            "pre-scaling reproduces the known-bad 0.75 (not 0.5) result"
         );
+
+        // Right: composite first, then scale the result — what
+        // `fs_ui_triangles`/`fs_ui_triangles_encode_srgb` actually do.
+        let post_scaled = composite_alpha(fill_a, stroke_a) * opacity;
+        assert!((post_scaled - 0.5).abs() < 1e-6);
     }
 
     #[test]
