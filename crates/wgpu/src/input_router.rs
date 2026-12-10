@@ -2464,23 +2464,25 @@ mod tests {
     // headless state (`OverlayBinding::sync_after_route`) rather than the
     // other way around.
 
-    struct DropdownHarness {
+    struct DropdownHarness<M> {
         router: InputRouter,
         binding: crate::components::OverlayBinding,
-        dropdown: mikui_core::headless::Dropdown,
+        menu: M,
         rect: Rect,
         expected_trigger: NodeId,
-        fired: Vec<usize>,
+        fired: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
         focus: mikui_core::menu_conformance::MenuFocus,
         consumed: bool,
     }
 
-    impl mikui_core::menu_conformance::MenuHarness for DropdownHarness {
+    impl<M: mikui_core::overlay::OverlayMenu> mikui_core::menu_conformance::MenuHarness
+        for DropdownHarness<M>
+    {
         fn press(&mut self, key: mikui_core::input::Key) {
             use mikui_core::input::Key;
             use mikui_core::menu_conformance::MenuFocus;
 
-            if !self.dropdown.is_open() {
+            if !self.menu.is_open() {
                 // Opening is a trigger-button concern outside this
                 // contract (a separate `NodeKind` this PR doesn't touch —
                 // `Dropdown`/`Select`/`Combobox` aren't tree-integrated,
@@ -2488,9 +2490,9 @@ mod tests {
                 // contract: pushing the overlay, the same call a real
                 // trigger's own click/Enter handler would make.
                 if key.is_activation() {
-                    self.dropdown.open();
                     self.binding.open(&mut self.router, self.rect, vec![]);
-                    self.focus = MenuFocus::Item(self.dropdown.selected_index().unwrap_or(0));
+                    self.menu.open();
+                    self.focus = MenuFocus::Item(self.menu.selected_index().unwrap_or(0));
                     self.consumed = true;
                 } else {
                     self.consumed = false;
@@ -2518,7 +2520,7 @@ mod tests {
                     trigger, self.expected_trigger,
                     "sync_after_route returned the wrong trigger"
                 );
-                self.dropdown.close();
+                self.menu.close();
                 self.focus = MenuFocus::Trigger;
                 return;
             }
@@ -2527,63 +2529,94 @@ mod tests {
             // confirm): the production `OverlayBinding::confirm_key`
             // forwards the key and syncs a resulting close back onto the
             // router, in one call — mirrors `mikui_core::overlay::
-            // OverlayBinding::confirm_key`'s own shape.
-            let selected_before = self.dropdown.selected_index();
-            let was_activation = key.is_activation();
-            if let Some(trigger) =
-                self.binding
-                    .confirm_key(&mut self.router, &mut self.dropdown, key)
+            // OverlayBinding::confirm_key`'s own shape. `fired` comes
+            // from the menu's own real `on_select` callback (wired up by
+            // whoever constructs this harness), not inferred from
+            // whether this branch ran.
+            if let Some(trigger) = self
+                .binding
+                .confirm_key(&mut self.router, &mut self.menu, key)
             {
                 assert_eq!(
                     trigger, self.expected_trigger,
                     "confirm_key returned the wrong trigger"
                 );
-                if was_activation {
-                    if let Some(index) = selected_before {
-                        self.fired.push(index);
-                    }
-                }
                 self.focus = MenuFocus::Trigger;
                 return;
             }
-            self.focus = MenuFocus::Item(self.dropdown.selected_index().unwrap_or(0));
+            self.focus = MenuFocus::Item(self.menu.selected_index().unwrap_or(0));
         }
 
         fn observe(&self) -> mikui_core::menu_conformance::MenuObservation {
             mikui_core::menu_conformance::MenuObservation {
-                open: self.dropdown.is_open(),
-                highlighted: if self.dropdown.is_open() {
-                    self.dropdown.selected_index()
+                open: self.menu.is_open(),
+                highlighted: if self.menu.is_open() {
+                    self.menu.selected_index()
                 } else {
                     None
                 },
-                fired: self.fired.clone(),
+                fired: self.fired.borrow().clone(),
                 focus: self.focus,
                 consumed: self.consumed,
             }
         }
     }
 
-    #[test]
-    fn dropdown_wired_through_input_router_satisfies_the_shared_menu_conformance_script() {
-        let dropdown = mikui_core::headless::Dropdown::builder()
-            .item("First")
-            .item_disabled("Second")
-            .item("Third")
-            .build();
-        let mut harness = DropdownHarness {
+    fn dropdown_harness<M>(
+        menu: M,
+        fired: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
+    ) -> DropdownHarness<M> {
+        DropdownHarness {
             router: InputRouter::new(),
             binding: crate::components::OverlayBinding::new(
                 NodeId::from_raw(100, 0),
                 NodeId::from_raw(99, 0),
             ),
-            dropdown,
+            menu,
             rect: popover_rect(),
             expected_trigger: NodeId::from_raw(99, 0),
-            fired: Vec::new(),
+            fired,
             focus: mikui_core::menu_conformance::MenuFocus::Trigger,
             consumed: false,
-        };
-        mikui_core::menu_conformance::run_menu_conformance(&mut harness);
+        }
+    }
+
+    #[test]
+    fn dropdown_wired_through_input_router_satisfies_the_shared_menu_conformance_script() {
+        let fired = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let fired_for_menu = std::rc::Rc::clone(&fired);
+        let dropdown = mikui_core::headless::Dropdown::builder()
+            .item("First")
+            .item_disabled("Second")
+            .item("Third")
+            .on_select(move |index| fired_for_menu.borrow_mut().push(index))
+            .build();
+        mikui_core::menu_conformance::run_menu_conformance(&mut dropdown_harness(dropdown, fired));
+    }
+
+    #[test]
+    fn select_wired_through_input_router_satisfies_the_shared_menu_conformance_script() {
+        let fired = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let fired_for_menu = std::rc::Rc::clone(&fired);
+        let select = mikui_core::headless::Select::builder()
+            .item("First")
+            .item_disabled("Second")
+            .item("Third")
+            .on_select(move |index| fired_for_menu.borrow_mut().push(index))
+            .build();
+        mikui_core::menu_conformance::run_menu_conformance(&mut dropdown_harness(select, fired));
+    }
+
+    #[test]
+    fn combobox_wired_through_input_router_satisfies_the_shared_menu_conformance_script() {
+        let fired = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let fired_for_menu = std::rc::Rc::clone(&fired);
+        let combobox = mikui_core::headless::Combobox::builder()
+            .item("First")
+            .item_disabled("Second")
+            .item("Third")
+            .on_select(move |index| fired_for_menu.borrow_mut().push(index))
+            .build();
+        mikui_core::menu_conformance::run_menu_conformance(&mut dropdown_harness(combobox, fired));
     }
 }
