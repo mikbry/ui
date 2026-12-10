@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{ActionId, ActionRegistry};
+use crate::actions::{ActionId, ActionRegistry, RuntimeCtx};
 use crate::props::{ButtonVariant, ImageFit, ImageFormat, TextVariant};
 use crate::style::{ClassParseError, ResolvedStyle, StyleClass};
 
@@ -443,6 +443,38 @@ impl AppTree {
 
     pub fn actions_mut(&mut self) -> &mut ActionRegistry {
         &mut self.actions
+    }
+
+    /// Fire `id` the way real interactive dispatch does (console
+    /// `activate_selected` today — web/wgpu register every action locally
+    /// and never reach the remote-hook branch below, so they still use
+    /// plain [`ActionRegistry::fire`]): the local
+    /// closure if one is registered, otherwise — for a live *remote*
+    /// slot — the hook installed via [`ActionRegistry::set_remote_hook`],
+    /// if any. Unlike [`ActionRegistry::fire`], this takes `&mut self` so
+    /// the hook gets `&mut AppTree` too: a binding whose foreign-callback
+    /// table lives outside the registry (mikui-c, mikui-py) needs that to
+    /// give a *reentrant* FFI call (the callback calling back into
+    /// `mikui_app_remove_node`, say) something live to operate on, instead
+    /// of whatever placeholder its own handle is left holding once its
+    /// `AppTree` has moved elsewhere (#562 follow-up) — see
+    /// `mikui-c`'s `install_remote_console_hook` for the swap that relies
+    /// on getting `&mut AppTree` here.
+    ///
+    /// The hook is taken out of the registry before it runs and restored
+    /// after, so it can't try to fire through itself reentrantly (that
+    /// reentrant call would just see no hook installed, not panic).
+    pub fn fire_action(&mut self, id: ActionId) -> RuntimeCtx {
+        let mut ctx = RuntimeCtx::default();
+        if let Some(action) = self.actions.get(id) {
+            (action.borrow_mut())(&mut ctx);
+        } else if self.actions.contains(id) {
+            if let Some(mut hook) = self.actions.take_remote_hook() {
+                hook(&mut *self, id);
+                self.actions.restore_remote_hook(hook);
+            }
+        }
+        ctx
     }
 
     /// The currently-focused `TextField` node, if any (#312). Automatically
@@ -2160,5 +2192,70 @@ mod tests {
         );
         assert!(tree.get(first).is_none());
         assert!(tree.get(second).is_some());
+    }
+
+    #[test]
+    fn fire_action_routes_a_live_remote_slot_through_the_installed_hook() {
+        // #562 follow-up: this is the dispatch real interactive activation
+        // (console `activate_selected`) goes through, unlike
+        // `ActionRegistry::fire` (see that method's own test). The hook
+        // gets `&mut AppTree` — enough to actually mutate the tree it was
+        // fired on, not just learn the id.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let action = tree.actions_mut().register_remote();
+        let button = tree
+            .push_button(root, "Remote", ButtonVariant::Primary, "", Some(action))
+            .unwrap();
+
+        tree.actions_mut()
+            .set_remote_hook(move |live_tree, hooked_id| {
+                assert_eq!(hooked_id, action);
+                live_tree.remove_node(button);
+            });
+
+        let ctx = tree.fire_action(action);
+
+        assert!(
+            tree.get(button).is_none(),
+            "the hook must see the SAME tree fire_action was called on"
+        );
+        assert!(
+            !ctx.is_dirty(),
+            "a remote hook has no RuntimeCtx to populate — the binding it \
+             routes to owns its own dirty/redraw story"
+        );
+    }
+
+    #[test]
+    fn fire_action_does_not_invoke_the_hook_for_a_stale_remote_id() {
+        let mut tree = AppTree::new();
+        let action = tree.actions_mut().register_remote();
+        tree.actions_mut().remove(action);
+        let called = std::rc::Rc::new(std::cell::Cell::new(false));
+        let called_in = std::rc::Rc::clone(&called);
+        tree.actions_mut().set_remote_hook(move |_tree, _id| {
+            called_in.set(true);
+        });
+
+        tree.fire_action(action);
+
+        assert!(!called.get(), "a stale remote id must not reach the hook");
+    }
+
+    #[test]
+    fn fire_action_restores_the_hook_so_a_second_fire_still_routes() {
+        let mut tree = AppTree::new();
+        let action = tree.actions_mut().register_remote();
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let calls_in = std::rc::Rc::clone(&calls);
+        tree.actions_mut().set_remote_hook(move |_tree, _id| {
+            calls_in.set(calls_in.get() + 1);
+        });
+
+        tree.fire_action(action);
+        tree.fire_action(action);
+
+        assert_eq!(calls.get(), 2, "the hook must be restored after firing");
     }
 }

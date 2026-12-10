@@ -241,13 +241,16 @@ impl Mikui {
         let Some(action_id) = selectable.on_activate() else {
             return;
         };
-        // Fire through the tree's action registry, **capture** the
-        // returned `RuntimeCtx`, and propagate its dirty bit to the tree.
-        // Dropping the ctx (the Codex round-7 anti-pattern) means
-        // action-driven state changes never trigger a redraw — the
-        // console loop re-renders every iteration so we'd survive, but
-        // the substrate's contract is broken without this hop.
-        let ctx = self.core.tree().actions().fire(action_id);
+        // Fire through `AppTree::fire_action` (not `ActionRegistry::fire`,
+        // which cannot route a live *remote* action to the hook a binding
+        // like mikui-c installs — see that method's docs; #562 follow-up),
+        // **capture** the returned `RuntimeCtx`, and propagate its dirty
+        // bit to the tree. Dropping the ctx (the Codex round-7
+        // anti-pattern) means action-driven state changes never trigger a
+        // redraw — the console loop re-renders every iteration so we'd
+        // survive, but the substrate's contract is broken without this
+        // hop.
+        let ctx = self.core.tree_mut().fire_action(action_id);
         if ctx.is_dirty() {
             self.core.tree_mut().mark_dirty();
         }
@@ -1024,6 +1027,39 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    /// #562 follow-up: `activate_selected` (the real Enter/Space handler,
+    /// not a copy of its body) must route a live *remote* action — one
+    /// with no local Rust closure, the shape an FFI binding's own
+    /// foreign-callback table uses — through the hook installed via
+    /// `ActionRegistry::set_remote_hook`. Built directly on `AppTree`
+    /// rather than the `Component` builder API since a remote action has
+    /// no closure for `Button`'s builder to wrap.
+    #[test]
+    fn activate_selected_routes_a_remote_action_through_the_installed_hook() {
+        let mut tree = mikui_runtime::AppTree::new();
+        let root = tree.root();
+        let action = tree.actions_mut().register_remote();
+        tree.push_button(root, "Remote", ButtonVariant::Primary, "", Some(action))
+            .unwrap();
+
+        let fired = Rc::new(RefCell::new(false));
+        let fired_in = Rc::clone(&fired);
+        tree.actions_mut()
+            .set_remote_hook(move |_live_tree, _id| *fired_in.borrow_mut() = true);
+
+        let core = mikui_core::components::Mikui::with_tree(tree);
+        let mut app = Mikui::from_core(core).expect("init mikui-console");
+        app.build_layout();
+        app.app.set_selected_index(0);
+
+        app.activate_selected();
+
+        assert!(
+            *fired.borrow(),
+            "activate_selected must route a remote action through the installed hook"
+        );
+    }
+
     #[test]
     fn build_layout_renders_a_realistic_showcase_tree() {
         let mut app = Mikui::new().expect("init mikui-console");
@@ -1135,7 +1171,7 @@ mod tests {
         let action = selectable
             .on_activate()
             .expect("the highlighted item must have an action when on_select is set");
-        let ctx = app.core.tree().actions().fire(action);
+        let ctx = app.core.tree_mut().fire_action(action);
         assert!(ctx.is_dirty(), "confirming must mark the tree dirty (§7)");
         assert_eq!(
             *fired.borrow(),

@@ -1063,7 +1063,7 @@ jobs:
 
   cbindgen-header-clean:
     # Codex round-8 P2 follow-up: prove the checked-in
-    # `crates/c/include/mikui_c.h` matches what cbindgen would
+    # `crates/c/include/mikui.h` matches what cbindgen would
     # generate from source. If `build.rs` rewrites the header and
     # `git diff` is non-empty, the FFI surface drifted and the diff
     # surfaces it loudly instead of being noticed by a downstream
@@ -1085,12 +1085,12 @@ jobs:
           key: ${{ runner.os }}-cargo-cbindgen-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-cbindgen-
-      - name: Build mikui-c (regenerates include/mikui_c.h)
+      - name: Build mikui-c (regenerates include/mikui.h)
         run: cargo build -p mikui-c --locked
-      - name: Assert mikui_c.h is up to date with cbindgen output
+      - name: Assert mikui.h is up to date with cbindgen output
         run: |
-          if ! git diff --exit-code crates/c/include/mikui_c.h; then
-            echo "::error::crates/c/include/mikui_c.h is out of date — run \`cargo build -p mikui-c\` locally and commit the regenerated header"
+          if ! git diff --exit-code crates/c/include/mikui.h; then
+            echo "::error::crates/c/include/mikui.h is out of date — run \`cargo build -p mikui-c\` locally and commit the regenerated header"
             exit 1
           fi
 

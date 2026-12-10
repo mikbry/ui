@@ -26,11 +26,11 @@ $(MIKUI_C_TARGET)/libmikui_c.a:
 	cd $(MIKUI_ROOT) && cargo build --release -p mikui-c
 
 # Generate the C header
-$(MIKUI_C_INCLUDE)/mikui_c.h: $(MIKUI_C_TARGET)/libmikui_c.a
+$(MIKUI_C_INCLUDE)/mikui.h: $(MIKUI_C_TARGET)/libmikui_c.a
 	# Header is generated as part of the build process
 
 # Build the C example
-$(TARGET): $(SOURCES) $(MIKUI_C_TARGET)/libmikui_c.a $(MIKUI_C_INCLUDE)/mikui_c.h
+$(TARGET): $(SOURCES) $(MIKUI_C_TARGET)/libmikui_c.a $(MIKUI_C_INCLUDE)/mikui.h
 	$(CC) $(CFLAGS) $(INCLUDES) $(SOURCES) $(LDFLAGS) $(LIBS) -o $(TARGET)
 
 # Clean build artifacts

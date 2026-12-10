@@ -13,6 +13,14 @@
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
+/// #590: this directory's shadcn/ui browser oracle (`compare-computed-
+/// styles.mjs`'s `--export`, committed at `oracle/web-report.json`) and
+/// `mikui-wgpu`'s `conformance_snapshot` (#577) extraction primitive,
+/// diffed and checked through the shared `mikui_conformance` harness
+/// (#591) — see that module's own doc comment for what it covers.
+#[cfg(test)]
+mod conformance;
+
 /// #587: drops every `parity-*` token from `classes` unless `harness` is
 /// set — the single place that decides whether a node carries the
 /// fixture-only comparison hooks `shadcn.html`'s own CSS pairs against
@@ -681,8 +689,7 @@ mod canvas_demo {
     /// `CompositeTextSystem` + registered-face pattern instead of the bare
     /// bitmap default, using the same condensed-display Abel face
     /// `examples/host-embed-wgpu`/`component-gallery` register for the
-    /// native Slug lane (`native-showcase` and `wgpu-screenshot`'s own
-    /// `showcase-common` gallery capture have since switched to Lato too,
+    /// native Slug lane (`native-showcase` has since switched to Lato too,
     /// #568); that cleared the "blocky bitmap glyph, garbled characters"
     /// bug, but Abel didn't match shadcn/ui's own sans-serif typeface
     /// shape — a tracked divergence (#381). Lato is
