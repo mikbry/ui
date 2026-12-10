@@ -26,12 +26,14 @@
 //!   that re-runs the same comparison as a [`Report`] checked through
 //!   [`KnownGaps`], proving the harness's types fit a real pinned-file
 //!   oracle, not only #577's own.
-//! - `mikui-wgpu`'s `conformance_snapshot` (#577, `crates/wgpu/src/
-//!   conformance.rs`): extracts computed layout + a bounded slice of
-//!   resolved theme from a real `mikui-layout` pass, attached to a
+//! - `mikui-wgpu`'s `conformance_snapshot` (#577, extended #589,
+//!   `crates/wgpu/src/conformance.rs`): extracts computed layout + a
+//!   depth-first, ancestor-aware slice of resolved theme from a real
+//!   `mikui-layout` pass, attached to a
 //!   `mikui_runtime::snapshot::TreeSnapshot`; its own module doc
-//!   prose-lists the gaps it doesn't resolve (`TextField`, every
-//!   `hover:`/`active:`/`focus:` override, `Text`/`TextField` color).
+//!   prose-lists what it resolves and the one remaining real gap
+//!   (`render_button`'s `focus:` state has no color override to extract
+//!   at all — only a ring).
 //!
 //! This crate ships the two pieces every such domain needs regardless of
 //! what it extracts from or compares: an [`Oracle`] pin descriptor and a

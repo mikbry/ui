@@ -1,32 +1,31 @@
 //! A `mikui-conformance` (#591) consumer that tracks
-//! `mikui_wgpu::conformance::conformance_snapshot` (#577)'s own *extraction
-//! coverage* — not an external-oracle comparison; `conformance_snapshot`
-//! resolves theme values against `mikui-wgpu`'s own `WgpuTheme`, so there
-//! is no outside ground truth here to pin, only "does this node kind's
-//! theme get attached at all". It turns `conformance.rs`'s own module
-//! doc's prose gap list — "`TextField` (idle or otherwise), every
-//! `hover:`/`active:`/`focus:` override, and `Text`/`TextField` color" —
-//! into a [`mikui_conformance::KnownGaps`] manifest that's actually
-//! checked, instead of only documented.
+//! `mikui_wgpu::conformance::conformance_snapshot` (#577, extended #589)'s
+//! own *extraction coverage* — not an external-oracle comparison;
+//! `conformance_snapshot` resolves theme values against `mikui-wgpu`'s own
+//! `WgpuTheme`, so there is no outside ground truth here to pin, only "does
+//! this node kind's theme get attached at all". It turns `conformance.rs`'s
+//! own module doc's prose gap list into a [`mikui_conformance::KnownGaps`]
+//! manifest that's actually checked, instead of only documented.
 //!
 //! Each case below checks the *specific* `NodeSnapshot::theme` fields
 //! `conformance.rs` actually promises for that node kind (not
 //! `theme.is_some()` as a whole, which an empty-but-`Some`
 //! `ResolvedTheme` would satisfy vacuously), so a future partial
 //! implementation can't silently mark a still-unresolved field as
-//! covered. The three `hover:`/`active:`/`focus:` cases are
-//! [`mikui_conformance::Outcome::Unsupported`], not a computed pass/fail:
-//! `conformance_snapshot` takes no interaction-state parameter at all
-//! today, so there is nothing here to extract and compare — the case
-//! exists so the gap is enumerable in the report rather than simply
-//! absent from it, without pretending `known_gaps().check` can
-//! auto-detect when one of them has actually been implemented (an
-//! `Unsupported` case is exempt from stale-gap detection; see that type's
-//! docs). If a future change resolves one of the `Fail`-outcome gaps
-//! listed here, this test fails with a "stale known gaps" error until the
-//! corresponding entry is removed from `known_gaps()` below — #591's
-//! anti-silent-rot half, same discipline as pretext's own known-failing-
-//! case list. See `crates/style/src/tokens.rs`'s
+//! covered. `button.focus.theme` is the one remaining
+//! [`mikui_conformance::Outcome::Unsupported`] case — not a gap #589 left
+//! open, but a real ceiling: `render_button` paints no `focus:` color
+//! override at all (only a focus *ring*, outside
+//! [`mikui_runtime::snapshot::ResolvedTheme`]'s own fields — see
+//! `crates/wgpu/src/conformance.rs`'s "Interaction state" doc section), so
+//! there is nothing for this builder to extract and compare there,
+//! regardless of what interaction state a caller opts in. An `Unsupported`
+//! case is exempt from stale-gap detection (see that type's docs). If a
+//! future change resolves one of the `Fail`-outcome gaps listed here, this
+//! test fails with a "stale known gaps" error until the corresponding
+//! entry is removed from `known_gaps()` below — #591's anti-silent-rot
+//! half, same discipline as pretext's own known-failing-case list. See
+//! `crates/style/src/tokens.rs`'s
 //! `light_and_dark_tokens_as_a_mikui_conformance_report_has_no_known_gaps`
 //! for this crate's other consumer, which does pin a real external oracle
 //! (`examples/shadcn-parity/tokens.css`).
@@ -36,13 +35,14 @@ use mikui_core::components::{Button, Card, Mikui, Text as CoreText, TextField, V
 use mikui_core::headless::{ButtonVariant, TextVariant};
 use mikui_layout::Size as LayoutSize;
 use mikui_runtime::snapshot::{KindSnapshot, ResolvedTheme};
+use mikui_runtime::NodeKind;
 use mikui_text::BitmapTextSystem;
-use mikui_wgpu::conformance::conformance_snapshot;
+use mikui_wgpu::conformance::{conformance_snapshot, ConformanceInteractionState};
 use mikui_wgpu::theme::WgpuTheme;
 use mikui_wgpu::walker::WgpuLeafMeasure;
 
-/// A `Button`'s full idle theme, as `conformance_snapshot` attaches it for
-/// an *enabled* button today: fill, border, text color, and label font
+/// A `Button`'s full theme, as `conformance_snapshot` attaches it today
+/// (#589: enabled *and* disabled): fill, border, text color, and label font
 /// size all set together (see `crates/wgpu/src/conformance.rs`). Checked
 /// field-by-field, not via `theme.is_some()`, so a `ResolvedTheme` with
 /// every field cleared (still `Some`, just empty) does not vacuously count
@@ -61,68 +61,61 @@ fn card_theme_is_complete(theme: Option<ResolvedTheme>) -> bool {
     theme.is_some_and(|t| t.fill.is_some() && t.border.is_some())
 }
 
+/// A `TextField`'s full theme (#589): fill, border, text color, and font
+/// size all set together — the same shape as [`button_theme_is_complete`],
+/// checked field-by-field for the same reason.
+fn text_field_theme_is_complete(theme: Option<ResolvedTheme>) -> bool {
+    theme.is_some_and(|t| {
+        t.fill.is_some()
+            && t.border.is_some()
+            && t.text.is_some()
+            && t.placeholder.is_some()
+            && t.font_size_px.is_some()
+    })
+}
+
 fn sample_app() -> Mikui {
     Mikui::new().child(
         View::new()
             .class("flex items-center justify-between px-4 h-16")
             .child(CoreText::new("miklabs/ui").variant(TextVariant::Heading2))
-            .child(Button::new("GitHub").variant(ButtonVariant::Ghost))
+            .child(
+                Button::new("GitHub")
+                    .variant(ButtonVariant::Ghost)
+                    .class("hover:bg-accent active:text-foreground"),
+            )
             .child(Button::new("Disabled").disabled(true))
             .child(Card::new().class("p-6"))
             .child(TextField::new("placeholder")),
     )
 }
 
-/// `conformance.rs`'s own module doc's gap list (#577), as a checked
-/// manifest. The reason string is what a `GapCheckError` surfaces if a
-/// gap goes stale.
+/// `conformance.rs`'s own module doc's remaining gap list, as a checked
+/// manifest.
 fn known_gaps() -> KnownGaps {
-    KnownGaps::new([
-        (
-            "button.disabled.theme",
-            "disabled Button's real idle look is dimmed/composited against \
-             its ambient backdrop — conformance_snapshot tracks no ancestor \
-             state (#577)",
-        ),
-        (
-            "button.hover.theme",
-            "conformance_snapshot takes no interaction-state parameter at \
-             all, so a hover: class override can never be computed from it \
-             today (#577)",
-        ),
-        (
-            "button.active.theme",
-            "conformance_snapshot takes no interaction-state parameter at \
-             all, so an active: class override can never be computed from \
-             it today (#577)",
-        ),
-        (
-            "button.focus.theme",
-            "conformance_snapshot takes no interaction-state parameter at \
-             all, so a focus: class override can never be computed from it \
-             today (#577)",
-        ),
-        (
-            "text.color",
-            "Text color depends on ambient ancestor foreground inheritance \
-             — conformance_snapshot's flat per-node callback has none (#577)",
-        ),
-        (
-            "text_field.idle_colors",
-            "TextField idle fill/border colors are not attached at all yet \
-             — tracked as a follow-up in conformance.rs's own module doc \
-             (#577)",
-        ),
-        (
-            "text_field.color",
-            "TextField text color is not attached at all yet — tracked as \
-             a follow-up in conformance.rs's own module doc (#577)",
-        ),
-    ])
+    KnownGaps::new([(
+        "button.focus.theme",
+        "render_button paints no focus: color override at all — only a focus ring, which \
+         mikui_runtime::snapshot::ResolvedTheme has no field for — so there is nothing for \
+         conformance_snapshot to extract and compare here, regardless of interaction-state \
+         opt-in (#589)",
+    )])
+}
+
+/// `button_id`/`github_button_id` let the hover/active cases below name the
+/// exact node `ConformanceInteractionState` should opt in for — found once,
+/// up front, rather than re-walking the tree per case.
+fn find_button_id(app: &Mikui, label: &str) -> mikui_runtime::NodeId {
+    app.tree()
+        .nodes()
+        .find(|node| matches!(&node.kind, NodeKind::Button(b) if b.label == label))
+        .unwrap_or_else(|| panic!("fixture has a Button labeled {label:?}"))
+        .id
 }
 
 fn build_report() -> Report {
     let app = sample_app();
+    let github_button_id = find_button_id(&app, "GitHub");
     let text_system = BitmapTextSystem::new();
     let theme = WgpuTheme::default();
     let measure = WgpuLeafMeasure {
@@ -133,10 +126,51 @@ fn build_report() -> Report {
         slug_font_id_medium: None,
         viewport_width: 800.0,
     };
-    let mut snapshot = conformance_snapshot(app.tree(), LayoutSize::new(800.0, 600.0), &measure);
+
+    let mut idle_snapshot = conformance_snapshot(
+        app.tree(),
+        LayoutSize::new(800.0, 600.0),
+        &measure,
+        ConformanceInteractionState::default(),
+    );
+    // #589: one `ConformanceInteractionState` per call (see
+    // `conformance.rs`'s "Interaction state" doc section) — a second,
+    // hovered-only snapshot of the same tree is how `button.hover.theme`
+    // below actually gets a real `hover:`/built-in-active-fallback color to
+    // compare, instead of staying `Unsupported` forever.
+    let mut hovered_snapshot = conformance_snapshot(
+        app.tree(),
+        LayoutSize::new(800.0, 600.0),
+        &measure,
+        ConformanceInteractionState {
+            hovered_node: Some(github_button_id),
+            ..ConformanceInteractionState::default()
+        },
+    );
+    let mut armed_snapshot = conformance_snapshot(
+        app.tree(),
+        LayoutSize::new(800.0, 600.0),
+        &measure,
+        ConformanceInteractionState {
+            armed_node: Some(github_button_id),
+            ..ConformanceInteractionState::default()
+        },
+    );
+
+    let idle_github_theme = {
+        let mut found = None;
+        idle_snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "GitHub" {
+                    found = node.theme;
+                }
+            }
+        });
+        found
+    };
 
     let mut cases = Vec::new();
-    snapshot.for_each_node_mut(&mut |node| match &node.kind {
+    idle_snapshot.for_each_node_mut(&mut |node| match &node.kind {
         KindSnapshot::Button {
             label, disabled, ..
         } => {
@@ -157,23 +191,17 @@ fn build_report() -> Report {
                     ),
                 )
             });
+            // `button.focus.theme`: see this file's own module doc and
+            // `known_gaps()` above for why this stays `Unsupported` rather
+            // than becoming a computed pass/fail.
             if !*disabled {
-                // `conformance_snapshot` has no interaction-state parameter
-                // to drive at all, so there is nothing to extract and
-                // compare for these yet — `Outcome::Unsupported`, not a
-                // computed pass/fail, and exempt from stale-gap detection
-                // (see this file's module doc and `Outcome::Unsupported`'s
-                // own docs).
-                for state in ["hover", "active", "focus"] {
-                    cases.push(CaseResult::unsupported(
-                        format!("button.{state}.theme"),
-                        format!(
-                            "conformance_snapshot has no interaction-state \
-                             parameter to compute a {state}: override for \
-                             Button {label:?}"
-                        ),
-                    ));
-                }
+                cases.push(CaseResult::unsupported(
+                    "button.focus.theme",
+                    format!(
+                        "render_button paints no focus: color override to extract for Button \
+                         {label:?} — only a focus ring, outside ResolvedTheme's own fields"
+                    ),
+                ));
             }
         }
         KindSnapshot::Card => {
@@ -198,31 +226,77 @@ fn build_report() -> Report {
             });
         }
         KindSnapshot::TextField { .. } => {
-            // Checked field-by-field, not via `theme.is_some()` as a whole:
-            // a future partial implementation that attaches only one field
-            // (e.g. font size) must not silently mark the other, still-
-            // unresolved fields as covered.
-            let idle_colors = node
-                .theme
-                .is_some_and(|t| t.fill.is_some() && t.border.is_some());
-            cases.push(if idle_colors {
-                CaseResult::pass("text_field.idle_colors")
+            cases.push(if text_field_theme_is_complete(node.theme) {
+                CaseResult::pass("text_field.theme")
             } else {
                 CaseResult::fail(
-                    "text_field.idle_colors",
-                    "TextField has no idle fill/border theme attached",
+                    "text_field.theme",
+                    format!("TextField theme is incomplete: {:?}", node.theme),
                 )
-            });
-
-            let has_color = node.theme.is_some_and(|t| t.text.is_some());
-            cases.push(if has_color {
-                CaseResult::pass("text_field.color")
-            } else {
-                CaseResult::fail("text_field.color", "TextField has no resolved text color")
             });
         }
         _ => {}
     });
+
+    let hover_theme = {
+        let mut found = None;
+        hovered_snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "GitHub" {
+                    found = node.theme;
+                }
+            }
+        });
+        found
+    };
+    // Complete-but-unchanged would also be satisfied by an idle snapshot
+    // (an idle Button's theme is complete too) — require `hover:bg-accent`
+    // to have actually repainted the fill, not just left a complete-looking
+    // theme in place, so this case can't pass vacuously.
+    cases.push(
+        if button_theme_is_complete(hover_theme)
+            && hover_theme.and_then(|t| t.fill) != idle_github_theme.and_then(|t| t.fill)
+        {
+            CaseResult::pass("button.hover.theme")
+        } else {
+            CaseResult::fail(
+                "button.hover.theme",
+                format!(
+                    "hovered Button theme is incomplete or unchanged from idle: \
+                     hovered={hover_theme:?} idle={idle_github_theme:?}"
+                ),
+            )
+        },
+    );
+
+    let active_theme = {
+        let mut found = None;
+        armed_snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "GitHub" {
+                    found = node.theme;
+                }
+            }
+        });
+        found
+    };
+    // Same vacuous-pass guard as `button.hover.theme` above, for
+    // `active:text-foreground`'s label color instead of the fill.
+    cases.push(
+        if button_theme_is_complete(active_theme)
+            && active_theme.and_then(|t| t.text) != idle_github_theme.and_then(|t| t.text)
+        {
+            CaseResult::pass("button.active.theme")
+        } else {
+            CaseResult::fail(
+                "button.active.theme",
+                format!(
+                    "armed Button theme is incomplete or unchanged from idle: \
+                     armed={active_theme:?} idle={idle_github_theme:?}"
+                ),
+            )
+        },
+    );
 
     Report::new(
         Oracle {
@@ -245,16 +319,26 @@ fn conformance_snapshot_matches_its_own_documented_known_gaps() {
 #[test]
 fn an_enabled_buttons_theme_and_a_cards_theme_are_not_known_gaps() {
     // Sanity check that the manifest isn't vacuously satisfied by every
-    // case failing — these two are expected to pass outright.
+    // case failing — these are expected to pass outright.
     let report = build_report();
-    assert!(report
-        .cases
-        .iter()
-        .any(|c| c.case_id == "button.enabled.theme" && c.outcome == Outcome::Pass));
-    assert!(report
-        .cases
-        .iter()
-        .any(|c| c.case_id == "card.theme" && c.outcome == Outcome::Pass));
+    for case_id in [
+        "button.enabled.theme",
+        "card.theme",
+        "button.disabled.theme",
+        "text.color",
+        "text_field.theme",
+        "button.hover.theme",
+        "button.active.theme",
+    ] {
+        assert!(
+            report
+                .cases
+                .iter()
+                .any(|c| c.case_id == case_id && c.outcome == Outcome::Pass),
+            "{case_id} should pass outright — full coverage table:\n{}",
+            report.coverage_table()
+        );
+    }
 }
 
 #[test]
@@ -266,6 +350,7 @@ fn a_button_theme_with_every_field_cleared_is_not_considered_complete() {
     let empty = Some(ResolvedTheme::default());
     assert!(!button_theme_is_complete(empty));
     assert!(!card_theme_is_complete(empty));
+    assert!(!text_field_theme_is_complete(empty));
 }
 
 #[test]
@@ -281,6 +366,7 @@ fn a_button_theme_missing_just_one_field_is_not_considered_complete() {
         fill: Some(swatch),
         border: Some(swatch),
         text: None,
+        placeholder: None,
         font_size_px: Some(14.0),
     });
     assert!(!button_theme_is_complete(missing_text));
@@ -289,6 +375,7 @@ fn a_button_theme_missing_just_one_field_is_not_considered_complete() {
         fill: Some(swatch),
         border: Some(swatch),
         text: Some(swatch),
+        placeholder: None,
         font_size_px: Some(14.0),
     });
     assert!(button_theme_is_complete(full));

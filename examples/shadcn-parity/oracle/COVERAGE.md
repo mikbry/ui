@@ -4,7 +4,9 @@ Oracle: shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (example
 
 `web` aggregates every {theme, width, focus} combination `compare-computed-styles.mjs` captures into one cell per row (see "per-case detail" below for
 the exact combo/property a FAIL or GAP came from); `wgpu-light`/`wgpu-dark`
-are `conformance_snapshot`'s own per-theme idle-color/font-size checks.
+are `conformance_snapshot`'s own per-theme checks (idle, disabled, invalid,
+and focused colors, plus font size — this fixture exercises no hover:/active:
+classes; see mikui-wgpu's own conformance_known_gaps.rs for those).
 
 | component / state | web | wgpu-light | wgpu-dark | console |
 |---|---|---|---|---|
@@ -14,16 +16,16 @@ are `conformance_snapshot`'s own per-theme idle-color/font-size checks.
 | card-description | GAP | PASS | PASS | N/A |
 | card-content | PASS | PASS | PASS | N/A |
 | card-footer | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
-| card-footer-cancel (button, outline) | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
-| card-footer-invite (button, default) | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
+| card-footer-cancel (button, outline) | GAP | GAP | GAP | N/A |
+| card-footer-invite (button, default) | GAP | PASS | PASS | N/A |
 | button-default | GAP | PASS | PASS | N/A |
-| button-outline | GAP | PARTIAL | PARTIAL | N/A |
-| button-disabled | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
-| button-focus-target | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
-| input-default | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
-| input-disabled | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
-| input-invalid | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
-| input-focus-target | GAP | UNSUPPORTED | UNSUPPORTED | N/A |
+| button-outline | GAP | GAP | GAP | N/A |
+| button-disabled | GAP | PARTIAL | PARTIAL | N/A |
+| button-focus-target | GAP | PARTIAL | PARTIAL | N/A |
+| input-default | GAP | PARTIAL | GAP | N/A |
+| input-disabled | GAP | PARTIAL | PARTIAL | N/A |
+| input-invalid | GAP | PARTIAL | GAP | N/A |
+| input-focus-target | GAP | PARTIAL | GAP | N/A |
 | scroll-area | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 | scroll-item (representative) | PASS | UNSUPPORTED | UNSUPPORTED | N/A |
 
@@ -2901,46 +2903,106 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  wgpu/light/button-outline/border
   PASS  wgpu/light/button-outline/text
   PASS  wgpu/light/button-outline/font-size
-  UNSUPPORTED  wgpu/light/button-outline/fill — idle_fill is a near-zero-alpha token tint only meaningful once composited against its ambient backdrop, which conformance_snapshot doesn't track (see its own module doc) — not comparable against shadcn's post-composite backgroundColor without that
+  FAIL  wgpu/light/button-outline/fill — conformance_snapshot Rgba { r: 229, g: 229, b: 229, a: 0 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 255 }
+  PASS  wgpu/light/button-disabled/font-size
+  UNSUPPORTED  wgpu/light/button-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/light/button-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/light/button-disabled/text — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  PASS  wgpu/light/button-focus-target/font-size
+  UNSUPPORTED  wgpu/light/button-focus-target/fill — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
+  UNSUPPORTED  wgpu/light/button-focus-target/border — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
+  UNSUPPORTED  wgpu/light/button-focus-target/text — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
   PASS  wgpu/light/card/fill
   FAIL  wgpu/light/card/border — conformance_snapshot Rgba { r: 0, g: 0, b: 0, a: 31 } vs shadcn/ui oracle Rgba { r: 229, g: 229, b: 229, a: 255 }
+  PASS  wgpu/light/card-title/text
   PASS  wgpu/light/card-title/font-size
+  PASS  wgpu/light/card-description/text
   PASS  wgpu/light/card-description/font-size
+  PASS  wgpu/light/card-content/text
   PASS  wgpu/light/card-content/font-size
-  UNSUPPORTED  wgpu/light/card-header — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/card-footer — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/card-footer-cancel (button, outline) — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/card-footer-invite (button, default) — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/button-disabled — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/button-focus-target — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/input-default — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/input-disabled — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/input-invalid — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/input-focus-target — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/scroll-area — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/light/scroll-item (representative) — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
+  PASS  wgpu/light/input-default/text
+  PASS  wgpu/light/input-default/border
+  PASS  wgpu/light/input-default/font-size
+  PASS  wgpu/light/input-default/fill
+  UNSUPPORTED  wgpu/light/input-default/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/light/input-disabled/font-size
+  UNSUPPORTED  wgpu/light/input-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/light/input-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/light/input-disabled/text — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/light/input-disabled/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/light/input-invalid/text
+  PASS  wgpu/light/input-invalid/border
+  PASS  wgpu/light/input-invalid/font-size
+  PASS  wgpu/light/input-invalid/fill
+  UNSUPPORTED  wgpu/light/input-invalid/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/light/input-focus-target/text
+  PASS  wgpu/light/input-focus-target/border
+  PASS  wgpu/light/input-focus-target/font-size
+  PASS  wgpu/light/input-focus-target/fill
+  UNSUPPORTED  wgpu/light/input-focus-target/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/light/card-footer-cancel (button, outline)/border
+  PASS  wgpu/light/card-footer-cancel (button, outline)/text
+  PASS  wgpu/light/card-footer-cancel (button, outline)/font-size
+  FAIL  wgpu/light/card-footer-cancel (button, outline)/fill — conformance_snapshot Rgba { r: 229, g: 229, b: 229, a: 0 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 255 }
+  PASS  wgpu/light/card-footer-invite (button, default)/fill
+  PASS  wgpu/light/card-footer-invite (button, default)/text
+  PASS  wgpu/light/card-footer-invite (button, default)/font-size
+  UNSUPPORTED  wgpu/light/card-header — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
+  UNSUPPORTED  wgpu/light/card-footer — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
+  UNSUPPORTED  wgpu/light/scroll-area — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
+  UNSUPPORTED  wgpu/light/scroll-item (representative) — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
   PASS  wgpu/dark/button-default/fill
   PASS  wgpu/dark/button-default/text
   PASS  wgpu/dark/button-default/font-size
   PASS  wgpu/dark/button-outline/border
   PASS  wgpu/dark/button-outline/text
   PASS  wgpu/dark/button-outline/font-size
-  UNSUPPORTED  wgpu/dark/button-outline/fill — idle_fill is a near-zero-alpha token tint only meaningful once composited against its ambient backdrop, which conformance_snapshot doesn't track (see its own module doc) — not comparable against shadcn's post-composite backgroundColor without that
+  FAIL  wgpu/dark/button-outline/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 2 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
+  PASS  wgpu/dark/button-disabled/font-size
+  UNSUPPORTED  wgpu/dark/button-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/dark/button-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/dark/button-disabled/text — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  PASS  wgpu/dark/button-focus-target/font-size
+  UNSUPPORTED  wgpu/dark/button-focus-target/fill — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
+  UNSUPPORTED  wgpu/dark/button-focus-target/border — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
+  UNSUPPORTED  wgpu/dark/button-focus-target/text — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
   FAIL  wgpu/dark/card/fill — conformance_snapshot Rgba { r: 23, g: 23, b: 23, a: 235 } vs shadcn/ui oracle Rgba { r: 23, g: 23, b: 23, a: 255 }
   FAIL  wgpu/dark/card/border — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 20 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 26 }
+  PASS  wgpu/dark/card-title/text
   PASS  wgpu/dark/card-title/font-size
+  PASS  wgpu/dark/card-description/text
   PASS  wgpu/dark/card-description/font-size
+  PASS  wgpu/dark/card-content/text
   PASS  wgpu/dark/card-content/font-size
-  UNSUPPORTED  wgpu/dark/card-header — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/card-footer — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/card-footer-cancel (button, outline) — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/card-footer-invite (button, default) — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/button-disabled — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/button-focus-target — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/input-default — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/input-disabled — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/input-invalid — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/input-focus-target — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/scroll-area — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
-  UNSUPPORTED  wgpu/dark/scroll-item (representative) — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
+  PASS  wgpu/dark/input-default/text
+  PASS  wgpu/dark/input-default/border
+  PASS  wgpu/dark/input-default/font-size
+  FAIL  wgpu/dark/input-default/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 1 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
+  UNSUPPORTED  wgpu/dark/input-default/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/dark/input-disabled/font-size
+  UNSUPPORTED  wgpu/dark/input-disabled/fill — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/dark/input-disabled/border — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/dark/input-disabled/text — the browser's computed style for a disabled control reports the same pre-opacity color an enabled one would (`opacity` is a compositing effect getComputedStyle never reflects), while conformance_snapshot reports the real, already-dimmed color render_button/render_text_field actually paint — not a comparable pair (#589)
+  UNSUPPORTED  wgpu/dark/input-disabled/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/dark/input-invalid/text
+  FAIL  wgpu/dark/input-invalid/border — conformance_snapshot Rgba { r: 255, g: 100, b: 103, a: 235 } vs shadcn/ui oracle Rgba { r: 255, g: 100, b: 103, a: 255 }
+  PASS  wgpu/dark/input-invalid/font-size
+  FAIL  wgpu/dark/input-invalid/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 1 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
+  UNSUPPORTED  wgpu/dark/input-invalid/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/dark/input-focus-target/text
+  PASS  wgpu/dark/input-focus-target/border
+  PASS  wgpu/dark/input-focus-target/font-size
+  FAIL  wgpu/dark/input-focus-target/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 1 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
+  UNSUPPORTED  wgpu/dark/input-focus-target/placeholder — the oracle export never captures getComputedStyle on the ::placeholder pseudo-element — there is no comparable value to check TextField's new placeholder color against here (#589)
+  PASS  wgpu/dark/card-footer-cancel (button, outline)/border
+  PASS  wgpu/dark/card-footer-cancel (button, outline)/text
+  PASS  wgpu/dark/card-footer-cancel (button, outline)/font-size
+  FAIL  wgpu/dark/card-footer-cancel (button, outline)/fill — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 2 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 11 }
+  PASS  wgpu/dark/card-footer-invite (button, default)/fill
+  PASS  wgpu/dark/card-footer-invite (button, default)/text
+  PASS  wgpu/dark/card-footer-invite (button, default)/font-size
+  UNSUPPORTED  wgpu/dark/card-header — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
+  UNSUPPORTED  wgpu/dark/card-footer — card-header/card-footer are plain containers (a View, not a themed NodeKind) — conformance_snapshot only themes Button/Card/Text/TextField; a container only ever contributes to its children's ambient cascade, never a theme value of its own
+  UNSUPPORTED  wgpu/dark/scroll-area — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
+  UNSUPPORTED  wgpu/dark/scroll-item (representative) — conformance_snapshot has no resolver for ScrollArea's own theme at all — outside #589's spec, not a deferral
 ```

@@ -360,8 +360,15 @@ cargo test -p shadcn-parity conformance
   `mikui_conformance::Report` for the web backend (no browser needed —
   the comparison already happened when `--export` wrote the file), and
   independently builds a *second* `Report` for the wgpu backend from
-  `conformance_snapshot`'s real idle Button/Card/Text colors and font
-  size, checked against the same oracle file's `shadcn_raw` `oklch(...)`
+  `conformance_snapshot`'s real Button (idle and disabled)/Card/Text/
+  TextField colors and font size (#589 extended this past #590's original
+  idle-only Button/Card/Text scope; `TextField`'s `focus:` is tree-intrinsic
+  so it's exercised right here (`input-focus-target`), but `Button`'s
+  `hover:`/`active:` class overrides and `focus:` are not — the former are
+  exercised by `mikui-wgpu`'s own `conformance_known_gaps.rs` instead
+  since this fixture's buttons carry no such classes, and the latter has
+  no color override to compare at all, in either harness), checked
+  against the same oracle file's `shadcn_raw` `oklch(...)`/`oklab(...)`
   strings via a from-scratch OKLab→linear-sRGB conversion (not
   `mikui-wgpu`'s own private `oklch_to_color`). **What this does and
   doesn't prove**: Chrome never exposes its own *converted* display bytes
@@ -372,22 +379,47 @@ cargo test -p shadcn-parity conformance
   from-scratch conversion agrees with `mikui-wgpu`'s own, both anchored to
   the oracle's resolved token values — not that Chrome's rasterizer and
   `mikui-wgpu`'s renderer agree pixel-for-pixel, which neither this test
-  nor `getComputedStyle` can observe. Every color this fixture exercises
-  is also achromatic (shadcn's neutral theme uses `C = 0` throughout), so
-  this doesn't exercise the conversion's chromatic path at all. Scope is
-  otherwise deliberately narrow: only the idle, no-ambient-state values
-  `conformance_snapshot`'s own module doc already promises are compared;
-  every other `TARGETS` row still gets an explicit `Outcome::Unsupported`
-  case (not left out of the `Report`) — `Outline`'s idle fill needs
-  backdrop compositing to mean anything, and `TextField`/every
-  interaction-state override/the card footer's own buttons/`ScrollArea`
-  are #577's own already-documented extraction gaps. Two real,
-  pre-existing gaps this surfaced (previously only a comment in
-  `crates/wgpu/src/theme.rs`, now a machine-checked, enumerable finding):
-  `Card`'s dark-mode fill alpha (0.92, a deliberate HUD-panel translucency
-  choice, not shadcn's opaque 1.0) and `Card`'s border (a hand-picked
-  overlay technique, not the `--border`/`--input` token shadcn's real
-  `Card` resolves) — both tracked in `wgpu_known_gaps`.
+  nor `getComputedStyle` can observe. Most of this fixture's colors are
+  achromatic (shadcn's neutral theme uses `C = 0` throughout); `input-invalid`'s
+  border (`--destructive`, `oklch(0.577 0.245 27.325)`) is the one
+  chromatic value compared, added by #589. Scope is otherwise deliberately
+  narrow: only the values `conformance_snapshot`'s own module doc promises
+  are compared; every other `TARGETS` row still gets an explicit
+  `Outcome::Unsupported` case (not left out of the `Report`) — a disabled
+  control's dimmed color has no comparable oracle value (CSS `opacity` is
+  invisible to `getComputedStyle`), an `Input`'s `placeholder` has no
+  comparable oracle value at all (no `::placeholder` capture), and
+  `card-header`/`card-footer` (plain containers, no theme value of
+  their own) /`ScrollArea` (no resolver at all) are out of
+  `conformance_snapshot`'s own documented scope (#577/#589) — the card
+  footer's own `Cancel`/`Invite` buttons, by contrast, *are* resolved,
+  the same as the standalone fixture buttons above. `Input`/`Outline`-
+  button fill is compared in every theme too now: light theme's real
+  `Input` paints no background at all (a literal `rgba(0, 0, 0, 0)`
+  oracle value), and two fully transparent colors with different RGB
+  count as equal since they paint identically; dark theme's raw
+  `oklab()` tint parses for both controls. Five real, pre-existing gaps
+  this surfaced (previously only a comment in `crates/wgpu/src/theme.rs`,
+  now a machine-checked, enumerable finding): `Card`'s dark-mode fill
+  alpha (0.92, a deliberate HUD-panel translucency choice, not shadcn's
+  opaque 1.0), `Card`'s border (a hand-picked overlay technique, not the
+  `--border`/`--input` token shadcn's real `Card` resolves),
+  `destructive`'s dark-mode alpha (also 0.92, the same deliberate choice,
+  surfaced by `input-invalid`'s now-comparable border), and (#589, across
+  `button-outline`/`card-footer-cancel`'s `fill`) two more:
+  `ButtonVariant::Outline`'s `idle_fill` shares its exact formula with
+  `TextField`'s own `InputStyle::fill` (`theme.rs`'s doc comment on that
+  variant) — light theme's `input_idle_fill_opacity = 0.0` deliberately
+  collapses that shared formula to fully transparent, matching shadcn's
+  real light `Input` exactly but *not* its real light `Outline` button
+  (an opaque `bg-background`, not transparent); and, separately, dark
+  theme's alpha for that same shared formula (affecting the Outline
+  button *and* every `input-*` fill) is `linear_alpha_for_srgb_blend`'s
+  deliberate linear-light-blend compensation (`theme.rs`'s
+  `input_resolve` doc comment) differing from shadcn's own raw,
+  uncompensated sRGB alpha — not an imprecision, the same category of
+  deliberate choice as `Card`'s own dark-mode fill alpha. All five
+  tracked in `wgpu_known_gaps`.
 - `oracle/COVERAGE.md`: the component × state × backend coverage table
   #590 itself asks for — one row per `parity-targets.mjs` `TARGETS` entry
   (component + state, e.g. `button-outline`, `input-invalid`), one column
@@ -412,10 +444,13 @@ cargo test -p shadcn-parity conformance
 Deferred, same "ship the load-bearing minimum" reason as `capture.mjs`'s
 own CI-wiring deferral above: wiring either half into CI (no headless
 Chrome in any job yet — the web half still needs one to *capture*, though
-not to *check*); extending the wgpu-backend check past Button/Card idle
-colors to `TextField`, hover/active/focus overrides, and `Text` color
-(`conformance_snapshot`'s own documented gaps, #577); and a console-backend
-extractor (no DOM/CSS or GPU scene to extract from today).
+not to *check*); and a console-backend extractor (no DOM/CSS or GPU scene
+to extract from today). #589 closed the other item that used to be listed
+here (extending the wgpu-backend check past Button/Card idle colors to
+`TextField` and `Text` color) — `render_button`'s own `focus:` state has
+no color override to extract at all (only a ring), which is why
+`button-focus-target`'s colors stay `Unsupported` rather than becoming a
+fourth deferred item.
 
 ## Host-side contract test
 
