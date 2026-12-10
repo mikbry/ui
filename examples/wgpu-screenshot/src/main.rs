@@ -224,14 +224,18 @@ where
     Ok(shot)
 }
 
-/// Abel (Google Fonts, SIL Open Font License 1.1) — the same per-example
-/// embed `examples/component-gallery`/`native-showcase` already use (#330/
-/// #311/#259), never bundled into `mikui-wgpu` itself.
+/// Lato (Google Fonts, SIL Open Font License 1.1) — the same fixture
+/// `examples/shadcn-parity`'s own `canvas_demo`/`shadcn-parity-screenshot`
+/// register for the Slug lane. #568: this used to be the condensed-display
+/// Abel face `examples/component-gallery`/`native-showcase` previously used
+/// (#330/#311/#259) — Abel never matched shadcn/ui's sans-serif shape, so
+/// this gallery capture (a `showcase-common` consumer) picks up the same
+/// Lato swap `native-showcase` made. Never bundled into `mikui-wgpu` itself.
 #[cfg(all(feature = "offscreen", feature = "slug"))]
-const ABEL_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+const LATO_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
 
 /// Slug lane on (this crate's default, mirroring `component-gallery`'s own
-/// #330 default): a `CompositeTextSystem` with Abel registered as the Slug
+/// #330 default): a `CompositeTextSystem` with Lato registered as the Slug
 /// face every component's text routes through.
 #[cfg(all(feature = "offscreen", feature = "slug"))]
 fn build_text_system() -> (
@@ -241,10 +245,10 @@ fn build_text_system() -> (
     let mut text_system = mikui_text::CompositeTextSystem::new();
     let font_id = text_system
         .register_sfnt_face(
-            std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
+            std::sync::Arc::from(LATO_TTF.to_vec().into_boxed_slice()),
             0,
         )
-        .expect("Abel registers");
+        .expect("Lato registers");
     (std::sync::Arc::new(text_system), Some(font_id))
 }
 
