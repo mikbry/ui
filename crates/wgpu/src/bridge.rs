@@ -360,7 +360,8 @@ pub mod builtins {
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{
         TooltipPlacement, DISABLED_ALPHA_FACTOR, SEGMENTED_SELECT_HEIGHT_PX,
-        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
+        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
+        SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
     };
     use crate::theme::{
         BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, SliderStyle, ToggleStyle,
@@ -842,7 +843,6 @@ pub mod builtins {
                 .and_then(|v| v.as_f64())
                 .map(|v| v as f32)
                 .unwrap_or(ctx.cursor_y);
-            let track_rect = Rect::new(Point::new(x, y), Size::new(width, height));
 
             let style = ctx.theme.slider();
             let style = if disabled {
@@ -850,6 +850,18 @@ pub mod builtins {
             } else {
                 style
             };
+
+            // `components::slider` paints its `track_rect` argument at
+            // full height (a thin track with a larger thumb overlapping
+            // it, not a track as tall as the whole hit box) — center a
+            // thin `SLIDER_TRACK_HEIGHT_PX`-tall track inside the
+            // `height`-tall box `measure_custom` reserved, the same
+            // "track rect is a sub-rect of the measured box" shape
+            // `ToggleRenderer`'s own box-vs-track split already uses.
+            let track_rect = Rect::new(
+                Point::new(x, y + (height - SLIDER_TRACK_HEIGHT_PX) * 0.5),
+                Size::new(width, SLIDER_TRACK_HEIGHT_PX),
+            );
 
             let regions = crate::components::slider(ctx.scene, track_rect, fraction, &style);
 
@@ -1566,6 +1578,107 @@ mod tests {
         assert!(
             hits[0].disabled,
             "a disabled segmented_select's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn slider_renderer_registers_one_whole_track_hit_entry_matching_the_measured_box() {
+        // #580/#598 review: `components::slider`'s `track_rect` argument
+        // is painted at *full* height (a thin track with a larger thumb
+        // overlapping it, not a track as tall as the whole hit box) —
+        // the renderer must center a thin `SLIDER_TRACK_HEIGHT_PX` track
+        // inside the `height`-tall box, so the resulting `hit_rect`
+        // (`track_rect` height + `SliderStyle::hit_padding` on both
+        // sides) lands exactly on the box `measure_custom` reserved,
+        // neither overflowing into neighbouring rows nor leaving dead
+        // space a click can't land in.
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "slider");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props =
+            serde_json::json!({ "min": 0.0, "max": 10.0, "value": 5.0, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("slider", &node, &props, &mut ctx)
+            .expect("slider dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "slider must register exactly one whole-track hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None, "a slider never has an action to fire");
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect,
+            crate::types::Rect::new(
+                crate::types::Point::new(5.0, 10.0),
+                Size::new(
+                    crate::components::SLIDER_WIDTH_PX,
+                    crate::components::SLIDER_HEIGHT_PX
+                )
+            ),
+            "the hit rect must match the box measure_custom reserved exactly"
+        );
+        assert!(
+            scene.primitives.iter().any(|p| matches!(
+                p,
+                crate::types::Primitive::Quad(q)
+                    if (q.rect.size.height - crate::components::SLIDER_TRACK_HEIGHT_PX).abs() < 0.01
+            )),
+            "the painted track quad must be the thin SLIDER_TRACK_HEIGHT_PX, \
+             not the full hit-box height"
+        );
+        assert_eq!(
+            cursor_y,
+            10.0 + crate::components::SLIDER_HEIGHT_PX,
+            "slider must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn slider_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "slider");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "min": 0.0, "max": 10.0, "value": 5.0, "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("slider", &node, &props, &mut ctx)
+            .expect("slider dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled slider's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
     }

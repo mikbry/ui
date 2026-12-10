@@ -6225,6 +6225,69 @@ mod tests {
         );
     }
 
+    /// Same cache-poisoning guarantee as the toggle/segmented_select
+    /// tests above, for `"slider"`.
+    #[test]
+    fn walk_app_tree_cached_repaints_a_slider_after_set_value_not_a_stale_frame() {
+        use mikui_core::components::{slider::set_value, Slider};
+
+        let mut core =
+            CoreMikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(0.0));
+        let slider_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+        let scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+
+        let thumb_x = |out: &WalkOutput, style: &WgpuTheme| {
+            let style = style.slider();
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q)
+                        if (q.rect.size.width - style.thumb_diameter).abs() < 0.01 =>
+                    {
+                        Some(q.rect.origin.x)
+                    }
+                    _ => None,
+                })
+                .next()
+                .expect("thumb quad present")
+        };
+
+        let theme = WgpuTheme::default();
+        let (out_0, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 0");
+        let x_0 = thumb_x(&out_0, &theme);
+
+        set_value(core.tree_mut(), slider_id, 10.0);
+
+        let (out_10, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 10");
+        assert!(
+            thumb_x(&out_10, &theme) > x_0,
+            "a second cached walk after set_value(10.0) must repaint the \
+             thumb at the new position, not replay a stale frame"
+        );
+    }
+
     /// #312: `NodeKind::TextField` paints the same input chrome + value
     /// text `components::text_field_editable` (#185) already painted, and
     /// registers a (never-firing) hit entry so `app.rs` can click-to-focus

@@ -171,24 +171,41 @@ breaking changes can land on minor bumps).
   position into the fraction `mikui_core::components::slider::
   set_fraction` writes back. `pointer::is_dynamically_activated_custom`/
   `dispatch_custom_click` gain a `"slider"` arm doing exactly that —
-  click-to-position, the only interaction a host with no drag-tracking
-  of its own gets, which is what `mikui-web`'s canvas mode (`fire_action`
-  already routes through the same `dispatch_custom_click`) ends up with
-  for `Slider`; it has no scrollbar-thumb-drag precedent either, so real
-  press-and-hold drag there is left as a known, documented gap rather
-  than new, unprecedented canvas-mode work in this PR. `WgpuApp` gets
-  real drag on top of that shared click-to-position: `begin_slider_drag`/
-  `update_slider_drag`/`end_slider_drag`, wired into
-  `handle_mouse_press`/`CursorMoved`/`handle_mouse_release` exactly where
-  `begin_scroll_thumb_drag`/`update_scroll_thumb_drag`/
-  `end_scroll_thumb_drag` already are — a press anywhere on the track
-  jumps the value to that position immediately (matching a native
-  `<input type="range">`), and every subsequent move re-reads the node's
-  *current* `HitTestEntry` rect from `self.hit_tests` (not a rect cached
-  at drag start), so a resize mid-drag re-targets against fresh geometry
-  instead of a stale snapshot. `walker::measure_custom` reserves a fixed
+  the single piece of click-to-position math every surface (`mikui-web`'s
+  canvas mode included, see its own entry below) drives real drag
+  through. `WgpuApp` gets real drag on top of that shared
+  click-to-position: `begin_slider_drag`/`update_slider_drag`/
+  `end_slider_drag`, wired into `handle_mouse_press`/`CursorMoved`/
+  `handle_mouse_release` exactly where `begin_scroll_thumb_drag`/
+  `update_scroll_thumb_drag`/`end_scroll_thumb_drag` already are — a
+  press anywhere on the track jumps the value to that position
+  immediately (matching a native `<input type="range">`), and every
+  subsequent move re-reads the node's *current* `HitTestEntry` rect from
+  `self.hit_tests` (not a rect cached at drag start), so a resize
+  mid-drag re-targets against fresh geometry instead of a stale
+  snapshot. `walker::measure_custom` reserves a fixed
   `SLIDER_WIDTH_PX`/`SLIDER_HEIGHT_PX` box, matching `SegmentedSelect`'s
-  own "exact, not approximated" sizing.
+  own "exact, not approximated" sizing. `bridge::builtins::SliderRenderer`
+  centers a thin `SLIDER_TRACK_HEIGHT_PX` track inside that box (a review
+  catch — the first draft painted the track at the *whole* box's height,
+  the reverse of a thin track under a larger thumb, and overflowed the
+  hit rect into neighbouring rows), so the registered hit rect lands
+  exactly on the measured box.
+- **`Slider` real press-and-hold drag also shipped on `mikui-web`'s
+  canvas mode (#580/#598 review follow-up).** `CanvasApp` already had a
+  press-and-hold drag precedent for `TextField` selection
+  (`text_field_drag`/`drag_pointer_id`, #446) — a first draft of this PR
+  assumed no such precedent existed for any gesture and left canvas-mode
+  `Slider` as click-to-position-only; it actually generalizes cleanly.
+  New `CanvasApp::slider_drag: Option<NodeId>`, mutually exclusive with
+  `text_field_drag` by construction (`on_pointer_down` only tries a
+  slider drag when the press didn't land on a `TextField`), sharing the
+  same `drag_pointer_id` capture/release and the same Escape-cancels and
+  lost-capture/interrupted-drag settling `text_field_drag` already has.
+  `begin_slider_drag`/`update_slider_drag` mirror the native `WgpuApp`
+  pair exactly (same fresh-rect-every-move contract), calling the same
+  `dispatch_custom_click` the native side and the plain click-only path
+  both already use.
 - **`Slider`/`SegmentedSelect` finished on `mikui-web` (#580/#598).**
   `Slider` renders as a real `<input type="range">` — the same
   native-primitive choice `render_toggle` makes for `checkbox`/
@@ -213,7 +230,16 @@ breaking changes can land on minor bumps).
   mode has no tree-driven re-render yet (`Mikui::run`'s own module doc:
   "full re-render is a Sprint 5+ follow-up") — so each option's
   `onclick` updates every sibling's `aria-checked` directly, rather
-  than relying on a redraw that doesn't happen yet.
+  than relying on a redraw that doesn't happen yet. **Review follow-up
+  correction:** an earlier draft of this entry claimed this alone made
+  the selection "visibly move" — `aria-checked` is accessibility-tree
+  only and paints nothing on a plain `<button>` (unlike `.toggle`'s
+  native checkbox, which *is* its own visual indicator). `styles.css`
+  now also carries an opt-in `.segmented-select`/`.segmented-select-
+  option[aria-checked="true"]` rule (shadcn/Radix's own muted-track,
+  lifted-active-segment `TabsList`/`ToggleGroup` look), so the fix's
+  DOM-attribute correctness and the control's actual visible appearance
+  are now both true, not just the former.
 - **`Slider`/`SegmentedSelect` finished on `mikui-console` (#580/#598).**
   New `ConsoleSlider`/`ConsoleSegmentedSelect` projections and
   `Line::Slider`/`Line::SegmentedSelect` rows, same shape as `ConsoleToggle`/

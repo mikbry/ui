@@ -187,4 +187,44 @@
   :where(.dark .text-field:focus-visible[aria-invalid="true"]) {
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
+
+  /* `SegmentedSelect` ("Toggle Group", #580/#598 review follow-up): a
+     `role="radiogroup"` of plain `<button>`s, unlike `.toggle`'s native
+     `<input type="checkbox">` above — a button has no native "checked"
+     appearance of its own, so (unlike `.toggle`) `aria-checked` alone
+     paints nothing without an explicit opt-in rule; without this the
+     selected option was indistinguishable from the rest by sight, even
+     though `render_segmented_select`'s `onclick` was already keeping
+     `aria-checked` itself correct. Matches real shadcn/Radix
+     `TabsList`/`ToggleGroup`: a muted track with the active segment
+     lifted onto `--background` with a light shadow. */
+  :where(.segmented-select) {
+    display: inline-flex;
+    background-color: var(--muted, oklch(0.97 0 0));
+    border-radius: var(--radius-md, 8px);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  :where(.segmented-select-option) {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, oklch(0.556 0 0));
+    border-radius: calc(var(--radius-md, 8px) - 2px);
+    padding: 0.25rem 0.75rem;
+    font-size: inherit;
+    cursor: pointer;
+    transition: color 0.15s, background-color 0.15s, box-shadow 0.15s;
+  }
+
+  :where(.segmented-select-option[aria-checked="true"]) {
+    background-color: var(--background, oklch(1 0 0));
+    color: var(--foreground, oklch(0.145 0 0));
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  }
+
+  :where(.segmented-select-option:disabled) {
+    opacity: 0.5;
+    pointer-events: auto;
+  }
 }
