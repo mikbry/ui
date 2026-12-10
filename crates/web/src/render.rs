@@ -444,7 +444,7 @@ fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
 /// Render a `"slider"` `NodeKind::Custom` node (#580/#598) as a real
 /// `<input type="range">`.
 ///
-/// Leans on the browser's own native range-slider click/drag/keyboard
+/// Leans on the browser's own native range-slider click/drag pointer
 /// handling — the same "native primitive" choice [`render_toggle`] makes
 /// for `checkbox`/`switch` — rather than replaying pointer events through
 /// `mikui_core::headless::Slider` by hand. Listens on `oninput` (fires on
@@ -454,6 +454,10 @@ fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
 /// buy over a live one — a live `oninput` keeps the tree's own `value`
 /// prop (what a sibling reading the `NodeId` back would see) from lagging
 /// a whole drag behind what the user is already looking at on screen.
+/// Keyboard handling is *not* left to the browser (see the `onkeydown`
+/// listener below) — `step="any"` always being in effect leaves the
+/// browser with no real grid to step by on its own, so every keypress is
+/// replayed through core's own entry points instead.
 fn render_slider(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -466,24 +470,19 @@ fn render_slider(
     // not just `.as_f64()`: `serde_json::json!(f32_value)` widens to
     // `f64` with that `f32`'s own binary noise along for the ride (e.g.
     // `0.1_f32` widens to `0.10000000149011612_f64`), and formatting that
-    // noisy `f64` produces a `step` attribute the browser treats as
-    // literally that value — ten of them already overshoot `1.0`, making
-    // the *default* `.step(0.1)` configuration exhibit this same
-    // off-grid-endpoint bug `step_grid_is_uneven` exists to catch, even
-    // though `0.0..=1.0` by `0.1` is actually perfectly even. `f32`'s
-    // `Display` always produces the shortest decimal that round-trips
-    // back to the same `f32` (`0.1_f32.to_string()` is exactly `"0.1"`),
-    // which is what both `step_grid_is_uneven`'s own math and the native
-    // element need to agree with core's.
+    // noisy `f64` directly into `min`/`max`/`value` would carry it into
+    // the DOM. `f32`'s `Display` always produces the shortest decimal that
+    // round-trips back to the same `f32` (`0.1_f32.to_string()` is exactly
+    // `"0.1"`), which is what the native element needs to agree with
+    // core's. `step` itself is never read here any more — see the
+    // `input.set_step("any")` call below for why.
     let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
-    let step = props.get("step").and_then(|v| v.as_f64()).unwrap_or(0.1) as f32;
     let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let disabled = props
         .get("disabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let grid_is_uneven = step_grid_is_uneven(min, max, step);
 
     let input = document
         .create_element("input")?
@@ -497,14 +496,18 @@ fn render_slider(
     input.set_class_name(&class);
     input.set_min(&min.to_string());
     input.set_max(&max.to_string());
-    // See `step_grid_is_uneven`'s own doc for why an uneven grid gets
-    // `"any"` here instead of the real `step`.
-    let step_attr = if grid_is_uneven {
-        "any".to_string()
-    } else {
-        step.to_string()
-    };
-    input.set_step(&step_attr);
+    // Always `"any"`, never the real `step` — see this function's own doc
+    // above the (now unconditional) `onkeydown` handler below for why: the
+    // alternative (classifying a grid as "even" and trusting the native
+    // `step` only then) was a tolerance heuristic over `f32` arithmetic,
+    // and #598 review round 2 found a real `min`/`max`/`step` triple it
+    // misclassified (min=0, max=10.0005, step=1 — gap 0.0005 under the
+    // 1e-3 tolerance, so wrongly "aligned"). Driving every interaction
+    // through `mikui_core::headless::Slider`'s own snapping unconditionally
+    // (this input's `step` never constrains anything; `oninput`/
+    // `onkeydown` below do all the real discretization) has no
+    // classification to get wrong.
+    input.set_step("any");
     input.set_value(&value.to_string());
     input.set_disabled(disabled);
 
@@ -535,58 +538,59 @@ fn render_slider(
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
         oninput.forget();
 
-        // With `step="any"`, the browser's own arrow/Home/End/PageUp/
-        // PageDown handling no longer agrees with `mikui_core::headless::
-        // Slider`'s real step — its fallback granularity for an unstepped
-        // range is a implementation-defined guess, not `step`, so left
-        // alone it can get keyboard users stuck re-landing on the same
-        // snapped value every press. Replay the same keys through core's
-        // own entry points instead, exactly as every other backend's
-        // keyboard path already does, and reflect the result back into
-        // the control ourselves.
-        if grid_is_uneven {
-            let owner = Rc::clone(owner);
-            let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
-                let id = NodeId::from_raw(node_index, node_generation);
-                let mut tree = owner.borrow_mut();
-                match event.key().as_str() {
-                    "ArrowRight" | "ArrowUp" => {
-                        mikui_core::components::slider::increment(&mut tree, id)
-                    }
-                    "ArrowLeft" | "ArrowDown" => {
-                        mikui_core::components::slider::decrement(&mut tree, id)
-                    }
-                    "PageUp" => mikui_core::components::slider::page_increment(&mut tree, id),
-                    "PageDown" => mikui_core::components::slider::page_decrement(&mut tree, id),
-                    "Home" => mikui_core::components::slider::jump_to_min(&mut tree, id),
-                    "End" => mikui_core::components::slider::jump_to_max(&mut tree, id),
-                    _ => return,
+        // With `step="any"` always in effect now (see above), the
+        // browser's own arrow/Home/End/PageUp/PageDown handling no longer
+        // agrees with `mikui_core::headless::Slider`'s real step — its
+        // fallback granularity for an unstepped range is an
+        // implementation-defined guess, not `step`, so left alone it can
+        // get keyboard users stuck re-landing on the same snapped value
+        // every press. Replay the same keys through core's own entry
+        // points instead, exactly as every other backend's keyboard path
+        // already does, and reflect the result back into the control
+        // ourselves — installed unconditionally (not gated on whether the
+        // grid happens to already line up evenly), the same reasoning
+        // `step="any"` above is now set unconditionally for.
+        let owner = Rc::clone(owner);
+        let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            let id = NodeId::from_raw(node_index, node_generation);
+            let mut tree = owner.borrow_mut();
+            match event.key().as_str() {
+                "ArrowRight" | "ArrowUp" => {
+                    mikui_core::components::slider::increment(&mut tree, id)
                 }
-                event.prevent_default();
-                let Some(node) = tree.get(id) else {
-                    return;
-                };
-                let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
-                    return;
-                };
-                let Some(new_value) = props
-                    .get("value")
-                    .and_then(|v| v.as_f64())
-                    .map(|v| v as f32)
-                else {
-                    return;
-                };
-                let Some(target) = event.target() else {
-                    return;
-                };
-                let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
-                    return;
-                };
-                input.set_value(&new_value.to_string());
-            }) as Box<dyn FnMut(_)>);
-            input.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
-            onkeydown.forget();
-        }
+                "ArrowLeft" | "ArrowDown" => {
+                    mikui_core::components::slider::decrement(&mut tree, id)
+                }
+                "PageUp" => mikui_core::components::slider::page_increment(&mut tree, id),
+                "PageDown" => mikui_core::components::slider::page_decrement(&mut tree, id),
+                "Home" => mikui_core::components::slider::jump_to_min(&mut tree, id),
+                "End" => mikui_core::components::slider::jump_to_max(&mut tree, id),
+                _ => return,
+            }
+            event.prevent_default();
+            let Some(node) = tree.get(id) else {
+                return;
+            };
+            let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
+                return;
+            };
+            let Some(new_value) = props
+                .get("value")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+            else {
+                return;
+            };
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            input.set_value(&new_value.to_string());
+        }) as Box<dyn FnMut(_)>);
+        input.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
+        onkeydown.forget();
     }
 
     Ok(input.into())
@@ -613,15 +617,14 @@ fn sync_slider(
     // itself (every value this headless type ever stores is already
     // grid-aligned except possibly `min`/`max`, by that function's own
     // design). Read it back and reflect it into the native control: with
-    // `step="any"` on an uneven grid, `input.value()` is otherwise the
-    // *raw*, continuous position the pointer landed on, not the
-    // discretized one the rest of the application now considers this
-    // slider's value — e.g. one real-world drag tick can land between two
-    // step points, which `oninput` must still visibly snap to one of
-    // them, the same as a native step-constrained input would (just
-    // computed by us, not the browser, now that the native `step` leaves
-    // the grid out of it whenever it would disagree with an off-grid
-    // endpoint).
+    // `step="any"` always in effect now (see `render_slider`'s own doc),
+    // `input.value()` is otherwise the *raw*, continuous position the
+    // pointer landed on, not the discretized one the rest of the
+    // application now considers this slider's value — e.g. one real-world
+    // drag tick can land between two step points, which `oninput` must
+    // still visibly snap to one of them, the same as a native
+    // step-constrained input would (just computed by us, not the browser,
+    // now that the native `step` never does any grid-snapping at all).
     let tree = owner.borrow();
     let Some(node) = tree.get(id) else {
         return;
@@ -631,50 +634,6 @@ fn sync_slider(
     };
     let authoritative_value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     input.set_value(&authoritative_value.to_string());
-}
-
-/// Whether `min`/`max`/`step` as `mikui_core::headless::Slider` understands
-/// them leave the logical `max` off the step grid measured from `min` (e.g.
-/// min=0, max=10, step=3: grid points are 0, 3, 6, 9 — 10 isn't one of
-/// them).
-///
-/// The native `<input type="range">`'s own value-sanitization algorithm
-/// (https://html.spec.whatwg.org/multipage/input.html#range-state-(type=range))
-/// snaps an assigned value to the nearest point on that grid — including
-/// `max` itself, when it's off-grid (confirmed empirically: Firefox silently
-/// rewrites an assigned value of "10" to "9" here). `Slider::snap`
-/// deliberately never snaps `min`/`max` (see that function's own doc) so
-/// `End`/`jump_to_max`/a full-width drag can always reach the real
-/// endpoints on every backend — reconciling this by relaxing that endpoint
-/// guarantee instead would make those endpoints just as unreachable here as
-/// everywhere else. So when the grid is uneven, [`render_slider`] widens
-/// the native element's own `step` to `"any"` (no snapping at all)
-/// *permanently*, not just while sitting on the endpoint: with an uneven
-/// grid, the usual single-step-short-of-max point (`9` above) is otherwise
-/// the farthest a drag or `End` keypress can ever reach, since dragging
-/// away from `max` and back re-applies the browser's own sanitizer every
-/// time. The real `step` is used whenever the grid already lines up evenly
-/// with `max`, so ordinary interaction is completely unaffected there.
-fn step_grid_is_uneven(min: f32, max: f32, step: f32) -> bool {
-    if step <= 0.0 {
-        return false;
-    }
-    // Snap `max` through the exact same `round((max - min) / step)`
-    // arithmetic `Slider::snap` runs on every *other* value (it only
-    // special-cases the literal endpoints, so this reproduces what `max`
-    // itself would get if it weren't special-cased) and compares the
-    // result to `max`, rather than checking whether `(max - min) / step`
-    // is an integer directly — comparing a `f32` ratio to its own
-    // `.round()` with a fixed tolerance breaks down as the ratio grows
-    // (f32 precision is relative, not absolute), while this stays exact
-    // down to the same rounding core's own snap already tolerates. The
-    // tolerance scales with `step` rather than using a fixed epsilon, so
-    // it absorbs ordinary f32 rounding noise (`1e-3 * step`, many orders
-    // above actual f32 error) without also accepting a
-    // genuinely uneven grid (where the gap is always a full step).
-    let steps = ((max - min) / step).round();
-    let aligned_max = min + steps * step;
-    (aligned_max - max).abs() > step.abs() * 1e-3
 }
 
 /// Render a `"segmented_select"` `NodeKind::Custom` node (#580/#598) as a

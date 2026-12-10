@@ -188,6 +188,39 @@
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--destructive, oklch(0.577 0.245 27.325)) 40%, transparent);
   }
 
+  /* `Toggle` ("Switch", #580/#598): a native `<input type="checkbox"
+     role="switch">` plus a `<span class="toggle-label">`, same "native
+     primitive over reimplementing one" choice `.scroll-area`/`.text-field`
+     already make. `accent-color` is the browser's own built-in theming
+     hook for a native checkbox's check/track color — no custom thumb/
+     track markup to paint by hand, unlike `mikui-wgpu`'s own
+     `components::toggle` scene primitive. */
+  :where(.toggle-input) {
+    accent-color: var(--primary, oklch(0.205 0 0));
+  }
+
+  :where(.toggle) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  :where(.toggle-input:disabled) {
+    cursor: not-allowed;
+  }
+
+  /* `Slider`: a native `<input type="range">`, same reasoning as
+     `.toggle-input` above — `accent-color` themes the filled track/thumb
+     without a hand-painted track/thumb of its own. */
+  :where(.slider) {
+    accent-color: var(--primary, oklch(0.205 0 0));
+    width: 100%;
+  }
+
+  :where(.slider:disabled) {
+    cursor: not-allowed;
+  }
+
   /* `SegmentedSelect` ("Toggle Group", #580/#598 review follow-up): a
      `role="radiogroup"` of plain `<button>`s, unlike `.toggle`'s native
      `<input type="checkbox">` above — a button has no native "checked"
@@ -216,13 +249,26 @@
     border-radius: var(--radius-md, 8px);
   }
 
+  /* Height/padding/font-size mirror `toggleVariants`' own `size="default"`
+     (`h-9 px-2`) + base (`text-sm`) recipe exactly — no vertical padding at
+     all (text centers via flex, not `py-*`), `h-9` = 2.25rem fixed height,
+     `text-sm` = 0.875rem font-size with Tailwind's own paired line-height
+     formula (`dist/shadcn.css`'s `--text-sm--line-height: calc(1.25/.875)`
+     confirms it, not a hand-picked px value) — same reasoning
+     `examples/shadcn-parity/mikui.css`'s Badge rule documents for its own
+     `calc(1 / 0.75)`. */
   :where(.segmented-select-option) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 2.25rem;
     border: none;
     background-color: transparent;
     color: inherit;
     border-radius: 0;
-    padding: 0.25rem 0.75rem;
-    font-size: inherit;
+    padding: 0 0.75rem;
+    font-size: 0.875rem;
+    line-height: calc(1.25 / 0.875);
     font-weight: 500;
     cursor: pointer;
     transition: color 0.15s, background-color 0.15s;
