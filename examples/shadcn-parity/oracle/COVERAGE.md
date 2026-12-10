@@ -392,6 +392,210 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+  PASS  badge-default/fontSize
+  PASS  badge-default/lineHeight
+  PASS  badge-default/paddingTop
+  PASS  badge-default/paddingRight
+  PASS  badge-default/paddingBottom
+  PASS  badge-default/paddingLeft
+  PASS  badge-default/borderTopLeftRadius
+  PASS  badge-default/borderTopRightRadius
+  PASS  badge-default/borderBottomRightRadius
+  PASS  badge-default/borderBottomLeftRadius
+  PASS  badge-default/height
+  PASS  badge-default/borderTopWidth
+  PASS  badge-default/borderRightWidth
+  PASS  badge-default/borderBottomWidth
+  PASS  badge-default/borderLeftWidth
+  PASS  badge-default/borderTopColor
+  PASS  badge-default/borderRightColor
+  PASS  badge-default/borderBottomColor
+  PASS  badge-default/borderLeftColor
+  PASS  badge-default/boxShadow
+  PASS  badge-default/backgroundColor
+  PASS  badge-default/color
+  PASS  badge-secondary/fontSize
+  PASS  badge-secondary/lineHeight
+  PASS  badge-secondary/paddingTop
+  PASS  badge-secondary/paddingRight
+  PASS  badge-secondary/paddingBottom
+  PASS  badge-secondary/paddingLeft
+  PASS  badge-secondary/borderTopLeftRadius
+  PASS  badge-secondary/borderTopRightRadius
+  PASS  badge-secondary/borderBottomRightRadius
+  PASS  badge-secondary/borderBottomLeftRadius
+  PASS  badge-secondary/height
+  PASS  badge-secondary/borderTopWidth
+  PASS  badge-secondary/borderRightWidth
+  PASS  badge-secondary/borderBottomWidth
+  PASS  badge-secondary/borderLeftWidth
+  PASS  badge-secondary/borderTopColor
+  PASS  badge-secondary/borderRightColor
+  PASS  badge-secondary/borderBottomColor
+  PASS  badge-secondary/borderLeftColor
+  PASS  badge-secondary/boxShadow
+  PASS  badge-secondary/backgroundColor
+  PASS  badge-secondary/color
+  PASS  badge-destructive/fontSize
+  PASS  badge-destructive/lineHeight
+  PASS  badge-destructive/paddingTop
+  PASS  badge-destructive/paddingRight
+  PASS  badge-destructive/paddingBottom
+  PASS  badge-destructive/paddingLeft
+  PASS  badge-destructive/borderTopLeftRadius
+  PASS  badge-destructive/borderTopRightRadius
+  PASS  badge-destructive/borderBottomRightRadius
+  PASS  badge-destructive/borderBottomLeftRadius
+  PASS  badge-destructive/height
+  PASS  badge-destructive/borderTopWidth
+  PASS  badge-destructive/borderRightWidth
+  PASS  badge-destructive/borderBottomWidth
+  PASS  badge-destructive/borderLeftWidth
+  PASS  badge-destructive/borderTopColor
+  PASS  badge-destructive/borderRightColor
+  PASS  badge-destructive/borderBottomColor
+  PASS  badge-destructive/borderLeftColor
+  PASS  badge-destructive/boxShadow
+  PASS  badge-destructive/backgroundColor
+  PASS  badge-destructive/color
+  PASS  badge-outline/fontSize
+  PASS  badge-outline/lineHeight
+  PASS  badge-outline/paddingTop
+  PASS  badge-outline/paddingRight
+  PASS  badge-outline/paddingBottom
+  PASS  badge-outline/paddingLeft
+  PASS  badge-outline/borderTopLeftRadius
+  PASS  badge-outline/borderTopRightRadius
+  PASS  badge-outline/borderBottomRightRadius
+  PASS  badge-outline/borderBottomLeftRadius
+  PASS  badge-outline/height
+  PASS  badge-outline/borderTopWidth
+  PASS  badge-outline/borderRightWidth
+  PASS  badge-outline/borderBottomWidth
+  PASS  badge-outline/borderLeftWidth
+  PASS  badge-outline/borderTopColor
+  PASS  badge-outline/borderRightColor
+  PASS  badge-outline/borderBottomColor
+  PASS  badge-outline/borderLeftColor
+  PASS  badge-outline/boxShadow
+  PASS  badge-outline/backgroundColor
+  PASS  badge-outline/color
+  PASS  badge-ghost/fontSize
+  PASS  badge-ghost/lineHeight
+  PASS  badge-ghost/paddingTop
+  PASS  badge-ghost/paddingRight
+  PASS  badge-ghost/paddingBottom
+  PASS  badge-ghost/paddingLeft
+  PASS  badge-ghost/borderTopLeftRadius
+  PASS  badge-ghost/borderTopRightRadius
+  PASS  badge-ghost/borderBottomRightRadius
+  PASS  badge-ghost/borderBottomLeftRadius
+  PASS  badge-ghost/height
+  PASS  badge-ghost/borderTopWidth
+  PASS  badge-ghost/borderRightWidth
+  PASS  badge-ghost/borderBottomWidth
+  PASS  badge-ghost/borderLeftWidth
+  PASS  badge-ghost/borderTopColor
+  PASS  badge-ghost/borderRightColor
+  PASS  badge-ghost/borderBottomColor
+  PASS  badge-ghost/borderLeftColor
+  PASS  badge-ghost/boxShadow
+  PASS  badge-ghost/backgroundColor
+  PASS  badge-ghost/color
+  PASS  badge-link/fontSize
+  PASS  badge-link/lineHeight
+  PASS  badge-link/paddingTop
+  PASS  badge-link/paddingRight
+  PASS  badge-link/paddingBottom
+  PASS  badge-link/paddingLeft
+  PASS  badge-link/borderTopLeftRadius
+  PASS  badge-link/borderTopRightRadius
+  PASS  badge-link/borderBottomRightRadius
+  PASS  badge-link/borderBottomLeftRadius
+  PASS  badge-link/height
+  PASS  badge-link/borderTopWidth
+  PASS  badge-link/borderRightWidth
+  PASS  badge-link/borderBottomWidth
+  PASS  badge-link/borderLeftWidth
+  PASS  badge-link/borderTopColor
+  PASS  badge-link/borderRightColor
+  PASS  badge-link/borderBottomColor
+  PASS  badge-link/borderLeftColor
+  PASS  badge-link/boxShadow
+  PASS  badge-link/backgroundColor
+  PASS  badge-link/color
+  PASS  toggle-group-item-1-selected (list)/fontSize
+  PASS  toggle-group-item-1-selected (list)/lineHeight
+  PASS  toggle-group-item-1-selected (list)/paddingTop
+  PASS  toggle-group-item-1-selected (list)/paddingRight
+  PASS  toggle-group-item-1-selected (list)/paddingBottom
+  PASS  toggle-group-item-1-selected (list)/paddingLeft
+  PASS  toggle-group-item-1-selected (list)/borderTopLeftRadius
+  PASS  toggle-group-item-1-selected (list)/borderTopRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomLeftRadius
+  PASS  toggle-group-item-1-selected (list)/height
+  PASS  toggle-group-item-1-selected (list)/borderTopWidth
+  PASS  toggle-group-item-1-selected (list)/borderRightWidth
+  PASS  toggle-group-item-1-selected (list)/borderBottomWidth
+  PASS  toggle-group-item-1-selected (list)/borderLeftWidth
+  PASS  toggle-group-item-1-selected (list)/boxShadow
+  PASS  toggle-group-item-1-selected (list)/backgroundColor
+  PASS  toggle-group-item-1-selected (list)/color
+  PASS  toggle-group-item-2 (board)/fontSize
+  PASS  toggle-group-item-2 (board)/lineHeight
+  PASS  toggle-group-item-2 (board)/paddingTop
+  PASS  toggle-group-item-2 (board)/paddingRight
+  PASS  toggle-group-item-2 (board)/paddingBottom
+  PASS  toggle-group-item-2 (board)/paddingLeft
+  PASS  toggle-group-item-2 (board)/borderTopLeftRadius
+  PASS  toggle-group-item-2 (board)/borderTopRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomLeftRadius
+  PASS  toggle-group-item-2 (board)/height
+  PASS  toggle-group-item-2 (board)/borderTopWidth
+  PASS  toggle-group-item-2 (board)/borderRightWidth
+  PASS  toggle-group-item-2 (board)/borderBottomWidth
+  PASS  toggle-group-item-2 (board)/borderLeftWidth
+  PASS  toggle-group-item-2 (board)/boxShadow
+  PASS  toggle-group-item-2 (board)/backgroundColor
+  PASS  toggle-group-item-2 (board)/color
+  PASS  toggle-group-item-3 (table)/fontSize
+  PASS  toggle-group-item-3 (table)/lineHeight
+  PASS  toggle-group-item-3 (table)/paddingTop
+  PASS  toggle-group-item-3 (table)/paddingRight
+  PASS  toggle-group-item-3 (table)/paddingBottom
+  PASS  toggle-group-item-3 (table)/paddingLeft
+  PASS  toggle-group-item-3 (table)/borderTopLeftRadius
+  PASS  toggle-group-item-3 (table)/borderTopRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomLeftRadius
+  PASS  toggle-group-item-3 (table)/height
+  PASS  toggle-group-item-3 (table)/borderTopWidth
+  PASS  toggle-group-item-3 (table)/borderRightWidth
+  PASS  toggle-group-item-3 (table)/borderBottomWidth
+  PASS  toggle-group-item-3 (table)/borderLeftWidth
+  PASS  toggle-group-item-3 (table)/boxShadow
+  PASS  toggle-group-item-3 (table)/backgroundColor
+  PASS  toggle-group-item-3 (table)/color
+  PASS  toggle-group-item-disabled/fontSize
+  PASS  toggle-group-item-disabled/lineHeight
+  PASS  toggle-group-item-disabled/paddingTop
+  PASS  toggle-group-item-disabled/paddingRight
+  PASS  toggle-group-item-disabled/paddingBottom
+  PASS  toggle-group-item-disabled/paddingLeft
+  PASS  toggle-group-item-disabled/borderTopLeftRadius
+  PASS  toggle-group-item-disabled/borderTopRightRadius
+  PASS  toggle-group-item-disabled/borderBottomRightRadius
+  PASS  toggle-group-item-disabled/borderBottomLeftRadius
+  PASS  toggle-group-item-disabled/height
+  PASS  toggle-group-item-disabled/borderTopWidth
+  PASS  toggle-group-item-disabled/borderRightWidth
+  PASS  toggle-group-item-disabled/borderBottomWidth
+  PASS  toggle-group-item-disabled/borderLeftWidth
+  PASS  toggle-group-item-disabled/boxShadow
+  PASS  toggle-group-item-disabled/backgroundColor
+  PASS  toggle-group-item-disabled/color
   PASS  card/fontSize
   PASS  card/lineHeight
   PASS  card/paddingTop
@@ -749,6 +953,210 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+  PASS  badge-default/fontSize
+  PASS  badge-default/lineHeight
+  PASS  badge-default/paddingTop
+  PASS  badge-default/paddingRight
+  PASS  badge-default/paddingBottom
+  PASS  badge-default/paddingLeft
+  PASS  badge-default/borderTopLeftRadius
+  PASS  badge-default/borderTopRightRadius
+  PASS  badge-default/borderBottomRightRadius
+  PASS  badge-default/borderBottomLeftRadius
+  PASS  badge-default/height
+  PASS  badge-default/borderTopWidth
+  PASS  badge-default/borderRightWidth
+  PASS  badge-default/borderBottomWidth
+  PASS  badge-default/borderLeftWidth
+  PASS  badge-default/borderTopColor
+  PASS  badge-default/borderRightColor
+  PASS  badge-default/borderBottomColor
+  PASS  badge-default/borderLeftColor
+  PASS  badge-default/boxShadow
+  PASS  badge-default/backgroundColor
+  PASS  badge-default/color
+  PASS  badge-secondary/fontSize
+  PASS  badge-secondary/lineHeight
+  PASS  badge-secondary/paddingTop
+  PASS  badge-secondary/paddingRight
+  PASS  badge-secondary/paddingBottom
+  PASS  badge-secondary/paddingLeft
+  PASS  badge-secondary/borderTopLeftRadius
+  PASS  badge-secondary/borderTopRightRadius
+  PASS  badge-secondary/borderBottomRightRadius
+  PASS  badge-secondary/borderBottomLeftRadius
+  PASS  badge-secondary/height
+  PASS  badge-secondary/borderTopWidth
+  PASS  badge-secondary/borderRightWidth
+  PASS  badge-secondary/borderBottomWidth
+  PASS  badge-secondary/borderLeftWidth
+  PASS  badge-secondary/borderTopColor
+  PASS  badge-secondary/borderRightColor
+  PASS  badge-secondary/borderBottomColor
+  PASS  badge-secondary/borderLeftColor
+  PASS  badge-secondary/boxShadow
+  PASS  badge-secondary/backgroundColor
+  PASS  badge-secondary/color
+  PASS  badge-destructive/fontSize
+  PASS  badge-destructive/lineHeight
+  PASS  badge-destructive/paddingTop
+  PASS  badge-destructive/paddingRight
+  PASS  badge-destructive/paddingBottom
+  PASS  badge-destructive/paddingLeft
+  PASS  badge-destructive/borderTopLeftRadius
+  PASS  badge-destructive/borderTopRightRadius
+  PASS  badge-destructive/borderBottomRightRadius
+  PASS  badge-destructive/borderBottomLeftRadius
+  PASS  badge-destructive/height
+  PASS  badge-destructive/borderTopWidth
+  PASS  badge-destructive/borderRightWidth
+  PASS  badge-destructive/borderBottomWidth
+  PASS  badge-destructive/borderLeftWidth
+  PASS  badge-destructive/borderTopColor
+  PASS  badge-destructive/borderRightColor
+  PASS  badge-destructive/borderBottomColor
+  PASS  badge-destructive/borderLeftColor
+  PASS  badge-destructive/boxShadow
+  PASS  badge-destructive/backgroundColor
+  PASS  badge-destructive/color
+  PASS  badge-outline/fontSize
+  PASS  badge-outline/lineHeight
+  PASS  badge-outline/paddingTop
+  PASS  badge-outline/paddingRight
+  PASS  badge-outline/paddingBottom
+  PASS  badge-outline/paddingLeft
+  PASS  badge-outline/borderTopLeftRadius
+  PASS  badge-outline/borderTopRightRadius
+  PASS  badge-outline/borderBottomRightRadius
+  PASS  badge-outline/borderBottomLeftRadius
+  PASS  badge-outline/height
+  PASS  badge-outline/borderTopWidth
+  PASS  badge-outline/borderRightWidth
+  PASS  badge-outline/borderBottomWidth
+  PASS  badge-outline/borderLeftWidth
+  PASS  badge-outline/borderTopColor
+  PASS  badge-outline/borderRightColor
+  PASS  badge-outline/borderBottomColor
+  PASS  badge-outline/borderLeftColor
+  PASS  badge-outline/boxShadow
+  PASS  badge-outline/backgroundColor
+  PASS  badge-outline/color
+  PASS  badge-ghost/fontSize
+  PASS  badge-ghost/lineHeight
+  PASS  badge-ghost/paddingTop
+  PASS  badge-ghost/paddingRight
+  PASS  badge-ghost/paddingBottom
+  PASS  badge-ghost/paddingLeft
+  PASS  badge-ghost/borderTopLeftRadius
+  PASS  badge-ghost/borderTopRightRadius
+  PASS  badge-ghost/borderBottomRightRadius
+  PASS  badge-ghost/borderBottomLeftRadius
+  PASS  badge-ghost/height
+  PASS  badge-ghost/borderTopWidth
+  PASS  badge-ghost/borderRightWidth
+  PASS  badge-ghost/borderBottomWidth
+  PASS  badge-ghost/borderLeftWidth
+  PASS  badge-ghost/borderTopColor
+  PASS  badge-ghost/borderRightColor
+  PASS  badge-ghost/borderBottomColor
+  PASS  badge-ghost/borderLeftColor
+  PASS  badge-ghost/boxShadow
+  PASS  badge-ghost/backgroundColor
+  PASS  badge-ghost/color
+  PASS  badge-link/fontSize
+  PASS  badge-link/lineHeight
+  PASS  badge-link/paddingTop
+  PASS  badge-link/paddingRight
+  PASS  badge-link/paddingBottom
+  PASS  badge-link/paddingLeft
+  PASS  badge-link/borderTopLeftRadius
+  PASS  badge-link/borderTopRightRadius
+  PASS  badge-link/borderBottomRightRadius
+  PASS  badge-link/borderBottomLeftRadius
+  PASS  badge-link/height
+  PASS  badge-link/borderTopWidth
+  PASS  badge-link/borderRightWidth
+  PASS  badge-link/borderBottomWidth
+  PASS  badge-link/borderLeftWidth
+  PASS  badge-link/borderTopColor
+  PASS  badge-link/borderRightColor
+  PASS  badge-link/borderBottomColor
+  PASS  badge-link/borderLeftColor
+  PASS  badge-link/boxShadow
+  PASS  badge-link/backgroundColor
+  PASS  badge-link/color
+  PASS  toggle-group-item-1-selected (list)/fontSize
+  PASS  toggle-group-item-1-selected (list)/lineHeight
+  PASS  toggle-group-item-1-selected (list)/paddingTop
+  PASS  toggle-group-item-1-selected (list)/paddingRight
+  PASS  toggle-group-item-1-selected (list)/paddingBottom
+  PASS  toggle-group-item-1-selected (list)/paddingLeft
+  PASS  toggle-group-item-1-selected (list)/borderTopLeftRadius
+  PASS  toggle-group-item-1-selected (list)/borderTopRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomLeftRadius
+  PASS  toggle-group-item-1-selected (list)/height
+  PASS  toggle-group-item-1-selected (list)/borderTopWidth
+  PASS  toggle-group-item-1-selected (list)/borderRightWidth
+  PASS  toggle-group-item-1-selected (list)/borderBottomWidth
+  PASS  toggle-group-item-1-selected (list)/borderLeftWidth
+  PASS  toggle-group-item-1-selected (list)/boxShadow
+  PASS  toggle-group-item-1-selected (list)/backgroundColor
+  PASS  toggle-group-item-1-selected (list)/color
+  PASS  toggle-group-item-2 (board)/fontSize
+  PASS  toggle-group-item-2 (board)/lineHeight
+  PASS  toggle-group-item-2 (board)/paddingTop
+  PASS  toggle-group-item-2 (board)/paddingRight
+  PASS  toggle-group-item-2 (board)/paddingBottom
+  PASS  toggle-group-item-2 (board)/paddingLeft
+  PASS  toggle-group-item-2 (board)/borderTopLeftRadius
+  PASS  toggle-group-item-2 (board)/borderTopRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomLeftRadius
+  PASS  toggle-group-item-2 (board)/height
+  PASS  toggle-group-item-2 (board)/borderTopWidth
+  PASS  toggle-group-item-2 (board)/borderRightWidth
+  PASS  toggle-group-item-2 (board)/borderBottomWidth
+  PASS  toggle-group-item-2 (board)/borderLeftWidth
+  PASS  toggle-group-item-2 (board)/boxShadow
+  PASS  toggle-group-item-2 (board)/backgroundColor
+  PASS  toggle-group-item-2 (board)/color
+  PASS  toggle-group-item-3 (table)/fontSize
+  PASS  toggle-group-item-3 (table)/lineHeight
+  PASS  toggle-group-item-3 (table)/paddingTop
+  PASS  toggle-group-item-3 (table)/paddingRight
+  PASS  toggle-group-item-3 (table)/paddingBottom
+  PASS  toggle-group-item-3 (table)/paddingLeft
+  PASS  toggle-group-item-3 (table)/borderTopLeftRadius
+  PASS  toggle-group-item-3 (table)/borderTopRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomLeftRadius
+  PASS  toggle-group-item-3 (table)/height
+  PASS  toggle-group-item-3 (table)/borderTopWidth
+  PASS  toggle-group-item-3 (table)/borderRightWidth
+  PASS  toggle-group-item-3 (table)/borderBottomWidth
+  PASS  toggle-group-item-3 (table)/borderLeftWidth
+  PASS  toggle-group-item-3 (table)/boxShadow
+  PASS  toggle-group-item-3 (table)/backgroundColor
+  PASS  toggle-group-item-3 (table)/color
+  PASS  toggle-group-item-disabled/fontSize
+  PASS  toggle-group-item-disabled/lineHeight
+  PASS  toggle-group-item-disabled/paddingTop
+  PASS  toggle-group-item-disabled/paddingRight
+  PASS  toggle-group-item-disabled/paddingBottom
+  PASS  toggle-group-item-disabled/paddingLeft
+  PASS  toggle-group-item-disabled/borderTopLeftRadius
+  PASS  toggle-group-item-disabled/borderTopRightRadius
+  PASS  toggle-group-item-disabled/borderBottomRightRadius
+  PASS  toggle-group-item-disabled/borderBottomLeftRadius
+  PASS  toggle-group-item-disabled/height
+  PASS  toggle-group-item-disabled/borderTopWidth
+  PASS  toggle-group-item-disabled/borderRightWidth
+  PASS  toggle-group-item-disabled/borderBottomWidth
+  PASS  toggle-group-item-disabled/borderLeftWidth
+  PASS  toggle-group-item-disabled/boxShadow
+  PASS  toggle-group-item-disabled/backgroundColor
+  PASS  toggle-group-item-disabled/color
   PASS  card/fontSize
   PASS  card/lineHeight
   PASS  card/paddingTop
@@ -1106,6 +1514,210 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+  PASS  badge-default/fontSize
+  PASS  badge-default/lineHeight
+  PASS  badge-default/paddingTop
+  PASS  badge-default/paddingRight
+  PASS  badge-default/paddingBottom
+  PASS  badge-default/paddingLeft
+  PASS  badge-default/borderTopLeftRadius
+  PASS  badge-default/borderTopRightRadius
+  PASS  badge-default/borderBottomRightRadius
+  PASS  badge-default/borderBottomLeftRadius
+  PASS  badge-default/height
+  PASS  badge-default/borderTopWidth
+  PASS  badge-default/borderRightWidth
+  PASS  badge-default/borderBottomWidth
+  PASS  badge-default/borderLeftWidth
+  PASS  badge-default/borderTopColor
+  PASS  badge-default/borderRightColor
+  PASS  badge-default/borderBottomColor
+  PASS  badge-default/borderLeftColor
+  PASS  badge-default/boxShadow
+  PASS  badge-default/backgroundColor
+  PASS  badge-default/color
+  PASS  badge-secondary/fontSize
+  PASS  badge-secondary/lineHeight
+  PASS  badge-secondary/paddingTop
+  PASS  badge-secondary/paddingRight
+  PASS  badge-secondary/paddingBottom
+  PASS  badge-secondary/paddingLeft
+  PASS  badge-secondary/borderTopLeftRadius
+  PASS  badge-secondary/borderTopRightRadius
+  PASS  badge-secondary/borderBottomRightRadius
+  PASS  badge-secondary/borderBottomLeftRadius
+  PASS  badge-secondary/height
+  PASS  badge-secondary/borderTopWidth
+  PASS  badge-secondary/borderRightWidth
+  PASS  badge-secondary/borderBottomWidth
+  PASS  badge-secondary/borderLeftWidth
+  PASS  badge-secondary/borderTopColor
+  PASS  badge-secondary/borderRightColor
+  PASS  badge-secondary/borderBottomColor
+  PASS  badge-secondary/borderLeftColor
+  PASS  badge-secondary/boxShadow
+  PASS  badge-secondary/backgroundColor
+  PASS  badge-secondary/color
+  PASS  badge-destructive/fontSize
+  PASS  badge-destructive/lineHeight
+  PASS  badge-destructive/paddingTop
+  PASS  badge-destructive/paddingRight
+  PASS  badge-destructive/paddingBottom
+  PASS  badge-destructive/paddingLeft
+  PASS  badge-destructive/borderTopLeftRadius
+  PASS  badge-destructive/borderTopRightRadius
+  PASS  badge-destructive/borderBottomRightRadius
+  PASS  badge-destructive/borderBottomLeftRadius
+  PASS  badge-destructive/height
+  PASS  badge-destructive/borderTopWidth
+  PASS  badge-destructive/borderRightWidth
+  PASS  badge-destructive/borderBottomWidth
+  PASS  badge-destructive/borderLeftWidth
+  PASS  badge-destructive/borderTopColor
+  PASS  badge-destructive/borderRightColor
+  PASS  badge-destructive/borderBottomColor
+  PASS  badge-destructive/borderLeftColor
+  PASS  badge-destructive/boxShadow
+  PASS  badge-destructive/backgroundColor
+  PASS  badge-destructive/color
+  PASS  badge-outline/fontSize
+  PASS  badge-outline/lineHeight
+  PASS  badge-outline/paddingTop
+  PASS  badge-outline/paddingRight
+  PASS  badge-outline/paddingBottom
+  PASS  badge-outline/paddingLeft
+  PASS  badge-outline/borderTopLeftRadius
+  PASS  badge-outline/borderTopRightRadius
+  PASS  badge-outline/borderBottomRightRadius
+  PASS  badge-outline/borderBottomLeftRadius
+  PASS  badge-outline/height
+  PASS  badge-outline/borderTopWidth
+  PASS  badge-outline/borderRightWidth
+  PASS  badge-outline/borderBottomWidth
+  PASS  badge-outline/borderLeftWidth
+  PASS  badge-outline/borderTopColor
+  PASS  badge-outline/borderRightColor
+  PASS  badge-outline/borderBottomColor
+  PASS  badge-outline/borderLeftColor
+  PASS  badge-outline/boxShadow
+  PASS  badge-outline/backgroundColor
+  PASS  badge-outline/color
+  PASS  badge-ghost/fontSize
+  PASS  badge-ghost/lineHeight
+  PASS  badge-ghost/paddingTop
+  PASS  badge-ghost/paddingRight
+  PASS  badge-ghost/paddingBottom
+  PASS  badge-ghost/paddingLeft
+  PASS  badge-ghost/borderTopLeftRadius
+  PASS  badge-ghost/borderTopRightRadius
+  PASS  badge-ghost/borderBottomRightRadius
+  PASS  badge-ghost/borderBottomLeftRadius
+  PASS  badge-ghost/height
+  PASS  badge-ghost/borderTopWidth
+  PASS  badge-ghost/borderRightWidth
+  PASS  badge-ghost/borderBottomWidth
+  PASS  badge-ghost/borderLeftWidth
+  PASS  badge-ghost/borderTopColor
+  PASS  badge-ghost/borderRightColor
+  PASS  badge-ghost/borderBottomColor
+  PASS  badge-ghost/borderLeftColor
+  PASS  badge-ghost/boxShadow
+  PASS  badge-ghost/backgroundColor
+  PASS  badge-ghost/color
+  PASS  badge-link/fontSize
+  PASS  badge-link/lineHeight
+  PASS  badge-link/paddingTop
+  PASS  badge-link/paddingRight
+  PASS  badge-link/paddingBottom
+  PASS  badge-link/paddingLeft
+  PASS  badge-link/borderTopLeftRadius
+  PASS  badge-link/borderTopRightRadius
+  PASS  badge-link/borderBottomRightRadius
+  PASS  badge-link/borderBottomLeftRadius
+  PASS  badge-link/height
+  PASS  badge-link/borderTopWidth
+  PASS  badge-link/borderRightWidth
+  PASS  badge-link/borderBottomWidth
+  PASS  badge-link/borderLeftWidth
+  PASS  badge-link/borderTopColor
+  PASS  badge-link/borderRightColor
+  PASS  badge-link/borderBottomColor
+  PASS  badge-link/borderLeftColor
+  PASS  badge-link/boxShadow
+  PASS  badge-link/backgroundColor
+  PASS  badge-link/color
+  PASS  toggle-group-item-1-selected (list)/fontSize
+  PASS  toggle-group-item-1-selected (list)/lineHeight
+  PASS  toggle-group-item-1-selected (list)/paddingTop
+  PASS  toggle-group-item-1-selected (list)/paddingRight
+  PASS  toggle-group-item-1-selected (list)/paddingBottom
+  PASS  toggle-group-item-1-selected (list)/paddingLeft
+  PASS  toggle-group-item-1-selected (list)/borderTopLeftRadius
+  PASS  toggle-group-item-1-selected (list)/borderTopRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomLeftRadius
+  PASS  toggle-group-item-1-selected (list)/height
+  PASS  toggle-group-item-1-selected (list)/borderTopWidth
+  PASS  toggle-group-item-1-selected (list)/borderRightWidth
+  PASS  toggle-group-item-1-selected (list)/borderBottomWidth
+  PASS  toggle-group-item-1-selected (list)/borderLeftWidth
+  PASS  toggle-group-item-1-selected (list)/boxShadow
+  PASS  toggle-group-item-1-selected (list)/backgroundColor
+  PASS  toggle-group-item-1-selected (list)/color
+  PASS  toggle-group-item-2 (board)/fontSize
+  PASS  toggle-group-item-2 (board)/lineHeight
+  PASS  toggle-group-item-2 (board)/paddingTop
+  PASS  toggle-group-item-2 (board)/paddingRight
+  PASS  toggle-group-item-2 (board)/paddingBottom
+  PASS  toggle-group-item-2 (board)/paddingLeft
+  PASS  toggle-group-item-2 (board)/borderTopLeftRadius
+  PASS  toggle-group-item-2 (board)/borderTopRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomLeftRadius
+  PASS  toggle-group-item-2 (board)/height
+  PASS  toggle-group-item-2 (board)/borderTopWidth
+  PASS  toggle-group-item-2 (board)/borderRightWidth
+  PASS  toggle-group-item-2 (board)/borderBottomWidth
+  PASS  toggle-group-item-2 (board)/borderLeftWidth
+  PASS  toggle-group-item-2 (board)/boxShadow
+  PASS  toggle-group-item-2 (board)/backgroundColor
+  PASS  toggle-group-item-2 (board)/color
+  PASS  toggle-group-item-3 (table)/fontSize
+  PASS  toggle-group-item-3 (table)/lineHeight
+  PASS  toggle-group-item-3 (table)/paddingTop
+  PASS  toggle-group-item-3 (table)/paddingRight
+  PASS  toggle-group-item-3 (table)/paddingBottom
+  PASS  toggle-group-item-3 (table)/paddingLeft
+  PASS  toggle-group-item-3 (table)/borderTopLeftRadius
+  PASS  toggle-group-item-3 (table)/borderTopRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomLeftRadius
+  PASS  toggle-group-item-3 (table)/height
+  PASS  toggle-group-item-3 (table)/borderTopWidth
+  PASS  toggle-group-item-3 (table)/borderRightWidth
+  PASS  toggle-group-item-3 (table)/borderBottomWidth
+  PASS  toggle-group-item-3 (table)/borderLeftWidth
+  PASS  toggle-group-item-3 (table)/boxShadow
+  PASS  toggle-group-item-3 (table)/backgroundColor
+  PASS  toggle-group-item-3 (table)/color
+  PASS  toggle-group-item-disabled/fontSize
+  PASS  toggle-group-item-disabled/lineHeight
+  PASS  toggle-group-item-disabled/paddingTop
+  PASS  toggle-group-item-disabled/paddingRight
+  PASS  toggle-group-item-disabled/paddingBottom
+  PASS  toggle-group-item-disabled/paddingLeft
+  PASS  toggle-group-item-disabled/borderTopLeftRadius
+  PASS  toggle-group-item-disabled/borderTopRightRadius
+  PASS  toggle-group-item-disabled/borderBottomRightRadius
+  PASS  toggle-group-item-disabled/borderBottomLeftRadius
+  PASS  toggle-group-item-disabled/height
+  PASS  toggle-group-item-disabled/borderTopWidth
+  PASS  toggle-group-item-disabled/borderRightWidth
+  PASS  toggle-group-item-disabled/borderBottomWidth
+  PASS  toggle-group-item-disabled/borderLeftWidth
+  PASS  toggle-group-item-disabled/boxShadow
+  PASS  toggle-group-item-disabled/backgroundColor
+  PASS  toggle-group-item-disabled/color
   PASS  card/fontSize
   PASS  card/lineHeight
   PASS  card/paddingTop
@@ -1463,6 +2075,210 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+  PASS  badge-default/fontSize
+  PASS  badge-default/lineHeight
+  PASS  badge-default/paddingTop
+  PASS  badge-default/paddingRight
+  PASS  badge-default/paddingBottom
+  PASS  badge-default/paddingLeft
+  PASS  badge-default/borderTopLeftRadius
+  PASS  badge-default/borderTopRightRadius
+  PASS  badge-default/borderBottomRightRadius
+  PASS  badge-default/borderBottomLeftRadius
+  PASS  badge-default/height
+  PASS  badge-default/borderTopWidth
+  PASS  badge-default/borderRightWidth
+  PASS  badge-default/borderBottomWidth
+  PASS  badge-default/borderLeftWidth
+  PASS  badge-default/borderTopColor
+  PASS  badge-default/borderRightColor
+  PASS  badge-default/borderBottomColor
+  PASS  badge-default/borderLeftColor
+  PASS  badge-default/boxShadow
+  PASS  badge-default/backgroundColor
+  PASS  badge-default/color
+  PASS  badge-secondary/fontSize
+  PASS  badge-secondary/lineHeight
+  PASS  badge-secondary/paddingTop
+  PASS  badge-secondary/paddingRight
+  PASS  badge-secondary/paddingBottom
+  PASS  badge-secondary/paddingLeft
+  PASS  badge-secondary/borderTopLeftRadius
+  PASS  badge-secondary/borderTopRightRadius
+  PASS  badge-secondary/borderBottomRightRadius
+  PASS  badge-secondary/borderBottomLeftRadius
+  PASS  badge-secondary/height
+  PASS  badge-secondary/borderTopWidth
+  PASS  badge-secondary/borderRightWidth
+  PASS  badge-secondary/borderBottomWidth
+  PASS  badge-secondary/borderLeftWidth
+  PASS  badge-secondary/borderTopColor
+  PASS  badge-secondary/borderRightColor
+  PASS  badge-secondary/borderBottomColor
+  PASS  badge-secondary/borderLeftColor
+  PASS  badge-secondary/boxShadow
+  PASS  badge-secondary/backgroundColor
+  PASS  badge-secondary/color
+  PASS  badge-destructive/fontSize
+  PASS  badge-destructive/lineHeight
+  PASS  badge-destructive/paddingTop
+  PASS  badge-destructive/paddingRight
+  PASS  badge-destructive/paddingBottom
+  PASS  badge-destructive/paddingLeft
+  PASS  badge-destructive/borderTopLeftRadius
+  PASS  badge-destructive/borderTopRightRadius
+  PASS  badge-destructive/borderBottomRightRadius
+  PASS  badge-destructive/borderBottomLeftRadius
+  PASS  badge-destructive/height
+  PASS  badge-destructive/borderTopWidth
+  PASS  badge-destructive/borderRightWidth
+  PASS  badge-destructive/borderBottomWidth
+  PASS  badge-destructive/borderLeftWidth
+  PASS  badge-destructive/borderTopColor
+  PASS  badge-destructive/borderRightColor
+  PASS  badge-destructive/borderBottomColor
+  PASS  badge-destructive/borderLeftColor
+  PASS  badge-destructive/boxShadow
+  PASS  badge-destructive/backgroundColor
+  PASS  badge-destructive/color
+  PASS  badge-outline/fontSize
+  PASS  badge-outline/lineHeight
+  PASS  badge-outline/paddingTop
+  PASS  badge-outline/paddingRight
+  PASS  badge-outline/paddingBottom
+  PASS  badge-outline/paddingLeft
+  PASS  badge-outline/borderTopLeftRadius
+  PASS  badge-outline/borderTopRightRadius
+  PASS  badge-outline/borderBottomRightRadius
+  PASS  badge-outline/borderBottomLeftRadius
+  PASS  badge-outline/height
+  PASS  badge-outline/borderTopWidth
+  PASS  badge-outline/borderRightWidth
+  PASS  badge-outline/borderBottomWidth
+  PASS  badge-outline/borderLeftWidth
+  PASS  badge-outline/borderTopColor
+  PASS  badge-outline/borderRightColor
+  PASS  badge-outline/borderBottomColor
+  PASS  badge-outline/borderLeftColor
+  PASS  badge-outline/boxShadow
+  PASS  badge-outline/backgroundColor
+  PASS  badge-outline/color
+  PASS  badge-ghost/fontSize
+  PASS  badge-ghost/lineHeight
+  PASS  badge-ghost/paddingTop
+  PASS  badge-ghost/paddingRight
+  PASS  badge-ghost/paddingBottom
+  PASS  badge-ghost/paddingLeft
+  PASS  badge-ghost/borderTopLeftRadius
+  PASS  badge-ghost/borderTopRightRadius
+  PASS  badge-ghost/borderBottomRightRadius
+  PASS  badge-ghost/borderBottomLeftRadius
+  PASS  badge-ghost/height
+  PASS  badge-ghost/borderTopWidth
+  PASS  badge-ghost/borderRightWidth
+  PASS  badge-ghost/borderBottomWidth
+  PASS  badge-ghost/borderLeftWidth
+  PASS  badge-ghost/borderTopColor
+  PASS  badge-ghost/borderRightColor
+  PASS  badge-ghost/borderBottomColor
+  PASS  badge-ghost/borderLeftColor
+  PASS  badge-ghost/boxShadow
+  PASS  badge-ghost/backgroundColor
+  PASS  badge-ghost/color
+  PASS  badge-link/fontSize
+  PASS  badge-link/lineHeight
+  PASS  badge-link/paddingTop
+  PASS  badge-link/paddingRight
+  PASS  badge-link/paddingBottom
+  PASS  badge-link/paddingLeft
+  PASS  badge-link/borderTopLeftRadius
+  PASS  badge-link/borderTopRightRadius
+  PASS  badge-link/borderBottomRightRadius
+  PASS  badge-link/borderBottomLeftRadius
+  PASS  badge-link/height
+  PASS  badge-link/borderTopWidth
+  PASS  badge-link/borderRightWidth
+  PASS  badge-link/borderBottomWidth
+  PASS  badge-link/borderLeftWidth
+  PASS  badge-link/borderTopColor
+  PASS  badge-link/borderRightColor
+  PASS  badge-link/borderBottomColor
+  PASS  badge-link/borderLeftColor
+  PASS  badge-link/boxShadow
+  PASS  badge-link/backgroundColor
+  PASS  badge-link/color
+  PASS  toggle-group-item-1-selected (list)/fontSize
+  PASS  toggle-group-item-1-selected (list)/lineHeight
+  PASS  toggle-group-item-1-selected (list)/paddingTop
+  PASS  toggle-group-item-1-selected (list)/paddingRight
+  PASS  toggle-group-item-1-selected (list)/paddingBottom
+  PASS  toggle-group-item-1-selected (list)/paddingLeft
+  PASS  toggle-group-item-1-selected (list)/borderTopLeftRadius
+  PASS  toggle-group-item-1-selected (list)/borderTopRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomLeftRadius
+  PASS  toggle-group-item-1-selected (list)/height
+  PASS  toggle-group-item-1-selected (list)/borderTopWidth
+  PASS  toggle-group-item-1-selected (list)/borderRightWidth
+  PASS  toggle-group-item-1-selected (list)/borderBottomWidth
+  PASS  toggle-group-item-1-selected (list)/borderLeftWidth
+  PASS  toggle-group-item-1-selected (list)/boxShadow
+  PASS  toggle-group-item-1-selected (list)/backgroundColor
+  PASS  toggle-group-item-1-selected (list)/color
+  PASS  toggle-group-item-2 (board)/fontSize
+  PASS  toggle-group-item-2 (board)/lineHeight
+  PASS  toggle-group-item-2 (board)/paddingTop
+  PASS  toggle-group-item-2 (board)/paddingRight
+  PASS  toggle-group-item-2 (board)/paddingBottom
+  PASS  toggle-group-item-2 (board)/paddingLeft
+  PASS  toggle-group-item-2 (board)/borderTopLeftRadius
+  PASS  toggle-group-item-2 (board)/borderTopRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomLeftRadius
+  PASS  toggle-group-item-2 (board)/height
+  PASS  toggle-group-item-2 (board)/borderTopWidth
+  PASS  toggle-group-item-2 (board)/borderRightWidth
+  PASS  toggle-group-item-2 (board)/borderBottomWidth
+  PASS  toggle-group-item-2 (board)/borderLeftWidth
+  PASS  toggle-group-item-2 (board)/boxShadow
+  PASS  toggle-group-item-2 (board)/backgroundColor
+  PASS  toggle-group-item-2 (board)/color
+  PASS  toggle-group-item-3 (table)/fontSize
+  PASS  toggle-group-item-3 (table)/lineHeight
+  PASS  toggle-group-item-3 (table)/paddingTop
+  PASS  toggle-group-item-3 (table)/paddingRight
+  PASS  toggle-group-item-3 (table)/paddingBottom
+  PASS  toggle-group-item-3 (table)/paddingLeft
+  PASS  toggle-group-item-3 (table)/borderTopLeftRadius
+  PASS  toggle-group-item-3 (table)/borderTopRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomLeftRadius
+  PASS  toggle-group-item-3 (table)/height
+  PASS  toggle-group-item-3 (table)/borderTopWidth
+  PASS  toggle-group-item-3 (table)/borderRightWidth
+  PASS  toggle-group-item-3 (table)/borderBottomWidth
+  PASS  toggle-group-item-3 (table)/borderLeftWidth
+  PASS  toggle-group-item-3 (table)/boxShadow
+  PASS  toggle-group-item-3 (table)/backgroundColor
+  PASS  toggle-group-item-3 (table)/color
+  PASS  toggle-group-item-disabled/fontSize
+  PASS  toggle-group-item-disabled/lineHeight
+  PASS  toggle-group-item-disabled/paddingTop
+  PASS  toggle-group-item-disabled/paddingRight
+  PASS  toggle-group-item-disabled/paddingBottom
+  PASS  toggle-group-item-disabled/paddingLeft
+  PASS  toggle-group-item-disabled/borderTopLeftRadius
+  PASS  toggle-group-item-disabled/borderTopRightRadius
+  PASS  toggle-group-item-disabled/borderBottomRightRadius
+  PASS  toggle-group-item-disabled/borderBottomLeftRadius
+  PASS  toggle-group-item-disabled/height
+  PASS  toggle-group-item-disabled/borderTopWidth
+  PASS  toggle-group-item-disabled/borderRightWidth
+  PASS  toggle-group-item-disabled/borderBottomWidth
+  PASS  toggle-group-item-disabled/borderLeftWidth
+  PASS  toggle-group-item-disabled/boxShadow
+  PASS  toggle-group-item-disabled/backgroundColor
+  PASS  toggle-group-item-disabled/color
   PASS  card/fontSize
   PASS  card/lineHeight
   PASS  card/paddingTop
@@ -1820,6 +2636,210 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+  PASS  badge-default/fontSize
+  PASS  badge-default/lineHeight
+  PASS  badge-default/paddingTop
+  PASS  badge-default/paddingRight
+  PASS  badge-default/paddingBottom
+  PASS  badge-default/paddingLeft
+  PASS  badge-default/borderTopLeftRadius
+  PASS  badge-default/borderTopRightRadius
+  PASS  badge-default/borderBottomRightRadius
+  PASS  badge-default/borderBottomLeftRadius
+  PASS  badge-default/height
+  PASS  badge-default/borderTopWidth
+  PASS  badge-default/borderRightWidth
+  PASS  badge-default/borderBottomWidth
+  PASS  badge-default/borderLeftWidth
+  PASS  badge-default/borderTopColor
+  PASS  badge-default/borderRightColor
+  PASS  badge-default/borderBottomColor
+  PASS  badge-default/borderLeftColor
+  PASS  badge-default/boxShadow
+  PASS  badge-default/backgroundColor
+  PASS  badge-default/color
+  PASS  badge-secondary/fontSize
+  PASS  badge-secondary/lineHeight
+  PASS  badge-secondary/paddingTop
+  PASS  badge-secondary/paddingRight
+  PASS  badge-secondary/paddingBottom
+  PASS  badge-secondary/paddingLeft
+  PASS  badge-secondary/borderTopLeftRadius
+  PASS  badge-secondary/borderTopRightRadius
+  PASS  badge-secondary/borderBottomRightRadius
+  PASS  badge-secondary/borderBottomLeftRadius
+  PASS  badge-secondary/height
+  PASS  badge-secondary/borderTopWidth
+  PASS  badge-secondary/borderRightWidth
+  PASS  badge-secondary/borderBottomWidth
+  PASS  badge-secondary/borderLeftWidth
+  PASS  badge-secondary/borderTopColor
+  PASS  badge-secondary/borderRightColor
+  PASS  badge-secondary/borderBottomColor
+  PASS  badge-secondary/borderLeftColor
+  PASS  badge-secondary/boxShadow
+  PASS  badge-secondary/backgroundColor
+  PASS  badge-secondary/color
+  PASS  badge-destructive/fontSize
+  PASS  badge-destructive/lineHeight
+  PASS  badge-destructive/paddingTop
+  PASS  badge-destructive/paddingRight
+  PASS  badge-destructive/paddingBottom
+  PASS  badge-destructive/paddingLeft
+  PASS  badge-destructive/borderTopLeftRadius
+  PASS  badge-destructive/borderTopRightRadius
+  PASS  badge-destructive/borderBottomRightRadius
+  PASS  badge-destructive/borderBottomLeftRadius
+  PASS  badge-destructive/height
+  PASS  badge-destructive/borderTopWidth
+  PASS  badge-destructive/borderRightWidth
+  PASS  badge-destructive/borderBottomWidth
+  PASS  badge-destructive/borderLeftWidth
+  PASS  badge-destructive/borderTopColor
+  PASS  badge-destructive/borderRightColor
+  PASS  badge-destructive/borderBottomColor
+  PASS  badge-destructive/borderLeftColor
+  PASS  badge-destructive/boxShadow
+  PASS  badge-destructive/backgroundColor
+  PASS  badge-destructive/color
+  PASS  badge-outline/fontSize
+  PASS  badge-outline/lineHeight
+  PASS  badge-outline/paddingTop
+  PASS  badge-outline/paddingRight
+  PASS  badge-outline/paddingBottom
+  PASS  badge-outline/paddingLeft
+  PASS  badge-outline/borderTopLeftRadius
+  PASS  badge-outline/borderTopRightRadius
+  PASS  badge-outline/borderBottomRightRadius
+  PASS  badge-outline/borderBottomLeftRadius
+  PASS  badge-outline/height
+  PASS  badge-outline/borderTopWidth
+  PASS  badge-outline/borderRightWidth
+  PASS  badge-outline/borderBottomWidth
+  PASS  badge-outline/borderLeftWidth
+  PASS  badge-outline/borderTopColor
+  PASS  badge-outline/borderRightColor
+  PASS  badge-outline/borderBottomColor
+  PASS  badge-outline/borderLeftColor
+  PASS  badge-outline/boxShadow
+  PASS  badge-outline/backgroundColor
+  PASS  badge-outline/color
+  PASS  badge-ghost/fontSize
+  PASS  badge-ghost/lineHeight
+  PASS  badge-ghost/paddingTop
+  PASS  badge-ghost/paddingRight
+  PASS  badge-ghost/paddingBottom
+  PASS  badge-ghost/paddingLeft
+  PASS  badge-ghost/borderTopLeftRadius
+  PASS  badge-ghost/borderTopRightRadius
+  PASS  badge-ghost/borderBottomRightRadius
+  PASS  badge-ghost/borderBottomLeftRadius
+  PASS  badge-ghost/height
+  PASS  badge-ghost/borderTopWidth
+  PASS  badge-ghost/borderRightWidth
+  PASS  badge-ghost/borderBottomWidth
+  PASS  badge-ghost/borderLeftWidth
+  PASS  badge-ghost/borderTopColor
+  PASS  badge-ghost/borderRightColor
+  PASS  badge-ghost/borderBottomColor
+  PASS  badge-ghost/borderLeftColor
+  PASS  badge-ghost/boxShadow
+  PASS  badge-ghost/backgroundColor
+  PASS  badge-ghost/color
+  PASS  badge-link/fontSize
+  PASS  badge-link/lineHeight
+  PASS  badge-link/paddingTop
+  PASS  badge-link/paddingRight
+  PASS  badge-link/paddingBottom
+  PASS  badge-link/paddingLeft
+  PASS  badge-link/borderTopLeftRadius
+  PASS  badge-link/borderTopRightRadius
+  PASS  badge-link/borderBottomRightRadius
+  PASS  badge-link/borderBottomLeftRadius
+  PASS  badge-link/height
+  PASS  badge-link/borderTopWidth
+  PASS  badge-link/borderRightWidth
+  PASS  badge-link/borderBottomWidth
+  PASS  badge-link/borderLeftWidth
+  PASS  badge-link/borderTopColor
+  PASS  badge-link/borderRightColor
+  PASS  badge-link/borderBottomColor
+  PASS  badge-link/borderLeftColor
+  PASS  badge-link/boxShadow
+  PASS  badge-link/backgroundColor
+  PASS  badge-link/color
+  PASS  toggle-group-item-1-selected (list)/fontSize
+  PASS  toggle-group-item-1-selected (list)/lineHeight
+  PASS  toggle-group-item-1-selected (list)/paddingTop
+  PASS  toggle-group-item-1-selected (list)/paddingRight
+  PASS  toggle-group-item-1-selected (list)/paddingBottom
+  PASS  toggle-group-item-1-selected (list)/paddingLeft
+  PASS  toggle-group-item-1-selected (list)/borderTopLeftRadius
+  PASS  toggle-group-item-1-selected (list)/borderTopRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomLeftRadius
+  PASS  toggle-group-item-1-selected (list)/height
+  PASS  toggle-group-item-1-selected (list)/borderTopWidth
+  PASS  toggle-group-item-1-selected (list)/borderRightWidth
+  PASS  toggle-group-item-1-selected (list)/borderBottomWidth
+  PASS  toggle-group-item-1-selected (list)/borderLeftWidth
+  PASS  toggle-group-item-1-selected (list)/boxShadow
+  PASS  toggle-group-item-1-selected (list)/backgroundColor
+  PASS  toggle-group-item-1-selected (list)/color
+  PASS  toggle-group-item-2 (board)/fontSize
+  PASS  toggle-group-item-2 (board)/lineHeight
+  PASS  toggle-group-item-2 (board)/paddingTop
+  PASS  toggle-group-item-2 (board)/paddingRight
+  PASS  toggle-group-item-2 (board)/paddingBottom
+  PASS  toggle-group-item-2 (board)/paddingLeft
+  PASS  toggle-group-item-2 (board)/borderTopLeftRadius
+  PASS  toggle-group-item-2 (board)/borderTopRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomLeftRadius
+  PASS  toggle-group-item-2 (board)/height
+  PASS  toggle-group-item-2 (board)/borderTopWidth
+  PASS  toggle-group-item-2 (board)/borderRightWidth
+  PASS  toggle-group-item-2 (board)/borderBottomWidth
+  PASS  toggle-group-item-2 (board)/borderLeftWidth
+  PASS  toggle-group-item-2 (board)/boxShadow
+  PASS  toggle-group-item-2 (board)/backgroundColor
+  PASS  toggle-group-item-2 (board)/color
+  PASS  toggle-group-item-3 (table)/fontSize
+  PASS  toggle-group-item-3 (table)/lineHeight
+  PASS  toggle-group-item-3 (table)/paddingTop
+  PASS  toggle-group-item-3 (table)/paddingRight
+  PASS  toggle-group-item-3 (table)/paddingBottom
+  PASS  toggle-group-item-3 (table)/paddingLeft
+  PASS  toggle-group-item-3 (table)/borderTopLeftRadius
+  PASS  toggle-group-item-3 (table)/borderTopRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomLeftRadius
+  PASS  toggle-group-item-3 (table)/height
+  PASS  toggle-group-item-3 (table)/borderTopWidth
+  PASS  toggle-group-item-3 (table)/borderRightWidth
+  PASS  toggle-group-item-3 (table)/borderBottomWidth
+  PASS  toggle-group-item-3 (table)/borderLeftWidth
+  PASS  toggle-group-item-3 (table)/boxShadow
+  PASS  toggle-group-item-3 (table)/backgroundColor
+  PASS  toggle-group-item-3 (table)/color
+  PASS  toggle-group-item-disabled/fontSize
+  PASS  toggle-group-item-disabled/lineHeight
+  PASS  toggle-group-item-disabled/paddingTop
+  PASS  toggle-group-item-disabled/paddingRight
+  PASS  toggle-group-item-disabled/paddingBottom
+  PASS  toggle-group-item-disabled/paddingLeft
+  PASS  toggle-group-item-disabled/borderTopLeftRadius
+  PASS  toggle-group-item-disabled/borderTopRightRadius
+  PASS  toggle-group-item-disabled/borderBottomRightRadius
+  PASS  toggle-group-item-disabled/borderBottomLeftRadius
+  PASS  toggle-group-item-disabled/height
+  PASS  toggle-group-item-disabled/borderTopWidth
+  PASS  toggle-group-item-disabled/borderRightWidth
+  PASS  toggle-group-item-disabled/borderBottomWidth
+  PASS  toggle-group-item-disabled/borderLeftWidth
+  PASS  toggle-group-item-disabled/boxShadow
+  PASS  toggle-group-item-disabled/backgroundColor
+  PASS  toggle-group-item-disabled/color
   PASS  card/fontSize
   PASS  card/lineHeight
   PASS  card/paddingTop
@@ -2177,6 +3197,210 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+  PASS  badge-default/fontSize
+  PASS  badge-default/lineHeight
+  PASS  badge-default/paddingTop
+  PASS  badge-default/paddingRight
+  PASS  badge-default/paddingBottom
+  PASS  badge-default/paddingLeft
+  PASS  badge-default/borderTopLeftRadius
+  PASS  badge-default/borderTopRightRadius
+  PASS  badge-default/borderBottomRightRadius
+  PASS  badge-default/borderBottomLeftRadius
+  PASS  badge-default/height
+  PASS  badge-default/borderTopWidth
+  PASS  badge-default/borderRightWidth
+  PASS  badge-default/borderBottomWidth
+  PASS  badge-default/borderLeftWidth
+  PASS  badge-default/borderTopColor
+  PASS  badge-default/borderRightColor
+  PASS  badge-default/borderBottomColor
+  PASS  badge-default/borderLeftColor
+  PASS  badge-default/boxShadow
+  PASS  badge-default/backgroundColor
+  PASS  badge-default/color
+  PASS  badge-secondary/fontSize
+  PASS  badge-secondary/lineHeight
+  PASS  badge-secondary/paddingTop
+  PASS  badge-secondary/paddingRight
+  PASS  badge-secondary/paddingBottom
+  PASS  badge-secondary/paddingLeft
+  PASS  badge-secondary/borderTopLeftRadius
+  PASS  badge-secondary/borderTopRightRadius
+  PASS  badge-secondary/borderBottomRightRadius
+  PASS  badge-secondary/borderBottomLeftRadius
+  PASS  badge-secondary/height
+  PASS  badge-secondary/borderTopWidth
+  PASS  badge-secondary/borderRightWidth
+  PASS  badge-secondary/borderBottomWidth
+  PASS  badge-secondary/borderLeftWidth
+  PASS  badge-secondary/borderTopColor
+  PASS  badge-secondary/borderRightColor
+  PASS  badge-secondary/borderBottomColor
+  PASS  badge-secondary/borderLeftColor
+  PASS  badge-secondary/boxShadow
+  PASS  badge-secondary/backgroundColor
+  PASS  badge-secondary/color
+  PASS  badge-destructive/fontSize
+  PASS  badge-destructive/lineHeight
+  PASS  badge-destructive/paddingTop
+  PASS  badge-destructive/paddingRight
+  PASS  badge-destructive/paddingBottom
+  PASS  badge-destructive/paddingLeft
+  PASS  badge-destructive/borderTopLeftRadius
+  PASS  badge-destructive/borderTopRightRadius
+  PASS  badge-destructive/borderBottomRightRadius
+  PASS  badge-destructive/borderBottomLeftRadius
+  PASS  badge-destructive/height
+  PASS  badge-destructive/borderTopWidth
+  PASS  badge-destructive/borderRightWidth
+  PASS  badge-destructive/borderBottomWidth
+  PASS  badge-destructive/borderLeftWidth
+  PASS  badge-destructive/borderTopColor
+  PASS  badge-destructive/borderRightColor
+  PASS  badge-destructive/borderBottomColor
+  PASS  badge-destructive/borderLeftColor
+  PASS  badge-destructive/boxShadow
+  PASS  badge-destructive/backgroundColor
+  PASS  badge-destructive/color
+  PASS  badge-outline/fontSize
+  PASS  badge-outline/lineHeight
+  PASS  badge-outline/paddingTop
+  PASS  badge-outline/paddingRight
+  PASS  badge-outline/paddingBottom
+  PASS  badge-outline/paddingLeft
+  PASS  badge-outline/borderTopLeftRadius
+  PASS  badge-outline/borderTopRightRadius
+  PASS  badge-outline/borderBottomRightRadius
+  PASS  badge-outline/borderBottomLeftRadius
+  PASS  badge-outline/height
+  PASS  badge-outline/borderTopWidth
+  PASS  badge-outline/borderRightWidth
+  PASS  badge-outline/borderBottomWidth
+  PASS  badge-outline/borderLeftWidth
+  PASS  badge-outline/borderTopColor
+  PASS  badge-outline/borderRightColor
+  PASS  badge-outline/borderBottomColor
+  PASS  badge-outline/borderLeftColor
+  PASS  badge-outline/boxShadow
+  PASS  badge-outline/backgroundColor
+  PASS  badge-outline/color
+  PASS  badge-ghost/fontSize
+  PASS  badge-ghost/lineHeight
+  PASS  badge-ghost/paddingTop
+  PASS  badge-ghost/paddingRight
+  PASS  badge-ghost/paddingBottom
+  PASS  badge-ghost/paddingLeft
+  PASS  badge-ghost/borderTopLeftRadius
+  PASS  badge-ghost/borderTopRightRadius
+  PASS  badge-ghost/borderBottomRightRadius
+  PASS  badge-ghost/borderBottomLeftRadius
+  PASS  badge-ghost/height
+  PASS  badge-ghost/borderTopWidth
+  PASS  badge-ghost/borderRightWidth
+  PASS  badge-ghost/borderBottomWidth
+  PASS  badge-ghost/borderLeftWidth
+  PASS  badge-ghost/borderTopColor
+  PASS  badge-ghost/borderRightColor
+  PASS  badge-ghost/borderBottomColor
+  PASS  badge-ghost/borderLeftColor
+  PASS  badge-ghost/boxShadow
+  PASS  badge-ghost/backgroundColor
+  PASS  badge-ghost/color
+  PASS  badge-link/fontSize
+  PASS  badge-link/lineHeight
+  PASS  badge-link/paddingTop
+  PASS  badge-link/paddingRight
+  PASS  badge-link/paddingBottom
+  PASS  badge-link/paddingLeft
+  PASS  badge-link/borderTopLeftRadius
+  PASS  badge-link/borderTopRightRadius
+  PASS  badge-link/borderBottomRightRadius
+  PASS  badge-link/borderBottomLeftRadius
+  PASS  badge-link/height
+  PASS  badge-link/borderTopWidth
+  PASS  badge-link/borderRightWidth
+  PASS  badge-link/borderBottomWidth
+  PASS  badge-link/borderLeftWidth
+  PASS  badge-link/borderTopColor
+  PASS  badge-link/borderRightColor
+  PASS  badge-link/borderBottomColor
+  PASS  badge-link/borderLeftColor
+  PASS  badge-link/boxShadow
+  PASS  badge-link/backgroundColor
+  PASS  badge-link/color
+  PASS  toggle-group-item-1-selected (list)/fontSize
+  PASS  toggle-group-item-1-selected (list)/lineHeight
+  PASS  toggle-group-item-1-selected (list)/paddingTop
+  PASS  toggle-group-item-1-selected (list)/paddingRight
+  PASS  toggle-group-item-1-selected (list)/paddingBottom
+  PASS  toggle-group-item-1-selected (list)/paddingLeft
+  PASS  toggle-group-item-1-selected (list)/borderTopLeftRadius
+  PASS  toggle-group-item-1-selected (list)/borderTopRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomLeftRadius
+  PASS  toggle-group-item-1-selected (list)/height
+  PASS  toggle-group-item-1-selected (list)/borderTopWidth
+  PASS  toggle-group-item-1-selected (list)/borderRightWidth
+  PASS  toggle-group-item-1-selected (list)/borderBottomWidth
+  PASS  toggle-group-item-1-selected (list)/borderLeftWidth
+  PASS  toggle-group-item-1-selected (list)/boxShadow
+  PASS  toggle-group-item-1-selected (list)/backgroundColor
+  PASS  toggle-group-item-1-selected (list)/color
+  PASS  toggle-group-item-2 (board)/fontSize
+  PASS  toggle-group-item-2 (board)/lineHeight
+  PASS  toggle-group-item-2 (board)/paddingTop
+  PASS  toggle-group-item-2 (board)/paddingRight
+  PASS  toggle-group-item-2 (board)/paddingBottom
+  PASS  toggle-group-item-2 (board)/paddingLeft
+  PASS  toggle-group-item-2 (board)/borderTopLeftRadius
+  PASS  toggle-group-item-2 (board)/borderTopRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomLeftRadius
+  PASS  toggle-group-item-2 (board)/height
+  PASS  toggle-group-item-2 (board)/borderTopWidth
+  PASS  toggle-group-item-2 (board)/borderRightWidth
+  PASS  toggle-group-item-2 (board)/borderBottomWidth
+  PASS  toggle-group-item-2 (board)/borderLeftWidth
+  PASS  toggle-group-item-2 (board)/boxShadow
+  PASS  toggle-group-item-2 (board)/backgroundColor
+  PASS  toggle-group-item-2 (board)/color
+  PASS  toggle-group-item-3 (table)/fontSize
+  PASS  toggle-group-item-3 (table)/lineHeight
+  PASS  toggle-group-item-3 (table)/paddingTop
+  PASS  toggle-group-item-3 (table)/paddingRight
+  PASS  toggle-group-item-3 (table)/paddingBottom
+  PASS  toggle-group-item-3 (table)/paddingLeft
+  PASS  toggle-group-item-3 (table)/borderTopLeftRadius
+  PASS  toggle-group-item-3 (table)/borderTopRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomLeftRadius
+  PASS  toggle-group-item-3 (table)/height
+  PASS  toggle-group-item-3 (table)/borderTopWidth
+  PASS  toggle-group-item-3 (table)/borderRightWidth
+  PASS  toggle-group-item-3 (table)/borderBottomWidth
+  PASS  toggle-group-item-3 (table)/borderLeftWidth
+  PASS  toggle-group-item-3 (table)/boxShadow
+  PASS  toggle-group-item-3 (table)/backgroundColor
+  PASS  toggle-group-item-3 (table)/color
+  PASS  toggle-group-item-disabled/fontSize
+  PASS  toggle-group-item-disabled/lineHeight
+  PASS  toggle-group-item-disabled/paddingTop
+  PASS  toggle-group-item-disabled/paddingRight
+  PASS  toggle-group-item-disabled/paddingBottom
+  PASS  toggle-group-item-disabled/paddingLeft
+  PASS  toggle-group-item-disabled/borderTopLeftRadius
+  PASS  toggle-group-item-disabled/borderTopRightRadius
+  PASS  toggle-group-item-disabled/borderBottomRightRadius
+  PASS  toggle-group-item-disabled/borderBottomLeftRadius
+  PASS  toggle-group-item-disabled/height
+  PASS  toggle-group-item-disabled/borderTopWidth
+  PASS  toggle-group-item-disabled/borderRightWidth
+  PASS  toggle-group-item-disabled/borderBottomWidth
+  PASS  toggle-group-item-disabled/borderLeftWidth
+  PASS  toggle-group-item-disabled/boxShadow
+  PASS  toggle-group-item-disabled/backgroundColor
+  PASS  toggle-group-item-disabled/color
   PASS  card/fontSize
   PASS  card/lineHeight
   PASS  card/paddingTop
@@ -2534,6 +3758,210 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+  PASS  badge-default/fontSize
+  PASS  badge-default/lineHeight
+  PASS  badge-default/paddingTop
+  PASS  badge-default/paddingRight
+  PASS  badge-default/paddingBottom
+  PASS  badge-default/paddingLeft
+  PASS  badge-default/borderTopLeftRadius
+  PASS  badge-default/borderTopRightRadius
+  PASS  badge-default/borderBottomRightRadius
+  PASS  badge-default/borderBottomLeftRadius
+  PASS  badge-default/height
+  PASS  badge-default/borderTopWidth
+  PASS  badge-default/borderRightWidth
+  PASS  badge-default/borderBottomWidth
+  PASS  badge-default/borderLeftWidth
+  PASS  badge-default/borderTopColor
+  PASS  badge-default/borderRightColor
+  PASS  badge-default/borderBottomColor
+  PASS  badge-default/borderLeftColor
+  PASS  badge-default/boxShadow
+  PASS  badge-default/backgroundColor
+  PASS  badge-default/color
+  PASS  badge-secondary/fontSize
+  PASS  badge-secondary/lineHeight
+  PASS  badge-secondary/paddingTop
+  PASS  badge-secondary/paddingRight
+  PASS  badge-secondary/paddingBottom
+  PASS  badge-secondary/paddingLeft
+  PASS  badge-secondary/borderTopLeftRadius
+  PASS  badge-secondary/borderTopRightRadius
+  PASS  badge-secondary/borderBottomRightRadius
+  PASS  badge-secondary/borderBottomLeftRadius
+  PASS  badge-secondary/height
+  PASS  badge-secondary/borderTopWidth
+  PASS  badge-secondary/borderRightWidth
+  PASS  badge-secondary/borderBottomWidth
+  PASS  badge-secondary/borderLeftWidth
+  PASS  badge-secondary/borderTopColor
+  PASS  badge-secondary/borderRightColor
+  PASS  badge-secondary/borderBottomColor
+  PASS  badge-secondary/borderLeftColor
+  PASS  badge-secondary/boxShadow
+  PASS  badge-secondary/backgroundColor
+  PASS  badge-secondary/color
+  PASS  badge-destructive/fontSize
+  PASS  badge-destructive/lineHeight
+  PASS  badge-destructive/paddingTop
+  PASS  badge-destructive/paddingRight
+  PASS  badge-destructive/paddingBottom
+  PASS  badge-destructive/paddingLeft
+  PASS  badge-destructive/borderTopLeftRadius
+  PASS  badge-destructive/borderTopRightRadius
+  PASS  badge-destructive/borderBottomRightRadius
+  PASS  badge-destructive/borderBottomLeftRadius
+  PASS  badge-destructive/height
+  PASS  badge-destructive/borderTopWidth
+  PASS  badge-destructive/borderRightWidth
+  PASS  badge-destructive/borderBottomWidth
+  PASS  badge-destructive/borderLeftWidth
+  PASS  badge-destructive/borderTopColor
+  PASS  badge-destructive/borderRightColor
+  PASS  badge-destructive/borderBottomColor
+  PASS  badge-destructive/borderLeftColor
+  PASS  badge-destructive/boxShadow
+  PASS  badge-destructive/backgroundColor
+  PASS  badge-destructive/color
+  PASS  badge-outline/fontSize
+  PASS  badge-outline/lineHeight
+  PASS  badge-outline/paddingTop
+  PASS  badge-outline/paddingRight
+  PASS  badge-outline/paddingBottom
+  PASS  badge-outline/paddingLeft
+  PASS  badge-outline/borderTopLeftRadius
+  PASS  badge-outline/borderTopRightRadius
+  PASS  badge-outline/borderBottomRightRadius
+  PASS  badge-outline/borderBottomLeftRadius
+  PASS  badge-outline/height
+  PASS  badge-outline/borderTopWidth
+  PASS  badge-outline/borderRightWidth
+  PASS  badge-outline/borderBottomWidth
+  PASS  badge-outline/borderLeftWidth
+  PASS  badge-outline/borderTopColor
+  PASS  badge-outline/borderRightColor
+  PASS  badge-outline/borderBottomColor
+  PASS  badge-outline/borderLeftColor
+  PASS  badge-outline/boxShadow
+  PASS  badge-outline/backgroundColor
+  PASS  badge-outline/color
+  PASS  badge-ghost/fontSize
+  PASS  badge-ghost/lineHeight
+  PASS  badge-ghost/paddingTop
+  PASS  badge-ghost/paddingRight
+  PASS  badge-ghost/paddingBottom
+  PASS  badge-ghost/paddingLeft
+  PASS  badge-ghost/borderTopLeftRadius
+  PASS  badge-ghost/borderTopRightRadius
+  PASS  badge-ghost/borderBottomRightRadius
+  PASS  badge-ghost/borderBottomLeftRadius
+  PASS  badge-ghost/height
+  PASS  badge-ghost/borderTopWidth
+  PASS  badge-ghost/borderRightWidth
+  PASS  badge-ghost/borderBottomWidth
+  PASS  badge-ghost/borderLeftWidth
+  PASS  badge-ghost/borderTopColor
+  PASS  badge-ghost/borderRightColor
+  PASS  badge-ghost/borderBottomColor
+  PASS  badge-ghost/borderLeftColor
+  PASS  badge-ghost/boxShadow
+  PASS  badge-ghost/backgroundColor
+  PASS  badge-ghost/color
+  PASS  badge-link/fontSize
+  PASS  badge-link/lineHeight
+  PASS  badge-link/paddingTop
+  PASS  badge-link/paddingRight
+  PASS  badge-link/paddingBottom
+  PASS  badge-link/paddingLeft
+  PASS  badge-link/borderTopLeftRadius
+  PASS  badge-link/borderTopRightRadius
+  PASS  badge-link/borderBottomRightRadius
+  PASS  badge-link/borderBottomLeftRadius
+  PASS  badge-link/height
+  PASS  badge-link/borderTopWidth
+  PASS  badge-link/borderRightWidth
+  PASS  badge-link/borderBottomWidth
+  PASS  badge-link/borderLeftWidth
+  PASS  badge-link/borderTopColor
+  PASS  badge-link/borderRightColor
+  PASS  badge-link/borderBottomColor
+  PASS  badge-link/borderLeftColor
+  PASS  badge-link/boxShadow
+  PASS  badge-link/backgroundColor
+  PASS  badge-link/color
+  PASS  toggle-group-item-1-selected (list)/fontSize
+  PASS  toggle-group-item-1-selected (list)/lineHeight
+  PASS  toggle-group-item-1-selected (list)/paddingTop
+  PASS  toggle-group-item-1-selected (list)/paddingRight
+  PASS  toggle-group-item-1-selected (list)/paddingBottom
+  PASS  toggle-group-item-1-selected (list)/paddingLeft
+  PASS  toggle-group-item-1-selected (list)/borderTopLeftRadius
+  PASS  toggle-group-item-1-selected (list)/borderTopRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomLeftRadius
+  PASS  toggle-group-item-1-selected (list)/height
+  PASS  toggle-group-item-1-selected (list)/borderTopWidth
+  PASS  toggle-group-item-1-selected (list)/borderRightWidth
+  PASS  toggle-group-item-1-selected (list)/borderBottomWidth
+  PASS  toggle-group-item-1-selected (list)/borderLeftWidth
+  PASS  toggle-group-item-1-selected (list)/boxShadow
+  PASS  toggle-group-item-1-selected (list)/backgroundColor
+  PASS  toggle-group-item-1-selected (list)/color
+  PASS  toggle-group-item-2 (board)/fontSize
+  PASS  toggle-group-item-2 (board)/lineHeight
+  PASS  toggle-group-item-2 (board)/paddingTop
+  PASS  toggle-group-item-2 (board)/paddingRight
+  PASS  toggle-group-item-2 (board)/paddingBottom
+  PASS  toggle-group-item-2 (board)/paddingLeft
+  PASS  toggle-group-item-2 (board)/borderTopLeftRadius
+  PASS  toggle-group-item-2 (board)/borderTopRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomLeftRadius
+  PASS  toggle-group-item-2 (board)/height
+  PASS  toggle-group-item-2 (board)/borderTopWidth
+  PASS  toggle-group-item-2 (board)/borderRightWidth
+  PASS  toggle-group-item-2 (board)/borderBottomWidth
+  PASS  toggle-group-item-2 (board)/borderLeftWidth
+  PASS  toggle-group-item-2 (board)/boxShadow
+  PASS  toggle-group-item-2 (board)/backgroundColor
+  PASS  toggle-group-item-2 (board)/color
+  PASS  toggle-group-item-3 (table)/fontSize
+  PASS  toggle-group-item-3 (table)/lineHeight
+  PASS  toggle-group-item-3 (table)/paddingTop
+  PASS  toggle-group-item-3 (table)/paddingRight
+  PASS  toggle-group-item-3 (table)/paddingBottom
+  PASS  toggle-group-item-3 (table)/paddingLeft
+  PASS  toggle-group-item-3 (table)/borderTopLeftRadius
+  PASS  toggle-group-item-3 (table)/borderTopRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomLeftRadius
+  PASS  toggle-group-item-3 (table)/height
+  PASS  toggle-group-item-3 (table)/borderTopWidth
+  PASS  toggle-group-item-3 (table)/borderRightWidth
+  PASS  toggle-group-item-3 (table)/borderBottomWidth
+  PASS  toggle-group-item-3 (table)/borderLeftWidth
+  PASS  toggle-group-item-3 (table)/boxShadow
+  PASS  toggle-group-item-3 (table)/backgroundColor
+  PASS  toggle-group-item-3 (table)/color
+  PASS  toggle-group-item-disabled/fontSize
+  PASS  toggle-group-item-disabled/lineHeight
+  PASS  toggle-group-item-disabled/paddingTop
+  PASS  toggle-group-item-disabled/paddingRight
+  PASS  toggle-group-item-disabled/paddingBottom
+  PASS  toggle-group-item-disabled/paddingLeft
+  PASS  toggle-group-item-disabled/borderTopLeftRadius
+  PASS  toggle-group-item-disabled/borderTopRightRadius
+  PASS  toggle-group-item-disabled/borderBottomRightRadius
+  PASS  toggle-group-item-disabled/borderBottomLeftRadius
+  PASS  toggle-group-item-disabled/height
+  PASS  toggle-group-item-disabled/borderTopWidth
+  PASS  toggle-group-item-disabled/borderRightWidth
+  PASS  toggle-group-item-disabled/borderBottomWidth
+  PASS  toggle-group-item-disabled/borderLeftWidth
+  PASS  toggle-group-item-disabled/boxShadow
+  PASS  toggle-group-item-disabled/backgroundColor
+  PASS  toggle-group-item-disabled/color
   PASS  card/fontSize
   PASS  card/lineHeight
   PASS  card/paddingTop
@@ -2891,6 +4319,210 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+  PASS  badge-default/fontSize
+  PASS  badge-default/lineHeight
+  PASS  badge-default/paddingTop
+  PASS  badge-default/paddingRight
+  PASS  badge-default/paddingBottom
+  PASS  badge-default/paddingLeft
+  PASS  badge-default/borderTopLeftRadius
+  PASS  badge-default/borderTopRightRadius
+  PASS  badge-default/borderBottomRightRadius
+  PASS  badge-default/borderBottomLeftRadius
+  PASS  badge-default/height
+  PASS  badge-default/borderTopWidth
+  PASS  badge-default/borderRightWidth
+  PASS  badge-default/borderBottomWidth
+  PASS  badge-default/borderLeftWidth
+  PASS  badge-default/borderTopColor
+  PASS  badge-default/borderRightColor
+  PASS  badge-default/borderBottomColor
+  PASS  badge-default/borderLeftColor
+  PASS  badge-default/boxShadow
+  PASS  badge-default/backgroundColor
+  PASS  badge-default/color
+  PASS  badge-secondary/fontSize
+  PASS  badge-secondary/lineHeight
+  PASS  badge-secondary/paddingTop
+  PASS  badge-secondary/paddingRight
+  PASS  badge-secondary/paddingBottom
+  PASS  badge-secondary/paddingLeft
+  PASS  badge-secondary/borderTopLeftRadius
+  PASS  badge-secondary/borderTopRightRadius
+  PASS  badge-secondary/borderBottomRightRadius
+  PASS  badge-secondary/borderBottomLeftRadius
+  PASS  badge-secondary/height
+  PASS  badge-secondary/borderTopWidth
+  PASS  badge-secondary/borderRightWidth
+  PASS  badge-secondary/borderBottomWidth
+  PASS  badge-secondary/borderLeftWidth
+  PASS  badge-secondary/borderTopColor
+  PASS  badge-secondary/borderRightColor
+  PASS  badge-secondary/borderBottomColor
+  PASS  badge-secondary/borderLeftColor
+  PASS  badge-secondary/boxShadow
+  PASS  badge-secondary/backgroundColor
+  PASS  badge-secondary/color
+  PASS  badge-destructive/fontSize
+  PASS  badge-destructive/lineHeight
+  PASS  badge-destructive/paddingTop
+  PASS  badge-destructive/paddingRight
+  PASS  badge-destructive/paddingBottom
+  PASS  badge-destructive/paddingLeft
+  PASS  badge-destructive/borderTopLeftRadius
+  PASS  badge-destructive/borderTopRightRadius
+  PASS  badge-destructive/borderBottomRightRadius
+  PASS  badge-destructive/borderBottomLeftRadius
+  PASS  badge-destructive/height
+  PASS  badge-destructive/borderTopWidth
+  PASS  badge-destructive/borderRightWidth
+  PASS  badge-destructive/borderBottomWidth
+  PASS  badge-destructive/borderLeftWidth
+  PASS  badge-destructive/borderTopColor
+  PASS  badge-destructive/borderRightColor
+  PASS  badge-destructive/borderBottomColor
+  PASS  badge-destructive/borderLeftColor
+  PASS  badge-destructive/boxShadow
+  PASS  badge-destructive/backgroundColor
+  PASS  badge-destructive/color
+  PASS  badge-outline/fontSize
+  PASS  badge-outline/lineHeight
+  PASS  badge-outline/paddingTop
+  PASS  badge-outline/paddingRight
+  PASS  badge-outline/paddingBottom
+  PASS  badge-outline/paddingLeft
+  PASS  badge-outline/borderTopLeftRadius
+  PASS  badge-outline/borderTopRightRadius
+  PASS  badge-outline/borderBottomRightRadius
+  PASS  badge-outline/borderBottomLeftRadius
+  PASS  badge-outline/height
+  PASS  badge-outline/borderTopWidth
+  PASS  badge-outline/borderRightWidth
+  PASS  badge-outline/borderBottomWidth
+  PASS  badge-outline/borderLeftWidth
+  PASS  badge-outline/borderTopColor
+  PASS  badge-outline/borderRightColor
+  PASS  badge-outline/borderBottomColor
+  PASS  badge-outline/borderLeftColor
+  PASS  badge-outline/boxShadow
+  PASS  badge-outline/backgroundColor
+  PASS  badge-outline/color
+  PASS  badge-ghost/fontSize
+  PASS  badge-ghost/lineHeight
+  PASS  badge-ghost/paddingTop
+  PASS  badge-ghost/paddingRight
+  PASS  badge-ghost/paddingBottom
+  PASS  badge-ghost/paddingLeft
+  PASS  badge-ghost/borderTopLeftRadius
+  PASS  badge-ghost/borderTopRightRadius
+  PASS  badge-ghost/borderBottomRightRadius
+  PASS  badge-ghost/borderBottomLeftRadius
+  PASS  badge-ghost/height
+  PASS  badge-ghost/borderTopWidth
+  PASS  badge-ghost/borderRightWidth
+  PASS  badge-ghost/borderBottomWidth
+  PASS  badge-ghost/borderLeftWidth
+  PASS  badge-ghost/borderTopColor
+  PASS  badge-ghost/borderRightColor
+  PASS  badge-ghost/borderBottomColor
+  PASS  badge-ghost/borderLeftColor
+  PASS  badge-ghost/boxShadow
+  PASS  badge-ghost/backgroundColor
+  PASS  badge-ghost/color
+  PASS  badge-link/fontSize
+  PASS  badge-link/lineHeight
+  PASS  badge-link/paddingTop
+  PASS  badge-link/paddingRight
+  PASS  badge-link/paddingBottom
+  PASS  badge-link/paddingLeft
+  PASS  badge-link/borderTopLeftRadius
+  PASS  badge-link/borderTopRightRadius
+  PASS  badge-link/borderBottomRightRadius
+  PASS  badge-link/borderBottomLeftRadius
+  PASS  badge-link/height
+  PASS  badge-link/borderTopWidth
+  PASS  badge-link/borderRightWidth
+  PASS  badge-link/borderBottomWidth
+  PASS  badge-link/borderLeftWidth
+  PASS  badge-link/borderTopColor
+  PASS  badge-link/borderRightColor
+  PASS  badge-link/borderBottomColor
+  PASS  badge-link/borderLeftColor
+  PASS  badge-link/boxShadow
+  PASS  badge-link/backgroundColor
+  PASS  badge-link/color
+  PASS  toggle-group-item-1-selected (list)/fontSize
+  PASS  toggle-group-item-1-selected (list)/lineHeight
+  PASS  toggle-group-item-1-selected (list)/paddingTop
+  PASS  toggle-group-item-1-selected (list)/paddingRight
+  PASS  toggle-group-item-1-selected (list)/paddingBottom
+  PASS  toggle-group-item-1-selected (list)/paddingLeft
+  PASS  toggle-group-item-1-selected (list)/borderTopLeftRadius
+  PASS  toggle-group-item-1-selected (list)/borderTopRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomRightRadius
+  PASS  toggle-group-item-1-selected (list)/borderBottomLeftRadius
+  PASS  toggle-group-item-1-selected (list)/height
+  PASS  toggle-group-item-1-selected (list)/borderTopWidth
+  PASS  toggle-group-item-1-selected (list)/borderRightWidth
+  PASS  toggle-group-item-1-selected (list)/borderBottomWidth
+  PASS  toggle-group-item-1-selected (list)/borderLeftWidth
+  PASS  toggle-group-item-1-selected (list)/boxShadow
+  PASS  toggle-group-item-1-selected (list)/backgroundColor
+  PASS  toggle-group-item-1-selected (list)/color
+  PASS  toggle-group-item-2 (board)/fontSize
+  PASS  toggle-group-item-2 (board)/lineHeight
+  PASS  toggle-group-item-2 (board)/paddingTop
+  PASS  toggle-group-item-2 (board)/paddingRight
+  PASS  toggle-group-item-2 (board)/paddingBottom
+  PASS  toggle-group-item-2 (board)/paddingLeft
+  PASS  toggle-group-item-2 (board)/borderTopLeftRadius
+  PASS  toggle-group-item-2 (board)/borderTopRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomRightRadius
+  PASS  toggle-group-item-2 (board)/borderBottomLeftRadius
+  PASS  toggle-group-item-2 (board)/height
+  PASS  toggle-group-item-2 (board)/borderTopWidth
+  PASS  toggle-group-item-2 (board)/borderRightWidth
+  PASS  toggle-group-item-2 (board)/borderBottomWidth
+  PASS  toggle-group-item-2 (board)/borderLeftWidth
+  PASS  toggle-group-item-2 (board)/boxShadow
+  PASS  toggle-group-item-2 (board)/backgroundColor
+  PASS  toggle-group-item-2 (board)/color
+  PASS  toggle-group-item-3 (table)/fontSize
+  PASS  toggle-group-item-3 (table)/lineHeight
+  PASS  toggle-group-item-3 (table)/paddingTop
+  PASS  toggle-group-item-3 (table)/paddingRight
+  PASS  toggle-group-item-3 (table)/paddingBottom
+  PASS  toggle-group-item-3 (table)/paddingLeft
+  PASS  toggle-group-item-3 (table)/borderTopLeftRadius
+  PASS  toggle-group-item-3 (table)/borderTopRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomRightRadius
+  PASS  toggle-group-item-3 (table)/borderBottomLeftRadius
+  PASS  toggle-group-item-3 (table)/height
+  PASS  toggle-group-item-3 (table)/borderTopWidth
+  PASS  toggle-group-item-3 (table)/borderRightWidth
+  PASS  toggle-group-item-3 (table)/borderBottomWidth
+  PASS  toggle-group-item-3 (table)/borderLeftWidth
+  PASS  toggle-group-item-3 (table)/boxShadow
+  PASS  toggle-group-item-3 (table)/backgroundColor
+  PASS  toggle-group-item-3 (table)/color
+  PASS  toggle-group-item-disabled/fontSize
+  PASS  toggle-group-item-disabled/lineHeight
+  PASS  toggle-group-item-disabled/paddingTop
+  PASS  toggle-group-item-disabled/paddingRight
+  PASS  toggle-group-item-disabled/paddingBottom
+  PASS  toggle-group-item-disabled/paddingLeft
+  PASS  toggle-group-item-disabled/borderTopLeftRadius
+  PASS  toggle-group-item-disabled/borderTopRightRadius
+  PASS  toggle-group-item-disabled/borderBottomRightRadius
+  PASS  toggle-group-item-disabled/borderBottomLeftRadius
+  PASS  toggle-group-item-disabled/height
+  PASS  toggle-group-item-disabled/borderTopWidth
+  PASS  toggle-group-item-disabled/borderRightWidth
+  PASS  toggle-group-item-disabled/borderBottomWidth
+  PASS  toggle-group-item-disabled/borderLeftWidth
+  PASS  toggle-group-item-disabled/boxShadow
+  PASS  toggle-group-item-disabled/backgroundColor
+  PASS  toggle-group-item-disabled/color
 ```
 
 ## per-case detail: wgpu backend (mikui-wgpu)

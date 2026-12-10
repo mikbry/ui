@@ -36,7 +36,7 @@ use mikui_runtime::{AppTree, Node, NodeId};
 use mikui_text::TextSystem;
 
 use crate::theme::WgpuTheme;
-use crate::types::{Color, Scene};
+use crate::types::{Color, Scene, Size};
 use crate::walker::HitTestEntry;
 
 /// Per-render outcome returned by a [`WgpuRenderable`]. The walker uses
@@ -125,6 +125,23 @@ pub struct WgpuRenderCtx<'a> {
     /// This node's left position — see [`Self::cursor_y`]'s docs, which
     /// this field mirrors on the horizontal axis.
     pub content_x: f32,
+    /// This node's own `mikui_layout::compute_layout`-computed size
+    /// (#580/#598 review follow-up) — `None` under the exact same
+    /// "overlay `Custom` node, no layout entry of its own" condition
+    /// [`Self::cursor_y`]/[`Self::content_x`]'s own docs describe, since
+    /// it comes from the very same per-node `rect` they derive their own
+    /// fallback-vs-real split from. For a `Custom` leaf this `rect`'s
+    /// size is exactly whatever `WgpuLeafMeasure::measure_custom` itself
+    /// returned — e.g. its `"slider"` arm honoring a `w-*`/`h-*` class
+    /// (`class("w-80")`) over its own prop/hardcoded-default width —
+    /// since `mikui_layout`'s leaf-size arm takes that `Measured` as
+    /// final with no separate override layered on top the way a
+    /// container's own `explicit_width_px` read gets. A custom renderer
+    /// that reads this field (rather than re-deriving its own size from
+    /// `props`/a hardcoded default independently) paints and hit-tests
+    /// at exactly what `measure_custom` already reserved, instead of
+    /// risking the two drifting apart.
+    pub resolved_size: Option<Size>,
     /// Text color inherited from the nearest ancestor `View` whose class
     /// set a `ResolvedStyle::foreground` role (`text-foreground`,
     /// `text-card-foreground`, …) — mirrors the CSS cascade `mikui-web`
@@ -267,6 +284,9 @@ impl WgpuRendererRegistry {
         registry.register(builtins::BadgeRenderer);
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
+        registry.register(builtins::ToggleRenderer);
+        registry.register(builtins::SegmentedSelectRenderer);
+        registry.register(builtins::SliderRenderer);
         registry
     }
 
@@ -355,9 +375,16 @@ pub mod builtins {
     use mikui_runtime::Node;
 
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-    use crate::components::{TooltipPlacement, TOOLTIP_GAP_PX};
-    use crate::theme::{BadgeSize, BadgeVariant, DotSize, DotVariant};
-    use crate::types::{DotAnimation, Point, Rect, Size};
+    use crate::components::{
+        TooltipPlacement, DISABLED_ALPHA_FACTOR, SEGMENTED_SELECT_HEIGHT_PX,
+        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
+        SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
+    };
+    use crate::theme::{
+        BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, SliderStyle, ToggleStyle,
+    };
+    use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
+    use crate::walker::HitTestEntry;
 
     /// Built-in `Badge` renderer. Props:
     ///
@@ -563,6 +590,409 @@ pub mod builtins {
         }
     }
 
+    /// Built-in `Toggle` renderer (#580). Unlike `Badge`/`Dot`/`Tooltip`,
+    /// this one is interactive: it registers a [`HitTestEntry`] so a click
+    /// can reach it, but — unlike every other interactive builtin — the
+    /// entry's `action` is always `None`. The real action
+    /// (`on_check_action` vs `on_uncheck_action`) depends on which way the
+    /// toggle is about to flip, which isn't known until the click lands;
+    /// `WgpuApp::fire_action` special-cases a `"toggle"` node and resolves
+    /// it through [`mikui_core::components::toggle::activate`] instead of
+    /// `click_hit.action` — the same core write-back helper
+    /// `mikui-console`'s `activate_selected` and `mikui-web`'s `onchange`
+    /// handler both call. Props:
+    ///
+    /// - `label` (string, optional) — painted to the right of the track via
+    ///   [`crate::components::toggle_with_label`]; omitted/empty paints
+    ///   only the track/thumb, identical to calling
+    ///   [`crate::components::toggle`] directly.
+    /// - `checked` (bool, default `false`)
+    /// - `disabled` (bool, default `false`) — dims the track/thumb by a
+    ///   fixed alpha factor and omits the hit entry's action (mirrors
+    ///   `render_button`'s own disabled handling).
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to `(44, 24)`
+    pub struct ToggleRenderer;
+
+    impl WgpuRenderable for ToggleRenderer {
+        fn type_name(&self) -> &str {
+            "toggle"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let checked = props
+                .get("checked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let label = props.get("label").and_then(|v| v.as_str());
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(44.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(24.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.toggle();
+            let style = if disabled {
+                dim_toggle_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+            let regions = crate::components::toggle_with_label(
+                ctx.scene,
+                rect,
+                checked,
+                label,
+                &style,
+                ctx.text_system,
+                ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+            );
+
+            ctx.hits.push(HitTestEntry {
+                rect: regions.hit_rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(regions.hit_rect.size.height * 0.5),
+                clip_rect: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`ToggleStyle`] by `factor`, mirroring
+    /// `render_button`'s own disabled treatment (#506) — geometry fields
+    /// (`track_stroke_width`, `thumb_inset`, `hit_padding`) are untouched.
+    fn dim_toggle_style(style: ToggleStyle, factor: f32) -> ToggleStyle {
+        ToggleStyle {
+            off_fill: style.off_fill.multiply_alpha(factor),
+            on_fill: style.on_fill.multiply_alpha(factor),
+            track_stroke: style.track_stroke.multiply_alpha(factor),
+            thumb_fill: style.thumb_fill.multiply_alpha(factor),
+            thumb_stroke: style.thumb_stroke.multiply_alpha(factor),
+            ..style
+        }
+    }
+
+    /// Built-in `SegmentedSelect`/"Toggle Group" renderer (#580/#598).
+    /// Like [`ToggleRenderer`], this is interactive: it registers one
+    /// [`HitTestEntry`] covering the *whole* track rather than one per
+    /// segment — multiple entries sharing this node's id would each
+    /// resolve to the same `ClickHit::node` with no way to tell them
+    /// apart, so `dispatch_custom_click`
+    /// (`crate::pointer::dispatch_custom_click`) instead works out which
+    /// segment the release landed on from the one entry's `rect` and the
+    /// release cursor, exactly like `mikui_core::components::
+    /// segmented_select::select`'s own index parameter expects. The
+    /// entry's `action` is always `None` for the same reason `Toggle`'s
+    /// is: the real action (if any `option_actions[i]` was registered)
+    /// isn't known until the click lands. Props:
+    ///
+    /// - `options` (array of string, required) — segment labels
+    /// - `selected` (number, default `0`)
+    /// - `disabled` (bool, default `false`)
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width` (number, optional) — defaults to
+    ///   `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX`
+    /// - `height` (number, optional) — defaults to
+    ///   `SEGMENTED_SELECT_HEIGHT_PX`
+    pub struct SegmentedSelectRenderer;
+
+    impl WgpuRenderable for SegmentedSelectRenderer {
+        fn type_name(&self) -> &str {
+            "segmented_select"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let options: Vec<String> = props
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let default_width = options.len().max(1) as f32 * SEGMENTED_SELECT_SEGMENT_WIDTH_PX;
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(default_width);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(SEGMENTED_SELECT_HEIGHT_PX);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.segmented_select();
+            let style = if disabled {
+                dim_segmented_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+
+            let labels: Vec<&str> = options.iter().map(String::as_str).collect();
+            // `PanelLayout<usize>` is a scratch value here, not this
+            // module's own hit-testing mechanism — see this renderer's
+            // own doc for why one whole-track `HitTestEntry` is what
+            // actually gets pushed below instead.
+            let mut scratch_layout: PanelLayout<usize> = PanelLayout::default();
+            crate::components::segmented_select(
+                ctx.scene,
+                &mut scratch_layout,
+                rect,
+                &labels,
+                selected,
+                &style,
+                |i| i,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.track_corner_radius),
+                clip_rect: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Slider` renderer (#580/#598). Like [`ToggleRenderer`]/
+    /// [`SegmentedSelectRenderer`], this is interactive: it registers one
+    /// [`HitTestEntry`] (widened to the thumb's full visual extent at
+    /// either end — see its own `value_rect` doc) with `action:
+    /// None` — a `Slider` has no action to fire at all (see
+    /// `mikui_core::components::Slider`'s own doc), so unlike
+    /// `SegmentedSelect` there is no later-resolved action to leave `None`
+    /// *for*, only ever a value write-back through `WgpuApp::
+    /// begin_slider_drag`/`update_slider_drag` (press-and-hold drag) or
+    /// `pointer::dispatch_custom_click`'s `"slider"` arm (click-to-
+    /// position, also what `mikui-web`'s canvas mode gets, since it has
+    /// no drag-tracking of its own yet). Props:
+    ///
+    /// - `min`, `max`, `step`, `value` (number) — see
+    ///   `mikui_core::components::Slider`'s own doc
+    /// - `disabled` (bool, default `false`)
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width` (number, optional) — defaults to `SLIDER_WIDTH_PX`,
+    ///   unless `ctx.resolved_size` (the real layout-allocated size,
+    ///   which already honors a `w-80`-style class — see
+    ///   `WgpuLeafMeasure::measure_custom`'s `"slider"` arm) overrides it
+    ///   (#580/#598 review follow-up)
+    /// - `height` (number, optional) — defaults to `SLIDER_HEIGHT_PX`,
+    ///   same `ctx.resolved_size` priority as `width` above
+    pub struct SliderRenderer;
+
+    impl WgpuRenderable for SliderRenderer {
+        fn type_name(&self) -> &str {
+            "slider"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+            let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let fraction = if max > min {
+                ((value - min) / (max - min)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            // #580/#598 review follow-up: `ctx.resolved_size` — this
+            // node's own `mikui_layout`-computed size, which already
+            // reflects whatever `WgpuLeafMeasure::measure_custom`'s own
+            // `"slider"` arm resolved a `w-*`/`h-*` class to — takes
+            // priority over the `width`/`height` props below. Before this
+            // fix, this renderer re-derived its own size from `props`/a
+            // hardcoded default independently of layout, so a class like
+            // `w-80` (which never touches `props`) painted/hit-tested a
+            // narrower box than what was actually reserved. `None` only
+            // for an overlay `Custom` node with no layout entry of its
+            // own (see `ctx.resolved_size`'s own doc) — the
+            // props/hardcoded-default fallback chain below is unchanged
+            // for that case.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(SLIDER_WIDTH_PX);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(SLIDER_HEIGHT_PX);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+
+            let style = ctx.theme.slider();
+            let style = if disabled {
+                dim_slider_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+
+            // `components::slider` paints its `track_rect` argument at
+            // full height (a thin track with a larger thumb overlapping
+            // it, not a track as tall as the whole hit box) — center a
+            // thin `SLIDER_TRACK_HEIGHT_PX`-tall track inside the
+            // `height`-tall box `measure_custom` reserved, the same
+            // "track rect is a sub-rect of the measured box" shape
+            // `ToggleRenderer`'s own box-vs-track split already uses.
+            let track_rect = Rect::new(
+                Point::new(x, y + (height - SLIDER_TRACK_HEIGHT_PX) * 0.5),
+                Size::new(width, SLIDER_TRACK_HEIGHT_PX),
+            );
+
+            let regions = crate::components::slider(ctx.scene, track_rect, fraction, &style);
+
+            // The thumb's own paint position (`components::slider`'s
+            // `thumb_center_x = track_rect.origin.x + track_rect.size.width
+            // * fraction`) puts its center exactly on the track's edge at
+            // fraction 0.0/1.0, so half its diameter overhangs the track
+            // on either side — `regions.hit_rect` is track-width, not
+            // thumb-width, so a press on the *visible* far half of an
+            // at-the-end thumb used to land outside it entirely and
+            // register no hit (#580/#598 review follow-up). Widen `rect` by that same
+            // half-diameter on both sides so the full visible thumb is
+            // always reachable, at every fraction. `value_rect` keeps
+            // `track_rect`'s own, unwidened geometry — see its own doc on
+            // `HitTestEntry` for why: `rect` is also what
+            // `pointer::dispatch_custom_click` would otherwise measure the
+            // resulting *value* against, and widening that too would shift
+            // every click's fraction, not just ones landing in the
+            // overhang.
+            let thumb_overhang = style.thumb_diameter * 0.5;
+            let touch_rect = Rect::new(
+                Point::new(
+                    regions.hit_rect.origin.x - thumb_overhang,
+                    regions.hit_rect.origin.y,
+                ),
+                Size::new(
+                    regions.hit_rect.size.width + style.thumb_diameter,
+                    regions.hit_rect.size.height,
+                ),
+            );
+
+            ctx.hits.push(HitTestEntry {
+                rect: touch_rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.track_corner_radius),
+                clip_rect: None,
+                value_rect: Some(track_rect),
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`SliderStyle`] by `factor`, mirroring
+    /// [`dim_toggle_style`]'s own disabled treatment — geometry fields
+    /// (`track_stroke_width`, `track_corner_radius`, `thumb_diameter`,
+    /// `hit_padding`) are untouched.
+    fn dim_slider_style(style: SliderStyle, factor: f32) -> SliderStyle {
+        SliderStyle {
+            track_fill: style.track_fill.multiply_alpha(factor),
+            track_stroke: style.track_stroke.multiply_alpha(factor),
+            filled_fill: style.filled_fill.multiply_alpha(factor),
+            thumb_fill: style.thumb_fill.multiply_alpha(factor),
+            thumb_stroke: style.thumb_stroke.multiply_alpha(factor),
+            ..style
+        }
+    }
+
+    /// Dim every color in a [`SegmentedStyle`] by `factor`, mirroring
+    /// [`dim_toggle_style`]'s own disabled treatment — geometry fields
+    /// (`track_stroke_width`, `track_corner_radius`, `highlight_inset`,
+    /// `segment_corner_radius`) are untouched.
+    fn dim_segmented_style(style: SegmentedStyle, factor: f32) -> SegmentedStyle {
+        SegmentedStyle {
+            track_fill: style.track_fill.multiply_alpha(factor),
+            track_stroke: style.track_stroke.multiply_alpha(factor),
+            highlight_fill: style.highlight_fill.multiply_alpha(factor),
+            label_idle: style.label_idle.multiply_alpha(factor),
+            label_active: style.label_active.multiply_alpha(factor),
+            ..style
+        }
+    }
+
     fn tooltip_placement(s: Option<&str>) -> TooltipPlacement {
         match s.unwrap_or("top") {
             "bottom" => TooltipPlacement::Bottom,
@@ -631,6 +1061,7 @@ mod tests {
         assert!(registry.has_renderer_for("badge"));
         assert!(registry.has_renderer_for("dot"));
         assert!(registry.has_renderer_for("tooltip"));
+        assert!(registry.has_renderer_for("toggle"));
         assert!(!registry.has_renderer_for("anything-else"));
         assert!(!registry.has_fallback());
     }
@@ -718,6 +1149,7 @@ mod tests {
             viewport_width: 100.0,
             cursor_y: 0.0,
             content_x: 0.0,
+            resolved_size: None,
             current_foreground: theme.body_style().color,
             current_background: Color {
                 a: 1.0,
@@ -797,6 +1229,7 @@ mod tests {
             viewport_width: 100.0,
             cursor_y: 0.0,
             content_x: 0.0,
+            resolved_size: None,
             current_foreground: theme.body_style().color,
             current_background: Color {
                 a: 1.0,
@@ -861,6 +1294,7 @@ mod tests {
             viewport_width: 400.0,
             cursor_y: 10.0,
             content_x: 0.0,
+            resolved_size: None,
             current_foreground: theme.body_style().color,
             current_background: Color {
                 a: 1.0,
@@ -994,6 +1428,432 @@ mod tests {
             scene_flow.primitives, scene_overlay.primitives,
             "overlay must change layout bookkeeping only, not what's painted"
         );
+    }
+
+    // ---- #580: Toggle paints a track+thumb and registers a hit entry ----
+
+    #[test]
+    fn toggle_renderer_registers_a_hit_entry_with_no_fixed_action() {
+        // The real action depends on which way the toggle is about to
+        // flip, which isn't known until a click actually lands — see
+        // `ToggleRenderer`'s own doc. `WgpuApp::fire_action` resolves it
+        // dynamically instead of reading it off the hit entry.
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "toggle");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "checked": true, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("toggle", &node, &props, &mut ctx)
+            .expect("toggle dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(hits.len(), 1, "toggle must register exactly one hit entry");
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert!(
+            scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Quad(_))),
+            "toggle must paint at least the track and thumb quads"
+        );
+        assert_eq!(
+            cursor_y, 34.0,
+            "toggle must advance the cursor past itself (y + default height 24)"
+        );
+    }
+
+    #[test]
+    fn toggle_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "toggle");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "checked": false, "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("toggle", &node, &props, &mut ctx)
+            .expect("toggle dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled toggle's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn toggle_renderer_paints_a_non_empty_label_and_widens_its_hit_entry() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "toggle");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+
+        let mut unlabeled_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut unlabeled_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut unlabeled_scene,
+                &theme,
+                &mut unlabeled_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node(
+                    "toggle",
+                    &node,
+                    &serde_json::json!({ "checked": true }),
+                    &mut ctx,
+                )
+                .expect("toggle dispatch ok");
+        }
+
+        let mut labeled_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut labeled_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut labeled_scene,
+                &theme,
+                &mut labeled_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node(
+                    "toggle",
+                    &node,
+                    &serde_json::json!({ "checked": true, "label": "Airplane Mode" }),
+                    &mut ctx,
+                )
+                .expect("toggle dispatch ok");
+        }
+
+        assert!(
+            labeled_scene.primitives.iter().any(
+                |p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Airplane Mode")
+            ),
+            "a non-empty label prop must be painted"
+        );
+        assert!(
+            labeled_hits[0].rect.size.width > unlabeled_hits[0].rect.size.width,
+            "a labeled toggle's hit entry must widen to cover the label too"
+        );
+    }
+
+    // ---- #580/#598: SegmentedSelect paints a track+segments and
+    // registers a single whole-track hit entry ----
+
+    #[test]
+    fn segmented_select_renderer_registers_one_whole_track_hit_entry_with_no_fixed_action() {
+        // Unlike one-entry-per-segment, a single whole-track entry is
+        // what `dispatch_custom_click` expects to compute the clicked
+        // segment's index from (see its own doc).
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "segmented_select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["EN", "FR", "DE"], "selected": 1, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("segmented_select", &node, &props, &mut ctx)
+            .expect("segmented_select dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "segmented_select must register exactly one whole-track hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect.size.width,
+            3.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+            "default width must cover every option"
+        );
+        assert!(
+            scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Quad(_))),
+            "segmented_select must paint the track and highlight quads"
+        );
+        for label in ["EN", "FR", "DE"] {
+            assert!(
+                scene
+                    .primitives
+                    .iter()
+                    .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == label)),
+                "every option label must be painted, missing {label:?}"
+            );
+        }
+        assert_eq!(
+            cursor_y,
+            10.0 + crate::components::SEGMENTED_SELECT_HEIGHT_PX,
+            "segmented_select must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn segmented_select_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "segmented_select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["A", "B"], "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("segmented_select", &node, &props, &mut ctx)
+            .expect("segmented_select dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled segmented_select's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn slider_renderer_registers_one_whole_track_hit_entry_matching_the_measured_box() {
+        // #580/#598 review: `components::slider`'s `track_rect` argument
+        // is painted at *full* height (a thin track with a larger thumb
+        // overlapping it, not a track as tall as the whole hit box) —
+        // the renderer must center a thin `SLIDER_TRACK_HEIGHT_PX` track
+        // inside the `height`-tall box, so the resulting hit entry's
+        // vertical extent (`track_rect` height + `SliderStyle::hit_padding`
+        // on both sides) lands exactly on the box `measure_custom`
+        // reserved, neither overflowing into neighbouring rows nor
+        // leaving dead space a click can't land in. #580/#598 review follow-up: the
+        // *horizontal* extent is wider than that box by the thumb's own
+        // overhang at each end (see `HitTestEntry::value_rect`'s doc) —
+        // `value_rect` carries the box's own unwidened track geometry so
+        // `dispatch_custom_click`'s value math is unaffected by that
+        // widening.
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "slider");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props =
+            serde_json::json!({ "min": 0.0, "max": 10.0, "value": 5.0, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("slider", &node, &props, &mut ctx)
+            .expect("slider dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "slider must register exactly one whole-track hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None, "a slider never has an action to fire");
+        assert!(!hits[0].disabled);
+        let thumb_overhang = theme.slider().thumb_diameter * 0.5;
+        assert_eq!(
+            hits[0].rect,
+            crate::types::Rect::new(
+                crate::types::Point::new(5.0 - thumb_overhang, 10.0),
+                Size::new(
+                    crate::components::SLIDER_WIDTH_PX + thumb_overhang * 2.0,
+                    crate::components::SLIDER_HEIGHT_PX
+                )
+            ),
+            "the hit rect must match the box measure_custom reserved, widened to the \
+             thumb's own overhang on each side"
+        );
+        assert_eq!(
+            hits[0].value_rect,
+            Some(crate::types::Rect::new(
+                crate::types::Point::new(5.0, 18.0),
+                Size::new(
+                    crate::components::SLIDER_WIDTH_PX,
+                    crate::components::SLIDER_TRACK_HEIGHT_PX
+                )
+            )),
+            "value_rect must carry the unwidened track geometry, not the widened hit rect"
+        );
+        assert!(
+            scene.primitives.iter().any(|p| matches!(
+                p,
+                crate::types::Primitive::Quad(q)
+                    if (q.rect.size.height - crate::components::SLIDER_TRACK_HEIGHT_PX).abs() < 0.01
+            )),
+            "the painted track quad must be the thin SLIDER_TRACK_HEIGHT_PX, \
+             not the full hit-box height"
+        );
+        assert_eq!(
+            cursor_y,
+            10.0 + crate::components::SLIDER_HEIGHT_PX,
+            "slider must advance the cursor past itself"
+        );
+    }
+
+    #[test]
+    fn slider_at_max_hit_tests_the_thumbs_overhanging_half_and_still_resolves_the_real_value() {
+        // #580/#598 review follow-up repro: pressing inside the visible right half of a
+        // max-position thumb used to produce no hit at all, since the old
+        // `hit_rect` was exactly track-width (never wider, to include the
+        // thumb's own overhang) — making the far half of an at-the-end
+        // thumb permanently undraggable. Drives the actual
+        // `hit_test`/`dispatch_custom_click` pair a real press/drag uses
+        // (not just inspecting the pushed `HitTestEntry` fields in
+        // isolation, like the test just above), at a cursor position past
+        // the *old*, unwidened right edge but still within the thumb's
+        // real painted circle.
+        // Built through the real `mikui_core::components::Slider` (not
+        // `dummy_custom_node`'s empty props), since `dispatch_custom_click`
+        // writes the resolved value back through the *tree* node's own
+        // min/max/step/value — this test needs those to actually be
+        // 0..=10, not whatever `dummy_custom_node` leaves them as.
+        let mut core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Slider::new()
+                .min(0.0)
+                .max(10.0)
+                .value(10.0),
+        );
+        let node_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let tree = core.tree_mut();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props =
+            serde_json::json!({ "min": 0.0, "max": 10.0, "value": 10.0, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(tree, &registry, &mut scene, &theme, &mut hits, &text_system);
+        registry
+            .render_custom_node("slider", &node, &props, &mut ctx)
+            .expect("slider dispatch ok");
+
+        // The track's own right edge sits at x = 5.0 + SLIDER_WIDTH_PX =
+        // 205.0; a thumb at fraction 1.0 is centered exactly there, so its
+        // visible right edge reaches 205.0 + thumb_diameter * 0.5. Press a
+        // few pixels inside that, comfortably past the old track-only
+        // bound but still on the painted thumb.
+        let press_x = 205.0 + theme.slider().thumb_diameter * 0.25;
+        let press =
+            crate::types::Point::new(press_x, 10.0 + crate::components::SLIDER_HEIGHT_PX * 0.5);
+
+        let click = crate::pointer::hit_test(&hits, press)
+            .expect("a press on the thumb's own visible overhang must register a hit");
+        assert_eq!(click.node, node_id);
+
+        let value_rect = click.value_rect.unwrap_or(click.rect);
+        crate::pointer::dispatch_custom_click(core.tree_mut(), click.node, value_rect, press);
+        let mikui_runtime::NodeKind::Custom { props, .. } = &core.tree().get(node_id).unwrap().kind
+        else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["value"],
+            serde_json::json!(10.0),
+            "a press past the track's own right edge must still clamp to the real max, \
+             not drift past it just because the hit rect was widened to reach the thumb"
+        );
+    }
+
+    #[test]
+    fn slider_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "slider");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "min": 0.0, "max": 10.0, "value": 5.0, "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("slider", &node, &props, &mut ctx)
+            .expect("slider dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled slider's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
     }
 
     // ---- #192: Tooltip renders only when visible, floats over layout ----

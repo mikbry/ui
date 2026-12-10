@@ -255,6 +255,36 @@ fn render_node(
         NodeKind::Button(b) => render_button(tree, node, b, document, owner)?,
         NodeKind::TextField(f) => render_text_field(node, f, document, owner)?,
         NodeKind::Image(img) => render_image(node, img, document)?,
+        // `"badge"` (#580) is special-cased here, before the registry
+        // dispatch below, for the same reason `render_button`/`render_image`
+        // are hard-wired rather than going through `WebRendererRegistry`:
+        // this closure needs `node` itself (to merge the author's own
+        // `class`, matching `.card`/`.scroll-area`'s "preserve user classes"
+        // treatment above) which `CustomWebRenderable::render_custom`'s
+        // public signature does not carry. It is still a plain
+        // `NodeKind::Custom` node on the wire — `mikui_core::components::
+        // Badge` lowers to the exact same `"badge"` schema
+        // `mikui_wgpu::bridge::builtins::BadgeRenderer` already parses
+        // (#192), so this is `mikui-web`'s half of #580, not a new schema.
+        NodeKind::Custom { type_name, props } if type_name == "badge" => {
+            render_badge(node, props, document)?
+        }
+        // `"toggle"` (#580) is special-cased for the same reason `"badge"`
+        // above is, plus one more: unlike `Badge`, it needs `id` and
+        // `owner` to install an `onchange` handler that writes back to
+        // *this exact* tree (the same `'static` closure-capture story
+        // `render_button`'s own `onclick` doc comment explains in full).
+        NodeKind::Custom { type_name, props } if type_name == "toggle" => {
+            render_toggle(node, id, props, document, owner)?
+        }
+        // `"slider"`/`"segmented_select"` (#580/#598) are special-cased for
+        // the same `id`/`owner` reason `"toggle"` above is.
+        NodeKind::Custom { type_name, props } if type_name == "slider" => {
+            render_slider(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
+            render_segmented_select(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -263,6 +293,462 @@ fn render_node(
         }
     };
     Ok(element)
+}
+
+/// Render a `"badge"` `NodeKind::Custom` node (#580) as a `<span>` carrying
+/// semantic class names — `badge badge-{variant}[ badge-sm]`, mirroring the
+/// `.btn`/`.btn-{variant}` convention [`render_button`] already
+/// establishes. Like `Button`'s own variant colors, the actual chrome is an
+/// application-level CSS concern (see `examples/shadcn-parity/mikui.css`'s
+/// `.btn-primary` etc.) rather than something `DEFAULT_COMPONENT_CSS`
+/// ships — `crates/web/styles.css` only carries *structural* opt-in
+/// defaults (`.card`, `.text-field`, …), never per-variant color recipes.
+/// A badge has no children (same leaf shape as `mikui_wgpu::components::
+/// badge`), so this never recurses.
+fn render_badge(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    let label = props
+        .get("label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("badge");
+    let variant = props
+        .get("variant")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    let size = props
+        .get("size")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+
+    let variant_class = match variant {
+        "destructive" => "badge-destructive",
+        "outline" => "badge-outline",
+        "secondary" => "badge-secondary",
+        "ghost" => "badge-ghost",
+        "link" => "badge-link",
+        // Unknown variant strings fall back to "default", mirroring
+        // `mikui_wgpu::bridge::builtins::badge_variant`'s own fallback.
+        _ => "badge-default",
+    };
+
+    let mut class = format!("badge {variant_class}");
+    if size == "sm" {
+        class.push_str(" badge-sm");
+    }
+    if !node.class.raw().is_empty() {
+        class.push(' ');
+        class.push_str(node.class.raw());
+    }
+
+    let el = document.create_element("span")?;
+    el.set_class_name(&class);
+    el.set_text_content(Some(label));
+    Ok(el)
+}
+
+/// Render a `"toggle"` `NodeKind::Custom` node (#580) as a real
+/// `<input type="checkbox" role="switch">`, labeled `<label>` wrapper.
+///
+/// Unlike every other backend's activation path (console Space/Enter,
+/// `mikui-wgpu`'s click dispatch), this one leans on the *browser's own*
+/// native checkbox click-to-flip semantics — the same choice this crate
+/// already makes for `TextField`'s typing and `ScrollArea`'s scrolling —
+/// rather than replaying the click through `mikui_core::headless::Toggle`
+/// by hand. The `onchange` handler still calls `mikui_core::components::
+/// toggle::activate` (via [`sync_toggle`]) so the tree's own `checked` prop
+/// and `on_change` firing go through the *same* single write-back path
+/// every other backend uses — it's how the native click gets reflected
+/// back into the tree, not a second implementation of the flip itself
+/// (`activate`'s flip and the browser's native toggle agree by
+/// construction: both start from the same `checked` value).
+fn render_toggle(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let checked = props
+        .get("checked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let wrapper = document.create_element("label")?;
+    let class = if node.class.raw().is_empty() {
+        "toggle".to_string()
+    } else {
+        format!("toggle {}", node.class.raw())
+    };
+    wrapper.set_class_name(&class);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("checkbox");
+    input.set_class_name("toggle-input");
+    input.set_checked(checked);
+    input.set_disabled(disabled);
+    // shadcn's `Switch` is semantically a switch, not a plain checkbox.
+    input.set_attribute("role", "switch")?;
+
+    // Same "no handler installed on a disabled control" choice
+    // `render_button` makes — native `disabled` already suppresses the
+    // click/change event entirely.
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_toggle(&owner, node_index, node_generation);
+        }) as Box<dyn FnMut(_)>);
+        input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+        onchange.forget();
+    }
+
+    wrapper.append_child(&input)?;
+    if !label.is_empty() {
+        let text = document.create_element("span")?;
+        text.set_class_name("toggle-label");
+        text.set_text_content(Some(label));
+        wrapper.append_child(&text)?;
+    }
+    Ok(wrapper)
+}
+
+/// Drive `mikui_core::components::toggle::activate` for the `"toggle"`
+/// node at `(index, generation)` in `owner`, then fire whichever action it
+/// returns — the `onchange` half of [`render_toggle`]'s write-back,
+/// mirroring [`fire_action`]'s own per-mount `owner` clone and the same
+/// `'static` closure-capture reason (#305) [`sync_text_field`] documents.
+fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
+    let id = NodeId::from_raw(index, generation);
+    let action = mikui_core::components::toggle::activate(&mut owner.borrow_mut(), id);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
+}
+
+/// Render a `"slider"` `NodeKind::Custom` node (#580/#598) as a real
+/// `<input type="range">`.
+///
+/// Leans on the browser's own native range-slider click/drag pointer
+/// handling — the same "native primitive" choice [`render_toggle`] makes
+/// for `checkbox`/`switch` — rather than replaying pointer events through
+/// `mikui_core::headless::Slider` by hand. Listens on `oninput` (fires on
+/// every drag tick), not `onchange` (fires once on release): `Slider` has
+/// no `on_change`/action to fire at all (see `mikui_core::components::
+/// Slider`'s own doc), so there is nothing a release-only listener would
+/// buy over a live one — a live `oninput` keeps the tree's own `value`
+/// prop (what a sibling reading the `NodeId` back would see) from lagging
+/// a whole drag behind what the user is already looking at on screen.
+/// Keyboard handling is *not* left to the browser (see the `onkeydown`
+/// listener below) — `step="any"` always being in effect leaves the
+/// browser with no real grid to step by on its own, so every keypress is
+/// replayed through core's own entry points instead.
+fn render_slider(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    // `mikui_core::headless::Slider` stores everything as `f32` — read
+    // back and cast to `f32` *before* formatting for the native element,
+    // not just `.as_f64()`: `serde_json::json!(f32_value)` widens to
+    // `f64` with that `f32`'s own binary noise along for the ride (e.g.
+    // `0.1_f32` widens to `0.10000000149011612_f64`), and formatting that
+    // noisy `f64` directly into `min`/`max`/`value` would carry it into
+    // the DOM. `f32`'s `Display` always produces the shortest decimal that
+    // round-trips back to the same `f32` (`0.1_f32.to_string()` is exactly
+    // `"0.1"`), which is what the native element needs to agree with
+    // core's. `step` itself is never read here any more — see the
+    // `input.set_step("any")` call below for why.
+    let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+    let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("range");
+    let class = if node.class.raw().is_empty() {
+        "slider".to_string()
+    } else {
+        format!("slider {}", node.class.raw())
+    };
+    input.set_class_name(&class);
+    input.set_min(&min.to_string());
+    input.set_max(&max.to_string());
+    // Always `"any"`, never the real `step` — see this function's own doc
+    // above the (now unconditional) `onkeydown` handler below for why: the
+    // alternative (classifying a grid as "even" and trusting the native
+    // `step` only then) was a tolerance heuristic over `f32` arithmetic,
+    // and #598 review round 2 found a real `min`/`max`/`step` triple it
+    // misclassified (min=0, max=10.0005, step=1 — gap 0.0005 under the
+    // 1e-3 tolerance, so wrongly "aligned"). Driving every interaction
+    // through `mikui_core::headless::Slider`'s own snapping unconditionally
+    // (this input's `step` never constrains anything; `oninput`/
+    // `onkeydown` below do all the real discretization) has no
+    // classification to get wrong.
+    input.set_step("any");
+    input.set_value(&value.to_string());
+    input.set_disabled(disabled);
+
+    // Same "no handler installed on a disabled control" choice
+    // `render_toggle` makes.
+    if !disabled {
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let owner_for_input = Rc::clone(owner);
+        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            let Ok(dragged_value) = input.value().parse::<f64>() else {
+                return;
+            };
+            sync_slider(
+                &owner_for_input,
+                node_index,
+                node_generation,
+                &input,
+                dragged_value,
+            );
+        }) as Box<dyn FnMut(_)>);
+        input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
+        oninput.forget();
+
+        // With `step="any"` always in effect now (see above), the
+        // browser's own arrow/Home/End/PageUp/PageDown handling no longer
+        // agrees with `mikui_core::headless::Slider`'s real step — its
+        // fallback granularity for an unstepped range is an
+        // implementation-defined guess, not `step`, so left alone it can
+        // get keyboard users stuck re-landing on the same snapped value
+        // every press. Replay the same keys through core's own entry
+        // points instead, exactly as every other backend's keyboard path
+        // already does, and reflect the result back into the control
+        // ourselves — installed unconditionally (not gated on whether the
+        // grid happens to already line up evenly), the same reasoning
+        // `step="any"` above is now set unconditionally for.
+        let owner = Rc::clone(owner);
+        let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            let id = NodeId::from_raw(node_index, node_generation);
+            let mut tree = owner.borrow_mut();
+            match event.key().as_str() {
+                "ArrowRight" | "ArrowUp" => {
+                    mikui_core::components::slider::increment(&mut tree, id)
+                }
+                "ArrowLeft" | "ArrowDown" => {
+                    mikui_core::components::slider::decrement(&mut tree, id)
+                }
+                "PageUp" => mikui_core::components::slider::page_increment(&mut tree, id),
+                "PageDown" => mikui_core::components::slider::page_decrement(&mut tree, id),
+                "Home" => mikui_core::components::slider::jump_to_min(&mut tree, id),
+                "End" => mikui_core::components::slider::jump_to_max(&mut tree, id),
+                _ => return,
+            }
+            event.prevent_default();
+            let Some(node) = tree.get(id) else {
+                return;
+            };
+            let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
+                return;
+            };
+            let Some(new_value) = props
+                .get("value")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+            else {
+                return;
+            };
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            input.set_value(&new_value.to_string());
+        }) as Box<dyn FnMut(_)>);
+        input.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
+        onkeydown.forget();
+    }
+
+    Ok(input.into())
+}
+
+/// Drive `mikui_core::components::slider::set_value` for the `"slider"`
+/// node at `(index, generation)` in `owner` — the `oninput` half of
+/// [`render_slider`]'s write-back. No action to fire (unlike
+/// [`sync_toggle`]/[`sync_segmented_select`]): `Slider` has no
+/// `on_change` at all.
+fn sync_slider(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    input: &web_sys::HtmlInputElement,
+    dragged_value: f64,
+) {
+    let id = NodeId::from_raw(index, generation);
+    mikui_core::components::slider::set_value(&mut owner.borrow_mut(), id, dragged_value as f32);
+
+    // `set_value` just snapped `dragged_value` through `mikui_core::
+    // headless::Slider::snap` and wrote the *authoritative* result back
+    // into the tree's own `value` prop — not necessarily `dragged_value`
+    // itself (every value this headless type ever stores is already
+    // grid-aligned except possibly `min`/`max`, by that function's own
+    // design). Read it back and reflect it into the native control: with
+    // `step="any"` always in effect now (see `render_slider`'s own doc),
+    // `input.value()` is otherwise the *raw*, continuous position the
+    // pointer landed on, not the discretized one the rest of the
+    // application now considers this slider's value — e.g. one real-world
+    // drag tick can land between two step points, which `oninput` must
+    // still visibly snap to one of them, the same as a native
+    // step-constrained input would (just computed by us, not the browser,
+    // now that the native `step` never does any grid-snapping at all).
+    let tree = owner.borrow();
+    let Some(node) = tree.get(id) else {
+        return;
+    };
+    let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
+        return;
+    };
+    let authoritative_value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    input.set_value(&authoritative_value.to_string());
+}
+
+/// Render a `"segmented_select"` `NodeKind::Custom` node (#580/#598) as a
+/// `role="radiogroup"` of `role="radio"` buttons — one per option,
+/// `aria-checked` on the selected one — the W3C APG single-select
+/// "radio group" pattern, matching the exactly-one-selected semantics
+/// `mikui_core::headless::SegmentedSelect` already enforces (unlike a
+/// multi-select `aria-pressed` toggle-button group). Click-driven only
+/// (no arrow-key roving tabindex yet), same scope `render_toggle`'s
+/// click-only web wiring keeps.
+///
+/// `mikui-web`'s DOM mode has no tree-driven re-render yet (`Mikui::run`'s
+/// own module doc: "full re-render is a Sprint 5+ follow-up") — unlike
+/// `render_toggle`'s native checkbox, which flips its own `checked` state
+/// without any help, a `role="radio"` button has no native checked state
+/// of its own. So each option's `onclick` updates every sibling's
+/// `aria-checked` directly (via the shared `buttons` list below) rather
+/// than relying on a redraw that doesn't happen yet — the new value is
+/// always just the clicked option's own index, since `segmented_select::
+/// select` always writes the exact index it's given (clamped, but every
+/// index here is already in range).
+fn render_segmented_select(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let options: Vec<String> = props
+        .get("options")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let group = document.create_element("div")?;
+    let class = if node.class.raw().is_empty() {
+        "segmented-select".to_string()
+    } else {
+        format!("segmented-select {}", node.class.raw())
+    };
+    group.set_class_name(&class);
+    group.set_attribute("role", "radiogroup")?;
+
+    let mut buttons = Vec::with_capacity(options.len());
+    for (option_index, option) in options.iter().enumerate() {
+        let button = document
+            .create_element("button")?
+            .dyn_into::<web_sys::HtmlButtonElement>()?;
+        button.set_type("button");
+        button.set_class_name("segmented-select-option");
+        button.set_text_content(Some(option));
+        button.set_attribute("role", "radio")?;
+        button.set_attribute(
+            "aria-checked",
+            if option_index == selected {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
+        button.set_disabled(disabled);
+        group.append_child(&button)?;
+        buttons.push(button);
+    }
+
+    if !disabled {
+        let buttons = Rc::new(buttons);
+        for (option_index, button) in buttons.iter().enumerate() {
+            let owner = Rc::clone(owner);
+            let buttons = Rc::clone(&buttons);
+            let node_index = id.index();
+            let node_generation = id.generation();
+            let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                sync_segmented_select(&owner, node_index, node_generation, option_index);
+                for (i, sibling) in buttons.iter().enumerate() {
+                    let checked = if i == option_index { "true" } else { "false" };
+                    let _ = sibling.set_attribute("aria-checked", checked);
+                }
+            }) as Box<dyn FnMut(_)>);
+            button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
+            onclick.forget();
+        }
+    }
+
+    Ok(group)
+}
+
+/// Drive `mikui_core::components::segmented_select::select` for the
+/// `"segmented_select"` node at `(index, generation)` in `owner`, then
+/// fire whichever action it returns — the `onclick` half of
+/// [`render_segmented_select`]'s write-back, mirroring [`sync_toggle`].
+/// The visual `aria-checked` update is the caller's own responsibility
+/// (see [`render_segmented_select`]'s doc for why) — this only drives the
+/// tree write-back and action firing.
+fn sync_segmented_select(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    option_index: usize,
+) {
+    let id = NodeId::from_raw(index, generation);
+    let action =
+        mikui_core::components::segmented_select::select(&mut owner.borrow_mut(), id, option_index);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
 }
 
 fn render_button(

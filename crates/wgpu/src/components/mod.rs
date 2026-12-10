@@ -118,13 +118,21 @@ pub use panel::{glass_panel, panel, titled_panel};
 pub use progress_bar::progress_bar;
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;
-pub use segmented_select::segmented_select;
-pub use slider::{slider, slider_with_label, SliderRegions};
+pub use segmented_select::{
+    segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
+    SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+};
+pub use slider::{
+    fraction_at as slider_fraction_at, slider, slider_with_label, SliderRegions,
+    DEFAULT_HEIGHT_PX as SLIDER_HEIGHT_PX, DEFAULT_TRACK_HEIGHT_PX as SLIDER_TRACK_HEIGHT_PX,
+    DEFAULT_WIDTH_PX as SLIDER_WIDTH_PX,
+};
 pub use swatch::swatch;
 pub use text::{heading, label, text};
 pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
 };
 pub use toast::{toast_history, toast_stack};
-pub use toggle::{toggle, ToggleRegions};
+pub(crate) use toggle::measure_label_width;
+pub use toggle::{toggle, toggle_with_label, ToggleRegions, TOGGLE_LABEL_GAP_PX};
 pub use tooltip::{tooltip, tooltip_rect, TooltipPlacement, TOOLTIP_GAP_PX};

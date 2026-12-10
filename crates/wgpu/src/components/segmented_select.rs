@@ -29,6 +29,18 @@ use crate::types::{
 
 use super::label;
 
+/// Default per-segment width `bridge::builtins::SegmentedSelectRenderer`
+/// uses to size the whole track's default width (`option_count *
+/// SEGMENT_WIDTH_PX`) when no explicit `width` prop is set — shared with
+/// `walker::measure_custom`'s own default so the layout box it reserves
+/// always matches exactly what `render` paints (no approximation needed
+/// here, unlike `toggle_with_label`'s free-text label: every segment is
+/// drawn into one fixed-size slot `render` itself also controls).
+pub const SEGMENT_WIDTH_PX: f32 = 60.0;
+
+/// Default track height, shared the same way as [`SEGMENT_WIDTH_PX`].
+pub const DEFAULT_HEIGHT_PX: f32 = 32.0;
+
 /// Draw a segmented select into `rect` and push one `HitRegion` per option
 /// into `layout`. Returns the emitted per-segment rects (index-aligned with
 /// `labels`) so the caller can wire their own layout / test assertions.

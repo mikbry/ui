@@ -98,6 +98,120 @@
     </div>
   </div>
 
+  <!-- Badge (#580/#598): badge.tsx's own JSX verbatim — `data-slot="badge"
+       data-variant="..."`, a plain `<span>` per badge (badge.tsx only ever
+       renders an `<a>` when `asChild` is used; nothing in this fixture
+       does). Class strings are each variant's `cn(badgeVariants({variant}))`
+       output run through the real `clsx`+`tailwind-merge` (pinned versions)
+       — not hand-concatenated — so e.g. the `destructive` variant's own
+       `focus-visible:ring-destructive/20` is already merged in place of
+       (never duplicated alongside) the base recipe's conflicting
+       `focus-visible:ring-ring/50`, exactly as `tailwind-merge` resolves it
+       for the real component. See src/lib.rs's `badges()` for the mikui-side
+       equivalent (order/variants/labels match 1:1). -->
+  <div class="parity-badge-row flex flex-wrap items-center gap-2 mt-6">
+    <span data-slot="badge" data-variant="default" class="inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3 bg-primary text-primary-foreground [a&]:hover:bg-primary/90">New</span>
+    <span data-slot="badge" data-variant="secondary" class="inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3 bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90">Beta</span>
+    <span data-slot="badge" data-variant="destructive" class="inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3 bg-destructive text-white focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40 [a&]:hover:bg-destructive/90">Error</span>
+    <span data-slot="badge" data-variant="outline" class="inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3 border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground">Draft</span>
+    <span data-slot="badge" data-variant="ghost" class="inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3 [a&]:hover:bg-accent [a&]:hover:text-accent-foreground">Muted</span>
+    <span data-slot="badge" data-variant="link" class="inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3 text-primary underline-offset-4 [a&]:hover:underline">Link</span>
+  </div>
+
+  <!-- Switch (#580/#598): switch.tsx's own JSX verbatim (a real
+       `Primitive.button role="switch"` plus a `Primitive.span` thumb — see
+       README.md's comparison table: mikui-web renders this as a native
+       `<input type="checkbox" role="switch">`, a structural divergence
+       `parity-targets.mjs`'s `NOT_COMPARABLE` documents, not a CSS gap to
+       close). Each pairs with a sibling `label.tsx` `<label>`, same
+       convention shadcn's own docs demo uses — `Switch` itself carries no
+       visible text. The hidden form-bubble `<input>` real Radix mounts
+       alongside the button is omitted: it only persists post-mount when an
+       ancestor `<form>` exists (see radix-ui-react-switch@1.2.6's own
+       `isFormControl` check), which this fixture never has. -->
+  <div class="parity-toggle-row flex flex-wrap items-center gap-4 mt-6">
+    <div class="flex items-center gap-2">
+      <button type="button" role="switch" aria-checked="false" data-state="unchecked" value="on" data-slot="switch" data-size="default" id="switch-off" class="peer group/switch inline-flex shrink-0 items-center rounded-full border border-transparent shadow-xs transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-[1.15rem] data-[size=default]:w-8 data-[size=sm]:h-3.5 data-[size=sm]:w-6 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input dark:data-[state=unchecked]:bg-input/80">
+        <span data-state="unchecked" data-slot="switch-thumb" class="pointer-events-none block rounded-full bg-background ring-0 transition-transform group-data-[size=default]/switch:size-4 group-data-[size=sm]/switch:size-3 data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0 dark:data-[state=checked]:bg-primary-foreground dark:data-[state=unchecked]:bg-foreground"></span>
+      </button>
+      <label data-slot="label" for="switch-off" class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50">Off</label>
+    </div>
+    <div class="flex items-center gap-2">
+      <button type="button" role="switch" aria-checked="true" data-state="checked" value="on" data-slot="switch" data-size="default" id="switch-on" class="peer group/switch inline-flex shrink-0 items-center rounded-full border border-transparent shadow-xs transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-[1.15rem] data-[size=default]:w-8 data-[size=sm]:h-3.5 data-[size=sm]:w-6 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input dark:data-[state=unchecked]:bg-input/80">
+        <span data-state="checked" data-slot="switch-thumb" class="pointer-events-none block rounded-full bg-background ring-0 transition-transform group-data-[size=default]/switch:size-4 group-data-[size=sm]/switch:size-3 data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0 dark:data-[state=checked]:bg-primary-foreground dark:data-[state=unchecked]:bg-foreground"></span>
+      </button>
+      <label data-slot="label" for="switch-on" class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50">Enabled</label>
+    </div>
+    <div class="flex items-center gap-2">
+      <button type="button" role="switch" aria-checked="false" data-state="unchecked" data-disabled="" disabled value="on" data-slot="switch" data-size="default" id="switch-disabled" class="peer group/switch inline-flex shrink-0 items-center rounded-full border border-transparent shadow-xs transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-[1.15rem] data-[size=default]:w-8 data-[size=sm]:h-3.5 data-[size=sm]:w-6 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input dark:data-[state=unchecked]:bg-input/80">
+        <span data-state="unchecked" data-disabled="" data-slot="switch-thumb" class="pointer-events-none block rounded-full bg-background ring-0 transition-transform group-data-[size=default]/switch:size-4 group-data-[size=sm]/switch:size-3 data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0 dark:data-[state=checked]:bg-primary-foreground dark:data-[state=unchecked]:bg-foreground"></span>
+      </button>
+      <label data-slot="label" for="switch-disabled" class="flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50">Disabled</label>
+    </div>
+  </div>
+
+  <!-- Slider (#580/#598): slider.tsx's own JSX verbatim (Root/Track/Range/
+       Thumb, each a plain `<span>` — real Radix never uses a native
+       `<input type=range>`, the structural divergence README.md/
+       `NOT_COMPARABLE` documents for mikui-web's own native-`<input>`
+       choice). Single-thumb (`value={[v]}`), matching `mikui_core::
+       components::Slider`'s own single-`value` shape. The thumb's inline
+       `left: calc({percent}% + {offset}px)` reproduces Radix's own
+       `getThumbInBoundsOffset` formula by hand for these two fixed values
+       (halfWidth=8 since the thumb is `size-4`=16px; offset = halfWidth -
+       (halfWidth * percent/50) for direction=1 / ltr) — see README.md for
+       the derivation; this page is a static reference render, not a live
+       Radix mount, so the one-time computed numbers are baked in rather
+       than recomputed by a bundled runtime. -->
+  <div class="parity-slider-row flex flex-col gap-4 mt-6 max-w-80">
+    <span data-slot="slider" data-orientation="horizontal" dir="ltr" aria-disabled="false" class="relative flex w-full touch-none items-center select-none data-[disabled]:opacity-50 data-[orientation=vertical]:h-full data-[orientation=vertical]:min-h-44 data-[orientation=vertical]:w-auto data-[orientation=vertical]:flex-col" style="--radix-slider-thumb-transform: translateX(-50%)">
+      <span data-slot="slider-track" data-orientation="horizontal" class="relative grow overflow-hidden rounded-full bg-muted data-[orientation=horizontal]:h-1.5 data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-1.5">
+        <span data-slot="slider-range" data-orientation="horizontal" class="absolute bg-primary data-[orientation=horizontal]:h-full data-[orientation=vertical]:w-full" style="left: 0%; right: 40%"></span>
+      </span>
+      <span style="transform: var(--radix-slider-thumb-transform); position: absolute; left: calc(60% - 1.6px)">
+        <span data-slot="slider-thumb" role="slider" aria-valuemin="0" aria-valuenow="60" aria-valuemax="100" aria-orientation="horizontal" data-orientation="horizontal" tabindex="0" class="block size-4 shrink-0 rounded-full border border-primary bg-white shadow-sm ring-ring/50 transition-[color,box-shadow] hover:ring-4 focus-visible:ring-4 focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50"></span>
+      </span>
+    </span>
+    <span data-slot="slider" data-orientation="horizontal" dir="ltr" aria-disabled="true" data-disabled="" class="relative flex w-full touch-none items-center select-none data-[disabled]:opacity-50 data-[orientation=vertical]:h-full data-[orientation=vertical]:min-h-44 data-[orientation=vertical]:w-auto data-[orientation=vertical]:flex-col" style="--radix-slider-thumb-transform: translateX(-50%)">
+      <span data-slot="slider-track" data-orientation="horizontal" data-disabled="" class="relative grow overflow-hidden rounded-full bg-muted data-[orientation=horizontal]:h-1.5 data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full data-[orientation=vertical]:w-1.5">
+        <span data-slot="slider-range" data-orientation="horizontal" data-disabled="" class="absolute bg-primary data-[orientation=horizontal]:h-full data-[orientation=vertical]:w-full" style="left: 0%; right: 70%"></span>
+      </span>
+      <span style="transform: var(--radix-slider-thumb-transform); position: absolute; left: calc(30% + 3.2px)">
+        <span data-slot="slider-thumb" role="slider" aria-valuemin="0" aria-valuenow="30" aria-valuemax="100" aria-orientation="horizontal" data-orientation="horizontal" data-disabled="" class="block size-4 shrink-0 rounded-full border border-primary bg-white shadow-sm ring-ring/50 transition-[color,box-shadow] hover:ring-4 focus-visible:ring-4 focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50"></span>
+      </span>
+    </span>
+  </div>
+
+  <!-- Toggle Group / segmented-select (#580/#598): toggle-group.tsx's own
+       JSX verbatim for `type="single"`, `spacing=0` (mikui_core::
+       components::SegmentedSelect's only configuration — see src/lib.rs's
+       `toggle_groups()`). `variant`/`size` are never passed by either page's
+       own usage, so the real Provider's context value carries `variant:
+       undefined, size: undefined` — React omits an attribute whose value is
+       undefined, so (unlike `data-spacing`, always a real number) neither
+       `data-variant` nor `data-size` appear anywhere below; confirmed by
+       reading toggle-group.tsx itself, not assumed (#598 review guidance).
+       Item classes are each item's `cn(toggleVariants({variant:"default",
+       size:"default"}), ...)` output through real `clsx`+`tailwind-merge`,
+       same as the Badge block above — `min-w-9 px-2` from the base recipe
+       is already dropped (not duplicated) in favor of the item-specific
+       `min-w-0 px-3` override, exactly as `tailwind-merge` resolves the
+       real component. `role="radio"`/`aria-checked` (not `aria-pressed` —
+       explicitly cleared for `type="single"` items, see radix-ui-react-
+       toggle-group@1.1.11's own `singleProps`) on each button. -->
+  <div class="parity-toggle-group-row flex flex-wrap items-center gap-4 mt-6">
+    <div data-slot="toggle-group" role="group" dir="ltr" data-spacing="0" style="--gap: 0" class="parity-toggle-group group/toggle-group flex w-fit items-center gap-[--spacing(var(--gap))] rounded-md data-[spacing=default]:data-[variant=outline]:shadow-xs">
+      <button type="button" role="radio" aria-checked="true" data-state="on" data-slot="toggle-group-item" data-spacing="0" class="inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-transparent h-9 w-auto min-w-0 shrink-0 px-3 focus:z-10 focus-visible:z-10 data-[spacing=0]:rounded-none data-[spacing=0]:shadow-none data-[spacing=0]:first:rounded-l-md data-[spacing=0]:last:rounded-r-md data-[spacing=0]:data-[variant=outline]:border-l-0 data-[spacing=0]:data-[variant=outline]:first:border-l">List</button>
+      <button type="button" role="radio" aria-checked="false" data-state="off" data-slot="toggle-group-item" data-spacing="0" class="inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-transparent h-9 w-auto min-w-0 shrink-0 px-3 focus:z-10 focus-visible:z-10 data-[spacing=0]:rounded-none data-[spacing=0]:shadow-none data-[spacing=0]:first:rounded-l-md data-[spacing=0]:last:rounded-r-md data-[spacing=0]:data-[variant=outline]:border-l-0 data-[spacing=0]:data-[variant=outline]:first:border-l">Board</button>
+      <button type="button" role="radio" aria-checked="false" data-state="off" data-slot="toggle-group-item" data-spacing="0" class="inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-transparent h-9 w-auto min-w-0 shrink-0 px-3 focus:z-10 focus-visible:z-10 data-[spacing=0]:rounded-none data-[spacing=0]:shadow-none data-[spacing=0]:first:rounded-l-md data-[spacing=0]:last:rounded-r-md data-[spacing=0]:data-[variant=outline]:border-l-0 data-[spacing=0]:data-[variant=outline]:first:border-l">Table</button>
+    </div>
+    <div data-slot="toggle-group" role="group" dir="ltr" data-spacing="0" style="--gap: 0" class="parity-toggle-group-disabled group/toggle-group flex w-fit items-center gap-[--spacing(var(--gap))] rounded-md data-[spacing=default]:data-[variant=outline]:shadow-xs">
+      <button type="button" role="radio" aria-checked="false" data-state="off" data-disabled="" disabled data-slot="toggle-group-item" data-spacing="0" class="inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-transparent h-9 w-auto min-w-0 shrink-0 px-3 focus:z-10 focus-visible:z-10 data-[spacing=0]:rounded-none data-[spacing=0]:shadow-none data-[spacing=0]:first:rounded-l-md data-[spacing=0]:last:rounded-r-md data-[spacing=0]:data-[variant=outline]:border-l-0 data-[spacing=0]:data-[variant=outline]:first:border-l">List</button>
+      <button type="button" role="radio" aria-checked="true" data-state="on" data-disabled="" disabled data-slot="toggle-group-item" data-spacing="0" class="inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-transparent h-9 w-auto min-w-0 shrink-0 px-3 focus:z-10 focus-visible:z-10 data-[spacing=0]:rounded-none data-[spacing=0]:shadow-none data-[spacing=0]:first:rounded-l-md data-[spacing=0]:last:rounded-r-md data-[spacing=0]:data-[variant=outline]:border-l-0 data-[spacing=0]:data-[variant=outline]:first:border-l">Board</button>
+      <button type="button" role="radio" aria-checked="false" data-state="off" data-disabled="" disabled data-slot="toggle-group-item" data-spacing="0" class="inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,box-shadow] outline-none hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-transparent h-9 w-auto min-w-0 shrink-0 px-3 focus:z-10 focus-visible:z-10 data-[spacing=0]:rounded-none data-[spacing=0]:shadow-none data-[spacing=0]:first:rounded-l-md data-[spacing=0]:last:rounded-r-md data-[spacing=0]:data-[variant=outline]:border-l-0 data-[spacing=0]:data-[variant=outline]:first:border-l">Table</button>
+    </div>
+  </div>
+
   <pre id="result">RUNNING</pre>
   <script type="application/json" id="computed-report"></script>
   <script type="module">
@@ -158,7 +272,6 @@
       const scrollViewport = document.querySelector('[data-slot="scroll-area-viewport"]');
       const scrollTrack = document.querySelector('[data-slot="scroll-area-scrollbar"]');
       const scrollThumb = document.querySelector('[data-slot="scroll-area-thumb"]');
-      const scrollAreaRoot = document.querySelector('[data-slot="scroll-area"]');
 
       assert(inputFocusTarget.matches('input[type="text"]'), 'input focus target is a plain text input');
       assert(disabledInput.matches('input[type="text"]'), 'disabled input is a plain text input');
@@ -266,17 +379,29 @@
       }
 
       // #518 review round 2: webgpu-smoke.mjs's own canvas-pane
-      // regression check (that fixture's #result must land at the
-      // ScrollArea's own bottom edge, not its wrapper's) compares against
-      // this value instead of an absolute y-coordinate — the two panes'
-      // cards aren't offset-aligned to begin with (a pre-existing ~5px
-      // baseline difference between this page's card top and the canvas
-      // pane's own, unrelated to this gap), so only a RELATIVE distance
-      // is meaningful across both. Always set (not behind a `?` param) —
+      // regression check (that fixture's #result must land at the last
+      // row's own bottom edge, not its wrapper's) compares against this
+      // value instead of an absolute y-coordinate — the two panes' cards
+      // aren't offset-aligned to begin with (a pre-existing ~5px baseline
+      // difference between this page's card top and the canvas pane's
+      // own, unrelated to this gap), so only a RELATIVE distance is
+      // meaningful across both. Always set (not behind a `?` param) —
       // cheap, synchronous, same convention as this page's own `smoke`
       // flag.
-      document.documentElement.dataset.resultGapFromScrollArea = String(
-        result.getBoundingClientRect().top - scrollAreaRoot.getBoundingClientRect().bottom,
+      //
+      // `#result`'s own previous sibling, not `[data-slot="scroll-area"]`
+      // specifically (#580/#598 review round 3): when this was written,
+      // the ScrollArea was the last row above `#result`, so "gap from the
+      // ScrollArea" and "gap from the last row" were the same measurement.
+      // Badge/Switch/Slider/ToggleGroup rows now render after it, so
+      // they're not the same any more — the canvas pane's own side of this
+      // comparison (`contentHeight` minus `canvas_root()`'s `p-6` padding)
+      // already measures "the last row's bottom edge", whatever that row
+      // happens to be, so this needs to match that rather than staying
+      // pinned to the ScrollArea.
+      document.documentElement.dataset.resultGapFromLastRow = String(
+        result.getBoundingClientRect().top -
+          result.previousElementSibling.getBoundingClientRect().bottom,
       );
 
       result.textContent = 'PASS';

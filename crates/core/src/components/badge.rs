@@ -1,0 +1,231 @@
+use mikui_runtime::{AppTree, ClassParseError, NodeId};
+use serde_json::json;
+
+use super::{Component, LowerToTree, LoweringRegistry};
+
+/// Visual flavour of a [`Badge`] — mirrors `mikui_wgpu::theme::BadgeVariant`
+/// one-for-one. Kept as its own `mikui-core` type (rather than re-exporting
+/// the wgpu one, which this crate must not depend on) so a caller building a
+/// cross-platform `Badge` doesn't need a `mikui-wgpu` dependency just to name
+/// a variant — the same "this crate owns the public builder API's types"
+/// shape [`mikui_runtime::ButtonVariant`] already establishes via
+/// `mikui-runtime`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum BadgeVariant {
+    #[default]
+    Default,
+    Destructive,
+    Outline,
+    Secondary,
+    Ghost,
+    Link,
+}
+
+impl BadgeVariant {
+    /// The exact lowercase token `mikui_wgpu::bridge::builtins::BadgeRenderer`
+    /// (and this crate's own `mikui-web`/`mikui-console` equivalents) parse
+    /// out of a `"badge"` `NodeKind::Custom` node's `variant` prop. This is
+    /// the wire format #192 already shipped — changing it would break
+    /// `examples/atoms-on-wgpu`'s existing `tree.push_custom(parent,
+    /// "badge", json!({...}), "")` call sites, so this builder lowers to the
+    /// identical strings rather than inventing a new shape.
+    fn as_wire_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Destructive => "destructive",
+            Self::Outline => "outline",
+            Self::Secondary => "secondary",
+            Self::Ghost => "ghost",
+            Self::Link => "link",
+        }
+    }
+}
+
+/// Size of a [`Badge`] — mirrors `mikui_wgpu::theme::BadgeSize`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum BadgeSize {
+    #[default]
+    Default,
+    Sm,
+}
+
+impl BadgeSize {
+    fn as_wire_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Sm => "sm",
+        }
+    }
+}
+
+/// Cross-platform `Badge` atom (#580) — a non-interactive label chip for
+/// status signals, tags, and tier markers.
+///
+/// Like [`super::MenuList`], `Badge` lowers through the
+/// [`NodeKind::Custom`](mikui_runtime::NodeKind::Custom) extension slot
+/// (`type_name = "badge"`) rather than a dedicated `NodeKind` variant —
+/// `NodeKind` is not `#[non_exhaustive]`, so a new built-in variant would
+/// break every backend's exhaustive match (see [`super::MenuList`]'s own
+/// doc for the full reasoning). Unlike `MenuList`, this `type_name` already
+/// has a live, documented wgpu-side renderer
+/// (`mikui_wgpu::bridge::builtins::BadgeRenderer`, #192) and consumer
+/// (`examples/atoms-on-wgpu`) predating this builder — `Badge` is this
+/// crate's ergonomic front door onto that *same* `"badge"` schema (`label`/
+/// `variant`/`size`), not a second, parallel badge mechanism. This builder
+/// is what makes the node reachable from `mikui-web`/`mikui-console` too
+/// (#580): those backends render a `"badge"` `NodeKind::Custom` node
+/// directly, the same way `mikui-console` already special-cases
+/// `"menu_list"`.
+///
+/// Needs no `mikui-core::headless` module (ADR 0015 step 1: "if one doesn't
+/// already exist for it") — a badge carries no interaction state (open/
+/// closed, selected, drag position, dismissal); it is construction-time
+/// data only, same as [`super::Card`]'s chrome.
+pub struct Badge {
+    label: String,
+    variant: BadgeVariant,
+    size: BadgeSize,
+    class: String,
+}
+
+impl Badge {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            variant: BadgeVariant::default(),
+            size: BadgeSize::default(),
+            class: String::new(),
+        }
+    }
+
+    pub fn variant(mut self, variant: BadgeVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    pub fn size(mut self, size: BadgeSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn variant_value(&self) -> BadgeVariant {
+        self.variant
+    }
+
+    pub fn size_value(&self) -> BadgeSize {
+        self.size
+    }
+
+    pub fn class_name(&self) -> &str {
+        &self.class
+    }
+}
+
+impl Component for Badge {}
+
+impl LowerToTree for Badge {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        _registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let class = std::mem::take(&mut self.class);
+        let props = json!({
+            "label": self.label,
+            "variant": self.variant.as_wire_str(),
+            "size": self.size.as_wire_str(),
+        });
+        tree.push_custom(parent, "badge", props, class)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::Mikui;
+    use mikui_runtime::NodeKind;
+
+    #[test]
+    fn badge_lowers_to_a_custom_node_with_label_variant_and_size() {
+        let app = Mikui::new().child(
+            Badge::new("v1.0")
+                .variant(BadgeVariant::Destructive)
+                .size(BadgeSize::Sm),
+        );
+
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let node = app.tree().get(root.children[0]).unwrap();
+        let NodeKind::Custom { type_name, props } = &node.kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(type_name, "badge");
+        assert_eq!(props["label"], serde_json::json!("v1.0"));
+        assert_eq!(props["variant"], serde_json::json!("destructive"));
+        assert_eq!(props["size"], serde_json::json!("sm"));
+    }
+
+    #[test]
+    fn badge_defaults_to_the_default_variant_and_size() {
+        let app = Mikui::new().child(Badge::new("beta"));
+
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let node = app.tree().get(root.children[0]).unwrap();
+        let NodeKind::Custom { props, .. } = &node.kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["variant"], serde_json::json!("default"));
+        assert_eq!(props["size"], serde_json::json!("default"));
+    }
+
+    #[test]
+    fn badge_carries_its_class_onto_the_node() {
+        let app = Mikui::new().child(Badge::new("tag").class("ml-2"));
+
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let node = app.tree().get(root.children[0]).unwrap();
+        assert_eq!(node.class.raw(), "ml-2");
+    }
+
+    #[test]
+    fn every_variant_and_size_round_trips_through_the_documented_wire_strings() {
+        // Locks the exact tokens `mikui_wgpu::bridge::builtins::BadgeRenderer`
+        // (and this issue's new mikui-web/mikui-console equivalents) parse —
+        // changing any of these would silently break `examples/atoms-on-wgpu`.
+        for (variant, expected) in [
+            (BadgeVariant::Default, "default"),
+            (BadgeVariant::Destructive, "destructive"),
+            (BadgeVariant::Outline, "outline"),
+            (BadgeVariant::Secondary, "secondary"),
+            (BadgeVariant::Ghost, "ghost"),
+            (BadgeVariant::Link, "link"),
+        ] {
+            let app = Mikui::new().child(Badge::new("x").variant(variant));
+            let root = app.tree().get(app.tree().root()).unwrap();
+            let node = app.tree().get(root.children[0]).unwrap();
+            let NodeKind::Custom { props, .. } = &node.kind else {
+                panic!("expected a Custom node")
+            };
+            assert_eq!(props["variant"], serde_json::json!(expected));
+        }
+
+        for (size, expected) in [(BadgeSize::Default, "default"), (BadgeSize::Sm, "sm")] {
+            let app = Mikui::new().child(Badge::new("x").size(size));
+            let root = app.tree().get(app.tree().root()).unwrap();
+            let node = app.tree().get(root.children[0]).unwrap();
+            let NodeKind::Custom { props, .. } = &node.kind else {
+                panic!("expected a Custom node")
+            };
+            assert_eq!(props["size"], serde_json::json!(expected));
+        }
+    }
+}

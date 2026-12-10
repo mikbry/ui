@@ -465,8 +465,19 @@
         if (wheelTest) {
           const rect = canvas.getBoundingClientRect();
           // Inside the fixture's ScrollArea (below the card/buttons/inputs)
-          // at this test's fixed --window-size.
-          const x = rect.left + 100, y = rect.top + rect.height - 50;
+          // at this test's fixed --window-size. y=550 (not `rect.height -
+          // 50`, #580/#598 review follow-up): Badge/Toggle/Slider/
+          // SegmentedSelect rows now render *after* ScrollArea in
+          // `canvas_root()`, so the canvas's own bottom edge (`rect.
+          // height`) grew past ScrollArea's own box — an offset relative
+          // to it now lands in one of those new rows instead. Match
+          // `?testWheelConsumption=1`'s already-fixed-offset dispatch
+          // point below: the ScrollArea's own origin sits at a fixed
+          // absolute offset from the canvas's *top* regardless of how
+          // much content follows it, so y=550 lands inside its box
+          // (y≈508 to y≈700, #598 review round 3) no matter what grows the
+          // canvas taller.
+          const x = rect.left + 100, y = rect.top + 550;
           const deltaY = { zero: 0, quarter: 0.25, full: 1 }[wheelTest] ?? 0;
           canvas.dispatchEvent(new WheelEvent('wheel', {
             clientX: x, clientY: y, deltaY, deltaMode: 2 /* DOM_DELTA_PAGE */, bubbles: true,
@@ -510,7 +521,7 @@
           // its bottom edge, in the empty space the canvas grew to fill):
           // a fixed offset known to fall inside the ScrollArea's own box
           // at any window tall enough to reach it with no growth needed
-          // (see `?testWheel=…`'s own y=553 at a 603px-tall canvas).
+          // (matches `?testWheel=…`'s own y=550, #598 review round 3).
           const overScrollAreaNotPrevented = canvas.dispatchEvent(new WheelEvent('wheel', {
             clientX: rect.left + 100, clientY: rect.top + 550, deltaY: 100,
             deltaMode: 0, bubbles: true, cancelable: true,

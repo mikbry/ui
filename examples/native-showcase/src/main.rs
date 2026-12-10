@@ -260,7 +260,8 @@ mod tests {
     /// #570 — `main`'s app (built from this file's own `showcase_root()`,
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
-    /// the Input row, then the ScrollArea, in that order) inside
+    /// the Input row, then the ScrollArea, then the #580 Badge/Toggle/
+    /// Slider/Toggle-Group rows, in that order) inside
     /// `showcase_root()`'s `ScrollArea` wrapper, not a separate,
     /// independently maintained component list — the whole point of this
     /// crate's switch away from `showcase-common::create_showcase_ui` (see
@@ -282,8 +283,9 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            4,
-            "canvas_root's own card + button row + input row + scroll area"
+            8,
+            "canvas_root's own card + button row + input row + scroll area \
+             + #580's badge/toggle/slider/toggle-group rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -323,8 +325,35 @@ mod tests {
         let scroll_area = app.tree().get(wrapper.children[3]).unwrap();
         assert!(
             matches!(scroll_area.kind, NodeKind::ScrollArea(_)),
-            "last section must be the ScrollArea"
+            "fourth section must be the ScrollArea"
         );
         assert_eq!(scroll_area.children.len(), 10, "ten overflowing rows");
+
+        // #580: Badge/Toggle/Slider/Toggle-Group each lower through
+        // `NodeKind::Custom` (see `mikui_core::components::Badge`'s own doc
+        // comment for why — not a dedicated `NodeKind` variant), so these
+        // four rows are asserted by their `type_name` rather than a
+        // `NodeKind` pattern match the way Button/TextField/ScrollArea
+        // above are.
+        let assert_custom_row =
+            |row_index: usize, expected_len: usize, type_name: &str, what: &str| {
+                let row = app.tree().get(wrapper.children[row_index]).unwrap();
+                assert_eq!(row.children.len(), expected_len, "{what} row length");
+                for &id in &row.children {
+                    let node = app.tree().get(id).unwrap();
+                    let NodeKind::Custom {
+                        type_name: actual, ..
+                    } = &node.kind
+                    else {
+                        panic!("every {what}-row child must be a Custom(\"{type_name}\") node");
+                    };
+                    assert_eq!(actual, type_name, "{what}-row child's type_name");
+                }
+            };
+
+        assert_custom_row(4, 6, "badge", "badge");
+        assert_custom_row(5, 3, "toggle", "toggle");
+        assert_custom_row(6, 2, "slider", "slider");
+        assert_custom_row(7, 2, "segmented_select", "toggle-group");
     }
 }

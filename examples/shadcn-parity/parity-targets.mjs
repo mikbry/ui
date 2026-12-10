@@ -111,6 +111,72 @@ export const TARGETS = [
     mikui: '.parity-scroll-item:first-child',
     shadcn: '.parity-scroll-item:first-child',
   },
+  // Badge (#580/#598): both pages render a plain `<span>` per variant (see
+  // src/lib.rs's `badges()` / shadcn.html's markup), so — unlike Switch/
+  // Slider below — this is a real same-element-type comparison, not a
+  // structural divergence. Each variant gets its own entry (not
+  // representative-collapsed like scroll-item above): the six recipes
+  // genuinely differ in backgroundColor/color/borderColor, which is
+  // exactly what this diff exists to catch.
+  {
+    name: 'badge-default',
+    mikui: '.parity-badge-row > span:nth-child(1)',
+    shadcn: '.parity-badge-row > span:nth-child(1)',
+  },
+  {
+    name: 'badge-secondary',
+    mikui: '.parity-badge-row > span:nth-child(2)',
+    shadcn: '.parity-badge-row > span:nth-child(2)',
+  },
+  {
+    name: 'badge-destructive',
+    mikui: '.parity-badge-row > span:nth-child(3)',
+    shadcn: '.parity-badge-row > span:nth-child(3)',
+  },
+  {
+    name: 'badge-outline',
+    mikui: '.parity-badge-row > span:nth-child(4)',
+    shadcn: '.parity-badge-row > span:nth-child(4)',
+  },
+  {
+    name: 'badge-ghost',
+    mikui: '.parity-badge-row > span:nth-child(5)',
+    shadcn: '.parity-badge-row > span:nth-child(5)',
+  },
+  {
+    name: 'badge-link',
+    mikui: '.parity-badge-row > span:nth-child(6)',
+    shadcn: '.parity-badge-row > span:nth-child(6)',
+  },
+  // Toggle Group / segmented-select (#580/#598): both pages render a plain
+  // `<button>` per option (mikui: `.segmented-select-option`; shadcn:
+  // `data-slot="toggle-group-item"`), so this is comparable the same way
+  // Badge is. All three items from the enabled group: `data-[spacing=0]`'s
+  // `first`/`last` variants give the first and third items different
+  // border-radius than the middle one, so collapsing to one representative
+  // item would hide that. Plus one item from the disabled group, for the
+  // disabled recipe (opacity/pointer-events) neither of the other two
+  // capture.
+  {
+    name: 'toggle-group-item-1-selected (list)',
+    mikui: '.parity-toggle-group > button:nth-child(1)',
+    shadcn: '.parity-toggle-group > button:nth-child(1)',
+  },
+  {
+    name: 'toggle-group-item-2 (board)',
+    mikui: '.parity-toggle-group > button:nth-child(2)',
+    shadcn: '.parity-toggle-group > button:nth-child(2)',
+  },
+  {
+    name: 'toggle-group-item-3 (table)',
+    mikui: '.parity-toggle-group > button:nth-child(3)',
+    shadcn: '.parity-toggle-group > button:nth-child(3)',
+  },
+  {
+    name: 'toggle-group-item-disabled',
+    mikui: '.parity-toggle-group-disabled > button:nth-child(1)',
+    shadcn: '.parity-toggle-group-disabled > button:nth-child(1)',
+  },
 ];
 
 /** Named, not silently skipped: mikui-web's `ScrollArea` is a single native-
@@ -125,6 +191,26 @@ export const NOT_COMPARABLE = [
       "mikui-web's ScrollArea has no scrollbar/thumb DOM node (native scrollbar) to pair " +
       "with shadcn's data-slot=\"scroll-area-scrollbar\"/\"scroll-area-thumb\" divs — a " +
       'structural difference, not a CSS gap (see README.md comparison table).',
+  },
+  {
+    name: 'switch (#580/#598)',
+    reason:
+      'mikui-web renders Toggle as a native `<input type="checkbox" role="switch">` — ' +
+      "no track/thumb DOM nodes to pair with shadcn's span-based " +
+      '`Primitive.button`/`Primitive.span` pair, and a native checkbox\'s box-model ' +
+      "computed values (height/width/border-radius) reflect the browser's own native " +
+      "widget chrome, not this fixture's CSS — the same native-vs-custom-primitive " +
+      'divergence `scroll-area-scrollbar/thumb` above documents, not a CSS gap ' +
+      '(see README.md comparison table).',
+  },
+  {
+    name: 'slider (#580/#598)',
+    reason:
+      'mikui-web renders Slider as a native `<input type="range">` — no separate ' +
+      "track/range/thumb DOM nodes to pair with shadcn's three-`<span>` structure, and " +
+      "a native range input's box-model computed values are the browser's own widget " +
+      'chrome, not this fixture\'s CSS — same reasoning as `switch` above (see ' +
+      'README.md comparison table).',
   },
 ];
 
