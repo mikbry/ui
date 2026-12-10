@@ -43,7 +43,21 @@ fn on_curve_ys(outline: &GlyphOutline) -> Vec<f32> {
         .collect()
 }
 
-const SIZES_PX: [f32; 9] = [8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 16.0, 20.0, 24.0];
+const SIZES_PX: [f32; 15] = [
+    8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 16.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0, 64.0, 96.0,
+];
+
+/// Every non-[`HintingMode::None`] mode — every one of them must keep the
+/// cap-height/baseline and pairwise non-collapse invariants below, not just
+/// `Light`: `Normal`/`Full`/`Autohint` build on the same per-glyph pin (see
+/// `hinting.rs`'s own `snap_levels`), just with stem pairing (and, for
+/// `Full`/`Autohint`, more) layered on top.
+const HINTED_MODES: [HintingMode; 4] = [
+    HintingMode::Light,
+    HintingMode::Normal,
+    HintingMode::Full,
+    HintingMode::Autohint,
+];
 
 /// Every one of these capitals shares Abel-Regular's exact cap-height
 /// (1434 font units) and baseline (0 font units) with no overshoot —
@@ -53,44 +67,46 @@ const SIZES_PX: [f32; 9] = [8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 16.0, 20.0, 24.0];
 const FLAT_CAPITALS: &str = "HIELFTDBPRNMAVWXYZ";
 
 #[test]
-fn light_hinting_keeps_every_flat_capitals_cap_height_and_baseline_on_the_same_row_as_h() {
+fn hinting_keeps_every_flat_capitals_cap_height_and_baseline_on_the_same_row_as_h() {
     let face = face();
     let units_per_em = face.units_per_em() as f32;
 
-    for &size_px in &SIZES_PX {
-        let scale = size_px / units_per_em;
-        let h_outline = face
-            .glyph_outline(face.glyph_index('H').expect("Abel has H"))
-            .expect("H decodes");
-        let h_hinted = mikui_text::hint_outline(&h_outline, scale, HintingMode::Light);
-        let h_ys = on_curve_ys(&h_hinted);
-        let h_top = h_ys.iter().cloned().fold(f32::MIN, f32::max);
-        let h_bottom = h_ys.iter().cloned().fold(f32::MAX, f32::min);
+    for mode in HINTED_MODES {
+        for &size_px in &SIZES_PX {
+            let scale = size_px / units_per_em;
+            let h_outline = face
+                .glyph_outline(face.glyph_index('H').expect("Abel has H"))
+                .expect("H decodes");
+            let h_hinted = mikui_text::hint_outline(&h_outline, scale, mode);
+            let h_ys = on_curve_ys(&h_hinted);
+            let h_top = h_ys.iter().cloned().fold(f32::MIN, f32::max);
+            let h_bottom = h_ys.iter().cloned().fold(f32::MAX, f32::min);
 
-        for ch in FLAT_CAPITALS.chars() {
-            let glyph_id = face
-                .glyph_index(ch)
-                .unwrap_or_else(|| panic!("Abel must map {ch:?}"));
-            let outline = face
-                .glyph_outline(glyph_id)
-                .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
-            let hinted = mikui_text::hint_outline(&outline, scale, HintingMode::Light);
-            let ys = on_curve_ys(&hinted);
-            let top = ys.iter().cloned().fold(f32::MIN, f32::max);
-            let bottom = ys.iter().cloned().fold(f32::MAX, f32::min);
+            for ch in FLAT_CAPITALS.chars() {
+                let glyph_id = face
+                    .glyph_index(ch)
+                    .unwrap_or_else(|| panic!("Abel must map {ch:?}"));
+                let outline = face
+                    .glyph_outline(glyph_id)
+                    .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
+                let hinted = mikui_text::hint_outline(&outline, scale, mode);
+                let ys = on_curve_ys(&hinted);
+                let top = ys.iter().cloned().fold(f32::MIN, f32::max);
+                let bottom = ys.iter().cloned().fold(f32::MAX, f32::min);
 
-            assert!(
-                (top - h_top).abs() < 1e-3,
-                "{ch:?} at {size_px}px: cap-height hinted to {top}, \
-                 but 'H'’s own cap-height hinted to {h_top} — a line of \
-                 hinted text must put every flat capital's top on the \
-                 same row"
-            );
-            assert!(
-                (bottom - h_bottom).abs() < 1e-3,
-                "{ch:?} at {size_px}px: baseline hinted to {bottom}, \
-                 but 'H'’s own baseline hinted to {h_bottom}"
-            );
+                assert!(
+                    (top - h_top).abs() < 1e-3,
+                    "{mode:?} {ch:?} at {size_px}px: cap-height hinted to {top}, \
+                     but 'H'’s own cap-height hinted to {h_top} — a line of \
+                     hinted text must put every flat capital's top on the \
+                     same row"
+                );
+                assert!(
+                    (bottom - h_bottom).abs() < 1e-3,
+                    "{mode:?} {ch:?} at {size_px}px: baseline hinted to {bottom}, \
+                     but 'H'’s own baseline hinted to {h_bottom}"
+                );
+            }
         }
     }
 }
@@ -163,58 +179,148 @@ fn on_curve_ys_with_touched(outline: &GlyphOutline) -> Vec<(f32, bool)> {
 /// collapse under *any* implementation) would not have caught either bug —
 /// this checks every pair instead.
 #[test]
-fn light_hinting_never_collapses_or_inverts_two_touched_heights() {
+fn hinting_never_collapses_or_inverts_two_touched_heights() {
     let face = face();
     let units_per_em = face.units_per_em() as f32;
 
-    for ch in ('A'..='Z').chain('a'..='z').chain('0'..='9') {
-        let Some(glyph_id) = face.glyph_index(ch) else {
-            continue;
-        };
-        let outline = face
-            .glyph_outline(glyph_id)
-            .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
-        let original = on_curve_ys_with_touched(&outline);
-        let touched_indices: Vec<usize> = original
-            .iter()
-            .enumerate()
-            .filter(|&(_, &(_, touched))| touched)
-            .map(|(i, _)| i)
-            .collect();
+    for mode in HINTED_MODES {
+        for ch in ('A'..='Z').chain('a'..='z').chain('0'..='9') {
+            let Some(glyph_id) = face.glyph_index(ch) else {
+                continue;
+            };
+            let outline = face
+                .glyph_outline(glyph_id)
+                .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
+            let original = on_curve_ys_with_touched(&outline);
+            let touched_indices: Vec<usize> = original
+                .iter()
+                .enumerate()
+                .filter(|&(_, &(_, touched))| touched)
+                .map(|(i, _)| i)
+                .collect();
 
-        for &size_px in &SIZES_PX {
-            let scale = size_px / units_per_em;
-            let hinted = mikui_text::hint_outline(&outline, scale, HintingMode::Light);
-            let hinted_ys = on_curve_ys(&hinted);
-            assert_eq!(
-                original.len(),
-                hinted_ys.len(),
-                "{ch:?} at {size_px}px: hinting must not add/remove/reorder on-curve points"
-            );
+            for &size_px in &SIZES_PX {
+                let scale = size_px / units_per_em;
+                let hinted = mikui_text::hint_outline(&outline, scale, mode);
+                let hinted_ys = on_curve_ys(&hinted);
+                assert_eq!(
+                    original.len(),
+                    hinted_ys.len(),
+                    "{mode:?} {ch:?} at {size_px}px: hinting must not add/remove/reorder \
+                     on-curve points"
+                );
 
-            for (a, &i) in touched_indices.iter().enumerate() {
-                for &j in &touched_indices[a + 1..] {
-                    let (orig_i, _) = original[i];
-                    let (orig_j, _) = original[j];
-                    let orig_gap_px = (orig_i - orig_j) * scale;
-                    if orig_gap_px.abs() <= MERGE_DISTANCE_PX {
-                        continue;
+                for (a, &i) in touched_indices.iter().enumerate() {
+                    for &j in &touched_indices[a + 1..] {
+                        let (orig_i, _) = original[i];
+                        let (orig_j, _) = original[j];
+                        let orig_gap_px = (orig_i - orig_j) * scale;
+                        if orig_gap_px.abs() <= MERGE_DISTANCE_PX {
+                            continue;
+                        }
+                        let hinted_gap_px = (hinted_ys[i] - hinted_ys[j]) * scale;
+                        assert!(
+                            orig_gap_px.signum() == hinted_gap_px.signum(),
+                            "{mode:?} {ch:?} at {size_px}px: touched heights {orig_i}/{orig_j} \
+                             (original gap {orig_gap_px}px) inverted order post-hint \
+                             (hinted gap {hinted_gap_px}px)"
+                        );
+                        assert!(
+                            hinted_gap_px.abs() > 0.1,
+                            "{mode:?} {ch:?} at {size_px}px: touched heights {orig_i}/{orig_j} \
+                             (original gap {orig_gap_px}px, above MERGE_DISTANCE_PX) \
+                             collapsed to {hinted_gap_px}px apart post-hint"
+                        );
                     }
-                    let hinted_gap_px = (hinted_ys[i] - hinted_ys[j]) * scale;
-                    assert!(
-                        orig_gap_px.signum() == hinted_gap_px.signum(),
-                        "{ch:?} at {size_px}px: touched heights {orig_i}/{orig_j} \
-                         (original gap {orig_gap_px}px) inverted order post-hint \
-                         (hinted gap {hinted_gap_px}px)"
-                    );
-                    assert!(
-                        hinted_gap_px.abs() > 0.1,
-                        "{ch:?} at {size_px}px: touched heights {orig_i}/{orig_j} \
-                         (original gap {orig_gap_px}px, above MERGE_DISTANCE_PX) \
-                         collapsed to {hinted_gap_px}px apart post-hint"
-                    );
                 }
             }
         }
+    }
+}
+
+/// `Normal`/`Full`/`Autohint` pair touched edges into stems and snap each
+/// pair's width as a whole number of device pixels, instead of letting
+/// `Light`'s independent per-point rounding leave the gap wherever it
+/// happens to land. These four (glyph, size, stem) fixtures were found by
+/// sweeping Abel-Regular's capitals across a size range and diffing
+/// `Light` against `Normal`'s output (see `hinting.rs`'s own
+/// `snap_stems_and_edges` docs for the algorithm): at `H` 20px, `Light`
+/// independently rounds the crossbar's two edges two whole rows apart — a
+/// visibly thicker crossbar than the ~1.2px-wide stroke it actually is —
+/// while `Normal` preserves it as the single, correctly-rounded row;
+/// `F`/`E`/`Z` 24px show the same defect on their own top-bar-to-cap-height
+/// stem instead. This is the real test for item 2 of #261's follow-up
+/// scope: proving `Normal` differs from `Light` by actually preserving a
+/// stem's width, not merely by producing *some* different number.
+#[test]
+fn normal_mode_preserves_stem_width_where_light_independently_rounds_it_wrong() {
+    let face = face();
+    let units_per_em = face.units_per_em() as f32;
+
+    // `B`'s own two fixtures are the two cases the #261 follow-up scope
+    // named directly: 8px's (0, 123) is the give-up-pair case (two of
+    // `B`'s nine touched heights land too close together for independent
+    // rounding, so `Light` leaves one raw rather than risk a collision);
+    // 9px's (1311, 1434) is the pinned/non-pinned-neighbor-drift case (the
+    // non-pinned edge sits far enough from `B`'s own cap-height pin that
+    // `Light`'s independent rounding doesn't preserve the stem's width).
+    let cases: [(char, f32, f32, f32); 6] = [
+        ('H', 20.0, 655.0, 778.0),
+        ('F', 24.0, 1311.0, 1434.0),
+        ('E', 24.0, 1311.0, 1434.0),
+        ('Z', 24.0, 1311.0, 1434.0),
+        ('B', 8.0, 0.0, 123.0),
+        ('B', 9.0, 1311.0, 1434.0),
+    ];
+
+    for (ch, size_px, bottom_y, top_y) in cases {
+        let scale = size_px / units_per_em;
+        let glyph_id = face
+            .glyph_index(ch)
+            .unwrap_or_else(|| panic!("Abel must map {ch:?}"));
+        let outline = face
+            .glyph_outline(glyph_id)
+            .unwrap_or_else(|e| panic!("{ch:?} must decode: {e}"));
+        let true_width_px = (top_y - bottom_y) * scale;
+        let expected_width_px = true_width_px.round().max(1.0);
+
+        let light = mikui_text::hint_outline(&outline, scale, HintingMode::Light);
+        let normal = mikui_text::hint_outline(&outline, scale, HintingMode::Normal);
+        let light_ys = on_curve_ys(&light);
+        let normal_ys = on_curve_ys(&normal);
+        assert_ne!(
+            light_ys, normal_ys,
+            "{ch:?} at {size_px}px: expected Normal's stem pairing to differ from \
+             Light's independent rounding for this fixture"
+        );
+
+        let original_ys = on_curve_ys(&outline);
+        let bottom_idx = original_ys
+            .iter()
+            .position(|&y| (y - bottom_y).abs() < 1e-3)
+            .unwrap_or_else(|| panic!("{ch:?}: expected {bottom_y} among its own on-curve points"));
+        let top_idx = original_ys
+            .iter()
+            .position(|&y| (y - top_y).abs() < 1e-3)
+            .unwrap_or_else(|| panic!("{ch:?}: expected {top_y} among its own on-curve points"));
+
+        // This fixture's own stem specifically must be the thing that
+        // differs — not just *some* other point elsewhere in the glyph —
+        // so `Light`'s own gap for this exact pair must itself fail to
+        // match the preserved width.
+        let light_gap_px = (light_ys[top_idx] - light_ys[bottom_idx]).abs() * scale;
+        assert!(
+            (light_gap_px - expected_width_px).abs() > 1e-3,
+            "{ch:?} at {size_px}px: expected Light's own gap for this stem \
+             ({light_gap_px}px) to differ from the preserved width \
+             ({expected_width_px}px) — this fixture doesn't test what it claims to"
+        );
+
+        let normal_gap_px = (normal_ys[top_idx] - normal_ys[bottom_idx]).abs() * scale;
+        assert!(
+            (normal_gap_px - expected_width_px).abs() < 1e-3,
+            "{ch:?} at {size_px}px: Normal's stem gap is {normal_gap_px}px, expected \
+             exactly {expected_width_px}px (max(1, round({true_width_px})))"
+        );
     }
 }

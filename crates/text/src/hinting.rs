@@ -50,14 +50,14 @@ use crate::system::HintingMode;
 /// under `mode`.
 ///
 /// [`HintingMode::None`] is a true pass-through: an identical clone of
-/// `outline`, no grid-fitting applied. Every other variant currently routes
-/// through the same y-axis autohinter described in the module docs — the
-/// enum's finer distinctions (stem-only `Light` vs. full `Full`, bytecode
-/// `Autohint`) are not yet implemented; see #624 for the x-axis/stem-width
-/// work this leaves on the table. A non-positive
-/// `scale_px_per_unit` (never produced by a real layout, but not a type
-/// error either) also passes the outline through unchanged rather than
-/// dividing by zero.
+/// `outline`, no grid-fitting applied. [`HintingMode::Light`] snaps every
+/// touched point independently; `Normal`/`Full`/`Autohint` additionally pair
+/// touched edges into stems and snap each pair's width as a unit (see
+/// `snap_stems_and_edges`) — see [`HintingMode`]'s own doc comment for
+/// exactly what each of those three modes adds on top of that shared stem
+/// pass. A non-positive `scale_px_per_unit` (never produced by a real
+/// layout, but not a type error either) also passes the outline through
+/// unchanged rather than dividing by zero.
 pub fn hint_outline(
     outline: &GlyphOutline,
     scale_px_per_unit: f32,
@@ -95,16 +95,35 @@ pub fn hint_outline(
     // any rounding happens, so a stroke split across two contours (an
     // 'e'’s crossbar, an 'i'’s stem vs. its dot) still gets the minimum-
     // separation protection a per-contour table can't see.
-    let touched_ys: Vec<f32> = contours
-        .iter()
-        .flat_map(|c| {
-            c.ys.iter()
-                .zip(c.touched.iter())
-                .filter(|&(_, &t)| t)
-                .map(|(&y, _)| y)
-        })
-        .collect();
-    let levels = snap_levels(&touched_ys, scale_px_per_unit);
+    //
+    // `Light` snaps every touched point independently; every other mode
+    // first pairs touched edges into stems (see [`snap_stems_and_edges`])
+    // and snaps each pair's width as a unit instead — real stem-width
+    // preservation rather than `Light`'s own independent-rounding
+    // imprecision (see [`snap_levels`]'s doc comment for the gap this
+    // closes). Pairing needs each edge's x-span and ink side, which needs
+    // this glyph's own dominant winding sign ([`signed_area`], summed
+    // across every contour so a solid outer contour's larger magnitude
+    // naturally dominates a hole's).
+    let levels = if mode == HintingMode::Light {
+        let touched_ys: Vec<f32> = contours
+            .iter()
+            .flat_map(|c| {
+                c.ys.iter()
+                    .zip(c.touched.iter())
+                    .filter(|&(_, &t)| t)
+                    .map(|(&y, _)| y)
+            })
+            .collect();
+        snap_levels(&touched_ys, scale_px_per_unit)
+    } else {
+        let orientation_sign: f32 = contours.iter().map(|c| signed_area(&c.xs, &c.ys)).sum();
+        let edges: Vec<GlyphEdge> = contours
+            .iter()
+            .flat_map(|c| edges_of_contour(&c.xs, &c.ys, &c.on_curve, &c.touched, orientation_sign))
+            .collect();
+        snap_stems_and_edges(&edges, scale_px_per_unit, outline.units_per_em as f32)
+    };
 
     // Pass 3: snap each contour's touched points to their glyph-wide level,
     // interpolate everything else, and write the result back into
@@ -136,7 +155,15 @@ struct PointSlot {
 /// are actually snapped or interpolated.
 struct Contour {
     slots: Vec<PointSlot>,
+    xs: Vec<f32>,
     ys: Vec<f32>,
+    /// `on_curve[i]`: point `i` is a real on-curve point (a `MoveTo`/
+    /// `LineTo`/`QuadTo` endpoint), not a `QuadTo` control point. Kept
+    /// alongside `touched` (rather than only used transiently inside
+    /// [`touched_on_curve`]) so `Normal`/`Full`/`Autohint`'s stem-pairing
+    /// pass ([`edges_of_contour`]) can walk the same on-curve traversal
+    /// order without recomputing it.
+    on_curve: Vec<bool>,
     /// `touched[i]`: point `i` is an on-curve local y extremum relative to
     /// its nearest on-curve neighbours. Always `false` for an off-curve
     /// (control) point — see the module docs for why.
@@ -149,30 +176,34 @@ impl Contour {
     /// collect its point sequence plus which on-curve points are touched.
     fn collect(commands: &[OutlineCommand], base_index: usize) -> Self {
         let mut slots = Vec::new();
+        let mut xs = Vec::new();
         let mut ys = Vec::new();
         let mut on_curve = Vec::new();
         for (offset, cmd) in commands.iter().enumerate() {
             let command_index = base_index + offset;
             match *cmd {
-                OutlineCommand::MoveTo { y, .. } | OutlineCommand::LineTo { y, .. } => {
+                OutlineCommand::MoveTo { x, y } | OutlineCommand::LineTo { x, y } => {
                     slots.push(PointSlot {
                         command_index,
                         is_control: false,
                     });
+                    xs.push(x);
                     ys.push(y);
                     on_curve.push(true);
                 }
-                OutlineCommand::QuadTo { cy, y, .. } => {
+                OutlineCommand::QuadTo { cx, cy, x, y } => {
                     slots.push(PointSlot {
                         command_index,
                         is_control: true,
                     });
+                    xs.push(cx);
                     ys.push(cy);
                     on_curve.push(false);
                     slots.push(PointSlot {
                         command_index,
                         is_control: false,
                     });
+                    xs.push(x);
                     ys.push(y);
                     on_curve.push(true);
                 }
@@ -182,7 +213,13 @@ impl Contour {
         }
 
         let touched = touched_on_curve(&ys, &on_curve);
-        Self { slots, ys, touched }
+        Self {
+            slots,
+            xs,
+            ys,
+            on_curve,
+            touched,
+        }
     }
 
     /// Snap this contour's touched points to their glyph-wide `levels`
@@ -301,6 +338,501 @@ fn touched_on_curve(ys: &[f32], on_curve: &[bool]) -> Vec<bool> {
 /// is far below one device pixel even at the largest realistic text size.
 const COINCIDENT_EPSILON: f32 = 1e-3;
 
+// ---- `Normal`/`Full`/`Autohint`: stem pairing --------------------------
+//
+// `Light` snaps every touched height independently (see [`snap_levels`]).
+// A stem or crossbar is really *two* touched edges a fixed distance apart,
+// and independent rounding can snap both onto the same row — collapsing a
+// thin feature — or leave one drifting relative to the other by up to a
+// pixel's worth of rounding error even when neither collapses. Pairing
+// touched edges into stems and snapping each pair's *width* as a unit
+// (never less than one device pixel) is the real fix; this section is the
+// from-scratch (no external shaping/hinting crate — see the module's own
+// "own the stack" note) geometry that makes a pairing possible at all:
+// which side of a touched edge carries ink, and which edges overlap in x
+// closely enough to plausibly be the same stem.
+
+/// Whether ink sits directly above or directly below a touched edge — i.e.
+/// whether the edge is the *bottom* of a solid feature (ink above) or the
+/// *top* of one (ink below).
+///
+/// A "local max of y is always a ceiling (ink below), local min is always a
+/// floor" rule looks tempting but is **wrong** for anything but an isolated
+/// convex bump — verified empirically against the real Abel-Regular face's
+/// own 'H': its single, simply-connected contour folds back on itself far
+/// enough that the crossbar's bottom edge (y=655, a *local max* of the
+/// immediate on-curve neighbour sequence — see [`touched_on_curve`]) has
+/// ink **above** it, and the crossbar's top edge (y=778, a *local min* of
+/// that same sequence) has ink **below** it — the opposite of what the
+/// naive rule predicts. The reliable signal is the OpenType outline
+/// convention instead: ink is always on the right-hand side of the
+/// direction of travel (true for both solid/outer and hole/inner contours —
+/// a hole's own travel direction is reversed from its enclosing solid's, so
+/// "ink on the right" still holds for both). See [`classify_ink_side`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InkSide {
+    /// Ink sits above this edge — the edge is the *bottom* of a feature.
+    Above,
+    /// Ink sits below this edge — the edge is the *top* of a feature.
+    Below,
+}
+
+/// Classify a touched edge's ink side from `dx` — its own direction of
+/// travel along x (see [`edges_of_contour`] for how `dx` is derived for a
+/// flat run vs. a single-point corner extremum) — and `orientation_sign`,
+/// this glyph's own dominant winding sign ([`signed_area`], summed across
+/// every contour: a solid contour's larger magnitude dominates a hole's).
+///
+/// In y-up coordinates, "ink on the right of the direction of travel"
+/// (confirmed empirically against Abel-Regular — see [`InkSide`]'s own
+/// docs) means: travelling in `+x` has `-y` (down) on its right, so a
+/// positive `dx` edge has ink **below**; travelling in `-x` has `+y` (up)
+/// on its right, so a negative `dx` edge has ink **above**. That mapping
+/// assumes the *dominant* (usually outer/solid) contour winds the same way
+/// Abel-Regular's does (negative `signed_area` — clockwise in y-up); a font
+/// using the opposite convention throughout (`orientation_sign > 0.0`)
+/// flips it. Returns `None` when `dx` is too small to trust as a
+/// horizontal-ish edge at all (a near-vertical stem side, not a candidate
+/// stem top/bottom).
+fn classify_ink_side(dx: f32, orientation_sign: f32) -> Option<InkSide> {
+    const MIN_DX_UNITS: f32 = 1e-3;
+    if dx.abs() < MIN_DX_UNITS {
+        return None;
+    }
+    let reversed = orientation_sign > 0.0;
+    let positive_dx_means_ink_below = !reversed;
+    Some(if (dx > 0.0) == positive_dx_means_ink_below {
+        InkSide::Below
+    } else {
+        InkSide::Above
+    })
+}
+
+/// Signed area of a closed polygon over `(xs, ys)` via the shoelace formula
+/// — positive for a counter-clockwise traversal, negative for clockwise, in
+/// a standard x-right/y-up frame. Off-curve control points are included as
+/// if they were straight vertices rather than curve-fitted exactly; this
+/// only has to get the *sign* right; a control point's own small deviation
+/// from its curve's chord essentially never flips that for a real glyph
+/// contour. Used to detect this glyph's own dominant winding convention —
+/// see [`classify_ink_side`].
+fn signed_area(xs: &[f32], ys: &[f32]) -> f32 {
+    let n = xs.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        sum += xs[i] * ys[j] - xs[j] * ys[i];
+    }
+    sum / 2.0
+}
+
+/// One touched edge, glyph-wide: a maximal run of same-height touched
+/// on-curve points from one contour, in that contour's own traversal order,
+/// with the x-span it covers and (when determinable) which side carries ink.
+#[derive(Clone, Copy)]
+struct GlyphEdge {
+    y: f32,
+    x_min: f32,
+    x_max: f32,
+    side: Option<InkSide>,
+}
+
+/// Build one contour's [`GlyphEdge`]s from its already-computed `touched`
+/// flags.
+///
+/// Walks the contour's on-curve points starting from a non-touched one
+/// (when one exists) specifically so a touched run that straddles the
+/// contour's own start/end point in traversal order is still seen as the
+/// one contiguous run it really is, rather than two separate (and each
+/// individually too-short) edges — the obvious alternative, a fixed start
+/// at index 0, would need a separate wraparound-merge step instead; this
+/// rotation sidesteps that case entirely. A contour with every on-curve
+/// point touched (no non-touched rotation point exists — only possible for
+/// a degenerate 1-2 point contour) falls back to starting at index 0.
+fn edges_of_contour(
+    xs: &[f32],
+    ys: &[f32],
+    on_curve: &[bool],
+    touched: &[bool],
+    orientation_sign: f32,
+) -> Vec<GlyphEdge> {
+    let on_curve_indices: Vec<usize> = (0..ys.len()).filter(|&i| on_curve[i]).collect();
+    let m = on_curve_indices.len();
+    if m == 0 {
+        return Vec::new();
+    }
+    let start = (0..m).find(|&i| !touched[on_curve_indices[i]]).unwrap_or(0);
+    let seq: Vec<usize> = (0..m).map(|i| on_curve_indices[(start + i) % m]).collect();
+
+    let mut edges = Vec::new();
+    let mut k = 0usize;
+    while k < m {
+        if !touched[seq[k]] {
+            k += 1;
+            continue;
+        }
+        let mut run_end = k;
+        while run_end + 1 < m
+            && touched[seq[run_end + 1]]
+            && (ys[seq[run_end + 1]] - ys[seq[k]]).abs() < COINCIDENT_EPSILON
+        {
+            run_end += 1;
+        }
+        let run = &seq[k..=run_end];
+        let x_min = run.iter().map(|&i| xs[i]).fold(f32::INFINITY, f32::min);
+        let x_max = run.iter().map(|&i| xs[i]).fold(f32::NEG_INFINITY, f32::max);
+        let dx = if run.len() >= 2 {
+            xs[*run.last().expect("run is non-empty: k..=run_end")] - xs[run[0]]
+        } else {
+            let prev = seq[(k + m - 1) % m];
+            let next = seq[(run_end + 1) % m];
+            xs[next] - xs[prev]
+        };
+        edges.push(GlyphEdge {
+            y: ys[seq[k]],
+            x_min,
+            x_max,
+            side: classify_ink_side(dx, orientation_sign),
+        });
+        k = run_end + 1;
+    }
+    edges
+}
+
+/// Two touched edges paired into one stem, to be snapped to the pixel grid
+/// as a unit (see [`snap_stems_and_edges`]) rather than independently.
+struct Stem {
+    bottom_y: f32,
+    top_y: f32,
+}
+
+/// Maximum stem width a pairing is allowed to span, as a fraction of the
+/// font's own em square — generous enough for any real stem, crossbar, or
+/// serif, but well short of a glyph's own full-height strokes (e.g. 'H'’s
+/// two legs, baseline to cap-height) so those never pair with each other.
+const MAX_STEM_WIDTH_EM_FRACTION: f32 = 0.3;
+
+/// Pair `edges` (glyph-wide, every contour's [`GlyphEdge`]s pooled — mirrors
+/// [`snap_levels`]'s own glyph-wide pooling, for the same cross-contour
+/// coupling reason) into [`Stem`]s: a `side == Above` edge (a feature's
+/// bottom) paired with the nearest-by-width `side == Below` edge (a
+/// feature's top) that lies above it, overlaps it in x, and is no wider
+/// than [`MAX_STEM_WIDTH_EM_FRACTION`] of `units_per_em`. Returns the paired
+/// stems plus the indices of every edge that didn't pair (an edge with no
+/// determinable [`InkSide`], one with no eligible partner at all, or one
+/// whose only eligible partners were already claimed by a closer match).
+///
+/// Greedy by ascending bottom-edge height, nearest-width-first: real glyphs
+/// essentially never have ambiguous, overlapping stem candidates, so a more
+/// elaborate globally-optimal matching isn't worth the complexity here.
+fn pair_stems(edges: &[GlyphEdge], units_per_em: f32) -> (Vec<Stem>, Vec<usize>) {
+    let max_width = units_per_em * MAX_STEM_WIDTH_EM_FRACTION;
+    let mut used = vec![false; edges.len()];
+
+    let mut bottoms: Vec<usize> = (0..edges.len())
+        .filter(|&i| edges[i].side == Some(InkSide::Above))
+        .collect();
+    bottoms.sort_by(|&a, &b| {
+        edges[a]
+            .y
+            .partial_cmp(&edges[b].y)
+            .expect("font-unit coordinates are never NaN")
+    });
+
+    let mut stems = Vec::new();
+    for bi in bottoms {
+        if used[bi] {
+            continue;
+        }
+        let mut best: Option<(usize, f32)> = None;
+        for ti in 0..edges.len() {
+            if used[ti] || edges[ti].side != Some(InkSide::Below) {
+                continue;
+            }
+            let width = edges[ti].y - edges[bi].y;
+            if width <= 0.0 || width > max_width {
+                continue;
+            }
+            let overlaps = edges[bi].x_min < edges[ti].x_max && edges[ti].x_min < edges[bi].x_max;
+            if !overlaps {
+                continue;
+            }
+            if best.is_none_or(|(_, best_width)| width < best_width) {
+                best = Some((ti, width));
+            }
+        }
+        if let Some((ti, _)) = best {
+            used[bi] = true;
+            used[ti] = true;
+            stems.push(Stem {
+                bottom_y: edges[bi].y,
+                top_y: edges[ti].y,
+            });
+        }
+    }
+    let unpaired: Vec<usize> = (0..edges.len()).filter(|&i| !used[i]).collect();
+    (stems, unpaired)
+}
+
+/// Build the glyph-wide snapped-level table for `Normal`/`Full`/`Autohint`
+/// modes (see [`hint_outline`]).
+///
+/// Every touched edge, the glyph's own pinned baseline/cap-height included,
+/// first resolves through exactly [`snap_levels`]'s own pin + local
+/// collision-avoidance rule — the same one `Light` uses, unchanged.
+/// [`pair_stems`] then groups edges into [`Stem`]s purely to decide which
+/// *pairs* get a chance at the refinement below; nothing bypasses the pass
+/// above.
+///
+/// For each stem whose baseline resolution didn't already preserve its true
+/// width as a whole number of device pixels (`max(1, round(width_px))`),
+/// refinement proposes moving exactly one side, holding the other fixed as
+/// the anchor:
+/// - Both ends pinned (a single full-height bar) has nothing safe to
+///   propose.
+/// - If exactly one end is this glyph's own pinned baseline or cap-height
+///   (see `snap_levels`'s own docs for why that pin exists), that end is
+///   always the anchor and is never the one moved — moving it would reopen
+///   the cross-glyph cap-height drift the pin exists to prevent.
+/// - Otherwise, whichever end the baseline pass actually resolved to a real
+///   row anchors (bottom preferred when both did, matching `Light`'s own
+///   baseline-up bias); if neither did, the whole stem is proposed as a
+///   unit instead, both ends shifting together by the same whole number of
+///   pixels.
+///
+/// A stem outranks a plain unpaired point for a contested row — if the
+/// anchored move's target row is held by a level that is neither a pin nor
+/// another stem's own edge, relocating that occupant to a nearby free row
+/// is part of the same proposal — but every proposal is *validated* before
+/// being kept: it is applied to a scratch copy of the level table and
+/// checked with [`proposal_keeps_invariants`], which re-runs the exact
+/// collapse/inversion contract [`hint_outline`]'s own regression tests
+/// enforce, restricted to the levels the proposal touched. The first
+/// candidate (anchored move, each eviction-relocation distance in turn,
+/// then raw as a last resort; for the unit-placement case, each shift
+/// distance in turn) that validates is kept; if none does, the stem is left
+/// exactly as the baseline pass resolved it. This is deliberately black-box
+/// safe: no part of the proposal logic needs to reason about *why* a move
+/// might be unsafe, because every candidate is checked against the same
+/// contract the rest of this module is held to.
+fn snap_stems_and_edges(
+    edges: &[GlyphEdge],
+    scale_px_per_unit: f32,
+    units_per_em: f32,
+) -> Vec<SnappedLevel> {
+    if edges.is_empty() {
+        return Vec::new();
+    }
+    let min_y = edges.iter().map(|e| e.y).fold(f32::INFINITY, f32::min);
+    let max_y = edges.iter().map(|e| e.y).fold(f32::NEG_INFINITY, f32::max);
+    let is_pinned_extreme =
+        |y: f32| (y - min_y).abs() < COINCIDENT_EPSILON || (y - max_y).abs() < COINCIDENT_EPSILON;
+
+    let (stems, _unpaired) = pair_stems(edges, units_per_em);
+    // Every y belonging to some stem's own bottom or top edge — used below
+    // to tell an "unpaired" occupant (eligible for relocation when a stem
+    // needs its row) from another stem's own edge (never relocated this
+    // way).
+    let stem_ys: std::collections::HashSet<u32> = stems
+        .iter()
+        .flat_map(|s| [s.bottom_y.to_bits(), s.top_y.to_bits()])
+        .collect();
+
+    // Every touched edge, stem members and pins alike, resolves through
+    // exactly the same pin + local collision-avoidance rule `Light` always
+    // uses. This is what makes the refinement below safe to *propose*
+    // against — every stem already has a fully-resolved, collision-free
+    // position on both ends before any width-preservation is attempted.
+    let all_ys: Vec<f32> = edges.iter().map(|e| e.y).collect();
+    let mut levels = snap_levels(&all_ys, scale_px_per_unit);
+
+    // A level's own snapped position lands on an exact integer row only
+    // when `snap_levels` actually resolved it to one; its give-up fallback
+    // is the point's raw, generally-non-integer position. This is only a
+    // proxy for "did this edge get a real row" (a give-up could coincide
+    // with an integer by chance), but every candidate this proxy leads to
+    // is validated before being kept, so a wrong guess here costs nothing
+    // beyond a missed improvement.
+    let is_real_row = |px: f32| (px - px.round()).abs() < 1e-3;
+    let row_is_free = |row_px: f32, levels: &[SnappedLevel], scale: f32, exclude: usize| -> bool {
+        !levels
+            .iter()
+            .enumerate()
+            .any(|(i, level)| i != exclude && (level.snapped_y * scale - row_px).abs() < 0.5)
+    };
+    let is_evictable = |y: f32| !is_pinned_extreme(y) && !stem_ys.contains(&y.to_bits());
+
+    let find_idx = |levels: &[SnappedLevel], y: f32| {
+        levels
+            .iter()
+            .position(|l| (l.original_y - y).abs() < COINCIDENT_EPSILON)
+    };
+    let Some(min_row_px) =
+        find_idx(&levels, min_y).map(|i| levels[i].snapped_y * scale_px_per_unit)
+    else {
+        return levels;
+    };
+    let Some(max_row_px) =
+        find_idx(&levels, max_y).map(|i| levels[i].snapped_y * scale_px_per_unit)
+    else {
+        return levels;
+    };
+
+    // Every candidate relocation for an evicted occupant, nearest first,
+    // bounded the same way the unit-placement search below is, with the
+    // occupant's own raw position as the final, always-available fallback.
+    let eviction_candidates = |levels: &[SnappedLevel], occ_idx: usize| -> Vec<f32> {
+        let vacated_px = levels[occ_idx].snapped_y * scale_px_per_unit;
+        let mut out = Vec::new();
+        for step in 1..=8 {
+            for &dir in &[1.0_f32, -1.0] {
+                let candidate = vacated_px + dir * step as f32;
+                if candidate >= min_row_px && candidate <= max_row_px {
+                    out.push(candidate);
+                }
+            }
+        }
+        out.push(levels[occ_idx].original_y * scale_px_per_unit);
+        out
+    };
+
+    // Every candidate for moving `target_idx` to `target_px`: if the row is
+    // already free, the move alone; if held by an evictable occupant, one
+    // candidate per eviction-relocation choice (move plus relocation
+    // together); otherwise no candidate at all.
+    let move_candidates =
+        |levels: &[SnappedLevel], target_idx: usize, target_px: f32| -> Vec<Vec<(usize, f32)>> {
+            if row_is_free(target_px, levels, scale_px_per_unit, target_idx) {
+                return vec![vec![(target_idx, target_px)]];
+            }
+            let Some(occ_idx) = levels.iter().enumerate().position(|(i, level)| {
+                i != target_idx && (level.snapped_y * scale_px_per_unit - target_px).abs() < 0.5
+            }) else {
+                return Vec::new();
+            };
+            if !is_evictable(levels[occ_idx].original_y) {
+                return Vec::new();
+            }
+            eviction_candidates(levels, occ_idx)
+                .into_iter()
+                .map(|occ_px| vec![(target_idx, target_px), (occ_idx, occ_px)])
+                .collect()
+        };
+
+    for stem in &stems {
+        let width_px = (stem.top_y - stem.bottom_y) * scale_px_per_unit;
+        let snapped_width_px = width_px.round().max(1.0);
+
+        let Some(bottom_idx) = find_idx(&levels, stem.bottom_y) else {
+            continue;
+        };
+        let Some(top_idx) = find_idx(&levels, stem.top_y) else {
+            continue;
+        };
+
+        let bottom_px = levels[bottom_idx].snapped_y * scale_px_per_unit;
+        let top_px = levels[top_idx].snapped_y * scale_px_per_unit;
+        if (top_px - bottom_px - snapped_width_px).abs() < 1e-3 {
+            continue; // already exactly right, nothing to refine
+        }
+
+        let bottom_is_pin = is_pinned_extreme(stem.bottom_y);
+        let top_is_pin = is_pinned_extreme(stem.top_y);
+
+        let candidates: Vec<Vec<(usize, f32)>> = if bottom_is_pin && top_is_pin {
+            // Both ends are this glyph's own baseline and cap-height (a
+            // single full-height bar is the only shape that pairs this
+            // way) — neither can ever be the side moved.
+            Vec::new()
+        } else if bottom_is_pin {
+            move_candidates(&levels, top_idx, bottom_px + snapped_width_px)
+        } else if top_is_pin {
+            move_candidates(&levels, bottom_idx, top_px - snapped_width_px)
+        } else if is_real_row(bottom_px) {
+            move_candidates(&levels, top_idx, bottom_px + snapped_width_px)
+        } else if is_real_row(top_px) {
+            move_candidates(&levels, bottom_idx, top_px - snapped_width_px)
+        } else {
+            // Neither end resolved to a real row in the baseline pass:
+            // propose the whole stem as a unit, both ends shifting
+            // together by the same whole number of pixels, bounded
+            // strictly within the glyph's own already-resolved
+            // baseline/cap-height rows — no eviction here, only a
+            // genuinely free pair of rows is ever proposed.
+            let natural_bottom_px = (stem.bottom_y * scale_px_per_unit).round();
+            let in_bounds = |px: f32| px >= min_row_px && px <= max_row_px;
+            let mut out = Vec::new();
+            for step in 0..=8 {
+                for &dir in &[1.0_f32, -1.0] {
+                    if step == 0 && dir < 0.0 {
+                        continue;
+                    }
+                    let candidate_bottom = natural_bottom_px + dir * step as f32;
+                    let candidate_top = candidate_bottom + snapped_width_px;
+                    if in_bounds(candidate_bottom) && in_bounds(candidate_top) {
+                        out.push(vec![
+                            (bottom_idx, candidate_bottom),
+                            (top_idx, candidate_top),
+                        ]);
+                    }
+                }
+            }
+            out
+        };
+
+        for candidate in &candidates {
+            let mut trial = levels.clone();
+            for &(idx, px) in candidate {
+                trial[idx].snapped_y = px / scale_px_per_unit;
+            }
+            let moved: Vec<usize> = candidate.iter().map(|&(idx, _)| idx).collect();
+            if proposal_keeps_invariants(&levels, &trial, scale_px_per_unit, &moved) {
+                levels = trial;
+                break;
+            }
+        }
+        // If no candidate validated, the stem is left exactly as the
+        // baseline pass resolved it.
+    }
+    levels
+}
+
+/// Would adopting `trial` in place of `levels` collapse or invert the gap
+/// between any pair of levels that was more than [`MERGE_DISTANCE_PX`]
+/// apart in its *original* position — the same contract
+/// [`hint_outline`]'s own regression tests enforce for every mode,
+/// restricted here to pairs touching one of `moved` (the indices a
+/// candidate proposal actually changed), since those are the only pairs a
+/// proposal could have broken. `original_y` never changes between `levels`
+/// and `trial` (only `snapped_y` does), so either table's `original_y`
+/// gives the same answer for which pairs are in scope at all.
+fn proposal_keeps_invariants(
+    levels: &[SnappedLevel],
+    trial: &[SnappedLevel],
+    scale_px_per_unit: f32,
+    moved: &[usize],
+) -> bool {
+    for &i in moved {
+        for j in 0..levels.len() {
+            if j == i {
+                continue;
+            }
+            let orig_gap_px = (levels[i].original_y - levels[j].original_y) * scale_px_per_unit;
+            if orig_gap_px.abs() <= MERGE_DISTANCE_PX {
+                continue;
+            }
+            let trial_gap_px = (trial[i].snapped_y - trial[j].snapped_y) * scale_px_per_unit;
+            if orig_gap_px.signum() != trial_gap_px.signum() || trial_gap_px.abs() <= 0.1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Two distinct touched heights within this many **device pixels** of each
 /// other (measured between their original, unsnapped positions) are the
 /// same visual feature — an overshoot a fraction of a pixel off some other
@@ -366,10 +898,28 @@ struct SnappedLevel {
 ///   give-up side hasn't moved at all — so the pair's rendered gap can
 ///   differ from its original, pre-hint gap by up to the pinned side's own
 ///   rounding error (at most half a device pixel), thinning or thickening
-///   that one feature slightly rather than reproducing it exactly. Real
-///   stem-width preservation (pairing edges into stems and snapping the
-///   *pair* as a unit) is the proper fix and is left to #624, alongside
-///   `Normal`/`Full`/`Autohint`'s own not-yet-implemented x-axis work.
+///   that one feature slightly rather than reproducing it exactly. A
+///   sharper edge of the same imprecision — not just "up to half a pixel
+///   off", but the give-up side's *raw* position landing back on the exact
+///   row it gave up to avoid — is corrected separately, right before this
+///   function returns: raw is only off-grid by coincidence, and a
+///   coordinate that happens to be an exact multiple of the device-pixel
+///   grid at a given size can collide right back with the row its give-up
+///   was meant to avoid. When a give-up's raw position lands within 0.1px
+///   of a neighbour it just gave up resolving against, it is re-expressed
+///   relative to that neighbour's own resolved row instead — offset by the
+///   pair's original, unsnapped gap, so the two keep the same relative
+///   distance they had before hinting, just anchored to where the
+///   neighbour actually ended up rather than to raw zero.
+///
+/// Every [`HintingMode`] that isn't `None` resolves every touched edge
+/// through this function first, pins included — [`HintingMode::Light`]
+/// stops there; `Normal`/`Full`/`Autohint` go on to refine stem pairs on
+/// top of this same baseline in [`snap_stems_and_edges`], which can
+/// propose moving a non-pinned edge's row but validates every proposal
+/// against the exact collapse/inversion contract this function's own
+/// collision avoidance enforces, so a stem's refinement can only ever
+/// improve on what this function already resolved, never regress it.
 ///
 /// Rounding every touched point in isolation is correct for an isolated
 /// extremum, but a stem/stroke is defined by *two* touched edges (its top
@@ -502,6 +1052,36 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
         if let (Some(lo), Some(hi)) = (assigned[0], assigned[1]) {
             if lo == hi {
                 assigned[1] = Some(hi + 1.0);
+            }
+        }
+    }
+
+    // A give-up cluster's raw position is meant to sidestep the collision
+    // it gave up resolving — but "raw" is only off-grid by coincidence, and
+    // at some scales it lands back on the very row it collided with (a
+    // coordinate that happens to be an exact multiple of the device-pixel
+    // grid at this particular size). When that happens, re-express the
+    // give-up relative to whichever resolved neighbour it nearly collided
+    // with instead: that neighbour's own resolved row, offset by the
+    // pair's original, unsnapped gap — preserving the same relative
+    // distance the pair had before hinting, just anchored to where the
+    // neighbour actually ended up rather than to raw zero.
+    for k in 0..n {
+        if assigned[k].is_some() {
+            continue;
+        }
+        let raw_px = clusters[k][0] * scale_px_per_unit;
+        for neighbor in [k.checked_sub(1), (k + 1 < n).then_some(k + 1)]
+            .into_iter()
+            .flatten()
+        {
+            let Some(neighbor_px) = assigned[neighbor] else {
+                continue;
+            };
+            if (raw_px - neighbor_px).abs() <= 0.1 {
+                let original_gap_px = (clusters[k][0] - clusters[neighbor][0]) * scale_px_per_unit;
+                assigned[k] = Some(neighbor_px + original_gap_px);
+                break;
             }
         }
     }
