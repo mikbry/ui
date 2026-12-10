@@ -289,7 +289,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -985,6 +985,35 @@
             String(key('Space', { repeat: true }));
           document.documentElement.dataset.confirmDialogSpaceKeyupAfterActivationDispatchReturn =
             String(keyUp('Space'));
+
+          // Review round 3 (#385 PR review): a backdrop press dismisses
+          // the dialog from *inside* `CanvasApp::on_pointer_down` itself
+          // (its own dialog branch returns before ever calling
+          // `set_pointer_capture`), so if the matching release lands
+          // outside the canvas, no `pointerup` ever reaches this
+          // listener at all -- simulated here by simply never
+          // dispatching one. `debug_confirm_dialog_gesture_owned_after_
+          // close` is the only way to observe the resulting stuck state
+          // directly; the real-world symptom (every hover update
+          // swallowed until another click or blur) has no DOM-visible
+          // trace of its own to assert on instead.
+          debug_open_confirm_dialog('Are you sure?');
+          const rect = canvas.getBoundingClientRect();
+          // The panel is centered with margin on every side, so this
+          // corner is outside it regardless of viewport size.
+          const bx = rect.left + 4, by = rect.top + 4;
+          canvas.dispatchEvent(new PointerEvent('pointerdown', {
+            clientX: bx, clientY: by, button: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogBackdropDismissedIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogGestureStuckBeforeMove =
+            String(debug_confirm_dialog_gesture_owned_after_close());
+          canvas.dispatchEvent(new PointerEvent('pointermove', {
+            clientX: bx, clientY: by, buttons: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogGestureStuckAfterMove =
+            String(debug_confirm_dialog_gesture_owned_after_close());
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));

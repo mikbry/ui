@@ -85,22 +85,25 @@ pub struct ConfirmDialogController {
     /// `mikui_web::canvas::CanvasApp::pending_clipboard_op` already uses
     /// for a similar fire-once, caller-drains signal.
     result: Option<bool>,
-    /// DOM `KeyboardEvent.code` strings ("Enter"/"Space" only) whose most
-    /// recent *press* activated the trapped control (review round 2,
-    /// #385). `InputRouter`'s own `key_ownership` can't carry this: it has
-    /// no activation concept at all (see this module's own doc), so
-    /// `decide_key_press` caches `Ignored` for Enter/Space regardless of
-    /// what this controller's own override later decides — a later OS
-    /// repeat or the matching key-up would replay that wrong, stale
-    /// `Ignored` verdict (and leak through to whatever the host now
-    /// exposes under the just-closed dialog) without a parallel record of
-    /// what *actually* happened. Cleared by a fresh (non-repeat) press,
-    /// the matching release, and [`ConfirmDialogController::open`] —
-    /// mirrors `key_ownership`'s own "fresh press always re-decides, a
-    /// release always mirrors its press" rules, just kept here instead of
-    /// inside `InputRouter` since it's specific to a concept `InputRouter`
-    /// deliberately doesn't have.
-    activated_keys: HashSet<String>,
+    /// DOM `KeyboardEvent.code` strings whose most recent *press*
+    /// landed while this dialog was open — either an ordinary key a
+    /// modal swallows outright (review round 3, #385), or Enter/Space
+    /// activating the trapped control (review round 2). `InputRouter`'s
+    /// own `key_ownership` can't carry either case: it has no "a modal is
+    /// open" blanket-swallow concept, nor an activation concept, at all
+    /// (see this module's own doc) — `decide_key_press` caches `Ignored`
+    /// for an ordinary key regardless of whether a modal is open, and for
+    /// Enter/Space regardless of what this controller's own override
+    /// later decides — a later OS repeat or the matching key-up would
+    /// replay that wrong, stale `Ignored` verdict (and leak through to
+    /// whatever the host now exposes under the just-closed dialog)
+    /// without a parallel record of what *actually* happened. Cleared by
+    /// a fresh (non-repeat) press, the matching release, and
+    /// [`ConfirmDialogController::open`] — mirrors `key_ownership`'s own
+    /// "fresh press always re-decides, a release always mirrors its
+    /// press" rules, just kept here instead of inside `InputRouter` since
+    /// it's specific to concepts `InputRouter` deliberately doesn't have.
+    swallowed_keys: HashSet<String>,
 }
 
 impl Default for ConfirmDialogController {
@@ -113,7 +116,7 @@ impl Default for ConfirmDialogController {
             ok_rect: zero_rect,
             cancel_rect: zero_rect,
             result: None,
-            activated_keys: HashSet::new(),
+            swallowed_keys: HashSet::new(),
         }
     }
 }
@@ -132,6 +135,19 @@ impl ConfirmDialogController {
         self.router.top_modal().is_some()
     }
 
+    /// Test/debug introspection only (#385 review round 3) — whether this
+    /// controller's own private [`InputRouter::gesture_owned`] is still
+    /// latched `true` even though [`ConfirmDialogController::is_open`] is
+    /// already `false`. That combination is exactly the stuck state a
+    /// backdrop dismiss can leave behind if the matching release never
+    /// arrives (see `mikui_web::canvas::CanvasApp::on_pointer_move`'s own
+    /// recovery for why); legitimately `true` while still open (an
+    /// in-progress press against OK/Cancel) isn't the same thing, so this
+    /// deliberately only reports the already-closed case.
+    pub fn debug_gesture_owned_after_close(&self) -> bool {
+        !self.is_open() && self.router.gesture_owned()
+    }
+
     /// Open the dialog, centered in `viewport` (same logical-px space as
     /// every other `WalkOptions::viewport` consumer).
     pub fn open(&mut self, message: impl Into<String>, viewport: Size) {
@@ -140,8 +156,8 @@ impl ConfirmDialogController {
         // A key physically held across a close-then-reopen (the OS repeat
         // timer firing again while the *new* dialog is already up) must
         // not replay the *previous* dialog's activation — see
-        // `activated_keys`'s own doc.
-        self.activated_keys.clear();
+        // `swallowed_keys`'s own doc.
+        self.swallowed_keys.clear();
 
         let panel_w = 320.0_f32.min((viewport.width - 48.0).max(160.0));
         let panel_h = 160.0_f32.min((viewport.height - 48.0).max(120.0));
@@ -320,14 +336,16 @@ impl ConfirmDialogController {
         let was_open = self.is_open();
         let is_activation_key = code == "Enter" || code == "Space";
 
-        // `InputRouter`'s own `key_ownership` has no concept of this
-        // controller's own Enter/Space activation (see `activated_keys`'s
-        // own doc) — it would cache `Ignored` for the initial press
-        // regardless of the override below, and faithfully replay that
-        // wrong verdict for a later repeat. Intercept a repeat here,
-        // before `InputRouter` ever sees it, so it replays *this*
-        // controller's own verdict instead.
-        if is_activation_key && pressed && repeat && self.activated_keys.contains(code) {
+        // `InputRouter`'s own `key_ownership` has no concept of either
+        // this controller's own Enter/Space activation, or a modal's own
+        // blanket "swallow every key while I'm open" rule (see
+        // `swallowed_keys`'s own doc) — for an *ordinary* key (anything
+        // but Escape/Tab) it caches `Ignored` regardless of whether a
+        // modal is open, since this controller's own private router never
+        // sets its own `text_focus`. Intercept a repeat here, before
+        // `InputRouter` ever sees it, so it replays *this* controller's
+        // own verdict instead of that stale one.
+        if pressed && repeat && self.swallowed_keys.contains(code) {
             return RouteOutcome {
                 routed: Routed::Consumed,
                 click: None,
@@ -336,8 +354,8 @@ impl ConfirmDialogController {
         // A fresh (non-repeat) press always re-decides, never trusting
         // whatever an earlier, unrelated press left behind — mirrors
         // `InputRouter::key_ownership`'s own rule for the same reason.
-        if is_activation_key && pressed && !repeat {
-            self.activated_keys.remove(code);
+        if pressed && !repeat {
+            self.swallowed_keys.remove(code);
         }
 
         let key = router_key_from_dom_code(code);
@@ -354,13 +372,14 @@ impl ConfirmDialogController {
         }
 
         // The release side of the same override: `InputRouter`'s own
-        // release path mirrors whatever its *press* decided (`Ignored`,
-        // per the above), not what this controller actually did with it.
-        // `activated_keys.remove` both answers "was this key's press one
+        // release path mirrors whatever its *press* decided (`Ignored`
+        // for an ordinary key or an activation key alike, per the above),
+        // not what this controller actually did with it.
+        // `swallowed_keys.remove` both answers "was this key's press one
         // this controller claimed?" and clears the record for the next
         // physical press of the same code, same lifecycle as a real
         // `key_ownership` entry.
-        if is_activation_key && !pressed && self.activated_keys.remove(code) {
+        if !pressed && self.swallowed_keys.remove(code) {
             return RouteOutcome {
                 routed: Routed::Consumed,
                 click: None,
@@ -372,7 +391,7 @@ impl ConfirmDialogController {
         // trap currently sits on is this controller's own addition.
         if was_open && pressed && !repeat && is_activation_key {
             if let Some(trapped) = self.router.trapped_focus_node() {
-                self.activated_keys.insert(code.to_string());
+                self.swallowed_keys.insert(code.to_string());
                 self.resolve_click(trapped);
                 return RouteOutcome {
                     routed: Routed::Consumed,
@@ -382,6 +401,20 @@ impl ConfirmDialogController {
                     }),
                 };
             }
+        }
+
+        // A modal open at press time is every key's to swallow for as
+        // long as it's held and until its release, not just
+        // Escape/Tab/Enter/Space (review round 3, #385) — e.g. a letter
+        // key typed into whatever `TextField` the dialog is covering
+        // must not reach it just because `InputRouter`'s own
+        // `decide_key_press` has nothing special to say about it.
+        if was_open && pressed && !repeat {
+            self.swallowed_keys.insert(code.to_string());
+            return RouteOutcome {
+                routed: Routed::Consumed,
+                click: outcome.click,
+            };
         }
 
         outcome
@@ -563,10 +596,14 @@ mod tests {
     }
 
     #[test]
-    fn enter_before_any_tab_press_activates_nothing() {
+    fn enter_before_any_tab_press_activates_nothing_but_is_still_swallowed() {
         let mut dialog = opened();
+        // Nothing is trap-focused yet, so this doesn't activate OK/Cancel
+        // — but a modal open at press time swallows *every* key, not just
+        // the ones it has something special to say about (review round
+        // 3), so it must still report `Consumed`.
         let outcome = dialog.route_keyboard("Enter", true, false);
-        assert!(!outcome.routed.is_consumed());
+        assert!(outcome.routed.is_consumed());
         assert_eq!(dialog.take_result(), None);
         assert!(dialog.is_open());
     }
@@ -693,5 +730,42 @@ mod tests {
         assert!(release_outcome.routed.is_consumed());
         assert!(release_outcome.click.is_none());
         assert_eq!(dialog.take_result(), None);
+    }
+
+    #[test]
+    fn an_ordinary_key_held_through_the_dialogs_own_close_stays_consumed_until_release() {
+        let mut dialog = opened();
+
+        // 'A' has no special meaning to `InputRouter` at all — review
+        // round 3's own regression: a modal open at press time must
+        // still swallow it, the same as Escape/Tab/Enter/Space, or a
+        // `TextField` underneath would see it leak through once the
+        // dialog that's covering it closes.
+        let press = dialog.route_keyboard("KeyA", true, false);
+        assert!(press.routed.is_consumed());
+
+        let escape = dialog.route_keyboard("Escape", true, false);
+        assert!(escape.routed.is_consumed());
+        assert!(!dialog.is_open());
+        assert_eq!(dialog.take_result(), Some(false));
+
+        // The OS repeats the still-held 'A' after the dialog it was
+        // typed into is already gone.
+        let repeat = dialog.route_keyboard("KeyA", true, true);
+        assert!(repeat.routed.is_consumed());
+        assert_eq!(dialog.take_result(), None);
+
+        // Its eventual key-up.
+        let release = dialog.route_keyboard("KeyA", false, false);
+        assert!(release.routed.is_consumed());
+
+        // A genuinely new press afterwards (the user let go and pressed
+        // 'A' again) must reach whatever the dialog had been covering —
+        // nothing is open any more, so this is an ordinary, unclaimed
+        // key.
+        let fresh = dialog.route_keyboard("KeyA", true, false);
+        assert!(!fresh.routed.is_consumed());
+        let fresh_release = dialog.route_keyboard("KeyA", false, false);
+        assert!(!fresh_release.routed.is_consumed());
     }
 }

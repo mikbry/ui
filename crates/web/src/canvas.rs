@@ -1078,9 +1078,34 @@ impl CanvasApp {
         // honors the outcome itself, not just `is_open()` (review round 2)
         // — see [`CanvasApp::on_pointer_down`]'s own doc for why.
         let dialog_outcome = self.confirm_dialog.route_cursor_moved(x, y);
-        if self.confirm_dialog.is_open() || dialog_outcome.routed.is_consumed() {
+        if self.confirm_dialog.is_open() {
             self.rebuild_and_render();
             return;
+        }
+        if dialog_outcome.routed.is_consumed() {
+            if buttons != 0 {
+                self.rebuild_and_render();
+                return;
+            }
+            // #385 review round 3: a backdrop press that dismissed the
+            // dialog right inside `route_pointer_input` itself (see
+            // `InputRouter::route_pointer_input`'s own "nothing behind an
+            // open modal may react" branch) leaves `gesture_owned` set so
+            // the eventual release still reports `Consumed` — but
+            // `CanvasApp::on_pointer_down`'s own dialog branch returns
+            // before ever reaching its `set_pointer_capture` call, so if
+            // that release lands outside the canvas, no `pointerup` ever
+            // arrives here to clear it, and every move after would stay
+            // swallowed forever (blocking ordinary hover updates). This
+            // move reporting no buttons held is the same "a release
+            // happened that we never saw" signal
+            // `pointer_owns_the_drag`/`settle_interrupted_drag` below
+            // already uses for an interrupted text-field drag — settle
+            // `confirm_dialog`'s own stale gesture the same way, via
+            // `route_focus_lost` (clears `gesture_owned` without touching
+            // anything else), and let this move fall through normally
+            // rather than swallowing it too.
+            self.confirm_dialog.route_focus_lost();
         }
         self.pointer.update_cursor_raw(x, y);
         if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
@@ -3300,6 +3325,23 @@ impl CanvasHandle {
     /// reads rather than drains.
     pub fn debug_confirm_dialog_result(&self) -> String {
         self.inner.borrow().confirm_dialog.debug_result_label()
+    }
+
+    /// Test/debug introspection only (#385 review round 3) — whether
+    /// `confirm_dialog` is stuck believing it still owns an in-flight
+    /// pointer gesture even though it's already closed; see
+    /// `mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_gesture_owned_after_close`'s own doc. `on_pointer_move`'s own
+    /// recovery (a move reporting no buttons held) is what's supposed to
+    /// clear this back to `false` without this method's help — it exists
+    /// purely so a test can observe the stuck state directly rather than
+    /// inferring it indirectly from whether some *other* input got
+    /// swallowed.
+    pub fn debug_confirm_dialog_gesture_owned_after_close(&self) -> bool {
+        self.inner
+            .borrow()
+            .confirm_dialog
+            .debug_gesture_owned_after_close()
     }
 }
 

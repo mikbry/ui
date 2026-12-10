@@ -1049,6 +1049,25 @@ try {
       throw new Error(`expected the key-up of the Space that activated OK to still be prevented, got data-confirm-dialog-space-keyup-after-activation-dispatch-return="${spaceKeyup}"\n${dom}`);
     }
     console.log('PASS: a held key\'s trailing repeat/key-up after CanvasApp::confirm_dialog already closed stays swallowed, not leaked to whatever it had been covering');
+
+    // Review round 3 (#385 PR review): a backdrop press dismisses the
+    // dialog from inside `on_pointer_down` itself, before any pointer
+    // capture is set -- if the matching release lands outside the
+    // canvas (simulated by never dispatching one at all), gesture
+    // ownership must not stay stuck once a move reports no buttons held.
+    const backdropDismissedIsOpen = dataAttr(dom, 'confirm-dialog-backdrop-dismissed-is-open');
+    if (backdropDismissedIsOpen !== 'false') {
+      throw new Error(`expected a backdrop press to close the dialog, got data-confirm-dialog-backdrop-dismissed-is-open="${backdropDismissedIsOpen}"\n${dom}`);
+    }
+    const stuckBeforeMove = dataAttr(dom, 'confirm-dialog-gesture-stuck-before-move');
+    if (stuckBeforeMove !== 'true') {
+      throw new Error(`expected the gesture to still be latched right after a backdrop dismiss with no matching release, got data-confirm-dialog-gesture-stuck-before-move="${stuckBeforeMove}"\n${dom}`);
+    }
+    const stuckAfterMove = dataAttr(dom, 'confirm-dialog-gesture-stuck-after-move');
+    if (stuckAfterMove !== 'false') {
+      throw new Error(`expected a pointermove reporting no buttons held to clear the stuck gesture, got data-confirm-dialog-gesture-stuck-after-move="${stuckAfterMove}"\n${dom}`);
+    }
+    console.log('PASS: a backdrop dismiss whose release never reaches the canvas does not leave gesture ownership stuck forever');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

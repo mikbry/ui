@@ -413,6 +413,16 @@ impl InputRouter {
         self.pointer.armed()
     }
 
+    /// Whether the current pointer gesture (if any) is this router's to
+    /// consume — see `gesture_owned`'s own field doc. Exposed for
+    /// diagnostics/tests (#385 review round 3): a host recovering from a
+    /// release it never saw (e.g. one that landed outside its own canvas
+    /// with no pointer capture set) needs to tell a *genuinely* latched
+    /// gesture apart from a stuck one before deciding to settle it.
+    pub fn gesture_owned(&self) -> bool {
+        self.gesture_owned
+    }
+
     /// Node currently under the latched cursor, independent of the
     /// press-to-arm gesture ([`InputRouter::armed`]) and of keyboard focus
     /// ([`InputRouter::focused_text_node`]). A tooltip anchor (#192) reads

@@ -884,6 +884,20 @@ mod canvas_demo {
         })
     }
 
+    /// Test/debug introspection only (#385 review round 3) — see
+    /// [`mikui_web::canvas::CanvasHandle::
+    /// debug_confirm_dialog_gesture_owned_after_close`]. `false` (rather
+    /// than a panic) before `canvas_start` has mounted, same convention
+    /// as [`debug_is_armed`].
+    #[wasm_bindgen]
+    pub fn debug_confirm_dialog_gesture_owned_after_close() -> bool {
+        CANVAS_HANDLE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|h| h.debug_confirm_dialog_gesture_owned_after_close())
+        })
+    }
+
     /// Reads `?<name>=` from the page's own URL — same `?theme=` query
     /// param `mikui.html`/`shadcn.html` read on load (see `index.html`'s
     /// `src="./mikui.html?theme=light"`). This pane's own initial theme
