@@ -373,6 +373,20 @@ impl Mikui {
             inner: self.inner.with_theme_toggle(enabled),
         }
     }
+
+    /// Shared handle for a showcase's own visible theme-toggle button
+    /// (#569) — forwards to the wgpu backend's own
+    /// `Mikui::theme_toggle_flag`. Give the clone this returns to that
+    /// button's `Button::on_press` handler (`move || flag.set(true)`); a
+    /// plain `Fn()` has no `RuntimeCtx` to reach `WgpuApp::toggle_theme`
+    /// through any other way. Call before `.run()` consumes `self`.
+    ///
+    /// wgpu-only, like [`Mikui::with_theme_toggle`]: there is no
+    /// console/web equivalent to forward to.
+    #[cfg(feature = "wgpu")]
+    pub fn theme_toggle_flag(&self) -> std::rc::Rc<std::cell::Cell<bool>> {
+        self.inner.theme_toggle_flag()
+    }
 }
 
 /// Convert a `JsValue` from the web backend into a typed `MikuiError`.

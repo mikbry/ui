@@ -52,7 +52,11 @@ pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
                                     View::new()
                                         .class("flex items-center space-x-4")
                                         .child(
-                                            Text::new("miklabs/ui")
+                                            // #569: was the stale "miklabs/ui" —
+                                            // the project's actual current name,
+                                            // per its own README ("Mik/ui by
+                                            // Miklabs").
+                                            Text::new("Mik/ui")
                                                 .variant(TextVariant::Heading2)
                                                 .class("text-xl font-semibold")
                                         )
@@ -102,7 +106,10 @@ pub fn create_showcase_ui() -> Result<Mikui, MikuiError> {
                                     View::new()
                                         .class("text-center mb-12")
                                         .child(
-                                            Text::new("miklabs/ui Component Library")
+                                            // #569: was "miklabs/ui Component
+                                            // Library" — see the header logo's
+                                            // own comment above.
+                                            Text::new("Mik/ui Component Library")
                                                 .variant(TextVariant::Heading1)
                                                 .class("text-4xl font-bold tracking-tight text-foreground mb-4")
                                         )
