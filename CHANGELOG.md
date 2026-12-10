@@ -8,6 +8,28 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **BREAKING: the Python binding now publishes and imports as plain
+  `mikui`, not `mikui-py` / `mikui_py` (#561).** The PyPI distribution name
+  (`[project] name` in `crates/py/pyproject.toml`) and the importable
+  module name (`[tool.maturin] module-name`) both move to `mikui`, so real
+  usage is `pip install mikui` and `import mikui`; the old `import
+  mikui_py` no longer resolves to anything — there is no alias. (No
+  existing `pip install mikui-py` users are affected: the `mikui-py`
+  distribution was never published to PyPI, so this only changes
+  source-build / `maturin develop` workflows.) The underlying Cargo
+  package stays named `mikui-py` — a crate literally named `mikui` already
+  exists in this workspace (`crates/mikui`), and Cargo requires unique
+  package names — so this is purely a PyO3-module-name-override change
+  (`#[pymodule(name = "mikui")]` on the still-`mikui_py`-named Rust fn in
+  `crates/py/src/lib.rs`), not a crate rename; a new test
+  (`pyproject_module_name_matches_pymodule_override` in
+  `crates/py/tests/smoke_py.rs`) pins `pyproject.toml`'s `module-name`/
+  `name` to that override so the two can't drift silently. `cargo test -p
+  mikui-py` and the Rust-side `mikui_py::App` paths are unaffected — only
+  the *Python-facing* import name changed. `examples/python-example` and
+  its README, the root `README.md`'s Python example, and the binding
+  tests' embedded Python scripts (`crates/py/tests/smoke_py.rs`) are
+  updated to `import mikui` accordingly.
 - **`native-showcase` now renders `examples/shadcn-parity`'s own canonical
   `canvas_root()` fixture (#570), not `examples/showcase-common`'s separate
   marketing-style landing page.** Previously the two examples showed

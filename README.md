@@ -116,16 +116,16 @@ int main() {
 ### Python
 
 ```python
-import mikui_py
+import mikui
 
 def main():
     try:
-        app = mikui_py.App()
+        app = mikui.App()
         root = app.root()
         container = app.view_child(root, "flex-1 items-center justify-center")
         app.text_child(container, "Hello World!",
-                       mikui_py.TEXT_HEADING_1, "text-xl font-bold")
-        app.button_child(container, "Press me", mikui_py.BUTTON_PRIMARY)
+                       mikui.TEXT_HEADING_1, "text-xl font-bold")
+        app.button_child(container, "Press me", mikui.BUTTON_PRIMARY)
         app.run_console()
     except Exception as e:
         print(f"Error: {e}")
@@ -428,7 +428,7 @@ cargo fmt     --all -- --check
 ```
 
 The Python bindings additionally carry two interpreter-linked tests
-(byte-identical snapshot parity + a live `import mikui_py` smoke). They are
+(byte-identical snapshot parity + a live `import mikui` smoke). They are
 feature-gated behind `parity-test` (which enables `pyo3/auto-initialize`
 and links a real `libpython`), so they stay out of the default path. Run
 them against any Python 3.9–3.14 interpreter with:
