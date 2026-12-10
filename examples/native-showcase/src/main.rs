@@ -14,8 +14,10 @@
 //! `shadcn-parity-screenshot` binary, #542/#545) already captures and the
 //! real WebGPU canvas pane (`examples/shadcn-parity`'s `canvas_demo`)
 //! already mounts in a browser — so a human (or that screenshot tool) can
-//! diff them directly. Font/color/sizing parity with the browser pane is a
-//! separate concern, tracked in #568.
+//! diff them directly. Sizing/color parity follows from sharing that exact
+//! tree; #568 closed the remaining font gap below (this binary's Slug face
+//! was still Abel, while the browser canvas pane had already moved to
+//! Lato in #381).
 //!
 //! `HEADLESS=1 cargo run -p native-showcase --release` exits
 //! after a single walker pass — useful for CI smoke validation when
@@ -44,14 +46,19 @@ fn showcase_root() -> mikui_core::components::ScrollArea {
         .child(shadcn_parity::canvas_root())
 }
 
-/// Abel (Google Fonts, SIL Open Font License 1.1) — embedded for this
-/// example only, mirroring `examples/host-embed-wgpu`'s own per-example
-/// embed (#259); never bundled into the `mikui-wgpu` library itself (font
+/// Lato (Google Fonts, SIL Open Font License 1.1) — embedded for this
+/// example only, same fixture `examples/shadcn-parity`'s own `canvas_demo`
+/// registers for the browser WebGPU canvas pane this binary mirrors (#381).
+/// #568: this used to be the condensed-display Abel face
+/// `examples/host-embed-wgpu`'s own per-example embed (#259) also uses —
+/// Abel never matched shadcn/ui's sans-serif shape, a divergence `canvas_
+/// demo` already fixed on the web side in #381 but this native binary had
+/// not picked up. Never bundled into the `mikui-wgpu` library itself (font
 /// choice is a host/app decision, not a library one). Only referenced
 /// under `slug`; an off-feature (`--no-default-features --features wgpu`)
 /// build never decodes it and stays on the original bitmap lane.
 #[cfg(feature = "slug")]
-const ABEL_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/abel/Abel-Regular.ttf");
+const LATO_TTF: &[u8] = include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
 
 /// Real-OS-clipboard [`mikui_core::platform::PlatformHost`] for this
 /// showcase's `TextField`s (#447) — the `arboard`-backed demonstration
@@ -124,10 +131,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut text_system = mikui::CompositeTextSystem::new();
         let font_id = text_system
             .register_sfnt_face(
-                std::sync::Arc::from(ABEL_TTF.to_vec().into_boxed_slice()),
+                std::sync::Arc::from(LATO_TTF.to_vec().into_boxed_slice()),
                 0,
             )
-            .expect("Abel registers");
+            .expect("Lato registers");
         match app.with_slug_font(text_system, font_id) {
             Ok(app) => app,
             Err(e) => {

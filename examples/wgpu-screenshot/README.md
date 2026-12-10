@@ -56,7 +56,8 @@ which pins Vulkan+CPU specifically for cross-machine determinism (see
 should run wherever a developer is sitting, not only on the CI runner.
 
 `--no-default-features --features offscreen` is the bitmap-fallback opt-out
-(no Abel/Slug font), mirroring `examples/component-gallery`'s own
+(no Lato/Slug font — see #568, which swapped this capture's embedded Slug
+face from Abel to Lato), mirroring `examples/component-gallery`'s own
 `wgpu`/`slug` feature split.
 
 Writes five PNGs plus `manifest.json` into `screenshots/`:

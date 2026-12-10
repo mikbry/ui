@@ -31,7 +31,28 @@ breaking changes can land on minor bumps).
   in #551/#553. `examples/wgpu-screenshot`'s own gallery-section captures
   (`showcase_common::button_section`/`card_section`/…) are also unchanged.
   Font/color/sizing parity between this window and the browser canvas pane
-  is a separate concern, tracked in #568.
+  was a separate concern, closed in #568 below.
+- **`native-showcase` and `wgpu-screenshot`'s own `showcase-common` gallery
+  capture now embed Lato as their Slug font, not Abel (#568).** Both
+  previously registered the condensed-display Abel face (Google Fonts,
+  SIL Open Font License 1.1) that predates `examples/shadcn-parity`'s own
+  #381 switch to Lato — a closer shape match to shadcn/ui's real
+  Inter/Geist character. That left `native-showcase`'s window visibly
+  off-type from the shadcn/ui reference (and from `shadcn-parity`'s own
+  browser WebGPU canvas pane) even after #570 unified the two examples'
+  content onto the same `canvas_root()` tree. Both examples now embed the
+  same `crates/text/tests/fixtures/lato/Lato-Regular.ttf` fixture
+  `shadcn-parity`'s `canvas_demo` already registers; `examples/wgpu-
+  screenshot`'s committed `component-gallery-*.png` goldens are
+  regenerated to match (Metal/Apple Silicon, same adapter the prior
+  goldens were captured on). `examples/host-embed-wgpu` and
+  `examples/text` keep their own Abel embeds unchanged — neither consumes
+  `showcase-common`, so they're outside this issue's stated scope.
+  Wiring bold/medium Slug weights through `WgpuApp`'s native interactive
+  render path (today hard-coded to `None` for every native caller, see
+  `crates/wgpu/src/app.rs`'s own `WalkOptions` construction) remains a
+  separate, pre-existing gap, not introduced by this font swap — deferred
+  to a follow-up issue.
 - **`mikui-wgpu`: `WgpuTheme::default()` is now shadcn/ui's light palette,
   not dark (#549).** shadcn/ui's own convention — and
   `examples/shadcn-parity`'s own `theme_for(None)` — is light-first; a
