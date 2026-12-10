@@ -4341,14 +4341,25 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
 /// `confirm_dialog`'s own geometry against [`CanvasApp::visible_viewport`]'s
 /// current value without touching anything else `resize_from_current_layout`
 /// above also does (surface reconfigure, canvas pixel dimensions); see that
-/// listener's own doc for why this stays a separate, lighter path. A no-op
-/// while the dialog is closed ([`mikui_wgpu::confirm_dialog::
-/// ConfirmDialogController::resize`]'s own doc) and whenever
-/// `CanvasApp::rebuild_and_render` wouldn't otherwise run on its own — so
-/// this always re-renders explicitly rather than relying on some other
-/// event to do it.
+/// listener's own doc for why this stays a separate, lighter path.
+///
+/// Review round 12, #385: returns immediately while the dialog is
+/// closed, *before* calling `rebuild_and_render` at all — every mounted
+/// `CanvasApp` installs this listener (one per canvas on the page), and
+/// `window`'s own `scroll` event fires for *any* page scroll, not just
+/// one that happens to matter to this particular canvas. Without this
+/// guard, ordinary page scrolling re-walked and re-rendered every
+/// mounted canvas on every scroll tick regardless of whether any of
+/// them had a dialog open at all — including canvases scrolled
+/// off-screen, wasted layout/GPU work with no observable effect
+/// (`ConfirmDialogController::resize`'s own no-op-while-closed doc only
+/// covers the geometry math, not this function's own unconditional
+/// re-render that used to follow it).
 fn recenter_confirm_dialog_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
     let mut app = app.borrow_mut();
+    if !app.confirm_dialog.is_open() {
+        return;
+    }
     let viewport = app.visible_viewport();
     app.confirm_dialog.resize(viewport);
     app.rebuild_and_render();

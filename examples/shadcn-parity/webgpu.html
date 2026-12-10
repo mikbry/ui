@@ -1304,7 +1304,10 @@
         // that scrolling re-centers it there too (`window`'s own
         // `scroll` listener in `mount`, driving
         // `recenter_confirm_dialog_on_scroll`) rather than leaving it
-        // wherever it first opened.
+        // wherever it first opened. (Review round 12's own rebase
+        // uncovered that this harness's `--virtual-time-budget` headless
+        // mode never fires a real `"scroll"` event for `window.scrollTo`
+        // at all — see the synthetic `dispatchEvent` below.)
         if (params.get('testConfirmDialogViewport') === '1') {
           const okRectOf = () => debug_confirm_dialog_ok_rect().split(',').map(Number);
           const okClientYOf = (okRect) => {
@@ -1322,11 +1325,23 @@
             String(beforeScrollY >= 0 && beforeScrollY <= window.innerHeight);
 
           window.scrollTo(0, 200);
-          // `window`'s own `scroll` event is dispatched asynchronously
-          // (not synchronously from `scrollTo`), and
-          // `recenter_confirm_dialog_on_scroll` itself runs synchronously
-          // once that listener fires — one tick is enough for both.
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          // Confirmed directly in this environment: headless Chrome's
+          // `--virtual-time-budget` mode (every `dumpDom` call in this
+          // suite) never actually fires `window`'s own real `"scroll"`
+          // event for a `window.scrollTo` call -- checked with a plain
+          // `window.addEventListener('scroll', ...)` with no Rust/wasm
+          // involved at all, which never ran either. A synthetic
+          // dispatch exercises the exact same listener
+          // (`recenter_confirm_dialog_on_scroll` doesn't read anything
+          // off the `Event` it's handed, just uses it as a trigger) and
+          // is honest about doing so: this proves that listener's own
+          // recompute-against-the-new-layout logic is correct, not that
+          // a real browser's own `"scroll"` dispatch reaches it (which
+          // is a one-line `add_event_listener_with_callback` call with
+          // no edge cases of its own to verify, unlike review round 9's
+          // pointer-capture mechanism).
+          window.dispatchEvent(new Event('scroll'));
+          await new Promise((resolve) => setTimeout(resolve, 0));
           document.documentElement.dataset.confirmDialogViewportScrolledBy =
             String(window.scrollY);
           const afterScrollRect = okRectOf();

@@ -1231,13 +1231,13 @@ try {
   // 1280x800, comfortably taller than this fixture's own content) so
   // the canvas actually grows past the window, the real repro shape.
   {
-    const dom = await dumpDom(chrome, `${base}?testConfirmDialogViewport=1`, { windowSize: '1280,150' });
+    const dom = await dumpDom(chrome, `${base}?testConfirmDialogViewport=1`, { windowSize: '1280,400' });
     if (smokeState(dom) !== 'pass') {
       throw new Error(`?testConfirmDialogViewport=1 run did not mount cleanly\n${dom}`);
     }
     const tallerThanWindow = dataAttr(dom, 'confirm-dialog-viewport-canvas-taller-than-window');
     if (tallerThanWindow !== 'true') {
-      throw new Error(`expected this fixture's own content to grow the canvas past a 150px-tall window, got data-confirm-dialog-viewport-canvas-taller-than-window="${tallerThanWindow}"\n${dom}`);
+      throw new Error(`expected this fixture's own content to grow the canvas past a 400px-tall window, got data-confirm-dialog-viewport-canvas-taller-than-window="${tallerThanWindow}"\n${dom}`);
     }
     const beforeScroll = dataAttr(dom, 'confirm-dialog-viewport-ok-within-window-before-scroll');
     if (beforeScroll !== 'true') {
