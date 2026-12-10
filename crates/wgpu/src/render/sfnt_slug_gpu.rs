@@ -492,6 +492,9 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
                 RenderCommand::Clip(_) => {
                     panic!("test scene has no Clip primitives; Clip command unexpected");
                 }
+                RenderCommand::Transform(_) => {
+                    panic!("test scene has no Transform primitives; Transform command unexpected");
+                }
             }
         }
     }

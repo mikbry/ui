@@ -166,6 +166,7 @@ fn render_scene_with(renderer: &OffscreenRenderer, scene: &Scene, clear: wgpu::C
                         W as f32,
                         H as f32,
                         1.0,
+                        None,
                     );
                     if let Some(buffer) = shadow_vertex_buffer(renderer.device(), &vertices) {
                         pass.set_pipeline(&shadow_pipeline);
@@ -580,7 +581,7 @@ fn render_shadow_only_with(
     clear: wgpu::Color,
 ) -> Vec<u8> {
     let pipeline = build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
-    let vertices = shadow_vertices(&shadow, W as f32, H as f32, 1.0);
+    let vertices = shadow_vertices(&shadow, W as f32, H as f32, 1.0, None);
     let buffer = shadow_vertex_buffer(renderer.device(), &vertices)
         .expect("a shadow always produces 6 vertices");
 
@@ -640,7 +641,7 @@ fn render_shadow_at_scale(
         .expect("offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner");
 
     let pipeline = build_shadow_pipeline(renderer.device(), renderer.format(), 1, "fs_shadow");
-    let vertices = shadow_vertices(&shadow, logical_w, logical_h, scale);
+    let vertices = shadow_vertices(&shadow, logical_w, logical_h, scale, None);
     let buffer = shadow_vertex_buffer(renderer.device(), &vertices)
         .expect("a shadow always produces 6 vertices");
 

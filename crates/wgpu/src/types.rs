@@ -381,7 +381,7 @@ impl Affine2 {
 /// The fully-composed transform in effect for whatever primitive range is
 /// being drawn (#267) — the per-node-local [`NodeTransform`] a
 /// [`Primitive::PushTransform`] carries, composed with every ancestor scope
-/// still open, the same role [`crate::render::ActiveClip`] plays for
+/// still open, the same role `crate::render::ActiveClip` plays for
 /// nested clip scopes. `render::apply_transform_primitive` pushes/pops a
 /// stack of these as the ordered render path visits
 /// [`Primitive::PushTransform`]/[`Primitive::PopTransform`] markers.

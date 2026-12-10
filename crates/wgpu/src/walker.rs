@@ -11820,6 +11820,17 @@ mod tests {
         // invalidates `subtree_revision` the same way every other setter
         // does, so `WalkCache` needs no #267-specific change at all — this
         // is the regression test for that claim, not just a design note.
+        //
+        // Walk 1 is cold (nothing cached yet). Walk 2 follows the rotation
+        // change itself, so `rotated`'s own `subtree_revision` moved and it
+        // is *re-walked*, not spliced — that walk alone cannot prove the
+        // cache-hit path is correct for a rotated node, only that a
+        // *re-walk* produces the right markers (already covered by
+        // `set_rotation_brackets_the_nodes_own_primitives_with_push_pop_
+        // transform` above). Walk 3 changes nothing at all, so `rotated`'s
+        // *own* now-stable entry — markers included — is what gets spliced
+        // back; `WalkStats::reused` pins that this is a real cache hit, not
+        // a re-walk that happens to produce the same output.
         let mut tree = AppTree::new();
         let root = tree.root();
         let rotated = tree.push_view(root, "bg-card").unwrap();
@@ -11835,19 +11846,30 @@ mod tests {
 
         assert!(tree.set_rotation(rotated, 0.75));
 
-        let (incremental_out, _stats) =
+        let (_incremental_out, _stats) =
             walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("second walk");
+
+        let (stable_out, stable_stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("third walk");
         let fresh = walk_app_tree(&tree, &registry, &options).expect("fresh reference walk");
 
         assert_eq!(
-            incremental_out, fresh,
-            "a cached walk after a sibling's rotation change must exactly match an \
-             uncached walk"
+            stable_out, fresh,
+            "a cached walk, once the tree is stable again after a rotation change, must \
+             exactly match an uncached walk"
         );
+        assert_eq!(
+            stable_stats.reused, 2,
+            "both the rotated node's own (now-stable) entry and its unrelated sibling's \
+             entry must be real cache hits on this third, change-free walk — not just a \
+             re-walk that happens to agree with a fresh one"
+        );
+        assert_eq!(stable_stats.walked, 0);
         // Positive control: the rotation change must have actually
-        // produced a transform marker — otherwise the equality assertion
-        // above would trivially pass even if `set_rotation` silently did
-        // nothing.
-        assert!(transform_marker_bounds(&incremental_out.scene.primitives).is_some());
+        // produced a transform marker that survived the cache-hit splice —
+        // otherwise the equality assertion above would trivially pass even
+        // if `set_rotation` silently did nothing, or if the splice dropped
+        // the markers.
+        assert!(transform_marker_bounds(&stable_out.scene.primitives).is_some());
     }
 }

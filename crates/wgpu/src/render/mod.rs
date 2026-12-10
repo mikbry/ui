@@ -1284,6 +1284,7 @@ impl Renderer {
                         scene.viewport.width,
                         scene.viewport.height,
                         device_pixel_ratio.min(device_pixel_ratio_y),
+                        transform_stack.last(),
                     );
                     if let Some(buffer) = shadow_vertex_buffer(&self.device, &vertices) {
                         lane_draws.push(LaneDraw::Shadow {
