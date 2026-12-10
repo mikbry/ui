@@ -315,6 +315,24 @@ pub struct WgpuApp {
     /// — see [`WgpuApp::handle_cursor_left`]'s own doc.
     #[cfg(not(target_arch = "wasm32"))]
     text_field_drag: Option<(NodeId, usize)>,
+    /// `(node, cursor, instant, click_count)` from the most recent
+    /// `MouseInput::Pressed` that resolved to a live, enabled `TextField`
+    /// — a plain single click via [`WgpuApp::begin_text_field_drag`], a
+    /// double-click's word-select via
+    /// [`WgpuApp::select_word_at_text_field_click`], or a triple-click's
+    /// select-all via [`WgpuApp::select_all_at_text_field_click`] (#571).
+    /// `click_count` is `1`/`2`/`3`, capped at `3` — a single-line
+    /// `TextField` has nothing further to extend to past "select
+    /// everything". Compared against the *next* press by
+    /// [`WgpuApp::text_field_click_count`] to decide whether that press
+    /// continues this same click chain: same node, within
+    /// [`WgpuApp::DOUBLE_CLICK_INTERVAL`] and
+    /// [`WgpuApp::DOUBLE_CLICK_RADIUS`] logical pixels of this one. `None`
+    /// whenever the most recent press missed every `TextField` (or hit a
+    /// disabled one) — a miss must not let some unrelated later click on
+    /// the same field be treated as a continuation of this chain.
+    #[cfg(not(target_arch = "wasm32"))]
+    last_text_field_press: Option<(NodeId, crate::types::Point, std::time::Instant, u8)>,
     /// The real pointer's currently-hovered `NodeId` (#294), as last
     /// computed by [`WgpuApp::update_hovered_node`] — threaded into
     /// [`WalkOptions::hovered_node`] every rebuild, same lifetime as
@@ -608,6 +626,8 @@ impl WgpuApp {
             scroll_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             text_field_drag: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            last_text_field_press: None,
             #[cfg(not(target_arch = "wasm32"))]
             hovered_node: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2503,6 +2523,189 @@ impl WgpuApp {
         Some((node_id, caret))
     }
 
+    /// Standard double-click interval (#571) — the OS doesn't expose its
+    /// own double-click timing/distance thresholds to winit, so this
+    /// mirrors the common default (Windows' own default is 500ms) rather
+    /// than inventing an unrelated value.
+    #[cfg(not(target_arch = "wasm32"))]
+    const DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+
+    /// Standard double-click radius in logical pixels (#571) — a second
+    /// click has to land close to the first to count, or an unrelated
+    /// click/drag elsewhere in the same field right after a first click
+    /// would wrongly select a word under the second click.
+    #[cfg(not(target_arch = "wasm32"))]
+    const DOUBLE_CLICK_RADIUS: f32 = 4.0;
+
+    /// #571: how many consecutive clicks the press landing on `armed` at
+    /// `cursor` continues — `1` for a plain click, `2` when it lands on
+    /// the same node as [`WgpuApp::last_text_field_press`] within
+    /// [`WgpuApp::DOUBLE_CLICK_INTERVAL`]/[`WgpuApp::DOUBLE_CLICK_RADIUS`]
+    /// of it (a double-click), `3` when it does the same again right
+    /// after that (a triple-click) — capped at `3`, since a single-line
+    /// `TextField` has nothing further to extend to past "select
+    /// everything". Resets to `1` whenever `armed` is `None` (missed
+    /// everything), the node differs from the last press, or no prior
+    /// press resolved to a `TextField` at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn text_field_click_count(
+        &self,
+        armed: Option<NodeId>,
+        cursor: crate::types::Point,
+        now: std::time::Instant,
+    ) -> u8 {
+        let Some(node) = armed else {
+            return 1;
+        };
+        let Some((last_node, last_cursor, last_time, last_count)) = self.last_text_field_press
+        else {
+            return 1;
+        };
+        let continues = node == last_node
+            && now.saturating_duration_since(last_time) <= Self::DOUBLE_CLICK_INTERVAL
+            && (cursor.x - last_cursor.x).abs() <= Self::DOUBLE_CLICK_RADIUS
+            && (cursor.y - last_cursor.y).abs() <= Self::DOUBLE_CLICK_RADIUS;
+        if continues {
+            last_count.saturating_add(1).min(3)
+        } else {
+            1
+        }
+    }
+
+    /// #571: a detected double-click's own effect — select the whole
+    /// word (or, symmetrically, the whole run of non-word characters,
+    /// e.g. whitespace) at the clicked byte offset, rather than placing a
+    /// bare caret there the way a plain single click
+    /// ([`WgpuApp::begin_text_field_drag`]) does. Resolves the click via
+    /// [`crate::pointer::text_field_word_click_hit`] — the clicked
+    /// glyph's own byte offset, not `begin_text_field_drag`'s nearest-
+    /// boundary one, since a double-click must select the word under
+    /// the glyph the user actually clicked even when that lands past the
+    /// glyph's own midpoint — then expands it with
+    /// [`crate::components::word_range_at`] and writes the resulting
+    /// `anchor`/`caret` span straight into the tree. Returns `Some(node)`
+    /// when the click landed on a live, enabled `TextField` — same "did
+    /// this resolve at all" contract `begin_text_field_drag` has — and
+    /// deliberately returns no anchor byte offset of its own: unlike a
+    /// plain click, a word-select never seeds
+    /// [`WgpuApp::text_field_drag`] (the issue's own fix bullet — "rather
+    /// than starting a drag from a single caret position").
+    #[cfg(not(target_arch = "wasm32"))]
+    fn select_word_at_text_field_click(&mut self, armed: Option<NodeId>, x: f32) -> Option<NodeId> {
+        let core = self.core.as_ref()?;
+        let font_id = self.text_field_font_id();
+        let hit = {
+            let core_ref = core.borrow();
+            crate::pointer::text_field_word_click_hit(
+                core_ref.tree(),
+                &self.hit_tests,
+                self.text_system.as_ref(),
+                font_id,
+                &self.theme,
+                self.scene.viewport.width,
+                armed,
+                x,
+            )
+        };
+        let (node_id, value, at) = hit?;
+        let (start, end) = crate::components::word_range_at(&value, at);
+        let anchor = (start != end).then_some(start);
+        core.borrow_mut()
+            .tree_mut()
+            .set_text_field_value(node_id, &value, end, anchor);
+        Some(node_id)
+    }
+
+    /// #571: a detected triple-click's own effect — select the field's
+    /// entire value, the issue's own "consider triple-click... if cheap"
+    /// bullet. A single-line `TextField` has no separate "select
+    /// line"/"select paragraph" tier the way a multi-line editor does,
+    /// so triple-click and select-all collapse to the same gesture here.
+    /// Unlike [`WgpuApp::select_word_at_text_field_click`]/
+    /// [`WgpuApp::begin_text_field_drag`], this needs no x-position hit
+    /// test at all — selecting everything doesn't depend on where in the
+    /// field the third click landed, only that it landed on a live,
+    /// enabled `TextField` at all (`armed` itself, re-checked directly
+    /// against the tree). Returns `Some(node)` on success, `None` on a
+    /// miss or a disabled field, same contract as its siblings.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn select_all_at_text_field_click(&mut self, armed: Option<NodeId>) -> Option<NodeId> {
+        let core = self.core.as_ref()?;
+        let node_id = armed?;
+        let value = {
+            let core_ref = core.borrow();
+            match core_ref.tree().get(node_id).map(|node| &node.kind) {
+                Some(NodeKind::TextField(field)) if !field.disabled => field.value.clone(),
+                _ => return None,
+            }
+        };
+        let anchor = (!value.is_empty()).then_some(0);
+        core.borrow_mut()
+            .tree_mut()
+            .set_text_field_value(node_id, &value, value.len(), anchor);
+        Some(node_id)
+    }
+
+    /// `WindowEvent::MouseInput`'s `ElementState::Pressed` arm's full
+    /// decision, factored out (#571, same rationale as
+    /// [`WgpuApp::handle_mouse_release`]) so the click-count path —
+    /// [`WgpuApp::text_field_click_count`] choosing between
+    /// [`WgpuApp::begin_text_field_drag`],
+    /// [`WgpuApp::select_word_at_text_field_click`], and
+    /// [`WgpuApp::select_all_at_text_field_click`], and the
+    /// [`WgpuApp::last_text_field_press`] bookkeeping each leaves behind
+    /// — is driven by real presses through the one method the event
+    /// handler itself calls, rather than a test re-implementing that
+    /// wiring by hand and silently drifting from it. `now` is taken as a
+    /// parameter (rather than read via `Instant::now()` internally)
+    /// purely so a test can control click timing deterministically; the
+    /// real event handler always passes `Instant::now()`. Returns
+    /// whether the caller should rebuild the scene and request a redraw.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn handle_mouse_press(&mut self, cursor: crate::types::Point, now: std::time::Instant) -> bool {
+        // #335: a press on a scrollbar thumb begins a drag instead of
+        // the normal press-to-arm click gesture — it must not also arm a
+        // tree node, and (matching this arm's pre-#571 behavior) triggers
+        // no rebuild of its own.
+        if self.begin_scroll_thumb_drag(cursor) {
+            return false;
+        }
+        // Press-to-arm: record the topmost-hit node; never fire on press
+        // (Codex round-10 Q4).
+        let armed = self.pointer.on_press(&self.hit_tests, cursor);
+        let click_count = self.text_field_click_count(armed, cursor, now);
+        // #571: a 2nd/3rd press within the double-click interval/radius
+        // of the last one that landed on this same `TextField` selects
+        // the whole word/entire value under the pointer instead of just
+        // moving the caret there — and, per the issue's own fix bullet,
+        // never seeds `text_field_drag` the way a plain single-click
+        // press does below.
+        let text_field_hit = match click_count {
+            1 => {
+                // #446: a press landing on an enabled `TextField`
+                // positions its caret under the pointer immediately —
+                // not just once release's own click-to-focus decision
+                // runs — and seeds `text_field_drag` so a drag before
+                // release extends a selection from this same point.
+                self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
+                self.text_field_drag.map(|(node, _)| node)
+            }
+            2 => {
+                self.text_field_drag = None;
+                self.select_word_at_text_field_click(armed, cursor.x)
+            }
+            _ => {
+                self.text_field_drag = None;
+                self.select_all_at_text_field_click(armed)
+            }
+        };
+        self.last_text_field_press = text_field_hit.map(|node| (node, cursor, now, click_count));
+        // #366: repaint the newly-armed button's `active_*` press
+        // feedback immediately, rather than waiting for the eventual
+        // release/action rebuild.
+        self.update_armed_node() || text_field_hit.is_some()
+    }
+
     /// #446: while [`WgpuApp::text_field_drag`] holds a `(node, anchor)`
     /// from the matching `MouseInput::Pressed`, every subsequent
     /// `CursorMoved` before release extends the field's selection from
@@ -3434,27 +3637,7 @@ impl ApplicationHandler for WgpuApp {
                 };
                 match state {
                     ElementState::Pressed => {
-                        // #335: a press on a scrollbar thumb begins a
-                        // drag instead of the normal press-to-arm click
-                        // gesture — it must not also arm a tree node.
-                        if self.begin_scroll_thumb_drag(cursor) {
-                            return;
-                        }
-                        // Press-to-arm: record the topmost-hit node;
-                        // never fire on press (Codex round-10 Q4).
-                        let armed = self.pointer.on_press(&self.hit_tests, cursor);
-                        // #446: a press landing on an enabled `TextField`
-                        // positions its caret under the pointer
-                        // immediately — not just once release's own
-                        // click-to-focus decision runs — and seeds
-                        // `text_field_drag` so a drag before release
-                        // extends a selection from this same point.
-                        self.text_field_drag = self.begin_text_field_drag(armed, cursor.x);
-                        // #366: repaint the newly-armed button's
-                        // `active_*` press feedback immediately, rather
-                        // than waiting for the eventual release/action
-                        // rebuild.
-                        if self.update_armed_node() || self.text_field_drag.is_some() {
+                        if self.handle_mouse_press(cursor, std::time::Instant::now()) {
                             self.rebuild_scene_from_tree();
                             if let Some(state) = self.state.as_ref() {
                                 state.window.request_redraw();
@@ -7539,6 +7722,222 @@ mod tests {
         };
         assert_eq!(f.caret, "hello world".len());
         assert_eq!(f.anchor, Some(0));
+    }
+
+    // ---- #571: double-click to select word ----
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn double_clicking_a_word_selects_it_instead_of_dragging() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        // Comfortably inside "email" (bytes 7..12 of "not-an-email") —
+        // char index 9 ('a' of "email").
+        let advance = mikui_text::GLYPH_ADVANCE_PX
+            * mikui_text::bitmap_scale(app.theme.input(true).text_style.font_size_px);
+        let press =
+            crate::types::Point::new(text_rect.origin.x + 9.5 * advance, text_rect.origin.y);
+        let first_time = std::time::Instant::now();
+
+        // First press+release: a plain click through the real
+        // event-handler path, same as any other single click — it
+        // seeds `last_text_field_press` for the next press to compare
+        // against.
+        assert!(app.handle_mouse_press(press, first_time));
+        assert!(
+            app.text_field_drag.is_some(),
+            "the press landed on the field"
+        );
+        app.handle_mouse_release(press);
+
+        // Second press, same spot, well inside the double-click
+        // interval/radius: selects the whole word instead of extending
+        // a drag from a bare caret.
+        let second_time = first_time + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, second_time));
+        assert!(
+            app.text_field_drag.is_none(),
+            "a word-select must not begin a drag"
+        );
+        app.handle_mouse_release(press);
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(
+            core_ref.tree().focused_text_field(),
+            Some(field),
+            "the field stays focused across both clicks"
+        );
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.anchor, Some("not-an-".len()));
+        assert_eq!(f.caret, "not-an-email".len());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn double_clicking_past_a_glyphs_midpoint_still_selects_that_glyphs_word() {
+        // Regression for the nearest-boundary bug (#571 review): a click
+        // on the right half of a character used to resolve, via
+        // `caret_for_x`'s nearest-distance search, to the boundary AFTER
+        // it — so the word-range scan classified the wrong neighboring
+        // char. A click on the right 75% of the "t" in "not-an-email"
+        // must still select "not", not the hyphen run after it.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let advance = mikui_text::GLYPH_ADVANCE_PX
+            * mikui_text::bitmap_scale(app.theme.input(true).text_style.font_size_px);
+        let press =
+            crate::types::Point::new(text_rect.origin.x + 2.75 * advance, text_rect.origin.y);
+        let first_time = std::time::Instant::now();
+
+        assert!(app.handle_mouse_press(press, first_time));
+        app.handle_mouse_release(press);
+        let second_time = first_time + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, second_time));
+        app.handle_mouse_release(press);
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.anchor, Some(0));
+        assert_eq!(f.caret, "not".len());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_second_click_outside_the_double_click_interval_resets_the_click_count() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        let press = crate::types::Point::new(0.0, 0.0);
+        let first_time = std::time::Instant::now();
+
+        let mut app = app;
+        app.last_text_field_press = Some((field, press, first_time, 1));
+        let too_late =
+            first_time + WgpuApp::DOUBLE_CLICK_INTERVAL + std::time::Duration::from_millis(1);
+        assert_eq!(app.text_field_click_count(Some(field), press, too_late), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_second_click_too_far_away_resets_the_click_count() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        let first_press = crate::types::Point::new(0.0, 0.0);
+        let now = std::time::Instant::now();
+        app.last_text_field_press = Some((field, first_press, now, 1));
+
+        let far_press =
+            crate::types::Point::new(first_press.x + WgpuApp::DOUBLE_CLICK_RADIUS + 1.0, 0.0);
+        assert_eq!(app.text_field_click_count(Some(field), far_press, now), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_second_click_on_a_different_field_resets_the_click_count() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello"))
+            .child(mikui_core::components::TextField::new("world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let core_ref = app.core.as_ref().unwrap().clone();
+        let other_field = {
+            let core_ref = core_ref.borrow();
+            let root = core_ref.tree().get(core_ref.tree().root()).unwrap();
+            root.children[1]
+        };
+        let field = text_field_node(&app);
+        let press = crate::types::Point::new(0.0, 0.0);
+        let now = std::time::Instant::now();
+        app.last_text_field_press = Some((field, press, now, 1));
+
+        assert_eq!(app.text_field_click_count(Some(other_field), press, now), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn triple_clicking_a_text_field_selects_its_entire_value() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("not-an-email"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = text_field_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let press = crate::types::Point::new(text_rect.origin.x, text_rect.origin.y);
+        let t0 = std::time::Instant::now();
+
+        assert!(app.handle_mouse_press(press, t0));
+        app.handle_mouse_release(press);
+        let t1 = t0 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t1));
+        app.handle_mouse_release(press);
+        let t2 = t1 + std::time::Duration::from_millis(50);
+        assert!(app.handle_mouse_press(press, t2));
+        assert!(
+            app.text_field_drag.is_none(),
+            "a triple-click select-all must not begin a drag"
+        );
+        app.handle_mouse_release(press);
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(f.anchor, Some(0));
+        assert_eq!(f.caret, "not-an-email".len());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_fourth_click_stays_at_select_all_rather_than_cycling_back() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        let press = crate::types::Point::new(0.0, 0.0);
+        let now = std::time::Instant::now();
+
+        let mut app = app;
+        app.last_text_field_press = Some((field, press, now, 3));
+        assert_eq!(app.text_field_click_count(Some(field), press, now), 3);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
