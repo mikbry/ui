@@ -1,6 +1,6 @@
 use super::menu_list::{MenuList, MenuListBuilder, MenuListItem};
 use super::traits::{Focusable, KeyboardInteractable};
-use crate::overlay::PopoverState;
+use crate::overlay::{OverlayMenu, PopoverState};
 
 /// Headless state for a searchable combobox (#271) — a [`super::select::Select`]
 /// plus a typed filter query. Reuses the same [`MenuList`] (navigation,
@@ -186,6 +186,30 @@ impl Combobox {
         self.menu.confirm();
         self.value = self.menu.selected_index();
         self.popover.close();
+    }
+}
+
+/// Lets [`crate::overlay::OverlayBinding`] drive a `Combobox` generically,
+/// alongside any other composed menu — see that trait's own doc.
+impl OverlayMenu for Combobox {
+    fn is_open(&self) -> bool {
+        Combobox::is_open(self)
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        Combobox::selected_index(self)
+    }
+
+    fn handle_key_down(&mut self, key: &str) {
+        KeyboardInteractable::handle_key_down(self, key)
+    }
+
+    fn open(&mut self) {
+        Combobox::open(self)
+    }
+
+    fn close(&mut self) {
+        Combobox::close(self)
     }
 }
 
@@ -406,10 +430,10 @@ mod tests {
     #[test]
     fn typing_characters_appends_to_the_query_and_backspace_trims_it() {
         let mut combobox = fruit_combobox();
-        combobox.handle_key_down("a");
-        combobox.handle_key_down("p");
+        KeyboardInteractable::handle_key_down(&mut combobox, "a");
+        KeyboardInteractable::handle_key_down(&mut combobox, "p");
         assert_eq!(combobox.query(), "ap");
-        combobox.handle_key_down("Backspace");
+        KeyboardInteractable::handle_key_down(&mut combobox, "Backspace");
         assert_eq!(combobox.query(), "a");
     }
 
