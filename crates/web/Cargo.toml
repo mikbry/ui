@@ -14,6 +14,11 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "Document",
     "Element",
+    # `Document`/`Element::query_selector_all` return `NodeList` — needed
+    # by `resolve_native_label_associations` (#605 review) to walk every
+    # `<label>` in a subtree without building a CSS selector string from
+    # caller-controlled data.
+    "NodeList",
     "HtmlElement",
     "HtmlInputElement",
     "HtmlButtonElement",

@@ -313,3 +313,192 @@ fn custom_renderer_with_an_explicit_a11y_hint_still_gets_the_generic_pass() {
         Some("true".to_string())
     );
 }
+
+struct LabelForRenderer;
+
+impl CustomWebRenderable for LabelForRenderer {
+    fn type_name(&self) -> &str {
+        "label_for_stub"
+    }
+
+    fn render_custom(
+        &self,
+        document: &web_sys::Document,
+        props: &serde_json::Value,
+        _registry: &WebRendererRegistry,
+        _tree: &AppTree,
+    ) -> Result<web_sys::Element, JsValue> {
+        let for_id = props.get("for").and_then(|v| v.as_str()).unwrap_or("");
+        let el = document.create_element("label")?;
+        el.set_attribute("for", for_id)?;
+        el.set_text_content(Some("Email address"));
+        Ok(el)
+    }
+}
+
+#[wasm_bindgen_test]
+fn text_field_placeholder_does_not_override_a_label_rendered_by_a_sibling_in_the_same_tree() {
+    // Regression (#605 review, second round): the previous fix checked
+    // the live `document` at the point each element was created — which
+    // never sees a `<label for="...">` a *sibling* node renders within
+    // this very same tree, since `render_tree`'s `wrapper` isn't mounted
+    // into `document` yet, and depending on render order the sibling
+    // might not even be an element yet. Neither the field's own
+    // `TextField` id-field rendering a label (this crate has no `Label`
+    // node kind) nor a pre-existing `document` label is involved here —
+    // only a `label_for_stub` Custom sibling, to isolate the same-tree
+    // case the earlier fix missed.
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    tree.push_text_field(
+        root,
+        "",
+        "name@example.com",
+        "",
+        false,
+        false,
+        Some("email".into()),
+    )
+    .expect("push_text_field");
+    tree.push_custom(
+        root,
+        "label_for_stub",
+        serde_json::json!({ "for": "email" }),
+        "",
+    )
+    .expect("push_custom");
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let mut registry = WebRendererRegistry::with_defaults();
+    registry.register(LabelForRenderer);
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+
+    let input = wrapper
+        .query_selector("input")
+        .expect("query_selector")
+        .expect("an input element");
+    assert_eq!(
+        input.get_attribute("aria-label"),
+        None,
+        "a label rendered by a sibling node in the same tree must still be found"
+    );
+}
+
+struct WrappingLabelRenderer;
+
+impl CustomWebRenderable for WrappingLabelRenderer {
+    fn type_name(&self) -> &str {
+        "wrapping_label_stub"
+    }
+
+    fn render_custom(
+        &self,
+        document: &web_sys::Document,
+        _props: &serde_json::Value,
+        _registry: &WebRendererRegistry,
+        _tree: &AppTree,
+    ) -> Result<web_sys::Element, JsValue> {
+        // Simulates the *implicit* label association
+        // (`<label>…<input>…</label>`, no `for` at all) — the other
+        // native way an `<input>` gets a name, which a `for`-only check
+        // always missed. Sets `aria-label`/`placeholder` by hand to the
+        // same value, exactly mirroring what `render_text_field` +
+        // `apply_aria_attributes` would have produced for a real
+        // `TextField`, without needing a `Label` node kind to nest one
+        // inside (this crate has none).
+        let label = document.create_element("label")?;
+        let input = document.create_element("input")?;
+        input.set_attribute("placeholder", "name@example.com")?;
+        input.set_attribute("aria-label", "name@example.com")?;
+        label.append_child(&input)?;
+        Ok(label)
+    }
+}
+
+#[wasm_bindgen_test]
+fn placeholder_label_does_not_override_an_implicit_wrapping_label_association() {
+    // Regression (#605 review, second round): "an enclosing (wrapping,
+    // not for=) label[...] bypasses this check" — a `for`-only check
+    // never catches `<label>Email <input></label>`, the other way HTML
+    // natively associates a label with a field.
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    tree.push_custom(root, "wrapping_label_stub", serde_json::json!({}), "")
+        .expect("push_custom");
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let mut registry = WebRendererRegistry::with_defaults();
+    registry.register(WrappingLabelRenderer);
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+
+    let input = wrapper
+        .query_selector("input")
+        .expect("query_selector")
+        .expect("an input element");
+    assert_eq!(
+        input.get_attribute("aria-label"),
+        None,
+        "an implicit wrapping <label> must suppress the placeholder fallback too"
+    );
+}
+
+#[wasm_bindgen_test]
+fn text_field_id_containing_a_quote_does_not_break_rendering() {
+    // Regression (#605 review, second round): the previous fix
+    // interpolated the field's `id` directly into a CSS selector string
+    // (`label[for="{id}"]`) with no escaping. An id containing a double
+    // quote produced an invalid selector, and — because this check ran
+    // unconditionally for every placeholder-named `TextField` — the
+    // resulting `Err` propagated out of `render_tree` and prevented the
+    // *entire* UI from mounting, not just this one field. The fix must
+    // never build a selector string from caller-controlled data.
+    let core = CoreMikui::new().child(
+        TextField::new("")
+            .id(r#"email"field"#)
+            .placeholder("name@example.com"),
+    );
+    let wrapper = render(core);
+
+    let input = wrapper
+        .query_selector("input")
+        .expect("query_selector")
+        .expect("an input element")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("input is an HtmlElement");
+    assert_eq!(input.id(), r#"email"field"#);
+    // No real `<label>` exists for this id, so the placeholder fallback
+    // still applies — rendering must simply not have errored out above.
+    assert_eq!(
+        input.get_attribute("aria-label"),
+        Some("name@example.com".to_string())
+    );
+}
+
+#[wasm_bindgen_test]
+fn text_field_id_containing_a_backslash_does_not_break_rendering() {
+    // Same regression, a different selector-metacharacter-laden id.
+    let core = CoreMikui::new().child(
+        TextField::new("")
+            .id(r#"email\field"#)
+            .placeholder("name@example.com"),
+    );
+    let wrapper = render(core);
+
+    let input = wrapper
+        .query_selector("input")
+        .expect("query_selector")
+        .expect("an input element")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("input is an HtmlElement");
+    assert_eq!(input.id(), r#"email\field"#);
+    assert_eq!(
+        input.get_attribute("aria-label"),
+        Some("name@example.com".to_string())
+    );
+}

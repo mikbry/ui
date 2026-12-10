@@ -176,6 +176,10 @@ pub fn render_tree(
         let element = render_node(tree, *child_id, document, registry, owner)?;
         wrapper.append_child(&element)?;
     }
+    // Must run only once the whole subtree exists (see this fn's own
+    // doc), so this happens here — after every `render_node` call above
+    // has returned — rather than inline in `apply_aria_attributes`.
+    resolve_native_label_associations(document, &wrapper)?;
     Ok(wrapper)
 }
 
@@ -275,7 +279,7 @@ fn render_node(
         _ => true,
     };
     if apply_generic_aria {
-        apply_aria_attributes(document, &element, node)?;
+        apply_aria_attributes(&element, node)?;
     }
     Ok(element)
 }
@@ -288,44 +292,122 @@ fn render_node(
 /// This only ever adds attributes; it never reads or clears one a node's
 /// own render path set (`aria-invalid` on `TextField`, `disabled`/`src`
 /// et al.), since none of those overlap with
-/// `role`/`aria-label`/`aria-disabled`/`tabindex` — except `aria-label`
-/// itself, conditionally: per the accname computation order
-/// (<https://www.w3.org/TR/accname-1.2/#computation-steps>), an
-/// `aria-label` takes precedence over a real native `<label for>`
-/// association, so setting one derived from a mere fallback name (e.g.
-/// `TextField`'s placeholder, #68's only naming source today) would
-/// silently replace a field's *real* accessible name rather than losing
-/// a tie-break to it. Skip `aria-label` whenever the element's `id`
-/// already has a matching `<label for>` elsewhere in the document.
-fn apply_aria_attributes(
-    document: &Document,
-    element: &Element,
-    node: &mikui_runtime::Node,
-) -> Result<(), JsValue> {
+/// `role`/`aria-label`/`aria-disabled`/`tabindex`. A `TextField`'s
+/// placeholder-derived `aria-label` set here is provisional — see
+/// [`resolve_native_label_associations`], which runs once the whole
+/// subtree exists and may remove it in favor of a real native label.
+fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Result<(), JsValue> {
     let semantics = mikui_runtime::access_semantics(node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
-    let skip_label = aria.label.is_some() && has_native_label_association(document, element)?;
     for (name, value) in aria.attribute_pairs() {
-        if name == "aria-label" && skip_label {
-            continue;
-        }
         element.set_attribute(name, &value)?;
     }
     Ok(())
 }
 
-/// Does a real `<label for="...">` already reference `element`'s `id`
-/// elsewhere in `document`? Only `TextField` ever sets an `id` (#405) —
-/// the HTML attribute that association is keyed on — so this is a no-op
-/// for every other node kind, which never has one.
-fn has_native_label_association(document: &Document, element: &Element) -> Result<bool, JsValue> {
-    let id = element.id();
-    if id.is_empty() {
-        return Ok(false);
+/// Remove a `TextField`'s placeholder-derived `aria-label` wherever a
+/// real native label already identifies it — per the accname
+/// computation order
+/// (<https://www.w3.org/TR/accname-1.2/#computation-steps>), `aria-label`
+/// takes precedence over native labelling, so leaving the fallback one
+/// in place would silently replace the field's *real* accessible name
+/// rather than losing a tie-break to it.
+///
+/// Must run only after `wrapper`'s entire subtree is built (called once
+/// from [`render_tree`], not inline per-node from `apply_aria_attributes`
+/// above): a per-node check querying the live `document` at the point
+/// each element is created can't see a `<label for="...">` a *sibling*
+/// node in the very same tree renders, since `wrapper` isn't mounted
+/// into `document` yet and that sibling may not even exist as an element
+/// yet depending on render order (#605 review, second round). Walking
+/// the now-complete `wrapper` directly — plus `document`, for a label
+/// that's part of the host page rather than this tree — fixes both:
+/// order no longer matters, and it also catches the implicit "wrapping"
+/// association (`<label>...<input>...</label>`, no `for` at all), which
+/// a `for`-only check always missed.
+///
+/// Never builds a CSS selector string from the field's `id` (the
+/// previous approach's second bug): that `id` is HTML the application
+/// authored, not something this crate controls, so interpolating it
+/// un-escaped into `label[for="{id}"]` turns a quote in the id into an
+/// invalid selector — and since this always runs, a `Result::Err` from
+/// that would abort the *entire* tree's render, not just this one
+/// field's attribute. Comparing the `for` attribute's value directly,
+/// after a selector-free `query_selector_all("label")`, has no injection
+/// surface at all.
+fn resolve_native_label_associations(
+    document: &Document,
+    wrapper: &Element,
+) -> Result<(), JsValue> {
+    let wrapper_labels = wrapper.query_selector_all("label")?;
+    let document_labels = document.query_selector_all("label")?;
+    let candidates = wrapper.query_selector_all("input[aria-label]")?;
+    for i in 0..candidates.length() {
+        let input = candidates
+            .get(i)
+            .expect("index < length")
+            .dyn_into::<Element>()
+            .expect("query_selector_all only yields Element nodes");
+        // Only a `TextField`'s own placeholder fallback is ever in play
+        // here: `render_text_field` sets both attributes from the same
+        // `field.placeholder` value, so the two are equal (and non-empty)
+        // if and only if this is that case — an app-supplied `aria-label`
+        // on, say, a `Custom` node never happens to equal that node's own
+        // `placeholder` attribute, because non-`TextField` kinds never
+        // set one at all (`get_attribute` returns `None`, which can't
+        // equal a `Some` label).
+        let aria_label = input.get_attribute("aria-label");
+        if aria_label.is_none() || aria_label != input.get_attribute("placeholder") {
+            continue;
+        }
+        let id = input.id();
+        if id.is_empty() {
+            continue;
+        }
+        let has_native_label = label_list_has_for(&wrapper_labels, &id)
+            || label_list_has_for(&document_labels, &id)
+            || has_wrapping_label_ancestor(&input);
+        if has_native_label {
+            input.remove_attribute("aria-label")?;
+        }
     }
-    Ok(document
-        .query_selector(&format!("label[for=\"{id}\"]"))?
-        .is_some())
+    Ok(())
+}
+
+/// Does any `<label>` in `labels` (already queried with the static,
+/// non-interpolated selector `"label"` — see
+/// [`resolve_native_label_associations`]) have a `for` attribute equal
+/// to `id`?
+fn label_list_has_for(labels: &web_sys::NodeList, id: &str) -> bool {
+    for i in 0..labels.length() {
+        let Some(label) = labels
+            .get(i)
+            .and_then(|node| node.dyn_into::<Element>().ok())
+        else {
+            continue;
+        };
+        if label.get_attribute("for").as_deref() == Some(id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Is `input` nested inside a `<label>` with no `for` attribute at all —
+/// the other native way an `<input>` gets associated with a label
+/// (`<label>Email <input></label>`)? Walks ancestors until one is
+/// `<label>` or there are none left; `input` is still part of a detached
+/// subtree when this runs, so the walk naturally stops at its root
+/// rather than escaping into the live document.
+fn has_wrapping_label_ancestor(input: &Element) -> bool {
+    let mut current = input.parent_element();
+    while let Some(el) = current {
+        if el.tag_name().eq_ignore_ascii_case("label") {
+            return true;
+        }
+        current = el.parent_element();
+    }
+    false
 }
 
 fn render_button(
