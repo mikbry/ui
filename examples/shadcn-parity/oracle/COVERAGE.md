@@ -31,6 +31,7 @@ N/A (console): mikui-console renders glyphs to a terminal grid, with no DOM/CSS 
 
 ## per-case detail: web backend (mikui-web DOM)
 
+```
 shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn-parity/oracle/web-report.json (captured by compare-computed-styles.mjs --export))
   PASS  card/fontSize
   PASS  card/lineHeight
@@ -2888,9 +2889,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   PASS  scroll-item (representative)/boxShadow
   PASS  scroll-item (representative)/backgroundColor
   PASS  scroll-item (representative)/color
+```
 
 ## per-case detail: wgpu backend (mikui-wgpu)
 
+```
 shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn-parity/oracle/web-report.json (captured by compare-computed-styles.mjs --export))
   PASS  wgpu/light/button-default/fill
   PASS  wgpu/light/button-default/text
@@ -2940,3 +2943,4 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   UNSUPPORTED  wgpu/dark/input-focus-target — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   UNSUPPORTED  wgpu/dark/scroll-area — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
   UNSUPPORTED  wgpu/dark/scroll-item (representative) — conformance_snapshot (#577) doesn't resolve a comparable idle theme value for this target yet — see crates/wgpu/src/conformance.rs's own module doc for its documented scope
+```

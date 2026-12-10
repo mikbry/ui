@@ -697,10 +697,15 @@ fn coverage_table() -> String {
 /// and every exported mismatch explanation is lost. This renders
 /// `case.detail` too — the exact combo and mikui-vs-shadcn values for a web
 /// FAIL, or the reason for a wgpu `Unsupported` case — when the case has
-/// one (a `Pass` never does).
+/// one (a `Pass` never does). Wrapped in a fenced code block: Markdown
+/// collapses a run of lines each starting with just two leading spaces
+/// into a single paragraph (two spaces isn't a Markdown indented-code-block
+/// or list marker), so without the fence this backend's cases — 2,856 for
+/// web alone — would render as one unreadable wall of text instead of one
+/// line per case.
 fn per_case_detail(report: &Report) -> String {
     let mut out = format!(
-        "{} {} ({})\n",
+        "```\n{} {} ({})\n",
         report.oracle.id, report.oracle.version, report.oracle.source
     );
     for case in &report.cases {
@@ -714,6 +719,7 @@ fn per_case_detail(report: &Report) -> String {
             None => out.push_str(&format!("  {status}  {}\n", case.case_id)),
         }
     }
+    out.push_str("```\n");
     out
 }
 
