@@ -1,7 +1,7 @@
 # Proposals
 
 This directory holds **proposed, not-yet-decided** design directions for
-mkui — the complement to [`docs/architecture/`](../architecture/README.md).
+mikui — the complement to [`docs/architecture/`](../architecture/README.md).
 
 The ADR series is explicitly reserved for "load-bearing architectural
 decisions... already made" (see the
@@ -18,7 +18,7 @@ where an accepted shape gets a permanent record.
 
 - [Proposal 0001 — RSX-style proc-macro: JSX-like syntax lowering into AppTree](0001-rsx-proc-macro.md)
   — A `syn`/`quote` proc-macro that lowers JSX-like syntax into the same
-  `mkui_runtime::AppTree` the builder API produces. Sprint 7+ candidate;
+  `mikui_runtime::AppTree` the builder API produces. Sprint 7+ candidate;
   not currently scheduled. Originally tracked in issue #76.
 
 ## Format conventions

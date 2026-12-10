@@ -7,14 +7,14 @@
 
 ## Motivation
 
-The `mkui-rsx` placeholder crate was deleted from the workspace in #74
+The `mikui-rsx` placeholder crate was deleted from the workspace in #74
 (Sprint 6 hygiene catch-up) to clear unused workspace surface. The deletion
 was operator-ratified with the explicit understanding that **RSX-style
-syntax remains a real Sprint 7+ direction** for mkui, not an abandoned one.
+syntax remains a real Sprint 7+ direction** for mikui, not an abandoned one.
 This proposal preserves that design intent so it doesn't get lost in the
 audit roadmap.
 
-mkui's identity (per the README) is "React/shadcn in Rust." The fluent
+mikui's identity (per the README) is "React/shadcn in Rust." The fluent
 builder API is the *implementation*; React itself uses JSX. An RSX-style
 proc-macro that lowers JSX-like syntax into the builder is the natural
 ergonomic ceiling for the consumer-facing API.
@@ -22,32 +22,32 @@ ergonomic ceiling for the consumer-facing API.
 ## Design sketch
 
 ```rust
-// Current builder API (mkui's identity today):
-Mkui::new()?
+// Current builder API (mikui's identity today):
+Mikui::new()?
     .child(View::new().class("flex-col gap-4")
         .child(Text::new("Hello").variant(TextVariant::Heading1))
         .child(Button::new("Save").on_press(|| save())))
     .run()
 
 // Future RSX equivalent:
-mkui::run! {
-    <Mkui>
+mikui::run! {
+    <Mikui>
         <View class="flex-col gap-4">
             <Text variant={TextVariant::Heading1}>"Hello"</Text>
             <Button on_press={|| save()}>"Save"</Button>
         </View>
-    </Mkui>
+    </Mikui>
 }
 ```
 
-Both paths produce the same `mkui_runtime::AppTree`. The RSX layer is
+Both paths produce the same `mikui_runtime::AppTree`. The RSX layer is
 sugar; the runtime is the substrate.
 
 ## Scope and prerequisites
 
 When this proposal is picked up, it requires:
 
-1. **Re-add the `mkui-rsx` crate** to the workspace (the deletion in #74
+1. **Re-add the `mikui-rsx` crate** to the workspace (the deletion in #74
    made this clean to re-add).
 2. **Codex pre-implementation review** (substrate-tier work introduces new
    architectural surface — Sprint 4 retro Lesson 1 hard rule). The
@@ -78,7 +78,7 @@ When this proposal is picked up, it requires:
 ## Out of scope
 
 - The actual implementation (Sprint 7+ feature work).
-- Replacing the builder API with RSX (the builder is mkui's identity per
+- Replacing the builder API with RSX (the builder is mikui's identity per
   the README; RSX is sugar on top, not a replacement).
 - Migrating existing examples to RSX (separate decision per example).
 - A non-macro JSX-like syntax (e.g. a `view!` builder-DSL macro — that's a
