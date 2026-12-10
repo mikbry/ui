@@ -303,6 +303,19 @@ impl InputRouter {
         self.trap_focus = None;
     }
 
+    /// Update the topmost open modal's own `panel_rect` in place — e.g. a
+    /// host recentering its dialog after the canvas it's hosted on
+    /// resizes (review round 5, #385). A no-op when no modal is open.
+    /// Unlike popping and re-pushing (what a reopen does), this never
+    /// resets `trap_focus` or cancels an in-progress press: only the
+    /// dialog's on-screen chrome moved, nothing about which control is
+    /// Tab-focused or armed changed.
+    pub fn update_top_modal_panel_rect(&mut self, panel_rect: Rect) {
+        if let Some(entry) = self.modal_stack.last_mut() {
+            entry.panel_rect = panel_rect;
+        }
+    }
+
     /// Close a modal surface explicitly (a button inside it, a backdrop
     /// click — anything other than the Escape path, which pops internally).
     /// Pops whichever modal is topmost; callers close modals in
@@ -1378,6 +1391,42 @@ mod tests {
             release.routed.is_consumed(),
             "the matching release mirrors the press's gesture ownership"
         );
+    }
+
+    #[test]
+    fn update_top_modal_panel_rect_moves_where_a_backdrop_click_lands() {
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), Vec::new());
+
+        // Inside the original panel (200,200)-(500,400) — the dialog's
+        // own interior, not the backdrop, so a click here must not
+        // dismiss it (every outcome from an open modal is `Consumed`
+        // regardless, per `route_pointer_input`'s own doc — `top_modal`
+        // is what actually tells interior from backdrop apart here).
+        router.route(&cursor_moved(300.0, 300.0), &[], 1.0);
+        router.route(&mouse_input(ElementState::Pressed), &[], 1.0);
+        assert!(
+            router.top_modal().is_some(),
+            "an interior click doesn't dismiss the modal"
+        );
+        router.route(&mouse_input(ElementState::Released), &[], 1.0);
+
+        // Move the dialog's own panel elsewhere (review round 5, #385)
+        // — e.g. a host recentering it after its canvas resized — so
+        // the exact same point now falls outside it.
+        router.update_top_modal_panel_rect(Rect::new(Point::new(0.0, 0.0), Size::new(50.0, 50.0)));
+        router.route(&mouse_input(ElementState::Pressed), &[], 1.0);
+        assert!(
+            router.top_modal().is_none(),
+            "the identical click is now outside the updated panel rect, so it's a backdrop dismiss"
+        );
+    }
+
+    #[test]
+    fn update_top_modal_panel_rect_is_a_no_op_with_no_modal_open() {
+        let mut router = InputRouter::new();
+        router.update_top_modal_panel_rect(dialog_panel_rect());
+        assert!(router.top_modal().is_none());
     }
 
     #[test]

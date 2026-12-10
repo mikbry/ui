@@ -1068,6 +1068,31 @@ try {
       throw new Error(`expected a pointermove reporting no buttons held to clear the stuck gesture, got data-confirm-dialog-gesture-stuck-after-move="${stuckAfterMove}"\n${dom}`);
     }
     console.log('PASS: a backdrop dismiss whose release never reaches the canvas does not leave gesture ownership stuck forever');
+
+    // Review round 5 (#385 PR review): a key held before the dialog
+    // opens must still have its browser default prevented once the
+    // modal is open, even though the repeat replays a stale, pre-dialog
+    // `Ignored` verdict that `ConfirmDialogController` has no override
+    // for on a repeat (only on a fresh press or a release).
+    const tabRepeatAfterOpen = dataAttr(dom, 'confirm-dialog-tab-repeat-after-open-dispatch-return');
+    if (tabRepeatAfterOpen !== 'false') {
+      throw new Error(`expected a Tab repeat delivered after the dialog opened to be prevented even though it was first pressed before the dialog opened, got data-confirm-dialog-tab-repeat-after-open-dispatch-return="${tabRepeatAfterOpen}"\n${dom}`);
+    }
+    console.log('PASS: a key already held before the dialog opens still gets its browser default prevented on repeat once the modal is open');
+
+    // Review round 5 (#385 PR review): wheel input had no dialog gate of
+    // its own -- a covered ScrollArea must not move, and the event must
+    // not fall through to native page scroll either, while a dialog is
+    // open.
+    const wheelPrevented = dataAttr(dom, 'confirm-dialog-wheel-prevented');
+    if (wheelPrevented !== 'true') {
+      throw new Error(`expected a wheel event over the covered ScrollArea to be prevented while the dialog is open, got data-confirm-dialog-wheel-prevented="${wheelPrevented}"\n${dom}`);
+    }
+    const wheelOffsetUnchanged = dataAttr(dom, 'confirm-dialog-wheel-offset-unchanged');
+    if (wheelOffsetUnchanged !== 'true') {
+      throw new Error(`expected the covered ScrollArea's own offset to stay put while the dialog is open, got data-confirm-dialog-wheel-offset-unchanged="${wheelOffsetUnchanged}"\n${dom}`);
+    }
+    console.log('PASS: wheel input over a dialog-covered ScrollArea stays fully inert while the dialog is open');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

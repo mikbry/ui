@@ -1044,6 +1044,14 @@ impl CanvasApp {
     fn resize(&mut self, css_width: f64, css_height: f64, device_pixel_ratio: f64) {
         self.device_pixel_ratio = device_pixel_ratio.max(0.0001);
         self.logical_size = (css_width.max(0.0) as f32, css_height.max(0.0) as f32);
+        // #385 review round 5: `confirm_dialog`'s own geometry is computed
+        // once, at `open` time, against whatever `logical_size` was then —
+        // nothing revisited it on a later resize, so a shrinking canvas
+        // could leave `panel_rect`/`ok_rect`/`cancel_rect` sitting off the
+        // now-smaller viewport entirely. A no-op while closed; see
+        // `ConfirmDialogController::resize`'s own doc.
+        self.confirm_dialog
+            .resize(Size::new(self.logical_size.0, self.logical_size.1));
         let max_dim = self.device.limits().max_texture_dimension_2d;
         let (physical_width, physical_height) =
             clamped_physical_size(css_width, css_height, self.device_pixel_ratio, max_dim);
@@ -1625,9 +1633,21 @@ impl CanvasApp {
             self.confirm_dialog
                 .route_keyboard(&event.code(), true, event.repeat());
         if dialog_was_open || dialog_outcome.routed.is_consumed() {
-            if dialog_outcome.routed.is_consumed() {
-                event.prevent_default();
-            }
+            // #385 review round 5: `prevent_default` must fire whenever
+            // this branch is taken at all, not only when `routed.
+            // is_consumed()` says so — a key already held *before* the
+            // dialog opened has a stale `Ignored` verdict latched into
+            // `InputRouter::key_ownership` from before any modal existed
+            // (see `ConfirmDialogController::route_keyboard`'s own repeat
+            // handling; it has nothing of its own to correct this, since
+            // the key's fresh press was never its to see), so its OS
+            // repeat while the modal is open replays that stale verdict
+            // and reports `Ignored` — correctly skipping this handler's
+            // own key logic (`dialog_was_open` alone already does that),
+            // but leaving the browser's native default (e.g. Tab
+            // navigating focus out of the page entirely) unprevented,
+            // which is exactly the leak a modal is supposed to close off.
+            event.prevent_default();
             self.rebuild_and_render();
             return false;
         }
@@ -1995,6 +2015,19 @@ impl CanvasApp {
     /// that's what can legitimately stay pinned at an already-reached
     /// limit even though the raw wheel delta was nonzero.
     fn on_wheel(&mut self, cursor_x: f64, cursor_y: f64, delta_y: f64, delta_mode: u32) -> bool {
+        // #385 review round 5: a dialog has no scroll concept of its own
+        // to feed this through (unlike pointer/keyboard, which always
+        // route through `confirm_dialog` first) — nothing stops this from
+        // reaching whatever `ScrollArea` the dialog is covering, or
+        // falling through to the browser's own native page scroll,
+        // unless it's gated here explicitly. `true` (rather than `false`)
+        // keeps the wheel event fully inert while open: the caller only
+        // calls `WheelEvent::prevent_default` when this returns `true`,
+        // and letting it fall through to a native page scroll would be
+        // just as much a modal leak as moving a covered `ScrollArea`.
+        if self.confirm_dialog.is_open() {
+            return true;
+        }
         self.pointer.update_cursor_raw(cursor_x, cursor_y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return false;

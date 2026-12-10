@@ -173,7 +173,43 @@ impl ConfirmDialogController {
     pub fn open(&mut self, message: impl Into<String>, viewport: Size) {
         self.message = message.into();
         self.result = None;
+        self.recompute_geometry(viewport);
 
+        // Drop any already-open entry for this same dialog first (review
+        // round 4, #385) — a no-op `pop_modal` (returns `None`, touches
+        // nothing) when nothing was open yet; see this method's own doc
+        // for why reopening must replace rather than stack.
+        self.router.pop_modal();
+        self.router.push_modal(
+            dialog_node(),
+            self.panel_rect,
+            vec![ok_node(), cancel_node()],
+        );
+    }
+
+    /// Recompute this dialog's own geometry against a new `viewport` —
+    /// e.g. the canvas it's hosted on resized while it was showing
+    /// (review round 5, #385: geometry was computed only once, at
+    /// `open` time, and nothing ever revisited it, so a shrinking canvas
+    /// could leave `panel_rect`/`ok_rect`/`cancel_rect` sitting off the
+    /// now-smaller viewport entirely). A no-op while closed — the next
+    /// `open` call computes this from scratch anyway, and there's
+    /// nothing on screen for a resize to misplace until then.
+    pub fn resize(&mut self, viewport: Size) {
+        if !self.is_open() {
+            return;
+        }
+        self.recompute_geometry(viewport);
+        self.router.update_top_modal_panel_rect(self.panel_rect);
+    }
+
+    /// Shared by [`ConfirmDialogController::open`] and
+    /// [`ConfirmDialogController::resize`] — writes `panel_rect`/
+    /// `ok_rect`/`cancel_rect`, but never touches the router: `open`
+    /// pushes/replaces the modal entry itself right after calling this;
+    /// `resize` only ever updates an *already* pushed entry's rect in
+    /// place, via [`InputRouter::update_top_modal_panel_rect`].
+    fn recompute_geometry(&mut self, viewport: Size) {
         let panel_w = 320.0_f32.min((viewport.width - 48.0).max(160.0));
         let panel_h = 160.0_f32.min((viewport.height - 48.0).max(120.0));
         self.panel_rect = Rect::new(
@@ -197,17 +233,6 @@ impl ConfirmDialogController {
                 bottom,
             ),
             Size::new(BUTTON_WIDTH, BUTTON_HEIGHT),
-        );
-
-        // Drop any already-open entry for this same dialog first (review
-        // round 4, #385) — a no-op `pop_modal` (returns `None`, touches
-        // nothing) when nothing was open yet; see this method's own doc
-        // for why reopening must replace rather than stack.
-        self.router.pop_modal();
-        self.router.push_modal(
-            dialog_node(),
-            self.panel_rect,
-            vec![ok_node(), cancel_node()],
         );
     }
 
@@ -494,6 +519,7 @@ impl ConfirmDialogController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::rect_contains;
 
     fn viewport() -> Size {
         Size::new(800.0, 600.0)
@@ -848,5 +874,63 @@ mod tests {
         let mut dialog = opened();
         dialog.open("Reopened with a different message", viewport());
         assert_eq!(dialog.message, "Reopened with a different message");
+    }
+
+    #[test]
+    fn resize_while_open_keeps_the_ok_button_on_screen() {
+        let mut dialog = opened();
+        let shrunk = Size::new(320.0, 240.0);
+        dialog.resize(shrunk);
+
+        // Review round 5, #385's own repro: open wide, shrink narrow — the
+        // OK button must stay within the new, smaller viewport, not sit
+        // off-screen at coordinates computed against the viewport that
+        // was current when the dialog first opened.
+        assert!(dialog.ok_rect.origin.x >= 0.0);
+        assert!(dialog.ok_rect.origin.x + dialog.ok_rect.size.width <= shrunk.width);
+        assert!(dialog.panel_rect.origin.x + dialog.panel_rect.size.width <= shrunk.width);
+    }
+
+    #[test]
+    fn resize_while_closed_is_a_no_op() {
+        let mut dialog = ConfirmDialogController::new();
+        let before = (dialog.panel_rect, dialog.ok_rect, dialog.cancel_rect);
+        dialog.resize(Size::new(100.0, 100.0));
+        assert!(!dialog.is_open());
+        assert_eq!(
+            (dialog.panel_rect, dialog.ok_rect, dialog.cancel_rect),
+            before
+        );
+    }
+
+    #[test]
+    fn resize_while_open_updates_the_routers_own_panel_rect_too() {
+        let mut dialog = opened();
+        // Inside the original (800x600) viewport's centered panel, but
+        // outside where a much smaller viewport's panel will land —
+        // see this test's own math below.
+        let probe_x = 500.0_f64;
+        let probe_y = 300.0_f64;
+
+        let shrunk = Size::new(300.0, 200.0);
+        dialog.resize(shrunk);
+        // panel_w = min(320, max(160, 300-48)) = 252; origin.x = (300-252)/2 = 24
+        // panel_h = min(160, max(120, 200-48)) = 152; origin.y = (200-152)/2 = 24
+        // so the new panel is x:[24,276], y:[24,176] — `probe` (500,300) is
+        // outside it on both axes.
+        assert!(!rect_contains(
+            dialog.panel_rect,
+            Point::new(probe_x as f32, probe_y as f32)
+        ));
+
+        // If `InputRouter`'s own copy of `panel_rect` (what backdrop-click
+        // detection actually hit-tests against) hadn't been updated too,
+        // `probe` would still read as "inside the dialog's interior" by
+        // the router's stale, pre-resize rect, and this press would be a
+        // no-op instead of a backdrop dismiss.
+        let outcome = press_release(&mut dialog, probe_x, probe_y);
+        assert!(outcome.routed.is_consumed());
+        assert!(!dialog.is_open());
+        assert_eq!(dialog.take_result(), Some(false));
     }
 }

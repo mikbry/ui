@@ -1014,6 +1014,43 @@
           }));
           document.documentElement.dataset.confirmDialogGestureStuckAfterMove =
             String(debug_confirm_dialog_gesture_owned_after_close());
+
+          // Review round 5 (#385 PR review): a key already held *before*
+          // the dialog opens still has its browser default (e.g. Tab's
+          // own native focus navigation) left unprevented by a repeat
+          // delivered once the dialog is open, because that repeat
+          // replays a stale, pre-dialog `Ignored` verdict latched into
+          // `InputRouter::key_ownership` from before any modal existed --
+          // `ConfirmDialogController::route_keyboard` has nothing of its
+          // own to correct a *repeat* (only a fresh press or a release),
+          // so `CanvasApp::on_key_down` must prevent the default itself
+          // whenever a modal is already open, not only when the routed
+          // outcome says `Consumed`. The dialog is already closed at
+          // this point (the previous check's backdrop dismiss), so this
+          // plants that exact stale cache: a fresh, non-repeat Tab press
+          // while closed.
+          key('Tab');
+          debug_open_confirm_dialog('Are you sure?');
+          document.documentElement.dataset.confirmDialogTabRepeatAfterOpenDispatchReturn =
+            String(key('Tab', { repeat: true }));
+
+          // Review round 5 (#385 PR review): wheel input had no dialog
+          // gate of its own at all -- a covered `ScrollArea` could still
+          // move, or (with nothing under the cursor) the event could
+          // fall through to the browser's own native page scroll, either
+          // way leaking past an open modal the same way an ungated
+          // pointer/keyboard path already closed off. Same point the
+          // `?testWheelConsumption=1` scenario above already established
+          // sits over the fixture's own `ScrollArea`.
+          const offsetBeforeWheel = debug_scroll_offset_sum();
+          const wheelNotPrevented = canvas.dispatchEvent(new WheelEvent('wheel', {
+            clientX: rect.left + 100, clientY: rect.top + 550, deltaY: 100,
+            deltaMode: 0, bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.confirmDialogWheelPrevented =
+            String(!wheelNotPrevented);
+          document.documentElement.dataset.confirmDialogWheelOffsetUnchanged =
+            String(debug_scroll_offset_sum() === offsetBeforeWheel);
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));
