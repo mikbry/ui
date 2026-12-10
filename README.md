@@ -242,6 +242,10 @@ New contributors and reviewers should start with the
 [ADR index](docs/architecture/README.md) for the format conventions and
 one-sentence summaries.
 
+Design directions that are real but not yet decided or scheduled live as
+proposals under [`docs/proposals/`](docs/proposals/README.md) instead —
+e.g. [Proposal 0001 — RSX-style proc-macro](docs/proposals/0001-rsx-proc-macro.md).
+
 ### Threading model
 
 **mikui is single-threaded by design.** The component tree (`AppTree`) and the

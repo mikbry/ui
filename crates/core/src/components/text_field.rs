@@ -22,8 +22,7 @@ pub struct TextField {
     class: String,
     disabled: bool,
     invalid: bool,
-    html_id: Option<String>,
-    name: Option<String>,
+    id: Option<String>,
 }
 
 impl TextField {
@@ -34,8 +33,7 @@ impl TextField {
             class: String::new(),
             disabled: false,
             invalid: false,
-            html_id: None,
-            name: None,
+            id: None,
         }
     }
 
@@ -46,22 +44,13 @@ impl TextField {
 
     /// Set the rendered `<input>`'s HTML `id` attribute (#405) — how a
     /// `<label for="...">` associates with this field, and how
-    /// autofill/test automation targets it reliably. Named `html_id`
-    /// rather than `id` to avoid colliding with [`Component::id`]'s
-    /// existing, unrelated backend-diffing/focus-tracking concept.
-    /// `mikui-web` sets the real HTML attribute; `mikui-wgpu`/
-    /// `mikui-console` carry the value but have no DOM to attach it to, so
-    /// it's a documented no-op there.
-    pub fn html_id(mut self, id: impl Into<String>) -> Self {
-        self.html_id = Some(id.into());
-        self
-    }
-
-    /// Set the rendered `<input>`'s HTML `name` attribute (#405) — the
-    /// form-submission/autofill key. Same `mikui-wgpu`/`mikui-console`
-    /// no-op as [`TextField::html_id`].
-    pub fn name(mut self, name: impl Into<String>) -> Self {
-        self.name = Some(name.into());
+    /// autofill/test automation targets it reliably. This is also what
+    /// [`Component::id`] returns for this field (#564). `mikui-web` sets
+    /// the real HTML attribute; `mikui-wgpu`/`mikui-console` carry the
+    /// value but have no DOM to attach it to, so it's a documented no-op
+    /// there.
+    pub fn id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
         self
     }
 
@@ -105,17 +94,13 @@ impl TextField {
     pub fn is_invalid(&self) -> bool {
         self.invalid
     }
-
-    pub fn html_id_text(&self) -> Option<&str> {
-        self.html_id.as_deref()
-    }
-
-    pub fn name_text(&self) -> Option<&str> {
-        self.name.as_deref()
-    }
 }
 
-impl Component for TextField {}
+impl Component for TextField {
+    fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+}
 
 impl LowerToTree for TextField {
     fn lower_to_tree(
@@ -129,20 +114,20 @@ impl LowerToTree for TextField {
         let class = std::mem::take(&mut self.class);
         let disabled = self.disabled;
         let invalid = self.invalid;
-        let html_id = self.html_id.take();
-        let name = self.name.take();
+        let id = self.id.take();
         let style = StyleClass::from_str(class);
         let _ = style.parse()?;
-        Ok(tree.push_text_field_unchecked(
-            parent,
-            value,
-            placeholder,
-            style,
-            disabled,
-            invalid,
-            html_id,
-            name,
-        ))
+        Ok(
+            tree.push_text_field_unchecked(
+                parent,
+                value,
+                placeholder,
+                style,
+                disabled,
+                invalid,
+                id,
+            ),
+        )
     }
 }
 
@@ -153,7 +138,7 @@ mod tests {
     use mikui_runtime::NodeKind;
 
     #[test]
-    fn text_field_html_id_and_name_default_to_none() {
+    fn text_field_id_defaults_to_none() {
         let app = Mikui::new().child(TextField::new("hi"));
         let root = app.tree().get(app.tree().root()).unwrap();
         let node = app.tree().get(root.children[0]).unwrap();
@@ -161,22 +146,28 @@ mod tests {
             panic!("expected a TextField node")
         };
         assert_eq!(props.id, None);
-        assert_eq!(props.name, None);
     }
 
     #[test]
-    fn text_field_html_id_and_name_lower_into_the_tree() {
-        // #405: `.html_id(...)`/`.name(...)` are the builder-level API for
-        // the HTML `id`/`name` attributes `mikui-web` sets on the rendered
-        // `<input>` — exercised through the same lowering path
-        // `render_tree` consumes.
-        let app = Mikui::new().child(TextField::new("hi").html_id("email-field").name("email"));
+    fn text_field_id_lowers_into_the_tree() {
+        // #405/#564: `.id(...)` is the builder-level API for the HTML `id`
+        // attribute `mikui-web` sets on the rendered `<input>` —
+        // exercised through the same lowering path `render_tree` consumes.
+        let app = Mikui::new().child(TextField::new("hi").id("email-field"));
         let root = app.tree().get(app.tree().root()).unwrap();
         let node = app.tree().get(root.children[0]).unwrap();
         let NodeKind::TextField(props) = &node.kind else {
             panic!("expected a TextField node")
         };
         assert_eq!(props.id.as_deref(), Some("email-field"));
-        assert_eq!(props.name.as_deref(), Some("email"));
+    }
+
+    #[test]
+    fn text_field_component_id_returns_the_builder_set_value() {
+        // #564: `Component::id()` is no longer dead code for `TextField` —
+        // it returns whatever `.id(...)` set, rather than the trait
+        // default.
+        let field = TextField::new("hi").id("email-field");
+        assert_eq!(Component::id(&field), Some("email-field"));
     }
 }

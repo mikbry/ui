@@ -20,13 +20,17 @@ env:
 # `RUSTFLAGS: -D warnings` at workflow scope (Sprint 2 retro Lesson 2).
 #
 # `mikui-py` is now back in the main workspace `clippy` / `test` /
-# `test-doc` / `build-release` / `msrv` jobs (#5). PyO3 0.28's default
-# `extension-module` build needs only a Python interpreter on PATH at
-# build time (each job adds `actions/setup-python`) — it does NOT link
+# `test-doc` / `build-release` / `msrv` jobs on Linux (#5). PyO3 0.28's
+# default `extension-module` build needs only a Python interpreter on PATH
+# at build time (each job adds `actions/setup-python`) — it does NOT link
 # `libpython` (the host provides the symbols at load time), so the
 # cdylib builds and the non-interpreter test path runs without dev
 # headers. The old PyO3-0.22 / Python-3.14 build-script rejection that
 # forced the exclusion is gone after the 0.28.3 bump.
+#
+# `mikui-py` is excluded from the macOS legs added in #23 — see the
+# `clippy` job's doc comment for the (scope, not technical-blocker)
+# rationale.
 #
 # **The dedicated `mikui-py-bindings` job below** still runs the two
 # interpreter-LINKED tests — byte-identical snapshot parity + a live
@@ -103,8 +107,14 @@ jobs:
           fi
 
   fmt:
-    name: fmt
-    runs-on: ubuntu-latest
+    # macOS matrix (#23): `cargo fmt --check` doesn't compile anything, so
+    # there's no platform-specific behavior here — just the `os` axis for
+    # the required-check rename (see `clippy`/`test`/`build-release` below).
+    name: fmt (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -113,8 +123,25 @@ jobs:
       - run: cargo fmt --all -- --check
 
   clippy:
-    name: clippy
-    runs-on: ubuntu-latest
+    # macOS matrix (#23): the `--workspace` leg below additionally excludes
+    # `mikui-py` on macOS. This is a scope decision, not a workaround for an
+    # observed build failure: `cargo clippy/test/build -p mikui-py` (default
+    # features, `extension-module`) were verified locally on an Apple
+    # Silicon macOS host and all succeed with no extra linker config. #23's
+    # acceptance criteria call for keeping `mikui-py` excluded regardless —
+    # the issue predates #5's Linux-only re-inclusion of `mikui-py` into the
+    # main workspace jobs, and extending that inclusion to a second platform
+    # is new scope this template/mechanical issue doesn't ask for. The
+    # separate interpreter-EMBEDDED `parity-test`/`smoke_py` suite (which
+    # links `libpython` directly via `pyo3/auto-initialize`, a materially
+    # different and harder problem — see CHANGELOG #51, "PyO3 cdylib link on
+    # macOS needs `maturin develop`") is already and independently
+    # Linux-only via the dedicated `mikui-py-bindings` job, untouched here.
+    name: clippy (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -144,7 +171,14 @@ jobs:
       # would otherwise enable all three at once and trip the one-backend
       # `compile_error!` guard (#102). They build package-aware (see the
       # `mikui-examples` job + ADR 0006). #105 owns the wider feature matrix.
-      - run: cargo clippy --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --all-targets --locked -- -D warnings
+      - name: Clippy workspace (macOS also excludes mikui-py — see job doc comment)
+        run: |
+          set -euo pipefail
+          excludes="--exclude console-showcase --exclude web-showcase --exclude native-showcase"
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            excludes="$excludes --exclude mikui-py"
+          fi
+          cargo clippy --workspace $excludes --all-targets --locked -- -D warnings
       # `mikui-wgpu`'s own crate default now includes `slug` (2026-11-17
       # promotion, see its Cargo.toml) — the `--workspace` build above no
       # longer lints `mikui-wgpu`'s `cfg(not(feature = "slug"))` path at all
@@ -195,8 +229,25 @@ jobs:
     #
     # `mikui-py` is NOT in this matrix — its dedicated `mikui-py-bindings` job
     # owns its interpreter-linked feature combinations and is not duplicated.
-    name: test (${{ matrix.name }})
-    runs-on: ubuntu-latest
+    #
+    # macOS matrix (#23): the package-aware legs below are nested under a
+    # `leg:` object-dimension (not `include:`) crossed with `os:`. GitHub
+    # Actions' `include:` merge semantics against a sibling base dimension
+    # are notoriously underspecified/surprising (entries can silently merge
+    # into — and overwrite fields of — combinations they weren't meant to,
+    # instead of producing a clean cross product); simply adding
+    # `os: [...]` next to the old bare `include:` list risked collapsing or
+    # duplicating legs rather than cleanly multiplying out 18 legs x 2 OSes.
+    # Nesting the legs as `matrix.leg` (an object per entry, crossed with
+    # `os:` as an ordinary second dimension) has unambiguous full-cross-
+    # product semantics and produces the intended 36 combinations.
+    #
+    # On macOS, the `workspace-default` leg additionally excludes `mikui-py`
+    # — see the `clippy` job's doc comment for why. Every other leg is
+    # package-aware (`-p ...`) and never touches `mikui-py`, so no further
+    # exclusion is needed there.
+    name: test (${{ matrix.leg.name }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       # `fail-fast: true` (#151, Win 1). #105 landed this package-aware matrix
       # with `fail-fast: false` for clear failure attribution — reasonable then,
@@ -206,7 +257,8 @@ jobs:
       # wasted runner minutes on a red run for no diagnostic gain.
       fail-fast: true
       matrix:
-        include:
+        os: [ubuntu-latest, macos-latest]
+        leg:
           # Default-feature workspace test (integration + examples + default
           # paths). Backend-pinned examples excluded — they can't be unified
           # into one build under the #102 one-backend guard; the `mikui-examples`
@@ -285,11 +337,18 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-cargo-test-${{ matrix.name }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-test-${{ matrix.leg.name }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-test-${{ matrix.name }}-
+            ${{ runner.os }}-cargo-test-${{ matrix.leg.name }}-
             ${{ runner.os }}-cargo-test-
-      - run: cargo test ${{ matrix.args }} --locked
+      - name: Run test leg (macOS workspace-default also excludes mikui-py — see clippy job doc comment)
+        run: |
+          set -euo pipefail
+          args="${{ matrix.leg.args }}"
+          if [ "${{ matrix.os }}" = "macos-latest" ] && [ "${{ matrix.leg.name }}" = "workspace-default" ]; then
+            args="$args --exclude mikui-py"
+          fi
+          cargo test $args --locked
 
   gpu-offscreen:
     # Surfaceless offscreen GPU readback tests (#106). These exercise a real
@@ -499,6 +558,13 @@ jobs:
       # exercises atoms-on-wgpu's Slug-on path at all.
       - run: cargo clippy -p atoms-on-wgpu --features slug --all-targets --locked -- -D warnings
       - run: cargo build -p atoms-on-wgpu --features slug --locked
+      # #165: `cargo test --workspace` never turns this crate's own `slug`
+      # feature on (nothing in the workspace depends on `atoms-on-wgpu`), so
+      # this is the only CI leg that exercises `title_text_routes_through_
+      # the_slug_lane_once_a_slug_font_is_selected` — the regression test
+      # proving `main`'s `with_slug_font` wiring actually routes the title
+      # text through the Slug lane instead of silently staying bitmap.
+      - run: cargo test -p atoms-on-wgpu --features slug --locked
       # #67's text example: the GPU smoke (Abel Slug + bitmap) with `slug` on
       # (redundant with default; resilience leg).
       - run: cargo clippy -p text --features slug --all-targets --locked -- -D warnings
@@ -865,10 +931,15 @@ jobs:
       - run: cargo doc -p mikui-wgpu --no-deps --locked
 
   build-release:
-    name: build-release
+    # macOS matrix (#23): excludes `mikui-py` on macOS — see the `clippy`
+    # job's doc comment for why.
+    name: build-release (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.code != 'false'
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -886,7 +957,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-build-release-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
-      - run: cargo build --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --release --locked
+      - name: Build release workspace (macOS also excludes mikui-py — see clippy job doc comment)
+        run: |
+          set -euo pipefail
+          excludes="--exclude console-showcase --exclude web-showcase --exclude native-showcase"
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            excludes="$excludes --exclude mikui-py"
+          fi
+          cargo build --workspace $excludes --release --locked
 
   msrv:
     # MSRV gate: `Cargo.toml` declares the workspace's minimum supported Rust
