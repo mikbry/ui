@@ -106,8 +106,10 @@ int main() {
 
 - **`App::root()`**: Return the runtime tree's root `NodeId`.
 - **`App::viewChild(parent, className)`**: Append a view under `parent`.
+- **`App::scrollAreaChild(parent, className)`**: Append a viewport-clipping scroll area under `parent` (#339). Mirrors `viewChild` exactly; only the `NodeKind` tag differs (#562).
 - **`App::textChild(parent, content, variant, className)`**: Append text.
 - **`App::buttonChild(parent, label, variant, className, onPress)`**: Append an enabled button (original six-argument C ABI). Pass `mikui::kNoAction` for no callback.
+- **`App::removeNode(node)`**: Remove `node` and every descendant, unregistering any action a removed button held (#83). Throws `MikuiException` if `node` is stale/missing or names the root (#562).
 - **`App::registerCallback(callable)`**: Register a `std::function<void()>` and get an `MikuiActionId`. `App` owns the callable for its own lifetime. The callback fires both through `App::fireAction` and through real console-driven activation (Enter/Space on the button it's attached to) — the latter previously never reached a C++-registered callback at all (#562).
 - **`App::fireAction(id)`**: Fire a registered callback directly, without driving the console — for tests/harnesses (mirrors `mikui_app_fire_action`).
 - **`App::runConsole()`**: Start the real interactive console backend (Sprint 4 restored — pre-Sprint-4 round-7 shipped a stub).
@@ -128,9 +130,6 @@ underlying `MikuiApp*` whether an instance lives on the stack or behind a
 `unique_ptr`. `mikui::createApp()` (used by every example above) is a
 convenience factory equivalent to `std::make_unique<App>()`; it does not
 compete with `App` being RAII (#562).
-
-`mikui_app_scroll_area_child` and `mikui_app_remove_node` have no `App`
-wrapper yet — deferred, see #562's follow-up issue.
 
 #### Enums
 

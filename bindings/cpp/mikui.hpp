@@ -136,6 +136,14 @@ public:
                                           className.empty() ? nullptr : className.c_str()));
     }
 
+    /// Append a `ScrollArea` under `parent` (#339) — a viewport-clipping
+    /// container. Mirrors `viewChild` exactly; the only difference is the
+    /// `NodeKind` tag a layout engine/renderer dispatches on (#562).
+    NodeId scrollAreaChild(NodeId parent, const std::string& className = "") {
+        return NodeId(mikui_app_scroll_area_child(app_, parent.raw(),
+                                                 className.empty() ? nullptr : className.c_str()));
+    }
+
     /// Append a `Text` under `parent`.
     NodeId textChild(NodeId parent, const std::string& content,
                      TextVariant variant = TextVariant::Body,
@@ -156,6 +164,14 @@ public:
             app_, parent.raw(), label.c_str(), static_cast<int>(variant),
             className.empty() ? nullptr : className.c_str(), onPress,
             disabled ? 1 : 0));
+    }
+
+    /// Remove `node` and every descendant from the tree, unregistering any
+    /// action a removed `Button` held (#83). Throws via `checkResult` if
+    /// `node` is stale/missing or names the root (#562).
+    void removeNode(NodeId node) {
+        MikuiResult result = mikui_app_remove_node(app_, node.raw());
+        checkResult(result);
     }
 
     /// Register a C++ callable as an action callback. The returned id

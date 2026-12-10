@@ -73,8 +73,9 @@ breaking changes can land on minor bumps).
   already existed (added alongside the mkui→mikui rename, see below) but had the bugs above. `mikui.hpp`'s
   `App` is the RAII type (constructor/destructor manage the `MikuiApp*` handle regardless of storage);
   `mikui::createApp()` is kept as a `std::make_unique<App>()` convenience factory, matching every existing
-  example/doc snippet rather than rewriting them. `mikui_app_scroll_area_child` and `mikui_app_remove_node`
-  still have no `App` wrapper — deferred to a follow-up issue rather than expanding this fix's scope.
+  example/doc snippet rather than rewriting them. `App` also gains `scrollAreaChild`/`removeNode` wrappers
+  for `mikui_app_scroll_area_child`/`mikui_app_remove_node` (mirroring `viewChild`'s and `buttonChild`'s
+  own argument/`checkResult` conventions), closing the gap originally deferred to #584.
 
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,

@@ -8,7 +8,9 @@
 //     unwind across the `extern "C"` boundary into Rust, which aborts the
 //     process (Rust cannot catch a foreign exception) — this must instead
 //     surface as an ordinary C++ exception at the `fireAction`/`runConsole`
-//     call site.
+//     call site;
+//   - `scrollAreaChild`/`removeNode` (#562 follow-up), previously left
+//     without an `App` wrapper at all.
 #include "../../../bindings/cpp/mikui.hpp"
 
 #include <cassert>
@@ -78,6 +80,36 @@ int main() {
     // exception — the pending-exception slot was cleared, not left stuck.
     app->fireAction(on_click);
     assert(fired == 2);
+
+    // `scrollAreaChild` mirrors `viewChild` exactly, modulo the NodeKind tag
+    // a layout engine/renderer dispatches on (#562 follow-up).
+    auto scroll_area = app->scrollAreaChild(container);
+    assert(scroll_area.valid());
+    auto scroll_text = app->textChild(scroll_area, "Inside the scroll area");
+    assert(scroll_text.valid());
+    std::string scroll_json = app->snapshotJson();
+    assert(scroll_json.find("Inside the scroll area") != std::string::npos);
+
+    // `removeNode` removes the node and every descendant, unregistering any
+    // action a removed Button held (#83, #562 follow-up).
+    int removable_fired = 0;
+    auto on_removable = app->registerCallback([&removable_fired]() { ++removable_fired; });
+    auto removable_button = app->buttonChild(container, "Remove me", mikui::ButtonVariant::Secondary,
+                                              "", on_removable);
+    assert(removable_button.valid());
+    app->removeNode(removable_button);
+    std::string after_removal_json = app->snapshotJson();
+    assert(after_removal_json.find("Remove me") == std::string::npos);
+
+    // Removing an already-removed (now stale) node must throw rather than
+    // silently succeed.
+    bool removal_threw = false;
+    try {
+        app->removeNode(removable_button);
+    } catch (const mikui::MikuiException&) {
+        removal_threw = true;
+    }
+    assert(removal_threw);
 
     return 0;
 }
