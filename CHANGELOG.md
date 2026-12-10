@@ -355,6 +355,24 @@ breaking changes can land on minor bumps).
 - **Double/triple-click word/whole-value selection in `mikui-wgpu`'s native `TextField` (#571), the double/triple-click selection #446 explicitly left out of scope.** `WgpuApp` tracks each press's node/position/instant plus a click count (capped at 3) in a new `last_text_field_press`; a press within the standard double-click interval (500ms) and radius (4 logical px) of the last one on the *same* field advances that count instead of resetting it. A 2nd click selects the word (or, symmetrically, the run of non-word characters, e.g. whitespace) under the pointer via two new `mikui-wgpu::components` helpers — `word_click_byte_at_x` (the clicked glyph's own byte offset — not `caret_for_x`'s nearest-*boundary* one, which disagrees with it for a click past a glyph's own midpoint) and `word_range_at` (the word/non-word boundary scan itself) — surfaced through a new `text_field_word_click_hit`, the double-click counterpart to the existing `text_field_caret_hit`. A 3rd click selects the field's entire value; a single-line `TextField` has no separate "select line" tier, so triple-click and select-all collapse to the same gesture. Neither a word- nor a select-all-click begins a drag the way a plain single click's `begin_text_field_drag` does — the whole decision (`WgpuApp::handle_mouse_press`) is now one method the real event handler calls, factored out the same way `handle_mouse_release` already was, so a test drives it through real presses/releases rather than re-implementing the click-count wiring by hand. `mikui-web`'s `canvas::CanvasApp` — which otherwise mirrors `mikui-wgpu`'s drag-select exactly — does not get this yet; tracked as a follow-up.
 
 ### Fixed
+- **`examples/shadcn-parity`'s `canvas_root()` now takes a `harness: bool`
+  parameter gating its fixture-only `parity-*` marker classes, stopping
+  `examples/native-showcase`'s per-frame "unrecognized class token"
+  log spam (#587).** `card()`/`buttons()`/`inputs()`/`scroll_area()`'s
+  `parity-*` classes exist solely to pair with `shadcn.html`'s own CSS for
+  the side-by-side comparison page — `mikui-runtime`'s utility-class
+  parser has no idea what they mean and logged a dropped-token warning for
+  each one, every frame. Since #570, `native-showcase` renders this same
+  `canvas_root()` tree for its own general demo window, which has no
+  `shadcn.html` counterpart to pair those classes against, so it now calls
+  `canvas_root(false)` (same tree shape, no comparison-only classes, no
+  log spam) while the two consumers that actually diff against
+  `shadcn.html` pixel-for-pixel — `examples/wgpu-screenshot`'s
+  `shadcn-parity-screenshot` binary and `shadcn-parity`'s own browser
+  WebGPU canvas pane — call `canvas_root(true)` to keep the classes. The
+  DOM pane (`shadcn-parity`'s own `web::start`) is unaffected: it always
+  needs the markers to pair with `shadcn.html`'s CSS, so it calls
+  `card(true)`/`buttons(true)`/`inputs(true)`/`scroll_area(true)` directly.
 - **`mikui-wgpu`'s `card_shadow` token was still roughly an order of
   magnitude too strong/diffuse vs. shadcn's near-invisible reference
   shadow, and had no directional offset at all (#507).** #481 fixed the
