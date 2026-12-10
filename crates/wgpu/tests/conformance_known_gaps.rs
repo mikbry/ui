@@ -10,11 +10,18 @@
 //! checked, instead of only documented.
 //!
 //! Each case below asserts one `NodeSnapshot::theme` field is resolved (a
-//! pass) or left unset (a tracked gap). If a future change resolves one of
-//! the gaps listed here, this test fails with a "stale known gaps" error
-//! until the corresponding entry is removed from `known_gaps()` below —
-//! #591's anti-silent-rot half, same discipline as pretext's own
-//! known-failing-case list. See `crates/style/src/tokens.rs`'s
+//! pass) or left unset (a tracked gap) — checked per field, not via
+//! `theme.is_some()` as a whole, so a future partial implementation can't
+//! silently mark an unrelated still-unresolved field as covered. The three
+//! `hover:`/`active:`/`focus:` cases are fixed fails rather than a
+//! computed check: `conformance_snapshot` takes no interaction-state
+//! parameter at all today, so there is nothing to extract and compare yet
+//! — the case exists so the gap is enumerable in the report rather than
+//! simply absent from it. If a future change resolves one of the gaps
+//! listed here, this test fails with a "stale known gaps" error until the
+//! corresponding entry is removed from `known_gaps()` below — #591's
+//! anti-silent-rot half, same discipline as pretext's own known-failing-
+//! case list. See `crates/style/src/tokens.rs`'s
 //! `light_and_dark_tokens_as_a_mikui_conformance_report_has_no_known_gaps`
 //! for this crate's other consumer, which does pin a real external oracle
 //! (`examples/shadcn-parity/tokens.css`).
@@ -53,14 +60,38 @@ fn known_gaps() -> KnownGaps {
              state (#577)",
         ),
         (
+            "button.hover.theme",
+            "conformance_snapshot takes no interaction-state parameter at \
+             all, so a hover: class override can never be computed from it \
+             today (#577)",
+        ),
+        (
+            "button.active.theme",
+            "conformance_snapshot takes no interaction-state parameter at \
+             all, so an active: class override can never be computed from \
+             it today (#577)",
+        ),
+        (
+            "button.focus.theme",
+            "conformance_snapshot takes no interaction-state parameter at \
+             all, so a focus: class override can never be computed from it \
+             today (#577)",
+        ),
+        (
             "text.color",
             "Text color depends on ambient ancestor foreground inheritance \
              — conformance_snapshot's flat per-node callback has none (#577)",
         ),
         (
-            "text_field.theme",
-            "TextField idle colors are not attached at all yet — tracked \
-             as a follow-up in conformance.rs's own module doc (#577)",
+            "text_field.idle_colors",
+            "TextField idle fill/border colors are not attached at all yet \
+             — tracked as a follow-up in conformance.rs's own module doc \
+             (#577)",
+        ),
+        (
+            "text_field.color",
+            "TextField text color is not attached at all yet — tracked as \
+             a follow-up in conformance.rs's own module doc (#577)",
         ),
     ])
 }
@@ -97,6 +128,22 @@ fn build_report() -> Report {
                     format!("Button {label:?} (disabled={disabled}) has no theme attached"),
                 )
             });
+            if !*disabled {
+                // `conformance_snapshot` has no interaction-state parameter
+                // to drive at all, so these can never be *computed* from
+                // the fixture — a fixed fail, not a dynamic check, until
+                // the API grows one to actually query.
+                for state in ["hover", "active", "focus"] {
+                    cases.push(CaseResult::fail(
+                        format!("button.{state}.theme"),
+                        format!(
+                            "conformance_snapshot has no interaction-state \
+                             parameter to compute a {state}: override for \
+                             Button {label:?}"
+                        ),
+                    ));
+                }
+            }
         }
         KindSnapshot::Card => {
             cases.push(if node.theme.is_some() {
@@ -117,10 +164,27 @@ fn build_report() -> Report {
             });
         }
         KindSnapshot::TextField { .. } => {
-            cases.push(if node.theme.is_some() {
-                CaseResult::pass("text_field.theme")
+            // Checked field-by-field, not via `theme.is_some()` as a whole:
+            // a future partial implementation that attaches only one field
+            // (e.g. font size) must not silently mark the other, still-
+            // unresolved fields as covered.
+            let idle_colors = node
+                .theme
+                .is_some_and(|t| t.fill.is_some() && t.border.is_some());
+            cases.push(if idle_colors {
+                CaseResult::pass("text_field.idle_colors")
             } else {
-                CaseResult::fail("text_field.theme", "TextField has no theme attached")
+                CaseResult::fail(
+                    "text_field.idle_colors",
+                    "TextField has no idle fill/border theme attached",
+                )
+            });
+
+            let has_color = node.theme.is_some_and(|t| t.text.is_some());
+            cases.push(if has_color {
+                CaseResult::pass("text_field.color")
+            } else {
+                CaseResult::fail("text_field.color", "TextField has no resolved text color")
             });
         }
         _ => {}
