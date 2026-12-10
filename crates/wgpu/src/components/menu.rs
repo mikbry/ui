@@ -85,7 +85,10 @@ pub fn menu_rows(
             scene,
             Rect::new(
                 Point::new(content.origin.x + 8.0, content.origin.y + 4.0),
-                Size::new((content.size.width - 16.0).max(0.0), body_style.line_height_px),
+                Size::new(
+                    (content.size.width - 16.0).max(0.0),
+                    body_style.line_height_px,
+                ),
             ),
             query,
             body_style,
@@ -301,14 +304,17 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(labels, vec!["Not committed".to_string(), "Large".to_string()]);
+        assert_eq!(
+            labels,
+            vec!["Not committed".to_string(), "Large".to_string()]
+        );
 
         let marker_quads = scene
             .primitives
             .iter()
-            .filter(|p| {
-                matches!(p, Primitive::Quad(q) if q.rect.size.width == COMMITTED_MARKER_SIDE)
-            })
+            .filter(
+                |p| matches!(p, Primitive::Quad(q) if q.rect.size.width == COMMITTED_MARKER_SIDE),
+            )
             .count();
         assert_eq!(
             marker_quads, 1,
