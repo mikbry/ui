@@ -299,8 +299,29 @@ fn render_node(
     // the identity transform every node starts with, so an untransformed
     // node gets no `style` attribute at all — zero behavior change for
     // every tree that never calls `set_rotation`/`set_scale`/`set_opacity`.
+    //
+    // Review follow-up: appended to, never *replacing*, any `style` the
+    // element already carries. Every built-in arm above starts from a
+    // freshly created element with no inline style of its own, but
+    // `NodeKind::Custom` hands back whatever element a downstream
+    // `CustomWebRenderable` built — which may already have its own
+    // `style` (e.g. an explicit width/position/background a custom
+    // widget needs). Overwriting the whole attribute would silently wipe
+    // those declarations out the moment the node's transform went
+    // non-identity.
     if let Some(css) = transform_css(&node.transform) {
-        element.set_attribute("style", &css)?;
+        let style = match element.get_attribute("style") {
+            Some(existing) if !existing.is_empty() => {
+                let separator = if existing.trim_end().ends_with(';') {
+                    " "
+                } else {
+                    "; "
+                };
+                format!("{existing}{separator}{css}")
+            }
+            _ => css,
+        };
+        element.set_attribute("style", &style)?;
     }
     Ok(element)
 }

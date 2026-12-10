@@ -441,6 +441,7 @@ pub fn walk_tree(
         selectables,
         Some(scroll),
         &mut stats,
+        1.0,
     );
     stats
 }
@@ -467,6 +468,15 @@ fn dim_if_transparent(line: Line, opacity: f32) -> Line {
     }
 }
 
+/// Review follow-up: `ancestor_opacity` is the product of every ancestor's
+/// own `node.transform.opacity` already walked through on the way here
+/// (`1.0` at the root, same as an untransformed tree always produced
+/// before #267) — console opacity must cascade the same way wgpu/web
+/// composite a transformed subtree, so a `View` at opacity `0.5` dims its
+/// `Text`/`Image` descendants too, not just a child that happens to carry
+/// its own `set_opacity` call. Multiplying (not just comparing) composes
+/// correctly across nested transformed ancestors, mirroring
+/// `ActiveTransform::compose_local`'s own opacity multiply in `mikui-wgpu`.
 fn walk_children(
     tree: &AppTree,
     children: &[mikui_runtime::NodeId],
@@ -474,14 +484,24 @@ fn walk_children(
     selectables: &mut Vec<Selectable>,
     scroll: Option<ScrollWindow>,
     stats: &mut ScrollStats,
+    ancestor_opacity: f32,
 ) {
     for child_id in children {
         let Some(node) = tree.get(*child_id) else {
             continue;
         };
+        let opacity = ancestor_opacity * node.transform.opacity;
         match &node.kind {
             NodeKind::View(_) => {
-                walk_children(tree, &node.children, layout, selectables, scroll, stats);
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    stats,
+                    opacity,
+                );
             }
             // #337: paginated into fixed-size windows of flattened lines,
             // each followed by a `[page/total_pages]` `Line::ScrollIndicator`
@@ -501,15 +521,32 @@ fn walk_children(
                         selectables,
                         window,
                         stats,
+                        opacity,
                     );
                 }
                 None => {
-                    walk_children(tree, &node.children, layout, selectables, None, stats);
+                    walk_children(
+                        tree,
+                        &node.children,
+                        layout,
+                        selectables,
+                        None,
+                        stats,
+                        opacity,
+                    );
                 }
             },
             NodeKind::Card(_) => {
                 layout.push(Line::CardTop);
-                walk_children(tree, &node.children, layout, selectables, scroll, stats);
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    stats,
+                    opacity,
+                );
                 layout.push(Line::CardBottom);
             }
             NodeKind::Text(t) => {
@@ -522,11 +559,12 @@ fn walk_children(
                     TextVariant::Body | TextVariant::Code => Line::Body(content),
                     _ => Line::Body(content),
                 };
-                // #267: wrap in `Line::Dimmed` when this node's own opacity
-                // was set below identity — see that variant's doc comment
-                // for the console's binary (dim-or-not) opacity cue and why
-                // rotation/scale have no equivalent here at all.
-                layout.push(dim_if_transparent(line, node.transform.opacity));
+                // #267: wrap in `Line::Dimmed` when this node's own opacity,
+                // composed with every ancestor's, is below identity — see
+                // that variant's doc comment for the console's binary
+                // (dim-or-not) opacity cue and why rotation/scale have no
+                // equivalent here at all.
+                layout.push(dim_if_transparent(line, opacity));
                 layout.push(Line::Spacer);
             }
             NodeKind::Button(b) => {
@@ -557,7 +595,7 @@ fn walk_children(
                     width: img.width,
                     height: img.height,
                 };
-                layout.push(dim_if_transparent(line, node.transform.opacity));
+                layout.push(dim_if_transparent(line, opacity));
                 layout.push(Line::Spacer);
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
@@ -625,7 +663,15 @@ fn walk_children(
                 // special case, added ad hoc rather than waiting on that
                 // registry). For now we recurse into any children so a
                 // custom container still surfaces its descendents.
-                walk_children(tree, &node.children, layout, selectables, scroll, stats);
+                walk_children(
+                    tree,
+                    &node.children,
+                    layout,
+                    selectables,
+                    scroll,
+                    stats,
+                    opacity,
+                );
             }
         }
     }
@@ -663,6 +709,7 @@ fn push_scroll_area_lines(
     selectables: &mut Vec<Selectable>,
     scroll: ScrollWindow,
     stats: &mut ScrollStats,
+    ancestor_opacity: f32,
 ) {
     let mut content = Vec::new();
     let mut scoped_selectables = Vec::new();
@@ -673,6 +720,7 @@ fn push_scroll_area_lines(
         &mut scoped_selectables,
         None,
         stats,
+        ancestor_opacity,
     );
 
     let page_lines = scroll.page_lines.max(1);
@@ -889,6 +937,71 @@ mod tests {
                 Line::Dimmed(Box::new(Line::Body("hp: 10".into()))),
                 Line::Spacer,
             ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_cascades_a_views_opacity_to_its_text_and_image_descendants() {
+        // Review follow-up: opacity set on an ancestor `View` must dim its
+        // descendant `Text`/`Image` rows too, not just a node that calls
+        // `set_opacity` on itself directly — matching the way `mikui-wgpu`/
+        // `mikui-web` composite a transformed subtree's opacity across its
+        // whole descendant chain, not just the node that set it.
+        let mut app = Mikui::new().child(View::new().child(Text::new("hp: 10")).child(
+            mikui_core::components::Image::from_texture(mikui_runtime::TextureHandle(1), 16, 16),
+        ));
+        let view_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        app.tree_mut().set_opacity(view_id, 0.5);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        assert_eq!(
+            layout,
+            vec![
+                Line::Dimmed(Box::new(Line::Body("hp: 10".into()))),
+                Line::Spacer,
+                Line::Dimmed(Box::new(Line::Image {
+                    width: 16,
+                    height: 16
+                })),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_composes_opacity_across_two_nested_transformed_ancestors() {
+        // A child under two transformed ancestors sees the *product* of
+        // both opacities, not just the nearer one — proves the cascade
+        // multiplies rather than overwrites at each level.
+        let mut app = Mikui::new().child(View::new().child(View::new().child(Text::new("x"))));
+        let outer_id = app.tree().get(app.tree().root()).unwrap().children[0];
+        let outer = app.tree().get(outer_id).unwrap();
+        let inner_id = outer.children[0];
+        app.tree_mut().set_opacity(outer_id, 0.5);
+        app.tree_mut().set_opacity(inner_id, 0.5);
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+        // 0.5 * 0.5 = 0.25, still below identity, so the leaf is dimmed —
+        // the binary cue can't distinguish 0.25 from 0.5, but it must not
+        // skip dimming just because each individual ancestor's own factor
+        // alone wouldn't necessarily have triggered it.
+        assert_eq!(
+            layout,
+            vec![Line::Dimmed(Box::new(Line::Body("x".into()))), Line::Spacer]
         );
     }
 
