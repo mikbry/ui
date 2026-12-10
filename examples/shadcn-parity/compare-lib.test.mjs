@@ -6,7 +6,7 @@
 // the normalizer is caught here before a real run ever has to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitTopLevel, normalizeBoxShadow, valuesMatch, isComparable, diffReports } from './compare-lib.mjs';
+import { splitTopLevel, normalizeBoxShadow, valuesMatch, isComparable, diffReports, buildCases } from './compare-lib.mjs';
 
 test('splitTopLevel ignores commas inside a color function', () => {
   assert.deepEqual(
@@ -90,4 +90,73 @@ test('diffReports reports nothing once both sides match', () => {
     },
   };
   assert.deepEqual(diffReports(reports, targets, properties), []);
+});
+
+// #590: buildCases is diffReports's own comparison, replayed into a flat
+// pass/fail case list keyed by `${target}/${property}` (no combo suffix)
+// instead of only reporting mismatches — the shape
+// `compare-computed-styles.mjs --export` writes for
+// `examples/shadcn-parity/src/conformance.rs`'s `mikui_conformance::Report`
+// to read back.
+
+test('buildCases emits one pass case per comparable property when both sides match', () => {
+  const targets = [{ name: 'input-default', mikui: '.x', shadcn: '.y' }];
+  const properties = ['height'];
+  const reports = {
+    'light-desktop-button': {
+      mikui: { 'input-default': { height: '36px' } },
+      shadcn: { 'input-default': { height: '36px' } },
+    },
+  };
+  assert.deepEqual(buildCases(reports, targets, properties), [
+    { case_id: 'input-default/height', outcome: 'pass', detail: null },
+  ]);
+});
+
+test('buildCases emits a fail case with mikui/shadcn values in its detail on a mismatch', () => {
+  const targets = [{ name: 'input-default', mikui: '.x', shadcn: '.y' }];
+  const properties = ['height'];
+  const reports = {
+    'light-desktop-button': {
+      mikui: { 'input-default': { height: '32px' } },
+      shadcn: { 'input-default': { height: '36px' } },
+    },
+  };
+  const cases = buildCases(reports, targets, properties);
+  assert.equal(cases.length, 1);
+  assert.equal(cases[0].case_id, 'input-default/height');
+  assert.equal(cases[0].outcome, 'fail');
+  assert.match(cases[0].detail, /mikui "32px" vs shadcn "36px"/);
+});
+
+test('buildCases shares one case_id across every combo a gap appears in', () => {
+  const targets = [{ name: 'input-default', mikui: '.x', shadcn: '.y' }];
+  const properties = ['height'];
+  const reports = {
+    'light-desktop-button': {
+      mikui: { 'input-default': { height: '32px' } },
+      shadcn: { 'input-default': { height: '36px' } },
+    },
+    'dark-desktop-button': {
+      mikui: { 'input-default': { height: '32px' } },
+      shadcn: { 'input-default': { height: '36px' } },
+    },
+  };
+  const cases = buildCases(reports, targets, properties);
+  assert.equal(cases.length, 2);
+  assert.deepEqual(cases.map((c) => c.case_id), ['input-default/height', 'input-default/height']);
+  assert.ok(cases.every((c) => c.outcome === 'fail'));
+});
+
+test('buildCases skips a non-comparable border-color pair the same way diffReports does', () => {
+  const targets = [{ name: 'card', mikui: '.x', shadcn: '.y' }];
+  const properties = ['borderTopColor', 'borderTopWidth'];
+  const reports = {
+    'light-desktop-button': {
+      mikui: { card: { borderTopColor: 'rgb(1, 2, 3)', borderTopWidth: '0px' } },
+      shadcn: { card: { borderTopColor: 'rgb(4, 5, 6)', borderTopWidth: '0px' } },
+    },
+  };
+  const cases = buildCases(reports, targets, properties);
+  assert.deepEqual(cases.map((c) => c.case_id), ['card/borderTopWidth']);
 });

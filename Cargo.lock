@@ -2149,12 +2149,16 @@ name = "shadcn-parity"
 version = "0.10.0"
 dependencies = [
  "js-sys",
+ "mikui-conformance",
  "mikui-core",
+ "mikui-layout",
  "mikui-runtime",
  "mikui-text",
  "mikui-vector2d",
  "mikui-web",
  "mikui-wgpu",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

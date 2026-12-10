@@ -8,6 +8,45 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Added
+- **`examples/shadcn-parity` gains the parity-comparison *tool* #577 itself
+  deferred — a component × state × backend coverage table, checked through
+  the shared `mikui_conformance` harness (#591), rather than gaps found by
+  hand (#590).** `compare-computed-styles.mjs --export` (new on #406's
+  existing real-browser computed-style diff) writes every captured
+  (combo, target, property) comparable pair — not just mismatches — to a
+  committed `oracle/web-report.json`, alongside pinned `Oracle` metadata
+  and the raw shadcn-side values. `known-gaps.mjs` names the 34 (target,
+  property) gaps that export's first run already finds, so a future
+  refresh can tell "a known gap, still open" from "a new regression." A
+  new `src/conformance.rs` (`cargo test -p shadcn-parity conformance`)
+  reads that export back into a `mikui_conformance::Report` for the
+  web/DOM backend, and builds a second `Report` for the wgpu backend from
+  `conformance_snapshot`'s (#577) real idle Button/Card/Text colors and
+  font size, checked against the same oracle's `oklch(...)` strings via a
+  from-scratch OKLab→linear-sRGB conversion (independent of `mikui-wgpu`'s
+  own private `oklch_to_color`). Since `getComputedStyle` never exposes
+  Chrome's own converted display bytes for a plain `var(--token)` color
+  (confirmed empirically, not assumed), a match proves the variant→token
+  mapping is right and this from-scratch conversion agrees with
+  `mikui-wgpu`'s own — both anchored to the oracle's resolved tokens, not
+  that the two renderers agree pixel-for-pixel, which neither can observe;
+  every color this fixture exercises is also achromatic, so the
+  conversion's chromatic path stays untested. Every `TARGETS` row
+  `conformance_snapshot` can't yet resolve (`TextField`, every
+  interaction-state override, the card footer's own buttons, `ScrollArea`
+  — #577's own documented extraction gaps) gets an explicit `Unsupported`
+  case instead of being left out of the `Report`. Surfaced two real,
+  pre-existing gaps that were previously only a comment in
+  `crates/wgpu/src/theme.rs`: `Card`'s dark-mode fill alpha (0.92, a
+  deliberate HUD-panel translucency choice, not shadcn's opaque 1.0) and
+  `Card`'s border (a hand-picked overlay technique, not the
+  `--border`/`--input` token shadcn's real `Card` resolves) — both now
+  tracked as machine-checked `KnownGaps` entries instead of prose alone.
+  The combined table is a real component × state × backend grid committed
+  at `oracle/COVERAGE.md` (`UPDATE_COVERAGE=1 cargo test` to refresh), with
+  a drift test regenerating and asserting it matches, plus an explicit
+  N/A column for the `console` backend (no DOM/CSS or GPU scene to extract
+  comparable structured data from) rather than a silent omission.
 - **New `WebPlatformHost`: a real `mikui_core::platform::PlatformHost` implementation for `mikui-web` (#220), closing the gap #206 deliberately left open (see ADR 0009 — `mikui-core` ships only the trait + `NoopPlatformHost`).** Backed by `navigator.clipboard` (`writeText`/`readText`) for `copy_to_clipboard`/`copy_to_clipboard_then`/`paste_from_clipboard`, and `navigator.share` for `share`. Lives in a new `mikui_web::platform` module, exported as `mikui_web::WebPlatformHost`, and is not gated behind the `webgpu` feature — applications using the default DOM backend can wire it into `Button::on_press` the same way `PlatformHost`'s own module doc shows. Distinct from `crate::canvas`'s private, `webgpu`-feature-only `WebClipboardHost` (#447), which stays scoped to routing the WebGPU `<canvas>` path's own hand-rolled `TextField` Ctrl/Cmd+C/X/V and is left untouched. `wasm-bindgen-futures` moves from an optional, `webgpu`-only dependency to an unconditional one, since the new host awaits `Promise`s the same way; `web-sys` gains the `ShareData` feature for `Navigator::share_with_data`. `paste_from_clipboard` checks `Clipboard::readText` is actually present before calling it — Firefox has long shipped `navigator.clipboard`/`writeText` without `readText` for ordinary web content, and the unconditional call used to throw a JS `TypeError` there instead of reporting it through the callback as documented.
 
 ### Fixed
