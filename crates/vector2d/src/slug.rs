@@ -578,9 +578,9 @@ pub(crate) fn build_bands(
 }
 
 /// Default cap on the number of **hinted** ([`SlugGlyphKey::hint`] `Some`)
-/// blobs a [`SlugBlobCache`] retains before it starts evicting (#624's
-/// "hinted-mode cache growth" item). An unhinted blob is already bounded by
-/// the glyph count alone (one blob per glyph, size-independent — see
+/// blobs a [`SlugBlobCache`] retains before it starts evicting (#261's
+/// "hinted-mode cache growth" follow-up scope). An unhinted blob is already
+/// bounded by the glyph count alone (one blob per glyph, size-independent — see
 /// [`SlugGlyphKey`]'s own docs), so eviction never touches those; only a
 /// hinted run — one blob per *(glyph, size)* pair ever requested — can grow
 /// without bound. A themed UI's own type scale is typically a handful of
@@ -644,13 +644,17 @@ impl SlugBlobCache {
     }
 
     /// Evict the least-recently-used **hinted** entry, if the hinted
-    /// population is already at or above [`Self::max_hinted_blobs`]. Called
+    /// population is already at or above `self.max_hinted_blobs`. Called
     /// right before inserting a fresh hinted miss — never for an unhinted
     /// one, which stays exactly as unbounded-by-this-cap as it always was.
+    ///
+    /// `max_hinted_blobs == 0` is a real cap, not a sentinel for
+    /// "unbounded": it evicts on every hinted insert, so the hinted
+    /// population never grows past 1 (eviction runs *before* the new entry
+    /// is inserted, so the lowest achievable floor here is 1, not 0 — there
+    /// is nothing yet to evict in favor of an entry that doesn't exist in
+    /// the map yet).
     fn evict_lru_hinted_if_at_capacity(&mut self) {
-        if self.max_hinted_blobs == 0 {
-            return;
-        }
         let hinted_count = self.blobs.keys().filter(|k| k.hint.is_some()).count();
         if hinted_count < self.max_hinted_blobs {
             return;
@@ -1401,8 +1405,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&a, &b));
     }
 
-    // ---- #624 (via the follow-up scope folded back into #261): hinted-entry
-    // LRU eviction ---------------------------------------------------------
+    // ---- #261 follow-up scope: hinted-entry LRU eviction -----------------
 
     fn hinted_key(font_id: FontId, glyph_id: u32, size_px_q26_6: i32) -> SlugGlyphKey {
         SlugGlyphKey {
@@ -1500,6 +1503,28 @@ mod tests {
         );
         assert!(cache.get(&key(2)).is_some());
         assert!(cache.get(&key(3)).is_some());
+    }
+
+    #[test]
+    fn zero_hinted_cap_is_a_real_cap_not_unbounded() {
+        let path = golden_path();
+        let mut cache = SlugBlobCache::with_max_hinted_blobs(golden_config(), 0);
+        let fid = font_id();
+        let key = |glyph_id: u32| hinted_key(fid, glyph_id, 13 * 64);
+
+        cache.encode(key(1), &path).unwrap();
+        cache.encode(key(2), &path).unwrap();
+        cache.encode(key(3), &path).unwrap();
+
+        assert_eq!(
+            cache.len(),
+            1,
+            "a cap of 0 must never let the hinted population grow past 1"
+        );
+        assert!(
+            cache.get(&key(3)).is_some(),
+            "the most recently inserted key must be the one retained"
+        );
     }
 
     #[test]
