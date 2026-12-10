@@ -10,6 +10,10 @@
 //! assert node kinds/variants/disabled flags without a wasm runtime, while
 //! `start()` feeds the identical shape into `mikui_web::Mikui` to produce the
 //! actual DOM `shadcn.html`'s hand-written markup is compared against.
+//!
+//! `menu_triggers()` (#271) is the one exception to "every row here is a
+//! live, pixel-compared `NodeKind`" — see its own doc comment for why
+//! `Dropdown`/`Select`/`Combobox` are decorative-only here.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
@@ -310,6 +314,39 @@ pub fn scroll_area(harness: bool) -> ScrollArea {
     area
 }
 
+/// Closed-state-only trigger visuals for `Dropdown`/`Select`/`Combobox`
+/// (#271). Unlike `card()`/`buttons()`/`inputs()`/`scroll_area()` above,
+/// these three composed menus have no `NodeKind` yet — confirmed directly:
+/// `crates/runtime/src/tree.rs`'s `NodeKind` enum carries no variant for
+/// any of them — so there is no live, open/closed, keyboard-navigable
+/// instance this fixture can mount, the way every sibling function here
+/// mounts a real tree node. There is also no pinned shadcn/ui source to
+/// vendor into `shadcn.html` the way README.md's "Pinned reference"
+/// section requires for every other row here: shadcn/ui's own docs
+/// present `Combobox` as a `Popover` + `Command` recipe, not a single
+/// registry source file the way `button.tsx`/`card.tsx`/`input.tsx`/
+/// `scroll-area.tsx` are, so there is nothing single and canonical to pin
+/// even if this fixture wanted to. This row is therefore deliberately
+/// decorative: three closed-state trigger buttons, no `on_press`, no
+/// popover, no keyboard handling — present so the three new components
+/// aren't invisible in the showcase, not a pixel-parity or interaction
+/// claim. No `parity-*` marker class (nothing in `shadcn.html` to pair
+/// against), so `harness` only exists here for signature symmetry with
+/// its three siblings above; the real interactive versions live in
+/// `examples/host-embed-wgpu` instead, the one place in this codebase
+/// that already hand-wires a non-`NodeKind` headless component (its own
+/// `MenuList` pause menu) through its own event loop rather than through
+/// `mikui::Mikui::run()`'s managed one, which `examples/native-showcase`
+/// uses and which has no hook for custom key routing or overlay paint.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn menu_triggers(harness: bool) -> View {
+    View::new()
+        .class(harness_class("flex flex-wrap gap-3 mt-6", harness))
+        .child(Button::new("Dropdown").variant(ButtonVariant::Outline))
+        .child(Button::new("Select an option").variant(ButtonVariant::Outline))
+        .child(Button::new("Search options").variant(ButtonVariant::Outline))
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -368,6 +405,7 @@ pub fn canvas_root(harness: bool) -> View {
         .child(buttons(harness))
         .child(inputs(harness))
         .child(scroll_area(harness))
+        .child(menu_triggers(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -377,7 +415,7 @@ pub fn canvas_root(harness: bool) -> View {
 // mount target for it to find (#277).
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
-    use super::{buttons, card, inputs, scroll_area};
+    use super::{buttons, card, inputs, menu_triggers, scroll_area};
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(start)]
@@ -390,11 +428,16 @@ mod web {
         // `shadcn.html`'s own CSS (see `card()`'s own doc comment), so it
         // always needs the `parity-*` marker classes those selectors key
         // off of, unlike `canvas_root()`'s own non-DOM consumers.
+        // `menu_triggers(true)` carries no `parity-*` markers of its own
+        // (see its own doc comment) — included here anyway so `Dropdown`/
+        // `Select`/`Combobox` are at least visually present in this pane
+        // too, not just the canvas one.
         mikui_web::Mikui::new()?
             .child(card(true))
             .child(buttons(true))
             .child(inputs(true))
             .child(scroll_area(true))
+            .child(menu_triggers(true))
             .run()
     }
 }
@@ -1353,7 +1396,10 @@ mod tests {
             }
         }
         assert_eq!(cards, 1, "exactly one Card node");
-        assert_eq!(button_count, 6, "card footer (2) + button row (4)");
+        assert_eq!(
+            button_count, 9,
+            "card footer (2) + button row (4) + menu_triggers (3)"
+        );
     }
 
     #[test]
@@ -1715,6 +1761,31 @@ mod tests {
             (node, rect, content_len)
         }
 
+        // Helper: the layout rect of `canvas_root()`'s own last top-level
+        // child — `menu_triggers()`'s row (#271), the fixture's actual
+        // bottommost sibling now that it's been appended after
+        // `scroll_area()`. Looked up structurally (last child of
+        // `canvas_root()`'s own wrapping `View`) rather than by `NodeKind`
+        // the way `scroll_rect` above does, since `menu_triggers()` is
+        // itself a plain `View` — the same kind as several other nodes in
+        // this tree, so position is what actually identifies it here.
+        fn menu_triggers_rect(app: &Mikui, output: &WalkOutput) -> Rect {
+            let root = app.tree().get(app.tree().root()).expect("root node");
+            let canvas_root_view = app
+                .tree()
+                .get(root.children[0])
+                .expect("canvas_root's own wrapping View");
+            let last_child = *canvas_root_view
+                .children
+                .last()
+                .expect("canvas_root has at least one child");
+            output
+                .layouts
+                .iter()
+                .find_map(|NodeLayout { node, rect }| (*node == last_child).then_some(*rect))
+                .expect("menu_triggers row has a layout rect")
+        }
+
         // #374 review round 2 regression: card + button row + input row
         // above the `ScrollArea` in this column (now with real `py-*`/
         // `px-*`/`mt-*` spacing pixel-matched to `mikui.css`) have no
@@ -1768,23 +1839,26 @@ mod tests {
                  rebuild_and_render`'s grow-the-canvas fix (#374 review \
                  round 5) has nothing to prove itself against"
             );
-            // The ScrollArea is this fixture's bottommost top-level
-            // sibling, and nothing clips *it* — so the correct natural
-            // content height is exactly its own box's bottom edge plus
-            // `canvas_root()`'s own #483 `p-6` bottom padding (24px), not
-            // anything past *that*. A natural height noticeably taller
-            // than this (as opposed to merely "> 413") is exactly the
-            // symptom of accidentally counting the ScrollArea's own
-            // unclamped children instead of stopping at its clipped box.
+            // `menu_triggers()`'s row (#271) is this fixture's bottommost
+            // top-level sibling now, appended after the ScrollArea — not
+            // the ScrollArea itself any more — and nothing clips *it* —
+            // so the correct natural content height is exactly its own
+            // box's bottom edge plus `canvas_root()`'s own #483 `p-6`
+            // bottom padding (24px), not anything past *that*. A natural
+            // height noticeably taller than this (as opposed to merely
+            // "> 413") is exactly the symptom of accidentally counting the
+            // ScrollArea's own unclamped children instead of stopping at
+            // its clipped box.
             const PAGE_MARGIN_PX: f32 = 24.0;
-            let scroll_area_bottom =
-                too_short_rect.origin.y + too_short_rect.size.height + PAGE_MARGIN_PX;
+            let menu_triggers_rect = menu_triggers_rect(&app, &output);
+            let page_bottom =
+                menu_triggers_rect.origin.y + menu_triggers_rect.size.height + PAGE_MARGIN_PX;
             assert!(
-                (natural_height - scroll_area_bottom).abs() < 0.5,
+                (natural_height - page_bottom).abs() < 0.5,
                 "natural content height ({natural_height}) must equal the \
-                 ScrollArea's own box's bottom edge plus the #483 page \
-                 margin ({scroll_area_bottom}), not reach past it into its \
-                 clipped, independently-scrollable children"
+                 menu_triggers row's own bottom edge plus the #483 page \
+                 margin ({page_bottom}), not reach past it into the \
+                 ScrollArea's clipped, independently-scrollable children"
             );
         }
 
