@@ -1110,6 +1110,33 @@ try {
       throw new Error(`expected the pointer that actually pressed OK to fire the "ok" result on its own release, got data-confirm-dialog-owning-release-result="${owningReleaseResult}"\n${dom}`);
     }
     console.log('PASS: an unrelated pointer releasing over OK does not confirm the dialog before the pressing pointer releases');
+
+    // Review round 7 (#385 PR review): a `pointerleave` from a pointer
+    // other than the one that owns the dialog's in-flight gesture must
+    // not clear it either -- per the Pointer Events spec, browsers fire
+    // `pointerleave` after a non-hovering pointer's own release too.
+    const foreignLeaveIsOpen = dataAttr(dom, 'confirm-dialog-foreign-leave-is-open');
+    if (foreignLeaveIsOpen !== 'true') {
+      throw new Error(`expected an unrelated pointer's own pointerleave to leave the dialog open and still armed, got data-confirm-dialog-foreign-leave-is-open="${foreignLeaveIsOpen}"\n${dom}`);
+    }
+    const foreignLeaveResult = dataAttr(dom, 'confirm-dialog-foreign-leave-result');
+    if (foreignLeaveResult !== '') {
+      throw new Error(`expected an unrelated pointer's own pointerleave to fire no result, got data-confirm-dialog-foreign-leave-result="${foreignLeaveResult}"\n${dom}`);
+    }
+    const afterForeignLeaveResult = dataAttr(dom, 'confirm-dialog-after-foreign-leave-result');
+    if (afterForeignLeaveResult !== 'ok') {
+      throw new Error(`expected the pointer that actually pressed OK to still fire the "ok" result on its own release after an unrelated pointerleave, got data-confirm-dialog-after-foreign-leave-result="${afterForeignLeaveResult}"\n${dom}`);
+    }
+    console.log('PASS: an unrelated pointer\'s own pointerleave does not clear the dialog\'s armed state');
+
+    // Review round 7 (#385 PR review): a cancelled touch must not leave
+    // the dialog permanently "owned" by a pointer that will never
+    // release -- a later touch's own press/release must still work.
+    const afterCancelResult = dataAttr(dom, 'confirm-dialog-after-cancel-result');
+    if (afterCancelResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after the first pointer's own press was cancelled, got data-confirm-dialog-after-cancel-result="${afterCancelResult}"\n${dom}`);
+    }
+    console.log('PASS: a cancelled pointer does not permanently block the dialog for later pointers');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

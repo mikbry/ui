@@ -1087,6 +1087,55 @@
           touchEvent('pointerup', PRESSING_TOUCH);
           document.documentElement.dataset.confirmDialogOwningReleaseResult =
             debug_confirm_dialog_result();
+
+          // Review round 7 (#385 PR review): `pointerleave` was forwarded
+          // to the dialog unconditionally, with no pointer-identity check
+          // at all -- per the Pointer Events spec, browsers emit it after
+          // a *non-hovering* pointer's own release too, so an unrelated
+          // touch's ordinary press/release/leave sequence elsewhere could
+          // clear a different, still-armed touch's own OK press.
+          debug_open_confirm_dialog('Are you sure?');
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          const backdropX = rect.left + 4, backdropY = rect.top + 4;
+          const backdropEvent = (type) => canvas.dispatchEvent(new PointerEvent(type, {
+            pointerId: OTHER_TOUCH, clientX: backdropX, clientY: backdropY,
+            button: 0, bubbles: true,
+          }));
+          backdropEvent('pointerdown');
+          backdropEvent('pointerup');
+          canvas.dispatchEvent(
+            new PointerEvent('pointerleave', { pointerId: OTHER_TOUCH, bubbles: true }),
+          );
+          document.documentElement.dataset.confirmDialogForeignLeaveIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogForeignLeaveResult =
+            debug_confirm_dialog_result();
+          touchEvent('pointerup', PRESSING_TOUCH);
+          document.documentElement.dataset.confirmDialogAfterForeignLeaveResult =
+            debug_confirm_dialog_result();
+
+          // Review round 7 (#385 PR review): a cancelled touch left
+          // `confirm_dialog_pointer_id` set forever -- neither a
+          // `pointercancel` handler nor `on_lost_pointer_capture` (which
+          // never observes it, since the dialog's own press is never
+          // captured) ever cleared it, so every later touch's own press
+          // against the dialog was rejected outright as belonging to a
+          // pointer that will never release.
+          debug_open_confirm_dialog('Are you sure?');
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          canvas.dispatchEvent(
+            new PointerEvent('pointercancel', { pointerId: PRESSING_TOUCH, bubbles: true }),
+          );
+          // Browsers fire `pointerleave` right after a `pointercancel`
+          // too -- the leave gate above must tolerate ownership already
+          // having been cleared by the cancel.
+          canvas.dispatchEvent(
+            new PointerEvent('pointerleave', { pointerId: PRESSING_TOUCH, bubbles: true }),
+          );
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogAfterCancelResult =
+            debug_confirm_dialog_result();
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));
