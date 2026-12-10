@@ -9,15 +9,20 @@
 //! into a [`mikui_conformance::KnownGaps`] manifest that's actually
 //! checked, instead of only documented.
 //!
-//! Each case below asserts one `NodeSnapshot::theme` field is resolved (a
-//! pass) or left unset (a tracked gap) — checked per field, not via
-//! `theme.is_some()` as a whole, so a future partial implementation can't
-//! silently mark an unrelated still-unresolved field as covered. The three
-//! `hover:`/`active:`/`focus:` cases are fixed fails rather than a
-//! computed check: `conformance_snapshot` takes no interaction-state
-//! parameter at all today, so there is nothing to extract and compare yet
-//! — the case exists so the gap is enumerable in the report rather than
-//! simply absent from it. If a future change resolves one of the gaps
+//! Each case below checks the *specific* `NodeSnapshot::theme` fields
+//! `conformance.rs` actually promises for that node kind (not
+//! `theme.is_some()` as a whole, which an empty-but-`Some`
+//! `ResolvedTheme` would satisfy vacuously), so a future partial
+//! implementation can't silently mark a still-unresolved field as
+//! covered. The three `hover:`/`active:`/`focus:` cases are
+//! [`mikui_conformance::Outcome::Unsupported`], not a computed pass/fail:
+//! `conformance_snapshot` takes no interaction-state parameter at all
+//! today, so there is nothing here to extract and compare — the case
+//! exists so the gap is enumerable in the report rather than simply
+//! absent from it, without pretending `known_gaps().check` can
+//! auto-detect when one of them has actually been implemented (an
+//! `Unsupported` case is exempt from stale-gap detection; see that type's
+//! docs). If a future change resolves one of the `Fail`-outcome gaps
 //! listed here, this test fails with a "stale known gaps" error until the
 //! corresponding entry is removed from `known_gaps()` below — #591's
 //! anti-silent-rot half, same discipline as pretext's own known-failing-
@@ -26,15 +31,35 @@
 //! for this crate's other consumer, which does pin a real external oracle
 //! (`examples/shadcn-parity/tokens.css`).
 
-use mikui_conformance::{CaseResult, KnownGaps, Oracle, Report};
+use mikui_conformance::{CaseResult, KnownGaps, Oracle, Outcome, Report};
 use mikui_core::components::{Button, Card, Mikui, Text as CoreText, TextField, View};
 use mikui_core::headless::{ButtonVariant, TextVariant};
 use mikui_layout::Size as LayoutSize;
-use mikui_runtime::snapshot::KindSnapshot;
+use mikui_runtime::snapshot::{KindSnapshot, ResolvedTheme};
 use mikui_text::BitmapTextSystem;
 use mikui_wgpu::conformance::conformance_snapshot;
 use mikui_wgpu::theme::WgpuTheme;
 use mikui_wgpu::walker::WgpuLeafMeasure;
+
+/// A `Button`'s full idle theme, as `conformance_snapshot` attaches it for
+/// an *enabled* button today: fill, border, text color, and label font
+/// size all set together (see `crates/wgpu/src/conformance.rs`). Checked
+/// field-by-field, not via `theme.is_some()`, so a `ResolvedTheme` with
+/// every field cleared (still `Some`, just empty) does not vacuously count
+/// as complete.
+fn button_theme_is_complete(theme: Option<ResolvedTheme>) -> bool {
+    theme.is_some_and(|t| {
+        t.fill.is_some() && t.border.is_some() && t.text.is_some() && t.font_size_px.is_some()
+    })
+}
+
+/// A `Card`'s idle theme, as `conformance_snapshot` attaches it today:
+/// fill + border (it has no text/font_size_px at all — see
+/// `conformance.rs`). Checked field-by-field for the same reason as
+/// [`button_theme_is_complete`].
+fn card_theme_is_complete(theme: Option<ResolvedTheme>) -> bool {
+    theme.is_some_and(|t| t.fill.is_some() && t.border.is_some())
+}
 
 fn sample_app() -> Mikui {
     Mikui::new().child(
@@ -120,21 +145,27 @@ fn build_report() -> Report {
             } else {
                 "button.enabled.theme"
             };
-            cases.push(if node.theme.is_some() {
+            cases.push(if button_theme_is_complete(node.theme) {
                 CaseResult::pass(case_id)
             } else {
                 CaseResult::fail(
                     case_id,
-                    format!("Button {label:?} (disabled={disabled}) has no theme attached"),
+                    format!(
+                        "Button {label:?} (disabled={disabled}) theme is \
+                         incomplete: {:?}",
+                        node.theme
+                    ),
                 )
             });
             if !*disabled {
                 // `conformance_snapshot` has no interaction-state parameter
-                // to drive at all, so these can never be *computed* from
-                // the fixture — a fixed fail, not a dynamic check, until
-                // the API grows one to actually query.
+                // to drive at all, so there is nothing to extract and
+                // compare for these yet — `Outcome::Unsupported`, not a
+                // computed pass/fail, and exempt from stale-gap detection
+                // (see this file's module doc and `Outcome::Unsupported`'s
+                // own docs).
                 for state in ["hover", "active", "focus"] {
-                    cases.push(CaseResult::fail(
+                    cases.push(CaseResult::unsupported(
                         format!("button.{state}.theme"),
                         format!(
                             "conformance_snapshot has no interaction-state \
@@ -146,10 +177,13 @@ fn build_report() -> Report {
             }
         }
         KindSnapshot::Card => {
-            cases.push(if node.theme.is_some() {
+            cases.push(if card_theme_is_complete(node.theme) {
                 CaseResult::pass("card.theme")
             } else {
-                CaseResult::fail("card.theme", "Card has no theme attached")
+                CaseResult::fail(
+                    "card.theme",
+                    format!("Card theme is incomplete: {:?}", node.theme),
+                )
             });
         }
         KindSnapshot::Text { content, .. } => {
@@ -216,9 +250,48 @@ fn an_enabled_buttons_theme_and_a_cards_theme_are_not_known_gaps() {
     assert!(report
         .cases
         .iter()
-        .any(|c| c.case_id == "button.enabled.theme" && c.passed));
+        .any(|c| c.case_id == "button.enabled.theme" && c.outcome == Outcome::Pass));
     assert!(report
         .cases
         .iter()
-        .any(|c| c.case_id == "card.theme" && c.passed));
+        .any(|c| c.case_id == "card.theme" && c.outcome == Outcome::Pass));
+}
+
+#[test]
+fn a_button_theme_with_every_field_cleared_is_not_considered_complete() {
+    // Regression guard for the real bug this replaced: `theme.is_some()`
+    // alone is satisfied by an empty-but-`Some` `ResolvedTheme`, which
+    // would let a partially-implemented disabled-Button theme resolver
+    // show up as "complete" even with every field still unset.
+    let empty = Some(ResolvedTheme::default());
+    assert!(!button_theme_is_complete(empty));
+    assert!(!card_theme_is_complete(empty));
+}
+
+#[test]
+fn a_button_theme_missing_just_one_field_is_not_considered_complete() {
+    use mikui_runtime::snapshot::Rgba;
+    let swatch = Rgba {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 255,
+    };
+    let missing_text = Some(ResolvedTheme {
+        fill: Some(swatch),
+        border: Some(swatch),
+        text: None,
+        font_size_px: Some(14.0),
+    });
+    assert!(!button_theme_is_complete(missing_text));
+
+    let full = Some(ResolvedTheme {
+        fill: Some(swatch),
+        border: Some(swatch),
+        text: Some(swatch),
+        font_size_px: Some(14.0),
+    });
+    assert!(button_theme_is_complete(full));
+    // Card only ever claims fill + border, regardless of text/font_size_px.
+    assert!(card_theme_is_complete(full));
 }

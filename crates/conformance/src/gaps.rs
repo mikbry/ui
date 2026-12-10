@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::report::Report;
+use crate::report::{Outcome, Report};
 
 /// Explicitly tracked, known-failing [`crate::CaseResult::case_id`]s for one
 /// [`Report`] (#591's "track known gaps explicitly rather than silently"
@@ -43,16 +43,33 @@ impl KnownGaps {
     ///   unchecked forever (the same rot the stale-gap check exists to
     ///   catch, just from the other side).
     ///
+    /// A [`crate::Outcome::Unsupported`] case is deliberately exempt from
+    /// the *stale* side of this: nothing computes a real outcome for it,
+    /// so it can never legitimately flip to passing on its own, and
+    /// treating it as stale would falsely imply this manifest can
+    /// auto-detect when it's been resolved. It can still be *orphaned*
+    /// (its `case_id` disappearing is real drift either way), and an
+    /// `Unsupported` outcome for an id with **no** listed gap at all still
+    /// counts as seen, but is not an *unexpected failure* either — an
+    /// `Unsupported` case has nothing to regress.
+    ///
     /// A stale or orphaned gap's manifest reason travels with it into
     /// [`GapCheckError`], so the failure message names *why* the entry was
     /// tracked, not just its `case_id`.
     pub fn check(&self, report: &Report) -> Result<(), GapCheckError> {
         let mut seen_ids: BTreeSet<&str> = BTreeSet::new();
         let mut failing_ids: BTreeSet<&str> = BTreeSet::new();
+        let mut unsupported_ids: BTreeSet<&str> = BTreeSet::new();
         for case in &report.cases {
             seen_ids.insert(case.case_id.as_str());
-            if !case.passed {
-                failing_ids.insert(case.case_id.as_str());
+            match case.outcome {
+                Outcome::Fail => {
+                    failing_ids.insert(case.case_id.as_str());
+                }
+                Outcome::Unsupported => {
+                    unsupported_ids.insert(case.case_id.as_str());
+                }
+                Outcome::Pass => {}
             }
         }
 
@@ -65,7 +82,11 @@ impl KnownGaps {
         let stale_gaps: Vec<(String, &'static str)> = self
             .reasons
             .iter()
-            .filter(|(id, _)| seen_ids.contains(id.as_str()) && !failing_ids.contains(id.as_str()))
+            .filter(|(id, _)| {
+                seen_ids.contains(id.as_str())
+                    && !failing_ids.contains(id.as_str())
+                    && !unsupported_ids.contains(id.as_str())
+            })
             .map(|(id, reason)| (id.clone(), *reason))
             .collect();
 
@@ -218,6 +239,39 @@ mod tests {
         );
         let gaps = KnownGaps::new([("b", "tracked in #1")]);
         assert!(gaps.check(&report).is_ok());
+    }
+
+    #[test]
+    fn a_known_gap_backed_only_by_an_unsupported_case_is_not_stale() {
+        // Unsupported ≠ Pass: nothing here computes a real outcome for
+        // this case_id, so it must never be judged "now passing" just
+        // because it also isn't failing.
+        let report = Report::new(
+            sample_oracle(),
+            vec![CaseResult::unsupported("b", "no api to check this yet")],
+        );
+        let gaps = KnownGaps::new([("b", "tracked in #1")]);
+        assert!(gaps.check(&report).is_ok());
+    }
+
+    #[test]
+    fn an_unlisted_unsupported_case_is_not_an_unexpected_failure() {
+        // Unsupported has nothing to regress from, so it must not be
+        // treated the same as an unlisted Fail.
+        let report = Report::new(
+            sample_oracle(),
+            vec![CaseResult::unsupported("b", "no api to check this yet")],
+        );
+        let gaps = KnownGaps::new([]);
+        assert!(gaps.check(&report).is_ok());
+    }
+
+    #[test]
+    fn an_unsupported_known_gap_whose_case_id_disappears_is_still_orphaned() {
+        let report = Report::new(sample_oracle(), vec![CaseResult::pass("a")]);
+        let gaps = KnownGaps::new([("b", "tracked in #1")]);
+        let err = gaps.check(&report).unwrap_err();
+        assert_eq!(err.orphaned_gaps, vec![("b".to_string(), "tracked in #1")]);
     }
 
     #[test]

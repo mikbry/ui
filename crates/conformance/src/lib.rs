@@ -38,7 +38,10 @@
 //! [`Report`]/[`KnownGaps`] pair that enforces step 4 in both directions —
 //! an unlisted failure fails the check (a real regression), and a listed
 //! gap whose case has started passing also fails the check (forcing the
-//! manifest to be kept honest instead of growing without bound).
+//! manifest to be kept honest instead of growing without bound). A gap
+//! that can't be checked at all yet (no live data/API to extract and
+//! compare — [`Outcome::Unsupported`]) is tracked for visibility
+//! without pretending the manifest can auto-detect when it's resolved.
 //!
 //! ## Scope
 //!
@@ -62,4 +65,4 @@ mod report;
 
 pub use gaps::{GapCheckError, KnownGaps};
 pub use oracle::Oracle;
-pub use report::{CaseResult, Report};
+pub use report::{CaseResult, Outcome, Report};
