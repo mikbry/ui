@@ -98,15 +98,17 @@ use mikui_vector2d::{encode_vector_path, stroke_to_fill, SlugConfig};
 /// split (an offscreen render whose `viewport_px` already equals the
 /// physical target, e.g. this crate's own tests) pass `1.0`.
 ///
-/// mikui's screen transform is otherwise a uniform, axis-aligned scale +
-/// translate — no rotation, skew, or perspective. The reference adapter's
-/// vertex shader (`slug_dilate`, "A Decade of Slug" § Dynamic Dilation)
-/// derives the equivalent half-pixel expansion from the render's full
-/// Jacobian so it stays correct under an arbitrary transform; for the
-/// transform mikui actually ships, that general computation collapses to this
-/// closed form. Full per-render MVP/viewport-derived dynamic dilation is
-/// deliberately out of scope for this mission (mikui doesn't ship
-/// perspective/transform text yet).
+/// mikui's screen transform is otherwise a uniform-scale similarity —
+/// translate, isotropic scale, and (#267) rotation, but never skew or
+/// perspective. Dilation stays this simple closed form even once a glyph
+/// carries a non-zero [`PlacedSlugGlyph::rotation`]: the margin is added to
+/// the font-unit bounds *before* `pack`'s corner-rotation step (see that
+/// function), so an isotropic half-pixel expansion in font units is still an
+/// isotropic half-pixel expansion in screen pixels no matter which way the
+/// box is subsequently rotated — only a *non-uniform* scale or an actual
+/// skew would need the reference adapter's full render-Jacobian-derived
+/// dilation (`slug_dilate`, "A Decade of Slug" § Dynamic Dilation); mikui
+/// doesn't ship either.
 fn half_pixel_dilation_units(scale_px_per_unit: f32, device_pixel_ratio: f32) -> f32 {
     0.5 / (device_pixel_ratio.max(f32::EPSILON) * scale_px_per_unit.max(f32::EPSILON))
 }
@@ -157,6 +159,19 @@ pub struct PlacedSlugGlyph {
     /// opt out unambiguously — never default to a small value, which would
     /// silently enable snapping and desync a fixture's expected geometry.
     pub cap_height_px: f32,
+    /// Clockwise-positive rotation, radians, about `origin_px` — applied by
+    /// `pack`/`vs_slug` *on top of* the `scale_px_per_unit` placement (#267).
+    /// `0.0` for every producer with no such concept, which is the
+    /// overwhelming common case: `encode_fill`/`encode_stroke` always pass
+    /// `0.0` here, because an arbitrary path's own rotation already lives in
+    /// its [`VectorPath::transform`] (folded into the glyph geometry at
+    /// encode time, same as a path's scale/translate — see
+    /// [`PlacedVectorPath`]'s docs); a real glyph blob has no such per-frame
+    /// transform hook at all (its curves are pre-encoded once, upstream, at
+    /// text-layout time), so this field is the *only* way `mikui-wgpu`'s
+    /// per-node rotation (a `Primitive::PushTransform` scope) can ever
+    /// reach actual Slug text.
+    pub rotation: f32,
 }
 
 /// An arbitrary [`VectorPath`] fill placed on screen.
@@ -241,6 +256,10 @@ fn encode_fill(placed: &PlacedVectorPath) -> Option<PlacedSlugGlyph> {
         // Arbitrary path fills have no cap-height concept; opt out of the
         // Phase 3 small-text baseline snap.
         cap_height_px: f32::INFINITY,
+        // #267: a fill's own rotation already lives in `placed.path.transform`
+        // (honoured by `encode_vector_path` above, into the glyph geometry
+        // itself) — see `PlacedSlugGlyph::rotation`'s doc.
+        rotation: 0.0,
     })
 }
 
@@ -256,6 +275,10 @@ fn encode_stroke(placed: &PlacedStroke) -> Option<PlacedSlugGlyph> {
         color: placed.color,
         // Stroked outlines have no cap-height concept either; opt out.
         cap_height_px: f32::INFINITY,
+        // #267: same reasoning as `encode_fill` — the centreline's
+        // rotation already lives in `placed.path.transform`, carried onto
+        // the expanded outline by `stroke_to_fill` before encoding.
+        rotation: 0.0,
     })
 }
 
@@ -304,7 +327,9 @@ pub(crate) struct GpuBand {
 /// containment scan — so AA coverage stays correct in the dilation margin
 /// just outside the exact glyph bounds. `fill_rule` (#304, formerly the spare
 /// `_pad` field — the struct's size is unchanged) is `0` for non-zero or `1`
-/// for even-odd; `slug.wgsl`'s `calc_coverage` branches on it.
+/// for even-odd; `slug.wgsl`'s `calc_coverage` branches on it. `params.y`
+/// (#267, formerly an always-`0.0` pad) carries [`PlacedSlugGlyph::rotation`]
+/// through unchanged — `slug.wgsl`'s `vs_slug` is the only reader.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, PartialEq)]
 pub(crate) struct GpuGlyph {
@@ -420,23 +445,68 @@ pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> Packe
         // fresh here (not cached from scene-construction time) so a DPI
         // change is reflected on the very next frame with no separate
         // invalidation path. `placed.origin_px` itself is never mutated.
-        let oy = if placed.cap_height_px < SMALL_TEXT_CAP_HEIGHT_PX {
+        //
+        // #267: skipped under rotation — snapping only one axis (`oy`) of a
+        // baseline that is no longer screen-axis-aligned would visibly jitter
+        // the glyph off the line the rest of its (unsnapped) rotated run sits
+        // on, which is worse than the sub-pixel blur the snap exists to avoid.
+        let oy = if placed.rotation == 0.0 && placed.cap_height_px < SMALL_TEXT_CAP_HEIGHT_PX {
             snap_to_physical_pixel(oy, device_pixel_ratio)
         } else {
             oy
         };
         let dilation = half_pixel_dilation_units(scale, device_pixel_ratio);
-        let left = ox + (blob.bounds.x_min - dilation) * scale;
-        let right = ox + (blob.bounds.x_max + dilation) * scale;
-        let top = oy - (blob.bounds.y_max + dilation) * scale;
-        let bottom = oy - (blob.bounds.y_min - dilation) * scale;
+        // Dilated font-unit corners, *before* rotation — matches the
+        // pre-#267 axis-aligned box exactly when `rotation == 0.0` (see
+        // below).
+        let min_x = blob.bounds.x_min - dilation;
+        let max_x = blob.bounds.x_max + dilation;
+        let min_y = blob.bounds.y_min - dilation;
+        let max_y = blob.bounds.y_max + dilation;
+
+        // Forward-project each dilated corner through the same
+        // rotate-then-place map `vs_slug` inverts: `screen = origin_px +
+        // scale * R(rotation) * flip_y(local)`, `R` clockwise-positive in
+        // screen space (matching `mikui_wgpu::types::Affine2`'s own
+        // convention) — then take the resulting quad's own axis-aligned
+        // bounding box, the same "GPU scissor/quad can't itself rotate, so
+        // use the tightest covering box" fallback `mikui-wgpu`'s
+        // `Affine2::transform_rect_bounds` already applies to clip rects.
+        // `vs_slug`'s fragment coverage re-derives the exact (rotated,
+        // unclamped) font-unit position per pixel from this same formula, so
+        // a wider-than-necessary quad only ever costs a few discarded
+        // fragments at its corners — it never widens the *visible* ink.
+        //
+        // At `rotation == 0.0` (`cos = 1.0`, `sin = 0.0`) this reduces
+        // algebraically to exactly the pre-#267 `left`/`right`/`top`/`bottom`
+        // formula — byte-identical output for every caller that never sets
+        // a non-zero rotation.
+        let (sin, cos) = placed.rotation.sin_cos();
+        let mut left = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for (local_x, local_y) in [
+            (min_x, min_y),
+            (max_x, min_y),
+            (min_x, max_y),
+            (max_x, max_y),
+        ] {
+            let flipped_y = -local_y;
+            let sx = ox + scale * (cos * local_x - sin * flipped_y);
+            let sy = oy + scale * (sin * local_x + cos * flipped_y);
+            left = left.min(sx);
+            right = right.max(sx);
+            top = top.min(sy);
+            bottom = bottom.max(sy);
+        }
 
         packed.glyphs.push(GpuGlyph {
             color: placed.color,
             quad_min: [left, top],
             quad_max: [right, bottom],
             origin_px: [ox, oy],
-            params: [scale, 0.0],
+            params: [scale, placed.rotation],
             curve_base,
             band_base,
             band_count: blob.horizontal_bands.len() as u32,
@@ -839,6 +909,7 @@ mod tests {
             // Opts out of the Phase 3 small-text snap — these pre-Phase-3
             // tests assert exact, unsnapped geometry.
             cap_height_px: f32::INFINITY,
+            rotation: 0.0,
         }
     }
 
@@ -1025,6 +1096,7 @@ mod tests {
             scale_px_per_unit: 0.5,
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px,
+            rotation: 0.0,
         }
     }
 
@@ -1098,6 +1170,189 @@ mod tests {
             200.5 - 0.0 * scale + dilation_2x,
             "2x DPR: 200.3 snaps to 200.5 (independently, from the same \
              unsnapped input — no compounding from the 1x call above)"
+        );
+    }
+
+    #[test]
+    fn pack_rotation_zero_matches_the_pre_267_axis_aligned_formula_exactly() {
+        // #267 review follow-up: every existing caller leaves `rotation` at
+        // its default `0.0` — `pack`'s rotated corner-projection must reduce
+        // to byte-identical output for them, not just an approximately
+        // equal one.
+        let blob = triangle_blob();
+        let mut p = placed(blob.clone());
+        p.origin_px = [10.0, 200.0];
+        let unrotated = pack(std::slice::from_ref(&p), 1.0);
+
+        let scale = p.scale_px_per_unit;
+        let dilation = half_pixel_dilation_units(scale, 1.0);
+        let expected_left = p.origin_px[0] + (blob.bounds.x_min - dilation) * scale;
+        let expected_right = p.origin_px[0] + (blob.bounds.x_max + dilation) * scale;
+        let expected_top = p.origin_px[1] - (blob.bounds.y_max + dilation) * scale;
+        let expected_bottom = p.origin_px[1] - (blob.bounds.y_min - dilation) * scale;
+
+        let g = unrotated.glyphs[0];
+        assert_eq!(g.quad_min, [expected_left, expected_top]);
+        assert_eq!(g.quad_max, [expected_right, expected_bottom]);
+        assert_eq!(
+            g.params[1], 0.0,
+            "rotation 0.0 must round-trip into params.y verbatim"
+        );
+    }
+
+    /// A non-square blob, twice as wide as tall — `triangle_blob`'s own
+    /// bounds are a perfect `100x100` square, which would make a
+    /// rotation-swaps-the-aspect test pass vacuously (an unrotated and a
+    /// 90-degree-rotated square have the same-sized AABB either way).
+    fn wide_blob() -> Arc<SlugGlyph> {
+        let path = VectorPath::new(
+            vec![
+                PathCommand::MoveTo(Vec2::new(0.0, 0.0)),
+                PathCommand::LineTo(Vec2::new(200.0, 0.0)),
+                PathCommand::LineTo(Vec2::new(200.0, 100.0)),
+                PathCommand::LineTo(Vec2::new(0.0, 100.0)),
+                PathCommand::Close,
+            ],
+            FillRule::NonZero,
+            Bounds::new(Vec2::new(0.0, 0.0), Vec2::new(200.0, 100.0)),
+        );
+        Arc::new(encode_slug_glyph(&path, &SlugConfig::new(2, 2, 1)).unwrap())
+    }
+
+    #[test]
+    fn pack_rotation_90_degrees_swaps_the_quads_aspect_to_match_the_rotated_footprint() {
+        // A 90-degree rotation about `origin_px` turns a wide-short
+        // unrotated footprint into a narrow-tall one — the packed AABB
+        // must reflect that, not stay axis-aligned to the *unrotated*
+        // shape.
+        let blob = wide_blob();
+        let mut unrotated = placed(blob.clone());
+        unrotated.origin_px = [100.0, 100.0];
+        let mut rotated = unrotated.clone();
+        rotated.rotation = std::f32::consts::FRAC_PI_2;
+
+        let packed_unrotated = pack(std::slice::from_ref(&unrotated), 1.0);
+        let packed_rotated = pack(std::slice::from_ref(&rotated), 1.0);
+        let gu = packed_unrotated.glyphs[0];
+        let gr = packed_rotated.glyphs[0];
+
+        let unrotated_width = gu.quad_max[0] - gu.quad_min[0];
+        let unrotated_height = gu.quad_max[1] - gu.quad_min[1];
+        let rotated_width = gr.quad_max[0] - gr.quad_min[0];
+        let rotated_height = gr.quad_max[1] - gr.quad_min[1];
+        assert!(
+            (rotated_width - unrotated_height).abs() < 1e-4,
+            "rotated quad width ({rotated_width}) should match the unrotated quad's \
+             height ({unrotated_height})"
+        );
+        assert!(
+            (rotated_height - unrotated_width).abs() < 1e-4,
+            "rotated quad height ({rotated_height}) should match the unrotated quad's \
+             width ({unrotated_width})"
+        );
+        assert_eq!(gr.params[1], std::f32::consts::FRAC_PI_2);
+    }
+
+    /// Inverts `vs_slug`'s own forward map (see that shader function's doc
+    /// in `slug.wgsl`) in plain Rust, so this CPU-only test can check the
+    /// *direction* `pack` rotates in agrees with what the shader expects —
+    /// the aspect-swap test above can't: a rect rotated +90 or -90 degrees
+    /// about its own center has the identical bounding box either way, so
+    /// it can only catch "rotation ignored", not "rotation backwards".
+    fn vs_slug_inverse(px: [f32; 2], origin_px: [f32; 2], scale: f32, rotation: f32) -> [f32; 2] {
+        let (st, ct) = rotation.sin_cos();
+        let rel = [px[0] - origin_px[0], px[1] - origin_px[1]];
+        [
+            (ct * rel[0] + st * rel[1]) / scale,
+            (st * rel[0] - ct * rel[1]) / scale,
+        ]
+    }
+
+    #[test]
+    fn pack_rotation_90_degrees_matches_vs_slugs_own_inverse_in_the_correct_direction() {
+        // `wide_blob`'s font-unit bounds are `[0,0]..[200,100]` — a +90
+        // degree rotation about `origin_px` must place the packed AABB at
+        // `x in [ox, ox+100*scale]`, `y in [oy, oy+200*scale]` (ignoring
+        // dilation): a -90 degree rotation (the wrong direction) would
+        // instead place it at `y in [oy-200*scale, oy]` — a different,
+        // easily-distinguished range, so this pins the sign, not just the
+        // magnitude.
+        let blob = wide_blob();
+        let mut p = placed(blob.clone());
+        p.origin_px = [100.0, 100.0];
+        p.rotation = std::f32::consts::FRAC_PI_2;
+        let packed = pack(std::slice::from_ref(&p), 1.0);
+        let g = packed.glyphs[0];
+
+        let scale = p.scale_px_per_unit;
+        let d = half_pixel_dilation_units(scale, 1.0);
+        assert!(
+            (g.quad_min[0] - (p.origin_px[0] - scale * d)).abs() < 1e-3
+                && (g.quad_max[0] - (p.origin_px[0] + scale * (100.0 + d))).abs() < 1e-3,
+            "quad x range {:?}..{:?} must be [{}, {}]",
+            g.quad_min[0],
+            g.quad_max[0],
+            p.origin_px[0] - scale * d,
+            p.origin_px[0] + scale * (100.0 + d)
+        );
+        assert!(
+            (g.quad_min[1] - (p.origin_px[1] - scale * d)).abs() < 1e-3
+                && (g.quad_max[1] - (p.origin_px[1] + scale * (200.0 + d))).abs() < 1e-3,
+            "quad y range {:?}..{:?} must be [{}, {}], not the -90-degree \
+             direction's [{}, {}]",
+            g.quad_min[1],
+            g.quad_max[1],
+            p.origin_px[1] - scale * d,
+            p.origin_px[1] + scale * (200.0 + d),
+            p.origin_px[1] - scale * (200.0 + d),
+            p.origin_px[1]
+        );
+
+        // Round-trip every AABB corner back through `vs_slug`'s own
+        // inverse and check each lands on one of the 4 dilated font-unit
+        // corners (exact at a 90-degree multiple, where the AABB corners
+        // coincide with the actually-rotated corners) — proof `pack` and
+        // the shader agree on direction, not just that `pack` alone looks
+        // right.
+        let expected_corners = [
+            [-d, -d],
+            [200.0 + d, -d],
+            [-d, 100.0 + d],
+            [200.0 + d, 100.0 + d],
+        ];
+        for corner in [
+            g.quad_min,
+            [g.quad_max[0], g.quad_min[1]],
+            [g.quad_min[0], g.quad_max[1]],
+            g.quad_max,
+        ] {
+            let font_pt = vs_slug_inverse(corner, p.origin_px, scale, g.params[1]);
+            let matches_some_corner = expected_corners
+                .iter()
+                .any(|e| (font_pt[0] - e[0]).abs() < 1e-2 && (font_pt[1] - e[1]).abs() < 1e-2);
+            assert!(
+                matches_some_corner,
+                "screen corner {corner:?} inverted to font-unit {font_pt:?}, \
+                 not one of the expected dilated corners {expected_corners:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pack_skips_the_small_text_baseline_snap_when_rotated() {
+        // #267 review follow-up: snapping only `origin_px.y` of a baseline
+        // that is no longer screen-axis-aligned would visibly jitter a
+        // rotated glyph off the line the rest of its (unsnapped) run sits
+        // on — worse than the sub-pixel blur the snap exists to avoid.
+        let blob = triangle_blob();
+        let mut p = placed_with_cap_height(blob, [10.0, 200.3], 12.0);
+        p.rotation = std::f32::consts::FRAC_PI_4;
+        let packed = pack(std::slice::from_ref(&p), 1.0);
+        // `origin_px` itself is exposed verbatim on the `GpuGlyph` record;
+        // a snap would have rounded 200.3 down to 200.0 here.
+        assert_eq!(
+            packed.glyphs[0].origin_px[1], 200.3,
+            "a rotated glyph's baseline must not be snapped"
         );
     }
 

@@ -637,8 +637,7 @@ impl EmbeddedRenderer {
                     // emits a `SlugGlyphs` command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
-                        let opacity = transform_stack.last().map_or(1.0, |t| t.opacity);
-                        let glyphs = scene_slug_glyphs(&primitives[range], opacity);
+                        let glyphs = scene_slug_glyphs(&primitives[range], transform_stack.last());
                         if let Some(prepared) = self.slug_adapter.prepare(
                             device,
                             queue,
@@ -664,9 +663,8 @@ impl EmbeddedRenderer {
                     // emits a `VectorPath` command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
-                        let opacity = transform_stack.last().map_or(1.0, |t| t.opacity);
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths, opacity);
+                        let paints = vector_path_paints(&paths, transform_stack.last());
                         if let Some(prepared) = self.slug_adapter.prepare_path_paints(
                             device,
                             queue,
@@ -1399,6 +1397,7 @@ mod tests {
                     scale_px_per_unit: 0.5,
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
+                    rotation: 0.0,
                 });
 
                 let mut embedded = EmbeddedRenderer::new(
@@ -1446,6 +1445,68 @@ mod tests {
                 );
             }
 
+            /// #267 P1 review follow-up, exercised through the exact call
+            /// site the review named — `EmbeddedRenderer::render_into`'s own
+            /// `scene_slug_glyphs(&primitives[range], transform_stack.last())`
+            /// — not just the CPU seam function called directly, the way
+            /// `render::mod`'s own `scene_slug_glyphs`/`vector_path_paints`
+            /// regression tests do. A `Primitive::PushTransform` scope with
+            /// `scale: 0.0` wrapping a Slug glyph must make it fully
+            /// disappear, the literal `set_scale(card, 0.0)` repro applied
+            /// to the Slug-text lane rather than a `Card`'s vector chrome.
+            #[test]
+            fn render_into_collapses_a_zero_scale_transformed_slug_glyph_to_the_background() {
+                let size = 64u32;
+                let host = host(size, size);
+                host.clear(wgpu::Color::BLACK);
+                let before = host.read_rgba().expect("baseline readback");
+
+                let mut scene = Scene::new(crate::Size::new(size as f32, size as f32));
+                scene.push_transform(crate::types::NodeTransform {
+                    pivot: Point::new(32.0, 32.0),
+                    rotation: 0.0,
+                    scale: 0.0,
+                    opacity: 1.0,
+                });
+                scene.slug_glyph(PlacedSlugGlyph {
+                    blob: square_glyph(),
+                    origin_px: [7.0, 57.0],
+                    scale_px_per_unit: 0.5,
+                    color: [0.5, 0.5, 0.5, 1.0],
+                    cap_height_px: f32::INFINITY,
+                    rotation: 0.0,
+                });
+                scene.pop_transform();
+
+                let mut embedded = EmbeddedRenderer::new(
+                    host.device(),
+                    host.format(),
+                    EmbeddedColorSpace::EncodedUnorm,
+                );
+                let mut encoder =
+                    host.device()
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("host+mikui embedded zero-scale slug test encoder"),
+                        });
+                embedded.render_into(
+                    host.device(),
+                    host.queue(),
+                    &mut encoder,
+                    host.view(),
+                    (size, size),
+                    &scene,
+                    &BitmapTextSystem::new(),
+                );
+                host.queue().submit(Some(encoder.finish()));
+
+                let after = host.read_rgba().expect("post-UI readback");
+                assert_eq!(
+                    after, before,
+                    "a scale-0 active transform must leave the Slug glyph lane \
+                     fully collapsed — the host's own content, untouched"
+                );
+            }
+
             // ---- #263: `last_frame_slug_bytes` — the Slug-lane half of the
             // GPU-memory estimate a host (e.g. `examples/host-embed-wgpu`)
             // builds its own `ui_gpu_mem_bytes` figure from, backed by
@@ -1464,6 +1525,7 @@ mod tests {
                     scale_px_per_unit: 0.5,
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
+                    rotation: 0.0,
                 });
 
                 let mut embedded = EmbeddedRenderer::new(
@@ -1511,6 +1573,7 @@ mod tests {
                     scale_px_per_unit: 0.5,
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
+                    rotation: 0.0,
                 });
 
                 let mut embedded = EmbeddedRenderer::new(

@@ -176,7 +176,7 @@ fn render_scene_with(renderer: &OffscreenRenderer, scene: &Scene, clear: wgpu::C
                 }
                 RenderCommand::VectorPath(_) => {
                     let paths = scene_vector_paths(&scene.primitives[range]);
-                    let paints = vector_path_paints(&paths, 1.0);
+                    let paints = vector_path_paints(&paths, None);
                     if let Some(prepared) = slug_adapter.prepare_path_paints(
                         renderer.device(),
                         renderer.queue(),

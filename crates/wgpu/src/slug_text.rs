@@ -160,6 +160,10 @@ pub fn place_slug_run(
                     scale_px_per_unit: run.font_size_px / units_per_em,
                     color: rgba,
                     cap_height_px: run.font_size_px,
+                    // #267: scene-build time has no active-transform
+                    // knowledge yet — the render-time `scene_slug_glyphs`
+                    // seam is where a non-zero value gets set.
+                    rotation: 0.0,
                 });
             }
             // `sfnt_face` was `Some` but extraction failed with a typed

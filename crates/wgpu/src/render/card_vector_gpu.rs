@@ -186,7 +186,7 @@ fn render_vector(rect: Rect, style: &CardStyle) -> Vec<u8> {
         2,
         "card must emit a fill path and a separate border annulus path"
     );
-    let paints = vector_path_paints(&paths, 1.0);
+    let paints = vector_path_paints(&paths, None);
 
     render_to_offscreen(|renderer, encoder| {
         let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
@@ -217,6 +217,150 @@ fn render_vector(rect: Rect, style: &CardStyle) -> Vec<u8> {
         });
         adapter.draw(&mut pass, &prepared);
     })
+}
+
+/// Same as [`render_vector`], but threading `transform` into
+/// [`vector_path_paints`] exactly as `render/mod.rs`'s own `VectorPath`
+/// render-command arm does (#267 P1 review follow-up) — the two GPU tests
+/// below are the end-to-end proof that a `Card`'s vector fill/border
+/// actually rotates/scales with its node, not just that the CPU seam
+/// functions compute the right numbers (see `vector_path_paints_rotation_
+/// and_scale_match_directly_transforming_the_placed_screen_point` in
+/// `render/mod.rs` for that narrower, math-only check).
+fn render_vector_with_transform(
+    rect: Rect,
+    style: &CardStyle,
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Vec<u8> {
+    let mut scene = Scene::new(Size::new(W as f32, H as f32));
+    components::card(&mut scene, rect, *style);
+    let paths = scene_vector_paths(&scene.primitives);
+    let paints = vector_path_paints(&paths, transform);
+
+    render_to_offscreen(|renderer, encoder| {
+        let adapter = SlugAdapter::new(renderer.device(), renderer.format(), 1);
+        let prepared = adapter.prepare_path_paints(
+            renderer.device(),
+            renderer.queue(),
+            [W as f32, H as f32],
+            1.0,
+            &paints,
+        );
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("card-vector-transform test pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: renderer.view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(prepared) = prepared {
+            adapter.draw(&mut pass, &prepared);
+        }
+    })
+}
+
+/// #267 P1 review repro, verbatim: "`set_scale(card, 0.0)` leaves the card's
+/// vector fill/border fully visible". With the fix, a scale-0 active
+/// transform must make the card disappear entirely — every pixel in the
+/// target, including its exact center (where the unscaled card's solid
+/// fill would otherwise sit), must read back as the clear color.
+#[test]
+fn card_set_scale_zero_renders_as_pure_background() {
+    let node = crate::types::ActiveTransform {
+        affine: crate::types::Affine2::around_pivot(test_rect().center(), 0.0, 0.0),
+        opacity: 1.0,
+    };
+    let pixels = render_vector_with_transform(test_rect(), &test_style(), Some(&node));
+    for y in 0..H {
+        for x in 0..W {
+            assert_eq!(
+                texel(&pixels, x, y),
+                BLUE,
+                "pixel ({x}, {y}) must be pure background once the card's \
+                 active transform collapses its scale to 0.0"
+            );
+        }
+    }
+}
+
+/// #267 P1 review repro: a card's chrome must rotate with its node, not
+/// stay fixed while an active rotation is in effect. [`test_rect`] is
+/// square, which a rotated-vs-unrotated test can't distinguish from a
+/// no-op — this test uses its own elongated rect instead, so a 90-degree
+/// rotation visibly swaps which axis is "long".
+#[test]
+fn card_rotated_90_degrees_moves_its_footprint() {
+    // A rect well off-center and non-square, so a 90-degree rotation about
+    // its own center visibly swaps which edge is "long" — a bug that left
+    // rotation unapplied (origin/scale fixed up, orientation untouched) or
+    // mis-signed (rotated the wrong way) is distinguishable from the
+    // correct result at the probe points below.
+    let rect = Rect::new(Point::new(8.0, 24.0), Size::new(48.0, 16.0));
+    let style = CardStyle {
+        corner_radius: 0.0,
+        ..test_style()
+    };
+    let unrotated = render_vector_with_transform(rect, &style, None);
+    let node = crate::types::ActiveTransform {
+        affine: crate::types::Affine2::around_pivot(
+            rect.center(),
+            std::f32::consts::FRAC_PI_2,
+            1.0,
+        ),
+        opacity: 1.0,
+    };
+    let rotated = render_vector_with_transform(rect, &style, Some(&node));
+
+    // `style`'s 4px-wide border insets the fill 4px from the rect's own
+    // edge on every side (see `test_style`'s module doc), so the
+    // unrotated fill region is x (12, 52), y (28, 36). (20, 32) and
+    // (32, 20) both sit a comfortable 3.5px+ past the nearest fill/
+    // background boundary either side of the rotation — unlike (12, 32)/
+    // (32, 12) (0.5px from an edge, squarely inside the ~1px AA feather
+    // `card_vector_vs_triangulated`'s own module doc warns about), so the
+    // rotated and unrotated checks below can't be confused with an
+    // AA-blended pixel reading as neither pure color.
+    assert_eq!(
+        texel(&unrotated, 20, 32),
+        RED,
+        "sanity: unrotated fill point"
+    );
+    assert_eq!(
+        texel(&unrotated, 32, 20),
+        BLUE,
+        "sanity: unrotated background point"
+    );
+
+    // A 90-degree rotation about the rect's own center (32, 32) maps that
+    // center-relative geometry onto its own transpose: the long axis that
+    // used to run along x now runs along y. (20, 32) — along the old long
+    // (x) axis — rotates to background; (32, 20) — along the new long (y)
+    // axis post-rotation — rotates to fill. `rect` is symmetric about its
+    // own center on both axes, so +90 and -90 degrees land on the exact
+    // same footprint here — this test can only catch "rotation ignored",
+    // not a mis-signed direction; direction is pinned separately by the
+    // CPU-only `pack`/`vs_slug` round-trip tests in
+    // `mikui-vector2d-wgpu`'s own test module, which use an off-center
+    // fixture sensitive to the sign.
+    assert_eq!(
+        texel(&rotated, 20, 32),
+        BLUE,
+        "post-rotation, the old long-axis point must no longer be covered"
+    );
+    assert_eq!(
+        texel(&rotated, 32, 20),
+        RED,
+        "post-rotation, the new long-axis point must now be covered"
+    );
 }
 
 fn texel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {

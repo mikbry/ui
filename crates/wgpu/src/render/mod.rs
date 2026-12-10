@@ -1166,8 +1166,7 @@ impl Renderer {
                     // emits a SlugGlyphs command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
-                        let opacity = transform_stack.last().map_or(1.0, |t| t.opacity);
-                        let glyphs = scene_slug_glyphs(&primitives[range], opacity);
+                        let glyphs = scene_slug_glyphs(&primitives[range], transform_stack.last());
                         // Slug glyphs are placed in the same logical-pixel
                         // viewport as everything else (#97, ADR 0006), but
                         // dilation (#157 Phase 2 step 4) and the small-text
@@ -1201,9 +1200,8 @@ impl Renderer {
                     // emits a VectorPath command, so this arm cannot run.
                     #[cfg(feature = "slug")]
                     {
-                        let opacity = transform_stack.last().map_or(1.0, |t| t.opacity);
                         let paths = scene_vector_paths(&primitives[range]);
-                        let paints = vector_path_paints(&paths, opacity);
+                        let paints = vector_path_paints(&paths, transform_stack.last());
                         if let Some(prepared) = self.slug_adapter.prepare_path_paints(
                             &self.device,
                             &self.queue,
@@ -1913,21 +1911,62 @@ pub(crate) fn resolved_scissor(
 /// which composited Slug text in a different space than the UI lane. The
 /// size-independent blob (curves/bands) is untouched.
 ///
-/// `opacity` (#267 review follow-up) is the active transform's opacity —
-/// `1.0` for an untransformed caller. Unlike rotation/scale (a real
-/// `mikui-vector2d-wgpu` pipeline change this PR deliberately doesn't make —
-/// see the PR body's "not built" list), opacity is a plain CPU-side alpha
-/// multiply on a color this function already computes, so there is no
-/// reason to leave it out: a `set_opacity` on a node whose text renders
-/// through Slug must fade the same way the triangle/Image/Shadow lanes do.
+/// `transform` (#267 review follow-up) is the active transform in effect for
+/// this primitive range — `None` for an untransformed caller, equivalent to
+/// [`crate::types::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
+/// alpha multiply on a color this function already computes. Rotation and
+/// uniform scale are applied by reaching into [`PlacedSlugGlyph::rotation`]/
+/// `origin_px`/`scale_px_per_unit` — the *only* knobs the adapter exposes for
+/// a pre-encoded glyph blob (unlike [`vector_path_paints`]'s `PlacedVectorPath`/
+/// `PlacedStroke`, which can instead fold a transform straight into the
+/// path's own geometry via `VectorPath::transform`, since those are encoded
+/// fresh every frame — see that function's own doc). A node whose text
+/// renders through Slug must transform the same way the triangle/Image/
+/// Shadow lanes do: a `set_opacity`/`set_rotation`/`set_scale` on a themed
+/// `Card`, say, must not leave its label fixed in place while its chrome
+/// rotates and scales around it.
 #[cfg(feature = "slug")]
-fn scene_slug_glyphs(primitives: &[crate::Primitive], opacity: f32) -> Vec<PlacedSlugGlyph> {
+fn scene_slug_glyphs(
+    primitives: &[crate::Primitive],
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Vec<PlacedSlugGlyph> {
+    let transform = transform
+        .copied()
+        .unwrap_or(crate::types::ActiveTransform::IDENTITY);
+    let opacity = transform.opacity;
+    // `transform.affine` is always a similarity (uniform scale + rotation,
+    // never skew) — see `Affine2::around_pivot`/`compose`'s own docs — so
+    // decomposing it into a single scale factor and a single rotation angle
+    // this way is exact, not an approximation, no matter how many ancestor
+    // `Primitive::PushTransform` scopes have already composed into it.
+    let node_scale = transform.affine.a.hypot(transform.affine.b);
+    let node_rotation = transform.affine.b.atan2(transform.affine.a);
     primitives
         .iter()
         .filter_map(|p| match p {
             crate::Primitive::SlugGlyph(glyph) => {
                 use crate::types::srgb_to_linear;
                 let [r, g, b, a] = glyph.color;
+                // #267 review follow-up: `set_scale(node, 0.0)` (or any
+                // active transform collapsing toward zero scale) must make
+                // the glyph actually disappear — skip it outright rather
+                // than hand `pack`/`vs_slug`'s per-pixel divide a near-zero
+                // divisor, which blows up to `inf`/`NaN` instead. Gated on
+                // `node_scale` (the *transform's own* scale factor), not the
+                // combined placement scale: an untransformed caller
+                // (`transform: None`) always has `node_scale == 1.0`, so
+                // this can never change behavior for a pre-existing glyph
+                // whose own `scale_px_per_unit` happened to be tiny — that
+                // case is unaffected by this PR and still falls through to
+                // `pack`/`vs_slug`'s pre-existing `.max(f32::EPSILON)`
+                // clamp, same as before #267.
+                if node_scale.abs() < MIN_VISIBLE_SCALE_PX_PER_UNIT {
+                    return None;
+                }
+                let origin = transform.affine.apply(crate::types::Point::new(
+                    glyph.origin_px[0],
+                    glyph.origin_px[1],
+                ));
                 Some(PlacedSlugGlyph {
                     color: [
                         srgb_to_linear(r),
@@ -1935,6 +1974,17 @@ fn scene_slug_glyphs(primitives: &[crate::Primitive], opacity: f32) -> Vec<Place
                         srgb_to_linear(b),
                         a * opacity,
                     ],
+                    origin_px: [origin.x, origin.y],
+                    scale_px_per_unit: glyph.scale_px_per_unit * node_scale,
+                    rotation: glyph.rotation + node_rotation,
+                    // `pack`'s small-text baseline snap compares this
+                    // against a fixed physical-pixel threshold — it must
+                    // reflect the glyph's actual *on-screen* cap height
+                    // under the active transform's scale, not its
+                    // pre-transform one, or a node-scaled-up small font
+                    // would wrongly keep snapping (and a scaled-down large
+                    // one would wrongly skip it).
+                    cap_height_px: glyph.cap_height_px * node_scale,
                     ..glyph.clone()
                 })
             }
@@ -1942,6 +1992,16 @@ fn scene_slug_glyphs(primitives: &[crate::Primitive], opacity: f32) -> Vec<Place
         })
         .collect()
 }
+
+/// Below this placement scale, a Slug glyph or vector path is treated as
+/// fully collapsed and skipped outright (#267 review follow-up) — see
+/// [`scene_slug_glyphs`]/[`vector_path_paints`]. Deliberately *not*
+/// `f32::EPSILON`: that is small enough that a near-zero divide in
+/// `pack`/`vs_slug` can still overflow toward `inf`/`NaN` before the result
+/// ever reaches a meaningful coverage test, and visually a sub-this-scale
+/// shape is indistinguishable from invisible anyway.
+#[cfg(feature = "slug")]
+const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 
 /// Collect the [`crate::types::PlacedVectorPath`]s carried by a primitive
 /// slice, in order (#139). This is the scene-level seam between the renderer
@@ -1985,39 +2045,131 @@ fn scene_vector_paths(primitives: &[crate::Primitive]) -> Vec<crate::types::Plac
 /// no paint to the result (checked here, not deferred to
 /// `encode_fill`/`encode_stroke`, though those would also skip it).
 ///
-/// `opacity` (#267 review follow-up) is the active transform's opacity —
-/// `1.0` for an untransformed caller — multiplied into both the fill and
-/// stroke paint's alpha here, same rationale as [`scene_slug_glyphs`]'s own
-/// `opacity` parameter: a plain CPU-side alpha multiply on a color this
-/// function already computes, unlike rotation/scale which would need a
-/// real adapter pipeline change (see the PR body's "not built" list).
+/// `transform` (#267 review follow-up) is the active transform in effect for
+/// this primitive range — `None` for an untransformed caller, equivalent to
+/// [`crate::types::ActiveTransform::IDENTITY`]. Opacity is a plain CPU-side
+/// alpha multiply on both the fill and stroke paint's color here, same as
+/// [`scene_slug_glyphs`]'s own opacity handling. Rotation and uniform scale
+/// are applied by rewriting each path's own `transform` (an arbitrary
+/// [`mikui_vector2d::Affine2`] the encoder honours before placement, #304) —
+/// unlike a pre-encoded Slug glyph blob, these paths are lowered fresh every
+/// frame (`SlugAdapter::prepare_path_paints` → `encode_fill`/`encode_stroke`
+/// → `encode_vector_path`), so there is a real per-frame hook to fold the
+/// node's own rotation straight into the geometry rather than needing a new
+/// adapter capability — see [`rotate_path_transform`]'s own doc for the
+/// derivation.
 #[cfg(feature = "slug")]
-fn vector_path_paints(paths: &[crate::types::PlacedVectorPath], opacity: f32) -> Vec<PathPaint> {
+fn vector_path_paints(
+    paths: &[crate::types::PlacedVectorPath],
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Vec<PathPaint> {
+    let transform = transform
+        .copied()
+        .unwrap_or(crate::types::ActiveTransform::IDENTITY);
+    let opacity = transform.opacity;
+    // Same similarity decomposition as `scene_slug_glyphs` — exact, not an
+    // approximation, since `transform.affine` is never a skew.
+    let node_scale = transform.affine.a.hypot(transform.affine.b);
+    let node_rotation = transform.affine.b.atan2(transform.affine.a);
     let mut paints = Vec::with_capacity(paths.len() * 2);
     for placed in paths {
+        let scale_px_per_unit = placed.scale_px_per_unit * node_scale;
+        // #267 review follow-up: `set_scale(node, 0.0)` must make the
+        // path's fill/stroke actually disappear — same "skip outright,
+        // don't let a near-zero scale divide blow up downstream" guard as
+        // `scene_slug_glyphs`'s `MIN_VISIBLE_SCALE_PX_PER_UNIT`, gated on
+        // `node_scale` (the transform's own factor, always `1.0` for an
+        // untransformed `None` caller) rather than the combined placement
+        // scale — see that function's own comment for why.
+        if node_scale.abs() < MIN_VISIBLE_SCALE_PX_PER_UNIT {
+            continue;
+        }
+        let origin = transform.affine.apply(crate::types::Point::new(
+            placed.origin_px[0],
+            placed.origin_px[1],
+        ));
+        let origin_px = [origin.x, origin.y];
         if let Some(fill_color) = placed.fill_color {
             let mut color = fill_color.to_linear_rgba();
             color[3] *= opacity;
+            let mut path = (*placed.path).clone();
+            path.transform = rotate_path_transform(path.transform, node_rotation);
             paints.push(PathPaint::Fill(AdapterPlacedVectorPath {
-                path: (*placed.path).clone(),
-                origin_px: placed.origin_px,
-                scale_px_per_unit: placed.scale_px_per_unit,
+                path,
+                origin_px,
+                scale_px_per_unit,
                 color,
             }));
         }
         if let Some(stroke) = &placed.stroke {
             let mut color = placed.stroke_color.to_linear_rgba();
             color[3] *= opacity;
+            let mut path = (*placed.path).clone();
+            path.transform = rotate_path_transform(path.transform, node_rotation);
             paints.push(PathPaint::Stroke(AdapterPlacedStroke {
-                path: (*placed.path).clone(),
+                path,
                 stroke: stroke.clone(),
-                origin_px: placed.origin_px,
-                scale_px_per_unit: placed.scale_px_per_unit,
+                origin_px,
+                scale_px_per_unit,
                 color,
             }));
         }
     }
     paints
+}
+
+/// Fold a clockwise-positive screen-space rotation `node_rotation` (radians,
+/// `mikui_wgpu::types::Affine2`'s own convention) into a path's existing
+/// local-space `transform`, so the two compose correctly for
+/// `encode_vector_path` (#267 review follow-up: this is what lets
+/// [`vector_path_paints`] rotate a `Card`'s vector fill/border with its
+/// node, with no `mikui-vector2d-wgpu` adapter change at all).
+///
+/// `PlacedVectorPath::origin_px`/`scale_px_per_unit` is a translate +
+/// uniform-scale-only placement (no rotation slot — see
+/// `mikui_vector2d_wgpu::PlacedVectorPath`'s own doc), applied *after* the
+/// path's local `transform`, with a y-flip in between (font/path units are
+/// y-up; screen is y-down). Composing the active transform `A` (screen-space,
+/// y-down) directly into `origin_px`/`scale_px_per_unit` can only ever
+/// capture `A`'s translate and uniform-scale component, never its rotation.
+/// Deriving what *does* need to land in the path's own local `transform`
+/// (`F` = the y-flip `diag(1, -1)`, `T_p` = the path's existing transform):
+///
+/// ```text
+/// screen = origin + scale · F · T_p(p)                    (before)
+/// screen' = A(screen) = A(origin) + scale · A_lin · F · T_p(p)   (after, A affine)
+/// ```
+///
+/// Choosing `origin' = A(origin)` and `scale' = scale · s` (`s` = `A`'s own
+/// uniform scale factor) leaves exactly `A_lin · F · T_p(p) = s · F ·
+/// T'(p)` to solve for the new local transform `T'`: `T' = (1/s) · F ·
+/// A_lin · F · T_p`. Since `A_lin = s · R(θ)` (a pure rotation `R` scaled by
+/// `s`), `F · R(θ) · F` is `R(θ)` conjugated by the y-flip, which — per
+/// `mikui_vector2d::Affine2`'s own doc ("SVG's `rotate(θ)` is this struct's
+/// `rotate(−θ)`") — is exactly `R(−θ)`. So `T' = R(−θ) ∘ T_p`: a pure
+/// rotation by `-node_rotation`, with no scale or translation of its own,
+/// composed *outside* (applied after) the path's existing transform.
+fn rotate_path_transform(
+    inner: mikui_vector2d::Affine2,
+    node_rotation: f32,
+) -> mikui_vector2d::Affine2 {
+    if node_rotation == 0.0 {
+        return inner;
+    }
+    // `R(-θ)` in this crate's own `a, b, c, d` convention (see
+    // `mikui_wgpu::types::Affine2::around_pivot`) is `{ a: cosθ, b: -sinθ,
+    // c: sinθ, d: cosθ }` — i.e. built from `θ`'s *own* (un-negated) sine
+    // and cosine, with the sign flip already folded into which terms carry
+    // a leading `-` below. Negating `θ` first would double-flip those signs.
+    let (sin, cos) = node_rotation.sin_cos();
+    mikui_vector2d::Affine2 {
+        a: cos * inner.a + sin * inner.b,
+        b: -sin * inner.a + cos * inner.b,
+        c: cos * inner.c + sin * inner.d,
+        d: -sin * inner.c + cos * inner.d,
+        tx: cos * inner.tx + sin * inner.ty,
+        ty: -sin * inner.tx + cos * inner.ty,
+    }
 }
 
 /// Switch the `CAMetalLayer` backing `surface` into synchronous-present mode
@@ -2652,6 +2804,7 @@ mod tests {
             scale_px_per_unit: 1.0,
             color,
             cap_height_px: f32::INFINITY,
+            rotation: 0.0,
         };
         let g0 = make([1.0, 0.0, 0.0, 1.0]);
         let g1 = make([0.0, 1.0, 0.0, 1.0]);
@@ -2669,7 +2822,7 @@ mod tests {
             quad,
             crate::Primitive::SlugGlyph(g1.clone()),
         ];
-        assert_eq!(scene_slug_glyphs(&prims, 1.0), vec![g0, g1]);
+        assert_eq!(scene_slug_glyphs(&prims, None), vec![g0, g1]);
     }
 
     #[cfg(feature = "slug")]
@@ -2707,10 +2860,15 @@ mod tests {
             scale_px_per_unit: 1.0,
             color: [1.0, 0.0, 0.0, 0.8],
             cap_height_px: f32::INFINITY,
+            rotation: 0.0,
         };
         let prims = vec![crate::Primitive::SlugGlyph(glyph)];
-        let full = scene_slug_glyphs(&prims, 1.0);
-        let half = scene_slug_glyphs(&prims, 0.5);
+        let half_opacity = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.5,
+        };
+        let full = scene_slug_glyphs(&prims, None);
+        let half = scene_slug_glyphs(&prims, Some(&half_opacity));
         assert_eq!(full[0].color[3], 0.8);
         assert!((half[0].color[3] - 0.4).abs() < 1e-6);
         // RGB untouched by opacity.
@@ -2786,7 +2944,7 @@ mod tests {
         };
         let fill_only = test_vector_path(1.0);
 
-        let paints = vector_path_paints(&[fill_and_stroke, fill_only], 1.0);
+        let paints = vector_path_paints(&[fill_and_stroke, fill_only], None);
         assert_eq!(
             paints.len(),
             3,
@@ -2831,7 +2989,7 @@ mod tests {
             stroke: None,
             ..test_vector_path(1.0)
         };
-        assert!(vector_path_paints(&[nothing], 1.0).is_empty());
+        assert!(vector_path_paints(&[nothing], None).is_empty());
     }
 
     #[cfg(feature = "slug")]
@@ -2849,8 +3007,12 @@ mod tests {
             stroke_color: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
             ..test_vector_path(1.0)
         };
-        let full = vector_path_paints(std::slice::from_ref(&fill_and_stroke), 1.0);
-        let half = vector_path_paints(std::slice::from_ref(&fill_and_stroke), 0.5);
+        let half_opacity = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.5,
+        };
+        let full = vector_path_paints(std::slice::from_ref(&fill_and_stroke), None);
+        let half = vector_path_paints(std::slice::from_ref(&fill_and_stroke), Some(&half_opacity));
         let PathPaint::Fill(full_fill) = &full[0] else {
             unreachable!()
         };
@@ -2865,6 +3027,250 @@ mod tests {
             unreachable!()
         };
         assert!((half_stroke.color[3] - full_stroke.color[3] * 0.5).abs() < 1e-6);
+    }
+
+    /// Replicates the *un-rotated* forward placement
+    /// `encode_vector_path`/`pack` apply to a path-local point: `path.transform`
+    /// first (local, y-up), then a uniform scale + y-flip + translate into
+    /// screen pixels. Used by the rotation/scale regression tests below to
+    /// independently check `vector_path_paints`'/`scene_slug_glyphs`' output
+    /// against "transform the *already-placed* screen point directly" —
+    /// the two must agree exactly for any active transform, since that is
+    /// the whole point of folding the active transform into the placement.
+    #[cfg(feature = "slug")]
+    fn place_local_point(
+        local: mikui_vector2d::Vec2,
+        path_transform: mikui_vector2d::Affine2,
+        origin_px: [f32; 2],
+        scale_px_per_unit: f32,
+    ) -> crate::types::Point {
+        let p = path_transform.transform_point(local);
+        crate::types::Point::new(
+            origin_px[0] + p.x * scale_px_per_unit,
+            origin_px[1] - p.y * scale_px_per_unit,
+        )
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn vector_path_paints_rotation_and_scale_match_directly_transforming_the_placed_screen_point() {
+        // #267 P1 review follow-up: a `Card`'s vector fill/border must
+        // rotate and scale exactly the way every other primitive does —
+        // "place with the old (identity) transform, then apply the active
+        // transform to the result" must land on the *same* screen point as
+        // "place with whatever new origin/scale/path.transform
+        // `vector_path_paints` computed". A non-identity `path.transform`
+        // on the fixture (translate + scale) exercises the composition
+        // order (`rotate_path_transform`'s `M ∘ T_p`, not `T_p ∘ M`).
+        use mikui_vector2d::{Affine2 as PathAffine, Vec2};
+
+        let path_transform = PathAffine {
+            a: 2.0,
+            b: 0.0,
+            c: 0.0,
+            d: 2.0,
+            tx: 3.0,
+            ty: -1.0,
+        };
+        let placed = crate::PlacedVectorPath {
+            stroke: None,
+            stroke_color: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+            fill_color: Some(crate::Color::rgba(1.0, 1.0, 1.0, 1.0)),
+            origin_px: [40.0, 120.0],
+            scale_px_per_unit: 3.0,
+            ..test_vector_path(1.0)
+        };
+        let mut placed = placed;
+        std::sync::Arc::make_mut(&mut placed.path).transform = path_transform;
+
+        let node = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(100.0, 50.0),
+                std::f32::consts::FRAC_PI_2,
+                1.5,
+            ),
+            opacity: 1.0,
+        };
+
+        let paints = vector_path_paints(std::slice::from_ref(&placed), Some(&node));
+        let PathPaint::Fill(fill) = &paints[0] else {
+            unreachable!("fixture has a fill_color")
+        };
+
+        for local in [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(5.0, 0.0),
+            Vec2::new(0.0, 7.0),
+            Vec2::new(-2.0, 4.0),
+        ] {
+            let before = place_local_point(
+                local,
+                path_transform,
+                placed.origin_px,
+                placed.scale_px_per_unit,
+            );
+            let expected = node.affine.apply(before);
+            let actual = place_local_point(
+                local,
+                fill.path.transform,
+                fill.origin_px,
+                fill.scale_px_per_unit,
+            );
+            assert!(
+                (actual.x - expected.x).abs() < 1e-3 && (actual.y - expected.y).abs() < 1e-3,
+                "local {local:?}: expected {expected:?}, got {actual:?} \
+                 (placing via vector_path_paints' own origin/scale/path.transform \
+                 must land on the same screen point as directly transforming \
+                 the already-placed point)"
+            );
+        }
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn vector_path_paints_skips_a_primitive_whose_combined_scale_collapses_to_zero() {
+        // #267 P1 review follow-up repro: `set_scale(card, 0.0)` must make
+        // the card's vector fill/border actually disappear, not stay fully
+        // visible while only its shadow/bitmap children collapse.
+        let placed = test_vector_path(1.0);
+        let collapsed = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(0.0, 0.0),
+                0.0,
+                0.0,
+            ),
+            opacity: 1.0,
+        };
+        assert!(vector_path_paints(std::slice::from_ref(&placed), Some(&collapsed)).is_empty());
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn scene_slug_glyphs_rotation_and_scale_match_directly_transforming_the_placed_screen_point() {
+        // Same regression contract as `vector_path_paints`' own version
+        // above, for the Slug *text* lane — the review's other named repro
+        // ("Slug text itself stays untransformed too").
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use std::sync::Arc;
+
+        let glyph = PlacedSlugGlyph {
+            blob: Arc::new(SlugGlyph {
+                revision: 1,
+                fill_rule: FillRule::NonZero,
+                bounds: GlyphBounds {
+                    x_min: 0.0,
+                    y_min: 0.0,
+                    x_max: 1.0,
+                    y_max: 1.0,
+                },
+                curves: vec![SlugCurve {
+                    p0: Vec2::new(0.0, 0.0),
+                    p1: Vec2::new(1.0, 1.0),
+                    p2: Vec2::new(1.0, 1.0),
+                }],
+                horizontal_bands: Vec::new(),
+                horizontal_curve_indices: Vec::new(),
+                vertical_bands: Vec::new(),
+                vertical_curve_indices: Vec::new(),
+            }),
+            origin_px: [40.0, 120.0],
+            scale_px_per_unit: 3.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            cap_height_px: f32::INFINITY,
+            rotation: 0.0,
+        };
+        let prims = vec![crate::Primitive::SlugGlyph(glyph.clone())];
+        let node = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(100.0, 50.0),
+                std::f32::consts::FRAC_PI_2,
+                1.5,
+            ),
+            opacity: 1.0,
+        };
+        let placed = scene_slug_glyphs(&prims, Some(&node));
+        let identity = mikui_vector2d::Affine2::IDENTITY;
+
+        for local in [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(5.0, 0.0),
+            Vec2::new(0.0, 7.0),
+            Vec2::new(-2.0, 4.0),
+        ] {
+            let before =
+                place_local_point(local, identity, glyph.origin_px, glyph.scale_px_per_unit);
+            let expected = node.affine.apply(before);
+            // A glyph has no `path.transform` to fold a rotation into — it
+            // carries its own `rotation` field instead, applied by `pack`'s
+            // own forward map: `screen = origin + scale * R(rotation) *
+            // flip_y(local)` — rotation *after* the y-flip, unlike
+            // `PlacedVectorPath::path.transform` (`place_local_point`'s
+            // model above), which rotates *before* it. The two aren't
+            // interchangeable: `vs_slug`'s inverse is derived against this
+            // exact formula (see that function's own doc), so the
+            // regression check here must match it, not reuse
+            // `place_local_point`.
+            let (sin, cos) = placed[0].rotation.sin_cos();
+            let flipped = (local.x, -local.y);
+            let rotated = (
+                cos * flipped.0 - sin * flipped.1,
+                sin * flipped.0 + cos * flipped.1,
+            );
+            let actual = crate::types::Point::new(
+                placed[0].origin_px[0] + placed[0].scale_px_per_unit * rotated.0,
+                placed[0].origin_px[1] + placed[0].scale_px_per_unit * rotated.1,
+            );
+            assert!(
+                (actual.x - expected.x).abs() < 1e-3 && (actual.y - expected.y).abs() < 1e-3,
+                "local {local:?}: expected {expected:?}, got {actual:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "slug")]
+    #[test]
+    fn scene_slug_glyphs_skips_a_glyph_whose_combined_scale_collapses_to_zero() {
+        use mikui_vector2d::Vec2;
+        use mikui_vector2d_wgpu::{FillRule, GlyphBounds, PlacedSlugGlyph, SlugCurve, SlugGlyph};
+        use std::sync::Arc;
+
+        let glyph = PlacedSlugGlyph {
+            blob: Arc::new(SlugGlyph {
+                revision: 1,
+                fill_rule: FillRule::NonZero,
+                bounds: GlyphBounds {
+                    x_min: 0.0,
+                    y_min: 0.0,
+                    x_max: 1.0,
+                    y_max: 1.0,
+                },
+                curves: vec![SlugCurve {
+                    p0: Vec2::new(0.0, 0.0),
+                    p1: Vec2::new(1.0, 1.0),
+                    p2: Vec2::new(1.0, 1.0),
+                }],
+                horizontal_bands: Vec::new(),
+                horizontal_curve_indices: Vec::new(),
+                vertical_bands: Vec::new(),
+                vertical_curve_indices: Vec::new(),
+            }),
+            origin_px: [0.0, 0.0],
+            scale_px_per_unit: 1.0,
+            color: [1.0, 1.0, 1.0, 1.0],
+            cap_height_px: f32::INFINITY,
+            rotation: 0.0,
+        };
+        let prims = vec![crate::Primitive::SlugGlyph(glyph)];
+        let collapsed = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::types::Point::new(0.0, 0.0),
+                0.0,
+                0.0,
+            ),
+            opacity: 1.0,
+        };
+        assert!(scene_slug_glyphs(&prims, Some(&collapsed)).is_empty());
     }
 
     #[test]

@@ -110,6 +110,7 @@ fn placed_square(color: [f32; 4]) -> PlacedSlugGlyph {
         // Hand-authored fixture, not text — opts out of the Phase 3
         // small-text baseline snap.
         cap_height_px: f32::INFINITY,
+        rotation: 0.0,
     }
 }
 
@@ -429,7 +430,7 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
             let range = command.primitives();
             match command {
                 RenderCommand::SlugGlyphs(_) => {
-                    let glyphs = super::scene_slug_glyphs(&scene.primitives[range], 1.0);
+                    let glyphs = super::scene_slug_glyphs(&scene.primitives[range], None);
                     if let Some(prepared) = adapter.prepare(
                         renderer.device(),
                         renderer.queue(),
@@ -442,7 +443,7 @@ fn vector_path_and_slug_glyph_compose_in_scene_order_through_render_commands() {
                 }
                 RenderCommand::VectorPath(_) => {
                     let paths = super::scene_vector_paths(&scene.primitives[range]);
-                    let paints = super::vector_path_paints(&paths, 1.0);
+                    let paints = super::vector_path_paints(&paths, None);
                     if let Some(prepared) = adapter.prepare_path_paints(
                         renderer.device(),
                         renderer.queue(),
@@ -550,6 +551,7 @@ fn render_small_text_at(
         scale_px_per_unit: 0.5,
         color: [0.0, 1.0, 0.0, 1.0],
         cap_height_px: 12.0,
+        rotation: 0.0,
     };
     let prepared = adapter.prepare(
         renderer.device(),

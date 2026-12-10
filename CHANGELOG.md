@@ -341,6 +341,71 @@ breaking changes can land on minor bumps).
   a drift test regenerating and asserting it matches, plus an explicit
   N/A column for the `console` backend (no DOM/CSS or GPU scene to extract
   comparable structured data from) rather than a silent omission.
+
+### Added
+- **A node can now carry a static per-node transform — rotation, uniform
+  scale, and opacity — independent of any animation system (#267).**
+  `Node` gains a `transform: Transform` field; `AppTree::set_rotation`/
+  `set_scale`/`set_opacity` follow #177's no-op-on-equal, no-per-frame-
+  allocation setter contract, so a host can drive a rotation from live
+  state every frame (e.g. a needle-style indicator) with no interpolation
+  and no allocation. `mikui-wgpu` applies rotation/scale/opacity on the
+  CPU side for the triangle (`Quad`/`Text`/`Icon`), `Image`, and `Shadow`
+  render lanes — no shader change for rotation/scale on the triangle/Image
+  lanes, a one-line `image.wgsl` fragment multiply for `Image`'s opacity.
+  A `Quad`'s opacity is applied to the fragment shader's own *final*
+  composited alpha (both the plain-fill and the combined fill+stroke
+  case), not pre-multiplied into `color`/`stroke_color`'s own alpha —
+  pre-multiplying is only exact for a plain fill; a combined fill+stroke
+  quad's "stroke over fill" compositing is non-linear in its two input
+  alphas, so scaling them independently before compositing does not scale
+  the result by the same factor. The opt-in `VectorPath`/Slug-glyph lanes
+  (used by `slug`-feature text and a default-themed `Card`'s own
+  fill/border) now apply rotation and uniform scale too, not just opacity
+  — review follow-up: since `slug` is a default feature, the earlier cut of
+  this PR left rotation/scale broken for mikui's *own default
+  configuration* (`set_scale(card, 0.0)` left a Card's fill/border fully
+  visible while only its shadow/bitmap children collapsed; rotation
+  likewise separated a Card's chrome from its contents and left Slug text
+  fixed in place). `VectorPath`/`PlacedStroke` fold the active rotation
+  straight into the path's own local `VectorPath::transform` (re-encoded
+  fresh every frame, so this needs no new adapter capability); a
+  pre-encoded Slug glyph blob has no such per-frame hook, so it instead
+  gained a new `rotation` field threaded through to a small `slug.wgsl`
+  vertex-shader change (`GpuGlyph`'s previously-always-`0.0` pad float).
+  Both lanes also now skip a primitive/glyph outright once the active
+  transform's own scale factor collapses toward zero, rather than feeding
+  a near-zero divisor into the shader — gated on the transform's own
+  factor, not the combined placement scale, so an untransformed call site
+  can't change behavior for a pre-existing glyph/path whose own placement
+  scale happened to already be tiny. A Slug glyph's small-text
+  baseline-snap threshold now scales with the active transform too, so a
+  node-scaled-up small font stops snapping and a scaled-down large one
+  starts. A clip (`ScrollArea`/`TextField`) pushed inside
+  an active rotation/scale scope now narrows against the *transformed*
+  box, not a stale untransformed one — exact under a pure scale; under
+  rotation, the tightest axis-aligned bounding box, since a GPU scissor
+  can't itself rotate (so a rotated clip's content can still paint into
+  the bounding box's corners, and a `TextField`'s selection passes split
+  along that same looser bound). `mikui-web` sets rotation/scale/opacity
+  as an inline CSS `transform`/`opacity` style, merged into (never
+  replacing) whatever inline style a `NodeKind::Custom` renderer's own
+  element already carries — note the CSS path also composites a
+  transformed subtree's opacity as one group (CSS semantics), while
+  `mikui-wgpu` multiplies each primitive's own alpha independently, so
+  overlapping children under partial opacity can render differently
+  between the two backends. `mikui-console` dims a `Text`/`Image` row
+  (`crossterm::Attribute::Dim`) when the *cascaded* opacity of a node and
+  all of its ancestors drops below `1.0` — its only representable piece of
+  the primitive; rotation/scale have no terminal-native equivalent. Nested
+  transforms cascade the same way nested CSS `transform`s do, on every
+  backend. Scope not built in this PR (documented, not hidden):
+  `transform-origin`/pivot customization, hit-testing under transform,
+  rotation/scale for the opt-in `Backdrop` lane, `Backdrop`'s opacity (its
+  pipeline draws with blending disabled entirely, a real pipeline change
+  unlike the other lanes' plain color multiply), and per-field mutation
+  setters in the C/Python bindings (which expose no per-field setters for
+  any property today, not just this one).
 - **New `WebPlatformHost`: a real `mikui_core::platform::PlatformHost` implementation for `mikui-web` (#220), closing the gap #206 deliberately left open (see ADR 0009 — `mikui-core` ships only the trait + `NoopPlatformHost`).** Backed by `navigator.clipboard` (`writeText`/`readText`) for `copy_to_clipboard`/`copy_to_clipboard_then`/`paste_from_clipboard`, and `navigator.share` for `share`. Lives in a new `mikui_web::platform` module, exported as `mikui_web::WebPlatformHost`, and is not gated behind the `webgpu` feature — applications using the default DOM backend can wire it into `Button::on_press` the same way `PlatformHost`'s own module doc shows. Distinct from `crate::canvas`'s private, `webgpu`-feature-only `WebClipboardHost` (#447), which stays scoped to routing the WebGPU `<canvas>` path's own hand-rolled `TextField` Ctrl/Cmd+C/X/V and is left untouched. `wasm-bindgen-futures` moves from an optional, `webgpu`-only dependency to an unconditional one, since the new host awaits `Promise`s the same way; `web-sys` gains the `ShareData` feature for `Navigator::share_with_data`. `paste_from_clipboard` checks `Clipboard::readText` is actually present before calling it — Firefox has long shipped `navigator.clipboard`/`writeText` without `readText` for ordinary web content, and the unconditional call used to throw a JS `TypeError` there instead of reporting it through the callback as documented.
 - **`Badge`, `Toggle`, `Slider`, and `SegmentedSelect` added to `examples/shadcn-parity`'s fixture and `examples/native-showcase`'s pinned-shape test (#580/#598 review follow-up).** Four new row-builders in `examples/shadcn-parity/src/lib.rs` (`badges`/`toggles`/`sliders`/`toggle_groups`) follow the existing `card`/`buttons`/`inputs` pattern, appended after `scroll_area` in `canvas_root`, so all four now render in both the `mikui.html` DOM pane and the `webgpu.html` canvas pane of the parity fixture, and in `examples/native-showcase`; `native-showcase`'s own pinned-shape test grew matching `NodeKind::Custom` assertions for each new row. `shadcn.html` also gained real, hand-vendored shadcn/Radix reference markup for all four (verified against the pinned `badge.tsx`/`toggle-group.tsx`/`switch.tsx`/`slider.tsx` sources and `cn()`/`tailwind-merge`'s own real output, not hand-concatenated classes), and `parity-targets.mjs` gained matching `TARGETS` entries for Badge (6 variants) and ToggleGroup (4 items) — both now show zero computed-style mismatches under `compare-computed-styles.mjs` across all 8 theme/width/focus combinations. Switch and Slider are listed in `NOT_COMPARABLE` instead: both swap a native interactive primitive (`<input type="checkbox">`/`<input type="range">`) for Radix's own custom-primitive DOM shape, the same native-vs-custom divergence already documented for ScrollArea's scrollbar/thumb. Reaching zero mismatches also required two library-level `crates/web/styles.css` fixes, not just fixture-local CSS: new `.toggle`/`.toggle-input`/`.slider` rules give the native checkbox/range controls a themed `accent-color` instead of the browser's default blue, and `.segmented-select-option`'s box model was rewritten (explicit `height`/`font-size`/`line-height` matching real `toggleVariants`' `size="default"`, instead of unwanted vertical padding plus an inherited font-size) — both affect every `mikui-web` consumer, not just this fixture.
 
