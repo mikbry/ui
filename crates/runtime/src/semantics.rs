@@ -171,7 +171,15 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             ..Default::default()
         },
         NodeKind::Button(button) => {
-            let focusable = !button.disabled;
+            // A button with no `on_press` handler has nothing a Press
+            // action could fire: `AppTree`'s own `press()` already
+            // rejects it (no handler to invoke), and both `mikui-wgpu`
+            // and `mikui-web`'s canvas backend require
+            // `!disabled && on_press.is_some()` before giving it keyboard
+            // focus. Matching that here, not just `!disabled`, keeps this
+            // tree from advertising a phantom focus stop with an action
+            // that can never actually fire.
+            let focusable = !button.disabled && button.on_press.is_some();
             AccessSemantics {
                 role: AccessRole::Button,
                 name: non_empty(&button.label),
@@ -272,8 +280,15 @@ mod tests {
     #[test]
     fn enabled_button_is_focusable_named_and_has_a_press_action() {
         let mut tree = AppTree::new();
+        let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
         let button = tree
-            .push_button(tree.root(), "Save", ButtonVariant::Primary, "", None)
+            .push_button(
+                tree.root(),
+                "Save",
+                ButtonVariant::Primary,
+                "",
+                Some(action),
+            )
             .unwrap();
         let semantics = access_semantics(tree.get(button).unwrap());
         assert_eq!(semantics.role, AccessRole::Button);
@@ -286,12 +301,42 @@ mod tests {
     #[test]
     fn disabled_button_is_not_focusable_and_has_no_press_action() {
         let mut tree = AppTree::new();
+        let action = tree.actions_mut().register_local(|ctx| ctx.mark_dirty());
         let button = tree
-            .push_button_with_disabled(tree.root(), "Save", ButtonVariant::Primary, "", None, true)
+            .push_button_with_disabled(
+                tree.root(),
+                "Save",
+                ButtonVariant::Primary,
+                "",
+                Some(action),
+                true,
+            )
             .unwrap();
         let semantics = access_semantics(tree.get(button).unwrap());
         assert_eq!(semantics.role, AccessRole::Button);
         assert!(semantics.disabled);
+        assert!(
+            !semantics.focusable,
+            "disabled must override a present handler"
+        );
+        assert!(semantics.actions.is_empty());
+    }
+
+    #[test]
+    fn enabled_button_with_no_handler_is_not_focusable_and_has_no_press_action() {
+        // Regression: a button with no `on_press` has nothing a Press
+        // action could fire — `AppTree`'s own `interact::press` rejects it
+        // (`InteractError::NoAction`), and both `mikui-wgpu`'s and
+        // `mikui-web`'s canvas backend's `is_focusable` require
+        // `!disabled && on_press.is_some()` before giving it keyboard
+        // focus. `access_semantics` must agree, or the accessibility tree
+        // advertises a phantom focus stop with an action that never fires.
+        let mut tree = AppTree::new();
+        let button = tree
+            .push_button(tree.root(), "Save", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let semantics = access_semantics(tree.get(button).unwrap());
+        assert!(!semantics.disabled, "the button itself is not disabled");
         assert!(!semantics.focusable);
         assert!(semantics.actions.is_empty());
     }

@@ -87,8 +87,9 @@ and the records below.
   — `mikui_runtime::semantics` owns role/name/action vocabulary; the new
   `mikui-a11y` crate pairs it with `mikui-layout`'s computed rects (and
   reuses its hidden/overlay omission rule) into a tree with derived focus
-  order. One ARIA adapter proof ships; wgpu/native `AccessKit` and
-  console adapters are follow-ups (#68).
+  order. The ARIA mapping ships wired into `mikui-web`'s real DOM
+  elements; wgpu/native `AccessKit` (#605, blocked on #56) and console
+  adapters are follow-ups (#68).
 
 ## ADR format conventions
 

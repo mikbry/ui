@@ -13,15 +13,20 @@ breaking changes can land on minor bumps).
   role/accessible-name/description/disabled/focusable/action metadata
   from a node's `kind` alone — built-in nodes get it for free, and a
   `Custom` node can provide its own via a reserved `"a11y"` key on its
-  JSON props. The new `mikui-a11y` crate pairs that with
-  `mikui-layout::LayoutResult` into an `AccessTree`: computed bounds,
-  hidden/overlay nodes omitted (reusing `mikui-layout`'s own rule), and a
-  derived focus-traversal order over focusable nodes. Also ships one
-  adapter proof, `aria_attributes(&AccessNode)`, mapping a node to the
-  ARIA `role`/`aria-label`/`aria-disabled`/`tabindex` values a DOM
-  adapter would set. See ADR 0016 for the shape, the dependency
-  direction, and the wgpu/native `AccessKit` + console adapters this
-  issue defers as follow-ups.
+  JSON props. A button is only `focusable`/given a `Press` action when it
+  actually has an `on_press` handler, matching `mikui-wgpu`'s and
+  `mikui-web`'s canvas backend's own focus rule. The new `mikui-a11y`
+  crate pairs that with `mikui-layout::LayoutResult` into an `AccessTree`:
+  computed bounds, hidden/overlay nodes omitted (reusing `mikui-layout`'s
+  own rule), and a derived focus-traversal order over focusable nodes.
+  Also ships `aria_attributes(&AccessNode)` and
+  `aria_attributes_for_semantics(&AccessSemantics)`, mapping a node to the
+  ARIA `role`/`aria-label`/`aria-disabled`/`tabindex` values a DOM adapter
+  would set — and `mikui-web` actually sets them on every element it
+  renders (`crates/web/src/render.rs`), not just a data-only mapping. See
+  ADR 0016 for the shape, the dependency direction, and the wgpu/native
+  `AccessKit` (#605, blocked on #56) + console adapters this issue defers
+  as follow-ups.
 
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,

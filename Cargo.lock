@@ -1174,6 +1174,7 @@ version = "0.10.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
+ "mikui-a11y",
  "mikui-core",
  "mikui-runtime",
  "mikui-style",

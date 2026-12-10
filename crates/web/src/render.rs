@@ -262,7 +262,31 @@ fn render_node(
             registry.render_custom_node(document, type_name, props, tree)?
         }
     };
+    apply_aria_attributes(&element, node)?;
     Ok(element)
+}
+
+/// Set the ARIA attributes [`mikui_a11y::aria_attributes_for_semantics`]
+/// derives for `node` onto the element just rendered for it — #605's
+/// `mikui-web` half of issue #68's web adapter (the `mikui-wgpu`/native
+/// `AccessKit` half stays separately tracked, blocked on #56).
+///
+/// Every node gets this, including a `NodeKind::Custom` one: the "a11y"
+/// props-key convention (`mikui_runtime::semantics::CustomAccessHint`) is
+/// exactly how a `CustomWebRenderable` communicates its own role/name/
+/// disabled/focusable state instead of setting these attributes itself,
+/// so applying it centrally here — the same way for every node kind —
+/// is what makes that convention meaningful. This only ever adds
+/// attributes; it never reads or clears one a node's own render path set
+/// (`aria-invalid` on `TextField`, `disabled`/`src` et al.), since none of
+/// those overlap with `role`/`aria-label`/`aria-disabled`/`tabindex`.
+fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Result<(), JsValue> {
+    let semantics = mikui_runtime::access_semantics(node);
+    let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
+    for (name, value) in aria.attribute_pairs() {
+        element.set_attribute(name, &value)?;
+    }
+    Ok(())
 }
 
 fn render_button(

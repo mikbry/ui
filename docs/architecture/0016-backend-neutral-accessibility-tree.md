@@ -68,10 +68,20 @@ inventing a new one for semantics:
   generation-counter staleness guard `AppTree` already provides is the
   only id-stability guarantee the accessibility tree needs or makes.
 - **Buttons**: `role = Button`, `name = label` (`None` if empty),
-  `focusable = !disabled`, `actions = [Press]` iff focusable. A disabled
-  button is still visible/in the tree (bounds and name are not
-  visibility), just not reachable by focus and not actionable — matching
-  real `<button disabled>`/`AXButton` semantics, not merely omitted.
+  `focusable = !disabled && on_press.is_some()`, `actions = [Press]` iff
+  focusable. The handler check matters as much as the disabled check: a
+  button with no `on_press` has nothing a Press action could fire —
+  `mikui_runtime::interact::press` itself rejects it
+  (`InteractError::NoAction`), and both `mikui-wgpu`'s and `mikui-web`'s
+  canvas backend's own `is_focusable` already require
+  `!disabled && on_press.is_some()` before giving a button keyboard focus
+  (same precedent the `ScrollArea` rule below copies). Checking only
+  `!disabled` would make the accessibility tree advertise a phantom focus
+  stop and an action that can never actually fire. A disabled (or
+  handlerless) button is still visible/in the tree (bounds and name are
+  not visibility), just not reachable by focus and not actionable —
+  matching real `<button disabled>`/`AXButton` semantics, not merely
+  omitted.
 - **A non-empty `ScrollArea` is focusable too**, matching an existing
   rule rather than inventing one: both `mikui-wgpu` (#390) and
   `mikui-web` (#495) already make a non-empty `ScrollArea` itself a Tab
@@ -93,19 +103,29 @@ inventing a new one for semantics:
   layout sizing. This needed no new binding surface: `mikui_c`/`mikui_py`
   already hand a `Custom` node's `props` across the FFI boundary as a
   JSON string.
-- **One adapter proof ships in this PR, not three.** The issue's
+- **The `mikui-web` DOM adapter ships in this PR too (#605's web half);
+  `mikui-wgpu`/native and console stay follow-ups.** The issue's
   Out-of-Scope line draws the line at "platform-specific accessibility
   backend implementation beyond the first adapter proof" — read plainly,
-  exactly one adapter is in scope. `mikui-a11y::aria_attributes(&AccessNode)
-  -> AriaAttributes` is that proof: a pure function (no `web_sys`, no DOM)
-  mapping a node's role/name/disabled/focusable into the `role`/
-  `aria-label`/`aria-disabled`/`tabindex` values a DOM adapter would set.
-  Wiring it into `mikui-web`'s actual element creation, an `AccessKit`-
-  shaped tree for `mikui-wgpu`/native, and a console textual-affordance
-  adapter are follow-ups (see Consequences) — each is a real per-backend
-  integration, not a design-doc-sized addition, and none is gated by this
-  issue's acceptance criteria, which ask only that adapters be *designed*
-  for.
+  exactly one *data* mapping is the strict minimum. `mikui-a11y`'s
+  `aria_attributes(&AccessNode) -> AriaAttributes` is that proof: a pure
+  function (no `web_sys`, no DOM) mapping a node's role/name/disabled/
+  focusable into the `role`/`aria-label`/`aria-disabled`/`tabindex` values
+  a DOM adapter would set. `mikui-web`'s DOM render path (`crates/web/
+  src/render.rs`) turned out not to be blocked by anything — it already
+  calls `mikui_runtime::access_semantics` per node to render it, so
+  `aria_attributes_for_semantics(&AccessSemantics) -> AriaAttributes` (a
+  sibling of `aria_attributes` sharing the same rules, added because
+  `mikui-web` lays elements out through the browser's own CSS and never
+  runs `mikui_layout::compute_layout`, so it has no `LayoutResult`/
+  `AccessTree` to build an `AccessNode` from) is wired straight into
+  `render_node`, setting the real HTML attributes on every element it
+  creates. An `AccessKit`-shaped tree for `mikui-wgpu`/native (#605,
+  blocked on #56 — real `accesskit` dependency vetting) and a console
+  textual-affordance adapter remain follow-ups (see Consequences) — each
+  is a real per-backend integration, not a design-doc-sized addition, and
+  neither is gated by this issue's acceptance criteria, which ask only
+  that adapters be *designed* for.
   - **The mapping is role-aware, not a blind name copy.** ARIA 1.2
     prohibits naming the `generic` role, explicit or implicit (a
     `StaticText` node renders with no `role` attribute at all, which
@@ -121,15 +141,16 @@ inventing a new one for semantics:
 
 ## Consequences
 
-- **Three concrete follow-up issues are implied, not silently dropped:**
-  1. Wire `aria_attributes` into `mikui-web`'s actual DOM element
-     creation (`crates/web/src`) so a real `<button>`/`<div>` gets these
-     attributes set, not just a data-only mapping function.
-  2. A real `AccessKit`-style tree/adapter for `mikui-wgpu`/native,
+- **Two concrete follow-up issues remain** (the `mikui-web` DOM wiring
+  that used to be a third is done in this PR):
+  1. A real `AccessKit`-style tree/adapter for `mikui-wgpu`/native,
      consuming `mikui-a11y::AccessTree` — this is the "wgpu bridge for
      custom-rendered backend path" the issue's own Dependencies section
-     names as blocking real native accessibility (#56).
-  3. A console textual-affordance adapter (`crates/console`).
+     names as blocking real native accessibility (#56). Tracked as #605,
+     genuinely blocked (not deferred for convenience): it needs the
+     `accesskit` crate as a new external dependency, which needs the same
+     `deny.toml`/`audit.toml` vetting as any new supply-chain addition.
+  2. A console textual-affordance adapter (`crates/console`).
 - **Open overlays are invisible to the accessibility tree**, inherited
   from `mikui-layout`'s own `is_overlay` omission (ADR 0014). This is a
   named tolerance, not an oversight: fixing it means giving overlays their
@@ -148,9 +169,11 @@ inventing a new one for semantics:
   added. Same "known gap, not silently approximated" posture as `Image`.
 - **Falsifiable claims, dated 2026-12-10:**
   `grep -rn "wgpu::\|web_sys::\|crossterm::" crates/a11y/src` is empty.
-  `grep -n "mikui_a11y" crates/web/src crates/wgpu/src crates/console/src`
-  returns nothing — no backend consumes this crate yet; re-run after the
-  three follow-up issues above land.
+  `grep -n "mikui_a11y" crates/web/src` finds exactly one consumer
+  (`render.rs`'s `apply_aria_attributes`), calling
+  `aria_attributes_for_semantics` — the DOM half is wired up.
+  `grep -n "mikui_a11y" crates/wgpu/src crates/console/src` still returns
+  nothing; re-run after the two remaining follow-up issues above land.
 
 ## Alternatives considered
 
