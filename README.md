@@ -92,7 +92,7 @@ int main() {
 ### C
 
 ```c
-#include "mikui_c.h"
+#include "mikui.h"
 
 int main() {
     MikuiApp* app = mikui_app_new();

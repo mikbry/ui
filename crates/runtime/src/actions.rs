@@ -27,6 +27,8 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::tree::AppTree;
+
 /// Opaque action handle. The `index` points into [`ActionRegistry`]'s slot
 /// vector; `generation` distinguishes a recycled slot from the id that
 /// originally occupied it (#83) — [`ActionRegistry::remove`] bumps it, so
@@ -60,6 +62,14 @@ impl ActionId {
 /// without forcing the caller to clone the underlying logic.
 pub type LocalAction = Rc<RefCell<dyn FnMut(&mut RuntimeCtx)>>;
 
+/// Hook type for [`ActionRegistry::set_remote_hook`] — see its docs. Takes
+/// `&mut AppTree` (not just the firing `ActionId`) so a binding whose
+/// `AppTree` has moved into another owner (e.g. the console loop) can give
+/// a reentrant FFI call — the callback calling back into `mikui_app_remove_node`,
+/// say — something live to operate on, instead of whatever placeholder the
+/// binding's own handle is left holding (#562 follow-up).
+type RemoteHook = Box<dyn FnMut(&mut AppTree, ActionId)>;
+
 /// Single-threaded action table. Slots are addressed by `ActionId`. Each slot
 /// carries a `generation` so a stale id can be rejected on lookup;
 /// [`ActionRegistry::remove`] bumps it and returns the slot to `free` so a
@@ -70,6 +80,9 @@ pub struct ActionRegistry {
     /// Indices of removed slots, available for reuse by the next
     /// `register_local_action`/`register_remote` call (#83).
     free: Vec<u32>,
+    /// Optional hook [`fire`](Self::fire) calls for a live *remote* slot
+    /// (#562) — see [`set_remote_hook`](Self::set_remote_hook).
+    remote_hook: RefCell<Option<RemoteHook>>,
 }
 
 struct Slot {
@@ -104,6 +117,43 @@ impl ActionRegistry {
     /// allocate a stable id.
     pub fn register_remote(&mut self) -> ActionId {
         self.alloc_slot(None)
+    }
+
+    /// Install a hook [`AppTree::fire_action`] invokes instead of no-opping
+    /// when the target `id` names a live remote slot (one allocated by
+    /// [`register_remote`](Self::register_remote), with no local closure
+    /// to run). A binding whose `AppTree` gets handed to another owner —
+    /// e.g. `mikui-c`'s `mikui_app_run_console` moving the tree into the
+    /// console loop via `mikui_core::components::Mikui::with_tree` — can
+    /// use this to still learn about a real interactive dispatch and route
+    /// it to its own foreign-callback table, without the runtime knowing
+    /// anything about that table's shape (#562). Replaces any
+    /// previously-installed hook; `AppTree::actions_mut()` reaches this
+    /// before the tree moves, so the hook travels with it.
+    ///
+    /// Not consulted by [`fire`](Self::fire) — that method only has
+    /// `&self`, and the hook needs `&mut AppTree` (see `RemoteHook`).
+    /// Use [`AppTree::fire_action`] wherever a remote action must actually
+    /// reach this hook; real interactive dispatch (console today) does.
+    pub fn set_remote_hook<F>(&mut self, hook: F)
+    where
+        F: FnMut(&mut AppTree, ActionId) + 'static,
+    {
+        *self.remote_hook.borrow_mut() = Some(Box::new(hook));
+    }
+
+    /// Take the installed remote hook out, if any, so a caller holding
+    /// `&mut AppTree` can invoke it with that access and put it back
+    /// afterward (see [`AppTree::fire_action`]). Crate-internal: nothing
+    /// outside `mikui_runtime` needs the hook itself, only the ability to
+    /// fire through it.
+    pub(crate) fn take_remote_hook(&self) -> Option<RemoteHook> {
+        self.remote_hook.borrow_mut().take()
+    }
+
+    /// Restore a hook previously removed by [`take_remote_hook`](Self::take_remote_hook).
+    pub(crate) fn restore_remote_hook(&self, hook: RemoteHook) {
+        *self.remote_hook.borrow_mut() = Some(hook);
     }
 
     /// Shared allocation path for `register_local_action`/`register_remote`:
@@ -180,6 +230,12 @@ impl ActionRegistry {
     /// Bindings that own their own callback table do **not** route through
     /// this method — they look up the id in their own table and fire from
     /// there. The runtime stays callback-source-agnostic.
+    ///
+    /// This does **not** consult [`set_remote_hook`](Self::set_remote_hook)
+    /// — it only has `&self`, and the hook needs `&mut AppTree` to be of
+    /// any use to a reentrant FFI call (#562 follow-up). Real interactive
+    /// dispatch must go through [`AppTree::fire_action`] instead, which
+    /// does.
     pub fn fire(&self, id: ActionId) -> RuntimeCtx {
         let mut ctx = RuntimeCtx::default();
         if let Some(action) = self.get(id) {
@@ -297,6 +353,37 @@ mod tests {
         let stale = ActionId::from_raw(real.index(), real.generation().wrapping_add(1));
         let ctx = reg.fire(stale);
         assert!(!ctx.is_dirty(), "stale id must not fire");
+    }
+
+    #[test]
+    fn fire_on_a_remote_slot_with_no_hook_is_still_a_noop() {
+        // Baseline (unchanged behavior): a remote slot with nothing
+        // installed must not panic and must not mark the ctx dirty.
+        let mut reg = ActionRegistry::new();
+        let id = reg.register_remote();
+        let ctx = reg.fire(id);
+        assert!(!ctx.is_dirty());
+    }
+
+    #[test]
+    fn fire_never_invokes_the_remote_hook_even_when_one_is_installed() {
+        // #562 follow-up: `fire(&self, ..)` cannot hand the hook `&mut
+        // AppTree`, which a reentrant FFI call needs to be any use (see
+        // that follow-up's root-cause note on `AppTree::fire_action`,
+        // `crates/runtime/src/tree.rs`) — so `fire` must never call it,
+        // even though one is installed. `AppTree::fire_action`'s own
+        // tests (`crates/runtime/src/tree.rs`) cover the hook actually
+        // firing.
+        let mut reg = ActionRegistry::new();
+        let id = reg.register_remote();
+        let called = Rc::new(Cell::new(false));
+        let called_in = Rc::clone(&called);
+        reg.set_remote_hook(move |_tree, _id| called_in.set(true));
+
+        let ctx = reg.fire(id);
+
+        assert!(!called.get(), "fire() must not consult the remote hook");
+        assert!(!ctx.is_dirty());
     }
 
     #[test]

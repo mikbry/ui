@@ -3,14 +3,15 @@
 // Use the cbindgen-generated C header directly — the prior hand-maintained
 // forward declarations drifted from the FFI when the Sprint 4 handle API
 // landed. Include the generated header instead.
-#include "../../crates/c/include/mikui_c.h"
+#include "../../crates/c/include/mikui.h"
 
+#include <exception>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace mikui {
 
@@ -104,8 +105,12 @@ public:
 
     // Move-only.
     App(App&& other) noexcept
-        : app_(other.app_), callbacks_(std::move(other.callbacks_)) {
+        : app_(other.app_),
+          callbacks_(std::move(other.callbacks_)),
+          pending_exception_(std::move(other.pending_exception_)) {
         other.app_ = nullptr;
+        other.pending_exception_ = nullptr;
+        rebindCallbackOwners();
     }
     App& operator=(App&& other) noexcept {
         if (this != &other) {
@@ -114,7 +119,10 @@ public:
             }
             app_ = other.app_;
             callbacks_ = std::move(other.callbacks_);
+            pending_exception_ = std::move(other.pending_exception_);
             other.app_ = nullptr;
+            other.pending_exception_ = nullptr;
+            rebindCallbackOwners();
         }
         return *this;
     }
@@ -126,6 +134,14 @@ public:
     NodeId viewChild(NodeId parent, const std::string& className = "") {
         return NodeId(mikui_app_view_child(app_, parent.raw(),
                                           className.empty() ? nullptr : className.c_str()));
+    }
+
+    /// Append a `ScrollArea` under `parent` (#339) — a viewport-clipping
+    /// container. Mirrors `viewChild` exactly; the only difference is the
+    /// `NodeKind` tag a layout engine/renderer dispatches on (#562).
+    NodeId scrollAreaChild(NodeId parent, const std::string& className = "") {
+        return NodeId(mikui_app_scroll_area_child(app_, parent.raw(),
+                                                 className.empty() ? nullptr : className.c_str()));
     }
 
     /// Append a `Text` under `parent`.
@@ -150,20 +166,45 @@ public:
             disabled ? 1 : 0));
     }
 
+    /// Remove `node` and every descendant from the tree, unregistering any
+    /// action a removed `Button` held (#83). Throws via `checkResult` if
+    /// `node` is stale/missing or names the root (#562).
+    void removeNode(NodeId node) {
+        MikuiResult result = mikui_app_remove_node(app_, node.raw());
+        checkResult(result);
+    }
+
     /// Register a C++ callable as an action callback. The returned id
-    /// is what `buttonChild` accepts. The callable is kept alive on
-    /// the C++ side for the lifetime of the `App`.
+    /// is what `buttonChild`/`fireAction` accept. The callable is
+    /// heap-allocated and owned by `App` for its own lifetime; its address
+    /// is passed straight through as the C binding's `user_data` — the
+    /// same ownership contract `mikui_app_register_callback` documents,
+    /// with no separate lookup table or thread-local "current app" to
+    /// keep in sync (the prior scheme set no such state, so a registered
+    /// callback could never actually fire).
     MikuiActionId registerCallback(std::function<void()> fn) {
-        MikuiActionId id = mikui_app_register_callback(app_, &trampoline,
-                                                     reinterpret_cast<void*>(next_callback_id_));
-        callbacks_[next_callback_id_] = std::move(fn);
-        ++next_callback_id_;
+        auto owned = std::make_unique<CallbackEntry>(CallbackEntry{this, std::move(fn)});
+        MikuiActionId id = mikui_app_register_callback(app_, &trampoline, owned.get());
+        callbacks_.push_back(std::move(owned));
         return id;
+    }
+
+    /// Fire a registered callback directly, without driving the
+    /// interactive console — mirrors `mikui_app_fire_action`, which the C
+    /// header documents as existing for test harnesses.
+    void fireAction(MikuiActionId id) {
+        MikuiResult result = mikui_app_fire_action(app_, id);
+        rethrowPendingCallbackException();
+        checkResult(result);
     }
 
     /// Run the real interactive console backend (Sprint 4 restored
     /// the actual backend invocation; the round-7 stub `println` is gone).
-    void runConsole() { checkResult(mikui_app_run_console(app_)); }
+    void runConsole() {
+        MikuiResult result = mikui_app_run_console(app_);
+        rethrowPendingCallbackException();
+        checkResult(result);
+    }
 
     /// Canonical JSON snapshot of the current tree — what the parity
     /// tests compare against the Rust reference.
@@ -191,34 +232,75 @@ private:
         }
     }
 
-    static void trampoline(void* user_data) {
-        // `user_data` is the small integer key into the callback table
-        // we passed at registration time.
-        auto key = reinterpret_cast<uintptr_t>(user_data);
-        if (auto* app = current_app_for_trampoline()) {
-            auto it = app->callbacks_.find(key);
-            if (it != app->callbacks_.end()) {
-                it->second();
-            }
+    /// A registered callable plus a back-pointer to the owning `App`, so
+    /// `trampoline` — a bare C function pointer with no capture — has
+    /// somewhere to stash an exception it catches.
+    struct CallbackEntry {
+        App* app;
+        std::function<void()> fn;
+    };
+
+    /// Moving an `App` moves `callbacks_` (a vector of `unique_ptr`s, so
+    /// each `CallbackEntry`'s address — the `user_data` already handed to
+    /// `mikui_app_register_callback` — stays valid), but every entry's
+    /// `app` back-pointer still targets the old `App` object's address.
+    /// Re-point them at `this` after each move so `trampoline` stashes a
+    /// thrown exception on the `App` instance actually still alive.
+    void rebindCallbackOwners() {
+        for (auto& entry : callbacks_) {
+            entry->app = this;
         }
     }
 
-    // Single-app-per-thread shim: the C trampoline can't capture state,
-    // so we keep a thread-local pointer to "the app whose run_console
-    // is on the stack." Multi-app callers can compose by chaining apps,
-    // not running them concurrently (consistent with the runtime's
-    // single-threaded invariant).
-    static App*& current_app_for_trampoline() {
-        thread_local App* current = nullptr;
-        return current;
+    /// Rethrow a callback exception `trampoline` caught during the most
+    /// recent `fireAction`/`runConsole` call, if any. Must be called right
+    /// after that Rust call returns and before `checkResult` — a thrown
+    /// callback is the real error; the `MikuiResult` the FFI call returns
+    /// alongside it is `MikuiSuccess` (Rust has no idea the callback
+    /// threw). If more than one callback throws during a single
+    /// `runConsole()` session (which can run many actions before
+    /// returning), only the most recent exception survives to be
+    /// rethrown here — same best-effort tradeoff the Rust side's own
+    /// panic-recovery path (`ffi_guard`) makes for Rust panics.
+    void rethrowPendingCallbackException() {
+        if (pending_exception_) {
+            std::exception_ptr ex = std::move(pending_exception_);
+            pending_exception_ = nullptr;
+            std::rethrow_exception(ex);
+        }
+    }
+
+    static void trampoline(void* user_data) {
+        // `user_data` is the `CallbackEntry*` `registerCallback` handed to
+        // `mikui_app_register_callback` — the same pointer this `App`
+        // instance still owns in `callbacks_`.
+        auto* entry = static_cast<CallbackEntry*>(user_data);
+        if (!entry || !entry->fn) {
+            return;
+        }
+        try {
+            entry->fn();
+        } catch (...) {
+            // A C++ exception must never unwind across this `extern "C"`
+            // boundary into Rust — Rust cannot catch a foreign exception
+            // and the process aborts. Capture it instead; the next
+            // `fireAction`/`runConsole` return rethrows it on the C++
+            // side via `rethrowPendingCallbackException`.
+            entry->app->pending_exception_ = std::current_exception();
+        }
     }
 
     MikuiApp* app_;
-    std::unordered_map<uintptr_t, std::function<void()>> callbacks_;
-    uintptr_t next_callback_id_ = 1;
+    std::vector<std::unique_ptr<CallbackEntry>> callbacks_;
+    std::exception_ptr pending_exception_;
 };
 
-/// Convenience factory.
+/// Convenience factory, equivalent to `std::make_unique<App>()`. `App`
+/// itself is the RAII type — its constructor/destructor manage the
+/// underlying `MikuiApp*` regardless of whether an instance lives on the
+/// stack or behind this factory's `unique_ptr`; `createApp()` just matches
+/// the heap-allocated, pointer-based ownership style every binding example
+/// already uses (#562).
 inline std::unique_ptr<App> createApp() { return std::make_unique<App>(); }
 
 } // namespace mikui
