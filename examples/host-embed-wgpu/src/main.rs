@@ -1858,7 +1858,11 @@ impl HostApp {
                 WinitKey::Named(NamedKey::ArrowDown) => mikui_core::input::Key::Down,
                 WinitKey::Named(NamedKey::Enter) => mikui_core::input::Key::Enter,
                 WinitKey::Named(NamedKey::Backspace) => mikui_core::input::Key::Backspace,
-                WinitKey::Named(NamedKey::Space) => mikui_core::input::Key::Char(' '),
+                // `Key::Char(' ')` would also reach Dropdown/Select's own
+                // `" "`-confirms check via `as_str()`, but
+                // `Key::is_activation()` only matches `Key::Space` — use
+                // the real variant so a confirmed `KeyOutcome` reports it.
+                WinitKey::Named(NamedKey::Space) => mikui_core::input::Key::Space,
                 WinitKey::Character(s) => match s.chars().next() {
                     Some(c) if s.chars().count() == 1 => mikui_core::input::Key::Char(c),
                     _ => return,
@@ -2303,6 +2307,18 @@ mod tests {
         demo.open();
         demo.handle_key(mikui_core::input::Key::Escape);
         assert!(!demo.is_open());
+        assert_eq!(demo.stack.len(), 0);
+    }
+
+    #[test]
+    fn composed_demo_space_confirms_and_closes_a_dropdown() {
+        let mut demo = ComposedDemo::new();
+        demo.open();
+        demo.handle_key(mikui_core::input::Key::Space);
+        assert!(
+            !demo.is_open(),
+            "Key::Space must confirm Dropdown, same as Key::Enter"
+        );
         assert_eq!(demo.stack.len(), 0);
     }
 
