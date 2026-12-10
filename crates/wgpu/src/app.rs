@@ -2282,7 +2282,10 @@ impl WgpuApp {
         // `update_armed_node`.
         let armed_changed = self.update_armed_node();
         let drag_ended = self.end_scroll_thumb_drag();
-        self.blur_focused_text_field() || drag_ended || armed_changed
+        // #580/#598: Escape also cancels an in-progress `Slider` drag,
+        // same as the scrollbar-thumb drag just above.
+        let slider_drag_ended = self.end_slider_drag();
+        self.blur_focused_text_field() || drag_ended || slider_drag_ended || armed_changed
     }
 
     /// Cancel an in-progress keyboard Enter/Space activation press, if
@@ -8603,6 +8606,100 @@ mod tests {
             props["value"],
             serde_json::json!(3.0),
             "a disabled slider's value must not move on press"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn escape_cancels_an_in_progress_slider_drag() {
+        // #580/#598 review: `apply_escape_press` already cancelled an
+        // in-progress scroll-thumb drag; a slider drag needs the exact
+        // same cancellation so a later stray release can't resolve
+        // against a drag Escape was supposed to have ended.
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).value(0.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        assert!(app.slider_drag.is_some(), "the press must begin a drag");
+
+        assert!(
+            app.apply_escape_press(),
+            "Escape must report a change when it cancels an in-progress slider drag"
+        );
+        assert!(
+            app.slider_drag.is_none(),
+            "Escape must clear the in-progress slider drag"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dragging_a_slider_does_not_blur_a_focused_text_field() {
+        // #580/#598 review: `begin_slider_drag`/`end_slider_drag` sit
+        // *before* `handle_mouse_press`/`handle_mouse_release`'s own
+        // text-field blur/focus-sync logic, mirroring
+        // `begin_scroll_thumb_drag`/`end_scroll_thumb_drag`'s identical
+        // early return (see `handle_mouse_release`'s own "ending a drag
+        // is not a click" doc). This is deliberate, not an oversight: a
+        // `Slider` deliberately sits outside `WgpuApp`'s focus order
+        // entirely (same tier as a `ScrollArea`'s scrollbar thumb, never
+        // Button/TextField — see this PR's own body), so dragging one
+        // must not disturb unrelated focus any more than scrolling does.
+        use mikui_core::components::{Mikui as CoreMikui, Slider, TextField};
+
+        let core = CoreMikui::new()
+            .child(TextField::new("hi"))
+            .child(Slider::new().min(0.0).max(10.0).value(0.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .focus_text_field(field);
+        app.focused_node = Some(field);
+        app.rebuild_scene_from_tree();
+
+        let slider_hit = *app
+            .hit_tests
+            .iter()
+            .find(|h| h.node != field)
+            .expect("the slider must also produce a hit-test entry");
+        let press = crate::types::Point::new(
+            slider_hit.rect.origin.x + slider_hit.rect.size.width / 2.0,
+            slider_hit.rect.origin.y + slider_hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(
+            core_ref.tree().focused_text_field(),
+            Some(field),
+            "pressing and releasing on a slider must leave an unrelated \
+             focused text field focused, matching ScrollArea's own \
+             thumb-drag precedent"
+        );
+        assert_eq!(
+            app.focused_node,
+            Some(field),
+            "the Tab-focus ring must likewise stay put"
         );
     }
 

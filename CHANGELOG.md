@@ -186,18 +186,14 @@ breaking changes can land on minor bumps).
   snapshot. `walker::measure_custom` reserves a fixed
   `SLIDER_WIDTH_PX`/`SLIDER_HEIGHT_PX` box, matching `SegmentedSelect`'s
   own "exact, not approximated" sizing. `bridge::builtins::SliderRenderer`
-  centers a thin `SLIDER_TRACK_HEIGHT_PX` track inside that box (a review
-  catch — the first draft painted the track at the *whole* box's height,
-  the reverse of a thin track under a larger thumb, and overflowed the
-  hit rect into neighbouring rows), so the registered hit rect lands
-  exactly on the measured box.
+  centers a thin `SLIDER_TRACK_HEIGHT_PX` track inside that box (a thin
+  track under a larger thumb, not a track as tall as the whole hit box),
+  so the registered hit rect lands exactly on the measured box.
 - **`Slider` real press-and-hold drag also shipped on `mikui-web`'s
-  canvas mode (#580/#598 review follow-up).** `CanvasApp` already had a
-  press-and-hold drag precedent for `TextField` selection
-  (`text_field_drag`/`drag_pointer_id`, #446) — a first draft of this PR
-  assumed no such precedent existed for any gesture and left canvas-mode
-  `Slider` as click-to-position-only; it actually generalizes cleanly.
-  New `CanvasApp::slider_drag: Option<NodeId>`, mutually exclusive with
+  canvas mode.** `CanvasApp` already had a press-and-hold drag
+  precedent for `TextField` selection (`text_field_drag`/
+  `drag_pointer_id`, #446) that `Slider` generalizes cleanly onto. New
+  `CanvasApp::slider_drag: Option<NodeId>`, mutually exclusive with
   `text_field_drag` by construction (`on_pointer_down` only tries a
   slider drag when the press didn't land on a `TextField`), sharing the
   same `drag_pointer_id` capture/release and the same Escape-cancels and
@@ -230,16 +226,14 @@ breaking changes can land on minor bumps).
   mode has no tree-driven re-render yet (`Mikui::run`'s own module doc:
   "full re-render is a Sprint 5+ follow-up") — so each option's
   `onclick` updates every sibling's `aria-checked` directly, rather
-  than relying on a redraw that doesn't happen yet. **Review follow-up
-  correction:** an earlier draft of this entry claimed this alone made
-  the selection "visibly move" — `aria-checked` is accessibility-tree
-  only and paints nothing on a plain `<button>` (unlike `.toggle`'s
-  native checkbox, which *is* its own visual indicator). `styles.css`
-  now also carries an opt-in `.segmented-select`/`.segmented-select-
-  option[aria-checked="true"]` rule (shadcn/Radix's own muted-track,
-  lifted-active-segment `TabsList`/`ToggleGroup` look), so the fix's
-  DOM-attribute correctness and the control's actual visible appearance
-  are now both true, not just the former.
+  than relying on a redraw that doesn't happen yet. `aria-checked` alone
+  is accessibility-tree only and paints nothing on a plain `<button>`
+  (unlike `.toggle`'s native checkbox, which *is* its own visual
+  indicator), so `styles.css` also carries an opt-in `.segmented-select`/
+  `.segmented-select-option[aria-checked="true"]` rule (shadcn/Radix's
+  own muted-track, lifted-active-segment `TabsList`/`ToggleGroup` look),
+  so the selection is now both correct in the accessibility tree and
+  visibly distinguishable to a sighted user.
 - **`Slider`/`SegmentedSelect` finished on `mikui-console` (#580/#598).**
   New `ConsoleSlider`/`ConsoleSegmentedSelect` projections and
   `Line::Slider`/`Line::SegmentedSelect` rows, same shape as `ConsoleToggle`/
