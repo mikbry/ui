@@ -32,7 +32,7 @@ def main():
     root = app.root()
 
     header = app.view_child(root, "border-b")
-    app.text_child(header, "miklabs/ui Python Example",
+    app.text_child(header, "Mik/ui Python Example",
                    mikui.TEXT_HEADING_2, "text-xl font-semibold")
     app.text_child(header, "Python bindings for mikui",
                    mikui.TEXT_CAPTION, "text-sm text-muted-foreground")
