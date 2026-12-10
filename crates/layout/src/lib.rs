@@ -17,7 +17,8 @@
 //! A from-scratch flex algorithm (row/column, wrap, grow/shrink,
 //! justify/align, gap, min/max) over the token set `mikui-runtime`'s class
 //! parser already resolves: `flex`, `flex-col`, `flex-wrap`, `flex-1`,
-//! `items-center`, `justify-between`/`justify-center`, `gap-*`/`space-x-*`/
+//! `items-center`, `justify-between`/`justify-center`/`justify-around`/
+//! `justify-evenly` (#295), `gap-*`/`space-x-*`/
 //! `space-y-*`, padding/margin tokens, `container`/`max-w-4xl`/`h-16`/
 //! `h-auto`, and `hidden`. See [`flex`]'s module docs for the algorithm
 //! itself and the correctness tolerances/gaps it names explicitly.
@@ -1873,5 +1874,124 @@ mod tests {
              past it — a padding-blind floor (32px) would let it shrink all \
              the way down to there instead: got {wrapper_rect:?}"
         );
+    }
+
+    #[test]
+    fn row_justify_around_distributes_equal_space_around_each_child() {
+        // #295: CSS space-around — each child gets equal space on both
+        // sides, so the gap *between* children ends up twice the gap at
+        // the row's own edges. Two 100px (`w-25`) children in a 300px row
+        // leave 100px of remaining space: 25px at each edge, 50px between.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex justify-around").unwrap();
+        let first = tree.push_view(row, "w-25").unwrap();
+        let second = tree.push_view(row, "w-25").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(300.0, 600.0), &measure);
+
+        let first_rect = result.get(first).unwrap();
+        let second_rect = result.get(second).unwrap();
+        let leading = first_rect.origin.x;
+        let between = second_rect.origin.x - first_rect.right();
+        let trailing = 300.0 - second_rect.right();
+
+        assert!((leading - 25.0).abs() < 0.01, "got {leading}");
+        assert!((trailing - 25.0).abs() < 0.01, "got {trailing}");
+        assert!(
+            (between - 50.0).abs() < 0.01,
+            "space between two children must be twice the edge space: got {between}"
+        );
+    }
+
+    #[test]
+    fn row_justify_evenly_distributes_equal_space_between_every_gap() {
+        // #295: CSS space-evenly — every gap, including the two edges, is
+        // equal. Two 100px (`w-25`) children in a 300px row leave 100px of
+        // remaining space split into three equal 33.33px gaps.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let row = tree.push_view(root, "flex justify-evenly").unwrap();
+        let first = tree.push_view(row, "w-25").unwrap();
+        let second = tree.push_view(row, "w-25").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(300.0, 600.0), &measure);
+
+        let first_rect = result.get(first).unwrap();
+        let second_rect = result.get(second).unwrap();
+        let leading = first_rect.origin.x;
+        let between = second_rect.origin.x - first_rect.right();
+        let trailing = 300.0 - second_rect.right();
+
+        for (name, gap) in [
+            ("leading", leading),
+            ("between", between),
+            ("trailing", trailing),
+        ] {
+            assert!(
+                (gap - 100.0 / 3.0).abs() < 0.01,
+                "{name} gap must equal the other two: got {gap}"
+            );
+        }
+    }
+
+    #[test]
+    fn column_justify_around_distributes_equal_space_around_each_child() {
+        // #295: the column (main-axis height) analogue of the row test
+        // above. Two 100px (`h-25`) children in a 300px (`h-75`) column
+        // leave 100px of remaining space: 25px at each edge, 50px between.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let column = tree
+            .push_view(root, "flex flex-col justify-around h-75")
+            .unwrap();
+        let first = tree.push_view(column, "h-25").unwrap();
+        let second = tree.push_view(column, "h-25").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(400.0, 600.0), &measure);
+
+        let first_rect = result.get(first).unwrap();
+        let second_rect = result.get(second).unwrap();
+        let leading = first_rect.origin.y;
+        let between = second_rect.origin.y - first_rect.bottom();
+        let trailing = 300.0 - second_rect.bottom();
+
+        assert!((leading - 25.0).abs() < 0.01, "got {leading}");
+        assert!((trailing - 25.0).abs() < 0.01, "got {trailing}");
+        assert!(
+            (between - 50.0).abs() < 0.01,
+            "space between two children must be twice the edge space: got {between}"
+        );
+    }
+
+    #[test]
+    fn column_justify_evenly_distributes_equal_space_between_every_gap() {
+        // #295: the column analogue of the row evenly test above.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let column = tree
+            .push_view(root, "flex flex-col justify-evenly h-75")
+            .unwrap();
+        let first = tree.push_view(column, "h-25").unwrap();
+        let second = tree.push_view(column, "h-25").unwrap();
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(400.0, 600.0), &measure);
+
+        let first_rect = result.get(first).unwrap();
+        let second_rect = result.get(second).unwrap();
+        let leading = first_rect.origin.y;
+        let between = second_rect.origin.y - first_rect.bottom();
+        let trailing = 300.0 - second_rect.bottom();
+
+        for (name, gap) in [
+            ("leading", leading),
+            ("between", between),
+            ("trailing", trailing),
+        ] {
+            assert!(
+                (gap - 100.0 / 3.0).abs() < 0.01,
+                "{name} gap must equal the other two: got {gap}"
+            );
+        }
     }
 }

@@ -317,6 +317,13 @@ enum Justify {
     Start,
     Center,
     Between,
+    /// `justify-around` (#295): CSS space-around — every child gets equal
+    /// space on both sides, so the gap between children ends up twice the
+    /// gap at the row/column's own edges.
+    Around,
+    /// `justify-evenly` (#295): CSS space-evenly — every gap, including the
+    /// two edges, is equal.
+    Evenly,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +349,10 @@ fn justify(style: &ResolvedStyle) -> Justify {
         Justify::Center
     } else if style.justify_between {
         Justify::Between
+    } else if style.justify_around {
+        Justify::Around
+    } else if style.justify_evenly {
+        Justify::Evenly
     } else {
         Justify::Start
     }
@@ -1475,6 +1486,16 @@ fn layout_column_children(
                     extra_gap = leftover / (plans.len() - 1) as f32;
                 }
                 Justify::Between => {}
+                Justify::Around => {
+                    let n = plans.len() as f32;
+                    leading_offset = leftover / (2.0 * n);
+                    extra_gap = leftover / n;
+                }
+                Justify::Evenly => {
+                    let denom = plans.len() as f32 + 1.0;
+                    leading_offset = leftover / denom;
+                    extra_gap = leftover / denom;
+                }
             }
         }
     }
@@ -1666,6 +1687,16 @@ fn layout_row_children(
                 (0.0, remaining.max(0.0) / (line.len() - 1) as f32)
             }
             Justify::Between => (0.0, 0.0),
+            Justify::Around => {
+                let n = line.len() as f32;
+                let space = remaining.max(0.0);
+                (space / (2.0 * n), space / n)
+            }
+            Justify::Evenly => {
+                let denom = line.len() as f32 + 1.0;
+                let gap = remaining.max(0.0) / denom;
+                (gap, gap)
+            }
         };
 
         let mut cursor_x = leading_x;
