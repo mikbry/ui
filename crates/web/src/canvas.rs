@@ -2006,6 +2006,21 @@ impl CanvasApp {
     /// doc warns a stale `InputRouter::key_ownership` entry would
     /// otherwise replay wrong on a release that never arrives.
     fn on_key_up(&mut self, event: &web_sys::KeyboardEvent) {
+        // Review round 13, #385: only redraws when the release actually
+        // changed something visible — `is_open()` toggling is the only
+        // way one could (`route_modifiers_changed` just latches
+        // `shift_held`, a field `render()` never reads; neither of
+        // `route_keyboard`'s own two reachable release branches —
+        // `swallowed_keys.remove`'s own bookkeeping, or `InputRouter`'s
+        // release-side `outcome` — ever returns a `click`, since every
+        // `click`-producing branch in that function requires `pressed`).
+        // Every mounted `CanvasApp` runs this on every `keyup` the
+        // canvas receives, including releasing a modifier key mid-type
+        // — unconditionally rebuilding and submitting a GPU frame here
+        // cost ordinary typing an extra full render per keystroke
+        // release, same waste class as review round 12's own scroll
+        // listener.
+        let was_open = self.confirm_dialog.is_open();
         self.confirm_dialog
             .route_modifiers_changed(event.shift_key());
         let dialog_outcome = self
@@ -2014,7 +2029,9 @@ impl CanvasApp {
         if dialog_outcome.routed.is_consumed() {
             event.prevent_default();
         }
-        self.rebuild_and_render();
+        if self.confirm_dialog.is_open() != was_open {
+            self.rebuild_and_render();
+        }
     }
 
     /// DOM `blur` entry point (#372): the canvas itself losing real DOM
