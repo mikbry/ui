@@ -2914,8 +2914,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   UNSUPPORTED  wgpu/light/button-focus-target/text — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
   PASS  wgpu/light/card/fill
   FAIL  wgpu/light/card/border — conformance_snapshot Rgba { r: 0, g: 0, b: 0, a: 31 } vs shadcn/ui oracle Rgba { r: 229, g: 229, b: 229, a: 255 }
+  PASS  wgpu/light/card-title/text
   PASS  wgpu/light/card-title/font-size
+  PASS  wgpu/light/card-description/text
   PASS  wgpu/light/card-description/font-size
+  PASS  wgpu/light/card-content/text
   PASS  wgpu/light/card-content/font-size
   PASS  wgpu/light/input-default/text
   PASS  wgpu/light/input-default/border
@@ -2965,8 +2968,11 @@ shadcn-ui shadcn-ui/ui@0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4 (examples/shadcn
   UNSUPPORTED  wgpu/dark/button-focus-target/text — render_button paints no focus: color override at all — only a focus ring, outside ResolvedTheme's own fields (see conformance.rs's "Interaction state" doc section) — so there is nothing for conformance_snapshot to extract and compare against shadcn's real focus-visible:border-ring switch here (#589)
   FAIL  wgpu/dark/card/fill — conformance_snapshot Rgba { r: 23, g: 23, b: 23, a: 235 } vs shadcn/ui oracle Rgba { r: 23, g: 23, b: 23, a: 255 }
   FAIL  wgpu/dark/card/border — conformance_snapshot Rgba { r: 255, g: 255, b: 255, a: 20 } vs shadcn/ui oracle Rgba { r: 255, g: 255, b: 255, a: 26 }
+  PASS  wgpu/dark/card-title/text
   PASS  wgpu/dark/card-title/font-size
+  PASS  wgpu/dark/card-description/text
   PASS  wgpu/dark/card-description/font-size
+  PASS  wgpu/dark/card-content/text
   PASS  wgpu/dark/card-content/font-size
   PASS  wgpu/dark/input-default/text
   PASS  wgpu/dark/input-default/border

@@ -501,6 +501,196 @@ mod tests {
     }
 
     #[test]
+    fn conformance_snapshot_dims_a_disabled_buttons_colors_against_a_card_ancestor_backdrop() {
+        let app = Mikui::new().child(Card::new().child(Button::new("Disabled").disabled(true)));
+        let text_system = BitmapTextSystem::new();
+        // `WgpuTheme::dark()`, not `::default()`/`::light()`: light's own
+        // `card_fill` happens to equal `surface` exactly (both pinned to
+        // the same token), which would make this test pass vacuously —
+        // dark's own 0.92-alpha `card_fill` (the HUD-panel translucency
+        // choice `wgpu_known_gaps` already tracks) genuinely composites
+        // to a different color than the bare page.
+        let theme = WgpuTheme::dark();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let style = theme.button_style(
+            map_button_variant(mikui_runtime::ButtonVariant::Primary),
+            ButtonSize::Default,
+        );
+        let page_backdrop = seed_ambient_background(&theme, None);
+        let card_backdrop = card_ambient_background(&theme, page_backdrop, BlendSpace::Linear);
+        let expected_fill = crate::components::disabled_dim(
+            style.idle_fill,
+            card_backdrop,
+            card_backdrop,
+            BlendSpace::Linear,
+        );
+        let page_only_fill = crate::components::disabled_dim(
+            style.idle_fill,
+            page_backdrop,
+            page_backdrop,
+            BlendSpace::Linear,
+        );
+        assert_ne!(
+            expected_fill, page_only_fill,
+            "the fixture must actually push a different ambient background once nested in \
+             a Card, or the assertion below would pass vacuously even if the Card's own \
+             backdrop were never tracked at all"
+        );
+
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "Disabled" {
+                    found = node.theme;
+                }
+            }
+        });
+        let resolved = found.expect("Disabled button node must have theme attached");
+        assert_eq!(
+            resolved.fill,
+            Some(to_rgba(expected_fill)),
+            "a disabled Button nested inside a Card must dim against the Card's own \
+             tracked ambient backdrop, not the bare page's"
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_restores_ambient_background_after_visiting_a_cards_subtree() {
+        let app = Mikui::new()
+            .child(Card::new().child(CoreText::new("inside")))
+            .child(Button::new("Disabled").disabled(true));
+        let text_system = BitmapTextSystem::new();
+        // dark, not light/default, for the same reason as the Card-nested
+        // test above: light's own card_fill coincides with surface, which
+        // would make the "would leak" assertion below pass vacuously.
+        let theme = WgpuTheme::dark();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let style = theme.button_style(
+            map_button_variant(mikui_runtime::ButtonVariant::Primary),
+            ButtonSize::Default,
+        );
+        let page_backdrop = seed_ambient_background(&theme, None);
+        let expected_fill = crate::components::disabled_dim(
+            style.idle_fill,
+            page_backdrop,
+            page_backdrop,
+            BlendSpace::Linear,
+        );
+        let card_backdrop = card_ambient_background(&theme, page_backdrop, BlendSpace::Linear);
+        let wrong_fill_if_leaked = crate::components::disabled_dim(
+            style.idle_fill,
+            card_backdrop,
+            card_backdrop,
+            BlendSpace::Linear,
+        );
+        assert_ne!(
+            expected_fill, wrong_fill_if_leaked,
+            "the preceding Card sibling must actually push a different ambient background, \
+             or this test couldn't tell a real restoration bug from a passing one"
+        );
+
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "Disabled" {
+                    found = node.theme;
+                }
+            }
+        });
+        let resolved = found.expect("Disabled button node must have theme attached");
+        assert_eq!(
+            resolved.fill,
+            Some(to_rgba(expected_fill)),
+            "visiting the preceding Card's own subtree must not leak its ambient \
+             background into this later sibling — visit_node must restore the ambient \
+             state it saved before recursing into each child"
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_dims_a_disabled_buttons_colors_against_a_custom_srgb_direct_backdrop() {
+        let app = Mikui::new().child(
+            Button::new("Disabled")
+                .variant(ButtonVariant::Destructive)
+                .disabled(true),
+        );
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+        let custom_backdrop = Color {
+            r: 0.2,
+            g: 0.4,
+            b: 0.6,
+            a: 1.0,
+        };
+        let interaction = ConformanceInteractionState {
+            root_backdrop: Some(custom_backdrop),
+            blend_space: BlendSpace::SrgbDirect,
+            ..ConformanceInteractionState::default()
+        };
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            interaction,
+        );
+
+        let style = theme.button_style(
+            map_button_variant(mikui_runtime::ButtonVariant::Destructive),
+            ButtonSize::Default,
+        );
+        let expected_fill_srgb = crate::components::disabled_dim(
+            style.idle_fill,
+            custom_backdrop,
+            custom_backdrop,
+            BlendSpace::SrgbDirect,
+        );
+        let expected_fill_linear = crate::components::disabled_dim(
+            style.idle_fill,
+            custom_backdrop,
+            custom_backdrop,
+            BlendSpace::Linear,
+        );
+        assert_ne!(
+            expected_fill_srgb, expected_fill_linear,
+            "Destructive's own idle_fill must have fractional alpha, or this assertion \
+             below would pass vacuously no matter which BlendSpace the \
+             ConformanceInteractionState actually requested"
+        );
+
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "Disabled" {
+                    found = node.theme;
+                }
+            }
+        });
+        let resolved = found.expect("Disabled button node must have theme attached");
+        assert_eq!(
+            resolved.fill,
+            Some(to_rgba(expected_fill_srgb)),
+            "conformance_snapshot must honor the caller's own root_backdrop/blend_space, \
+             not fall back to seed_ambient_background's guessed tokens.surface or \
+             BlendSpace::Linear"
+        );
+    }
+
+    #[test]
     fn conformance_snapshot_attaches_idle_card_colors() {
         let app = sample_app();
         let text_system = BitmapTextSystem::new();

@@ -721,6 +721,11 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
         shadcn_rgba_button("card", "borderTopColor"),
     ));
 
+    cases.push(color_case(
+        id("card-title/text"),
+        card_title_theme.text.expect("Text node has a color"),
+        shadcn_rgba_button("card-title", "color"),
+    ));
     cases.push(font_size_case(
         id("card-title/font-size"),
         card_title_theme
@@ -728,12 +733,22 @@ fn wgpu_cases_for_theme(theme_name: &str, theme: &WgpuTheme) -> Vec<CaseResult> 
             .expect("Text node has a font size"),
         shadcn_px_button("card-title", "fontSize"),
     ));
+    cases.push(color_case(
+        id("card-description/text"),
+        card_description_theme.text.expect("Text node has a color"),
+        shadcn_rgba_button("card-description", "color"),
+    ));
     cases.push(font_size_case(
         id("card-description/font-size"),
         card_description_theme
             .font_size_px
             .expect("Text node has a font size"),
         shadcn_px_button("card-description", "fontSize"),
+    ));
+    cases.push(color_case(
+        id("card-content/text"),
+        card_content_theme.text.expect("Text node has a color"),
+        shadcn_rgba_button("card-content", "color"),
     ));
     cases.push(font_size_case(
         id("card-content/font-size"),
