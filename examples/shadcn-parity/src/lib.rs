@@ -389,15 +389,13 @@ pub fn badges(harness: bool) -> View {
 /// components::Toggle`'s own optional label is still set here so
 /// `mikui-console`'s flat `[x] label` rendering has something to show.
 ///
-/// "Enabled" rather than the shorter "On": `measure_custom`'s `"toggle"`
-/// arm reserves `label.chars().count() * TOGGLE_LABEL_FONT_SIZE_PX * 0.6`px
-/// for the label, a flat per-glyph average that undershoots Lato's actual
-/// advance width for some short strings (confirmed empirically — "On"
-/// specifically renders a hair wider than its own 2-char reservation,
-/// landing in `slug_text`'s box-too-narrow ellipsis fallback). A label a
-/// little longer than two characters keeps this row inside the
-/// approximation's margin without touching that shared, separately-tested
-/// formula.
+/// Uses the plain "On" (#637 review): `measure_custom`'s `"toggle"` arm
+/// and `components::toggle_with_label` both now reserve/paint this label
+/// against its real, glyph-measured width (`components::
+/// measure_label_width`) rather than a flat per-glyph average that used
+/// to undershoot Lato's actual advance width for short strings like this
+/// one — this row exercises that fix end to end instead of dodging it
+/// with a longer label.
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 pub fn toggles(harness: bool) -> View {
     // `mt-6` = `mikui.css`'s `.parity-toggle-row { margin-top: 1.5rem }`.
@@ -414,7 +412,7 @@ pub fn toggles(harness: bool) -> View {
         )
         .child(
             Toggle::new()
-                .label("Enabled")
+                .label("On")
                 .checked(true)
                 .class(harness_class("parity-toggle", harness)),
         )

@@ -646,8 +646,15 @@ pub mod builtins {
             } else {
                 style
             };
-            let regions =
-                crate::components::toggle_with_label(ctx.scene, rect, checked, label, &style);
+            let regions = crate::components::toggle_with_label(
+                ctx.scene,
+                rect,
+                checked,
+                label,
+                &style,
+                ctx.text_system,
+                ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+            );
 
             ctx.hits.push(HitTestEntry {
                 rect: regions.hit_rect,

@@ -926,10 +926,23 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
             let label_width = if label.is_empty() {
                 0.0
             } else {
+                // #637 review: real glyph measurement, against the same
+                // `text_system`/`slug_font_id` `ToggleRenderer::render`
+                // paints this label with (`FontWeight::Regular` resolves
+                // to `self.slug_font_id` the same way `ctx.slug_font_id`
+                // does there) — not a flat per-glyph average, which
+                // undershot the bundled Lato font badly enough that an
+                // ordinary label like "On" underflowed the render path's
+                // own ellipsis-fallback threshold.
+                let label_style = self.theme.toggle().label_style;
                 crate::components::TOGGLE_LABEL_GAP_PX
-                    + label.chars().count() as f32
-                        * crate::components::TOGGLE_LABEL_FONT_SIZE_PX
-                        * 0.6
+                    + crate::components::measure_label_width(
+                        self.text_system,
+                        self.slug_font_id.unwrap_or(FontId::BITMAP),
+                        label_style.font_size_px,
+                        label_style.line_height_px,
+                        label,
+                    )
             };
             let track_width = props
                 .get("width")
@@ -4395,6 +4408,88 @@ mod tests {
         let badge =
             measure.measure_custom("badge", &serde_json::json!({ "label": "x" }), &style, None);
         assert_eq!(badge.size.width, 80.0);
+    }
+
+    /// #637 review: `measure_custom`'s `"toggle"` arm and
+    /// `components::toggle_with_label` both used to size the label purely
+    /// from `chars().count() * font_size_px * 0.6` — a flat per-glyph
+    /// average that undershoots the bundled Lato font's real advance
+    /// widths. "On" at 13px/0.6 reserved only 15.6px, narrower than
+    /// Lato's own advance for those two glyphs, so the real tessellation
+    /// pass's `max_width_px` clip (`slug_text::expand_slug_text`,
+    /// constrained to the painted `Text` primitive's own rect width)
+    /// ellipsized/truncated it despite the row having ample space. Drives
+    /// the real `WgpuLeafMeasure`/render path end to end (not a mock
+    /// measurer, and not the formula directly) with a real Lato
+    /// `CompositeTextSystem` — the toggle's painted label `Text`
+    /// primitive, once run through the real tessellation pipeline, must
+    /// keep both of "On"'s glyphs as Slug glyphs with zero bitmap/ellipsis
+    /// fallback.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+    #[test]
+    fn toggle_label_survives_real_tessellation_without_ellipsis_fallback() {
+        use mikui_core::components::{Mikui as CoreMikui, Toggle};
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+
+        let core = CoreMikui::new().child(Toggle::new().label("On").checked(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let label = text_primitives(&out.scene)
+            .into_iter()
+            .find(|t| t.content == "On")
+            .expect("toggle label text primitive present")
+            .clone();
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let expanded = crate::slug_text::expand_slug_text(
+            &[Primitive::Text(label)],
+            Some(font_id),
+            None,
+            None,
+            &text_system,
+            &mut cache,
+        );
+        let slug_glyphs = expanded
+            .iter()
+            .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
+            .count();
+        assert_eq!(
+            slug_glyphs, 2,
+            "both of \"On\"'s glyphs must survive as Slug glyphs — fewer \
+             means the painted box was too narrow and the real tessellation \
+             pass ellipsized/truncated it, exactly the #637 bug"
+        );
+        assert!(
+            !expanded
+                .iter()
+                .any(|p| matches!(p, Primitive::Text(t) if t.content == "On")),
+            "\"On\" must not survive as an unexpanded bitmap Text primitive"
+        );
     }
 
     /// Review finding reproduction: a real `flex` row walk (not just the

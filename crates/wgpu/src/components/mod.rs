@@ -133,7 +133,6 @@ pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
 };
 pub use toast::{toast_history, toast_stack};
-pub use toggle::{
-    toggle, toggle_with_label, ToggleRegions, TOGGLE_LABEL_FONT_SIZE_PX, TOGGLE_LABEL_GAP_PX,
-};
+pub(crate) use toggle::measure_label_width;
+pub use toggle::{toggle, toggle_with_label, ToggleRegions, TOGGLE_LABEL_GAP_PX};
 pub use tooltip::{tooltip, tooltip_rect, TooltipPlacement, TOOLTIP_GAP_PX};
