@@ -296,6 +296,9 @@ real multithreaded runtime exists.
 
 ## 📊 Comparison
 
+Operative lines only for each side — `#include`s and the `main()`/error-handling
+wrapper are assumed around both:
+
 ### Qt
 
 ```cpp
@@ -304,29 +307,22 @@ QWidget window;
 QPushButton *button = new QPushButton("Click me", &window);
 QObject::connect(button, &QPushButton::clicked, []() { qDebug() << "Clicked!"; });
 window.show();
-return app.exec();
+app.exec();
 ```
 
 ### Mik/ui
 
 ```cpp
-#include "mikui.hpp"
-
-int main() {
-    try {
-        auto app = mikui::createApp();
-        auto on_click = app->registerCallback([]() { std::cout << "Clicked!\n"; });
-        app->buttonChild(app->root(), "Click me",
-                         mikui::ButtonVariant::Primary, "px-4 py-2 rounded-lg",
-                         on_click);
-        app->runConsole();
-    } catch (const mikui::MikuiException& e) {
-        std::cerr << e.what() << "\n";
-    }
-}
+auto app = mikui::createApp();
+auto on_click = app->registerCallback([]() { std::cout << "Clicked!\n"; });
+app->buttonChild(app->root(), "Click me",
+                 mikui::ButtonVariant::Primary, "px-4 py-2 rounded-lg",
+                 on_click);
+app->runConsole();
 ```
 
-✅ Fewer lines, declarative, and styled with utilities.
+✅ Declarative parent-child wiring and utility-class styling (`px-4 py-2 rounded-lg`)
+in one call — no separate widget-reparenting or `show()` step.
 
 ---
 
