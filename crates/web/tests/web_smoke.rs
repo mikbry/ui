@@ -78,8 +78,7 @@ fn text_field_lowers_into_runtime_with_its_props() {
             .placeholder("Email")
             .disabled(false)
             .invalid(true)
-            .html_id("email-field")
-            .name("email"),
+            .id("email-field"),
     );
 
     let mut fields = 0;
@@ -90,11 +89,10 @@ fn text_field_lowers_into_runtime_with_its_props() {
             assert_eq!(f.placeholder, "Email");
             assert!(!f.disabled);
             assert!(f.invalid);
-            // #405: the HTML `id`/`name` attributes `mikui-web` sets on the
-            // rendered `<input>` (see `text_field_renders_id_and_name_attributes`
+            // #405/#564: the HTML `id` attribute `mikui-web` sets on the
+            // rendered `<input>` (see `text_field_renders_id_attribute`
             // in `tests/text_field_attrs.rs` for the actual DOM assertion).
             assert_eq!(f.id.as_deref(), Some("email-field"));
-            assert_eq!(f.name.as_deref(), Some("email"));
         }
     }
     assert_eq!(fields, 1);

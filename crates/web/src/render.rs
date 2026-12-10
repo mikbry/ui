@@ -500,15 +500,11 @@ fn render_text_field(
     input.set_placeholder(&field.placeholder);
     input.set_disabled(field.disabled);
 
-    // #405: `id`/`name` are how a `<label for="...">` associates with this
-    // field and how autofill/test automation targets it — no-op (attribute
-    // left unset) when absent, matching every other optional field above.
+    // #405: `id` is how a `<label for="...">` associates with this field
+    // and how autofill/test automation targets it — no-op (attribute left
+    // unset) when absent, matching every other optional field above.
     if let Some(id) = &field.id {
         input.set_id(id);
-    }
-    if let Some(name) = &field.name {
-        let html: &web_sys::HtmlElement = input.dyn_ref().unwrap();
-        html.set_attribute("name", name)?;
     }
 
     // #329: restore the supplied `caret`/`anchor`, not just `value` —

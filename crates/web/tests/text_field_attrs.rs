@@ -1,11 +1,11 @@
 #![cfg(target_arch = "wasm32")]
-//! Browser regression test for #405.
+//! Browser regression test for #405/#564.
 //!
-//! `mikui-web`'s `render_text_field` used to never set an `id`/`name`
-//! attribute on the native `<input>` it creates — there was no way to ask
-//! it to, since `TextFieldProps` carried no such fields. This mounts a
-//! `TextField` built with `.html_id(...)`/`.name(...)` and asserts the
-//! rendered `<input>` actually carries both HTML attributes.
+//! `mikui-web`'s `render_text_field` used to never set an `id` attribute
+//! on the native `<input>` it creates — there was no way to ask it to,
+//! since `TextFieldProps` carried no such field. This mounts a
+//! `TextField` built with `.id(...)` and asserts the rendered `<input>`
+//! actually carries the HTML attribute.
 //!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
@@ -21,8 +21,8 @@ use wasm_bindgen_test::*;
 wasm_bindgen_test_configure!(run_in_browser);
 
 #[wasm_bindgen_test]
-fn text_field_renders_id_and_name_attributes() {
-    let core = CoreMikui::new().child(TextField::new("hi").html_id("email-field").name("email"));
+fn text_field_renders_id_attribute() {
+    let core = CoreMikui::new().child(TextField::new("hi").id("email-field"));
     let (tree, _unused_registry) = core.into_parts();
     let tree_rc = Rc::new(RefCell::new(tree));
 
@@ -45,11 +45,10 @@ fn text_field_renders_id_and_name_attributes() {
         .expect("input is an HtmlInputElement");
 
     assert_eq!(input.id(), "email-field");
-    assert_eq!(input.get_attribute("name"), Some("email".to_string()));
 }
 
 #[wasm_bindgen_test]
-fn text_field_without_id_or_name_renders_neither_attribute() {
+fn text_field_without_id_renders_no_id_attribute() {
     let core = CoreMikui::new().child(TextField::new("hi"));
     let (tree, _unused_registry) = core.into_parts();
     let tree_rc = Rc::new(RefCell::new(tree));
@@ -73,5 +72,4 @@ fn text_field_without_id_or_name_renders_neither_attribute() {
         .expect("input is an HtmlInputElement");
 
     assert_eq!(input.id(), "");
-    assert_eq!(input.get_attribute("name"), None);
 }
