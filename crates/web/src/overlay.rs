@@ -70,15 +70,21 @@ pub fn from_dom_key_str(key: &str) -> Option<Key> {
 mod tests {
     use super::*;
     use mikui_core::geometry::{Point, Rect, Size};
-    use mikui_core::headless::Dropdown;
+    use mikui_core::headless::{Combobox, Dropdown, Select};
     use mikui_core::menu_conformance::{
         run_menu_conformance, MenuFocus, MenuHarness, MenuObservation,
     };
-    use mikui_core::overlay::{OverlayBinding, OverlayStack};
+    use mikui_core::overlay::{OverlayBinding, OverlayMenu, OverlayStack};
     use mikui_runtime::NodeId;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     fn rect() -> Rect {
         Rect::new(Point::new(0.0, 0.0), Size::new(160.0, 32.0))
+    }
+
+    fn trigger() -> NodeId {
+        NodeId::from_raw(99, 0)
     }
 
     #[test]
@@ -117,32 +123,40 @@ mod tests {
 
     /// Web's analog of `mikui-wgpu`'s `DropdownHarness` /
     /// `mikui-console`'s `ConsoleMenuHarness` test — the real
-    /// `OverlayStack` + `OverlayBinding` + `Dropdown` wiring, driven
-    /// through `from_dom_key_str`'s own mapping, satisfies the identical
-    /// shared script. Thin on purpose: every decision (what a key does
-    /// to the menu and the stack together) lives in
-    /// `mikui_core::overlay::OverlayBinding` now, not here. `canvas.rs`
-    /// has no live render/dispatch path for `Dropdown`/`Select`/
-    /// `Combobox` yet — like every backend, it can't (#601) — so this
-    /// proves the contract at the level that's actually buildable today,
-    /// run for real by CI (unlike `canvas.rs`'s own wasm-only suite).
-    struct WebMenuHarness {
+    /// `OverlayStack` + `OverlayBinding` + a composed menu's wiring,
+    /// driven through a `Key` -> DOM string -> [`from_dom_key_str`]
+    /// round trip, satisfies the identical shared script, for every
+    /// composed menu the fixture doc promises it covers. Thin on
+    /// purpose: every decision (what a key does to the menu and the
+    /// stack together) lives in `mikui_core::overlay::OverlayBinding`
+    /// now, not here. `canvas.rs` has no live render/dispatch path for
+    /// `Dropdown`/`Select`/`Combobox` yet — like every backend, it can't
+    /// — so this proves the contract at the level that's actually
+    /// buildable today, run for real by CI (unlike `canvas.rs`'s own
+    /// wasm-only suite).
+    struct WebMenuHarness<M> {
         stack: OverlayStack,
         binding: OverlayBinding,
-        dropdown: Dropdown,
+        menu: M,
         rect: Rect,
-        fired: Vec<usize>,
+        fired: Rc<RefCell<Vec<usize>>>,
         focus: MenuFocus,
         consumed: bool,
     }
 
-    impl MenuHarness for WebMenuHarness {
+    impl<M: OverlayMenu> MenuHarness for WebMenuHarness<M> {
         fn press(&mut self, key: Key) {
-            if !self.dropdown.is_open() {
+            let dom = key
+                .as_str()
+                .expect("menu conformance script only ever sends keys with a DOM string");
+            let key = from_dom_key_str(dom)
+                .expect("from_dom_key_str must round-trip every key this harness receives");
+
+            if !self.menu.is_open() {
                 if key.is_activation() {
                     self.binding
-                        .open(&mut self.stack, &mut self.dropdown, self.rect, vec![]);
-                    self.focus = MenuFocus::Item(self.dropdown.selected_index().unwrap_or(0));
+                        .open(&mut self.stack, &mut self.menu, self.rect, vec![]);
+                    self.focus = MenuFocus::Item(self.menu.selected_index().unwrap_or(0));
                     self.consumed = true;
                 } else {
                     self.consumed = false;
@@ -152,48 +166,84 @@ mod tests {
 
             let outcome = self
                 .binding
-                .handle_key(&mut self.stack, &mut self.dropdown, key);
+                .handle_key(&mut self.stack, &mut self.menu, key);
             self.consumed = outcome.consumed;
-            if let Some(index) = outcome.confirmed {
-                self.fired.push(index);
-            }
             self.focus = match outcome.refocus {
-                Some(_) => MenuFocus::Trigger,
-                None => MenuFocus::Item(self.dropdown.selected_index().unwrap_or(0)),
+                Some(returned_trigger) => {
+                    assert_eq!(
+                        returned_trigger,
+                        trigger(),
+                        "handle_key returned a trigger other than the one this fixture opened with"
+                    );
+                    MenuFocus::Trigger
+                }
+                None => MenuFocus::Item(self.menu.selected_index().unwrap_or(0)),
             };
         }
 
         fn observe(&self) -> MenuObservation {
             MenuObservation {
-                open: self.dropdown.is_open(),
-                highlighted: if self.dropdown.is_open() {
-                    self.dropdown.selected_index()
+                open: self.menu.is_open(),
+                highlighted: if self.menu.is_open() {
+                    self.menu.selected_index()
                 } else {
                     None
                 },
-                fired: self.fired.clone(),
+                fired: self.fired.borrow().clone(),
                 focus: self.focus,
                 consumed: self.consumed,
             }
         }
     }
 
+    fn harness<M>(menu: M, fired: Rc<RefCell<Vec<usize>>>) -> WebMenuHarness<M> {
+        WebMenuHarness {
+            stack: OverlayStack::new(),
+            binding: OverlayBinding::new(NodeId::from_raw(100, 0), trigger()),
+            menu,
+            rect: rect(),
+            fired,
+            focus: MenuFocus::Trigger,
+            consumed: false,
+        }
+    }
+
     #[test]
     fn dropdown_wired_through_overlay_stack_satisfies_the_shared_menu_conformance_script() {
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let fired_for_menu = Rc::clone(&fired);
         let dropdown = Dropdown::builder()
             .item("First")
             .item_disabled("Second")
             .item("Third")
+            .on_select(move |index| fired_for_menu.borrow_mut().push(index))
             .build();
-        let mut harness = WebMenuHarness {
-            stack: OverlayStack::new(),
-            binding: OverlayBinding::new(NodeId::from_raw(100, 0), NodeId::from_raw(99, 0)),
-            dropdown,
-            rect: rect(),
-            fired: Vec::new(),
-            focus: MenuFocus::Trigger,
-            consumed: false,
-        };
-        run_menu_conformance(&mut harness);
+        run_menu_conformance(&mut harness(dropdown, fired));
+    }
+
+    #[test]
+    fn select_wired_through_overlay_stack_satisfies_the_shared_menu_conformance_script() {
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let fired_for_menu = Rc::clone(&fired);
+        let select = Select::builder()
+            .item("First")
+            .item_disabled("Second")
+            .item("Third")
+            .on_select(move |index| fired_for_menu.borrow_mut().push(index))
+            .build();
+        run_menu_conformance(&mut harness(select, fired));
+    }
+
+    #[test]
+    fn combobox_wired_through_overlay_stack_satisfies_the_shared_menu_conformance_script() {
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let fired_for_menu = Rc::clone(&fired);
+        let combobox = Combobox::builder()
+            .item("First")
+            .item_disabled("Second")
+            .item("Third")
+            .on_select(move |index| fired_for_menu.borrow_mut().push(index))
+            .build();
+        run_menu_conformance(&mut harness(combobox, fired));
     }
 }
