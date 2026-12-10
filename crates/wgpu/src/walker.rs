@@ -502,9 +502,15 @@ struct CacheEntry {
 
 /// Persistent, caller-owned cache backing [`walk_app_tree_cached`] (#229).
 /// Keyed by [`NodeId`] — holds at most one entry per node that has ever
-/// been a cache-miss candidate, across however many frames the cache has
-/// lived for. `WgpuApp` owns one for the life of the app; tests construct
-/// their own with [`WalkCache::new`].
+/// been a cache-miss candidate and is still live in the tree. `WgpuApp`
+/// owns one for the life of the app; tests construct their own with
+/// [`WalkCache::new`].
+///
+/// #298: a removed node's exact `(index, generation)` key can never be
+/// looked up again — [`AppTree::remove_node`] bumps the freed slot's
+/// generation at removal time, and a later `alloc_node` reuse of that same
+/// slot mints a different `NodeId` — so nothing would otherwise ever evict
+/// its entry; [`Self::prune_removed`] is what does.
 ///
 /// A theme or viewport change is not part of the per-node cache key (every
 /// entry would otherwise need to carry both, just to invalidate on the rare
@@ -546,6 +552,24 @@ impl WalkCache {
             self.last_viewport = Some(viewport);
             self.last_theme = Some(theme);
         }
+    }
+
+    /// Evict every entry whose `NodeId` no longer resolves against `tree`
+    /// (#298) — the node was removed via [`AppTree::remove_node`] since
+    /// this entry was captured, or the slot it occupied was recycled into
+    /// an unrelated node with a newer generation. `AppTree::remove_node`
+    /// never bumps [`AppTree::epoch`] (only `AppTree::mark_dirty` does —
+    /// removal instead routes through the fine-grained `touch` path that
+    /// bumps the *parent*'s `subtree_revision`), so [`Self::invalidate_if_stale`]'s
+    /// wholesale flush does not fire on a plain removal and cannot be
+    /// relied on to reclaim this entry. Run on every incremental walk,
+    /// independent of whether a removal actually happened this frame —
+    /// cheap relative to the walk itself (one `AppTree::get` per entry,
+    /// same cost as every per-node cache lookup the walk already does),
+    /// and exactly what keeps a long-running remove/add cycle (e.g. a list
+    /// view's rows) from growing `entries` without bound.
+    fn prune_removed(&mut self, tree: &AppTree) {
+        self.entries.retain(|id, _| tree.get(*id).is_some());
     }
 }
 
@@ -1204,6 +1228,7 @@ fn walk_app_tree_inner(
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     if let Some(cache) = cache.as_deref_mut() {
         cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
+        cache.prune_removed(tree);
     }
 
     let mut scene = Scene::new(options.viewport);
@@ -9598,6 +9623,46 @@ mod tests {
         assert_eq!(
             incremental_out, fresh,
             "the incrementally-rebuilt output must exactly match a fresh, uncached walk"
+        );
+    }
+
+    /// #298: a removed node's `WalkCache` entry must not sit there forever.
+    /// `AppTree::remove_node` bumps the freed slot's generation, so the
+    /// exact `(index, generation)` key its entry was captured under can
+    /// never be looked up again — nothing short of `WalkCache::prune_removed`
+    /// (wired into every `walk_app_tree_cached` call) would ever reclaim it.
+    /// Drives many remove+add cycles on the same subtree position and
+    /// asserts `entries` stays bounded instead of growing with the cycle
+    /// count, per the issue's acceptance criteria.
+    #[test]
+    fn walk_cache_entries_stay_bounded_across_repeated_remove_add_cycles() {
+        const CYCLES: usize = 200;
+        let mut tree = AppTree::new();
+        let root = tree.root();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let mut cache = WalkCache::new();
+
+        for i in 0..CYCLES {
+            let row = tree.push_view(root, "").unwrap();
+            tree.push_text(row, format!("row {i}"), TextVariant::Body, "")
+                .unwrap();
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("walk after add");
+            tree.remove_node(row);
+        }
+        // One more walk so this cycle's own removal (nothing else triggers
+        // a prune after the loop's last `remove_node`) gets swept too.
+        walk_app_tree_cached(&tree, &registry, &options, &mut cache)
+            .expect("walk after final removal");
+
+        assert!(
+            cache.entries.len() < CYCLES / 2,
+            "WalkCache::entries must stay bounded across repeated remove+add \
+             cycles instead of growing with the cycle count; got {} entries \
+             after {CYCLES} cycles",
+            cache.entries.len()
         );
     }
 
