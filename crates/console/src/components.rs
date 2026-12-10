@@ -528,6 +528,7 @@ fn push_scroll_area_lines(
             Line::TextField(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::TextField)
             }
+            Line::Toggle(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Toggle),
             other => other.clone(),
         };
         layout.push(remapped);
@@ -1219,6 +1220,159 @@ mod tests {
                 .filter(|l| matches!(l, Line::ScrollIndicator { .. }))
                 .count(),
             1
+        );
+    }
+
+    /// `push_scroll_area_lines`'s remap `match` must handle `Line::Toggle`
+    /// the same way it already does `Line::Button`/`Line::MenuListItem`/
+    /// `Line::TextField` — a `Toggle`'s scoped-local index into
+    /// `scoped_selectables` is meaningless once copied into the caller's
+    /// real `selectables` at a different (global) index. Mirrors
+    /// `scroll_area_pagination_windows_lines_and_reports_the_right_totals`'s
+    /// own Button-based coverage, but for the kind this bug actually hit.
+    #[test]
+    fn scroll_area_toggle_pagination_remaps_its_selectable_onto_each_page() {
+        use mikui_core::components::Toggle;
+
+        let build = || {
+            Mikui::new().child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Toggle::new().label("A").checked(true))
+                    .child(Toggle::new().label("B"))
+                    .child(Toggle::new().label("C").checked(true))
+                    .child(Toggle::new().label("D")),
+            )
+        };
+        let scroll_of = |page: usize| ScrollWindow {
+            page,
+            page_lines: 2,
+        };
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0));
+        assert_eq!(
+            layout
+                .iter()
+                .filter(|l| matches!(l, Line::Toggle(_)))
+                .count(),
+            2,
+            "page 1 must emit exactly the two Toggle rows it shows"
+        );
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(labels, vec!["A", "B"], "page 1 must show only A, B");
+        for line in &layout {
+            if let Line::Toggle(i) = line {
+                assert!(
+                    selectables.get(*i).is_some(),
+                    "a remapped Toggle's global index must resolve in selectables"
+                );
+            }
+        }
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1));
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(labels, vec!["C", "D"], "page 2 must show only C, D");
+        let checked: Vec<bool> = selectables
+            .iter()
+            .map(|s| {
+                let Selectable::Toggle(toggle) = s else {
+                    panic!("expected a Toggle selectable")
+                };
+                toggle.checked
+            })
+            .collect();
+        assert_eq!(
+            checked,
+            vec![true, false],
+            "page 2's remapped selectables must carry C/D's own checked \
+             state, not some other row's"
+        );
+    }
+
+    /// The exact bug reviewers reproduced: before `push_scroll_area_lines`
+    /// grew a `Line::Toggle` remap arm, that arm fell through to `other =>
+    /// other.clone()`, which kept the `ScrollArea` content's
+    /// *scoped-local* index as if it were already a global one — the
+    /// inner `Toggle`'s real `Selectable` (pushed into `scoped_selectables`
+    /// by the inner `walk_children`, never copied into the caller's real
+    /// `selectables`) was silently discarded. An *outside* control placed
+    /// before the `ScrollArea` lands at global index 0 — the same index
+    /// the inner `ScrollArea`'s own first (and only) interactive child
+    /// gets inside its own scoped vec — so the inner row's `Line::Toggle(0)`
+    /// pointed straight at the unrelated outside toggle's `Selectable`
+    /// instead of its own.
+    #[test]
+    fn scroll_area_toggle_does_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::Toggle;
+
+        let app = Mikui::new()
+            .child(Toggle::new().label("outside").checked(true))
+            .child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Toggle::new().label("inside").checked(false)),
+            );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            2,
+            "both the outside and the inside toggle must get their own \
+             real, global selectable — the inside one must not be \
+             silently discarded"
+        );
+        let toggle_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Toggle(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            toggle_lines.len(),
+            2,
+            "both toggles must have a Line::Toggle row, each with a distinct \
+             remapped global index"
+        );
+        assert_ne!(
+            toggle_lines[0], toggle_lines[1],
+            "the inside toggle must not collide with the outside toggle's index"
+        );
+
+        let labels: Vec<&str> = toggle_lines
+            .iter()
+            .map(|i| selectables[*i].label())
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["outside", "inside"],
+            "each Line::Toggle must resolve to its own matching Selectable, \
+             not the other control's"
+        );
+
+        let Selectable::Toggle(outside) = &selectables[toggle_lines[0]] else {
+            panic!("expected the outside row to be a Toggle selectable")
+        };
+        let Selectable::Toggle(inside) = &selectables[toggle_lines[1]] else {
+            panic!("expected the inside row to be a Toggle selectable")
+        };
+        assert!(outside.checked, "the outside toggle's own checked state");
+        assert!(
+            !inside.checked,
+            "the inside toggle's own checked state, independent of the \
+             outside one"
         );
     }
 }
