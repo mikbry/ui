@@ -50,7 +50,12 @@ default = ["slug"]
 
 [dependencies]
 mikui-core = { path = "../core" }
-mikui-runtime = { path = "../runtime" }
+# `features = ["snapshot"]` (#577): `crate::conformance` builds a
+# `mikui_runtime::snapshot::TreeSnapshot`, which only exists behind that
+# feature. `serde`/`serde_json` are already unconditional dependencies of
+# `mikui-runtime` regardless, so this costs the small `Serialize` derives
+# on `TreeSnapshot`/`NodeSnapshot`, not a new external dependency.
+mikui-runtime = { path = "../runtime", features = ["snapshot"] }
 mikui-text = { path = "../text" }
 # `WgpuTheme::light()`/`WgpuTheme::dark()` (#549) source the shadcn-mapped
 # color tokens from this shared oklch catalog rather than hand-picked

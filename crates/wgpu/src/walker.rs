@@ -2930,7 +2930,11 @@ fn touch_target_padding_strips(rect: Rect, hit_rect: Rect) -> [Option<Rect>; 4] 
     [top, bottom, left, right]
 }
 
-fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
+/// `pub(crate)` (#577) so `crate::conformance`'s headless theme-color
+/// snapshot builder resolves a `Button`'s theme style through the exact
+/// same variant mapping `render_button` paints with — one source of truth,
+/// not a second copy that could drift from it.
+pub(crate) fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
     match v {
         ButtonVariant::Primary => ThemeButtonVariant::Default,
         ButtonVariant::Secondary => ThemeButtonVariant::Secondary,
@@ -3041,7 +3045,11 @@ fn text_border_insets_px(style: &ResolvedStyle, hairline_px: f32) -> (f32, f32) 
     (top, bottom)
 }
 
-fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
+/// `pub(crate)` (#577) so `crate::conformance`'s headless snapshot builder
+/// resolves a `Text` node's font size through the exact same pure function
+/// `render_text`/`WgpuLeafMeasure::measure_text_inner` do — one source of
+/// truth, not a second copy that could drift from it.
+pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
         return match size {
