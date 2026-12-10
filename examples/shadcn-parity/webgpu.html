@@ -1293,6 +1293,59 @@
           document.documentElement.dataset.confirmDialogChordedReleaseAfterLostCaptureResult =
             debug_confirm_dialog_result();
         }
+
+        // `?testConfirmDialogViewport=1` (webgpu-smoke.mjs only, #385 PR
+        // review round 11): run against a short `--window-size` so this
+        // fixture's own mounted content (always taller than that) grows
+        // the canvas past the window's own height — `CanvasApp::
+        // visible_viewport`'s actual repro shape, not a hypothetical.
+        // Proves `debug_open_confirm_dialog` centers OK within the
+        // currently *visible* window, not the full (taller) canvas, and
+        // that scrolling re-centers it there too (`window`'s own
+        // `scroll` listener in `mount`, driving
+        // `recenter_confirm_dialog_on_scroll`) rather than leaving it
+        // wherever it first opened.
+        if (params.get('testConfirmDialogViewport') === '1') {
+          const okRectOf = () => debug_confirm_dialog_ok_rect().split(',').map(Number);
+          const okClientYOf = (okRect) => {
+            const [, okY, , okH] = okRect;
+            return canvas.getBoundingClientRect().top + okY + okH / 2;
+          };
+
+          document.documentElement.dataset.confirmDialogViewportCanvasTallerThanWindow =
+            String(canvas.getBoundingClientRect().height > window.innerHeight);
+
+          debug_open_confirm_dialog('Are you sure?');
+          const beforeScrollRect = okRectOf();
+          const beforeScrollY = okClientYOf(beforeScrollRect);
+          document.documentElement.dataset.confirmDialogViewportOkWithinWindowBeforeScroll =
+            String(beforeScrollY >= 0 && beforeScrollY <= window.innerHeight);
+
+          window.scrollTo(0, 200);
+          // `window`'s own `scroll` event is dispatched asynchronously
+          // (not synchronously from `scrollTo`), and
+          // `recenter_confirm_dialog_on_scroll` itself runs synchronously
+          // once that listener fires — one tick is enough for both.
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          document.documentElement.dataset.confirmDialogViewportScrolledBy =
+            String(window.scrollY);
+          const afterScrollRect = okRectOf();
+          const afterScrollY = okClientYOf(afterScrollRect);
+          // Still on screen after scrolling — this is the actual bug:
+          // without `recenter_confirm_dialog_on_scroll` re-running,
+          // `ok_rect`'s own canvas-local position stays exactly where
+          // it was, and scrolling the page away from that fixed point
+          // carries the dialog off the top of the window with it.
+          document.documentElement.dataset.confirmDialogViewportOkWithinWindowAfterScroll =
+            String(afterScrollY >= 0 && afterScrollY <= window.innerHeight);
+          // `ok_rect`'s own *canvas-local* y actually moved with the
+          // scroll (not just "happened to still read as visible") —
+          // the direct proof `resize()` really re-ran against the new
+          // visible region, not that the before/after windows merely
+          // overlapped by coincidence.
+          document.documentElement.dataset.confirmDialogViewportOkCanvasLocalYAdvanced =
+            String(afterScrollRect[1] - beforeScrollRect[1] > 100);
+        }
       } catch (error) {
         showFallback(error?.message ?? String(error));
       }

@@ -1221,6 +1221,43 @@ try {
     console.log('PASS: lostpointercapture recovers dialog ownership after a chorded-button release the pointerup listener filters out');
   }
 
+  // 26. Review round 11, #385 PR review: `debug_open_confirm_dialog`
+  // must center the dialog within the browser window's own currently
+  // *visible* region, not this fixture's full (content-driven, taller
+  // than the window) canvas height -- a dialog centered against the
+  // full canvas can land below the fold with no way to scroll down to
+  // it, since the open modal itself blocks wheel/keyboard scrolling. A
+  // short `windowSize` (`?testConfirmDialog=1` above uses the default
+  // 1280x800, comfortably taller than this fixture's own content) so
+  // the canvas actually grows past the window, the real repro shape.
+  {
+    const dom = await dumpDom(chrome, `${base}?testConfirmDialogViewport=1`, { windowSize: '1280,150' });
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testConfirmDialogViewport=1 run did not mount cleanly\n${dom}`);
+    }
+    const tallerThanWindow = dataAttr(dom, 'confirm-dialog-viewport-canvas-taller-than-window');
+    if (tallerThanWindow !== 'true') {
+      throw new Error(`expected this fixture's own content to grow the canvas past a 150px-tall window, got data-confirm-dialog-viewport-canvas-taller-than-window="${tallerThanWindow}"\n${dom}`);
+    }
+    const beforeScroll = dataAttr(dom, 'confirm-dialog-viewport-ok-within-window-before-scroll');
+    if (beforeScroll !== 'true') {
+      throw new Error(`expected OK to open within the visible window, not centered against the full (taller) canvas, got data-confirm-dialog-viewport-ok-within-window-before-scroll="${beforeScroll}"\n${dom}`);
+    }
+    const scrolledBy = dataAttr(dom, 'confirm-dialog-viewport-scrolled-by');
+    if (scrolledBy !== '200') {
+      throw new Error(`expected window.scrollTo(0, 200) to actually scroll the page, got data-confirm-dialog-viewport-scrolled-by="${scrolledBy}"\n${dom}`);
+    }
+    const afterScroll = dataAttr(dom, 'confirm-dialog-viewport-ok-within-window-after-scroll');
+    if (afterScroll !== 'true') {
+      throw new Error(`expected OK to still be within the window after scrolling -- the window's own "scroll" listener (recenter_confirm_dialog_on_scroll) must re-center the dialog against the new visible region, got data-confirm-dialog-viewport-ok-within-window-after-scroll="${afterScroll}"\n${dom}`);
+    }
+    const canvasLocalYAdvanced = dataAttr(dom, 'confirm-dialog-viewport-ok-canvas-local-y-advanced');
+    if (canvasLocalYAdvanced !== 'true') {
+      throw new Error(`expected ok_rect's own canvas-local y to have actually moved with the scroll (not just coincidentally still read as visible), got data-confirm-dialog-viewport-ok-canvas-local-y-advanced="${canvasLocalYAdvanced}"\n${dom}`);
+    }
+    console.log('PASS: confirm_dialog centers within the visible window, not the full (taller) canvas, and re-centers there on scroll');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();

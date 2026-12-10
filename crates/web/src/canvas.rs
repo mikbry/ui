@@ -1100,8 +1100,14 @@ impl CanvasApp {
         // could leave `panel_rect`/`ok_rect`/`cancel_rect` sitting off the
         // now-smaller viewport entirely. A no-op while closed; see
         // `ConfirmDialogController::resize`'s own doc.
-        self.confirm_dialog
-            .resize(Size::new(self.logical_size.0, self.logical_size.1));
+        //
+        // Review round 11, #385: passes `self.visible_viewport()`, not
+        // the full `logical_size` — see that method's own doc for why
+        // (a canvas taller than the browser window centering the dialog
+        // against its full height can place it below the fold, with no
+        // way to scroll down to it since the open modal itself blocks
+        // wheel/keyboard scrolling).
+        self.confirm_dialog.resize(self.visible_viewport());
         let max_dim = self.device.limits().max_texture_dimension_2d;
         let (physical_width, physical_height) =
             clamped_physical_size(css_width, css_height, self.device_pixel_ratio, max_dim);
@@ -1111,6 +1117,54 @@ impl CanvasApp {
         self.config.height = physical_height;
         self.surface.configure(&self.device, &self.config);
         self.rebuild_and_render();
+    }
+
+    /// Review round 11, #385: the portion of this canvas's own
+    /// coordinate space that's actually visible within the browser
+    /// window right now — distinct from `self.logical_size`, which is
+    /// the canvas element's own full layout-box size and can be far
+    /// taller/wider than the window (`rebuild_and_render`'s own
+    /// content-driven growth, review round 5's own doc, is exactly how:
+    /// an 800x3000 canvas on a 600px-tall window). `confirm_dialog`
+    /// centers itself within whatever `Rect` it's given
+    /// ([`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`]/
+    /// `resize`'s own doc) — against the full `logical_size` that can
+    /// land it below the fold, and since the open modal itself blocks
+    /// wheel/keyboard scrolling (review round 5's own `on_wheel` gate;
+    /// [`CanvasApp::on_key_down`]'s own modal-first dispatch), there
+    /// would be no way to scroll down and reach it at all.
+    ///
+    /// Intersects the canvas's own on-screen box
+    /// (`get_bounding_client_rect`) against the window's own
+    /// `inner_width`/`inner_height`, then translates back into
+    /// canvas-local coordinates — the same relationship
+    /// [`canvas_origin`]'s own callers already use for a single point
+    /// (pointer events' `clientX`/`clientY`), applied here to a region
+    /// instead. Falls back to the full `logical_size` at `(0, 0)` if no
+    /// `window` is reachable (never expected in a real browser; see
+    /// [`now_ms`]'s own doc for the same fallback shape elsewhere in
+    /// this module).
+    fn visible_viewport(&self) -> Rect {
+        let rect = self.canvas.get_bounding_client_rect();
+        let (window_w, window_h) = web_sys::window()
+            .map(|window| {
+                let w = window.inner_width().ok().and_then(|v| v.as_f64());
+                let h = window.inner_height().ok().and_then(|v| v.as_f64());
+                (w.unwrap_or(f64::MAX), h.unwrap_or(f64::MAX))
+            })
+            .unwrap_or((f64::MAX, f64::MAX));
+
+        let max_x = self.logical_size.0 as f64;
+        let max_y = self.logical_size.1 as f64;
+        let left = (-rect.left()).clamp(0.0, max_x);
+        let top = (-rect.top()).clamp(0.0, max_y);
+        let right = (window_w - rect.left()).max(left).min(max_x);
+        let bottom = (window_h - rect.top()).max(top).min(max_y);
+
+        Rect::new(
+            Point::new(left as f32, top as f32),
+            Size::new((right - left) as f32, (bottom - top) as f32),
+        )
     }
 
     /// #446: besides the ordinary hover-rebuild, extends whichever
@@ -3552,8 +3606,10 @@ impl CanvasHandle {
 
     /// Test/debug + fixture trigger (#385) — opens
     /// `CanvasApp::confirm_dialog` with `message`, centered in this
-    /// canvas's current logical size. Not part of this module's own
-    /// production input contract (nothing else in this crate ever calls
+    /// canvas's currently *visible* region (review round 11: not the
+    /// full logical size — see `CanvasApp::visible_viewport`'s own
+    /// doc for why). Not part of this module's own production input
+    /// contract (nothing else in this crate ever calls
     /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`] on
     /// its own behalf — see that field's own doc) — this, and the
     /// `shadcn-parity` fixture's `?testConfirmDialog=1` scenario that
@@ -3561,7 +3617,7 @@ impl CanvasHandle {
     /// actually fires for real DOM events once a dialog is open.
     pub fn debug_open_confirm_dialog(&self, message: &str) {
         let mut app = self.inner.borrow_mut();
-        let viewport = Size::new(app.logical_size.0, app.logical_size.1);
+        let viewport = app.visible_viewport();
         app.confirm_dialog.open(message, viewport);
         app.rebuild_and_render();
     }
@@ -4146,6 +4202,25 @@ fn wire_listeners(
         closure.forget();
     }
 
+    // Review round 11, #385: the page scrolling moves which part of this
+    // canvas's own coordinate space is actually visible without the
+    // canvas's own layout box changing size at all — `window`'s own
+    // `resize` event above (and the `ResizeObserver` below) wouldn't
+    // fire for this. Deliberately *not* routed through
+    // `resize_from_current_layout`: that also reconfigures the WebGPU
+    // surface and clamps/re-sets the canvas's own physical pixel
+    // dimensions, none of which changed here and none of which this
+    // crate wants redone on every scroll tick — only
+    // `confirm_dialog`'s own visible-region tracking needs revisiting.
+    if let Some(window) = web_sys::window() {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            recenter_confirm_dialog_on_scroll(&app);
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = window.add_event_listener_with_callback("scroll", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
     // `window`'s own `resize` event (above) fires only when the *browser
     // viewport* changes — not when this canvas's own layout box changes for
     // some other reason (a CSS/flex/grid reflow, or — the exact
@@ -4260,6 +4335,23 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .max(0.0001);
     app.borrow_mut()
         .resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+}
+
+/// `window`'s own `scroll` listener (review round 11, #385) — revisits
+/// `confirm_dialog`'s own geometry against [`CanvasApp::visible_viewport`]'s
+/// current value without touching anything else `resize_from_current_layout`
+/// above also does (surface reconfigure, canvas pixel dimensions); see that
+/// listener's own doc for why this stays a separate, lighter path. A no-op
+/// while the dialog is closed ([`mikui_wgpu::confirm_dialog::
+/// ConfirmDialogController::resize`]'s own doc) and whenever
+/// `CanvasApp::rebuild_and_render` wouldn't otherwise run on its own — so
+/// this always re-renders explicitly rather than relying on some other
+/// event to do it.
+fn recenter_confirm_dialog_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
+    let mut app = app.borrow_mut();
+    let viewport = app.visible_viewport();
+    app.confirm_dialog.resize(viewport);
+    app.rebuild_and_render();
 }
 
 /// Current time in milliseconds from the browser's monotonic clock (#425)

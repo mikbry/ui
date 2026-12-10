@@ -181,8 +181,16 @@ impl ConfirmDialogController {
         )
     }
 
-    /// Open the dialog, centered in `viewport` (same logical-px space as
-    /// every other `WalkOptions::viewport` consumer). Calling this while
+    /// Open the dialog, centered in `viewport` — the same logical-px
+    /// units as every other `WalkOptions::viewport` consumer, but (review
+    /// round 11, #385) a `Rect`, not just a `Size`: `viewport.origin` is
+    /// where the region to center within actually *starts*, not assumed
+    /// to be `(0, 0)`. A host whose own coordinate space can be larger
+    /// than what's currently visible (e.g. `mikui_web::canvas::CanvasApp`'s
+    /// own canvas, which can grow taller than the browser window — see
+    /// that module's own doc) must pass the *visible* sub-region here, or
+    /// this dialog centers itself somewhere the user may have no way to
+    /// scroll to without dismissing it first. Calling this while
     /// already open replaces the displayed dialog's single modal entry
     /// rather than stacking a second one on top of it (review round 4,
     /// #385) — `is_open`/`take_result` and Escape's own pop-one-entry
@@ -192,7 +200,7 @@ impl ConfirmDialogController {
     /// set, so a second dismissal would be needed to actually close it —
     /// and `swallowed_keys` is deliberately *not* reset here either; see
     /// its own doc for why.
-    pub fn open(&mut self, message: impl Into<String>, viewport: Size) {
+    pub fn open(&mut self, message: impl Into<String>, viewport: Rect) {
         self.message = message.into();
         self.result = None;
         self.recompute_geometry(viewport);
@@ -214,10 +222,15 @@ impl ConfirmDialogController {
     /// (review round 5, #385: geometry was computed only once, at
     /// `open` time, and nothing ever revisited it, so a shrinking canvas
     /// could leave `panel_rect`/`ok_rect`/`cancel_rect` sitting off the
-    /// now-smaller viewport entirely). A no-op while closed — the next
-    /// `open` call computes this from scratch anyway, and there's
-    /// nothing on screen for a resize to misplace until then.
-    pub fn resize(&mut self, viewport: Size) {
+    /// now-smaller viewport entirely), or (review round 11, #385) the
+    /// *visible* region moved without the host's own coordinate space
+    /// changing size at all — e.g. the page scrolled. `viewport` is a
+    /// `Rect`, same as [`ConfirmDialogController::open`]'s own — see
+    /// that method's own doc for why `.origin` matters here too. A
+    /// no-op while closed — the next `open` call computes this from
+    /// scratch anyway, and there's nothing on screen for a resize to
+    /// misplace until then.
+    pub fn resize(&mut self, viewport: Rect) {
         if !self.is_open() {
             return;
         }
@@ -231,30 +244,42 @@ impl ConfirmDialogController {
     /// pushes/replaces the modal entry itself right after calling this;
     /// `resize` only ever updates an *already* pushed entry's rect in
     /// place, via [`InputRouter::update_top_modal_panel_rect`].
-    fn recompute_geometry(&mut self, viewport: Size) {
-        let panel_w = 320.0_f32.min((viewport.width - 48.0).max(160.0));
-        let panel_h = 160.0_f32.min((viewport.height - 48.0).max(120.0));
+    fn recompute_geometry(&mut self, viewport: Rect) {
+        let panel_w = 320.0_f32.min((viewport.size.width - 48.0).max(160.0));
+        let panel_h = 160.0_f32.min((viewport.size.height - 48.0).max(120.0));
         self.panel_rect = Rect::new(
             Point::new(
-                (viewport.width - panel_w) * 0.5,
-                (viewport.height - panel_h) * 0.5,
+                viewport.origin.x + (viewport.size.width - panel_w) * 0.5,
+                viewport.origin.y + (viewport.size.height - panel_h) * 0.5,
             ),
             Size::new(panel_w, panel_h),
         );
+
+        // Review round 11, #385: `panel_w`'s own floor above (160) is
+        // narrower than what two `BUTTON_WIDTH`-wide buttons plus
+        // `BUTTON_GAP` and both `PANEL_INSET`s actually need (212) —
+        // repro'd with a 200-wide viewport landing `ok_rect` at `x: -16`,
+        // clipped off the panel's own left edge. Rather than raising
+        // `panel_w`'s floor (which only pushes the same clipping onto an
+        // even narrower viewport instead of fixing it), the buttons'
+        // own width shrinks to whatever the panel's interior can
+        // actually hold, floored at `0.0` only to stay defensive against
+        // a theoretical zero/negative viewport — `panel_w`'s own 160
+        // floor already keeps this at a real 58px in every reachable
+        // narrow case, never that low in practice.
+        let interior_w = (panel_w - 2.0 * PANEL_INSET).max(0.0);
+        let button_w = ((interior_w - BUTTON_GAP) * 0.5).clamp(0.0, BUTTON_WIDTH);
 
         let bottom =
             self.panel_rect.origin.y + self.panel_rect.size.height - PANEL_INSET - BUTTON_HEIGHT;
         let right = self.panel_rect.origin.x + self.panel_rect.size.width - PANEL_INSET;
         self.cancel_rect = Rect::new(
-            Point::new(right - BUTTON_WIDTH, bottom),
-            Size::new(BUTTON_WIDTH, BUTTON_HEIGHT),
+            Point::new(right - button_w, bottom),
+            Size::new(button_w, BUTTON_HEIGHT),
         );
         self.ok_rect = Rect::new(
-            Point::new(
-                self.cancel_rect.origin.x - BUTTON_GAP - BUTTON_WIDTH,
-                bottom,
-            ),
-            Size::new(BUTTON_WIDTH, BUTTON_HEIGHT),
+            Point::new(self.cancel_rect.origin.x - BUTTON_GAP - button_w, bottom),
+            Size::new(button_w, BUTTON_HEIGHT),
         );
     }
 
@@ -552,8 +577,16 @@ mod tests {
     use super::*;
     use crate::types::rect_contains;
 
-    fn viewport() -> Size {
-        Size::new(800.0, 600.0)
+    fn viewport() -> Rect {
+        viewport_rect(800.0, 600.0)
+    }
+
+    /// Review round 11, #385: every test viewport here starts at
+    /// `(0, 0)` — none of these exercise a visible region that itself
+    /// starts offset within a larger host coordinate space (that's
+    /// `mikui_web::canvas`'s own concern, covered there instead).
+    fn viewport_rect(width: f32, height: f32) -> Rect {
+        Rect::new(Point::new(0.0, 0.0), Size::new(width, height))
     }
 
     fn opened() -> ConfirmDialogController {
@@ -954,7 +987,7 @@ mod tests {
     #[test]
     fn resize_while_open_keeps_the_ok_button_on_screen() {
         let mut dialog = opened();
-        let shrunk = Size::new(320.0, 240.0);
+        let shrunk = viewport_rect(320.0, 240.0);
         dialog.resize(shrunk);
 
         // Review round 5, #385's own repro: open wide, shrink narrow — the
@@ -962,15 +995,15 @@ mod tests {
         // off-screen at coordinates computed against the viewport that
         // was current when the dialog first opened.
         assert!(dialog.ok_rect.origin.x >= 0.0);
-        assert!(dialog.ok_rect.origin.x + dialog.ok_rect.size.width <= shrunk.width);
-        assert!(dialog.panel_rect.origin.x + dialog.panel_rect.size.width <= shrunk.width);
+        assert!(dialog.ok_rect.origin.x + dialog.ok_rect.size.width <= shrunk.size.width);
+        assert!(dialog.panel_rect.origin.x + dialog.panel_rect.size.width <= shrunk.size.width);
     }
 
     #[test]
     fn resize_while_closed_is_a_no_op() {
         let mut dialog = ConfirmDialogController::new();
         let before = (dialog.panel_rect, dialog.ok_rect, dialog.cancel_rect);
-        dialog.resize(Size::new(100.0, 100.0));
+        dialog.resize(viewport_rect(100.0, 100.0));
         assert!(!dialog.is_open());
         assert_eq!(
             (dialog.panel_rect, dialog.ok_rect, dialog.cancel_rect),
@@ -987,7 +1020,7 @@ mod tests {
         let probe_x = 500.0_f64;
         let probe_y = 300.0_f64;
 
-        let shrunk = Size::new(300.0, 200.0);
+        let shrunk = viewport_rect(300.0, 200.0);
         dialog.resize(shrunk);
         // panel_w = min(320, max(160, 300-48)) = 252; origin.x = (300-252)/2 = 24
         // panel_h = min(160, max(120, 200-48)) = 152; origin.y = (200-152)/2 = 24
@@ -1007,5 +1040,51 @@ mod tests {
         assert!(outcome.routed.is_consumed());
         assert!(!dialog.is_open());
         assert_eq!(dialog.take_result(), Some(false));
+    }
+
+    #[test]
+    fn narrow_viewport_shrinks_the_buttons_instead_of_clipping_them() {
+        // Review round 11, #385's own repro: a 200x600 viewport used to
+        // land `ok_rect` at `x: -16` — `panel_w` floors at 160, but two
+        // fixed `BUTTON_WIDTH`s plus `BUTTON_GAP` and both `PANEL_INSET`s
+        // need 212, so the buttons overflowed the panel's own left edge.
+        let mut dialog = ConfirmDialogController::new();
+        dialog.open("Are you sure?", viewport_rect(200.0, 600.0));
+
+        assert!(
+            dialog.ok_rect.origin.x >= dialog.panel_rect.origin.x + PANEL_INSET,
+            "ok_rect.origin.x = {}, panel interior starts at {}",
+            dialog.ok_rect.origin.x,
+            dialog.panel_rect.origin.x + PANEL_INSET,
+        );
+        assert!(
+            dialog.cancel_rect.origin.x + dialog.cancel_rect.size.width
+                <= dialog.panel_rect.origin.x + dialog.panel_rect.size.width - PANEL_INSET,
+        );
+        // Both buttons still have *some* real width and stay distinct
+        // rather than collapsing to zero or overlapping.
+        assert!(dialog.ok_rect.size.width > 0.0);
+        assert!(dialog.ok_rect.origin.x + dialog.ok_rect.size.width < dialog.cancel_rect.origin.x);
+    }
+
+    #[test]
+    fn open_centers_within_the_viewports_own_origin_not_canvas_local_zero() {
+        // Review round 11, #385: `viewport` is a `Rect`, not just a
+        // `Size` — a host whose own coordinate space is larger than
+        // what's currently visible (e.g. a tall canvas, scrolled) must
+        // be able to say the visible region itself starts somewhere
+        // other than `(0, 0)`.
+        let mut dialog = ConfirmDialogController::new();
+        let offset_viewport = Rect::new(Point::new(0.0, 500.0), Size::new(800.0, 600.0));
+        dialog.open("Are you sure?", offset_viewport);
+
+        // panel_w = 320, panel_h = 160 (both at their own max, since
+        // 800/600 are well above the floor) — origin.y = 500 + (600-160)/2 = 720.
+        assert_eq!(dialog.panel_rect.origin.y, 720.0);
+        assert!(dialog.panel_rect.origin.y >= offset_viewport.origin.y);
+        assert!(
+            dialog.panel_rect.origin.y + dialog.panel_rect.size.height
+                <= offset_viewport.origin.y + offset_viewport.size.height
+        );
     }
 }
