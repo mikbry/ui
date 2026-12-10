@@ -140,7 +140,7 @@ fn render_triangulated(rect: Rect, style: &CardStyle) -> Vec<u8> {
         }),
     });
     let triangles = crate::tessellation::tessellate_scene(&scene);
-    let vertices = gui_vertices(&triangles, W as f32, H as f32);
+    let vertices = gui_vertices(&triangles, W as f32, H as f32, None);
 
     render_to_offscreen(|renderer, encoder| {
         let pipeline =

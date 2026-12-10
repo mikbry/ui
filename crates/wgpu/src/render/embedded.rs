@@ -532,11 +532,17 @@ impl EmbeddedRenderer {
         // calls below it in the same loop.
         let mut ui_vertex_bytes: usize = 0;
         let mut make_triangles = |range: Range<usize>,
-                                  clip: super::ActiveClip|
+                                  clip: super::ActiveClip,
+                                  transform: Option<crate::types::ActiveTransform>|
          -> Option<LaneDraw> {
             let triangles =
                 tessellate_primitives(&primitives[range], text_system, device_pixel_ratio);
-            let vertices = gui_vertices(&triangles, scene.viewport.width, scene.viewport.height);
+            let vertices = gui_vertices(
+                &triangles,
+                scene.viewport.width,
+                scene.viewport.height,
+                transform.as_ref(),
+            );
             if vertices.is_empty() {
                 return None;
             }
@@ -570,6 +576,10 @@ impl EmbeddedRenderer {
         // `super::apply_clip_primitive`'s own doc for why.
         let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
         let mut clip_logical_stack: Vec<super::LogicalEdges> = Vec::new();
+        // #267: see `super::Renderer::render`'s own `transform_stack` for
+        // the invariant this relies on — same per-range timing guarantee
+        // `clip_stack` has above.
+        let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -581,7 +591,11 @@ impl EmbeddedRenderer {
                 }
                 RenderCommand::Clip(_) => {
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     for primitive in &primitives[range] {
                         apply_clip_primitive(
@@ -595,12 +609,28 @@ impl EmbeddedRenderer {
                         );
                     }
                 }
+                RenderCommand::Transform(_) => {
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
+                    }
+                    for primitive in &primitives[range] {
+                        super::apply_transform_primitive(primitive, &mut transform_stack);
+                    }
+                }
                 RenderCommand::SlugGlyphs(_) => {
                     // Flush any open triangle run so the Slug glyphs
                     // composite over exactly the primitives that preceded
                     // them — same invariant as `Renderer::render`.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a `SlugGlyphs` command, so this arm cannot run.
@@ -622,7 +652,11 @@ impl EmbeddedRenderer {
                     // Same lane-flush invariant as the `SlugGlyphs` arm
                     // above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a `VectorPath` command, so this arm cannot run.
@@ -649,7 +683,11 @@ impl EmbeddedRenderer {
                     // itself, the same no-op this renderer has always given
                     // it.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                 }
                 RenderCommand::Image(_) => {
@@ -658,7 +696,11 @@ impl EmbeddedRenderer {
                     // treatment, as `Backdrop` just above. Tracked as
                     // explicit out-of-scope for this issue (see its PR).
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                 }
                 RenderCommand::Shadow(_) => {
@@ -667,7 +709,11 @@ impl EmbeddedRenderer {
                     // lane-flush invariant as the `SlugGlyphs`/`VectorPath`
                     // arms above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     let vertices = shadow_vertices_for_range(
                         &primitives[range.clone()],
@@ -686,7 +732,11 @@ impl EmbeddedRenderer {
             }
         }
         if let Some(open) = pending_triangles.take() {
-            lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+            lane_draws.extend(make_triangles(
+                open,
+                clip_stack.last().copied(),
+                transform_stack.last().copied(),
+            ));
         }
         self.last_frame_ui_vertex_bytes = ui_vertex_bytes;
         #[cfg(feature = "slug")]

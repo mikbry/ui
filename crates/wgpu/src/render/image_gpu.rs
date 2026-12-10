@@ -157,7 +157,7 @@ fn render_one(
         1,
         textures.bind_group_layout(),
     );
-    let buffer = image_vertex_buffer(renderer.device(), placed, W as f32, H as f32);
+    let buffer = image_vertex_buffer(renderer.device(), placed, W as f32, H as f32, None);
 
     let mut encoder = renderer
         .device()

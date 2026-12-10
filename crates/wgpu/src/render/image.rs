@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use crate::types::{ImageEncoding, ImageSource, PlacedImage};
+use crate::types::{ActiveTransform, ImageEncoding, ImageSource, PlacedImage};
 
 /// Cap on distinct decoded-bytes cache entries, mirroring
 /// `components::card`'s `ROUNDED_RECT_CACHE_CAP` — a steady-state UI has a
@@ -30,15 +30,23 @@ pub(crate) struct ImageVertex {
     local_pos: [f32; 2],
     rect_size: [f32; 2],
     corner_radius: f32,
+    /// Per-node opacity (#267), `1.0` for an untransformed node — multiplied
+    /// into the sampled texture's alpha in `image.wgsl`'s fragment stage.
+    /// Rotation/scale, unlike opacity, needs no shader change at all: it is
+    /// applied directly to `position` on the CPU side in [`image_vertices`],
+    /// the same "rotate in pixel space before the NDC map" approach
+    /// `render::gui_vertices` uses for the triangle lane.
+    alpha: f32,
 }
 
 impl ImageVertex {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
         0 => Float32x3,
         1 => Float32x2,
         2 => Float32x2,
         3 => Float32x2,
         4 => Float32,
+        5 => Float32,
     ];
 
     fn layout() -> wgpu::VertexBufferLayout<'static> {
@@ -55,18 +63,38 @@ impl ImageVertex {
 /// of `render::gui_vertices`. Two triangles (6 vertices, no index buffer),
 /// same convention `gui_vertices` uses; `cull_mode: None` (the pipeline's
 /// default) means winding direction is not load-bearing.
-pub(crate) fn image_vertices(placed: &PlacedImage, width: f32, height: f32) -> [ImageVertex; 6] {
+/// `transform` (#267) is the composed rotation/scale/opacity active when
+/// `placed` was pushed (`None` for an untransformed caller, same as every
+/// pre-#267 call site) — mirrors `render::gui_vertices`'s own `transform`
+/// parameter exactly, including *why* it rotates `px` (pixel-space corners,
+/// before the NDC map) rather than `position` after: `local_pos`/
+/// `rect_size` below must stay in the box's own unrotated local space for
+/// the rounded-corner SDF to stay correct under rotation.
+pub(crate) fn image_vertices(
+    placed: &PlacedImage,
+    width: f32,
+    height: f32,
+    transform: Option<&ActiveTransform>,
+) -> [ImageVertex; 6] {
     let width = width.max(1.0);
     let height = height.max(1.0);
     let r = placed.rect;
+    let alpha = transform.map_or(1.0, |t| t.opacity);
 
     // Corner order: top-left, top-right, bottom-left, bottom-right.
-    let px = [
+    let corners = [
         (r.origin.x, r.origin.y),
         (r.origin.x + r.size.width, r.origin.y),
         (r.origin.x, r.origin.y + r.size.height),
         (r.origin.x + r.size.width, r.origin.y + r.size.height),
     ];
+    let px = corners.map(|(x, y)| match transform {
+        Some(transform) => {
+            let p = transform.affine.apply(crate::types::Point::new(x, y));
+            (p.x, p.y)
+        }
+        None => (x, y),
+    });
     let uv = [
         (placed.uv_min[0], placed.uv_min[1]),
         (placed.uv_max[0], placed.uv_min[1]),
@@ -105,6 +133,7 @@ pub(crate) fn image_vertices(placed: &PlacedImage, width: f32, height: f32) -> [
         local_pos: [local[i].0, local[i].1],
         rect_size,
         corner_radius,
+        alpha,
     };
 
     [
@@ -427,8 +456,9 @@ pub(crate) fn image_vertex_buffer(
     placed: &PlacedImage,
     viewport_width: f32,
     viewport_height: f32,
+    transform: Option<&ActiveTransform>,
 ) -> wgpu::Buffer {
-    let vertices = image_vertices(placed, viewport_width, viewport_height);
+    let vertices = image_vertices(placed, viewport_width, viewport_height, transform);
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("mikui-wgpu Image Vertices"),
         contents: bytemuck::cast_slice(&vertices),
@@ -454,7 +484,12 @@ mod tests {
     #[test]
     fn image_vertices_map_pixel_rect_to_ndc() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 100.0));
-        let verts = image_vertices(&placed(rect, [0.0, 0.0], [1.0, 1.0], 0.0), 100.0, 100.0);
+        let verts = image_vertices(
+            &placed(rect, [0.0, 0.0], [1.0, 1.0], 0.0),
+            100.0,
+            100.0,
+            None,
+        );
         // Top-left corner (vertex 0): pixel (0,0) -> NDC (-1, 1).
         assert_eq!(verts[0].position, [-1.0, 1.0, 0.0]);
         // Top-right corner (vertex 1): pixel (100,0) -> NDC (1, 1).
@@ -466,7 +501,12 @@ mod tests {
     #[test]
     fn image_vertices_carry_the_resolved_uv_rect_per_corner() {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 100.0));
-        let verts = image_vertices(&placed(rect, [0.25, 0.0], [0.75, 1.0], 0.0), 200.0, 200.0);
+        let verts = image_vertices(
+            &placed(rect, [0.25, 0.0], [0.75, 1.0], 0.0),
+            200.0,
+            200.0,
+            None,
+        );
         assert_eq!(verts[0].uv, [0.25, 0.0]); // top-left
         assert_eq!(verts[1].uv, [0.75, 0.0]); // top-right
         assert_eq!(verts[2].uv, [0.25, 1.0]); // bottom-left
@@ -475,7 +515,12 @@ mod tests {
     #[test]
     fn image_vertices_carry_rect_size_and_corner_radius_on_every_vertex() {
         let rect = Rect::new(Point::new(10.0, 20.0), Size::new(64.0, 32.0));
-        let verts = image_vertices(&placed(rect, [0.0, 0.0], [1.0, 1.0], 8.0), 200.0, 200.0);
+        let verts = image_vertices(
+            &placed(rect, [0.0, 0.0], [1.0, 1.0], 8.0),
+            200.0,
+            200.0,
+            None,
+        );
         for v in &verts {
             assert_eq!(v.rect_size, [64.0, 32.0]);
             assert_eq!(v.corner_radius, 8.0);
@@ -488,7 +533,12 @@ mod tests {
         // 4.0 — the `rounded_rect_path_clamps_radius_to_half_the_shorter_side`
         // regression test's counterpart for Image (#331).
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(20.0, 8.0));
-        let verts = image_vertices(&placed(rect, [0.0, 0.0], [1.0, 1.0], 100.0), 200.0, 200.0);
+        let verts = image_vertices(
+            &placed(rect, [0.0, 0.0], [1.0, 1.0], 100.0),
+            200.0,
+            200.0,
+            None,
+        );
         for v in &verts {
             assert_eq!(v.corner_radius, 4.0);
         }
@@ -497,7 +547,12 @@ mod tests {
     #[test]
     fn image_vertices_local_pos_spans_zero_to_rect_size() {
         let rect = Rect::new(Point::new(5.0, 5.0), Size::new(40.0, 20.0));
-        let verts = image_vertices(&placed(rect, [0.0, 0.0], [1.0, 1.0], 0.0), 200.0, 200.0);
+        let verts = image_vertices(
+            &placed(rect, [0.0, 0.0], [1.0, 1.0], 0.0),
+            200.0,
+            200.0,
+            None,
+        );
         // Corner order (see `image_vertices`' docs): top-left, top-right,
         // bottom-left, bottom-right, emitted as two triangles
         // (0,1,2),(1,3,2) — vertex 4 is the second triangle's own
@@ -516,6 +571,79 @@ mod tests {
             4,
             "two triangles must share exactly 4 distinct corners"
         );
+    }
+
+    // ---- #267: image_vertices + an active transform ----
+
+    #[test]
+    fn image_vertices_with_no_transform_defaults_alpha_to_one() {
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        let verts = image_vertices(
+            &placed(rect, [0.0, 0.0], [1.0, 1.0], 0.0),
+            100.0,
+            100.0,
+            None,
+        );
+        for v in &verts {
+            assert_eq!(v.alpha, 1.0);
+        }
+    }
+
+    #[test]
+    fn image_vertices_opacity_carries_through_to_alpha() {
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        let transform = ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.3,
+        };
+        let verts = image_vertices(
+            &placed(rect, [0.0, 0.0], [1.0, 1.0], 0.0),
+            100.0,
+            100.0,
+            Some(&transform),
+        );
+        for v in &verts {
+            assert_eq!(v.alpha, 0.3);
+        }
+    }
+
+    #[test]
+    fn image_vertices_rotates_position_but_not_local_pos_or_uv() {
+        // Same "rotate only the NDC-feeding position" contract
+        // `render::gui_vertices` follows for the triangle lane — `local_pos`/
+        // `rect_size` (the SDF inputs) and `uv` must stay in the image's own
+        // unrotated space.
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
+        let transform = ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                Point::new(5.0, 5.0),
+                std::f32::consts::FRAC_PI_2,
+                1.0,
+            ),
+            opacity: 1.0,
+        };
+        let without = image_vertices(
+            &placed(rect, [0.0, 0.0], [1.0, 1.0], 0.0),
+            100.0,
+            100.0,
+            None,
+        );
+        let with = image_vertices(
+            &placed(rect, [0.0, 0.0], [1.0, 1.0], 0.0),
+            100.0,
+            100.0,
+            Some(&transform),
+        );
+        for (a, b) in without.iter().zip(with.iter()) {
+            assert_eq!(a.local_pos, b.local_pos);
+            assert_eq!(a.uv, b.uv);
+            assert_eq!(a.rect_size, b.rect_size);
+        }
+        // Top-left corner (0, 0) rotates 90° clockwise about (5, 5) to
+        // (10, 0) — NDC (10/100)*2-1 = -0.8, 1-(0/100)*2 = 1.0.
+        assert!((with[0].position[0] - (-0.8)).abs() < 1e-5);
+        assert!((with[0].position[1] - 1.0).abs() < 1e-5);
+        assert_ne!(without[0].position, with[0].position);
     }
 
     // ---- GPU acceptance test (#331): decode-failure negative cache --------

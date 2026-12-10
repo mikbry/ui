@@ -191,6 +191,28 @@ pub fn tessellate_primitives(
             clip_stack.pop();
             continue;
         }
+        // #267: this documented low-level entry point tessellates the
+        // whole, unsplit primitive list in one flat pass, with no notion
+        // of "the active transform for this sub-range" — unlike the real
+        // GPU render path (`render::Renderer::render`/`EmbeddedRenderer::
+        // render_into`), which never hands this function a slice
+        // containing these markers at all (see this function's own
+        // `clip_stack` doc, above): it consumes
+        // `Primitive::PushTransform`/`PopTransform` itself, per
+        // `RenderCommand::Transform` range, before any transform-affected
+        // geometry reaches here. A caller that drives a transformed scene
+        // through *this* low-level entry point directly instead sees that
+        // geometry rendered as if its transform were identity — a narrow,
+        // disclosed gap (same shape as every other backend-documented
+        // #267 gap), not a silent wrong answer: these markers carry no
+        // geometry of their own, so skipping them paints exactly what an
+        // identity transform would.
+        if matches!(
+            primitive,
+            Primitive::PushTransform(_) | Primitive::PopTransform
+        ) {
+            continue;
+        }
         let mut emitted = Vec::new();
         match primitive {
             // `Shadow` (#481 round 8) draws on its own analytic
@@ -250,10 +272,14 @@ pub fn tessellate_primitives(
             Primitive::Image(_) => {}
             // Already handled above, before this match, so the `continue`
             // there always fires first.
-            Primitive::PushClip(_) | Primitive::PushSelectionPass(_, _) | Primitive::PopClip => {
+            Primitive::PushClip(_)
+            | Primitive::PushSelectionPass(_, _)
+            | Primitive::PopClip
+            | Primitive::PushTransform(_)
+            | Primitive::PopTransform => {
                 unreachable!(
-                    "PushClip/PushSelectionPass/PopClip are matched and `continue`d \
-                     before this match is reached"
+                    "PushClip/PushSelectionPass/PopClip/PushTransform/PopTransform are matched \
+                     and `continue`d before this match is reached"
                 )
             }
         }

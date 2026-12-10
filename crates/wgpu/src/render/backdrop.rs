@@ -840,7 +840,8 @@ mod tests {
                     &mikui_text::BitmapTextSystem::new(),
                     1.0,
                 );
-                let vertices = crate::render::gui_vertices(&triangles, size as f32, size as f32);
+                let vertices =
+                    crate::render::gui_vertices(&triangles, size as f32, size as f32, None);
                 let vertex_buffer =
                     host.device()
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {

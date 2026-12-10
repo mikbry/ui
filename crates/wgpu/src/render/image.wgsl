@@ -19,6 +19,11 @@ struct VertexInput {
     @location(2) local_pos: vec2<f32>,
     @location(3) rect_size: vec2<f32>,
     @location(4) corner_radius: f32,
+    // Per-node opacity (#267), 1.0 for an untransformed node. Rotation/
+    // scale need no shader input at all — `render::image::image_vertices`
+    // already rotates `position` on the CPU side, in pixel space, before
+    // this shader ever sees it.
+    @location(5) alpha: f32,
 };
 
 struct VertexOutput {
@@ -27,6 +32,7 @@ struct VertexOutput {
     @location(1) local_pos: vec2<f32>,
     @location(2) rect_size: vec2<f32>,
     @location(3) corner_radius: f32,
+    @location(4) alpha: f32,
 };
 
 @group(0) @binding(0) var image_texture: texture_2d<f32>;
@@ -40,6 +46,7 @@ fn vs_image(input: VertexInput) -> VertexOutput {
     output.local_pos = input.local_pos;
     output.rect_size = input.rect_size;
     output.corner_radius = input.corner_radius;
+    output.alpha = input.alpha;
     return output;
 }
 
@@ -85,5 +92,5 @@ fn fs_image(input: VertexOutput) -> @location(0) vec4<f32> {
     // under MSAA and on the offscreen/Lavapipe harness).
     let coverage = clamp(0.5 - sdf, 0.0, 1.0);
 
-    return vec4<f32>(color.rgb, color.a * coverage * bounds_mask);
+    return vec4<f32>(color.rgb, color.a * coverage * bounds_mask * input.alpha);
 }

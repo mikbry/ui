@@ -1049,11 +1049,24 @@ impl Renderer {
 
         // Tessellate a contiguous triangle-lane primitive range into one vertex
         // buffer, tagged with the clip rect (#336) active when that range was
-        // pushed — or `None` when it yields no geometry.
-        let make_triangles = |range: Range<usize>, clip: ActiveClip| -> Option<LaneDraw> {
+        // pushed — or `None` when it yields no geometry. `transform` (#267)
+        // is the composed rotation/scale/opacity active when the range was
+        // pushed (`transform_stack.last()`, mirroring `clip`'s own timing) —
+        // applied inside `gui_vertices`, in pixel space, *after* `local_pos`/
+        // `rect_size` are derived from the untransformed point (rotating the
+        // point first would corrupt the rounded-corner SDF those feed).
+        let make_triangles = |range: Range<usize>,
+                              clip: ActiveClip,
+                              transform: Option<crate::types::ActiveTransform>|
+         -> Option<LaneDraw> {
             let triangles =
                 tessellate_primitives(&primitives[range], text_system, device_pixel_ratio);
-            let vertices = gui_vertices(&triangles, scene.viewport.width, scene.viewport.height);
+            let vertices = gui_vertices(
+                &triangles,
+                scene.viewport.width,
+                scene.viewport.height,
+                transform.as_ref(),
+            );
             if vertices.is_empty() {
                 return None;
             }
@@ -1086,6 +1099,17 @@ impl Renderer {
         // value.
         let mut clip_stack: Vec<PhysEdges> = Vec::new();
         let mut clip_logical_stack: Vec<LogicalEdges> = Vec::new();
+        // #267: the active transform stack, each entry the fully-composed
+        // `ActiveTransform` in effect after a `Primitive::PushTransform`
+        // (see `apply_transform_primitive`/`ActiveTransform::compose_local`),
+        // popped back by `Primitive::PopTransform` as the `Transform` lane's
+        // markers are visited below — see `render_command::RenderLane::Transform`.
+        // Same per-range timing guarantee `clip_stack` has, for the same
+        // reason: a `Transform` command never coalesces with an adjacent
+        // drawable lane, so every primitive accumulated into
+        // `pending_triangles` between two flushes was pushed under exactly
+        // the transform in effect when the run opened.
+        let mut transform_stack: Vec<crate::types::ActiveTransform> = Vec::new();
         for command in &commands {
             let range = command.primitives();
             match command {
@@ -1097,7 +1121,11 @@ impl Renderer {
                 }
                 RenderCommand::Clip(_) => {
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     for primitive in &primitives[range] {
                         apply_clip_primitive(
@@ -1111,11 +1139,27 @@ impl Renderer {
                         );
                     }
                 }
+                RenderCommand::Transform(_) => {
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
+                    }
+                    for primitive in &primitives[range] {
+                        apply_transform_primitive(primitive, &mut transform_stack);
+                    }
+                }
                 RenderCommand::SlugGlyphs(_) => {
                     // Flush any open triangle run so the Slug glyphs composite
                     // over exactly the primitives that preceded them.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a SlugGlyphs command, so this arm cannot run.
@@ -1145,7 +1189,11 @@ impl Renderer {
                     // composite over exactly the primitives that preceded
                     // them — same invariant as the Slug glyph arm above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     // Without the `slug` feature `classify_primitive` never
                     // emits a VectorPath command, so this arm cannot run.
@@ -1169,7 +1217,11 @@ impl Renderer {
                     // samples exactly the primitives that preceded it — same
                     // invariant as the Slug/VectorPath arms above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     for primitive in &primitives[range] {
                         if let crate::types::Primitive::Backdrop(backdrop) = primitive {
@@ -1183,7 +1235,11 @@ impl Renderer {
                     // over exactly the primitives that preceded it — same
                     // invariant as every other non-triangle lane above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     for primitive in &primitives[range] {
                         let crate::types::Primitive::Image(placed) = primitive else {
@@ -1203,6 +1259,7 @@ impl Renderer {
                             placed,
                             scene.viewport.width,
                             scene.viewport.height,
+                            transform_stack.last(),
                         );
                         lane_draws.push(LaneDraw::Image {
                             buffer,
@@ -1216,7 +1273,11 @@ impl Renderer {
                     // over exactly the primitives that preceded it — same
                     // invariant as every other non-triangle lane above.
                     if let Some(open) = pending_triangles.take() {
-                        lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            transform_stack.last().copied(),
+                        ));
                     }
                     let vertices = shadow_vertices_for_range(
                         &primitives[range.clone()],
@@ -1235,7 +1296,11 @@ impl Renderer {
             }
         }
         if let Some(open) = pending_triangles.take() {
-            lane_draws.extend(make_triangles(open, clip_stack.last().copied()));
+            lane_draws.extend(make_triangles(
+                open,
+                clip_stack.last().copied(),
+                transform_stack.last().copied(),
+            ));
         }
 
         {
@@ -1764,6 +1829,34 @@ pub(crate) fn apply_clip_primitive(
     }
 }
 
+/// Update `transform_stack` from one `Primitive::PushTransform`/
+/// `Primitive::PopTransform` marker (#267) — the `Transform`-lane
+/// counterpart to [`apply_clip_primitive`]. A push composes the node's own
+/// local rotation/scale/opacity with whatever transform is already active
+/// (`transform_stack.last()`, or identity if the stack is empty), so
+/// nested scopes cascade — see [`crate::types::ActiveTransform::compose_local`].
+pub(crate) fn apply_transform_primitive(
+    primitive: &crate::types::Primitive,
+    transform_stack: &mut Vec<crate::types::ActiveTransform>,
+) {
+    match primitive {
+        crate::types::Primitive::PushTransform(local) => {
+            let active = transform_stack
+                .last()
+                .copied()
+                .unwrap_or(crate::types::ActiveTransform::IDENTITY)
+                .compose_local(*local);
+            transform_stack.push(active);
+        }
+        crate::types::Primitive::PopTransform => {
+            transform_stack.pop();
+        }
+        _ => unreachable!(
+            "classify_primitive routes only PushTransform/PopTransform to RenderLane::Transform"
+        ),
+    }
+}
+
 /// The scissor to draw `clip` with, or `None` to skip the draw entirely
 /// (#336: `wgpu` rejects a zero-size scissor rect, so a clip narrowed to
 /// nothing must skip the draw rather than ask for one). `clip` carries
@@ -2288,13 +2381,37 @@ impl Vertex {
 /// `fs_ui_triangles`/`fs_ui_triangles_encode_srgb` test against — `local_pos`
 /// is computed per vertex (`point` relative to the SDF reference rect's own
 /// origin), everything else is constant across a shape's vertices.
-pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -> Vec<Vertex> {
+/// `transform` (#267) is the composed rotation/scale/opacity active for
+/// every triangle in `triangles` (`None` for an untransformed caller, same
+/// as every pre-#267 call site). It is applied here, rather than earlier in
+/// `tessellation.rs`, deliberately *after* `local_pos`/`rect_size` are
+/// derived from the untransformed `point` below: those feed the rounded-
+/// rect SDF anti-aliasing test, which must stay in the shape's own local
+/// space regardless of how the shape is rotated/scaled on screen — rotating
+/// `point` first (and so, transitively, `local_pos`) would make a rotated
+/// rounded corner's SDF test compare against the wrong local coordinates.
+/// Rotation/scale is applied in logical-pixel space (`transform.affine`),
+/// never in NDC — NDC's x/y axes are independently rescaled by `width`/
+/// `height`, so rotating there would shear a non-square viewport. Opacity
+/// multiplies the triangle's own (already-linearized) alpha only — the UI
+/// pipeline blends with `wgpu::BlendState::ALPHA_BLENDING` (straight, not
+/// premultiplied, alpha: see its call site), so the fixed-function blend
+/// unit already scales RGB by alpha during compositing.
+pub(crate) fn gui_vertices(
+    triangles: &[GuiTriangle],
+    width: f32,
+    height: f32,
+    transform: Option<&crate::types::ActiveTransform>,
+) -> Vec<Vertex> {
     let width = width.max(1.0);
     let height = height.max(1.0);
     triangles
         .iter()
         .flat_map(|triangle| {
-            let color = triangle.color.to_linear_rgba();
+            let mut color = triangle.color.to_linear_rgba();
+            if let Some(transform) = transform {
+                color[3] *= transform.opacity;
+            }
             let aa = triangle.aa;
             triangle.points.into_iter().map(move |point| {
                 let (rect, radii, stroke_width, stroke_color, aa_mode) = match aa {
@@ -2321,10 +2438,18 @@ pub(crate) fn gui_vertices(triangles: &[GuiTriangle], width: f32, height: f32) -
                     Some(rect) => [rect.size.width, rect.size.height],
                     None => [0.0, 0.0],
                 };
+                // Rotate/scale *only* the position that feeds NDC — never
+                // `local_pos`/`rect_size` above, which must stay in the
+                // shape's own unrotated local space (see this function's
+                // own doc comment).
+                let position_point = match transform {
+                    Some(transform) => transform.affine.apply(point),
+                    None => point,
+                };
                 Vertex {
                     position: [
-                        (point.x / width) * 2.0 - 1.0,
-                        1.0 - (point.y / height) * 2.0,
+                        (position_point.x / width) * 2.0 - 1.0,
+                        1.0 - (position_point.y / height) * 2.0,
                         0.0,
                     ],
                     color,
@@ -2424,7 +2549,7 @@ fn render_input_counts(
     height: f32,
 ) -> RenderInputCounts {
     let triangles = crate::tessellate_scene_with_text(scene, text_system);
-    let vertices = gui_vertices(&triangles, width, height);
+    let vertices = gui_vertices(&triangles, width, height, None);
     RenderInputCounts {
         primitives: scene.primitives.len(),
         triangles: triangles.len(),
@@ -2697,7 +2822,7 @@ mod tests {
             ],
             crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
         );
-        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
         assert_eq!(vertices.len(), 3);
         // (0, 0) → (-1, 1, 0); (100, 0) → (1, 1, 0); (0, 100) → (-1, -1, 0).
         assert_eq!(vertices[0].position, [-1.0, 1.0, 0.0]);
@@ -2721,7 +2846,7 @@ mod tests {
             ],
             crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
         );
-        let vertices = gui_vertices(&[triangle], 800.0, 600.0);
+        let vertices = gui_vertices(&[triangle], 800.0, 600.0, None);
         // x=200 in a 800-wide logical viewport → (200/800)*2 - 1 = -0.5,
         // independent of the physical surface size.
         assert!((vertices[0].position[0] - (-0.5)).abs() < f32::EPSILON);
@@ -2740,11 +2865,110 @@ mod tests {
             ],
             crate::Color::rgba(0.5, 0.5, 0.5, 1.0),
         );
-        let vertices = gui_vertices(&[triangle], 0.0, 0.0);
+        let vertices = gui_vertices(&[triangle], 0.0, 0.0, None);
         for v in vertices {
             assert!(v.position[0].is_finite());
             assert!(v.position[1].is_finite());
         }
+    }
+
+    // ---- #267: gui_vertices + an active transform ----
+
+    #[test]
+    fn gui_vertices_rotates_position_90_degrees_about_the_pivot() {
+        // A 10×10 quad's single point at its own top-left corner (0, 0),
+        // rotated 90° clockwise about the pivot (5, 5): (0, 0) is 5 units
+        // "above" the pivot (smaller y, same x), which rotates to 5 units
+        // to its "right" (larger x, same y) — i.e. (10, 0) — matching
+        // `affine_around_pivot_rotates_90_degrees_clockwise` in
+        // `types.rs`'s own tests.
+        let triangle = GuiTriangle::solid(
+            [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
+        );
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::Point::new(5.0, 5.0),
+                std::f32::consts::FRAC_PI_2,
+                1.0,
+            ),
+            opacity: 1.0,
+        };
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
+        // (0, 0) rotates to (10, 0) → NDC (10/100)*2-1 = -0.8, 1-(0/100)*2 = 1.0.
+        assert!((vertices[0].position[0] - (-0.8)).abs() < 1e-5);
+        assert!((vertices[0].position[1] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn gui_vertices_transform_leaves_local_pos_and_rect_size_untouched() {
+        // The rounded-corner SDF (`local_pos`/`rect_size`) must stay in the
+        // shape's own unrotated local space — only the final NDC-feeding
+        // position rotates. Otherwise a rotated rounded rect would sample
+        // the wrong point of its own corner SDF.
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let triangle = GuiTriangle {
+            points: [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            color: crate::Color::rgba(1.0, 0.0, 0.0, 1.0),
+            aa: crate::types::QuadAA::Fill {
+                rect,
+                radii: crate::types::CornerRadii::all(2.0),
+            },
+        };
+        let without = gui_vertices(&[triangle], 100.0, 100.0, None);
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(
+                crate::Point::new(5.0, 5.0),
+                std::f32::consts::FRAC_PI_2,
+                1.0,
+            ),
+            opacity: 1.0,
+        };
+        let with = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
+        for (a, b) in without.iter().zip(with.iter()) {
+            assert_eq!(a.local_pos, b.local_pos);
+            assert_eq!(a.rect_size, b.rect_size);
+            assert_eq!(a.corner_radii, b.corner_radii);
+        }
+        // But the NDC-feeding position *did* change under the rotation.
+        assert_ne!(without[0].position, with[0].position);
+    }
+
+    #[test]
+    fn gui_vertices_opacity_multiplies_alpha_not_rgb() {
+        // #267: the UI triangle pipeline uses straight (non-premultiplied)
+        // `wgpu::BlendState::ALPHA_BLENDING` — opacity must only scale the
+        // alpha channel; scaling RGB too would double-darken on top of
+        // what the blend unit already does.
+        let triangle = GuiTriangle::solid(
+            [
+                crate::Point::new(0.0, 0.0),
+                crate::Point::new(10.0, 0.0),
+                crate::Point::new(0.0, 10.0),
+            ],
+            crate::Color::rgba(0.8, 0.4, 0.2, 1.0),
+        );
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::IDENTITY,
+            opacity: 0.5,
+        };
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, Some(&transform));
+        let plain = gui_vertices(&[triangle], 100.0, 100.0, None);
+        assert_eq!(vertices[0].color[0], plain[0].color[0]);
+        assert_eq!(vertices[0].color[1], plain[0].color[1]);
+        assert_eq!(vertices[0].color[2], plain[0].color[2]);
+        assert!((vertices[0].color[3] - plain[0].color[3] * 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -2956,7 +3180,7 @@ mod tests {
             ],
             crate::Color::from_srgb_a(0.5, 0.5, 0.5, 0.5),
         );
-        let vertices = gui_vertices(&[triangle], 1.0, 1.0);
+        let vertices = gui_vertices(&[triangle], 1.0, 1.0, None);
         for v in &vertices {
             assert!((v.color[0] - 0.21404114).abs() < 1e-5);
             assert!((v.color[1] - 0.21404114).abs() < 1e-5);
@@ -2978,7 +3202,7 @@ mod tests {
             ],
             crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
         );
-        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
         for v in &vertices {
             assert_eq!(v.aa_mode, 0.0, "a plain triangle must disable the SDF test");
             assert_eq!(v.local_pos, [0.0, 0.0]);
@@ -3004,7 +3228,7 @@ mod tests {
             color: crate::Color::rgba(1.0, 1.0, 1.0, 1.0),
             aa: QuadAA::Fill { rect, radii },
         };
-        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
 
         assert_eq!(vertices[0].local_pos, [0.0, 0.0]);
         assert_eq!(vertices[1].local_pos, [40.0, 0.0]);
@@ -3041,7 +3265,7 @@ mod tests {
                 stroke_width: 1.5,
             },
         };
-        let vertices = gui_vertices(&[triangle], 100.0, 100.0);
+        let vertices = gui_vertices(&[triangle], 100.0, 100.0, None);
         for v in &vertices {
             assert_eq!(v.aa_mode, 2.0, "fill+stroke mode must be tagged 2.0");
             assert_eq!(v.rect_size, [20.0, 20.0]);

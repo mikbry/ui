@@ -1609,8 +1609,54 @@ fn walk_node_or_cached(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
+/// Dispatch `node` to its own renderer, bracketed by a [`Primitive::PushTransform`]/
+/// [`Primitive::PopTransform`] pair when `node.transform` (#267) is not
+/// [`mikui_runtime::Transform::is_identity`] — an untransformed node (the
+/// overwhelming majority of any real tree) pushes neither marker, so this
+/// costs nothing beyond the identity check itself. The pivot is `node`'s own
+/// laid-out rect center (or the same `fallback_rect` the dispatch below
+/// falls back to, for the documented `RecurseChildren` gap where no rect
+/// was computed at all) — see [`mikui_runtime::Transform`]'s own doc for why
+/// there is no separate pivot field. Bracketing the *whole* dispatch (not
+/// just this node's own chrome) means a container's children, pushed by its
+/// own recursive `walk_children` call inside [`walk_node_dispatch`], land
+/// between the two markers too — the transform cascades onto them exactly
+/// the way a nested CSS `transform` does on `mikui-web`'s DOM backend (see
+/// [`crate::types::ActiveTransform::compose_local`] for how nested scopes
+/// compose).
+#[allow(clippy::too_many_arguments)] // Same escape hatch as `walk_node_dispatch` below.
 fn walk_node(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &mikui_layout::LayoutResult,
+    rect: Option<Rect>,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkStats,
+) -> Result<(), MikuiError> {
+    let transform = node.transform;
+    let has_transform = !transform.is_identity();
+    if has_transform {
+        let fallback_rect =
+            || Rect::new(Point::new(ctx.content_x, ctx.cursor_y), Size::new(0.0, 0.0));
+        let pivot = rect.unwrap_or_else(fallback_rect).center();
+        ctx.scene.push_transform(crate::types::NodeTransform {
+            pivot,
+            rotation: transform.rotation,
+            scale: transform.scale,
+            opacity: transform.opacity,
+        });
+    }
+    let result = walk_node_dispatch(tree, node, ctx, layout, rect, layouts, cache, stats);
+    if has_transform {
+        ctx.scene.pop_transform();
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
+fn walk_node_dispatch(
     tree: &AppTree,
     node: &mikui_runtime::Node,
     ctx: &mut WgpuRenderCtx<'_>,
@@ -11660,5 +11706,148 @@ mod tests {
             "set_class(\"p-4\") must grow the sibling's box and push \"after\" down: \
              before={first_y}, after={second_y}"
         );
+    }
+
+    // ---- #267: per-node transform ----
+
+    /// Index of the first/last `Transform` marker in `primitives`, if any.
+    fn transform_marker_bounds(primitives: &[Primitive]) -> Option<(usize, usize)> {
+        let first = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushTransform(_)))?;
+        let last = primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopTransform))?;
+        Some((first, last))
+    }
+
+    #[test]
+    fn identity_transform_emits_no_markers_at_all() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        tree.push_view(root, "bg-card").unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+        assert!(
+            transform_marker_bounds(&out.scene.primitives).is_none(),
+            "a node with the default (identity) transform must emit no \
+             PushTransform/PopTransform at all"
+        );
+    }
+
+    #[test]
+    fn set_rotation_brackets_the_nodes_own_primitives_with_push_pop_transform() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let view = tree.push_view(root, "bg-card").unwrap();
+        assert!(tree.set_rotation(view, 0.5));
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+
+        let (first, last) = transform_marker_bounds(&out.scene.primitives)
+            .expect("a rotated node must emit a PushTransform/PopTransform pair");
+        assert!(
+            first < last,
+            "PushTransform must precede its matching PopTransform"
+        );
+
+        let Primitive::PushTransform(local) = &out.scene.primitives[first] else {
+            unreachable!("transform_marker_bounds already located a PushTransform here");
+        };
+        assert_eq!(local.rotation, 0.5);
+        assert_eq!(local.scale, 1.0);
+        assert_eq!(local.opacity, 1.0);
+
+        // The view's own Quad must land strictly between the two markers.
+        let quad_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::Quad(_)))
+            .expect("bg-card view must paint a Quad");
+        assert!(
+            first < quad_index && quad_index < last,
+            "the rotated node's own Quad must be bracketed by its PushTransform/PopTransform"
+        );
+    }
+
+    #[test]
+    fn a_rotated_containers_child_primitives_land_inside_its_transform_scope() {
+        // Cascading (#267): wrapping the *entire* dispatch (container +
+        // recursive child walk) in one Push/Pop pair is what makes a
+        // child's geometry inherit its ancestor's transform, composed at
+        // consumption time by `render::apply_transform_primitive` — this
+        // test pins the *primitive-stream* half of that (the child's own
+        // primitives sit inside the parent's bracket); `render/mod.rs`'s
+        // own `gui_vertices` tests already pin the actual pixel math.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let container = tree.push_view(root, "").unwrap();
+        tree.push_button(container, "Save", ButtonVariant::Primary, "", None)
+            .unwrap();
+        assert!(tree.set_rotation(container, 0.25));
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let out = walk_app_tree(&tree, &registry, &options).expect("walk");
+
+        let (first, last) = transform_marker_bounds(&out.scene.primitives)
+            .expect("the rotated container must emit a PushTransform/PopTransform pair");
+        let button_quad_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::Quad(_)))
+            .expect("the button must paint a Quad");
+        assert!(
+            first < button_quad_index && button_quad_index < last,
+            "the child button's Quad must land inside its rotated ancestor's transform scope"
+        );
+    }
+
+    #[test]
+    fn cached_walk_matches_fresh_walk_after_a_siblings_rotation_change() {
+        // Mirrors `cached_walk_reuses_unchanged_sibling_subtrees_after_a_
+        // single_text_edit` above, for a rotation change instead of a
+        // text/class change: `set_rotation` calls `touch`, which already
+        // invalidates `subtree_revision` the same way every other setter
+        // does, so `WalkCache` needs no #267-specific change at all — this
+        // is the regression test for that claim, not just a design note.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let rotated = tree.push_view(root, "bg-card").unwrap();
+        tree.push_view(root, "bg-card").unwrap();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let mut cache = WalkCache::new();
+
+        let (_first_out, _first_stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("first walk");
+
+        assert!(tree.set_rotation(rotated, 0.75));
+
+        let (incremental_out, _stats) =
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("second walk");
+        let fresh = walk_app_tree(&tree, &registry, &options).expect("fresh reference walk");
+
+        assert_eq!(
+            incremental_out, fresh,
+            "a cached walk after a sibling's rotation change must exactly match an \
+             uncached walk"
+        );
+        // Positive control: the rotation change must have actually
+        // produced a transform marker — otherwise the equality assertion
+        // above would trivially pass even if `set_rotation` silently did
+        // nothing.
+        assert!(transform_marker_bounds(&incremental_out.scene.primitives).is_some());
     }
 }

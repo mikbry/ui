@@ -230,6 +230,112 @@ fn diff_keyed_on_an_unchanged_keyed_list_allocates_nothing() {
     );
 }
 
+/// #267 acceptance criterion 3: "a host-driven per-frame update (set
+/// rotation to a new value every frame, no interpolation) performs with no
+/// per-frame allocation." Unlike every `assert_no_op_allocates_nothing`
+/// case above (the *unchanged*-value path), this calls the setter with a
+/// genuinely *different* value on every one of the 1000 iterations — the
+/// scenario the acceptance criterion actually describes (a needle-style
+/// indicator ticking to a new angle every frame, never the same one twice).
+/// `set_rotation`/`set_scale`/`set_opacity` have no buffer-reuse question
+/// `set_text`'s `String` field has (an `f32` write is a fixed-size copy
+/// regardless of old vs. new value), so the changed-value path costs
+/// exactly what the unchanged-value path costs: a handful of `u64`/`f32`
+/// writes in `touch`, no heap traffic either way.
+///
+/// This test covers the *setter* call only, not a full `WgpuApp::
+/// update_frame` — `touch` marks the node (and its ancestors) dirty, so a
+/// subsequent `update_frame` *does* re-walk and allocate fresh `Scene`/
+/// hit-test/layout vecs, the same "a changed frame is expected to
+/// allocate" contract `update_frame_allocates_when_the_tree_actually_
+/// changes` below already establishes for `set_text`. That per-frame
+/// re-walk cost is #229's `WalkCache`/this file's own unrelated existing
+/// contract, not something #267 introduces or claims to have removed.
+#[test]
+fn set_rotation_with_a_new_value_every_frame_allocates_nothing() {
+    let mut tree = mikui_runtime::AppTree::new();
+    let view = tree.push_view(tree.root(), "").unwrap();
+
+    let before = alloc_count();
+    for i in 0..1_000 {
+        // `i + 1` so the first iteration (`0.001`) never collides with the
+        // fresh node's own default rotation (`0.0`), which would make
+        // that one call a no-op rather than the changing-value case this
+        // test means to measure.
+        let changed = tree.set_rotation(view, (i + 1) as f32 * 0.001);
+        assert!(
+            changed,
+            "a genuinely different value every frame must report a change"
+        );
+    }
+    let after = alloc_count();
+
+    assert_eq!(
+        before,
+        after,
+        "1000 changing-value set_rotation calls allocated {} time(s); the setter's own \
+         write path must be allocation-free regardless of old vs. new value",
+        after - before
+    );
+}
+
+#[test]
+fn set_scale_with_a_new_value_every_frame_allocates_nothing() {
+    let mut tree = mikui_runtime::AppTree::new();
+    let view = tree.push_view(tree.root(), "").unwrap();
+
+    let before = alloc_count();
+    for i in 0..1_000 {
+        // Same `i + 1` offset as `set_rotation` above, so the first
+        // iteration doesn't collide with the fresh node's default scale
+        // (`1.0`).
+        let changed = tree.set_scale(view, 1.0 + (i + 1) as f32 * 0.001);
+        assert!(
+            changed,
+            "a genuinely different value every frame must report a change"
+        );
+    }
+    let after = alloc_count();
+
+    assert_eq!(
+        before,
+        after,
+        "1000 changing-value set_scale calls allocated {} time(s)",
+        after - before
+    );
+}
+
+#[test]
+fn set_opacity_with_a_new_value_every_frame_allocates_nothing() {
+    let mut tree = mikui_runtime::AppTree::new();
+    let view = tree.push_view(tree.root(), "").unwrap();
+
+    let before = alloc_count();
+    for i in 0..500 {
+        // Ping-pongs within `[0, 1]` so every iteration is a genuinely
+        // different, in-range value — `set_opacity` clamps, and a
+        // monotonically increasing-past-1.0 sequence like the rotation/
+        // scale tests above would spend most iterations clamped to the
+        // same `1.0`, silently degrading into the *unchanged*-value case
+        // the other tests already cover.
+        let value = (i as f32 * 0.002) % 1.0;
+        let changed = tree.set_opacity(view, value);
+        assert!(
+            changed || value == tree.get(view).unwrap().transform.opacity,
+            "either a real change, or this exact iteration's value coincides with the \
+             current one"
+        );
+    }
+    let after = alloc_count();
+
+    assert_eq!(
+        before,
+        after,
+        "500 changing-value set_opacity calls allocated {} time(s)",
+        after - before
+    );
+}
+
 #[test]
 fn update_frame_allocates_when_the_tree_actually_changes() {
     // Positive control: without this, a broken counter (or a dead-code

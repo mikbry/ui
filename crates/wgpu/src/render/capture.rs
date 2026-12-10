@@ -274,11 +274,20 @@ fn draw_images(
                     ) else {
                         continue;
                     };
+                    // #267: this offscreen Image-capture pass doesn't yet
+                    // thread the active `Transform` stack through — see
+                    // this loop's `_ => {}` wildcard just below, which
+                    // silently no-ops `RenderCommand::Transform` here.
+                    // Narrow, documented gap: affects only a headless
+                    // screenshot of a transformed `Image` node, never live
+                    // rendering (`render::Renderer::render`'s own Image arm
+                    // *does* thread it through).
                     let buffer = image_vertex_buffer(
                         device,
                         placed,
                         scene.viewport.width,
                         scene.viewport.height,
+                        None,
                     );
                     pass.set_scissor_rect(x, y, w, h);
                     pass.set_pipeline(&pipeline);
