@@ -93,6 +93,60 @@ fn toggle_lowers_into_runtime_as_a_custom_toggle_node() {
 }
 
 #[test]
+fn slider_lowers_into_runtime_as_a_custom_slider_node() {
+    // #580/#598: `mikui-web`'s DOM construction (`render_node`'s "slider"
+    // special-case, a real `<input type="range">`) needs a real browser —
+    // see the module doc — but the lowering it consumes, and the
+    // write-back `mikui_core::components::slider::set_value` the
+    // `oninput` handler calls, are both host-runnable.
+    let core = mikui_core::components::Mikui::new()
+        .child(Slider::new().min(0.0).max(10.0).step(1.0).value(4.0));
+
+    let mut sliders = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "slider" {
+                sliders += 1;
+                assert_eq!(props["min"], serde_json::json!(0.0));
+                assert_eq!(props["max"], serde_json::json!(10.0));
+                assert_eq!(props["step"], serde_json::json!(1.0));
+                assert_eq!(props["value"], serde_json::json!(4.0));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(sliders, 1);
+}
+
+#[test]
+fn segmented_select_lowers_into_runtime_as_a_custom_segmented_select_node() {
+    // Same reasoning as `slider_lowers_into_runtime_as_a_custom_slider_node`
+    // — the `role="radiogroup"` DOM construction needs a real browser, the
+    // lowering + `mikui_core::components::segmented_select::select`
+    // write-back the `onclick` handler calls do not.
+    let core = mikui_core::components::Mikui::new().child(
+        SegmentedSelect::new()
+            .option("EN")
+            .option("FR")
+            .option("DE")
+            .selected(1),
+    );
+
+    let mut selects = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "segmented_select" {
+                selects += 1;
+                assert_eq!(props["options"], serde_json::json!(["EN", "FR", "DE"]));
+                assert_eq!(props["selected"], serde_json::json!(1));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(selects, 1);
+}
+
+#[test]
 fn badge_lowers_into_runtime_as_a_custom_badge_node() {
     // #580: `mikui-web`'s DOM construction (`render_node`'s "badge"
     // special-case) needs a real browser — see the module doc — but the

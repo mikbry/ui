@@ -156,8 +156,28 @@ breaking changes can land on minor bumps).
   reserves `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` — exact,
   not an approximation, since every segment paints into a fixed-size
   slot the renderer itself also controls (unlike `Toggle`'s free-text
-  label). Web wiring, plus `Slider`'s own wgpu wiring (click-to-position +
-  drag), follow in later entries in this same PR.
+  label). `Slider`'s own wgpu wiring (click-to-position + drag) follows
+  in a later entry in this same PR.
+- **`Slider`/`SegmentedSelect` finished on `mikui-web` (#580/#598).**
+  `Slider` renders as a real `<input type="range">` — the same
+  native-primitive choice `render_toggle` makes for `checkbox`/
+  `switch` — listening on `oninput` (every drag tick) rather than
+  `onchange` (release only): with no `on_change`/action to fire at all
+  (see the core-layer entry above), there is nothing a release-only
+  listener would buy over a live one, and a live `oninput` keeps the
+  tree's own `value` prop from lagging a whole drag behind what the
+  user already sees on screen. `SegmentedSelect` renders as a
+  `role="radiogroup"` of `role="radio"` buttons (`aria-checked` on the
+  selected one) — the W3C APG single-select "radio group" pattern,
+  matching the exactly-one-selected semantics `headless::
+  SegmentedSelect` already enforces, rather than a multi-select
+  `aria-pressed` toggle-button group. Both `oninput`/`onclick` handlers
+  call `slider::set_value`/`segmented_select::select` (mirroring
+  `sync_toggle`'s write-back shape), so the native DOM interaction and
+  every other backend's activation path still agree by construction.
+  Click-driven only for `SegmentedSelect` (no arrow-key roving tabindex
+  yet), the same scope `render_toggle`'s click-only wiring already
+  keeps.
 - **`Slider`/`SegmentedSelect` finished on `mikui-console` (#580/#598).**
   New `ConsoleSlider`/`ConsoleSegmentedSelect` projections and
   `Line::Slider`/`Line::SegmentedSelect` rows, same shape as `ConsoleToggle`/

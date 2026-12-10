@@ -277,6 +277,14 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "toggle" => {
             render_toggle(node, id, props, document, owner)?
         }
+        // `"slider"`/`"segmented_select"` (#580/#598) are special-cased for
+        // the same `id`/`owner` reason `"toggle"` above is.
+        NodeKind::Custom { type_name, props } if type_name == "slider" => {
+            render_slider(node, id, props, document, owner)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
+            render_segmented_select(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -423,6 +431,178 @@ fn render_toggle(
 fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
     let id = NodeId::from_raw(index, generation);
     let action = mikui_core::components::toggle::activate(&mut owner.borrow_mut(), id);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
+}
+
+/// Render a `"slider"` `NodeKind::Custom` node (#580/#598) as a real
+/// `<input type="range">`.
+///
+/// Leans on the browser's own native range-slider click/drag/keyboard
+/// handling — the same "native primitive" choice [`render_toggle`] makes
+/// for `checkbox`/`switch` — rather than replaying pointer events through
+/// `mikui_core::headless::Slider` by hand. Listens on `oninput` (fires on
+/// every drag tick), not `onchange` (fires once on release): `Slider` has
+/// no `on_change`/action to fire at all (see `mikui_core::components::
+/// Slider`'s own doc), so there is nothing a release-only listener would
+/// buy over a live one — a live `oninput` keeps the tree's own `value`
+/// prop (what a sibling reading the `NodeId` back would see) from lagging
+/// a whole drag behind what the user is already looking at on screen.
+fn render_slider(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0);
+    let step = props.get("step").and_then(|v| v.as_f64()).unwrap_or(0.1);
+    let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("range");
+    let class = if node.class.raw().is_empty() {
+        "slider".to_string()
+    } else {
+        format!("slider {}", node.class.raw())
+    };
+    input.set_class_name(&class);
+    input.set_min(&min.to_string());
+    input.set_max(&max.to_string());
+    input.set_step(&step.to_string());
+    input.set_value(&value.to_string());
+    input.set_disabled(disabled);
+
+    // Same "no handler installed on a disabled control" choice
+    // `render_toggle` makes.
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            let Ok(new_value) = input.value().parse::<f64>() else {
+                return;
+            };
+            sync_slider(&owner, node_index, node_generation, new_value as f32);
+        }) as Box<dyn FnMut(_)>);
+        input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
+        oninput.forget();
+    }
+
+    Ok(input.into())
+}
+
+/// Drive `mikui_core::components::slider::set_value` for the `"slider"`
+/// node at `(index, generation)` in `owner` — the `oninput` half of
+/// [`render_slider`]'s write-back. No action to fire (unlike
+/// [`sync_toggle`]/[`sync_segmented_select`]): `Slider` has no
+/// `on_change` at all.
+fn sync_slider(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32, new_value: f32) {
+    let id = NodeId::from_raw(index, generation);
+    mikui_core::components::slider::set_value(&mut owner.borrow_mut(), id, new_value);
+}
+
+/// Render a `"segmented_select"` `NodeKind::Custom` node (#580/#598) as a
+/// `role="radiogroup"` of `role="radio"` buttons — one per option,
+/// `aria-checked` on the selected one — the W3C APG single-select
+/// "radio group" pattern, matching the exactly-one-selected semantics
+/// `mikui_core::headless::SegmentedSelect` already enforces (unlike a
+/// multi-select `aria-pressed` toggle-button group). Click-driven only
+/// (no arrow-key roving tabindex yet), same scope `render_toggle`'s
+/// click-only web wiring keeps.
+fn render_segmented_select(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let options: Vec<String> = props
+        .get("options")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let group = document.create_element("div")?;
+    let class = if node.class.raw().is_empty() {
+        "segmented-select".to_string()
+    } else {
+        format!("segmented-select {}", node.class.raw())
+    };
+    group.set_class_name(&class);
+    group.set_attribute("role", "radiogroup")?;
+
+    for (option_index, option) in options.iter().enumerate() {
+        let button = document
+            .create_element("button")?
+            .dyn_into::<web_sys::HtmlButtonElement>()?;
+        button.set_type("button");
+        button.set_class_name("segmented-select-option");
+        button.set_text_content(Some(option));
+        button.set_attribute("role", "radio")?;
+        button.set_attribute(
+            "aria-checked",
+            if option_index == selected {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
+        button.set_disabled(disabled);
+
+        if !disabled {
+            let owner = Rc::clone(owner);
+            let node_index = id.index();
+            let node_generation = id.generation();
+            let onclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+                sync_segmented_select(&owner, node_index, node_generation, option_index);
+            }) as Box<dyn FnMut(_)>);
+            button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
+            onclick.forget();
+        }
+
+        group.append_child(&button)?;
+    }
+
+    Ok(group)
+}
+
+/// Drive `mikui_core::components::segmented_select::select` for the
+/// `"segmented_select"` node at `(index, generation)` in `owner`, then
+/// fire whichever action it returns — the `onclick` half of
+/// [`render_segmented_select`]'s write-back, mirroring [`sync_toggle`].
+fn sync_segmented_select(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    option_index: usize,
+) {
+    let id = NodeId::from_raw(index, generation);
+    let action =
+        mikui_core::components::segmented_select::select(&mut owner.borrow_mut(), id, option_index);
     let Some(action_id) = action else {
         return;
     };
