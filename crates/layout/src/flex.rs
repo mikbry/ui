@@ -438,16 +438,22 @@ fn margin_bottom_px(style: &ResolvedStyle) -> f32 {
 /// `h-*` as an explicit pixel height, or `None` for `h-auto` / unset (both
 /// mean "content-driven" — [`ResolvedStyle::height_auto`] only matters in
 /// that it additionally opts out of an *inherited* definite height from an
-/// ancestor's `flex-grow`, handled in [`layout_container`]).
-fn explicit_height_px(style: &ResolvedStyle) -> Option<f32> {
+/// ancestor's `flex-grow`, handled in `layout_container`). `pub` for the
+/// same reason [`leaf_padding_px`] is (#580/#598 review follow-up) — a
+/// `LeafMeasure::measure_custom` implementor (e.g. `mikui-wgpu`'s
+/// `"slider"` arm) that wants a class-driven override to win over its own
+/// intrinsic/prop default, the same way every built-in container already
+/// does via `layout_container`, needs this exact conversion rather than
+/// re-deriving the Tailwind-unit scale from scratch.
+pub fn explicit_height_px(style: &ResolvedStyle) -> Option<f32> {
     style.height.map(|n| n as f32 * TAILWIND_UNIT_PX)
 }
 
 /// `w-*` as an explicit pixel width, or `None` for unset — #380's width
-/// analogue of [`explicit_height_px`]. Unlike height there is no `w-auto`
-/// token to distinguish from "not set"; a container with no `w-*` class is
-/// always content/parent-driven.
-fn explicit_width_px(style: &ResolvedStyle) -> Option<f32> {
+/// analogue of [`explicit_height_px`], `pub` for the same reason.  Unlike
+/// height there is no `w-auto` token to distinguish from "not set"; a
+/// container with no `w-*` class is always content/parent-driven.
+pub fn explicit_width_px(style: &ResolvedStyle) -> Option<f32> {
     style.width.map(|n| n as f32 * TAILWIND_UNIT_PX)
 }
 

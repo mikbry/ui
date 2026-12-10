@@ -130,10 +130,10 @@ use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::components::ScrollAreaViewport;
 use mikui_wgpu::{
-    clamped_physical_size, growth_target, rect_contains, text_field_caret_hit, walk_app_tree,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
-    PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
-    WheelDelta,
+    clamped_physical_size, dispatch_custom_click, growth_target, rect_contains,
+    text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
+    HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Rect, Scene, ScrollState, Size,
+    WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -280,16 +280,32 @@ struct CanvasApp {
     /// repeat. Deliberately **not** cleared by [`CanvasApp::on_pointer_leave`]
     /// (codex review follow-up) — see that method's own doc.
     text_field_drag: Option<(NodeId, usize)>,
+    /// #580/#598: press-and-hold drag counterpart to `text_field_drag`,
+    /// for an enabled `"slider"` node — `Some(node)` from
+    /// [`CanvasApp::begin_slider_drag`] (which, on press, also jumps the
+    /// value to the press position immediately, matching a native
+    /// `<input type="range">`) until the matching [`CanvasApp::
+    /// on_pointer_up`], an Escape press, or a lost/interrupted capture.
+    /// Every `pointermove` while this is `Some`
+    /// ([`CanvasApp::update_slider_drag`]) re-reads the node's *current*
+    /// `HitTestEntry` rect from `self.hit_tests` (not a rect cached at
+    /// drag start) and calls `dispatch_custom_click` again — the same
+    /// click-to-position math a plain click already gets, just repeated
+    /// on every move instead of only at release. Mutually exclusive with
+    /// `text_field_drag` by construction: `on_pointer_down` only tries to
+    /// begin a slider drag when the press did *not* land on a `TextField`.
+    slider_drag: Option<NodeId>,
     /// The `pointer_id` [`CanvasApp::on_pointer_down`] captured (via
     /// `web_sys::Element::set_pointer_capture`) for the duration of
-    /// [`CanvasApp::text_field_drag`], or `None` whenever that is `None`
-    /// (codex review follow-up to #446). A `pointerup`/`pointermove` fires
-    /// on whatever element is actually under the cursor — without capture,
-    /// dragging a selection out past the canvas's own bounds and releasing
-    /// there sends this canvas no `pointerup` at all, leaving
-    /// `text_field_drag` set indefinitely. Capturing the pointer keeps both
-    /// events routed here regardless of where on the page the cursor
-    /// physically is, so the drag still completes correctly.
+    /// [`CanvasApp::text_field_drag`] or [`CanvasApp::slider_drag`],
+    /// whichever (if either) is active, or `None` whenever both are
+    /// `None` (codex review follow-up to #446). A `pointerup`/`pointermove`
+    /// fires on whatever element is actually under the cursor — without
+    /// capture, dragging past the canvas's own bounds and releasing there
+    /// sends this canvas no `pointerup` at all, leaving the drag set
+    /// indefinitely. Capturing the pointer keeps both events routed here
+    /// regardless of where on the page the cursor physically is, so the
+    /// drag still completes correctly.
     drag_pointer_id: Option<i32>,
     /// Logical (CSS) pixel size of the canvas's last known layout box.
     logical_size: (f32, f32),
@@ -990,25 +1006,32 @@ impl CanvasApp {
 
     /// #446: besides the ordinary hover-rebuild, extends whichever
     /// `TextField` drag-selection [`CanvasApp::on_pointer_down`] may have
-    /// started — see [`CanvasApp::text_field_drag`]'s own doc. `pointer_id`
+    /// started — see [`CanvasApp::text_field_drag`]'s own doc — or, if a
+    /// `Slider` drag is active instead (#580/#598, see
+    /// [`CanvasApp::slider_drag`]'s own doc), keeps its value tracking the
+    /// cursor via [`CanvasApp::update_slider_drag`]. `pointer_id`
     /// gates that extension to the pointer that actually owns the drag
     /// (#446 follow-up, codex review: multi-pointer isolation) — a second
     /// simultaneous pointer (multi-touch, pen+touch) moving must not steer
-    /// a selection some other pointer is dragging. `buttons` is the DOM
-    /// `PointerEvent`'s own `buttons` bitmask: a drag-owning pointer
-    /// reporting none held is a defensive signal that capture was lost
-    /// without a `lostpointercapture` event ever arriving (codex review
-    /// follow-up — [`CanvasApp::on_pointer_down`]'s own `set_pointer_capture`
-    /// call discards its `Result`, so a silent failure there is exactly
-    /// this shape), so the drag is settled right here instead of left
-    /// dangling.
+    /// a selection (or a slider) some other pointer is dragging. `buttons`
+    /// is the DOM `PointerEvent`'s own `buttons` bitmask: a drag-owning
+    /// pointer reporting none held is a defensive signal that capture was
+    /// lost without a `lostpointercapture` event ever arriving (codex
+    /// review follow-up — [`CanvasApp::on_pointer_down`]'s own
+    /// `set_pointer_capture` call discards its `Result`, so a silent
+    /// failure there is exactly this shape), so the drag is settled right
+    /// here instead of left dangling.
     fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
         self.pointer.update_cursor_raw(x, y);
         if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             if buttons == 0 {
                 self.settle_interrupted_drag();
             } else if let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) {
-                self.extend_text_field_drag_selection(cursor.x);
+                if self.slider_drag.is_some() {
+                    self.update_slider_drag(cursor);
+                } else {
+                    self.extend_text_field_drag_selection(cursor.x);
+                }
             }
         }
         self.rebuild_and_render();
@@ -1036,6 +1059,7 @@ impl CanvasApp {
         self.pointer_press_active = true;
         self.pointer.update_cursor_raw(x, y);
         self.text_field_drag = None;
+        self.slider_drag = None;
         self.drag_pointer_id = None;
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return;
@@ -1052,6 +1076,15 @@ impl CanvasApp {
             // doc for why this drag needs the pointer captured.
             let _ = self.canvas.set_pointer_capture(pointer_id);
             self.drag_pointer_id = Some(pointer_id);
+        } else {
+            // #580/#598: same immediate-capture rationale, for a press
+            // landing on an enabled `Slider` instead of a `TextField` —
+            // mutually exclusive with the branch above by construction.
+            self.slider_drag = self.begin_slider_drag(armed, cursor);
+            if self.slider_drag.is_some() {
+                let _ = self.canvas.set_pointer_capture(pointer_id);
+                self.drag_pointer_id = Some(pointer_id);
+            }
         }
         self.rebuild_and_render();
     }
@@ -1087,6 +1120,11 @@ impl CanvasApp {
         let drag_node = if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             self.drag_pointer_id = None;
             let node = self.text_field_drag.take().map(|(node, _)| node);
+            // #580/#598: clear a `Slider` drag the same way — it has no
+            // `drag_node`-style focus consequence of its own (unlike
+            // `text_field_drag`, which `text_field_release_focus_target`
+            // below still needs), so just drop it here.
+            self.slider_drag = None;
             // #446 follow-up (codex review): release the capture
             // `on_pointer_down` set for this drag — the browser already
             // does this automatically on `pointerup`, but releasing
@@ -1118,7 +1156,7 @@ impl CanvasApp {
         // about, same as the native `WgpuApp::sync_focused_node_on_click`.
         self.focused_node = clicked_keyboard_focus(self.core.tree(), focus_target);
         if let Some(click) = click {
-            self.fire_action(click);
+            self.fire_action(click, cursor);
         }
         self.rebuild_and_render();
     }
@@ -1355,6 +1393,56 @@ impl CanvasApp {
             .set_text_field_value(node_id, &value, caret, Some(anchor));
     }
 
+    /// #580/#598: press counterpart to `begin_text_field_drag`, for a
+    /// press landing on an enabled `"slider"` node — `armed`, already
+    /// resolved by `PointerState::on_press`, is already disabled-filtered
+    /// and topmost-wins, so no re-hit-test is needed here, only a
+    /// `NodeKind` check. Jumps the value to the press position
+    /// immediately via `dispatch_custom_click`, matching a native
+    /// `<input type="range">`'s own click-to-jump behavior, then returns
+    /// the node so `on_pointer_move` can keep updating it for the rest of
+    /// the drag. `None` when `armed` isn't a `"slider"` node (including
+    /// `None` itself) — nothing to drag.
+    fn begin_slider_drag(&mut self, armed: Option<NodeId>, cursor: Point) -> Option<NodeId> {
+        let node_id = armed?;
+        match self.core.tree().get(node_id).map(|n| &n.kind) {
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "slider" => {}
+            _ => return None,
+        }
+        let entry = self.hit_tests.iter().find(|e| e.node == node_id)?;
+        let rect = entry.value_rect.unwrap_or(entry.rect);
+        dispatch_custom_click(self.core.tree_mut(), node_id, rect, cursor);
+        Some(node_id)
+    }
+
+    /// #580/#598: move counterpart to [`CanvasApp::begin_slider_drag`] —
+    /// re-reads [`CanvasApp::slider_drag`]'s node's *current*
+    /// `HitTestEntry` rect from `self.hit_tests` (not a rect cached at
+    /// drag start), the same "fresh geometry on every move" contract the
+    /// native `WgpuApp::update_slider_drag` uses, so a resize mid-drag
+    /// re-targets against up-to-date geometry instead of a stale
+    /// snapshot. Clears `slider_drag` and returns `false` if the node
+    /// dropped out of `self.hit_tests` since the press (mirrors
+    /// `update_scroll_thumb_drag`'s identical stale-node guard on the
+    /// native side); otherwise always returns `true`, since the
+    /// write-back inside `dispatch_custom_click` is itself unconditional.
+    fn update_slider_drag(&mut self, cursor: Point) -> bool {
+        let Some(node_id) = self.slider_drag else {
+            return false;
+        };
+        let Some(rect) = self
+            .hit_tests
+            .iter()
+            .find(|e| e.node == node_id)
+            .map(|e| e.value_rect.unwrap_or(e.rect))
+        else {
+            self.slider_drag = None;
+            return false;
+        };
+        dispatch_custom_click(self.core.tree_mut(), node_id, rect, cursor);
+        true
+    }
+
     /// DOM `keydown` entry point for canvas keyboard text editing (#372),
     /// Tab-focus traversal (#391), and real-OS-clipboard copy/cut/paste
     /// (#447, routed through `self.platform_host` — see
@@ -1403,7 +1491,11 @@ impl CanvasApp {
             // drag-takes-priority rule).
             let was_armed = self.pointer.armed().is_some();
             self.pointer.cancel();
-            let drag_cancelled = self.text_field_drag.take().is_some();
+            let text_drag_cancelled = self.text_field_drag.take().is_some();
+            // #580/#598: Escape also cancels an in-progress `Slider`
+            // drag, same rationale as the text-field case above.
+            let slider_drag_cancelled = self.slider_drag.take().is_some();
+            let drag_cancelled = text_drag_cancelled || slider_drag_cancelled;
             if let Some(pointer_id) = self.drag_pointer_id.take() {
                 // #446 follow-up (codex review): release the capture
                 // `on_pointer_down` set for this drag — Escape cancels
@@ -1656,6 +1748,9 @@ impl CanvasApp {
     fn settle_interrupted_drag(&mut self) {
         self.pointer_press_active = false;
         self.drag_pointer_id = None;
+        // #580/#598: no focus consequence to settle for a `Slider` drag
+        // (unlike `text_field_drag` below) — just drop it.
+        self.slider_drag = None;
         let drag_node = self.text_field_drag.take().map(|(node, _)| node);
         let focus_target = text_field_release_focus_target(drag_node, None);
         self.handle_text_field_focus_click(focus_target);
@@ -1794,8 +1889,28 @@ impl CanvasApp {
         }
     }
 
-    fn fire_action(&mut self, click: ClickHit) {
-        let Some(action_id) = click.action else {
+    fn fire_action(&mut self, click: ClickHit, cursor: Point) {
+        // #580/#597/#598: mirrors the native `WgpuApp::fire_action`'s own
+        // special case (same `WgpuRendererRegistry`, so the same gap
+        // applies here) — a dynamically-activated Custom node's
+        // `HitTestEntry` always carries `action: None`, since the real
+        // action depends on where/how the click landed.
+        // `dispatch_custom_click` resolves it through the node's own core
+        // write-back helper instead of `click.action` directly; `None`
+        // means `click.node` isn't one of those. No explicit
+        // `mark_dirty`/redraw bookkeeping needed here (unlike the native
+        // version): the caller always calls `rebuild_and_render` after a
+        // release regardless of whether an action fired.
+        let action_id = match dispatch_custom_click(
+            self.core.tree_mut(),
+            click.node,
+            click.value_rect.unwrap_or(click.rect),
+            cursor,
+        ) {
+            Some(action_id) => action_id,
+            None => click.action,
+        };
+        let Some(action_id) = action_id else {
             return;
         };
         let mut ctx = self.core.tree().actions().fire(action_id);
@@ -3154,6 +3269,7 @@ pub async fn mount(
         focused_node: None,
         pointer_press_active: false,
         text_field_drag: None,
+        slider_drag: None,
         drag_pointer_id: None,
         logical_size: (css_width as f32, css_height as f32),
         device_pixel_ratio,
@@ -4315,6 +4431,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();
@@ -4360,6 +4477,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
         let theme = WgpuTheme::default();

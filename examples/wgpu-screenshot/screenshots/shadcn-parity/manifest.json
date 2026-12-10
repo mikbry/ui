@@ -4,7 +4,7 @@
       "name": "shadcn-parity-light.png",
       "theme": "light",
       "width": 1280,
-      "height": 724,
+      "height": 962,
       "adapter": "Apple M4 Max",
       "backend": "Metal",
       "deviceType": "IntegratedGpu"
@@ -13,7 +13,7 @@
       "name": "shadcn-parity-dark.png",
       "theme": "dark",
       "width": 1280,
-      "height": 724,
+      "height": 962,
       "adapter": "Apple M4 Max",
       "backend": "Metal",
       "deviceType": "IntegratedGpu"

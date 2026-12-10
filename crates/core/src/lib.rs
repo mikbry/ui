@@ -58,8 +58,9 @@ pub mod theme;
 pub mod prelude {
     // Components (high-level cross-platform components)
     pub use crate::components::{
-        Button, Card, Component, Image, ImageFit, ImageSource, MenuList, Mikui, ScrollArea, Text,
-        TextField, TextureHandle, View,
+        Badge, BadgeSize, BadgeVariant, Button, Card, Component, Image, ImageFit, ImageSource,
+        MenuList, Mikui, ScrollArea, SegmentedSelect, Slider, Text, TextField, TextureHandle,
+        Toggle, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -70,8 +71,9 @@ pub mod prelude {
     pub use crate::headless::{
         Button as HeadlessButton, ButtonBuilder, ButtonSize, ButtonVariant, Focusable,
         KeyboardInteractable, MenuList as HeadlessMenuList, MenuListBuilder, MenuListItem,
-        SegmentedSelect, SegmentedSelectBuilder, Slider, SliderBuilder, Text as HeadlessText,
-        TextAlign, TextBuilder, TextEditState, TextVariant, TextWeight, Toggle, ToggleBuilder,
+        SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
+        Slider as HeadlessSlider, SliderBuilder, Text as HeadlessText, TextAlign, TextBuilder,
+        TextEditState, TextVariant, TextWeight, Toggle as HeadlessToggle, ToggleBuilder,
     };
 
     // Error handling

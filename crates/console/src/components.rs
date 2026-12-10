@@ -72,6 +72,64 @@ pub struct ConsoleTextField {
     pub invalid: bool,
 }
 
+/// Console-side projection of a `"toggle"` `NodeKind::Custom` node (#580).
+///
+/// Carries `node` (the live `NodeId`), same reason [`ConsoleTextField`]
+/// does: Space/Enter must write the flip back to the tree through
+/// `mikui_core::components::toggle::activate`, not just read a
+/// construction-time snapshot. Never has a precomputed `on_activate()`
+/// action (see that method's own doc) — the action to fire isn't known
+/// until `activate` has actually flipped `checked` and picked
+/// `on_check_action`/`on_uncheck_action` accordingly.
+#[derive(Clone, Debug)]
+pub struct ConsoleToggle {
+    pub node: NodeId,
+    pub label: String,
+    pub checked: bool,
+    pub disabled: bool,
+}
+
+/// Console-side projection of a `"slider"` `NodeKind::Custom` node
+/// (#580/#598).
+///
+/// Carries `node`, same reason [`ConsoleToggle`] does: Left/Right write
+/// the new value back to the tree through
+/// `mikui_core::components::slider::{increment, decrement}`, not just
+/// read a construction-time snapshot. Unlike `Toggle`, a `Slider` never
+/// has an `ActionId` to fire at all — see `mikui_core::components::
+/// Slider`'s own doc for why `on_change` is deliberately absent — so
+/// `run()`'s Left/Right handler has nothing to fire, only a value to
+/// write and a redraw to force.
+///
+/// `Up`/`Down` stay bound to inter-control navigation on the console
+/// (same as every other row); only `Left`/`Right` adjust this row's
+/// value, matching the W3C APG convention of a dedicated key pair for
+/// "adjust the control" separate from whatever moves focus — not the
+/// headless `Slider::handle_key_down`'s own `ArrowUp`/`ArrowDown`-also-
+/// adjust mapping, which only makes sense where arrow keys aren't
+/// already claimed for navigation (wgpu/web, once focus-driven keyboard
+/// activation reaches a slider there).
+#[derive(Clone, Debug)]
+pub struct ConsoleSlider {
+    pub node: NodeId,
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+    pub value: f32,
+    pub disabled: bool,
+}
+
+/// Console-side projection of a `"segmented_select"` `NodeKind::Custom`
+/// node (#580/#598) — see [`ConsoleSlider`]'s own doc for the Left/Right-
+/// adjusts, Up/Down-navigates split this shares.
+#[derive(Clone, Debug)]
+pub struct ConsoleSegmentedSelect {
+    pub node: NodeId,
+    pub options: Vec<String>,
+    pub selected: usize,
+    pub disabled: bool,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -97,6 +155,9 @@ pub enum Selectable {
     Button(ConsoleButton),
     MenuItem(ConsoleMenuItem),
     TextField(ConsoleTextField),
+    Toggle(ConsoleToggle),
+    Slider(ConsoleSlider),
+    SegmentedSelect(ConsoleSegmentedSelect),
 }
 
 impl Selectable {
@@ -104,13 +165,22 @@ impl Selectable {
     /// if any was registered. A `TextField` never has one — Enter instead
     /// toggles the run loop's typed-input edit mode (#312), handled
     /// entirely in `crate::high_level::Mikui::run`, not through the
-    /// `ActionRegistry`.
+    /// `ActionRegistry`. A `Toggle` never has one either, for a different
+    /// reason (see [`ConsoleToggle`]'s own doc): the run loop's
+    /// `activate_selected` special-cases it, calling
+    /// `mikui_core::components::toggle::activate` instead of reading this.
+    /// `Slider`/`SegmentedSelect` never have one either — Left/Right, not
+    /// Enter/Space, drive them (see [`ConsoleSlider`]'s own doc), so
+    /// `on_activate` is simply a no-op for both.
     pub fn on_activate(&self) -> Option<ActionId> {
         match self {
             Selectable::Button(button) if button.disabled => None,
             Selectable::Button(button) => button.on_press,
             Selectable::MenuItem(item) => item.on_select,
             Selectable::TextField(_) => None,
+            Selectable::Toggle(_) => None,
+            Selectable::Slider(_) => None,
+            Selectable::SegmentedSelect(_) => None,
         }
     }
 
@@ -119,7 +189,27 @@ impl Selectable {
             Selectable::Button(button) => &button.label,
             Selectable::MenuItem(item) => &item.label,
             Selectable::TextField(field) => &field.value,
+            Selectable::Toggle(toggle) => &toggle.label,
+            Selectable::Slider(_) => "",
+            Selectable::SegmentedSelect(select) => select
+                .options
+                .get(select.selected)
+                .map(String::as_str)
+                .unwrap_or(""),
         }
+    }
+
+    /// Whether Left/Right on this row adjust its own value instead of
+    /// moving the selection cursor — see [`ConsoleSlider`]'s own doc for
+    /// why this split exists only on the console backend.
+    pub fn is_adjustable(&self) -> bool {
+        matches!(
+            self,
+            Selectable::Slider(slider) if !slider.disabled
+        ) || matches!(
+            self,
+            Selectable::SegmentedSelect(select) if !select.disabled
+        )
     }
 }
 
@@ -145,6 +235,20 @@ pub enum Line {
     /// that variant's own doc for why `is this row selected/editing`
     /// stays a render-time comparison rather than something baked in here.
     TextField(usize),
+    /// A `Toggle` row (#580), referencing its [`Selectable::Toggle`] in the
+    /// same unified cursor space — see that variant's own doc for why
+    /// Space/Enter on this row goes through `activate_selected`'s special
+    /// case rather than `Selectable::on_activate`.
+    Toggle(usize),
+    /// A `Slider` row (#580/#598), referencing its [`Selectable::Slider`]
+    /// in the same unified cursor space — see that variant's own doc for
+    /// why Left/Right (not Up/Down/Space/Enter) adjust it.
+    Slider(usize),
+    /// A `SegmentedSelect` row (#580/#598), referencing its
+    /// [`Selectable::SegmentedSelect`] in the same unified cursor space —
+    /// see [`ConsoleSlider`]'s own doc for the same Left/Right-adjusts
+    /// split.
+    SegmentedSelect(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -173,6 +277,48 @@ pub enum Line {
         page: usize,
         total_pages: usize,
     },
+    /// Console-native rendering of a `"badge"` `NodeKind::Custom` node
+    /// (#580) — `mikui_core::components::Badge` lowers to the exact same
+    /// schema `mikui_wgpu::bridge::builtins::BadgeRenderer` already parses
+    /// (#192); this is `mikui-console`'s half of finishing it to 3/3
+    /// backends. Non-interactive (no `Selectable` entry, same as
+    /// `Line::Image`) — a badge carries no focus/activation state. `size`
+    /// is parsed from the node's props but otherwise unused here: the
+    /// terminal has no font-size concept, same call `Button`/`Text`
+    /// already make for their own variant/size axes.
+    Badge {
+        label: String,
+        variant: ConsoleBadgeVariant,
+    },
+}
+
+/// Visual flavour of a [`Line::Badge`] row — mirrors
+/// `mikui_wgpu::theme::BadgeVariant` one-for-one (see
+/// `mikui_core::components::BadgeVariant`'s own doc for why every backend
+/// gets its own copy of this enum rather than a shared one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleBadgeVariant {
+    Default,
+    Destructive,
+    Outline,
+    Secondary,
+    Ghost,
+    Link,
+}
+
+/// Parse a `"badge"` node's `variant` prop string into a
+/// [`ConsoleBadgeVariant`], falling back to `Default` for an absent or
+/// unrecognized value — mirrors
+/// `mikui_wgpu::bridge::builtins::badge_variant`'s own fallback exactly.
+fn console_badge_variant(s: Option<&str>) -> ConsoleBadgeVariant {
+    match s.unwrap_or("default") {
+        "destructive" => ConsoleBadgeVariant::Destructive,
+        "outline" => ConsoleBadgeVariant::Outline,
+        "secondary" => ConsoleBadgeVariant::Secondary,
+        "ghost" => ConsoleBadgeVariant::Ghost,
+        "link" => ConsoleBadgeVariant::Link,
+        _ => ConsoleBadgeVariant::Default,
+    }
 }
 
 /// The console's view of a `ScrollArea`'s live scroll state (#337) — host-
@@ -359,6 +505,60 @@ fn walk_children(
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
                 push_menu_list_lines(props, layout, selectables);
             }
+            NodeKind::Custom { type_name, props } if type_name == "badge" => {
+                push_badge_line(props, layout);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "toggle" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Toggle(ConsoleToggle {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    checked: props
+                        .get("checked")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                }));
+                layout.push(Line::Toggle(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "slider" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Slider(ConsoleSlider {
+                    node: *child_id,
+                    min: props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    max: props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                    step: props.get("step").and_then(|v| v.as_f64()).unwrap_or(0.1) as f32,
+                    value: props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                }));
+                layout.push(Line::Slider(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "segmented_select" => {
+                let index = selectables.len();
+                selectables.push(Selectable::SegmentedSelect(ConsoleSegmentedSelect {
+                    node: *child_id,
+                    options: props
+                        .get("options")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                }));
+                layout.push(Line::SegmentedSelect(index));
+            }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
                 // unrecognized custom node has no built-in console
@@ -435,6 +635,11 @@ fn push_scroll_area_lines(
             Line::TextField(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::TextField)
             }
+            Line::Toggle(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Toggle),
+            Line::Slider(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Slider),
+            Line::SegmentedSelect(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::SegmentedSelect)
+            }
             other => other.clone(),
         };
         layout.push(remapped);
@@ -498,10 +703,25 @@ fn push_menu_list_lines(
     layout.push(Line::Spacer);
 }
 
+/// Push one [`Line::Badge`] row for a `"badge"` `NodeKind::Custom` node
+/// (#580). Non-interactive — unlike [`push_menu_list_lines`], this never
+/// touches `selectables`.
+fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>) {
+    let label = props
+        .get("label")
+        .and_then(|v| v.as_str())
+        .unwrap_or("badge")
+        .to_string();
+    let variant = console_badge_variant(props.get("variant").and_then(|v| v.as_str()));
+    layout.push(Line::Badge { label, variant });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_core::components::{Button, MenuList, Mikui, Text, TextField, View};
+    use mikui_core::components::{
+        Badge, BadgeVariant, Button, MenuList, Mikui, Text, TextField, View,
+    };
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -604,6 +824,169 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_a_badge_line_with_no_selectable() {
+        // #580: a badge is non-interactive — it must never add a
+        // `Selectable`, same as `Line::Image`'s own stub.
+        let app = Mikui::new().child(Badge::new("v1.0").variant(BadgeVariant::Destructive));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(
+            layout,
+            vec![Line::Badge {
+                label: "v1.0".to_string(),
+                variant: ConsoleBadgeVariant::Destructive,
+            }]
+        );
+    }
+
+    #[test]
+    fn badge_with_an_unrecognized_variant_falls_back_to_default() {
+        // Mirrors `mikui_wgpu::bridge::builtins::badge_variant`'s own
+        // fallback for a malformed/legacy prop value.
+        let mut layout = Vec::new();
+        push_badge_line(
+            &serde_json::json!({"label": "x", "variant": "nonsense"}),
+            &mut layout,
+        );
+        assert_eq!(
+            layout,
+            vec![Line::Badge {
+                label: "x".to_string(),
+                variant: ConsoleBadgeVariant::Default,
+            }]
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_toggle_selectable_carrying_its_node_id() {
+        // #580: like `TextField`, a `Toggle` carries its live `NodeId` (so
+        // `activate_selected`'s special case can write back to it) and
+        // never has a precomputed action to fire.
+        use mikui_core::components::Toggle;
+
+        let app = Mikui::new().child(Toggle::new().label("Airplane mode").checked(true));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Toggle(0)]));
+        let Selectable::Toggle(toggle) = &selectables[0] else {
+            panic!("expected a Toggle selectable")
+        };
+        assert_eq!(toggle.label, "Airplane mode");
+        assert!(toggle.checked);
+        assert!(!toggle.disabled);
+        assert_eq!(selectables[0].label(), "Airplane mode");
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Toggle never has a precomputed action to fire"
+        );
+
+        let node = app.tree().get(toggle.node);
+        assert!(
+            node.is_some(),
+            "the carried NodeId must resolve in the tree"
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_slider_selectable_carrying_its_node_id() {
+        // #580/#598: like `Toggle`, a `Slider` carries its live `NodeId`
+        // (so `Mikui::adjust_selected` can write back to it) and never
+        // has a precomputed action to fire — a `Slider` has no
+        // `on_change` at all (see `mikui_core::components::Slider`'s
+        // own doc).
+        use mikui_core::components::Slider;
+
+        let app = Mikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(4.0));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Slider(0)]));
+        let Selectable::Slider(slider) = &selectables[0] else {
+            panic!("expected a Slider selectable")
+        };
+        assert_eq!(slider.min, 0.0);
+        assert_eq!(slider.max, 10.0);
+        assert_eq!(slider.step, 1.0);
+        assert_eq!(slider.value, 4.0);
+        assert!(!slider.disabled);
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Slider never has an action to fire"
+        );
+        assert!(app.tree().get(slider.node).is_some());
+    }
+
+    #[test]
+    fn walk_tree_produces_a_segmented_select_selectable_carrying_its_node_id() {
+        use mikui_core::components::SegmentedSelect;
+
+        let app = Mikui::new().child(
+            SegmentedSelect::new()
+                .option("EN")
+                .option("FR")
+                .option("DE")
+                .selected(1),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::SegmentedSelect(0)]));
+        let Selectable::SegmentedSelect(select) = &selectables[0] else {
+            panic!("expected a SegmentedSelect selectable")
+        };
+        assert_eq!(select.options, vec!["EN", "FR", "DE"]);
+        assert_eq!(select.selected, 1);
+        assert!(!select.disabled);
+        assert_eq!(
+            selectables[0].label(),
+            "FR",
+            "label() reports the selected option"
+        );
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a SegmentedSelect never has a precomputed action to fire"
+        );
+        assert!(app.tree().get(select.node).is_some());
+    }
+
+    #[test]
     fn text_variant_drives_line_style() {
         let app = Mikui::new().child(
             View::new()
@@ -682,6 +1065,9 @@ mod tests {
                 Selectable::MenuItem(item) => item,
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
+                Selectable::Toggle(_) => panic!("expected only menu items"),
+                Selectable::Slider(_) => panic!("expected only menu items"),
+                Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -715,6 +1101,9 @@ mod tests {
                 Selectable::MenuItem(item) => item.initial,
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
+                Selectable::Toggle(_) => panic!("expected only menu items"),
+                Selectable::Slider(_) => panic!("expected only menu items"),
+                Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);
@@ -1027,5 +1416,233 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// `push_scroll_area_lines`'s remap `match` must handle `Line::Toggle`
+    /// the same way it already does `Line::Button`/`Line::MenuListItem`/
+    /// `Line::TextField` — a `Toggle`'s scoped-local index into
+    /// `scoped_selectables` is meaningless once copied into the caller's
+    /// real `selectables` at a different (global) index. Mirrors
+    /// `scroll_area_pagination_windows_lines_and_reports_the_right_totals`'s
+    /// own Button-based coverage, but for the kind this bug actually hit.
+    #[test]
+    fn scroll_area_toggle_pagination_remaps_its_selectable_onto_each_page() {
+        use mikui_core::components::Toggle;
+
+        let build = || {
+            Mikui::new().child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Toggle::new().label("A").checked(true))
+                    .child(Toggle::new().label("B"))
+                    .child(Toggle::new().label("C").checked(true))
+                    .child(Toggle::new().label("D")),
+            )
+        };
+        let scroll_of = |page: usize| ScrollWindow {
+            page,
+            page_lines: 2,
+        };
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0));
+        assert_eq!(
+            layout
+                .iter()
+                .filter(|l| matches!(l, Line::Toggle(_)))
+                .count(),
+            2,
+            "page 1 must emit exactly the two Toggle rows it shows"
+        );
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(labels, vec!["A", "B"], "page 1 must show only A, B");
+        for line in &layout {
+            if let Line::Toggle(i) = line {
+                assert!(
+                    selectables.get(*i).is_some(),
+                    "a remapped Toggle's global index must resolve in selectables"
+                );
+            }
+        }
+
+        let app = build();
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1));
+        let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
+        assert_eq!(labels, vec!["C", "D"], "page 2 must show only C, D");
+        let checked: Vec<bool> = selectables
+            .iter()
+            .map(|s| {
+                let Selectable::Toggle(toggle) = s else {
+                    panic!("expected a Toggle selectable")
+                };
+                toggle.checked
+            })
+            .collect();
+        assert_eq!(
+            checked,
+            vec![true, false],
+            "page 2's remapped selectables must carry C/D's own checked \
+             state, not some other row's"
+        );
+    }
+
+    /// The exact bug reviewers reproduced: before `push_scroll_area_lines`
+    /// grew a `Line::Toggle` remap arm, that arm fell through to `other =>
+    /// other.clone()`, which kept the `ScrollArea` content's
+    /// *scoped-local* index as if it were already a global one — the
+    /// inner `Toggle`'s real `Selectable` (pushed into `scoped_selectables`
+    /// by the inner `walk_children`, never copied into the caller's real
+    /// `selectables`) was silently discarded. An *outside* control placed
+    /// before the `ScrollArea` lands at global index 0 — the same index
+    /// the inner `ScrollArea`'s own first (and only) interactive child
+    /// gets inside its own scoped vec — so the inner row's `Line::Toggle(0)`
+    /// pointed straight at the unrelated outside toggle's `Selectable`
+    /// instead of its own.
+    #[test]
+    fn scroll_area_toggle_does_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::Toggle;
+
+        let app = Mikui::new()
+            .child(Toggle::new().label("outside").checked(true))
+            .child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Toggle::new().label("inside").checked(false)),
+            );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            2,
+            "both the outside and the inside toggle must get their own \
+             real, global selectable — the inside one must not be \
+             silently discarded"
+        );
+        let toggle_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Toggle(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            toggle_lines.len(),
+            2,
+            "both toggles must have a Line::Toggle row, each with a distinct \
+             remapped global index"
+        );
+        assert_ne!(
+            toggle_lines[0], toggle_lines[1],
+            "the inside toggle must not collide with the outside toggle's index"
+        );
+
+        let labels: Vec<&str> = toggle_lines
+            .iter()
+            .map(|i| selectables[*i].label())
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["outside", "inside"],
+            "each Line::Toggle must resolve to its own matching Selectable, \
+             not the other control's"
+        );
+
+        let Selectable::Toggle(outside) = &selectables[toggle_lines[0]] else {
+            panic!("expected the outside row to be a Toggle selectable")
+        };
+        let Selectable::Toggle(inside) = &selectables[toggle_lines[1]] else {
+            panic!("expected the inside row to be a Toggle selectable")
+        };
+        assert!(outside.checked, "the outside toggle's own checked state");
+        assert!(
+            !inside.checked,
+            "the inside toggle's own checked state, independent of the \
+             outside one"
+        );
+    }
+
+    /// Same collision `scroll_area_toggle_does_not_collide_with_an_
+    /// outside_controls_index` guards against, for `Slider` and
+    /// `SegmentedSelect` — `push_scroll_area_lines`'s remap `match` needs
+    /// its own arm for each new `Line` variant, or it falls through to
+    /// `other => other.clone()` and silently keeps the wrong (scoped-
+    /// local) index.
+    #[test]
+    fn scroll_area_slider_and_segmented_select_do_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::{SegmentedSelect, Slider};
+
+        let app = Mikui::new()
+            .child(Slider::new().min(0.0).max(10.0).value(1.0))
+            .child(
+                mikui_core::components::ScrollArea::new()
+                    .child(Slider::new().min(0.0).max(10.0).value(9.0))
+                    .child(SegmentedSelect::new().option("A").option("B").selected(1)),
+            );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            3,
+            "the outside slider plus both inside controls must each get \
+             their own real, global selectable"
+        );
+        let slider_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Slider(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            slider_lines.len(),
+            2,
+            "both sliders must have a Line::Slider row"
+        );
+        assert_ne!(
+            slider_lines[0], slider_lines[1],
+            "the inside slider must not collide with the outside slider's index"
+        );
+        let Selectable::Slider(outside) = &selectables[slider_lines[0]] else {
+            panic!("expected the outside row to be a Slider selectable")
+        };
+        let Selectable::Slider(inside) = &selectables[slider_lines[1]] else {
+            panic!("expected the inside row to be a Slider selectable")
+        };
+        assert_eq!(outside.value, 1.0, "the outside slider's own value");
+        assert_eq!(
+            inside.value, 9.0,
+            "the inside slider's own value, independent of the outside one"
+        );
+
+        let select_line = layout
+            .iter()
+            .find_map(|l| match l {
+                Line::SegmentedSelect(i) => Some(*i),
+                _ => None,
+            })
+            .expect("the inside SegmentedSelect must have a Line::SegmentedSelect row");
+        let Selectable::SegmentedSelect(select) = &selectables[select_line] else {
+            panic!("expected a SegmentedSelect selectable")
+        };
+        assert_eq!(select.options, vec!["A", "B"]);
+        assert_eq!(select.selected, 1);
     }
 }
