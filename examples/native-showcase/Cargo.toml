@@ -14,17 +14,32 @@ license.workspace = true
 # flags. `--no-default-features --features wgpu` is the new, real
 # bitmap-fallback opt-out path.
 default = ["wgpu", "slug"]
-wgpu = ["showcase-common/wgpu", "mikui/wgpu"]
-slug = ["showcase-common/slug", "mikui/slug"]
+wgpu = ["mikui/wgpu"]
+slug = ["mikui/slug"]
 
 [dependencies]
-# `default-features = false` on both: showcase-common and mikui each default
-# to `slug`-on (#311). Pinning it here is what makes this crate's own
-# `default`/`slug` features below the actual source of truth, so
-# `--no-default-features --features wgpu` really does suppress Slug instead
-# of it leaking back in through either dependency's own default.
-showcase-common = { path = "../showcase-common", default-features = false }
+# `default-features = false`: mikui defaults to `slug`-on (#311). Pinning it
+# here is what makes this crate's own `default`/`slug` features above the
+# actual source of truth, so `--no-default-features --features wgpu` really
+# does suppress Slug instead of it leaking back in through mikui's own
+# default.
 mikui = { path = "../../crates/mikui", default-features = false }
+# #570: `shadcn-parity`'s own canonical `canvas_root()` fixture (Card +
+# Button row + Input row + ScrollArea), `pub` for a native target under
+# `native-screenshot` — see that crate's own Cargo.toml doc comment. This
+# window now renders the exact list `examples/wgpu-screenshot`'s
+# `shadcn-parity-screenshot` binary (#542/#545) already captures through the
+# native GPU path, instead of `showcase-common`'s separate, independently
+# maintained marketing page — so a human (or that screenshot tool) can diff
+# this window directly against the same pinned shadcn/ui reference.
+# `default-features = false`, mirroring `wgpu-screenshot`'s own identical
+# dependency: Cargo feature unification is per-package, not per-dependent,
+# so leaving this on shadcn-parity's own crate default would otherwise leak
+# back in regardless of this crate's `--no-default-features` opt-out (see
+# `shadcn-parity`'s own Cargo.toml doc comment on this same gotcha).
+shadcn-parity = { path = "../shadcn-parity", default-features = false, features = [
+    "native-screenshot",
+] }
 # For `mikui_core::platform::PlatformHost` (#447) — `mikui`'s own facade
 # re-exports everything in `mikui_core::prelude` *except* `platform`
 # (deliberately: implementing it is a host/app decision, not something a
@@ -41,3 +56,10 @@ mikui-core = { path = "../../crates/core" }
 # example, not `mikui-wgpu` itself — a real clipboard is a host/app
 # decision (see `mikui_core::platform::PlatformHost`'s own module doc).
 arboard = { version = "3.7", default-features = false }
+
+[dev-dependencies]
+# #570: the structural regression test (`src/main.rs`'s own `mod tests`)
+# inspects `NodeKind` directly on a backend-free `mikui_core::components::
+# Mikui` tree — same pattern `examples/showcase-common`'s and
+# `examples/shadcn-parity`'s own tests already use.
+mikui-runtime = { path = "../../crates/runtime" }

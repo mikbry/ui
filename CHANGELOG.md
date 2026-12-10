@@ -8,6 +8,30 @@ breaking changes can land on minor bumps).
 ## [Unreleased]
 
 ### Changed
+- **`native-showcase` now renders `examples/shadcn-parity`'s own canonical
+  `canvas_root()` fixture (#570), not `examples/showcase-common`'s separate
+  marketing-style landing page.** Previously the two examples showed
+  different content, so a visual difference between this interactive
+  window and the shadcn/ui reference could be a real native-vs-shadcn
+  parity gap or just the two examples showing different components —
+  there was no way to tell. `native-showcase` now depends on
+  `shadcn-parity` directly (via that crate's `native-screenshot`
+  feature, the same one `examples/wgpu-screenshot`'s
+  `shadcn-parity-screenshot` binary already uses, #542/#545) and builds
+  its app from that same Card/Button-row/Input-row/ScrollArea tree
+  (wrapped in a `ScrollArea`, mirroring #328, since the fixture's own
+  measured natural height slightly exceeds the default 1280×720 window),
+  so a human (or that native-GPU screenshot tool) can diff this window
+  directly against the pinned shadcn/ui reference. A new `cargo test -p
+  native-showcase` CI step pins this tree's exact shape. `showcase-common`'s
+  `create_showcase_ui` is unchanged and still used by `web-showcase`,
+  `console-showcase`, and the Python bindings' own `run_showcase`;
+  `create_gallery_ui` is unchanged too, but — unrelated to this PR — has
+  had no remaining callers since `examples/component-gallery` was removed
+  in #551/#553. `examples/wgpu-screenshot`'s own gallery-section captures
+  (`showcase_common::button_section`/`card_section`/…) are also unchanged.
+  Font/color/sizing parity between this window and the browser canvas pane
+  is a separate concern, tracked in #568.
 - **`mikui-wgpu`: `WgpuTheme::default()` is now shadcn/ui's light palette,
   not dark (#549).** shadcn/ui's own convention — and
   `examples/shadcn-parity`'s own `theme_for(None)` — is light-first; a
