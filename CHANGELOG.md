@@ -7,6 +7,47 @@ breaking changes can land on minor bumps).
 
 ## [Unreleased]
 
+### Added
+- **`examples/shadcn-parity` gains the parity-comparison *tool* #577 itself
+  deferred — a component × state × backend coverage table, checked through
+  the shared `mikui_conformance` harness (#591), rather than gaps found by
+  hand (#590).** `compare-computed-styles.mjs --export` (new on #406's
+  existing real-browser computed-style diff) writes every captured
+  (combo, target, property) comparable pair — not just mismatches — to a
+  committed `oracle/web-report.json`, alongside pinned `Oracle` metadata
+  and the raw shadcn-side values. `known-gaps.mjs` names the 34 (target,
+  property) gaps that export's first run already finds, so a future
+  refresh can tell "a known gap, still open" from "a new regression." A
+  new `src/conformance.rs` (`cargo test -p shadcn-parity conformance`)
+  reads that export back into a `mikui_conformance::Report` for the
+  web/DOM backend, and builds a second `Report` for the wgpu backend from
+  `conformance_snapshot`'s (#577) real idle Button/Card/Text colors and
+  font size, checked against the same oracle's `oklch(...)` strings via a
+  from-scratch OKLab→linear-sRGB conversion (independent of `mikui-wgpu`'s
+  own private `oklch_to_color`). Since `getComputedStyle` never exposes
+  Chrome's own converted display bytes for a plain `var(--token)` color
+  (confirmed empirically, not assumed), a match proves the variant→token
+  mapping is right and this from-scratch conversion agrees with
+  `mikui-wgpu`'s own — both anchored to the oracle's resolved tokens, not
+  that the two renderers agree pixel-for-pixel, which neither can observe;
+  every color this fixture exercises is also achromatic, so the
+  conversion's chromatic path stays untested. Every `TARGETS` row
+  `conformance_snapshot` can't yet resolve (`TextField`, every
+  interaction-state override, the card footer's own buttons, `ScrollArea`
+  — #577's own documented extraction gaps) gets an explicit `Unsupported`
+  case instead of being left out of the `Report`. Surfaced two real,
+  pre-existing gaps that were previously only a comment in
+  `crates/wgpu/src/theme.rs`: `Card`'s dark-mode fill alpha (0.92, a
+  deliberate HUD-panel translucency choice, not shadcn's opaque 1.0) and
+  `Card`'s border (a hand-picked overlay technique, not the
+  `--border`/`--input` token shadcn's real `Card` resolves) — both now
+  tracked as machine-checked `KnownGaps` entries instead of prose alone.
+  The combined table is a real component × state × backend grid committed
+  at `oracle/COVERAGE.md` (`UPDATE_COVERAGE=1 cargo test` to refresh), with
+  a drift test regenerating and asserting it matches, plus an explicit
+  N/A column for the `console` backend (no DOM/CSS or GPU scene to extract
+  comparable structured data from) rather than a silent omission.
+
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
   and now backs `Component::id()` directly (#564).** `Component::id()`

@@ -13,6 +13,14 @@
 #[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
 use mikui_core::prelude::*;
 
+/// #590: this directory's shadcn/ui browser oracle (`compare-computed-
+/// styles.mjs`'s `--export`, committed at `oracle/web-report.json`) and
+/// `mikui-wgpu`'s `conformance_snapshot` (#577) extraction primitive,
+/// diffed and checked through the shared `mikui_conformance` harness
+/// (#591) — see that module's own doc comment for what it covers.
+#[cfg(test)]
+mod conformance;
+
 /// #587: drops every `parity-*` token from `classes` unless `harness` is
 /// set — the single place that decides whether a node carries the
 /// fixture-only comparison hooks `shadcn.html`'s own CSS pairs against

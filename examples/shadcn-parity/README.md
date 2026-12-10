@@ -318,6 +318,105 @@ found that finding no longer reproduces under the round 5 capture fix,
 likely an artifact of the settle-poll mechanism that fix replaced, not a
 real gap; removed from this list accordingly.)
 
+## Conformance harness (#590)
+
+#577 shipped two shadcn/ui-parity *extraction* primitives (`TreeSnapshot`'s
+computed-layout/theme fields, `mikui_runtime::interact`) but not the
+parity-*comparison tool* its own issue body also proposed: extracting the
+same structured data from a real shadcn/ui render and from each mikui
+backend's render of the same fixture, diffing programmatically, and
+producing a coverage table so gaps are enumerable rather than discovered by
+someone happening to look. #590 is that tool, built on #406's own
+computed-style diff workflow above (the web/DOM half) plus `mikui-wgpu`'s
+`conformance_snapshot` (#577, the wgpu half), both checked through the
+shared `mikui_conformance` pin-oracle/extract/gen-tests/track-gaps harness
+(#591).
+
+```sh
+node examples/shadcn-parity/compare-computed-styles.mjs --export examples/shadcn-parity/oracle/web-report.json
+cargo test -p shadcn-parity conformance
+```
+
+- `--export <path>` (new on #406's existing diff workflow): in addition to
+  the printed report above (unchanged), writes every captured (combo,
+  target, property) comparable pair — not just mismatches — to `path` as a
+  flat `{ case_id, outcome, detail }` list (`compare-lib.mjs`'s
+  `buildCases`), alongside the pinned `Oracle` metadata and every raw
+  shadcn-side value (`shadcn_raw`). `oracle/web-report.json` is this
+  export, committed — refreshed manually by re-running the command above
+  (same "last captured" convention as `screenshots/manifest.json`; no
+  `.mjs` workflow in this directory runs in CI yet — see "Deferred" above).
+- `known-gaps.mjs`: the 34 (target, property) gaps `--export`'s own first
+  run already finds, named explicitly with a reason each, so a future
+  refresh can tell "a known gap, still open" from "a new regression." Its
+  entries are duplicated (not loaded) as Rust `&'static str` literals in
+  `src/conformance.rs`'s `web_known_gaps` — `mikui_conformance::KnownGaps::new`
+  needs `&'static str`, which a JSON-parsed `String` can't provide without
+  leaking; the two existing #591 consumers (`crates/style/src/tokens.rs`,
+  `crates/wgpu/tests/conformance_known_gaps.rs`) hardcode their own
+  manifests the same way.
+- `src/conformance.rs` (`#[cfg(test)]`, `cargo test -p shadcn-parity
+  conformance`): reads `oracle/web-report.json` back into a
+  `mikui_conformance::Report` for the web backend (no browser needed —
+  the comparison already happened when `--export` wrote the file), and
+  independently builds a *second* `Report` for the wgpu backend from
+  `conformance_snapshot`'s real idle Button/Card/Text colors and font
+  size, checked against the same oracle file's `shadcn_raw` `oklch(...)`
+  strings via a from-scratch OKLab→linear-sRGB conversion (not
+  `mikui-wgpu`'s own private `oklch_to_color`). **What this does and
+  doesn't prove**: Chrome never exposes its own *converted* display bytes
+  for a plain `var(--token)` color through `getComputedStyle` (confirmed
+  empirically — it passes the `oklch()` function form straight through),
+  so a match here is evidence that `WgpuTheme`'s variant→token mapping
+  selects the same token shadcn's real recipe does, and that this
+  from-scratch conversion agrees with `mikui-wgpu`'s own, both anchored to
+  the oracle's resolved token values — not that Chrome's rasterizer and
+  `mikui-wgpu`'s renderer agree pixel-for-pixel, which neither this test
+  nor `getComputedStyle` can observe. Every color this fixture exercises
+  is also achromatic (shadcn's neutral theme uses `C = 0` throughout), so
+  this doesn't exercise the conversion's chromatic path at all. Scope is
+  otherwise deliberately narrow: only the idle, no-ambient-state values
+  `conformance_snapshot`'s own module doc already promises are compared;
+  every other `TARGETS` row still gets an explicit `Outcome::Unsupported`
+  case (not left out of the `Report`) — `Outline`'s idle fill needs
+  backdrop compositing to mean anything, and `TextField`/every
+  interaction-state override/the card footer's own buttons/`ScrollArea`
+  are #577's own already-documented extraction gaps. Two real,
+  pre-existing gaps this surfaced (previously only a comment in
+  `crates/wgpu/src/theme.rs`, now a machine-checked, enumerable finding):
+  `Card`'s dark-mode fill alpha (0.92, a deliberate HUD-panel translucency
+  choice, not shadcn's opaque 1.0) and `Card`'s border (a hand-picked
+  overlay technique, not the `--border`/`--input` token shadcn's real
+  `Card` resolves) — both tracked in `wgpu_known_gaps`.
+- `oracle/COVERAGE.md`: the component × state × backend coverage table
+  #590 itself asks for — one row per `parity-targets.mjs` `TARGETS` entry
+  (component + state, e.g. `button-outline`, `input-invalid`), one column
+  per backend (`web`, `wgpu-light`, `wgpu-dark`, an explicit N/A `console`
+  column), each cell the row's worst outcome for that column (`PASS` /
+  `GAP` — a known gap / `FAIL` — an unlisted regression / `UNSUPPORTED` /
+  `N/A`), with every individual case's own detail underneath as a
+  per-case appendix. Committed, not just printed:
+  `coverage_table_matches_the_committed_artifact` regenerates it and
+  asserts equality, so a change to either backend's `Report` that doesn't
+  also update this file fails loudly instead of letting it rot. Run with
+  `UPDATE_COVERAGE=1` to write the regenerated table back instead of
+  asserting against it:
+  ```sh
+  UPDATE_COVERAGE=1 cargo test -p shadcn-parity coverage_table_matches_the_committed_artifact
+  ```
+- Item 4 of #590 ("reserve LLM/vision judgment for genuinely subjective
+  calls") needed no code: every check above is a deterministic numeric or
+  string comparison against a pinned oracle, so there's no subjective call
+  for a model to make here in the first place.
+
+Deferred, same "ship the load-bearing minimum" reason as `capture.mjs`'s
+own CI-wiring deferral above: wiring either half into CI (no headless
+Chrome in any job yet — the web half still needs one to *capture*, though
+not to *check*); extending the wgpu-backend check past Button/Card idle
+colors to `TextField`, hover/active/focus overrides, and `Text` color
+(`conformance_snapshot`'s own documented gaps, #577); and a console-backend
+extractor (no DOM/CSS or GPU scene to extract from today).
+
 ## Host-side contract test
 
 `src/lib.rs`'s `#[cfg(test)]` module asserts the fixture's shape against
