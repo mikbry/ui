@@ -122,7 +122,11 @@ pub use segmented_select::{
     segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
     SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
 };
-pub use slider::{slider, slider_with_label, SliderRegions};
+pub use slider::{
+    fraction_at as slider_fraction_at, slider, slider_with_label, SliderRegions,
+    DEFAULT_HEIGHT_PX as SLIDER_HEIGHT_PX, DEFAULT_TRACK_HEIGHT_PX as SLIDER_TRACK_HEIGHT_PX,
+    DEFAULT_WIDTH_PX as SLIDER_WIDTH_PX,
+};
 pub use swatch::swatch;
 pub use text::{heading, label, text};
 pub use text_field::{

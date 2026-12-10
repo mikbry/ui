@@ -17,6 +17,23 @@ use crate::types::{
     CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
+/// Default track width `bridge::builtins::SliderRenderer` and
+/// `walker::measure_custom`'s `"slider"` arm both fall back to when the
+/// node carries no explicit `width` prop — an arbitrary but shared
+/// constant (#580/#598), the same "reserve what the renderer will
+/// actually paint" contract `SEGMENTED_SELECT_SEGMENT_WIDTH_PX` already
+/// follows.
+pub const DEFAULT_WIDTH_PX: f32 = 200.0;
+/// Default overall box height (track + `WgpuTheme::slider()`'s own
+/// `hit_padding` on both sides) — chosen to match that style's current
+/// `thumb_diameter`/`hit_padding` defaults exactly, not a free-floating
+/// guess.
+pub const DEFAULT_HEIGHT_PX: f32 = 24.0;
+/// Track height alone (the inner painted rect `measure_custom`'s default
+/// height above is derived from, `DEFAULT_HEIGHT_PX` minus twice
+/// `WgpuTheme::slider()`'s `hit_padding`).
+pub const DEFAULT_TRACK_HEIGHT_PX: f32 = 8.0;
+
 /// Return value of [`slider`]. `hit_rect` is the rect the caller should push
 /// into their `PanelLayout<T>` (expanded vertically for easier grabbing);
 /// `thumb_rect` is useful for tests and debugging.
@@ -92,6 +109,27 @@ pub fn slider(
     }
 }
 
+/// Invert [`slider`]'s own `fraction -> thumb_center_x` mapping
+/// (`track_rect.origin.x + track_rect.size.width * fraction`) back to a
+/// fraction, given a cursor x position — the pure geometry
+/// `WgpuApp::begin_slider_drag`/`update_slider_drag` and
+/// `pointer::dispatch_custom_click`'s `"slider"` arm both need to turn a
+/// click/drag position into the value to write back. Lives next to
+/// [`slider`] itself (not in `app.rs`/`pointer.rs`) so the paint-time
+/// mapping and the hit-time inverse of it can never drift apart the way
+/// #513 kept finding for the scroll thumb's own paint-vs-hit geometry.
+///
+/// Takes either `track_rect` or [`SliderRegions::hit_rect`] — both share
+/// the same `origin.x`/`size.width`, only the vertical extent differs — so
+/// a caller holding either can call this directly. Clamped to `[0.0,
+/// 1.0]`; a zero-width rect returns `0.0` rather than dividing by zero.
+pub fn fraction_at(rect: Rect, cursor_x: f32) -> f32 {
+    if rect.size.width <= 0.0 {
+        return 0.0;
+    }
+    ((cursor_x - rect.origin.x) / rect.size.width).clamp(0.0, 1.0)
+}
+
 /// Same as [`slider`], plus an optional value label centered above the
 /// thumb (issue #190's "shows its current value as a label while
 /// dragging"). `value_label` is caller-formatted (e.g. `"50%"`, `"1.20 m"`)
@@ -156,6 +194,37 @@ mod tests {
         let thumb_center = regions.thumb_rect.origin.x + regions.thumb_rect.size.width * 0.5;
         let expected = track.origin.x + track.size.width * 0.25;
         assert!((thumb_center - expected).abs() < 0.5);
+    }
+
+    /// `fraction_at` must invert `slider`'s own thumb-center mapping
+    /// exactly, at the min/mid/max of the range — the round-trip
+    /// `begin_slider_drag`/`update_slider_drag` depend on to land a drag
+    /// release back at the same fraction the thumb was painted at.
+    #[test]
+    fn fraction_at_inverts_the_thumb_center_mapping_at_min_mid_and_max() {
+        let mut scene = Scene::new(Size::new(400.0, 80.0));
+        let theme = WgpuTheme::default();
+        let style = theme.slider();
+        let track = Rect::new(Point::new(10.0, 40.0), Size::new(200.0, 8.0));
+        for fraction in [0.0, 0.5, 1.0] {
+            let regions = slider(&mut scene, track, fraction, &style);
+            let thumb_center_x = regions.thumb_rect.origin.x + regions.thumb_rect.size.width * 0.5;
+            let recovered = fraction_at(track, thumb_center_x);
+            assert!(
+                (recovered - fraction).abs() < 0.01,
+                "fraction {fraction} round-tripped to {recovered}"
+            );
+        }
+    }
+
+    #[test]
+    fn fraction_at_clamps_outside_the_track_and_never_panics_on_zero_width() {
+        let track = Rect::new(Point::new(10.0, 40.0), Size::new(200.0, 8.0));
+        assert_eq!(fraction_at(track, -100.0), 0.0);
+        assert_eq!(fraction_at(track, 1000.0), 1.0);
+
+        let zero_width = Rect::new(Point::new(10.0, 40.0), Size::new(0.0, 8.0));
+        assert_eq!(fraction_at(zero_width, 50.0), 0.0);
     }
 
     fn track() -> Rect {

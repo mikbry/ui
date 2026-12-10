@@ -269,6 +269,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::TooltipRenderer);
         registry.register(builtins::ToggleRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
+        registry.register(builtins::SliderRenderer);
         registry
     }
 
@@ -359,9 +360,11 @@ pub mod builtins {
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{
         TooltipPlacement, DISABLED_ALPHA_FACTOR, SEGMENTED_SELECT_HEIGHT_PX,
-        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, TOOLTIP_GAP_PX,
+        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
     };
-    use crate::theme::{BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, ToggleStyle};
+    use crate::theme::{
+        BadgeSize, BadgeVariant, DotSize, DotVariant, SegmentedStyle, SliderStyle, ToggleStyle,
+    };
     use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
     use crate::walker::HitTestEntry;
 
@@ -773,6 +776,108 @@ pub mod builtins {
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Slider` renderer (#580/#598). Like [`ToggleRenderer`]/
+    /// [`SegmentedSelectRenderer`], this is interactive: it registers one
+    /// whole-track [`HitTestEntry`] with `action: None` — a `Slider` has
+    /// no action to fire at all (see `mikui_core::components::Slider`'s
+    /// own doc), so unlike `SegmentedSelect` there is no later-resolved
+    /// action to leave `None` *for*, only ever a value write-back through
+    /// `WgpuApp::begin_slider_drag`/`update_slider_drag` (press-and-hold
+    /// drag) or `pointer::dispatch_custom_click`'s `"slider"` arm
+    /// (click-to-position, also what `mikui-web`'s canvas mode gets,
+    /// since it has no drag-tracking of its own yet). Props:
+    ///
+    /// - `min`, `max`, `step`, `value` (number) — see
+    ///   `mikui_core::components::Slider`'s own doc
+    /// - `disabled` (bool, default `false`)
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width` (number, optional) — defaults to `SLIDER_WIDTH_PX`
+    /// - `height` (number, optional) — defaults to `SLIDER_HEIGHT_PX`
+    pub struct SliderRenderer;
+
+    impl WgpuRenderable for SliderRenderer {
+        fn type_name(&self) -> &str {
+            "slider"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+            let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let fraction = if max > min {
+                ((value - min) / (max - min)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(SLIDER_WIDTH_PX);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(SLIDER_HEIGHT_PX);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let track_rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.slider();
+            let style = if disabled {
+                dim_slider_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+
+            let regions = crate::components::slider(ctx.scene, track_rect, fraction, &style);
+
+            ctx.hits.push(HitTestEntry {
+                rect: regions.hit_rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.track_corner_radius),
+                clip_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`SliderStyle`] by `factor`, mirroring
+    /// [`dim_toggle_style`]'s own disabled treatment — geometry fields
+    /// (`track_stroke_width`, `track_corner_radius`, `thumb_diameter`,
+    /// `hit_padding`) are untouched.
+    fn dim_slider_style(style: SliderStyle, factor: f32) -> SliderStyle {
+        SliderStyle {
+            track_fill: style.track_fill.multiply_alpha(factor),
+            track_stroke: style.track_stroke.multiply_alpha(factor),
+            filled_fill: style.filled_fill.multiply_alpha(factor),
+            thumb_fill: style.thumb_fill.multiply_alpha(factor),
+            thumb_stroke: style.thumb_stroke.multiply_alpha(factor),
+            ..style
         }
     }
 

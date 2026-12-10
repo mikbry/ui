@@ -36,11 +36,11 @@ breaking changes can land on minor bumps).
   Dialog, Toast, Tooltip, and Menu/Dropdown — the rest of #580's P0 tier
   — need #271's shared overlay/dismissal contract first (the issue's own
   "coordinate with that issue" note) and are deferred to follow-up
-  issues. Switch/Toggle is finished to 3/3 backends in this same PR;
-  Slider and Toggle Group (segmented select) are in progress toward the
-  same goal in this same PR (see the entries below) — both had headless
-  (`mikui_core::headless`) logic and standalone wgpu scene-primitives
-  already, but — unlike `Badge`/`Dot`/`Tooltip` — no `AppTree`/
+  issues. Switch/Toggle, Slider, and Toggle Group (segmented select) are
+  all finished to 3/3 backends in this same PR (see the entries below)
+  — Slider and Toggle Group had headless (`mikui_core::headless`) logic
+  and standalone wgpu scene-primitives already, but — unlike
+  `Badge`/`Dot`/`Tooltip` — no `AppTree`/
   `NodeKind::Custom` wiring on any backend yet (wgpu included), so
   finishing them is new tree-integration work on all three backends, not
   a web/console backfill of an existing wgpu schema.
@@ -96,9 +96,9 @@ breaking changes can land on minor bumps).
   also flips the control; `walker::measure_custom` reserves the extra
   layout width for it ahead of render time (an approximation, pending
   real glyph measurement — same caveat `slider_with_label` already
-  documents, #182). Slider and Toggle Group are being finished to 3/3
-  backends in this same PR (see the entry below); Dialog/Toast/Tooltip/
-  Menu-Dropdown remain blocked on #271.
+  documents, #182). Slider and Toggle Group are also finished to 3/3
+  backends in this same PR (see the entries below); Dialog/Toast/
+  Tooltip/Menu-Dropdown remain blocked on #271.
 - **`Slider`/`SegmentedSelect` ("Toggle Group") core lowering layer
   (#580).** Same from-scratch, three-backend tree-integration shape
   `Toggle` needed — `mikui-wgpu`'s `components::slider`/
@@ -156,8 +156,39 @@ breaking changes can land on minor bumps).
   reserves `options.len() * SEGMENTED_SELECT_SEGMENT_WIDTH_PX` — exact,
   not an approximation, since every segment paints into a fixed-size
   slot the renderer itself also controls (unlike `Toggle`'s free-text
-  label). `Slider`'s own wgpu wiring (click-to-position + drag) follows
-  in a later entry in this same PR.
+  label).
+- **`Slider` finished on `mikui-wgpu` (#580/#598), including real
+  press-and-hold drag.** New `bridge::builtins::SliderRenderer`
+  (`"slider"`) paints the existing `components::slider` primitive and
+  registers one whole-track `HitTestEntry` with `action: None` — a
+  `Slider` has no action to fire at all (see the core-layer entry
+  above), so unlike `SegmentedSelect` there's no later-resolved action
+  to leave `None` *for*, only ever a value write-back.
+  `components::slider::fraction_at` (new, lives next to `slider` itself
+  so the paint-time `fraction -> thumb_center_x` mapping and its
+  hit-time inverse can never drift apart the way #513 kept finding for
+  the scroll thumb's own paint-vs-hit geometry) turns a cursor x
+  position into the fraction `mikui_core::components::slider::
+  set_fraction` writes back. `pointer::is_dynamically_activated_custom`/
+  `dispatch_custom_click` gain a `"slider"` arm doing exactly that —
+  click-to-position, the only interaction a host with no drag-tracking
+  of its own gets, which is what `mikui-web`'s canvas mode (`fire_action`
+  already routes through the same `dispatch_custom_click`) ends up with
+  for `Slider`; it has no scrollbar-thumb-drag precedent either, so real
+  press-and-hold drag there is left as a known, documented gap rather
+  than new, unprecedented canvas-mode work in this PR. `WgpuApp` gets
+  real drag on top of that shared click-to-position: `begin_slider_drag`/
+  `update_slider_drag`/`end_slider_drag`, wired into
+  `handle_mouse_press`/`CursorMoved`/`handle_mouse_release` exactly where
+  `begin_scroll_thumb_drag`/`update_scroll_thumb_drag`/
+  `end_scroll_thumb_drag` already are — a press anywhere on the track
+  jumps the value to that position immediately (matching a native
+  `<input type="range">`), and every subsequent move re-reads the node's
+  *current* `HitTestEntry` rect from `self.hit_tests` (not a rect cached
+  at drag start), so a resize mid-drag re-targets against fresh geometry
+  instead of a stale snapshot. `walker::measure_custom` reserves a fixed
+  `SLIDER_WIDTH_PX`/`SLIDER_HEIGHT_PX` box, matching `SegmentedSelect`'s
+  own "exact, not approximated" sizing.
 - **`Slider`/`SegmentedSelect` finished on `mikui-web` (#580/#598).**
   `Slider` renders as a real `<input type="range">` — the same
   native-primitive choice `render_toggle` makes for `checkbox`/

@@ -308,6 +308,24 @@ pub struct WgpuApp {
     /// dragged id no longer appears in `scroll_areas`.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_drag: Option<(NodeId, crate::scroll::ScrollState)>,
+    /// In-progress `Slider` press-and-hold drag (#580/#598), mirroring
+    /// `scroll_drag`'s own lifecycle exactly: set by
+    /// [`WgpuApp::begin_slider_drag`] on a press landing on an enabled
+    /// `"slider"` `HitTestEntry` (which also immediately jumps the value
+    /// to that press position, matching a native `<input type="range">`),
+    /// updated on every `CursorMoved` via [`WgpuApp::update_slider_drag`]
+    /// against a *fresh* lookup of the node's current `HitTestEntry` in
+    /// `self.hit_tests` (not a cached rect — unlike `scroll_drag`, which
+    /// carries its own `ScrollState`, a slider has no extra state to
+    /// carry beyond which node is being dragged, so there is nothing to
+    /// seed once and reuse), and cleared on `MouseInput::Released` via
+    /// [`WgpuApp::end_slider_drag`]. Also cleared (drag ends, not
+    /// cancelled — the value already written stands) if the node drops
+    /// out of `self.hit_tests` mid-drag, same as `scroll_drag`'s own
+    /// "dragged id no longer appears" guard. `None` when no drag is in
+    /// progress.
+    #[cfg(not(target_arch = "wasm32"))]
+    slider_drag: Option<NodeId>,
     /// `Some((node, anchor))` from [`WgpuApp::begin_text_field_drag`]
     /// landing on an enabled `TextField`, until the matching
     /// `MouseInput::Released` (#446) — `anchor` is the caret byte offset
@@ -689,6 +707,8 @@ impl WgpuApp {
             scroll_viewports: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_drag: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            slider_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
             text_field_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2783,6 +2803,84 @@ impl WgpuApp {
         self.scroll_drag.take().is_some()
     }
 
+    /// Begin a `Slider` press-and-hold drag if `cursor` lands on a live,
+    /// enabled `"slider"` `HitTestEntry` (#580/#598) — mirrors
+    /// [`WgpuApp::begin_scroll_thumb_drag`]'s own role in
+    /// [`WgpuApp::handle_mouse_press`], called just ahead of it so a press
+    /// on a slider's track never also runs the normal press-to-arm click
+    /// gesture. Unlike a scrollbar thumb (which must be grabbed exactly),
+    /// a press *anywhere* on the track jumps the value to that position
+    /// immediately — the same "click-to-position" behavior a native
+    /// `<input type="range">` gives for free — via
+    /// [`crate::pointer::dispatch_custom_click`], the identical helper
+    /// `WgpuApp::fire_action`'s release path and `mikui-web`'s canvas mode
+    /// both already call, so the click-to-position math lives in exactly
+    /// one place regardless of whether a drag follows. Returns `true` if
+    /// a drag began — the caller must not also run its normal press-to-
+    /// arm click handling for this press.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_slider_drag(&mut self, cursor: crate::types::Point) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(hit) = crate::pointer::hit_test(&self.hit_tests, cursor) else {
+            return false;
+        };
+        let mut core_mut = core.borrow_mut();
+        let is_slider = matches!(
+            core_mut.tree().get(hit.node).map(|n| &n.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "slider"
+        );
+        if !is_slider {
+            return false;
+        }
+        crate::pointer::dispatch_custom_click(core_mut.tree_mut(), hit.node, hit.rect, cursor);
+        drop(core_mut);
+        self.slider_drag = Some(hit.node);
+        true
+    }
+
+    /// Continue an in-progress `Slider` drag to `cursor` (#580/#598); a
+    /// no-op returning `false` if no drag is in progress. Re-reads the
+    /// dragged node's *current* `HitTestEntry` from `self.hit_tests` each
+    /// call — not a rect cached at drag start — so a window resize or
+    /// scroll mid-drag re-targets against fresh geometry instead of a
+    /// stale snapshot, the same freshness [`WgpuApp::update_scroll_thumb_drag`]
+    /// gets from recomputing its own regions every call. If the dragged
+    /// node has dropped out of `self.hit_tests` (removed from the tree
+    /// mid-gesture), ends the drag rather than dragging against stale
+    /// geometry — mirroring [`WgpuApp::update_scroll_thumb_drag`]'s
+    /// identical guard.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_slider_drag(&mut self, cursor: crate::types::Point) -> bool {
+        let Some(node) = self.slider_drag else {
+            return false;
+        };
+        let Some(entry) = self.hit_tests.iter().find(|e| e.node == node) else {
+            self.slider_drag = None;
+            return false;
+        };
+        let rect = entry.rect;
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        crate::pointer::dispatch_custom_click(core.borrow_mut().tree_mut(), node, rect, cursor);
+        true
+    }
+
+    /// End an in-progress `Slider` drag, if any (#580/#598). Returns
+    /// `true` if a drag was actually ended — the caller's signal that
+    /// this press/release pair was a slider gesture, not a normal click,
+    /// mirroring [`WgpuApp::end_scroll_thumb_drag`] exactly. The value at
+    /// release time was already written by the drag's own last
+    /// [`WgpuApp::update_slider_drag`] (or, for a press with no
+    /// subsequent move, by [`WgpuApp::begin_slider_drag`] itself) — there
+    /// is nothing further to commit here.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn end_slider_drag(&mut self) -> bool {
+        self.slider_drag.take().is_some()
+    }
+
     /// Resolves which `ScrollArea` an arrow/Page Up/Down/Home/End key
     /// event targets, highest-priority match first:
     ///
@@ -3146,6 +3244,14 @@ impl WgpuApp {
         if self.begin_scroll_thumb_drag(cursor) {
             return false;
         }
+        // #580/#598: same reasoning as the scrollbar-thumb check above,
+        // for a `Slider` press — it also immediately jumps the value to
+        // the press position, so the caller's rebuild/redraw is already
+        // covered by that write-back, not by the plain "nothing changed
+        // on press" `false` the scrollbar case returns.
+        if self.begin_slider_drag(cursor) {
+            return true;
+        }
         // Press-to-arm: record the topmost-hit node; never fire on press
         // (Codex round-10 Q4).
         let armed = self.pointer.on_press(&self.hit_tests, cursor);
@@ -3258,6 +3364,13 @@ impl WgpuApp {
         // action or blur a focused text field just because the release
         // landed outside every hit-test entry.
         if self.end_scroll_thumb_drag() {
+            return false;
+        }
+        // #580/#598: same reasoning as the scrollbar-thumb check above —
+        // the value at release time was already written (and its redraw
+        // already requested) by `begin_slider_drag`/`update_slider_drag`,
+        // so there is nothing further to fire or rebuild here.
+        if self.end_slider_drag() {
             return false;
         }
         let click = self.pointer.on_release(&self.hit_tests, cursor);
@@ -3951,6 +4064,16 @@ impl ApplicationHandler for WgpuApp {
                 // this must redraw regardless of the active-resize window.
                 if let Some(cursor) = self.pointer.cursor_logical(self.cursor_scale_factor()) {
                     if self.update_scroll_thumb_drag(cursor) {
+                        self.rebuild_scene_from_tree();
+                        if let Some(state) = self.state.as_ref() {
+                            state.window.request_redraw();
+                        }
+                    }
+                    // #580/#598: continue an in-progress `Slider` drag on
+                    // every move, same "redraw regardless of the
+                    // active-resize window" rationale as the scroll-thumb
+                    // drag just above.
+                    if self.update_slider_drag(cursor) {
                         self.rebuild_scene_from_tree();
                         if let Some(state) = self.state.as_ref() {
                             state.window.request_redraw();
@@ -8338,6 +8461,148 @@ mod tests {
             props["checked"],
             serde_json::json!(true),
             "the click must write the flipped value back to the tree"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_and_dragging_a_slider_writes_its_value_through_the_real_pointer_path() {
+        // #580/#598: goes through the real press/move/release path
+        // (`handle_mouse_press` -> `handle_mouse_release`, with a
+        // `CursorMoved`-equivalent `update_slider_drag` in between), not
+        // a hand-built `dispatch_custom_click` call — mirroring
+        // `clicking_inside_a_toggles_hit_rect_flips_it_and_fires_on_change`'s
+        // own "prove it end to end" reasoning. The press alone (no move)
+        // must already jump the value to that position, matching a
+        // native `<input type="range">`'s own click-to-position.
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(0.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let left_edge = crate::types::Point::new(
+            hit.rect.origin.x + 1.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        assert!(
+            app.handle_mouse_press(left_edge, now),
+            "a press on the slider must request a redraw from the \
+             immediate click-to-position jump"
+        );
+        assert!(app.slider_drag.is_some(), "the press must begin a drag");
+        let value_at = |app: &WgpuApp, node: mikui_runtime::NodeId| {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::Custom { props, .. } = &core_ref.tree().get(node).unwrap().kind else {
+                panic!("expected a Custom slider node")
+            };
+            props["value"].as_f64().unwrap()
+        };
+        assert!(
+            value_at(&app, hit.node) < 1.0,
+            "a press near the track's left edge must jump the value near \
+             its minimum"
+        );
+
+        let middle =
+            crate::types::Point::new(hit.rect.origin.x + hit.rect.size.width / 2.0, left_edge.y);
+        assert!(
+            app.update_slider_drag(middle),
+            "moving while the drag is in progress must request a redraw"
+        );
+        assert!(
+            (value_at(&app, hit.node) - 5.0).abs() < 0.01,
+            "dragging to the track's midpoint must set the value to its \
+             own midpoint (5.0 of 0..=10)"
+        );
+
+        assert!(
+            !app.handle_mouse_release(middle),
+            "ending a slider drag has nothing further to fire/rebuild — \
+             the value was already written by the drag itself, mirroring \
+             end_scroll_thumb_drag's own contract"
+        );
+        assert!(app.slider_drag.is_none(), "release must end the drag");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn dragging_a_slider_past_the_tracks_end_clamps_to_max() {
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(0.0));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must produce a hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+
+        let past_the_end = crate::types::Point::new(hit.rect.origin.x + 10_000.0, press.y);
+        app.update_slider_drag(past_the_end);
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom slider node")
+        };
+        assert_eq!(
+            props["value"],
+            serde_json::json!(10.0),
+            "a drag released far past the track's right edge must clamp \
+             to max, not overshoot it"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_a_disabled_slider_does_not_begin_a_drag() {
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let core =
+            CoreMikui::new().child(Slider::new().min(0.0).max(10.0).value(3.0).disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the slider must still produce a (disabled) hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+
+        assert!(
+            app.slider_drag.is_none(),
+            "a disabled slider's HitTestEntry is filtered by hit_test, so \
+             a press on it must never begin a drag"
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom slider node")
+        };
+        assert_eq!(
+            props["value"],
+            serde_json::json!(3.0),
+            "a disabled slider's value must not move on press"
         );
     }
 

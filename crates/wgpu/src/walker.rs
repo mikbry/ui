@@ -914,6 +914,10 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                     crate::components::SEGMENTED_SELECT_HEIGHT_PX,
                 )
             }
+            "slider" => (
+                crate::components::SLIDER_WIDTH_PX,
+                crate::components::SLIDER_HEIGHT_PX,
+            ),
             _ => return Measured::default(),
         };
         let width = props

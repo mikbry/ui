@@ -285,7 +285,7 @@ pub fn cursor_for_hit(
 /// copying the same `type_name == "toggle"` check and it only being
 /// applied to one of them.
 fn is_dynamically_activated_custom(type_name: &str) -> bool {
-    matches!(type_name, "toggle" | "segmented_select")
+    matches!(type_name, "toggle" | "segmented_select" | "slider")
 }
 
 /// Index of the segment at `cursor_x` within a `"segmented_select"`'s
@@ -351,6 +351,19 @@ pub fn dispatch_custom_click(
             };
             let index = segment_index_at(hit_rect, cursor.x, option_count);
             mikui_core::components::segmented_select::select(tree, node, index)
+        }
+        // #580/#598: click-to-position for a `Slider` — the only
+        // interaction a host with no drag-tracking of its own (`mikui-
+        // web`'s canvas mode) gets; `WgpuApp` additionally layers real
+        // press-and-hold drag on top via `begin_slider_drag`/
+        // `update_slider_drag`, neither of which goes through this
+        // function at all (see those methods' own doc). `Slider` has no
+        // action to fire — this always returns `Some(None)`, like
+        // `toggle`'s own handler-less case.
+        "slider" => {
+            let fraction = crate::components::slider_fraction_at(hit_rect, cursor.x);
+            mikui_core::components::slider::set_fraction(tree, node, fraction);
+            None
         }
         _ => unreachable!(
             "is_dynamically_activated_custom only admits type names this match also handles"
@@ -1267,6 +1280,54 @@ mod tests {
             props["selected"],
             serde_json::json!(2),
             "a release at x=250 of a 300-wide, 3-option track must land on the third segment"
+        );
+    }
+
+    #[test]
+    fn dispatch_custom_click_sets_a_sliders_value_from_the_cursor_position() {
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let mut app = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).step(1.0).value(0.0));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 24.0));
+
+        let result = dispatch_custom_click(app.tree_mut(), id, rect, Point::new(150.0, 12.0));
+        assert_eq!(
+            result,
+            Some(None),
+            "slider must be dynamically activated with no action to fire"
+        );
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["value"],
+            serde_json::json!(8.0),
+            "a click at x=150 of a 200-wide, 0..=10 track lands at \
+             fraction 0.75 (value 7.5), rounded to the nearest step (1.0)"
+        );
+    }
+
+    #[test]
+    fn cursor_for_hit_shows_pointer_over_a_slider_despite_no_fixed_action() {
+        use mikui_core::components::{Mikui as CoreMikui, Slider};
+
+        let app = CoreMikui::new().child(Slider::new().min(0.0).max(10.0).value(5.0));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let id = root.children[0];
+        let hits = vec![entry(0.0, 0.0, 200.0, 24.0, 0)]
+            .into_iter()
+            .map(|mut e| {
+                e.node = id;
+                e
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            cursor_for_hit(app.tree(), &hits, Point::new(10.0, 10.0)),
+            PointerCursor::Pointer
         );
     }
 
