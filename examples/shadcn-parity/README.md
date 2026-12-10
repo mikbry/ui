@@ -394,27 +394,32 @@ cargo test -p shadcn-parity conformance
   `conformance_snapshot`'s own documented scope (#577/#589) — the card
   footer's own `Cancel`/`Invite` buttons, by contrast, *are* resolved,
   the same as the standalone fixture buttons above. `Input`/`Outline`-
-  button fill is compared in every theme too now (light theme's literal
-  `rgba(0, 0, 0, 0)` — "no paint at all" — parses, and two fully
-  transparent colors with different RGB count as equal since they paint
-  identically; dark theme's raw `oklab()` tint parses too). Five real,
-  pre-existing gaps this surfaced (previously only a comment in
-  `crates/wgpu/src/theme.rs`, now a machine-checked, enumerable finding):
-  `Card`'s dark-mode fill alpha (0.92, a deliberate HUD-panel translucency
-  choice, not shadcn's opaque 1.0), `Card`'s border (a hand-picked overlay
-  technique, not the `--border`/`--input` token shadcn's real `Card`
-  resolves), `destructive`'s dark-mode alpha (also 0.92, the same
-  deliberate choice, surfaced by `input-invalid`'s now-comparable border),
-  and (#589, across `button-outline`/`card-footer-cancel`/every
-  `input-*`'s `fill`) two more: light theme always gets
-  `ButtonVariant::Outline`'s/`TextField`'s matching `InputStyle::fill`
-  real shadcn's *dark-only* `dark:bg-input/30` recipe (already named in
-  `theme.rs`'s own doc comment as a deliberately deferred gap), and dark
-  theme's alpha is `linear_alpha_for_srgb_blend`'s deliberate
-  linear-light-blend compensation (`theme.rs`'s `input_resolve` doc
-  comment) differing from shadcn's own raw, uncompensated sRGB alpha —
-  not an imprecision, the same category of deliberate choice as `Card`'s
-  own dark-mode fill alpha. All five tracked in `wgpu_known_gaps`.
+  button fill is compared in every theme too now: light theme's real
+  `Input` paints no background at all (a literal `rgba(0, 0, 0, 0)`
+  oracle value), and two fully transparent colors with different RGB
+  count as equal since they paint identically; dark theme's raw
+  `oklab()` tint parses for both controls. Five real, pre-existing gaps
+  this surfaced (previously only a comment in `crates/wgpu/src/theme.rs`,
+  now a machine-checked, enumerable finding): `Card`'s dark-mode fill
+  alpha (0.92, a deliberate HUD-panel translucency choice, not shadcn's
+  opaque 1.0), `Card`'s border (a hand-picked overlay technique, not the
+  `--border`/`--input` token shadcn's real `Card` resolves),
+  `destructive`'s dark-mode alpha (also 0.92, the same deliberate choice,
+  surfaced by `input-invalid`'s now-comparable border), and (#589, across
+  `button-outline`/`card-footer-cancel`'s `fill`) two more:
+  `ButtonVariant::Outline`'s `idle_fill` shares its exact formula with
+  `TextField`'s own `InputStyle::fill` (`theme.rs`'s doc comment on that
+  variant) — light theme's `input_idle_fill_opacity = 0.0` deliberately
+  collapses that shared formula to fully transparent, matching shadcn's
+  real light `Input` exactly but *not* its real light `Outline` button
+  (an opaque `bg-background`, not transparent); and, separately, dark
+  theme's alpha for that same shared formula (affecting the Outline
+  button *and* every `input-*` fill) is `linear_alpha_for_srgb_blend`'s
+  deliberate linear-light-blend compensation (`theme.rs`'s
+  `input_resolve` doc comment) differing from shadcn's own raw,
+  uncompensated sRGB alpha — not an imprecision, the same category of
+  deliberate choice as `Card`'s own dark-mode fill alpha. All five
+  tracked in `wgpu_known_gaps`.
 - `oracle/COVERAGE.md`: the component × state × backend coverage table
   #590 itself asks for — one row per `parity-targets.mjs` `TARGETS` entry
   (component + state, e.g. `button-outline`, `input-invalid`), one column
