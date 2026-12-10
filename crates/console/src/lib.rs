@@ -42,3 +42,10 @@ pub use app::ConsoleApp;
 pub use components::{ConsoleButton, Line};
 pub use high_level::Mikui;
 pub use renderer::ConsoleRenderer;
+
+// Mirrors `prelude::*` at the crate root (#565) so `use mikui_console::*;`
+// and `use mikui_console::prelude::*;` resolve to the same set of names.
+// `Mikui` above (explicit) shadows `mikui_core::prelude`'s own `Mikui`
+// component type, the same way `prelude` shadows it with its own explicit
+// `pub use crate::high_level::Mikui;`.
+pub use mikui_core::prelude::*;

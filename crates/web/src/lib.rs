@@ -33,8 +33,8 @@
 //! [`render::CustomWebRenderable`] on their types and call
 //! [`Mikui::register`](high_level::Mikui::register) at app construction; the
 //! built-in [`mikui_core::components::View`] /
-//! [`Text`](mikui_core::components::Text) /
-//! [`Button`](mikui_core::components::Button) all flow through the same
+//! [`Text`] /
+//! [`Button`] all flow through the same
 //! path. See [`render`] for the full contract.
 //!
 //! ## What does *not* belong here
@@ -74,6 +74,14 @@ pub use high_level::Mikui;
 // to building their own theme-picker via `View` + `Button` + an action.
 pub use render::{CustomWebRenderable, WebRendererRegistry};
 pub use renderer::WebRenderer;
+pub use utils::*;
+
+// Mirrors `prelude::*` at the crate root (#565) so `use mikui_web::*;` and
+// `use mikui_web::prelude::*;` resolve to the same set of names. `Mikui`
+// above (explicit) shadows `mikui_core::prelude`'s own `Mikui` component
+// type, the same way `prelude` shadows it with its own explicit
+// `pub use crate::high_level::Mikui;`.
+pub use mikui_core::prelude::*;
 
 #[cfg(test)]
 mod tests {
