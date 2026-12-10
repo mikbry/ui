@@ -72,6 +72,17 @@ inventing a new one for semantics:
   button is still visible/in the tree (bounds and name are not
   visibility), just not reachable by focus and not actionable — matching
   real `<button disabled>`/`AXButton` semantics, not merely omitted.
+- **A non-empty `ScrollArea` is focusable too**, matching an existing
+  rule rather than inventing one: both `mikui-wgpu` (#390) and
+  `mikui-web` (#495) already make a non-empty `ScrollArea` itself a Tab
+  stop — `WgpuApp::focus_order`'s own `is_focusable` arm is exactly
+  `!node.children.is_empty()`. `access_semantics` copies that rule
+  verbatim (`focusable: !node.children.is_empty()`), so the
+  accessibility tree's derived focus order agrees with the keyboard
+  behavior both backends already ship, instead of silently dropping a
+  Tab stop that already exists. No `AccessAction` is attached — neither
+  backend fires a "press"-shaped action when Tab lands on a
+  `ScrollArea`, it just becomes the arrow-key/page target.
 - **Custom components** provide metadata through one reserved JSON key on
   the `NodeKind::Custom` props payload every binding already passes as
   JSON: `{"a11y": {"role": "button", "name": "...", "focusable": true,

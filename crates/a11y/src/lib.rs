@@ -621,10 +621,42 @@ mod tests {
         let scroll = tree.push_scroll_area(tree.root(), "").unwrap();
         let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
         let access = compute_accessibility_tree(&tree, &layout);
-        assert_eq!(access.get(scroll).unwrap().name, None);
-        let aria = aria_attributes(access.get(scroll).unwrap());
+        let node = access.get(scroll).unwrap();
+        assert_eq!(node.name, None);
+        // An empty ScrollArea (no children at all) is not a Tab stop
+        // either, same as a disabled Button/TextField (#390/#495).
+        assert!(!node.focusable);
+        assert_eq!(node.focus_order, None);
+        let aria = aria_attributes(node);
         assert_eq!(aria.role, Some("group"));
         assert_eq!(aria.label, None);
+        assert_eq!(aria.tabindex, None);
+    }
+
+    #[test]
+    fn non_empty_scroll_area_is_a_tab_stop_positioned_before_its_own_children() {
+        // Regression: both `mikui-wgpu` (#390) and `mikui-web` (#495)
+        // already make a non-empty `ScrollArea` itself a Tab stop,
+        // positioned *before* its own children in document order (the
+        // `<div tabindex="0">`-style scroll-container convention) — the
+        // accessibility tree's derived focus order must agree, not omit
+        // an existing keyboard target.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let scroll = tree.push_scroll_area(root, "").unwrap();
+        let button = tree
+            .push_button(scroll, "Inside", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let layout = compute_layout(&tree, Size::new(400.0, 300.0), &FakeMeasure);
+        let access = compute_accessibility_tree(&tree, &layout);
+
+        let scroll_node = access.get(scroll).unwrap();
+        assert!(scroll_node.focusable);
+        assert_eq!(scroll_node.focus_order, Some(0));
+        assert_eq!(aria_attributes(scroll_node).tabindex, Some(0));
+
+        let button_node = access.get(button).unwrap();
+        assert_eq!(button_node.focus_order, Some(1));
     }
 
     #[test]

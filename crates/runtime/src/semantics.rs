@@ -152,6 +152,17 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
         },
         NodeKind::ScrollArea(_) => AccessSemantics {
             role: AccessRole::ScrollView,
+            // #390/#495: both the `mikui-wgpu` and `mikui-web` backends
+            // already make a non-empty `ScrollArea` itself a Tab stop,
+            // positioned *before* its own children (the `<div
+            // tabindex="0">`-style scroll-container convention) —
+            // `WgpuApp::focus_order`'s own `is_focusable` arm is exactly
+            // `!node.children.is_empty()`. An empty `ScrollArea` (no
+            // children at all) is skipped there, same as a disabled
+            // `Button`/`TextField`. Mirroring that rule here keeps this
+            // crate's derived focus order from omitting a keyboard target
+            // the existing backends already expose.
+            focusable: !node.children.is_empty(),
             ..Default::default()
         },
         NodeKind::Text(text) => AccessSemantics {
@@ -283,6 +294,28 @@ mod tests {
         assert!(semantics.disabled);
         assert!(!semantics.focusable);
         assert!(semantics.actions.is_empty());
+    }
+
+    #[test]
+    fn non_empty_scroll_area_is_focusable_but_an_empty_one_is_not() {
+        // Regression: both `mikui-wgpu` (#390) and `mikui-web` (#495)
+        // already make a non-empty `ScrollArea` itself a Tab stop —
+        // `access_semantics` must agree, or the accessibility tree's
+        // derived focus order omits an existing keyboard target.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let non_empty = tree.push_scroll_area(root, "").unwrap();
+        tree.push_button(non_empty, "Inside", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let empty = tree.push_scroll_area(root, "").unwrap();
+
+        let non_empty_semantics = access_semantics(tree.get(non_empty).unwrap());
+        assert_eq!(non_empty_semantics.role, AccessRole::ScrollView);
+        assert!(non_empty_semantics.focusable);
+
+        let empty_semantics = access_semantics(tree.get(empty).unwrap());
+        assert_eq!(empty_semantics.role, AccessRole::ScrollView);
+        assert!(!empty_semantics.focusable);
     }
 
     #[test]
