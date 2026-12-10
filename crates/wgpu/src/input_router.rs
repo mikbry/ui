@@ -61,19 +61,118 @@
 //!   forward (Tab) or backward (Shift+Tab) through exactly that set,
 //!   wrapping at both ends. With no modal open, Tab is untouched by this
 //!   contract and falls through like any other key.
+//!
+//! ## Backend-neutral core + per-host adapters (#385)
+//!
+//! [`InputRouter::route`] is the `winit`-shaped entry point embedding
+//! hosts above used first; it is a thin adapter over the methods this
+//! contract actually runs on — [`InputRouter::route_cursor_moved`],
+//! [`InputRouter::route_cursor_left`], [`InputRouter::route_focus_lost`],
+//! [`InputRouter::route_pointer_input`], [`InputRouter::route_modifiers_changed`],
+//! [`InputRouter::route_keyboard`] — each typed in plain primitives
+//! ([`f64`] coordinates, `bool`, [`RouterKey`]) rather than any
+//! `winit::WindowEvent` shape, the same split [`crate::pointer::PointerState`]
+//! already draws between `update_cursor` (winit) and `update_cursor_raw`
+//! (neutral). That split is what lets this module compile — and this
+//! struct's modal-stack/Tab-focus-trap/Escape contract apply unchanged —
+//! on `wasm32`, where `winit` is not a dependency at all: a DOM host (e.g.
+//! `mikui-web`'s webgpu `<canvas>` path, #277/#372) calls the neutral
+//! methods directly, translating a `KeyboardEvent.code` into a
+//! [`RouterKey`] with [`router_key_from_dom_code`] and a
+//! `MouseEvent`/`PointerEvent.button` into the primary-button `bool`
+//! [`route_pointer_input`](InputRouter::route_pointer_input) expects with
+//! [`is_primary_pointer_button`] — mirroring [`InputRouter::route`]'s own
+//! winit translation ([`crate::pointer::left_button_state`] +
+//! [`router_key_from_winit`]) rather than re-deriving the modal/Tab-trap
+//! logic itself the way the `<canvas>` path's own hand-rolled
+//! `CanvasApp::apply_tab_press` does today for its no-modal case.
 
 use std::collections::HashMap;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, Modifiers, MouseButton, WindowEvent};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use winit::event::MouseButton;
+#[cfg(not(target_arch = "wasm32"))]
+use winit::event::{ElementState, WindowEvent};
+#[cfg(not(target_arch = "wasm32"))]
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use mikui_core::input::Routed;
 use mikui_runtime::NodeId;
 
-use crate::pointer::{hit_entry, left_button_state, ClickHit, PointerState};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::pointer::left_button_state;
+use crate::pointer::{hit_entry, ClickHit, PointerState};
 use crate::types::{rect_contains, Rect};
 use crate::walker::HitTestEntry;
+
+/// Backend-neutral physical-key identity (#385): just enough for
+/// [`InputRouter::route_keyboard`]'s own decisions — telling Escape and
+/// Tab apart from everything else — plus a stable identity for
+/// press/repeat/release correlation (`key_ownership`) for
+/// every other key. [`router_key_from_winit`] builds this from a winit
+/// `PhysicalKey`; [`router_key_from_dom_code`] builds it from a DOM
+/// `KeyboardEvent.code` string. Deliberately not
+/// [`mikui_core::input::Key`] — that type decodes a key's *text* content
+/// (`Char`, `Enter`, `Backspace`, …) for text-editing callers; this
+/// router never looks at a key's content, only whether it's Escape, Tab,
+/// or "some other key", so reusing `Key` would carry variants this
+/// contract has no use for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RouterKey {
+    Escape,
+    Tab,
+    Other(String),
+}
+
+/// Winit adapter half of [`RouterKey`] (#385): the same identity
+/// [`InputRouter::route`] has always derived internally, now named so a
+/// test (or another winit-shaped caller) can build one directly.
+/// `Other`'s payload is `physical_key`'s own `Debug` rendering — unique
+/// per distinct physical key, which is all `key_ownership` needs; it is
+/// not meant to be stable across winit versions.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn router_key_from_winit(physical_key: PhysicalKey) -> RouterKey {
+    match physical_key {
+        PhysicalKey::Code(KeyCode::Escape) => RouterKey::Escape,
+        PhysicalKey::Code(KeyCode::Tab) => RouterKey::Tab,
+        other => RouterKey::Other(format!("{other:?}")),
+    }
+}
+
+/// DOM adapter half of [`RouterKey`] (#385). `code` is a DOM
+/// `KeyboardEvent`'s `.code` — the UI Events spec's layout-independent
+/// *physical* key identifier (`"Escape"`, `"Tab"`, `"KeyA"`, `"ArrowLeft"`,
+/// …), not `.key` (the layout-resolved logical value
+/// `crate::canvas`-style text-editing callers decode into
+/// [`mikui_core::input::Key`] instead — see [`RouterKey`]'s own doc for
+/// why the two must not be conflated). `.code` is the DOM equivalent of
+/// winit's `PhysicalKey`: stable across a held key's repeats and its
+/// eventual release, which is exactly the identity
+/// [`InputRouter::route_keyboard`]'s press/repeat/release correlation
+/// needs. A host calls this once per `keydown`/`keyup` and feeds the
+/// result straight to [`InputRouter::route_keyboard`].
+pub fn router_key_from_dom_code(code: &str) -> RouterKey {
+    match code {
+        "Escape" => RouterKey::Escape,
+        "Tab" => RouterKey::Tab,
+        other => RouterKey::Other(other.to_string()),
+    }
+}
+
+/// DOM adapter equivalent of [`crate::pointer::left_button_state`] (#385):
+/// whether a `MouseEvent`/`PointerEvent.button` value names the primary
+/// (left) button, the only one [`InputRouter::route_pointer_input`]'s
+/// contract covers today. `0` is the UI Events spec's primary-button
+/// value on both event types. A host filters with this *before* calling
+/// `route_pointer_input` — unlike the winit path, there is no single
+/// adapter call that both filters and dispatches, since a DOM listener
+/// typically already has the button value in hand without an
+/// intermediate `Option` to match on.
+pub fn is_primary_pointer_button(button: i16) -> bool {
+    button == 0
+}
 
 /// One open dialog on [`InputRouter`]'s modal stack: the node identity
 /// [`InputRouter::top_modal`] reports, the panel rect
@@ -164,7 +263,10 @@ pub struct InputRouter {
     /// rather than re-querying the now-different state (review P1#1,
     /// P1#2). Cleared on release; a key never seen pressed defaults to
     /// `Ignored` on an unmatched release.
-    key_ownership: HashMap<PhysicalKey, Routed>,
+    /// Keyed by [`RouterKey`] (#385), not a winit `PhysicalKey` directly,
+    /// so this field — and the struct it's on — compile the same way on
+    /// every target.
+    key_ownership: HashMap<RouterKey, Routed>,
     /// Whether mikui currently owns the in-flight pointer gesture — true
     /// from the moment a press arms a control until the *physical* button
     /// goes up (`MouseInput::Released`) or window focus is lost. Tracked
@@ -341,6 +443,12 @@ impl InputRouter {
     /// against a viewport already divided by that same combined factor, so
     /// passing anything else drifts hit-testing out of sync with what's on
     /// screen the moment `ui_scale != 1.0`.
+    ///
+    /// Purely a `winit` translation (#385): every match arm below hands
+    /// off to one of the backend-neutral `route_*` methods this type also
+    /// exposes directly (`route_cursor_moved`, `route_pointer_input`, …) —
+    /// see this module's own header doc for the DOM-host equivalent.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn route(
         &mut self,
         event: &WindowEvent,
@@ -348,13 +456,26 @@ impl InputRouter {
         scale_factor: f64,
     ) -> RouteOutcome {
         match event {
-            WindowEvent::CursorMoved { position, .. } => self.route_cursor_moved(*position),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.route_cursor_moved(position.x, position.y)
+            }
             WindowEvent::CursorLeft { .. } => self.route_cursor_left(),
             WindowEvent::Focused(false) => self.route_focus_lost(),
             WindowEvent::MouseInput { state, button, .. } => {
-                self.route_mouse_input(*state, *button, hit_entries, scale_factor)
+                match left_button_state(*button, *state) {
+                    // Non-primary buttons are not part of this contract
+                    // yet; let the host see them.
+                    None => RouteOutcome::ignored(),
+                    Some(state) => self.route_pointer_input(
+                        state == ElementState::Pressed,
+                        hit_entries,
+                        scale_factor,
+                    ),
+                }
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.route_modifiers_changed(*modifiers),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.route_modifiers_changed(modifiers.state().shift_key())
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 self.route_key_with_hits(event.physical_key, event.state, event.repeat, hit_entries)
             }
@@ -362,8 +483,13 @@ impl InputRouter {
         }
     }
 
-    fn route_cursor_moved(&mut self, position: PhysicalPosition<f64>) -> RouteOutcome {
-        self.pointer.update_cursor(position);
+    /// Backend-neutral half of `WindowEvent::CursorMoved` (#385): `x`/`y`
+    /// are the same latched *physical*-pixel cursor position
+    /// [`crate::pointer::PointerState::update_cursor_raw`] already takes —
+    /// a DOM host passes whatever it derives a `PointerEvent`/`MouseEvent`
+    /// position into there.
+    pub fn route_cursor_moved(&mut self, x: f64, y: f64) -> RouteOutcome {
+        self.pointer.update_cursor_raw(x, y);
         // The gesture-ownership flag (not `pointer.armed()`) decides this:
         // Escape/`CursorLeft` clear `armed` to stop the click from firing
         // but deliberately leave `gesture_owned` set, since the physical
@@ -371,7 +497,7 @@ impl InputRouter {
         RouteOutcome::from_consumed(self.gesture_owned)
     }
 
-    fn route_cursor_left(&mut self) -> RouteOutcome {
+    pub fn route_cursor_left(&mut self) -> RouteOutcome {
         let consumed = self.gesture_owned;
         // Clears `armed` so a later release can't fire the click, and
         // marks the cursor absent so a hover query (#192) stops
@@ -382,108 +508,110 @@ impl InputRouter {
         RouteOutcome::from_consumed(consumed)
     }
 
-    /// The window lost focus while a press may still be armed (e.g. the
-    /// user alt-tabs away without releasing the mouse button). There is no
-    /// guarantee the eventual physical release will even reach this
-    /// window, so the pending activation is cancelled outright rather than
-    /// left armed for a possibly-stale release to resurrect (review P2#2).
-    fn route_focus_lost(&mut self) -> RouteOutcome {
+    /// The window/document lost focus while a press may still be armed
+    /// (e.g. the user alt-tabs away without releasing the mouse button).
+    /// There is no guarantee the eventual physical release will even
+    /// reach this host, so the pending activation is cancelled outright
+    /// rather than left armed for a possibly-stale release to resurrect
+    /// (review P2#2).
+    pub fn route_focus_lost(&mut self) -> RouteOutcome {
         self.pointer.cancel();
         self.gesture_owned = false;
         RouteOutcome::ignored()
     }
 
-    /// Latch Shift's held state for Tab's direction (#188). Window focus
-    /// loss can strand this latched `true` if the host never delivers the
-    /// matching key-up, but that only ever flips Tab's cycle direction —
-    /// unlike `armed`/`gesture_owned`, there's no stray action to fire, so
-    /// this is deliberately not reset in [`InputRouter::route_focus_lost`].
-    fn route_modifiers_changed(&mut self, modifiers: Modifiers) -> RouteOutcome {
-        self.shift_held = modifiers.state().shift_key();
+    /// Latch Shift's held state for Tab's direction (#188). `shift` is
+    /// the modifier's held state right now — a winit caller reads it off
+    /// `Modifiers::state().shift_key()` ([`InputRouter::route`]'s own
+    /// `ModifiersChanged` arm), a DOM caller off a `KeyboardEvent`'s own
+    /// `shift_key()`. Window/document focus loss can strand this latched
+    /// `true` if the host never delivers the matching key-up, but that
+    /// only ever flips Tab's cycle direction — unlike `armed`/
+    /// `gesture_owned`, there's no stray action to fire, so this is
+    /// deliberately not reset in [`InputRouter::route_focus_lost`].
+    pub fn route_modifiers_changed(&mut self, shift: bool) -> RouteOutcome {
+        self.shift_held = shift;
         RouteOutcome::ignored()
     }
 
-    fn route_mouse_input(
+    /// Backend-neutral half of `WindowEvent::MouseInput` (#385), already
+    /// filtered to the primary button: `pressed` is `true` for a press,
+    /// `false` for a release. A winit caller filters with
+    /// [`crate::pointer::left_button_state`] first (see
+    /// [`InputRouter::route`]'s own `MouseInput` arm); a DOM host filters
+    /// with [`is_primary_pointer_button`] before calling this.
+    pub fn route_pointer_input(
         &mut self,
-        state: ElementState,
-        button: MouseButton,
+        pressed: bool,
         hit_entries: &[HitTestEntry],
         scale_factor: f64,
     ) -> RouteOutcome {
-        let Some(state) = left_button_state(button, state) else {
-            // Non-primary buttons are not part of this contract yet; let
-            // the host see them.
-            return RouteOutcome::ignored();
-        };
         let Some(cursor) = self.pointer.cursor_logical(scale_factor) else {
             return RouteOutcome::ignored();
         };
-        match state {
-            ElementState::Pressed => {
-                if let Some(panel_rect) = self.top_modal_panel_rect() {
-                    // A modal is open: pointer targets are restricted to
-                    // the topmost dialog's own controls (identity, not
-                    // geometry — see `ModalEntry`), so a press can never
-                    // arm a lower (now-covered) dialog's button or a host
-                    // control the caller forgot to omit, even if its rect
-                    // happens to overlap this dialog's panel (#188).
-                    let scoped = self.scope_to_topmost_modal(hit_entries).unwrap_or_default();
-                    let armed = self.pointer.on_press(&scoped, cursor);
+        if pressed {
+            if let Some(panel_rect) = self.top_modal_panel_rect() {
+                // A modal is open: pointer targets are restricted to
+                // the topmost dialog's own controls (identity, not
+                // geometry — see `ModalEntry`), so a press can never
+                // arm a lower (now-covered) dialog's button or a host
+                // control the caller forgot to omit, even if its rect
+                // happens to overlap this dialog's panel (#188).
+                let scoped = self.scope_to_topmost_modal(hit_entries).unwrap_or_default();
+                let armed = self.pointer.on_press(&scoped, cursor);
 
-                    // Nothing behind an open modal may react to a click,
-                    // so every outcome from here is `Consumed`. A press
-                    // that missed every owned entry is either a backdrop
-                    // click — outside the dialog's own panel, so it
-                    // dismisses the topmost modal — or a click on the
-                    // dialog's otherwise-inert interior (inside the
-                    // panel), which is swallowed without closing anything.
-                    if armed.is_none()
-                        && hit_entry(&scoped, cursor).is_none()
-                        && !rect_contains(panel_rect, cursor)
-                    {
-                        self.pop_modal();
-                    }
-                    self.gesture_owned = true;
-                    return RouteOutcome::from_consumed(true);
+                // Nothing behind an open modal may react to a click,
+                // so every outcome from here is `Consumed`. A press
+                // that missed every owned entry is either a backdrop
+                // click — outside the dialog's own panel, so it
+                // dismisses the topmost modal — or a click on the
+                // dialog's otherwise-inert interior (inside the
+                // panel), which is swallowed without closing anything.
+                if armed.is_none()
+                    && hit_entry(&scoped, cursor).is_none()
+                    && !rect_contains(panel_rect, cursor)
+                {
+                    self.pop_modal();
                 }
-
-                self.pointer.on_press(hit_entries, cursor);
-                // Always re-derive from this press — a fresh press defines
-                // whether the new gesture is mikui's, regardless of
-                // whatever `gesture_owned` was left at by an earlier,
-                // already-concluded gesture.
-                self.gesture_owned = hit_entry(hit_entries, cursor).is_some();
-                RouteOutcome::from_consumed(self.gesture_owned)
+                self.gesture_owned = true;
+                return RouteOutcome::from_consumed(true);
             }
-            ElementState::Released => {
-                // The physical button is coming up: this terminates
-                // gesture ownership regardless of outcome. Read it before
-                // clearing — a gesture mikui claimed at press time (even if
-                // later cancelled by Escape/CursorLeft) still owns this
-                // release (review P2#1).
-                let gesture_owned = self.gesture_owned;
-                self.gesture_owned = false;
 
-                // Re-scope to *whatever modal is topmost right now* (review
-                // round 3, #188), not whatever was topmost at press time:
-                // an overlapping-but-unowned entry later in `hit_entries`
-                // must never out-rank the armed node's own hit-test, and a
-                // modal that opened *on top* between press and release
-                // must invalidate a press armed against a now-covered
-                // dialog's control — that control's `NodeId` won't be in
-                // the new topmost modal's `owned` set, so it can no longer
-                // be found here, and the stale press is silently cancelled
-                // (no click) rather than fired. `gesture_owned` above is
-                // unaffected either way: a gesture mikui claimed stays
-                // `Consumed` on release even when it's cancelled.
-                let click = match self.scope_to_topmost_modal(hit_entries) {
-                    Some(scoped) => self.pointer.on_release(&scoped, cursor),
-                    None => self.pointer.on_release(hit_entries, cursor),
-                };
-                RouteOutcome {
-                    routed: Routed::from_consumed(gesture_owned || click.is_some()),
-                    click,
-                }
+            self.pointer.on_press(hit_entries, cursor);
+            // Always re-derive from this press — a fresh press defines
+            // whether the new gesture is mikui's, regardless of
+            // whatever `gesture_owned` was left at by an earlier,
+            // already-concluded gesture.
+            self.gesture_owned = hit_entry(hit_entries, cursor).is_some();
+            RouteOutcome::from_consumed(self.gesture_owned)
+        } else {
+            // The physical button is coming up: this terminates
+            // gesture ownership regardless of outcome. Read it before
+            // clearing — a gesture mikui claimed at press time (even if
+            // later cancelled by Escape/CursorLeft) still owns this
+            // release (review P2#1).
+            let gesture_owned = self.gesture_owned;
+            self.gesture_owned = false;
+
+            // Re-scope to *whatever modal is topmost right now* (review
+            // round 3, #188), not whatever was topmost at press time:
+            // an overlapping-but-unowned entry later in `hit_entries`
+            // must never out-rank the armed node's own hit-test, and a
+            // modal that opened *on top* between press and release
+            // must invalidate a press armed against a now-covered
+            // dialog's control — that control's `NodeId` won't be in
+            // the new topmost modal's `owned` set, so it can no longer
+            // be found here, and the stale press is silently cancelled
+            // (no click) rather than fired. `gesture_owned` above is
+            // unaffected either way: a gesture mikui claimed stays
+            // `Consumed` on release even when it's cancelled.
+            let click = match self.scope_to_topmost_modal(hit_entries) {
+                Some(scoped) => self.pointer.on_release(&scoped, cursor),
+                None => self.pointer.on_release(hit_entries, cursor),
+            };
+            RouteOutcome {
+                routed: Routed::from_consumed(gesture_owned || click.is_some()),
+                click,
             }
         }
     }
@@ -493,7 +621,7 @@ impl InputRouter {
     /// that doesn't care about the Tab focus trap); production code always
     /// goes through [`InputRouter::route`], which has real `HitTestEntry`s
     /// to hand `route_key_with_hits`.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     fn route_key(
         &mut self,
         physical_key: PhysicalKey,
@@ -503,6 +631,12 @@ impl InputRouter {
         self.route_key_with_hits(physical_key, state, repeat, &[])
     }
 
+    /// Winit adapter half of [`InputRouter::route_keyboard`] (#385): the
+    /// production path ([`InputRouter::route`]) and the native test suite
+    /// both still speak `PhysicalKey`/`ElementState` directly, so this
+    /// stays winit-shaped rather than forcing every existing call site to
+    /// go through [`router_key_from_winit`] itself.
+    #[cfg(not(target_arch = "wasm32"))]
     fn route_key_with_hits(
         &mut self,
         physical_key: PhysicalKey,
@@ -510,53 +644,68 @@ impl InputRouter {
         repeat: bool,
         hit_entries: &[HitTestEntry],
     ) -> RouteOutcome {
-        match state {
-            ElementState::Pressed => {
-                if repeat {
-                    // An OS key-repeat for a key already tracked replays
-                    // its original verdict verbatim: it must not pop a
-                    // second modal off the stack, advance the Tab focus
-                    // trap an extra step, nor re-query text focus against
-                    // state that may have changed since the initial press
-                    // (review P1#2). A repeat with no tracked entry (the
-                    // initial press was missed, or this is the first event
-                    // we've seen for the key) falls through to the
-                    // fresh-press path below.
-                    if let Some(&decision) = self.key_ownership.get(&physical_key) {
-                        return RouteOutcome::from_consumed(decision.is_consumed());
-                    }
+        self.route_keyboard(
+            router_key_from_winit(physical_key),
+            state == ElementState::Pressed,
+            repeat,
+            hit_entries,
+        )
+    }
+
+    /// Backend-neutral half of `WindowEvent::KeyboardInput` (#385). `key`
+    /// is the physical-key identity [`router_key_from_winit`]/
+    /// [`router_key_from_dom_code`] build; `pressed` is `true` for a press,
+    /// `false` for a release; `repeat` carries the OS key-repeat flag
+    /// (`winit`'s own `KeyEvent::repeat`, or a DOM `KeyboardEvent::repeat()`)
+    /// — pass `false` if the host has no repeat signal of its own, which
+    /// simply means every repeat is treated as a fresh press.
+    pub fn route_keyboard(
+        &mut self,
+        key: RouterKey,
+        pressed: bool,
+        repeat: bool,
+        hit_entries: &[HitTestEntry],
+    ) -> RouteOutcome {
+        if pressed {
+            if repeat {
+                // An OS key-repeat for a key already tracked replays
+                // its original verdict verbatim: it must not pop a
+                // second modal off the stack, advance the Tab focus
+                // trap an extra step, nor re-query text focus against
+                // state that may have changed since the initial press
+                // (review P1#2). A repeat with no tracked entry (the
+                // initial press was missed, or this is the first event
+                // we've seen for the key) falls through to the
+                // fresh-press path below.
+                if let Some(&decision) = self.key_ownership.get(&key) {
+                    return RouteOutcome::from_consumed(decision.is_consumed());
                 }
-                let decision = self.decide_key_press(physical_key, hit_entries);
-                self.key_ownership.insert(physical_key, decision);
-                RouteOutcome::from_consumed(decision.is_consumed())
             }
-            ElementState::Released => {
-                // The release always mirrors whatever the matching press
-                // decided, never the router's *current* state — keyboard
-                // ownership (text focus, the modal stack) can change
-                // between a key's press and release, and the host already
-                // acted on the press's verdict (review P1#1). A release
-                // with no tracked press (should not happen in practice) is
-                // conservatively `Ignored`, leaving it to the host.
-                let decision = self.key_ownership.remove(&physical_key);
-                RouteOutcome::from_consumed(decision.is_some_and(Routed::is_consumed))
-            }
+            let decision = self.decide_key_press(&key, hit_entries);
+            self.key_ownership.insert(key, decision);
+            RouteOutcome::from_consumed(decision.is_consumed())
+        } else {
+            // The release always mirrors whatever the matching press
+            // decided, never the router's *current* state — keyboard
+            // ownership (text focus, the modal stack) can change
+            // between a key's press and release, and the host already
+            // acted on the press's verdict (review P1#1). A release
+            // with no tracked press (should not happen in practice) is
+            // conservatively `Ignored`, leaving it to the host.
+            let decision = self.key_ownership.remove(&key);
+            RouteOutcome::from_consumed(decision.is_some_and(Routed::is_consumed))
         }
     }
 
     /// Decide a *fresh* (non-repeat, or first-seen) key press's verdict.
     /// Called exactly once per physical press; the result is cached in
     /// `key_ownership` for repeats and the matching release to replay.
-    fn decide_key_press(
-        &mut self,
-        physical_key: PhysicalKey,
-        hit_entries: &[HitTestEntry],
-    ) -> Routed {
-        if matches!(physical_key, PhysicalKey::Code(KeyCode::Escape)) {
+    fn decide_key_press(&mut self, key: &RouterKey, hit_entries: &[HitTestEntry]) -> Routed {
+        if *key == RouterKey::Escape {
             return Routed::from_consumed(self.decide_escape_press());
         }
 
-        if matches!(physical_key, PhysicalKey::Code(KeyCode::Tab)) {
+        if *key == RouterKey::Tab {
             if let Some(consumed) = self.decide_tab_press(hit_entries) {
                 return Routed::from_consumed(consumed);
             }
@@ -640,7 +789,12 @@ impl InputRouter {
     }
 }
 
-#[cfg(test)]
+// Winit-shaped (`WindowEvent`, `PhysicalKey`, …) throughout — the native
+// `cargo test --workspace` suite that actually runs these; see this
+// module's own header doc for the parallel neutral-API coverage that
+// isn't winit-shaped, and `router_key_tests`/`dom_adapter_tests` below for
+// the handful of tests that exercise the DOM-facing half directly.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::types::{CornerRadii, Point, Rect, Size};
@@ -1840,5 +1994,155 @@ mod tests {
             router.trapped_focus_node().is_none(),
             "closing the dialog clears its focus-trap state"
         );
+    }
+}
+
+/// Coverage for the backend-neutral half of this contract (#385): the
+/// mapping functions, and a handful of the `mod tests` suite's own
+/// scenarios re-driven through `route_pointer_input`/`route_keyboard`
+/// directly rather than through `route(&WindowEvent, ..)`, to show the
+/// winit split above didn't change what the neutral core itself does.
+/// Deliberately not inside `mod tests` above (gated `not(wasm32)`): these
+/// tests touch no winit type, so — unlike that suite — they are also
+/// exactly what a real `cargo test --target wasm32-unknown-unknown` run
+/// for this crate *would* compile, if one existed (today's CI wasm32 leg
+/// is `--lib` only; see `ci.yml`'s own comment).
+#[cfg(test)]
+mod neutral_tests {
+    use super::*;
+    use crate::types::{CornerRadii, Point, Size};
+
+    fn button(idx: u32, rect: Rect) -> HitTestEntry {
+        HitTestEntry {
+            disabled: false,
+            rect,
+            node: NodeId::from_raw(idx, 0),
+            action: None,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+        }
+    }
+
+    fn hud_button(idx: u32) -> HitTestEntry {
+        button(idx, Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 40.0)))
+    }
+
+    #[test]
+    fn router_key_from_dom_code_recognizes_escape_and_tab() {
+        assert_eq!(router_key_from_dom_code("Escape"), RouterKey::Escape);
+        assert_eq!(router_key_from_dom_code("Tab"), RouterKey::Tab);
+    }
+
+    #[test]
+    fn router_key_from_dom_code_gives_every_other_key_a_distinct_identity() {
+        assert_eq!(
+            router_key_from_dom_code("KeyA"),
+            RouterKey::Other("KeyA".to_string())
+        );
+        assert_ne!(
+            router_key_from_dom_code("KeyA"),
+            router_key_from_dom_code("KeyB")
+        );
+        // Two events for the *same* physical key must compare equal —
+        // `InputRouter::route_keyboard`'s press/repeat/release
+        // correlation depends on it.
+        assert_eq!(
+            router_key_from_dom_code("KeyA"),
+            router_key_from_dom_code("KeyA")
+        );
+    }
+
+    #[test]
+    fn is_primary_pointer_button_accepts_only_zero() {
+        assert!(is_primary_pointer_button(0));
+        assert!(!is_primary_pointer_button(1)); // middle, per the DOM spec
+        assert!(!is_primary_pointer_button(2)); // secondary/right
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn router_key_from_winit_agrees_with_router_key_from_dom_code_on_escape_and_tab() {
+        // The two adapters must land on the same identity for the keys
+        // this contract actually branches on, even though their inputs
+        // (a winit `PhysicalKey` vs. a DOM `.code` string) are unrelated
+        // types.
+        assert_eq!(
+            router_key_from_winit(PhysicalKey::Code(KeyCode::Escape)),
+            router_key_from_dom_code("Escape")
+        );
+        assert_eq!(
+            router_key_from_winit(PhysicalKey::Code(KeyCode::Tab)),
+            router_key_from_dom_code("Tab")
+        );
+    }
+
+    #[test]
+    fn route_pointer_input_arms_on_press_and_fires_on_matching_release() {
+        let entry = hud_button(1);
+        let entries = [entry];
+        let mut router = InputRouter::new();
+        router.route_cursor_moved(50.0, 20.0);
+        let press = router.route_pointer_input(true, &entries, 1.0);
+        assert!(press.routed.is_consumed());
+        assert_eq!(router.armed(), Some(entry.node));
+
+        let release = router.route_pointer_input(false, &entries, 1.0);
+        assert!(release.routed.is_consumed());
+        assert_eq!(release.click.map(|hit| hit.node), Some(entry.node));
+    }
+
+    #[test]
+    fn route_pointer_input_release_away_from_the_armed_node_fires_nothing() {
+        let entries = [hud_button(1)];
+        let mut router = InputRouter::new();
+        router.route_cursor_moved(50.0, 20.0);
+        router.route_pointer_input(true, &entries, 1.0);
+
+        router.route_cursor_moved(900.0, 900.0);
+        let release = router.route_pointer_input(false, &entries, 1.0);
+        assert!(release.click.is_none());
+    }
+
+    #[test]
+    fn route_keyboard_escape_pops_the_topmost_modal() {
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![]);
+        let outcome = router.route_keyboard(RouterKey::Escape, true, false, &[]);
+        assert!(outcome.routed.is_consumed());
+        assert!(router.top_modal().is_none());
+    }
+
+    #[test]
+    fn route_keyboard_tab_cycles_the_focus_trap_forward() {
+        let mut router = InputRouter::new();
+        let owned = vec![NodeId::from_raw(10, 0), NodeId::from_raw(11, 0)];
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), owned);
+        let entries = [
+            button(10, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+            button(11, Rect::new(Point::new(40.0, 10.0), Size::new(20.0, 20.0))),
+        ];
+
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        assert_eq!(router.trapped_focus_node(), Some(NodeId::from_raw(10, 0)));
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        assert_eq!(router.trapped_focus_node(), Some(NodeId::from_raw(11, 0)));
+    }
+
+    #[test]
+    fn route_keyboard_replays_the_press_verdict_on_repeat_and_release() {
+        let mut router = InputRouter::new();
+        router.focus_text(NodeId::from_raw(1, 0));
+        let key = RouterKey::Other("KeyW".to_string());
+
+        let press = router.route_keyboard(key.clone(), true, false, &[]);
+        assert!(press.routed.is_consumed());
+        let repeat = router.route_keyboard(key.clone(), true, true, &[]);
+        assert!(repeat.routed.is_consumed());
+        let release = router.route_keyboard(key, false, false, &[]);
+        assert!(release.routed.is_consumed());
+    }
+
+    fn dialog_panel_rect() -> Rect {
+        Rect::new(Point::new(200.0, 200.0), Size::new(300.0, 200.0))
     }
 }

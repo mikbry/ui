@@ -83,7 +83,12 @@ pub mod components;
 // snapshot. See this module's own doc comment for the exact scope.
 pub mod conformance;
 pub mod high_level;
-#[cfg(not(target_arch = "wasm32"))]
+// Backend-neutral on every target as of #385 (the winit-specific half of
+// its own contract — `WindowEvent`, `PhysicalKey`, … — is gated inside the
+// module itself, mirroring `pointer.rs`'s `update_cursor`/`update_cursor_raw`
+// split), so a wasm32 host (`mikui-web`'s webgpu canvas path) can depend on
+// `InputRouter` directly rather than re-deriving its modal-stack/Tab-trap
+// contract from scratch.
 pub mod input_router;
 pub mod pointer;
 pub mod prelude;
