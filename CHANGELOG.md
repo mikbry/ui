@@ -53,6 +53,13 @@ breaking changes can land on minor bumps).
      duration of the foreign callback, then swap it back — so every reentrant `mikui_app_*` call during
      the callback sees and mutates the real data, and the console keeps rendering from whatever the
      callback changed.
+  5. `mikui_app_view_child`/`_scroll_area_child`/`_text_child`/`_button_child_with_disabled`/
+     `_register_callback` each built a `&mut MikuiApp` from the raw `app` pointer.
+     `mikui_app_fire_action` and the console hook above already hold a `&MikuiApp` across the foreign
+     callback they invoke, so a reentrant call into any of those five from inside that callback created
+     a second, mutable reference to the same `MikuiApp` while the first, shared one was still live — the
+     same hazard `mikui_app_remove_node` was already fixed for. Switched all five to `&MikuiApp`; nothing
+     in any of them ever needed exclusive access, since both of `MikuiApp`'s fields are `RefCell`s.
 
   Regression coverage: `mikui_runtime`'s own tests cover `AppTree::fire_action` routing a live remote
   slot through the installed hook with `&mut AppTree` access, a stale id not reaching it, and the hook
@@ -67,7 +74,12 @@ breaking changes can land on minor bumps).
   moved — the gap the previous round's test, which fired before any move, missed. All of the above were
   confirmed to actually fail without their respective fixes before being left in place.
   `crates/c/tests/cpp_wrapper.cpp` gets a callback that throws, asserting it's caught at the `fireAction`
-  call site rather than aborting, and that the `App` is still usable afterward.
+  call site rather than aborting, and that the `App` is still usable afterward. Reentrant construction
+  and registration (not just removal) now has coverage too — a standalone test driving all five entry
+  points through `mikui_app_fire_action`, and the reentrant-removal console-hook test above extended to
+  also exercise them; `cargo +nightly miri test` (Stacked Borrows and Tree Borrows both) is clean on this
+  particular trace before and after (5), since every `MikuiApp` field is a `RefCell` — the fix removes a
+  fragile reliance on that exemption, not a diagnosed Miri failure.
 
   Scope decision: the issue that reported this also claimed `mikui.hpp` was "missing entirely" — it
   already existed (added alongside the mkui→mikui rename, see below) but had the bugs above. `mikui.hpp`'s
