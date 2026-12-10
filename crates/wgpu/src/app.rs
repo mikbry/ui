@@ -1108,6 +1108,31 @@ impl WgpuApp {
         if hidden_focus {
             self.blur_focused_text_field();
         }
+        // #588 review follow-up: the same idea, generalized to
+        // `WgpuApp::focused_node` itself — the keyboard-focus bookkeeping
+        // Enter/Space `Button` activation reads, not just the tree's own
+        // `focused_text_field` slot `blur_focused_text_field` above
+        // already keeps in sync for a `TextField`. A resize crossing a
+        // breakpoint can just as easily hide the currently Tab-focused
+        // `Button` (directly, or via a `hidden sm:block` ancestor) —
+        // including mid-press, if a keyboard activation was armed before
+        // the resize. Without this, `handle_activation_key`'s own
+        // structural checks never ran again until the eventual `KeyUp`,
+        // so the hidden button stayed both focused and activatable in the
+        // meantime. `cancel_pending_activation_key` cancels any pending
+        // press and refreshes the stale pressed visual in the same step.
+        let hidden_node_focus = match (self.focused_node, self.core.as_ref()) {
+            (Some(id), Some(core)) => core
+                .borrow()
+                .tree()
+                .is_hidden_at_viewport(id, self.scene.viewport.width),
+            _ => false,
+        };
+        if hidden_node_focus {
+            self.focused_node = None;
+            self.focus_ring_fade_anchor = None;
+            self.cancel_pending_activation_key();
+        }
         // #294 review follow-up (PR #360): a rebuild's own `hit_tests` can
         // move a different control under a *stationary* cursor (a
         // wheel/keyboard scroll, an action-fired layout change, a resize,
@@ -2328,20 +2353,36 @@ impl WgpuApp {
     }
 
     /// `(NodeId, ActionId)` for [`WgpuApp::focused_node`] *only* if it is
-    /// currently an enabled `Button` with a live `on_press` — the exact
-    /// same bar [`WgpuApp::focus_order`]'s `is_focusable` filter already
-    /// applies for `Tab` to ever land there (#588). `None` for every other
-    /// focus state: a focused `TextField`/`ScrollArea`, a `Button` that went
-    /// `disabled` after focus landed, or no focus at all. The single
-    /// read-path [`WgpuApp::handle_activation_key`] consults, both to decide
-    /// whether a real Enter/Space press arms anything and, on release, to
-    /// re-check that focus hasn't moved to (or the button hasn't gone
-    /// disabled on) a different node in the meantime.
+    /// currently an enabled, *visible* `Button` with a live `on_press` —
+    /// the exact same bar [`WgpuApp::focus_order`]'s `is_focusable` filter
+    /// already applies for `Tab` to ever land there (#588). `None` for
+    /// every other focus state: a focused `TextField`/`ScrollArea`, a
+    /// `Button` that went `disabled` after focus landed, or no focus at
+    /// all. The single read-path [`WgpuApp::handle_activation_key`]
+    /// consults, both to decide whether a real Enter/Space press arms
+    /// anything and, on release, to re-check that focus hasn't moved to
+    /// (or the button hasn't gone disabled on) a different node in the
+    /// meantime.
+    ///
+    /// The visibility check (#588 review follow-up) is defense in depth:
+    /// [`WgpuApp::try_rebuild_scene_from_tree`] already proactively clears
+    /// `focused_node`/[`WgpuApp::key_pressed_button`] the moment the
+    /// focused node becomes hidden (e.g. a `hidden sm:block` button after
+    /// a resize crosses `sm:`), the same way #473 already does for a
+    /// focused `TextField`. This re-checks it here too, so a focused,
+    /// hidden `Button` is never treated as a real activation target even
+    /// if that proactive clear is ever bypassed or races a stale read.
     #[cfg(not(target_arch = "wasm32"))]
     fn focused_actionable_button(&self) -> Option<(NodeId, ActionId)> {
         let id = self.focused_node?;
         let core = self.core.as_ref()?;
         let core_ref = core.borrow();
+        if core_ref
+            .tree()
+            .is_hidden_at_viewport(id, self.scene.viewport.width)
+        {
+            return None;
+        }
         match core_ref.tree().get(id).map(|node| &node.kind) {
             Some(NodeKind::Button(b)) if !b.disabled => b.on_press.map(|action| (id, action)),
             _ => None,
@@ -8039,6 +8080,104 @@ mod tests {
         // The physical Space key is still held; its eventual release must
         // not fire the now-unfocused button.
         assert!(!app.handle_activation_key(PhysicalKey::Code(KeyCode::Space), " ", false, false));
+        assert_eq!(clicks.get(), 0);
+    }
+
+    /// #588 review follow-up: the keyboard-focus analogue of
+    /// `resizing_below_an_sm_breakpoint_blurs_a_focused_field_that_becomes_hidden`
+    /// (#473), reproducing the reviewer's exact scenario for `Button`
+    /// activation. Tab-focus a `hidden sm:block` button, arm a keyboard
+    /// press on it (`KeyDown`), then resize below `sm:` (640px) so it
+    /// hides *while held* — the resize-time rebuild must cancel the
+    /// pending press and refresh the stale pressed visual immediately;
+    /// the eventual `KeyUp` for the still-held key must not fire it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn resizing_below_an_sm_breakpoint_cancels_a_keyboard_press_on_a_button_that_becomes_hidden() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let clicks = Rc::new(Cell::new(0u32));
+        let clicks_in = Rc::clone(&clicks);
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .on_press(move || clicks_in.set(clicks_in.get() + 1))
+                .class("hidden sm:block"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        // `with_app_tree`'s default viewport is 1280x720 — at/above `sm:`,
+        // so the button starts out visible and a real Tab stop.
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+        let button_id = app.focused_node.expect("the button must be focused");
+
+        assert!(app.handle_activation_key(PhysicalKey::Code(KeyCode::Space), " ", true, false));
+        assert_eq!(app.armed_node, Some(button_id));
+
+        // Resize below `sm:` while Space is still held — the button's
+        // `hidden` base utility now wins again.
+        app.resize_scene_viewport(Size::new(600.0, 720.0));
+        assert_eq!(
+            app.focused_node, None,
+            "a button hidden by crossing the sm: breakpoint must lose focus"
+        );
+        assert!(
+            app.key_pressed_button.is_none(),
+            "the resize must cancel the pending keyboard press"
+        );
+        assert_eq!(
+            app.armed_node, None,
+            "the stale pressed visual must clear immediately"
+        );
+
+        // The physical Space key is still held; its eventual release must
+        // not fire the now-hidden button.
+        assert!(!app.handle_activation_key(PhysicalKey::Code(KeyCode::Space), " ", false, false));
+        assert_eq!(clicks.get(), 0, "a hidden button must never fire");
+    }
+
+    /// #588 review follow-up: defense in depth for the same bug — even if
+    /// `focused_node` somehow still points at a now-hidden button
+    /// (bypassing the proactive clear `try_rebuild_scene_from_tree`
+    /// normally performs on the very same resize), a hidden node must
+    /// never be treated as a real activation target.
+    /// `focused_actionable_button`'s own visibility check is what this
+    /// exercises directly, by restoring the stale focus by hand after a
+    /// hiding resize has already cleared it once.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hidden_focused_button_is_rejected_as_an_activation_target_even_with_stale_focus() {
+        use mikui_core::components::{Button, Mikui as CoreMikui};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let clicks = Rc::new(Cell::new(0u32));
+        let clicks_in = Rc::clone(&clicks);
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .on_press(move || clicks_in.set(clicks_in.get() + 1))
+                .class("hidden sm:block"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        assert!(app.apply_tab_press(false));
+        let button_id = app.focused_node.expect("the button must be focused");
+
+        // Resize below `sm:`, hiding the button — the proactive clear
+        // runs and resets `focused_node`.
+        app.resize_scene_viewport(Size::new(600.0, 720.0));
+        assert_eq!(app.focused_node, None);
+
+        // Restore the stale focus by hand, simulating a path that
+        // bypasses the proactive clear — `focused_actionable_button`'s
+        // own visibility check must still refuse it.
+        app.focused_node = Some(button_id);
+        assert!(
+            !app.handle_activation_key(PhysicalKey::Code(KeyCode::Space), " ", true, false),
+            "a hidden button must never arm a keyboard press, even with stale focus"
+        );
+        assert!(app.key_pressed_button.is_none());
         assert_eq!(clicks.get(), 0);
     }
 
