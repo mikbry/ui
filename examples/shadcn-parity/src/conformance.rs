@@ -680,9 +680,40 @@ fn coverage_table() -> String {
     );
 
     out.push_str("\n## per-case detail: web backend (mikui-web DOM)\n\n");
-    out.push_str(&web.coverage_table());
+    out.push_str(&per_case_detail(&web));
     out.push_str("\n## per-case detail: wgpu backend (mikui-wgpu)\n\n");
-    out.push_str(&wgpu.coverage_table());
+    out.push_str(&per_case_detail(&wgpu));
+    out
+}
+
+/// `Report::coverage_table` (crates/conformance) prints only `case_id` and
+/// status — enough for that crate's own diagnostic use, but not for this
+/// section's own promise above ("see \"per-case detail\" below for the exact
+/// combo/property a FAIL or GAP came from"): a web `case_id` is
+/// `"{target}/{property}"` with no combo in it (`buildCases` in
+/// compare-lib.mjs emits one case per {theme, width, focus} combo per
+/// target/property, all sharing that same `case_id`), so without the
+/// `detail` string a FAIL/GAP row's 8 combos are 8 identical-looking lines
+/// and every exported mismatch explanation is lost. This renders
+/// `case.detail` too — the exact combo and mikui-vs-shadcn values for a web
+/// FAIL, or the reason for a wgpu `Unsupported` case — when the case has
+/// one (a `Pass` never does).
+fn per_case_detail(report: &Report) -> String {
+    let mut out = format!(
+        "{} {} ({})\n",
+        report.oracle.id, report.oracle.version, report.oracle.source
+    );
+    for case in &report.cases {
+        let status = match case.outcome {
+            Outcome::Pass => "PASS",
+            Outcome::Fail => "FAIL",
+            Outcome::Unsupported => "UNSUPPORTED",
+        };
+        match &case.detail {
+            Some(detail) => out.push_str(&format!("  {status}  {} — {detail}\n", case.case_id)),
+            None => out.push_str(&format!("  {status}  {}\n", case.case_id)),
+        }
+    }
     out
 }
 
