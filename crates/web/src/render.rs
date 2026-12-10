@@ -510,7 +510,13 @@ fn render_slider(
             let Ok(dragged_value) = input.value().parse::<f64>() else {
                 return;
             };
-            sync_slider(&owner_for_input, node_index, node_generation, &input, dragged_value);
+            sync_slider(
+                &owner_for_input,
+                node_index,
+                node_generation,
+                &input,
+                dragged_value,
+            );
         }) as Box<dyn FnMut(_)>);
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
         oninput.forget();
@@ -530,8 +536,12 @@ fn render_slider(
                 let id = NodeId::from_raw(node_index, node_generation);
                 let mut tree = owner.borrow_mut();
                 match event.key().as_str() {
-                    "ArrowRight" | "ArrowUp" => mikui_core::components::slider::increment(&mut tree, id),
-                    "ArrowLeft" | "ArrowDown" => mikui_core::components::slider::decrement(&mut tree, id),
+                    "ArrowRight" | "ArrowUp" => {
+                        mikui_core::components::slider::increment(&mut tree, id)
+                    }
+                    "ArrowLeft" | "ArrowDown" => {
+                        mikui_core::components::slider::decrement(&mut tree, id)
+                    }
                     "PageUp" => mikui_core::components::slider::page_increment(&mut tree, id),
                     "PageDown" => mikui_core::components::slider::page_decrement(&mut tree, id),
                     "Home" => mikui_core::components::slider::jump_to_min(&mut tree, id),
@@ -577,11 +587,7 @@ fn sync_slider(
     dragged_value: f64,
 ) {
     let id = NodeId::from_raw(index, generation);
-    mikui_core::components::slider::set_value(
-        &mut owner.borrow_mut(),
-        id,
-        dragged_value as f32,
-    );
+    mikui_core::components::slider::set_value(&mut owner.borrow_mut(), id, dragged_value as f32);
 
     // `set_value` just snapped `dragged_value` through `mikui_core::
     // headless::Slider::snap` and wrote the *authoritative* result back

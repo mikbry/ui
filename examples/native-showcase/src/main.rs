@@ -294,20 +294,21 @@ mod tests {
         // four rows are asserted by their `type_name` rather than a
         // `NodeKind` pattern match the way Button/TextField/ScrollArea
         // above are.
-        let assert_custom_row = |row_index: usize, expected_len: usize, type_name: &str, what: &str| {
-            let row = app.tree().get(wrapper.children[row_index]).unwrap();
-            assert_eq!(row.children.len(), expected_len, "{what} row length");
-            for &id in &row.children {
-                let node = app.tree().get(id).unwrap();
-                let NodeKind::Custom {
-                    type_name: actual, ..
-                } = &node.kind
-                else {
-                    panic!("every {what}-row child must be a Custom(\"{type_name}\") node");
-                };
-                assert_eq!(actual, type_name, "{what}-row child's type_name");
-            }
-        };
+        let assert_custom_row =
+            |row_index: usize, expected_len: usize, type_name: &str, what: &str| {
+                let row = app.tree().get(wrapper.children[row_index]).unwrap();
+                assert_eq!(row.children.len(), expected_len, "{what} row length");
+                for &id in &row.children {
+                    let node = app.tree().get(id).unwrap();
+                    let NodeKind::Custom {
+                        type_name: actual, ..
+                    } = &node.kind
+                    else {
+                        panic!("every {what}-row child must be a Custom(\"{type_name}\") node");
+                    };
+                    assert_eq!(actual, type_name, "{what}-row child's type_name");
+                }
+            };
 
         assert_custom_row(4, 6, "badge", "badge");
         assert_custom_row(5, 3, "toggle", "toggle");

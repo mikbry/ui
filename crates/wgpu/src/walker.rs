@@ -4393,10 +4393,7 @@ mod tests {
         // reaches `badge`'s own `height` prop.
         let mut core = CoreMikui::new();
         let root = core.tree().root();
-        let row = core
-            .tree_mut()
-            .push_view(root, "flex gap-0")
-            .expect("row");
+        let row = core.tree_mut().push_view(root, "flex gap-0").expect("row");
         core.tree_mut()
             .push_custom(
                 row,
