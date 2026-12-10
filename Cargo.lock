@@ -2992,6 +2992,7 @@ dependencies = [
 name = "wgpu-screenshot"
 version = "0.10.0"
 dependencies = [
+ "atoms-on-wgpu",
  "mikui-core",
  "mikui-runtime",
  "mikui-text",

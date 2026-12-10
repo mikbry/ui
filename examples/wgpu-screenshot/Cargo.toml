@@ -12,7 +12,10 @@ license.workspace = true
 # `--no-default-features --features offscreen` is the bitmap-fallback
 # opt-out path.
 default = ["slug"]
-slug = ["mikui-wgpu/slug"]
+# `atoms-on-wgpu/slug` (#604): `atoms-slug-screenshot`'s own Slug-lane
+# golden needs that crate's `slug_text_system()` helper to actually be
+# compiled in, not just `mikui-wgpu`'s own `slug` lane.
+slug = ["mikui-wgpu/slug", "atoms-on-wgpu/slug"]
 # `OffscreenRenderer`/`capture_scene_rgba_with_slug_weights` (#106) —
 # deliberately **not** part of `default`: unlike `slug`, this needs a real
 # GPU adapter at *run* time (no silent skip — see `mikui-wgpu`'s own
@@ -37,5 +40,9 @@ mikui-runtime = { path = "../../crates/runtime" }
 shadcn-parity = { path = "../shadcn-parity", default-features = false, features = [
     "native-screenshot",
 ] }
+# #604: `atoms-slug-screenshot`'s own `build_tree()`/`slug_text_system()` —
+# see that crate's `src/lib.rs` doc comment for why these were factored out
+# of its `main.rs` rather than duplicated here.
+atoms-on-wgpu = { path = "../atoms-on-wgpu", default-features = false }
 wgpu = { workspace = true }
 png = { workspace = true }

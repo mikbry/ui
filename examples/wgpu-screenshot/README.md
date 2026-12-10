@@ -63,3 +63,37 @@ native capture and a real browser canvas pane's own page can actually
 agree on, so a side-by-side comparison isn't fighting an unrelated
 native-window chrome color on top of whatever real rendering differences
 it's meant to surface.
+
+## `atoms-slug-screenshot` — atoms-on-wgpu Slug-lane golden (#604)
+
+A native-GPU golden screenshot of `examples/atoms-on-wgpu`'s own badge/dot
+atom showcase (`atoms_on_wgpu::build_tree()`), through the Slug vector-glyph
+lane — the same `with_slug_font` seam #165 wired into that example's
+`main()`. #165 only ever proved (CPU-only) that the title text's
+`Primitive::Text` expands into a `Primitive::SlugGlyph`; this binary is the
+first actual pixel proof that the badges, dots, and title render correctly
+once a Slug font is selected.
+
+```sh
+cargo run -p wgpu-screenshot --release --features offscreen --bin atoms-slug-screenshot
+```
+
+Needs the same `offscreen` feature as `shadcn-parity-screenshot` (off by
+default — see above). Unlike that binary, this one does **not** support a
+bitmap-fallback capture: #604 explicitly puts the non-Slug path out of
+scope (#165's own CPU-only test already pins that the Slug font selection
+is what changes, and the default `atoms-on-wgpu` build stays bitmap-only by
+design, #323), so `--no-default-features --features offscreen` builds a
+stub that exits with an explanatory message instead of a second,
+unwanted golden.
+
+Writes a single `atoms-on-wgpu-slug.png` plus a `manifest.json` into
+`screenshots/atoms-on-wgpu/`, at `atoms-on-wgpu`'s own canonical 1280×720
+window size (`mikui_wgpu::Mikui::from_core`'s default viewport — the same
+one that example's own CPU-only tests walk against). There is no shadcn/ui
+DOM equivalent for these atoms to compare against (unlike
+`shadcn-parity-screenshot`), so — the same role #354 gave the `Image`
+component's own golden — this is a self-contained golden only, not a
+pixel-diff gate; comparing a re-capture against the committed PNG is a
+manual/follow-up step. Not wired into CI, same reasoning as
+`shadcn-parity-screenshot` above.

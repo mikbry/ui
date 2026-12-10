@@ -1,0 +1,12 @@
+{
+  "shots": [
+    {
+      "name": "atoms-on-wgpu-slug.png",
+      "width": 1280,
+      "height": 720,
+      "adapter": "Apple M4 Max",
+      "backend": "Metal",
+      "deviceType": "IntegratedGpu"
+    }
+  ]
+}
