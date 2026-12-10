@@ -42,7 +42,72 @@ pub struct NodeSnapshot {
     pub kind: KindSnapshot,
     pub class: String,
     pub resolved: crate::style::ResolvedStyle,
+    /// Computed post-layout border box (#577). `None` from [`TreeSnapshot::of`]
+    /// itself — this crate has no layout engine (`mikui-layout` depends on
+    /// *this* crate, not the other way around, so the dependency can't run
+    /// in reverse). A backend that owns a real layout pass (e.g. `mikui-wgpu`'s
+    /// headless `compute_layout` + its own `WgpuLeafMeasure`) fills this in
+    /// through [`TreeSnapshot::for_each_node_mut`] after building the base
+    /// snapshot. `#[serde(skip_serializing_if)]` keeps a snapshot with no
+    /// layout attached byte-identical to a pre-#577 one, so the existing
+    /// cross-binding byte-identity parity gate (issue #51) is unaffected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<LayoutBox>,
+    /// Resolved theme values (#577), same "filled in later by a backend"
+    /// story as [`Self::layout`] — `mikui-runtime` has no theme. Scoped
+    /// today to: an enabled `Button`'s idle (unfocused/unhovered/unpressed)
+    /// fill/border/text color + label font size; a `Card`'s idle fill/
+    /// border; a `Text` node's font size only (not color). A `disabled`
+    /// `Button`, `Text`/`TextField` color, `TextField`'s own idle colors,
+    /// and every `hover:`/`active:`/`focus:`/`disabled:` override are a
+    /// known gap (tracked as a follow-up), not silently approximated — each
+    /// needs either live interaction state or ambient-ancestor tracking
+    /// this crate's flat per-node callback has neither of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ResolvedTheme>,
     pub children: Vec<NodeSnapshot>,
+}
+
+/// Computed border box in logical pixels, post-layout-pass (#577). Plain
+/// data — this crate only carries the shape; a backend with a real layout
+/// engine (`mikui-layout`'s `compute_layout`, which depends on this crate's
+/// `AppTree`/`ResolvedStyle` and so cannot be a dependency of this crate)
+/// computes the values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct LayoutBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// An 8-bit-per-channel RGBA color, independent of any renderer's own color
+/// type (`mikui-wgpu`'s `Color` is `f32`-per-channel and lives in a crate
+/// this one cannot depend on). Byte-valued rather than `f32` so two
+/// snapshots compare for exact equality without a tolerance — the whole
+/// point of a deterministic parity diff (#577).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Rgba {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+/// A node's resolved theme values (#577) — see [`NodeSnapshot::theme`] for
+/// the current scope. Every field is independently optional since not every
+/// `NodeKind` resolves all of them (e.g. a borderless `Ghost` button has no
+/// meaningful `border`; a `Card` has no `text`/`font_size_px` at all).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct ResolvedTheme {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Rgba>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<Rgba>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<Rgba>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size_px: Option<f32>,
 }
 
 /// Variant payload — flattened tag, mirrors [`crate::tree::NodeKind`] but
@@ -176,7 +241,34 @@ impl NodeSnapshot {
             kind,
             class: node.class.raw().to_string(),
             resolved: node.resolved.clone(),
+            layout: None,
+            theme: None,
             children,
+        }
+    }
+
+    /// Depth-first visit of this node and every descendant, root first —
+    /// the same order [`NodeSnapshot::of`] built the tree in. Used by
+    /// [`TreeSnapshot::for_each_node_mut`].
+    fn visit_mut(&mut self, f: &mut impl FnMut(&mut NodeSnapshot)) {
+        f(self);
+        for child in &mut self.children {
+            child.visit_mut(f);
+        }
+    }
+}
+
+impl TreeSnapshot {
+    /// Visit every node, depth-first (root first), so a caller can attach
+    /// data this crate has no way to compute itself (#577) — a computed
+    /// [`NodeSnapshot::layout`] box or [`NodeSnapshot::theme`] colors,
+    /// which need a real layout engine / theme that would have to depend on
+    /// this crate, not the reverse. `mikui_layout`/`mikui-wgpu`'s
+    /// conformance-snapshot builder calls [`TreeSnapshot::of`] first, then
+    /// this, keyed by [`NodeSnapshot::id`].
+    pub fn for_each_node_mut(&mut self, f: &mut impl FnMut(&mut NodeSnapshot)) {
+        for node in &mut self.nodes {
+            node.visit_mut(f);
         }
     }
 }
@@ -247,5 +339,76 @@ mod tests {
             TreeSnapshot::of(&a).to_json(),
             TreeSnapshot::of(&b).to_json()
         );
+    }
+
+    #[test]
+    fn layout_and_theme_default_to_none_and_are_omitted_from_json() {
+        // #577: a snapshot with nothing attached must stay byte-identical
+        // to a pre-#577 one — these new fields are `Option` + `skip_serializing_if`
+        // precisely so the issue #51 cross-binding byte-identity gate never
+        // sees them unless a backend opts in via `for_each_node_mut`.
+        let tree = build_sample_tree();
+        let json = TreeSnapshot::of(&tree).to_json();
+        assert!(!json.contains("\"layout\""));
+        assert!(!json.contains("\"theme\""));
+    }
+
+    #[test]
+    fn for_each_node_mut_visits_every_node_depth_first() {
+        let tree = build_sample_tree();
+        let mut snapshot = TreeSnapshot::of(&tree);
+        let mut visited = Vec::new();
+        snapshot.for_each_node_mut(&mut |node| visited.push(node.id));
+
+        // root → container (View) → Text → Button: 4 nodes total, root first.
+        assert_eq!(visited.len(), 4);
+        assert_eq!(visited[0], snapshot.root);
+    }
+
+    #[test]
+    fn for_each_node_mut_can_attach_layout_and_theme() {
+        let tree = build_sample_tree();
+        let mut snapshot = TreeSnapshot::of(&tree);
+        snapshot.for_each_node_mut(&mut |node| {
+            node.layout = Some(LayoutBox {
+                x: 1.0,
+                y: 2.0,
+                width: 3.0,
+                height: 4.0,
+            });
+            node.theme = Some(ResolvedTheme {
+                fill: Some(Rgba {
+                    r: 10,
+                    g: 20,
+                    b: 30,
+                    a: 255,
+                }),
+                border: None,
+                text: None,
+                font_size_px: None,
+            });
+        });
+        let json = snapshot.to_json();
+        assert!(json.contains("\"layout\""));
+        assert!(json.contains("\"width\":3.0"));
+        assert!(json.contains("\"theme\""));
+        assert!(json.contains("\"fill\""));
+    }
+
+    #[test]
+    fn resolved_theme_omits_unset_fields() {
+        let colors = ResolvedTheme {
+            fill: Some(Rgba {
+                r: 1,
+                g: 2,
+                b: 3,
+                a: 4,
+            }),
+            border: None,
+            text: None,
+            font_size_px: None,
+        };
+        let json = serde_json::to_string(&colors).unwrap();
+        assert_eq!(json, "{\"fill\":{\"r\":1,\"g\":2,\"b\":3,\"a\":4}}");
     }
 }

@@ -78,6 +78,10 @@ pub mod app;
 pub mod bridge;
 pub mod builder;
 pub mod components;
+// Headless parity/conformance snapshot builder (#577): attaches computed
+// layout boxes + idle-state theme values to a `mikui_runtime` tree
+// snapshot. See this module's own doc comment for the exact scope.
+pub mod conformance;
 pub mod high_level;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod input_router;
