@@ -31,6 +31,19 @@ fn without_a_backend_feature_init_reports_a_clear_error() {
     );
 }
 
+/// #566: `mikui::app()` is an additive, free-function alternative to
+/// `Mikui::new()` — same type, same builder chain, same backend-selection
+/// semantics. This pins down that it actually returns a usable `Mikui`
+/// rather than a distinct or stub type.
+#[cfg(feature = "console")]
+#[test]
+fn app_free_function_mirrors_mikui_new() {
+    let app = mikui::app().expect("console init should succeed without a real TTY");
+    let _app = app
+        .child(Text::new("hello"))
+        .child(View::new().class("flex").child(Button::new("ok")));
+}
+
 #[cfg(feature = "console")]
 #[test]
 fn console_backend_accepts_a_component_tree() {

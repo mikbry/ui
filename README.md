@@ -116,16 +116,16 @@ int main() {
 ### Python
 
 ```python
-import mikui_py
+import mikui
 
 def main():
     try:
-        app = mikui_py.App()
+        app = mikui.App()
         root = app.root()
         container = app.view_child(root, "flex-1 items-center justify-center")
         app.text_child(container, "Hello World!",
-                       mikui_py.TEXT_HEADING_1, "text-xl font-bold")
-        app.button_child(container, "Press me", mikui_py.BUTTON_PRIMARY)
+                       mikui.TEXT_HEADING_1, "text-xl font-bold")
+        app.button_child(container, "Press me", mikui.BUTTON_PRIMARY)
         app.run_console()
     except Exception as e:
         print(f"Error: {e}")
@@ -242,6 +242,10 @@ New contributors and reviewers should start with the
 [ADR index](docs/architecture/README.md) for the format conventions and
 one-sentence summaries.
 
+Design directions that are real but not yet decided or scheduled live as
+proposals under [`docs/proposals/`](docs/proposals/README.md) instead —
+e.g. [Proposal 0001 — RSX-style proc-macro](docs/proposals/0001-rsx-proc-macro.md).
+
 ### Threading model
 
 **mikui is single-threaded by design.** The component tree (`AppTree`) and the
@@ -296,6 +300,9 @@ real multithreaded runtime exists.
 
 ## 📊 Comparison
 
+Operative lines only for each side — `#include`s and the `main()`/error-handling
+wrapper are assumed around both:
+
 ### Qt
 
 ```cpp
@@ -304,29 +311,22 @@ QWidget window;
 QPushButton *button = new QPushButton("Click me", &window);
 QObject::connect(button, &QPushButton::clicked, []() { qDebug() << "Clicked!"; });
 window.show();
-return app.exec();
+app.exec();
 ```
 
 ### Mik/ui
 
 ```cpp
-#include "mikui.hpp"
-
-int main() {
-    try {
-        auto app = mikui::createApp();
-        auto on_click = app->registerCallback([]() { std::cout << "Clicked!\n"; });
-        app->buttonChild(app->root(), "Click me",
-                         mikui::ButtonVariant::Primary, "px-4 py-2 rounded-lg",
-                         on_click);
-        app->runConsole();
-    } catch (const mikui::MikuiException& e) {
-        std::cerr << e.what() << "\n";
-    }
-}
+auto app = mikui::createApp();
+auto on_click = app->registerCallback([]() { std::cout << "Clicked!\n"; });
+app->buttonChild(app->root(), "Click me",
+                 mikui::ButtonVariant::Primary, "px-4 py-2 rounded-lg",
+                 on_click);
+app->runConsole();
 ```
 
-✅ Fewer lines, declarative, and styled with utilities.
+✅ Declarative parent-child wiring and utility-class styling (`px-4 py-2 rounded-lg`)
+in one call — no separate widget-reparenting or `show()` step.
 
 ---
 
@@ -428,7 +428,7 @@ cargo fmt     --all -- --check
 ```
 
 The Python bindings additionally carry two interpreter-linked tests
-(byte-identical snapshot parity + a live `import mikui_py` smoke). They are
+(byte-identical snapshot parity + a live `import mikui` smoke). They are
 feature-gated behind `parity-test` (which enables `pyo3/auto-initialize`
 and links a real `libpython`), so they stay out of the default path. Run
 them against any Python 3.9–3.14 interpreter with:

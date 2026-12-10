@@ -76,22 +76,19 @@
 //! the `Result` type the host platform expects (`JsValue` on web,
 //! `io::Error` on console), so showcase binaries can stay one-liners.
 
-// Used by the gated `Mikui` impl below; on a conflicting feature set that impl
-// is excluded, so gate the import too — otherwise it reads as unused and adds
-// a warning on top of the one-backend `compile_error!`.
-#[cfg(not(any(
-    all(feature = "web", feature = "console"),
-    all(feature = "web", feature = "wgpu"),
-    all(feature = "console", feature = "wgpu"),
-)))]
-use mikui_core::error::MikuiError;
-
 // #311: `Mikui::with_slug_font`'s parameter types. Re-exported here (rather
 // than requiring a direct `mikui-text` dependency) so a caller building the
 // pair — e.g. `examples/native-showcase` — names only `mikui`, the same single
 // dependency it already has.
 #[cfg(all(feature = "wgpu", feature = "slug"))]
 pub use mikui_wgpu::{CompositeTextSystem, FontId};
+
+// Mirrors `prelude::*` at the crate root (#565) so `use mikui::*;` and
+// `use mikui::prelude::*;` resolve to the same set of names. The explicit
+// `Mikui` struct defined below shadows `mikui_core::prelude`'s own `Mikui`
+// component type, the same way `prelude` below shadows it with its explicit
+// `pub use crate::Mikui;`.
+pub use mikui_core::prelude::*;
 
 // One-primary-backend invariant (see ADR 0006 "Cross-binding identity: one
 // primary backend"). The `web`, `console`, and `wgpu` features each select a
@@ -153,10 +150,10 @@ impl Mikui {
     /// The result is a builder: attach a root component tree with
     /// [`child`](Mikui::child), then start the event loop with
     /// [`run`](Mikui::run). Components come from [`mikui_core`] — for example
-    /// [`Text`](mikui_core::components::Text),
-    /// [`Button`](mikui_core::components::Button),
-    /// [`View`](mikui_core::components::View), and anything implementing
-    /// [`Component`](mikui_core::components::Component).
+    /// [`Text`],
+    /// [`Button`],
+    /// [`View`], and anything implementing
+    /// [`Component`].
     ///
     /// # Errors
     ///
@@ -219,15 +216,15 @@ impl Mikui {
     /// chaining.
     ///
     /// `child` accepts anything implementing
-    /// [`Component`](mikui_core::components::Component) — the cross-platform
+    /// [`Component`] — the cross-platform
     /// components from [`mikui_core`] such as
-    /// [`View`](mikui_core::components::View),
-    /// [`Text`](mikui_core::components::Text), and
-    /// [`Button`](mikui_core::components::Button), or your own. Calls chain
+    /// [`View`],
+    /// [`Text`], and
+    /// [`Button`], or your own. Calls chain
     /// builder-style; a typical app nests a
-    /// [`View`](mikui_core::components::View) container holding
-    /// [`Text`](mikui_core::components::Text) and
-    /// [`Button`](mikui_core::components::Button) leaves.
+    /// [`View`] container holding
+    /// [`Text`] and
+    /// [`Button`] leaves.
     ///
     /// # Examples
     ///
@@ -389,6 +386,41 @@ impl Mikui {
     }
 }
 
+/// Start a [`Mikui`] app — a free-function alternative to [`Mikui::new`]
+/// (#566).
+///
+/// Returns the exact same `Mikui` builder [`Mikui::new`] does; the two are
+/// interchangeable. `app()` exists because `mikui::app()?.child(...)` reads
+/// as "start an application", whereas `Mikui::new()?.child(...)` reads as
+/// "construct a generic value" — [`Mikui::new`] stays the primary
+/// constructor, and this is purely an additive, more ergonomic alternative
+/// entry point alongside it.
+///
+/// # Errors
+///
+/// Returns an [`MikuiError`] under the same conditions as [`Mikui::new`]:
+/// if the backend fails to initialize, or if no backend feature is enabled.
+///
+/// # Examples
+///
+/// ```no_run
+/// use mikui::prelude::*;
+///
+/// # fn main() -> Result<(), MikuiError> {
+/// let app = mikui::app()?.child(Text::new("hello"));
+/// app.run()?;
+/// # Ok(())
+/// # }
+/// ```
+#[cfg(not(any(
+    all(feature = "web", feature = "console"),
+    all(feature = "web", feature = "wgpu"),
+    all(feature = "console", feature = "wgpu"),
+)))]
+pub fn app() -> Result<Mikui, MikuiError> {
+    Mikui::new()
+}
+
 /// Convert a `JsValue` from the web backend into a typed `MikuiError`.
 ///
 /// On `wasm32` this hits the manual `From` impl on `MikuiError::JsValue`. On
@@ -484,6 +516,12 @@ pub mod prelude {
     // `Mikui` only exists when the one-backend invariant holds; on a conflicting
     // feature set it is gated out so the sole error is the top-level
     // `compile_error!` rather than an additional unresolved-import (E0432).
+    #[cfg(not(any(
+        all(feature = "web", feature = "console"),
+        all(feature = "web", feature = "wgpu"),
+        all(feature = "console", feature = "wgpu"),
+    )))]
+    pub use crate::app;
     #[cfg(not(any(
         all(feature = "web", feature = "console"),
         all(feature = "web", feature = "wgpu"),

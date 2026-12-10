@@ -1,0 +1,47 @@
+//! #565: `use mikui::*;` must resolve to the same names as
+//! `use mikui::prelude::*;` — the crate root re-exports the same contract
+//! types the `prelude` module does, instead of requiring it.
+//!
+//! This file deliberately avoids `use mikui::prelude::*;` (see
+//! `bridge_smoke.rs` for the prelude-import equivalent of these checks) so a
+//! regression that stops re-exporting a name at the crate root — while
+//! leaving `prelude` untouched — still fails here.
+
+use mikui::*;
+
+#[test]
+fn root_glob_exposes_the_same_contract_types_as_prelude() {
+    fn assert_send_or_anything<T>() {}
+    assert_send_or_anything::<Button>();
+    assert_send_or_anything::<View>();
+    assert_send_or_anything::<Text>();
+    assert_send_or_anything::<MikuiError>();
+    assert_send_or_anything::<ThemeMode>();
+}
+
+#[cfg(feature = "console")]
+#[test]
+fn root_glob_console_backend_accepts_a_component_tree() {
+    let app = Mikui::new().expect("console init should succeed without a real TTY");
+    let _app = app
+        .child(Text::new("hello"))
+        .child(View::new().class("flex").child(Button::new("ok")));
+}
+
+/// #566: `app()` must resolve through `use mikui::*;` just like it does
+/// through `use mikui::prelude::*;` — the free function follows the same
+/// root/prelude mirroring contract #565 already established for `Mikui`.
+#[cfg(feature = "console")]
+#[test]
+fn root_glob_exposes_the_app_free_function() {
+    let app = app().expect("console init should succeed without a real TTY");
+    let _app = app.child(Text::new("hello"));
+}
+
+#[cfg(all(feature = "wgpu", feature = "slug"))]
+#[test]
+fn root_glob_exposes_the_slug_font_types() {
+    fn assert_send_or_anything<T>() {}
+    assert_send_or_anything::<CompositeTextSystem>();
+    assert_send_or_anything::<FontId>();
+}

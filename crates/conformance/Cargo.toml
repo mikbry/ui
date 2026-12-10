@@ -1,0 +1,11 @@
+[package]
+name = "mikui-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared pin-oracle/extract/gen-tests/track-gaps conformance harness primitives (#591), generalized from the ad hoc versions already in mikui-style's tokens.css drift test (#548) and mikui-wgpu's conformance_snapshot (#577)"
+
+[dependencies]

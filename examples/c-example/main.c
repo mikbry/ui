@@ -36,7 +36,7 @@ int main(void) {
 
     /* Header */
     MikuiNodeId header = mikui_app_view_child(app, root, "border-b");
-    mikui_app_text_child(app, header, "miklabs/ui C Example",
+    mikui_app_text_child(app, header, "Mik/ui C Example",
                         MIKUI_TEXT_HEADING_2,
                         "text-xl font-semibold");
     mikui_app_text_child(app, header, "C bindings for mikui",

@@ -502,9 +502,15 @@ struct CacheEntry {
 
 /// Persistent, caller-owned cache backing [`walk_app_tree_cached`] (#229).
 /// Keyed by [`NodeId`] — holds at most one entry per node that has ever
-/// been a cache-miss candidate, across however many frames the cache has
-/// lived for. `WgpuApp` owns one for the life of the app; tests construct
-/// their own with [`WalkCache::new`].
+/// been a cache-miss candidate and is still live in the tree. `WgpuApp`
+/// owns one for the life of the app; tests construct their own with
+/// [`WalkCache::new`].
+///
+/// #298: a removed node's exact `(index, generation)` key can never be
+/// looked up again — [`AppTree::remove_node`] bumps the freed slot's
+/// generation at removal time, and a later `alloc_node` reuse of that same
+/// slot mints a different `NodeId` — so nothing would otherwise ever evict
+/// its entry; `Self::prune_removed` is what does.
 ///
 /// A theme or viewport change is not part of the per-node cache key (every
 /// entry would otherwise need to carry both, just to invalidate on the rare
@@ -546,6 +552,24 @@ impl WalkCache {
             self.last_viewport = Some(viewport);
             self.last_theme = Some(theme);
         }
+    }
+
+    /// Evict every entry whose `NodeId` no longer resolves against `tree`
+    /// (#298) — the node was removed via [`AppTree::remove_node`] since
+    /// this entry was captured, or the slot it occupied was recycled into
+    /// an unrelated node with a newer generation. `AppTree::remove_node`
+    /// never bumps [`AppTree::epoch`] (only `AppTree::mark_dirty` does —
+    /// removal instead routes through the fine-grained `touch` path that
+    /// bumps the *parent*'s `subtree_revision`), so [`Self::invalidate_if_stale`]'s
+    /// wholesale flush does not fire on a plain removal and cannot be
+    /// relied on to reclaim this entry. Run on every incremental walk,
+    /// independent of whether a removal actually happened this frame —
+    /// cheap relative to the walk itself (one `AppTree::get` per entry,
+    /// same cost as every per-node cache lookup the walk already does),
+    /// and exactly what keeps a long-running remove/add cycle (e.g. a list
+    /// view's rows) from growing `entries` without bound.
+    fn prune_removed(&mut self, tree: &AppTree) {
+        self.entries.retain(|id, _| tree.get(*id).is_some());
     }
 }
 
@@ -1229,6 +1253,7 @@ fn walk_app_tree_inner(
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     if let Some(cache) = cache.as_deref_mut() {
         cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
+        cache.prune_removed(tree);
     }
 
     let mut scene = Scene::new(options.viewport);
@@ -2955,7 +2980,11 @@ fn touch_target_padding_strips(rect: Rect, hit_rect: Rect) -> [Option<Rect>; 4] 
     [top, bottom, left, right]
 }
 
-fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
+/// `pub(crate)` (#577) so `crate::conformance`'s headless theme-color
+/// snapshot builder resolves a `Button`'s theme style through the exact
+/// same variant mapping `render_button` paints with — one source of truth,
+/// not a second copy that could drift from it.
+pub(crate) fn map_button_variant(v: ButtonVariant) -> ThemeButtonVariant {
     match v {
         ButtonVariant::Primary => ThemeButtonVariant::Default,
         ButtonVariant::Secondary => ThemeButtonVariant::Secondary,
@@ -3066,7 +3095,11 @@ fn text_border_insets_px(style: &ResolvedStyle, hairline_px: f32) -> (f32, f32) 
     (top, bottom)
 }
 
-fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
+/// `pub(crate)` (#577) so `crate::conformance`'s headless snapshot builder
+/// resolves a `Text` node's font size through the exact same pure function
+/// `render_text`/`WgpuLeafMeasure::measure_text_inner` do — one source of
+/// truth, not a second copy that could drift from it.
+pub(crate) fn text_font_size_px(variant: TextVariant, style: &ResolvedStyle) -> f32 {
     // Explicit class-driven size wins over the variant default.
     if let Some(size) = style.text_size {
         return match size {
@@ -6069,6 +6102,123 @@ mod tests {
                  the first offset's stale position for node {id:?}"
             );
         }
+    }
+
+    /// #580's own cache-poisoning requirement, exercised end to end
+    /// through the *cached* walk entry point `WgpuApp` actually calls
+    /// (not just `bridge.rs`'s isolated-ctx tests, nor `pointer.rs`'s
+    /// direct `dispatch_custom_click` tests — neither exercises walk →
+    /// activate → walk). `NodeKind::Custom`'s `stats.saw_custom`
+    /// bookkeeping (this module's own doc) already forces every subtree
+    /// containing one to never be cache-served at all; this test proves
+    /// that guarantee actually holds for `"toggle"` rather than just
+    /// trusting the doc comment.
+    #[test]
+    fn walk_app_tree_cached_repaints_a_toggle_after_activate_not_a_stale_frame() {
+        use mikui_core::components::{toggle::activate, Toggle};
+
+        let mut core = CoreMikui::new().child(Toggle::new().checked(false));
+        let toggle_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let style = WgpuTheme::default().toggle();
+        let mut cache = WalkCache::new();
+        let scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+
+        let has_on_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::Quad(q) if q.fill == style.on_fill))
+        };
+
+        let (out_off, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk off");
+        assert!(!has_on_fill(&out_off), "must start painted off");
+
+        activate(core.tree_mut(), toggle_id);
+
+        let (out_on, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk on");
+        assert!(
+            has_on_fill(&out_on),
+            "a second cached walk after activate must repaint the toggle's \
+             ON fill, not replay a stale OFF frame"
+        );
+    }
+
+    /// Same cache-poisoning guarantee as the toggle test above, for
+    /// `"segmented_select"`.
+    #[test]
+    fn walk_app_tree_cached_repaints_a_segmented_select_after_select_not_a_stale_frame() {
+        use mikui_core::components::{segmented_select::select, SegmentedSelect};
+
+        let mut core =
+            CoreMikui::new().child(SegmentedSelect::new().option("A").option("B").option("C"));
+        let select_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let style = WgpuTheme::default().segmented_select();
+        let mut cache = WalkCache::new();
+        let scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+
+        let highlight_x = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .filter_map(|p| match p {
+                    Primitive::Quad(q) if q.fill == style.highlight_fill => Some(q.rect.origin.x),
+                    _ => None,
+                })
+                .next()
+                .expect("highlight quad present")
+        };
+
+        let (out_0, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 0");
+        let x_0 = highlight_x(&out_0);
+
+        select(core.tree_mut(), select_id, 2);
+
+        let (out_2, _) =
+            walk_app_tree_cached(core.tree(), &registry, &options, &mut cache).expect("walk 2");
+        assert!(
+            highlight_x(&out_2) > x_0,
+            "a second cached walk after select(2) must repaint the highlight \
+             at the new segment, not replay a stale frame"
+        );
     }
 
     /// #312: `NodeKind::TextField` paints the same input chrome + value
@@ -9738,6 +9888,46 @@ mod tests {
         assert_eq!(
             incremental_out, fresh,
             "the incrementally-rebuilt output must exactly match a fresh, uncached walk"
+        );
+    }
+
+    /// #298: a removed node's `WalkCache` entry must not sit there forever.
+    /// `AppTree::remove_node` bumps the freed slot's generation, so the
+    /// exact `(index, generation)` key its entry was captured under can
+    /// never be looked up again — nothing short of `WalkCache::prune_removed`
+    /// (wired into every `walk_app_tree_cached` call) would ever reclaim it.
+    /// Drives many remove+add cycles on the same subtree position and
+    /// asserts `entries` stays bounded instead of growing with the cycle
+    /// count, per the issue's acceptance criteria.
+    #[test]
+    fn walk_cache_entries_stay_bounded_across_repeated_remove_add_cycles() {
+        const CYCLES: usize = 200;
+        let mut tree = AppTree::new();
+        let root = tree.root();
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let options = hud_options(&text_system, Size::new(800.0, 600.0));
+        let mut cache = WalkCache::new();
+
+        for i in 0..CYCLES {
+            let row = tree.push_view(root, "").unwrap();
+            tree.push_text(row, format!("row {i}"), TextVariant::Body, "")
+                .unwrap();
+            walk_app_tree_cached(&tree, &registry, &options, &mut cache).expect("walk after add");
+            tree.remove_node(row);
+        }
+        // One more walk so this cycle's own removal (nothing else triggers
+        // a prune after the loop's last `remove_node`) gets swept too.
+        walk_app_tree_cached(&tree, &registry, &options, &mut cache)
+            .expect("walk after final removal");
+
+        assert!(
+            cache.entries.len() < CYCLES / 2,
+            "WalkCache::entries must stay bounded across repeated remove+add \
+             cycles instead of growing with the cycle count; got {} entries \
+             after {CYCLES} cycles",
+            cache.entries.len()
         );
     }
 

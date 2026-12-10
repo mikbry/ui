@@ -25,6 +25,10 @@
 //! - JSON snapshots (feature `snapshot`) — canonical, key-sorted
 //!   serializations used by the parity tests to prove Rust, C, and Python
 //!   constructions all produce the same tree.
+//! - [`interact`] (#577) — a declarative, selector-based interaction
+//!   driver: resolve a node by label/placeholder/class/id, then press its
+//!   button / set its text field's value / focus it, entirely through
+//!   text, with no OS-level input simulation or real display required.
 //!
 //! ## Why a separate crate
 //!
@@ -47,6 +51,7 @@
 pub mod actions;
 pub mod animation;
 pub mod diff;
+pub mod interact;
 pub mod props;
 pub mod style;
 pub mod tree;

@@ -33,8 +33,8 @@
 //! [`render::CustomWebRenderable`] on their types and call
 //! [`Mikui::register`](high_level::Mikui::register) at app construction; the
 //! built-in [`mikui_core::components::View`] /
-//! [`Text`](mikui_core::components::Text) /
-//! [`Button`](mikui_core::components::Button) all flow through the same
+//! [`Text`] /
+//! [`Button`] all flow through the same
 //! path. See [`render`] for the full contract.
 //!
 //! ## What does *not* belong here
@@ -58,6 +58,7 @@ pub mod app;
 pub mod canvas;
 pub mod components;
 pub mod high_level;
+pub mod platform;
 pub mod prelude;
 pub mod render;
 pub mod renderer;
@@ -66,6 +67,12 @@ pub mod utils;
 pub use app::WebApp;
 pub use components::{WebButton, WebToggle};
 pub use high_level::Mikui;
+// A real `mikui_core::platform::PlatformHost` backed by `navigator.clipboard`
+// / `navigator.share` (#220) — see `platform`'s own module doc. Not part of
+// the "five-module shape" list above: it's a standalone, application-wired
+// type (same role `platform`'s own doc shows), not a per-component backend
+// projection.
+pub use platform::WebPlatformHost;
 // `ThemeSelector` was removed in Sprint 4 (issue #51) — the v0.4.x version
 // implemented `WebRenderable` directly, which the runtime substrate
 // rewrite obsoleted. Restoring it as a real component that lowers through
@@ -74,6 +81,14 @@ pub use high_level::Mikui;
 // to building their own theme-picker via `View` + `Button` + an action.
 pub use render::{CustomWebRenderable, WebRendererRegistry};
 pub use renderer::WebRenderer;
+pub use utils::*;
+
+// Mirrors `prelude::*` at the crate root (#565) so `use mikui_web::*;` and
+// `use mikui_web::prelude::*;` resolve to the same set of names. `Mikui`
+// above (explicit) shadows `mikui_core::prelude`'s own `Mikui` component
+// type, the same way `prelude` shadows it with its own explicit
+// `pub use crate::high_level::Mikui;`.
+pub use mikui_core::prelude::*;
 
 #[cfg(test)]
 mod tests {

@@ -158,8 +158,96 @@ breaking changes can land on minor bumps).
   slot the renderer itself also controls (unlike `Toggle`'s free-text
   label). Console and web wiring, plus `Slider`'s own wgpu wiring
   (click-to-position + drag), follow in later entries in this same PR.
+- **New `WebPlatformHost`: a real `mikui_core::platform::PlatformHost` implementation for `mikui-web` (#220), closing the gap #206 deliberately left open (see ADR 0009 — `mikui-core` ships only the trait + `NoopPlatformHost`).** Backed by `navigator.clipboard` (`writeText`/`readText`) for `copy_to_clipboard`/`copy_to_clipboard_then`/`paste_from_clipboard`, and `navigator.share` for `share`. Lives in a new `mikui_web::platform` module, exported as `mikui_web::WebPlatformHost`, and is not gated behind the `webgpu` feature — applications using the default DOM backend can wire it into `Button::on_press` the same way `PlatformHost`'s own module doc shows. Distinct from `crate::canvas`'s private, `webgpu`-feature-only `WebClipboardHost` (#447), which stays scoped to routing the WebGPU `<canvas>` path's own hand-rolled `TextField` Ctrl/Cmd+C/X/V and is left untouched. `wasm-bindgen-futures` moves from an optional, `webgpu`-only dependency to an unconditional one, since the new host awaits `Promise`s the same way; `web-sys` gains the `ShareData` feature for `Navigator::share_with_data`. `paste_from_clipboard` checks `Clipboard::readText` is actually present before calling it — Firefox has long shipped `navigator.clipboard`/`writeText` without `readText` for ordinary web content, and the unconditional call used to throw a JS `TypeError` there instead of reporting it through the callback as documented.
 
 ### Changed
+- **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,
+  and now backs `Component::id()` directly (#564).** `Component::id()`
+  was dead code — its default returns `None` and nothing overrode it — so
+  `html_id` existed only to avoid colliding with a method nothing used.
+  `TextField` now implements `Component::id()` to return the builder-set
+  value instead of carrying a separate accessor; `TextFieldProps.id`
+  (`crates/runtime/src/tree.rs`) is unchanged, since the tree-level shape
+  was already named `id`. `TextField::name` (and the `name` plumbing
+  through `TextFieldProps`, `AppTree::push_text_field[_unchecked]`, and
+  `mikui-web`'s `set_attribute("name", ...)`) is removed entirely — there
+  is no `<form>`/submission concept anywhere in mikui yet, so nothing
+  in-tree ever consumed the real HTML `name` attribute it set. Re-add it
+  alongside a real form-submission concept if one is ever built, rather
+  than carrying unused scaffolding now.
+- **`examples/atoms-on-wgpu` now actually selects a Slug font before
+  `.run()` when built with `--features slug` (#165), closing the same gap
+  #311/#330 closed for `native-showcase`/`component-gallery`.** `main.rs`
+  forwarded `slug` down to `mikui-wgpu` already, but never called
+  `Mikui::with_slug_font` — so even a `--features slug` build left
+  `slug_font_id` unset and kept rendering the title text through the
+  bitmap fallback regardless of the flag. `main` now registers the same
+  per-example Lato fixture `examples/native-showcase` embeds (#381/#568 —
+  a closer visual match for this example's shadcn/ui-styled badges than
+  `examples/host-embed-wgpu`/`examples/text`'s own Abel) via a new
+  `mikui-text` dependency, factored into a `slug_text_system()` helper, and
+  pairs it with `Mikui::from_core(core)?.with_slug_font(text_system,
+  font_id)` under `#[cfg(feature = "slug")]`. A new CPU-only regression test
+  (`title_text_routes_through_the_slug_lane_once_a_slug_font_is_selected`)
+  walks this example's own tree with the font selected and asserts
+  `expand_slug_text` actually produces a `Primitive::SlugGlyph` for the
+  title — the proof this was previously silently false — and a dedicated
+  CI step (`cargo test -p atoms-on-wgpu --features slug`) runs it, since
+  nothing in `--workspace` turns this crate's own `slug` feature on
+  otherwise. Unlike #311/#330, this does **not** flip `slug` to
+  default-on: #323 deliberately keeps `atoms-on-wgpu`'s default (and
+  `--no-default-features`) build bitmap-only, and CI's existing `cargo
+  tree` assertions pinning that stay green unchanged — only the
+  `--features slug` leg's actual runtime behavior changes. A GPU
+  golden-image/screenshot check for this example's badge/dot atoms is out
+  of scope here — #354's screenshot pipeline (now the
+  `shadcn-parity-screenshot` binary under `examples/wgpu-screenshot`) only
+  captures `examples/shadcn-parity`'s own Card/Button/Input/ScrollArea
+  fixture (the `component-gallery` example it originally targeted was
+  removed in #551/#553), and has no coverage of this example's badge/dot
+  content either way; tracked as a follow-up (#604).
+- **CI: `fmt`, `clippy`, `test`, and `build-release` now run on `macos-latest`
+  in addition to `ubuntu-latest` (#23).** Follow-up to #17 / #22, which
+  deferred macOS coverage to land the Linux floor first; it pays off most
+  behind the Sprint 2+ renderer work, where platform-specific font/surface/
+  windowing behavior actually diverges from Linux. Each job gains a
+  `strategy.matrix.os: [ubuntu-latest, macos-latest]` axis (`runs-on:
+  ${{ matrix.os }}`); the `test` job's existing package-aware legs move from
+  a flat `include:` list to an object-valued `leg:` dimension crossed with
+  `os:` (36 combinations: 18 legs x 2 OSes) — `include:`'s merge semantics
+  against a sibling base dimension are underspecified/surprising enough to
+  risk silently collapsing or duplicating legs instead of a clean cross
+  product. `mikui-py` is excluded from the new macOS legs (`clippy`'s
+  `--workspace` line, `test`'s `workspace-default` leg, and
+  `build-release`) as a scope decision, not a workaround for an observed
+  failure — `cargo clippy/test/build -p mikui-py` were verified locally on
+  macOS and all succeed with no extra linker config; the issue predates
+  #5's Linux-only re-inclusion of `mikui-py`, and extending that to a
+  second platform is scope this template issue doesn't ask for. Linux
+  coverage of `mikui-py` is unchanged. Windows coverage and reworking the
+  existing Linux jobs beyond what the matrix requires are out of scope.
+- **BREAKING: the Python binding now publishes and imports as plain
+  `mikui`, not `mikui-py` / `mikui_py` (#561).** The PyPI distribution name
+  (`[project] name` in `crates/py/pyproject.toml`) and the importable
+  module name (`[tool.maturin] module-name`) both move to `mikui`, so real
+  usage is `pip install mikui` and `import mikui`; the old `import
+  mikui_py` no longer resolves to anything — there is no alias. (No
+  existing `pip install mikui-py` users are affected: the `mikui-py`
+  distribution was never published to PyPI, so this only changes
+  source-build / `maturin develop` workflows.) The underlying Cargo
+  package stays named `mikui-py` — a crate literally named `mikui` already
+  exists in this workspace (`crates/mikui`), and Cargo requires unique
+  package names — so this is purely a PyO3-module-name-override change
+  (`#[pymodule(name = "mikui")]` on the still-`mikui_py`-named Rust fn in
+  `crates/py/src/lib.rs`), not a crate rename; a new test
+  (`pyproject_module_name_matches_pymodule_override` in
+  `crates/py/tests/smoke_py.rs`) pins `pyproject.toml`'s `module-name`/
+  `name` to that override so the two can't drift silently. `cargo test -p
+  mikui-py` and the Rust-side `mikui_py::App` paths are unaffected — only
+  the *Python-facing* import name changed. `examples/python-example` and
+  its README, the root `README.md`'s Python example, and the binding
+  tests' embedded Python scripts (`crates/py/tests/smoke_py.rs`) are
+  updated to `import mikui` accordingly.
 - **`native-showcase` now renders `examples/shadcn-parity`'s own canonical
   `canvas_root()` fixture (#570), not `examples/showcase-common`'s separate
   marketing-style landing page.** Previously the two examples showed
@@ -485,6 +573,24 @@ breaking changes can land on minor bumps).
 - **Double/triple-click word/whole-value selection in `mikui-wgpu`'s native `TextField` (#571), the double/triple-click selection #446 explicitly left out of scope.** `WgpuApp` tracks each press's node/position/instant plus a click count (capped at 3) in a new `last_text_field_press`; a press within the standard double-click interval (500ms) and radius (4 logical px) of the last one on the *same* field advances that count instead of resetting it. A 2nd click selects the word (or, symmetrically, the run of non-word characters, e.g. whitespace) under the pointer via two new `mikui-wgpu::components` helpers — `word_click_byte_at_x` (the clicked glyph's own byte offset — not `caret_for_x`'s nearest-*boundary* one, which disagrees with it for a click past a glyph's own midpoint) and `word_range_at` (the word/non-word boundary scan itself) — surfaced through a new `text_field_word_click_hit`, the double-click counterpart to the existing `text_field_caret_hit`. A 3rd click selects the field's entire value; a single-line `TextField` has no separate "select line" tier, so triple-click and select-all collapse to the same gesture. Neither a word- nor a select-all-click begins a drag the way a plain single click's `begin_text_field_drag` does — the whole decision (`WgpuApp::handle_mouse_press`) is now one method the real event handler calls, factored out the same way `handle_mouse_release` already was, so a test drives it through real presses/releases rather than re-implementing the click-count wiring by hand. `mikui-web`'s `canvas::CanvasApp` — which otherwise mirrors `mikui-wgpu`'s drag-select exactly — does not get this yet; tracked as a follow-up.
 
 ### Fixed
+- **`examples/shadcn-parity`'s `canvas_root()` now takes a `harness: bool`
+  parameter gating its fixture-only `parity-*` marker classes, stopping
+  `examples/native-showcase`'s per-frame "unrecognized class token"
+  log spam (#587).** `card()`/`buttons()`/`inputs()`/`scroll_area()`'s
+  `parity-*` classes exist solely to pair with `shadcn.html`'s own CSS for
+  the side-by-side comparison page — `mikui-runtime`'s utility-class
+  parser has no idea what they mean and logged a dropped-token warning for
+  each one, every frame. Since #570, `native-showcase` renders this same
+  `canvas_root()` tree for its own general demo window, which has no
+  `shadcn.html` counterpart to pair those classes against, so it now calls
+  `canvas_root(false)` (same tree shape, no comparison-only classes, no
+  log spam) while the two consumers that actually diff against
+  `shadcn.html` pixel-for-pixel — `examples/wgpu-screenshot`'s
+  `shadcn-parity-screenshot` binary and `shadcn-parity`'s own browser
+  WebGPU canvas pane — call `canvas_root(true)` to keep the classes. The
+  DOM pane (`shadcn-parity`'s own `web::start`) is unaffected: it always
+  needs the markers to pair with `shadcn.html`'s CSS, so it calls
+  `card(true)`/`buttons(true)`/`inputs(true)`/`scroll_area(true)` directly.
 - **`mikui-wgpu`'s `card_shadow` token was still roughly an order of
   magnitude too strong/diffuse vs. shadcn's near-invisible reference
   shadow, and had no directional offset at all (#507).** #481 fixed the

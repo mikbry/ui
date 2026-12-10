@@ -53,7 +53,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // treat as this fixture's canonical desktop viewport.
     let width = 1280.0_f32;
 
-    let core = mikui_core::components::Mikui::new().child(shadcn_parity::canvas_root());
+    // #587: `harness: true` — this binary exists to pixel-diff against
+    // `shadcn.html`, so it keeps the fixture-only `parity-*` marker
+    // classes `canvas_root()`'s own doc comment describes.
+    let core = mikui_core::components::Mikui::new().child(shadcn_parity::canvas_root(true));
     let registry = mikui_wgpu::WgpuRendererRegistry::with_defaults();
 
     // First pass: layout only, to measure this tree's natural content
