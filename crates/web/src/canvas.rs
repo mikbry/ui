@@ -1795,7 +1795,27 @@ impl CanvasApp {
     }
 
     fn fire_action(&mut self, click: ClickHit) {
-        let Some(action_id) = click.action else {
+        // #580: mirrors the native `WgpuApp::fire_action`'s own special
+        // case (same `WgpuRendererRegistry`/`bridge::builtins::
+        // ToggleRenderer`, so the same gap applies here) — a `"toggle"`
+        // Custom node's `HitTestEntry` always carries `action: None`,
+        // since the real action depends on which way it's about to flip.
+        // Resolve it through the one core write-back helper every
+        // backend's activation path calls instead of `click.action`
+        // directly. No explicit `mark_dirty`/redraw bookkeeping needed
+        // here (unlike the native version): the caller always calls
+        // `rebuild_and_render` after a release regardless of whether an
+        // action fired.
+        let is_toggle = matches!(
+            self.core.tree().get(click.node).map(|n| &n.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "toggle"
+        );
+        let action_id = if is_toggle {
+            mikui_core::components::toggle::activate(self.core.tree_mut(), click.node)
+        } else {
+            click.action
+        };
+        let Some(action_id) = action_id else {
             return;
         };
         let mut ctx = self.core.tree().actions().fire(action_id);

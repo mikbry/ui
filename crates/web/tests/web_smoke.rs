@@ -69,6 +69,30 @@ fn card_and_disabled_button_lower_into_runtime_correctly() {
 }
 
 #[test]
+fn toggle_lowers_into_runtime_as_a_custom_toggle_node() {
+    // #580: `mikui-web`'s DOM construction (`render_node`'s "toggle"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering it consumes, and the write-back `mikui_core::components::
+    // toggle::activate` helper every backend's activation path calls, are
+    // both host-runnable.
+    let core = mikui_core::components::Mikui::new()
+        .child(Toggle::new().label("Airplane mode").checked(true));
+
+    let mut toggles = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "toggle" {
+                toggles += 1;
+                assert_eq!(props["label"], serde_json::json!("Airplane mode"));
+                assert_eq!(props["checked"], serde_json::json!(true));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(toggles, 1);
+}
+
+#[test]
 fn badge_lowers_into_runtime_as_a_custom_badge_node() {
     // #580: `mikui-web`'s DOM construction (`render_node`'s "badge"
     // special-case) needs a real browser — see the module doc — but the

@@ -46,6 +46,7 @@ pub mod menu_list;
 pub mod scroll_area;
 pub mod text;
 pub mod text_field;
+pub mod toggle;
 pub mod view;
 
 pub use badge::*;
@@ -56,6 +57,7 @@ pub use menu_list::*;
 pub use scroll_area::*;
 pub use text::*;
 pub use text_field::*;
+pub use toggle::*;
 pub use view::*;
 
 /// Marker trait for every renderable component.
@@ -130,6 +132,7 @@ impl LoweringRegistry {
         reg.register::<Image>();
         reg.register::<MenuList>();
         reg.register::<Badge>();
+        reg.register::<Toggle>();
         reg
     }
 

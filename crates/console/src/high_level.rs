@@ -15,7 +15,9 @@ use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
-use crate::components::{walk_tree, ConsoleBadgeVariant, Line, ScrollWindow, Selectable};
+use crate::components::{
+    walk_tree, ConsoleBadgeVariant, ConsoleToggle, Line, ScrollWindow, Selectable,
+};
 use crate::renderer::ConsoleRenderer;
 
 /// Console backend for the shared `mikui-core` component tree.
@@ -184,10 +186,44 @@ impl Mikui {
     /// on a `Button`/`MenuList` item), if it has one. Split out of `run`'s
     /// match arms so Enter's `TextField`-vs-everything-else branch (#312)
     /// doesn't duplicate the fire-and-rebuild sequence.
+    ///
+    /// A `Toggle` (#580) is special-cased ahead of `on_activate()` — unlike
+    /// a `Button`/`MenuList` item, the action to fire isn't known until
+    /// `mikui_core::components::toggle::activate` has actually flipped
+    /// `checked` and picked `on_check_action`/`on_uncheck_action`
+    /// accordingly, so there's nothing for `Selectable::on_activate` to
+    /// precompute (it always returns `None` for a `Toggle`, see that
+    /// method's doc).
     fn activate_selected(&mut self) {
         let Some(selectable) = self.selectables.get(self.app.selected_index()) else {
             return;
         };
+
+        if let Selectable::Toggle(toggle) = selectable {
+            if toggle.disabled {
+                return;
+            }
+            let node = toggle.node;
+            let action_id = mikui_core::components::toggle::activate(self.core.tree_mut(), node);
+            // `activate` already wrote the flipped `checked` prop back to
+            // the tree even when `action_id` comes back `None` (that only
+            // means no `on_change` was registered for this flip's
+            // direction, not that nothing changed) — mark dirty and
+            // rebuild `self.selectables` unconditionally, or its cached
+            // `ConsoleToggle::checked` (what `render`'s `Line::Toggle` arm
+            // actually reads) goes stale until some unrelated action
+            // happens to trigger a rebuild.
+            self.core.tree_mut().mark_dirty();
+            if let Some(action_id) = action_id {
+                let ctx = self.core.tree().actions().fire(action_id);
+                if ctx.is_dirty() {
+                    self.core.tree_mut().mark_dirty();
+                }
+            }
+            self.build_layout();
+            return;
+        }
+
         let Some(action_id) = selectable.on_activate() else {
             return;
         };
@@ -392,6 +428,17 @@ impl Mikui {
                             4,
                             current_row,
                             text_field_styled_content(field, is_selected, is_editing),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::Toggle(index) => {
+                    if let Some(Selectable::Toggle(toggle)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            toggle_styled_content(toggle, is_selected),
                         )?;
                         current_row += 1;
                     }
@@ -627,6 +674,36 @@ fn badge_styled_content(label: &str, variant: ConsoleBadgeVariant) -> StyledCont
         ConsoleBadgeVariant::Outline => text.white(),
         ConsoleBadgeVariant::Ghost => text.dark_grey(),
         ConsoleBadgeVariant::Link => text.blue().underlined(),
+    }
+}
+
+/// Decide the styled text for one `Toggle` row (#580).
+///
+/// `[x] label` / `[ ] label` — the same checkbox-style bracket convention
+/// `button_styled_content`'s `[ ]`/`text_field_styled_content`'s `[...]`
+/// already establish for "this is a control", with an `x` standing in for
+/// `checked` the way a real terminal checkbox prompt would. Mirrors
+/// `button_styled_content`'s own `(is_selected, disabled)` precedence:
+/// disabled dims to flat grey regardless of `checked`/selection (still
+/// underlined while selected, so the keyboard cursor stays visible on a
+/// disabled row); otherwise selected highlights, matching `Primary`'s own
+/// inverse-video look.
+fn toggle_styled_content(toggle: &ConsoleToggle, is_selected: bool) -> StyledContent<String> {
+    let mark = if toggle.checked { 'x' } else { ' ' };
+    let text = format!("[{mark}] {}", toggle.label);
+
+    if toggle.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
     }
 }
 
@@ -1208,6 +1285,81 @@ mod tests {
             panic!("expected a TextField selectable")
         };
         assert_eq!(field.value, "ab");
+    }
+
+    #[test]
+    fn space_on_a_toggle_flips_it_and_fires_on_change() {
+        // #580: `activate_selected`'s `Toggle` special case drives
+        // `mikui_core::components::toggle::activate`, the single write-back
+        // path every backend's activation handler calls — proving the
+        // interaction logic isn't reimplemented here.
+        let seen = Rc::new(RefCell::new(None));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Toggle::new()
+                .label("Airplane mode")
+                .checked(false)
+                .on_change(move |checked| *seen_in.borrow_mut() = Some(checked)),
+        );
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Toggle(toggle) = &app.selectables[0] else {
+            panic!("expected a Toggle selectable")
+        };
+        assert!(toggle.checked, "Space/Enter must flip the toggle on");
+        assert_eq!(*seen.borrow(), Some(true));
+
+        app.activate_selected();
+        let Selectable::Toggle(toggle) = &app.selectables[0] else {
+            panic!("expected a Toggle selectable")
+        };
+        assert!(!toggle.checked, "a second activation must flip it back off");
+        assert_eq!(*seen.borrow(), Some(false));
+    }
+
+    #[test]
+    fn activate_selected_on_a_disabled_toggle_is_a_no_op() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Toggle::new()
+                .checked(false)
+                .disabled(true),
+        );
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Toggle(toggle) = &app.selectables[0] else {
+            panic!("expected a Toggle selectable")
+        };
+        assert!(!toggle.checked, "a disabled toggle must not flip");
+    }
+
+    #[test]
+    fn a_toggle_with_no_on_change_still_rebuilds_selectables_on_activation() {
+        // #580 (advisor round): `mikui_core::components::toggle::activate`
+        // returns `None` both when nothing flipped and when it flipped
+        // but has no registered handler — `activate_selected` must not
+        // collapse those into the same "skip the rebuild" behavior, or
+        // `self.selectables`' own cached `ConsoleToggle::checked` (what
+        // `render`'s `Line::Toggle` arm actually reads, not the live
+        // tree) goes stale after a click with no `on_change`.
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Toggle::new().checked(false));
+        app.build_layout();
+
+        app.activate_selected();
+
+        let Selectable::Toggle(toggle) = &app.selectables[0] else {
+            panic!("expected a Toggle selectable")
+        };
+        assert!(
+            toggle.checked,
+            "the rebuilt selectable must reflect the flip even with no on_change"
+        );
     }
 
     #[test]

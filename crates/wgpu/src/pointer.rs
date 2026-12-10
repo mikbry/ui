@@ -252,13 +252,20 @@ pub fn cursor_for_hit(
     let Some(hit) = hit_test(hit_entries, cursor) else {
         return PointerCursor::Default;
     };
-    if matches!(
-        tree.get(hit.node).map(|node| &node.kind),
-        Some(NodeKind::TextField(_))
-    ) {
+    let node_kind = tree.get(hit.node).map(|node| &node.kind);
+    if matches!(node_kind, Some(NodeKind::TextField(_))) {
         return PointerCursor::Text;
     }
-    if hit.action.is_some() {
+    // #580: a "toggle" Custom node's HitTestEntry always carries
+    // `action: None` (see `builtins::ToggleRenderer`'s own doc) — the real
+    // action is resolved dynamically at click time, not stored on the hit
+    // entry — so `hit.action.is_some()` alone would wrongly show the
+    // default cursor over a perfectly clickable toggle.
+    let is_toggle = matches!(
+        node_kind,
+        Some(NodeKind::Custom { type_name, .. }) if type_name == "toggle"
+    );
+    if hit.action.is_some() || is_toggle {
         PointerCursor::Pointer
     } else {
         PointerCursor::Default

@@ -1700,12 +1700,48 @@ impl WgpuApp {
     /// arm state machine (see [`crate::pointer::PointerState::on_release`]).
     #[cfg(not(target_arch = "wasm32"))]
     fn fire_action(&mut self, click_hit: crate::pointer::ClickHit) -> bool {
-        let Some(action_id) = click_hit.action else {
-            return false;
-        };
         let Some(core) = self.core.as_ref() else {
             return false;
         };
+
+        // #580: a `"toggle"` Custom node's `HitTestEntry` carries no
+        // `action` at render time (see `builtins::ToggleRenderer::render`)
+        // — the real action (`on_check_action` vs `on_uncheck_action`)
+        // isn't known until the node has actually flipped. Resolve it
+        // through the one core write-back helper every backend's
+        // activation path calls (console's Space/Enter, `mikui-web`'s
+        // `onchange`) rather than reimplementing the flip here too.
+        let action_id = {
+            let mut core_mut = core.borrow_mut();
+            let is_toggle = matches!(
+                core_mut.tree().get(click_hit.node).map(|n| &n.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "toggle"
+            );
+            if is_toggle {
+                let action_id =
+                    mikui_core::components::toggle::activate(core_mut.tree_mut(), click_hit.node);
+                // `activate` already wrote the flipped `checked` prop back
+                // to the tree even when `action_id` comes back `None`
+                // (that only means no `on_change` handler was registered
+                // for this click's direction, not that nothing changed —
+                // a disabled toggle never reaches here at all, since its
+                // `HitTestEntry` is itself `disabled` and `hit_test`
+                // filters those out before a `ClickHit` exists). Mark
+                // dirty unconditionally so a toggle with no `on_change`
+                // still redraws, instead of relying on an action firing.
+                core_mut.tree_mut().mark_dirty();
+                if action_id.is_none() {
+                    return true;
+                }
+                action_id
+            } else {
+                click_hit.action
+            }
+        };
+        let Some(action_id) = action_id else {
+            return false;
+        };
+
         // Borrow scoping: `fire` only needs `&self`, so we drop the
         // immutable borrow before re-borrowing mutably to propagate the
         // dirty bit. Holding both at once is the round-7 anti-pattern.
@@ -7288,6 +7324,115 @@ mod tests {
             *app.theme(),
             WgpuTheme::default(),
             "an unarmed toggle must not swap the theme even if the flag was set"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_inside_a_toggles_hit_rect_flips_it_and_fires_on_change() {
+        // #580: goes through the *real* press/release path
+        // (`handle_mouse_press` -> `handle_mouse_release` ->
+        // `fire_action`), not a hand-built `ClickHit` — proving a
+        // toggle's `HitTestEntry` (always `action: None`, see
+        // `bridge::builtins::ToggleRenderer`) still arms and fires end to
+        // end, through `mikui_core::components::toggle::activate` rather
+        // than `click_hit.action`.
+        use mikui_core::components::{Mikui as CoreMikui, Toggle};
+
+        let seen = Rc::new(Cell::new(None));
+        let seen_in = Rc::clone(&seen);
+        let core = CoreMikui::new().child(
+            Toggle::new()
+                .checked(false)
+                .on_change(move |checked| seen_in.set(Some(checked))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the toggle must produce a hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        // `update_armed_node`'s own "pressed" visual-feedback tracking
+        // (#366) is Button-only, so a toggle's press legitimately reports
+        // no change here — what matters is that `PointerState::on_press`
+        // (a separate, unconditional arm, independent of node kind)
+        // still arms it for release to find.
+        app.handle_mouse_press(press, now);
+        assert!(
+            app.handle_mouse_release(press),
+            "releasing on the armed toggle must request a redraw"
+        );
+
+        assert_eq!(
+            seen.get(),
+            Some(true),
+            "on_change must fire with the toggle's new value"
+        );
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom toggle node")
+        };
+        assert_eq!(
+            props["checked"],
+            serde_json::json!(true),
+            "the click must write the flipped value back to the tree"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_toggle_with_no_on_change_still_flips_visually_on_click() {
+        // #580 (advisor round): `activate` returns `None` both when
+        // nothing flipped (disabled/wrong node) and when it flipped but
+        // has no registered handler — the two must not collapse into the
+        // same "no redraw" behavior. `fire_action`'s `is_toggle` branch
+        // now marks the tree dirty and returns `true` unconditionally
+        // once `activate` has run, specifically so a toggle with no
+        // `on_change` still redraws — it does *not* rely on
+        // `update_armed_node`'s own "pressed" visual-feedback tracking
+        // (#366), which is Button-only and stays `false` for a toggle's
+        // press/release either way.
+        use mikui_core::components::{Mikui as CoreMikui, Toggle};
+
+        let core = CoreMikui::new().child(Toggle::new().checked(false));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit = *app
+            .hit_tests
+            .first()
+            .expect("the toggle must produce a hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        assert!(
+            app.handle_mouse_release(press),
+            "fire_action's is_toggle branch must report a redraw \
+             unconditionally once activate has run, even with no \
+             on_change registered to fire"
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(hit.node).unwrap().kind else {
+            panic!("expected a Custom toggle node")
+        };
+        assert_eq!(
+            props["checked"],
+            serde_json::json!(true),
+            "a toggle with no on_change must still flip on click"
         );
     }
 

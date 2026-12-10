@@ -72,6 +72,23 @@ pub struct ConsoleTextField {
     pub invalid: bool,
 }
 
+/// Console-side projection of a `"toggle"` `NodeKind::Custom` node (#580).
+///
+/// Carries `node` (the live `NodeId`), same reason [`ConsoleTextField`]
+/// does: Space/Enter must write the flip back to the tree through
+/// `mikui_core::components::toggle::activate`, not just read a
+/// construction-time snapshot. Never has a precomputed `on_activate()`
+/// action (see that method's own doc) — the action to fire isn't known
+/// until `activate` has actually flipped `checked` and picked
+/// `on_check_action`/`on_uncheck_action` accordingly.
+#[derive(Clone, Debug)]
+pub struct ConsoleToggle {
+    pub node: NodeId,
+    pub label: String,
+    pub checked: bool,
+    pub disabled: bool,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -97,6 +114,7 @@ pub enum Selectable {
     Button(ConsoleButton),
     MenuItem(ConsoleMenuItem),
     TextField(ConsoleTextField),
+    Toggle(ConsoleToggle),
 }
 
 impl Selectable {
@@ -104,13 +122,17 @@ impl Selectable {
     /// if any was registered. A `TextField` never has one — Enter instead
     /// toggles the run loop's typed-input edit mode (#312), handled
     /// entirely in `crate::high_level::Mikui::run`, not through the
-    /// `ActionRegistry`.
+    /// `ActionRegistry`. A `Toggle` never has one either, for a different
+    /// reason (see [`ConsoleToggle`]'s own doc): the run loop's
+    /// `activate_selected` special-cases it, calling
+    /// `mikui_core::components::toggle::activate` instead of reading this.
     pub fn on_activate(&self) -> Option<ActionId> {
         match self {
             Selectable::Button(button) if button.disabled => None,
             Selectable::Button(button) => button.on_press,
             Selectable::MenuItem(item) => item.on_select,
             Selectable::TextField(_) => None,
+            Selectable::Toggle(_) => None,
         }
     }
 
@@ -119,6 +141,7 @@ impl Selectable {
             Selectable::Button(button) => &button.label,
             Selectable::MenuItem(item) => &item.label,
             Selectable::TextField(field) => &field.value,
+            Selectable::Toggle(toggle) => &toggle.label,
         }
     }
 }
@@ -145,6 +168,11 @@ pub enum Line {
     /// that variant's own doc for why `is this row selected/editing`
     /// stays a render-time comparison rather than something baked in here.
     TextField(usize),
+    /// A `Toggle` row (#580), referencing its [`Selectable::Toggle`] in the
+    /// same unified cursor space — see that variant's own doc for why
+    /// Space/Enter on this row goes through `activate_selected`'s special
+    /// case rather than `Selectable::on_activate`.
+    Toggle(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -403,6 +431,26 @@ fn walk_children(
             }
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
                 push_badge_line(props, layout);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "toggle" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Toggle(ConsoleToggle {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    checked: props
+                        .get("checked")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                }));
+                layout.push(Line::Toggle(index));
             }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
@@ -707,6 +755,46 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_a_toggle_selectable_carrying_its_node_id() {
+        // #580: like `TextField`, a `Toggle` carries its live `NodeId` (so
+        // `activate_selected`'s special case can write back to it) and
+        // never has a precomputed action to fire.
+        use mikui_core::components::Toggle;
+
+        let app = Mikui::new().child(Toggle::new().label("Airplane mode").checked(true));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Toggle(0)]));
+        let Selectable::Toggle(toggle) = &selectables[0] else {
+            panic!("expected a Toggle selectable")
+        };
+        assert_eq!(toggle.label, "Airplane mode");
+        assert!(toggle.checked);
+        assert!(!toggle.disabled);
+        assert_eq!(selectables[0].label(), "Airplane mode");
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Toggle never has a precomputed action to fire"
+        );
+
+        let node = app.tree().get(toggle.node);
+        assert!(
+            node.is_some(),
+            "the carried NodeId must resolve in the tree"
+        );
+    }
+
+    #[test]
     fn text_variant_drives_line_style() {
         let app = Mikui::new().child(
             View::new()
@@ -785,6 +873,7 @@ mod tests {
                 Selectable::MenuItem(item) => item,
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
+                Selectable::Toggle(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -818,6 +907,7 @@ mod tests {
                 Selectable::MenuItem(item) => item.initial,
                 Selectable::Button(_) => panic!("expected only menu items"),
                 Selectable::TextField(_) => panic!("expected only menu items"),
+                Selectable::Toggle(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

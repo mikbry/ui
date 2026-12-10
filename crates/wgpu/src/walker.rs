@@ -864,19 +864,21 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
         _style: &ResolvedStyle,
         _max_width_px: Option<f32>,
     ) -> Measured {
-        if type_name != "badge" {
-            return Measured::default();
-        }
+        let (default_width, default_height) = match type_name {
+            "badge" => (80.0, 22.0),
+            "toggle" => (44.0, 24.0),
+            _ => return Measured::default(),
+        };
         let width = props
             .get("width")
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
-            .unwrap_or(80.0);
+            .unwrap_or(default_width);
         let height = props
             .get("height")
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
-            .unwrap_or(22.0);
+            .unwrap_or(default_height);
         Measured::new(width, height)
     }
 

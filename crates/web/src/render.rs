@@ -269,6 +269,14 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "badge" => {
             render_badge(node, props, document)?
         }
+        // `"toggle"` (#580) is special-cased for the same reason `"badge"`
+        // above is, plus one more: unlike `Badge`, it needs `id` and
+        // `owner` to install an `onchange` handler that writes back to
+        // *this exact* tree (the same `'static` closure-capture story
+        // `render_button`'s own `onclick` doc comment explains in full).
+        NodeKind::Custom { type_name, props } if type_name == "toggle" => {
+            render_toggle(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -331,6 +339,98 @@ fn render_badge(
     el.set_class_name(&class);
     el.set_text_content(Some(label));
     Ok(el)
+}
+
+/// Render a `"toggle"` `NodeKind::Custom` node (#580) as a real
+/// `<input type="checkbox" role="switch">`, labeled `<label>` wrapper.
+///
+/// Unlike every other backend's activation path (console Space/Enter,
+/// `mikui-wgpu`'s click dispatch), this one leans on the *browser's own*
+/// native checkbox click-to-flip semantics — the same choice this crate
+/// already makes for `TextField`'s typing and `ScrollArea`'s scrolling —
+/// rather than replaying the click through `mikui_core::headless::Toggle`
+/// by hand. The `onchange` handler still calls `mikui_core::components::
+/// toggle::activate` (via [`sync_toggle`]) so the tree's own `checked` prop
+/// and `on_change` firing go through the *same* single write-back path
+/// every other backend uses — it's how the native click gets reflected
+/// back into the tree, not a second implementation of the flip itself
+/// (`activate`'s flip and the browser's native toggle agree by
+/// construction: both start from the same `checked` value).
+fn render_toggle(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let checked = props
+        .get("checked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let wrapper = document.create_element("label")?;
+    let class = if node.class.raw().is_empty() {
+        "toggle".to_string()
+    } else {
+        format!("toggle {}", node.class.raw())
+    };
+    wrapper.set_class_name(&class);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("checkbox");
+    input.set_class_name("toggle-input");
+    input.set_checked(checked);
+    input.set_disabled(disabled);
+    // shadcn's `Switch` is semantically a switch, not a plain checkbox.
+    input.set_attribute("role", "switch")?;
+
+    // Same "no handler installed on a disabled control" choice
+    // `render_button` makes — native `disabled` already suppresses the
+    // click/change event entirely.
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let onchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_toggle(&owner, node_index, node_generation);
+        }) as Box<dyn FnMut(_)>);
+        input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+        onchange.forget();
+    }
+
+    wrapper.append_child(&input)?;
+    if !label.is_empty() {
+        let text = document.create_element("span")?;
+        text.set_class_name("toggle-label");
+        text.set_text_content(Some(label));
+        wrapper.append_child(&text)?;
+    }
+    Ok(wrapper)
+}
+
+/// Drive `mikui_core::components::toggle::activate` for the `"toggle"`
+/// node at `(index, generation)` in `owner`, then fire whichever action it
+/// returns — the `onchange` half of [`render_toggle`]'s write-back,
+/// mirroring [`fire_action`]'s own per-mount `owner` clone and the same
+/// `'static` closure-capture reason (#305) [`sync_text_field`] documents.
+fn sync_toggle(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32) {
+    let id = NodeId::from_raw(index, generation);
+    let action = mikui_core::components::toggle::activate(&mut owner.borrow_mut(), id);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
 }
 
 fn render_button(

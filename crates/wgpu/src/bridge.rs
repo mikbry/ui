@@ -267,6 +267,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::BadgeRenderer);
         registry.register(builtins::DotRenderer);
         registry.register(builtins::TooltipRenderer);
+        registry.register(builtins::ToggleRenderer);
         registry
     }
 
@@ -355,9 +356,10 @@ pub mod builtins {
     use mikui_runtime::Node;
 
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
-    use crate::components::{TooltipPlacement, TOOLTIP_GAP_PX};
-    use crate::theme::{BadgeSize, BadgeVariant, DotSize, DotVariant};
-    use crate::types::{DotAnimation, Point, Rect, Size};
+    use crate::components::{TooltipPlacement, DISABLED_ALPHA_FACTOR, TOOLTIP_GAP_PX};
+    use crate::theme::{BadgeSize, BadgeVariant, DotSize, DotVariant, ToggleStyle};
+    use crate::types::{CornerRadii, DotAnimation, Point, Rect, Size};
+    use crate::walker::HitTestEntry;
 
     /// Built-in `Badge` renderer. Props:
     ///
@@ -563,6 +565,106 @@ pub mod builtins {
         }
     }
 
+    /// Built-in `Toggle` renderer (#580). Unlike `Badge`/`Dot`/`Tooltip`,
+    /// this one is interactive: it registers a [`HitTestEntry`] so a click
+    /// can reach it, but — unlike every other interactive builtin — the
+    /// entry's `action` is always `None`. The real action
+    /// (`on_check_action` vs `on_uncheck_action`) depends on which way the
+    /// toggle is about to flip, which isn't known until the click lands;
+    /// `WgpuApp::fire_action` special-cases a `"toggle"` node and resolves
+    /// it through [`mikui_core::components::toggle::activate`] instead of
+    /// `click_hit.action` — the same core write-back helper
+    /// `mikui-console`'s `activate_selected` and `mikui-web`'s `onchange`
+    /// handler both call. Props:
+    ///
+    /// - `label` (string, optional) — unused for painting (the track/thumb
+    ///   carry no text); kept only so a future accessible-name pass has
+    ///   somewhere to read it from without changing the schema.
+    /// - `checked` (bool, default `false`)
+    /// - `disabled` (bool, default `false`) — dims the track/thumb by
+    ///   [`DISABLED_ALPHA_FACTOR`] and omits the hit entry's action
+    ///   (mirrors `render_button`'s own disabled handling).
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to `(44, 24)`
+    pub struct ToggleRenderer;
+
+    impl WgpuRenderable for ToggleRenderer {
+        fn type_name(&self) -> &str {
+            "toggle"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let checked = props
+                .get("checked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(44.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(24.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = ctx.theme.toggle();
+            let style = if disabled {
+                dim_toggle_style(style, DISABLED_ALPHA_FACTOR)
+            } else {
+                style
+            };
+            let regions = crate::components::toggle(ctx.scene, rect, checked, &style);
+
+            ctx.hits.push(HitTestEntry {
+                rect: regions.hit_rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(regions.hit_rect.size.height * 0.5),
+                clip_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim every color in a [`ToggleStyle`] by `factor`, mirroring
+    /// `render_button`'s own disabled treatment (#506) — geometry fields
+    /// (`track_stroke_width`, `thumb_inset`, `hit_padding`) are untouched.
+    fn dim_toggle_style(style: ToggleStyle, factor: f32) -> ToggleStyle {
+        ToggleStyle {
+            off_fill: style.off_fill.multiply_alpha(factor),
+            on_fill: style.on_fill.multiply_alpha(factor),
+            track_stroke: style.track_stroke.multiply_alpha(factor),
+            thumb_fill: style.thumb_fill.multiply_alpha(factor),
+            thumb_stroke: style.thumb_stroke.multiply_alpha(factor),
+            ..style
+        }
+    }
+
     fn tooltip_placement(s: Option<&str>) -> TooltipPlacement {
         match s.unwrap_or("top") {
             "bottom" => TooltipPlacement::Bottom,
@@ -631,6 +733,7 @@ mod tests {
         assert!(registry.has_renderer_for("badge"));
         assert!(registry.has_renderer_for("dot"));
         assert!(registry.has_renderer_for("tooltip"));
+        assert!(registry.has_renderer_for("toggle"));
         assert!(!registry.has_renderer_for("anything-else"));
         assert!(!registry.has_fallback());
     }
@@ -994,6 +1097,85 @@ mod tests {
             scene_flow.primitives, scene_overlay.primitives,
             "overlay must change layout bookkeeping only, not what's painted"
         );
+    }
+
+    // ---- #580: Toggle paints a track+thumb and registers a hit entry ----
+
+    #[test]
+    fn toggle_renderer_registers_a_hit_entry_with_no_fixed_action() {
+        // The real action depends on which way the toggle is about to
+        // flip, which isn't known until a click actually lands — see
+        // `ToggleRenderer`'s own doc. `WgpuApp::fire_action` resolves it
+        // dynamically instead of reading it off the hit entry.
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "toggle");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "checked": true, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("toggle", &node, &props, &mut ctx)
+            .expect("toggle dispatch ok");
+        let cursor_y = ctx.cursor_y;
+
+        assert_eq!(hits.len(), 1, "toggle must register exactly one hit entry");
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert!(
+            scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Quad(_))),
+            "toggle must paint at least the track and thumb quads"
+        );
+        assert_eq!(
+            cursor_y, 34.0,
+            "toggle must advance the cursor past itself (y + default height 24)"
+        );
+    }
+
+    #[test]
+    fn toggle_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "toggle");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "checked": false, "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("toggle", &node, &props, &mut ctx)
+            .expect("toggle dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled toggle's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
     }
 
     // ---- #192: Tooltip renders only when visible, floats over layout ----

@@ -33,16 +33,63 @@ breaking changes can land on minor bumps).
   `Selectable` — same as `Line::Image`'s own stub), rendered as a
   `(label)` chip colored by variant (filled for `Default`/`Destructive`/
   `Secondary`, plain for `Outline`/`Ghost`, underlined blue for `Link`).
-  Dialog, Toast, Tooltip, Menu/Dropdown, Switch/Toggle, Slider, and Toggle
-  Group — the rest of #580's P0 tier — are deferred to follow-up issues:
+  Dialog, Toast, Tooltip, Menu/Dropdown, Slider, and Toggle Group — the
+  rest of #580's P0 tier — are deferred to follow-up issues (Switch/
+  Toggle is finished too, in the entry just below this one):
   Dialog/Tooltip/Menu/Toast need #271's shared overlay/dismissal contract
-  first (the issue's own "coordinate with that issue" note); Switch/
-  Toggle, Slider, and Toggle Group have headless (`mikui_core::headless`)
-  logic and standalone wgpu scene-primitives already, but — unlike
+  first (the issue's own "coordinate with that issue" note); Slider and
+  Toggle Group have headless (`mikui_core::headless`) logic and
+  standalone wgpu scene-primitives already, but — unlike
   `Badge`/`Dot`/`Tooltip` — have *no* `AppTree`/`NodeKind::Custom` wiring
   on any backend yet (wgpu included), so finishing them is new
-  tree-integration work on all three backends, not a web/console backfill
-  of an existing wgpu schema.
+  tree-integration work on all three backends,
+  not a web/console backfill of an existing wgpu schema.
+- **`Switch`/`Toggle` finished to 3/3 backends (#580).** Unlike `Badge`,
+  this is a new schema, not a backfill: `mikui-wgpu`'s
+  `components::toggle` scene primitive and `mikui_core::headless::Toggle`
+  state machine predate this issue, but neither had *any* `AppTree`
+  wiring on *any* backend — a host had to paint the primitive and drive
+  the headless type by hand. `mikui_core::components::Toggle` is now the
+  cross-platform builder, lowering to a new `"toggle"`
+  `NodeKind::Custom` node (`label`/`checked`/`disabled`, plus two
+  fixed-outcome actions — `on_check_action`/`on_uncheck_action` —
+  registered only if `.on_change(...)` was set, the same "bake the
+  outcome into the registered closure" trick `MenuList::on_select` uses
+  per item, generalized to a boolean's two possible values: a fired
+  `ActionRegistry` closure takes no live value, so there is no way to
+  thread a freshly-computed `bool` through a single action). The single
+  place a transient `headless::Toggle` actually runs is the new
+  `mikui_core::components::toggle::activate(tree, id)` — flips `checked`,
+  writes it back via `AppTree::set_custom_props`, and returns whichever
+  action matches the new value. Every backend's activation path calls
+  only this: `mikui-console`'s `activate_selected` special-cases
+  `Selectable::Toggle` (it never has a precomputed action, since the real
+  one isn't known until `activate` runs) and renders a `[x] label`/
+  `[ ] label` row; `mikui-wgpu` paints the existing track/thumb primitive
+  and registers a `HitTestEntry` whose `action` is always `None` for the
+  same reason — `WgpuApp::fire_action` special-cases a `"toggle"` node
+  and resolves the real action dynamically instead of reading
+  `click_hit.action`; `mikui-web`'s own `wgpu`-registry-backed canvas
+  mode (`CanvasApp::fire_action`, same `WgpuRendererRegistry` and thus
+  the same gap) gets the identical special-case. `mikui-web`'s ordinary
+  DOM mode is the one exception, rendering a real
+  `<input type="checkbox" role="switch">` and leaning on the browser's
+  native click-to-flip semantics (the same "native primitive" choice
+  already made for `TextField`/`ScrollArea`), but still calls `activate`
+  from its `onchange` handler to keep the tree's `checked` prop and
+  `on_change` firing in lockstep. `activate` always writes the flipped
+  `checked` back to the tree even when the click's direction has no
+  `on_change` registered (it only returns `None` for firing, not for
+  whether anything changed) — `mikui-console`'s `activate_selected` and
+  `mikui-wgpu`'s `fire_action` both rebuild/mark-dirty unconditionally in
+  that case too, so a handler-less toggle still redraws correctly rather
+  than going stale until some unrelated action happens to trigger a
+  rebuild. `mikui-wgpu`'s scene primitive paints only the track/thumb —
+  `label` is carried in the schema but not yet painted there (console
+  and web both render it). Slider and Toggle Group remain deferred (same
+  from-scratch, three-backend tree-integration shape `Toggle` needed,
+  not a backfill); Dialog/Toast/Tooltip/Menu-Dropdown remain blocked on
+  #271.
 
 ### Changed
 - **`native-showcase` now renders `examples/shadcn-parity`'s own canonical
