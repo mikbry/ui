@@ -15,6 +15,7 @@
 //! coexist as documented public API. See ADR 0006 §"`with_scene` as
 //! the retained low-level escape hatch".
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -89,6 +90,17 @@ pub struct Mikui {
     /// of `Mikui::run`, so this field is legitimately write-only there.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     theme_toggle_enabled: bool,
+    /// Shared flag for a showcase's own visible theme-toggle button
+    /// (#569), handed out via [`Mikui::theme_toggle_flag`] so a button
+    /// built through the declarative `.child(...)` path — before any
+    /// `WgpuApp` exists — can still ask the eventual live app to
+    /// [`WgpuApp::toggle_theme`]. Allocated once here (not on `self.app`)
+    /// because `into_app`'s declarative branch discards `self.app` and
+    /// builds a *fresh* `WgpuApp` via `WgpuApp::with_app_tree` — same
+    /// "stored on the wrapper, threaded in on `run`" shape as
+    /// `theme_toggle_enabled` above, just for a value `WgpuApp` needs to
+    /// keep mutating afterwards rather than copy once.
+    theme_toggle_flag: Rc<Cell<bool>>,
 }
 
 impl Mikui {
@@ -102,6 +114,7 @@ impl Mikui {
             slug_font_id: None,
             platform_host: None,
             theme_toggle_enabled: false,
+            theme_toggle_flag: Rc::new(Cell::new(false)),
         })
     }
 
@@ -120,6 +133,7 @@ impl Mikui {
             slug_font_id: None,
             platform_host: None,
             theme_toggle_enabled: false,
+            theme_toggle_flag: Rc::new(Cell::new(false)),
         })
     }
 
@@ -147,6 +161,7 @@ impl Mikui {
             slug_font_id: None,
             platform_host: None,
             theme_toggle_enabled: false,
+            theme_toggle_flag: Rc::new(Cell::new(false)),
         })
     }
 
@@ -211,6 +226,22 @@ impl Mikui {
         self
     }
 
+    /// Shared handle for a showcase's own visible theme-toggle button
+    /// (#569) — give the clone to that button's `Button::on_press`
+    /// handler (`move || flag.set(true)`; a plain `Fn()` has no
+    /// `RuntimeCtx` to signal through any other way) built via
+    /// [`Mikui::child`]. `run`/`into_app` installs this exact `Rc` on the
+    /// live [`WgpuApp`] via [`WgpuApp::set_theme_toggle_flag`] regardless
+    /// of which construction path builds it — including the fresh
+    /// instance the declarative path's `WgpuApp::with_app_tree` builds,
+    /// discarding `self.app` — so the handle a caller takes before
+    /// `.run()` is still the one `WgpuApp::fire_action` (private — the
+    /// mouse-click dispatch path) drains on a real click. Call it before
+    /// `.run()` consumes `self`.
+    pub fn theme_toggle_flag(&self) -> Rc<Cell<bool>> {
+        Rc::clone(&self.theme_toggle_flag)
+    }
+
     /// Build a `Mikui` from a pre-built [`Scene`] of raw render primitives.
     ///
     /// This is the **low-level escape hatch** for renderer tests, custom
@@ -234,6 +265,7 @@ impl Mikui {
             slug_font_id: None,
             platform_host: None,
             theme_toggle_enabled: false,
+            theme_toggle_flag: Rc::new(Cell::new(false)),
         }
     }
 
@@ -345,6 +377,7 @@ impl Mikui {
                 app.set_platform_host(host);
             }
             app.set_theme_toggle_enabled(self.theme_toggle_enabled);
+            app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
             app
         } else {
             let mut app = self.app;
@@ -357,6 +390,7 @@ impl Mikui {
                 app.set_platform_host(host);
             }
             app.set_theme_toggle_enabled(self.theme_toggle_enabled);
+            app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
             app
         }
     }
@@ -614,5 +648,35 @@ mod tests {
             .with_theme_toggle(true)
             .into_app();
         assert!(scene_app.theme_toggle_enabled());
+    }
+
+    /// #569: `theme_toggle_flag` must hand out the exact `Rc` `into_app`
+    /// later installs on the live `WgpuApp` — same "the escape hatch must
+    /// not silently drop it" concern as the two tests above, and for the
+    /// same underlying reason `with_theme_toggle`'s own test documents:
+    /// the declarative path's `into_app` discards `self.app` and builds a
+    /// fresh `WgpuApp`. A caller that grabs the flag before `.into_app()`
+    /// (as a real button's `on_press` handler must, since it's built
+    /// before any `WgpuApp` exists) would otherwise end up pointing at a
+    /// cell nobody ever drains.
+    #[test]
+    fn theme_toggle_flag_threads_through_into_app_on_both_construction_paths() {
+        let declarative = Mikui::new().expect("Mikui::new");
+        let declarative_flag = declarative.theme_toggle_flag();
+        declarative_flag.set(true);
+        let declarative_app = declarative.into_app();
+        assert!(
+            declarative_app.theme_toggle_requested(),
+            "the flag grabbed before into_app must be the same cell the live app reads"
+        );
+
+        let scene = Mikui::with_scene(Scene::new(Size::new(640.0, 480.0)));
+        let scene_flag = scene.theme_toggle_flag();
+        scene_flag.set(true);
+        let scene_app = scene.into_app();
+        assert!(
+            scene_app.theme_toggle_requested(),
+            "the flag grabbed before into_app must be the same cell the live app reads"
+        );
     }
 }
