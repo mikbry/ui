@@ -97,12 +97,23 @@ pub struct ConfirmDialogController {
     /// later decides — a later OS repeat or the matching key-up would
     /// replay that wrong, stale `Ignored` verdict (and leak through to
     /// whatever the host now exposes under the just-closed dialog)
-    /// without a parallel record of what *actually* happened. Cleared by
-    /// a fresh (non-repeat) press, the matching release, and
-    /// [`ConfirmDialogController::open`] — mirrors `key_ownership`'s own
-    /// "fresh press always re-decides, a release always mirrors its
-    /// press" rules, just kept here instead of inside `InputRouter` since
-    /// it's specific to concepts `InputRouter` deliberately doesn't have.
+    /// without a parallel record of what *actually* happened. Cleared only
+    /// by a fresh (non-repeat) press or the matching release — mirrors
+    /// `key_ownership`'s own "fresh press always re-decides, a release
+    /// always mirrors its press" rules, just kept here instead of inside
+    /// `InputRouter` since it's specific to concepts `InputRouter`
+    /// deliberately doesn't have.
+    ///
+    /// [`ConfirmDialogController::open`] deliberately does *not* clear
+    /// this (review round 4, #385: an earlier version did, and that was
+    /// itself the bug) — a key held across a close-then-reopen is still
+    /// physically down and still owed its eventual release; forgetting it
+    /// mid-hold left that release (and any OS repeat before it) looking
+    /// like a fresh, unclaimed key; by the time it actually arrives, this
+    /// wasn't it. Suppressing a stale repeat's *activation* potential
+    /// never required forgetting it was swallowed in the first place —
+    /// the repeat-interception branch above already returns `Consumed`
+    /// without re-resolving a click.
     swallowed_keys: HashSet<String>,
 }
 
@@ -149,15 +160,19 @@ impl ConfirmDialogController {
     }
 
     /// Open the dialog, centered in `viewport` (same logical-px space as
-    /// every other `WalkOptions::viewport` consumer).
+    /// every other `WalkOptions::viewport` consumer). Calling this while
+    /// already open replaces the displayed dialog's single modal entry
+    /// rather than stacking a second one on top of it (review round 4,
+    /// #385) — `is_open`/`take_result` and Escape's own pop-one-entry
+    /// contract all assume exactly one entry per logically-open dialog;
+    /// two would mean one Escape/backdrop dismiss leaves `top_modal()`
+    /// still `Some` (the still-stacked first entry) with no result ever
+    /// set, so a second dismissal would be needed to actually close it —
+    /// and `swallowed_keys` is deliberately *not* reset here either; see
+    /// its own doc for why.
     pub fn open(&mut self, message: impl Into<String>, viewport: Size) {
         self.message = message.into();
         self.result = None;
-        // A key physically held across a close-then-reopen (the OS repeat
-        // timer firing again while the *new* dialog is already up) must
-        // not replay the *previous* dialog's activation — see
-        // `swallowed_keys`'s own doc.
-        self.swallowed_keys.clear();
 
         let panel_w = 320.0_f32.min((viewport.width - 48.0).max(160.0));
         let panel_h = 160.0_f32.min((viewport.height - 48.0).max(120.0));
@@ -184,6 +199,11 @@ impl ConfirmDialogController {
             Size::new(BUTTON_WIDTH, BUTTON_HEIGHT),
         );
 
+        // Drop any already-open entry for this same dialog first (review
+        // round 4, #385) — a no-op `pop_modal` (returns `None`, touches
+        // nothing) when nothing was open yet; see this method's own doc
+        // for why reopening must replace rather than stack.
+        self.router.pop_modal();
         self.router.push_modal(
             dialog_node(),
             self.panel_rect,
@@ -767,5 +787,66 @@ mod tests {
         assert!(!fresh.routed.is_consumed());
         let fresh_release = dialog.route_keyboard("KeyA", false, false);
         assert!(!fresh_release.routed.is_consumed());
+    }
+
+    #[test]
+    fn a_key_held_across_a_close_then_reopen_stays_swallowed_until_its_own_release() {
+        let mut dialog = opened();
+
+        // 'A' is still physically down when the first dialog closes.
+        let press = dialog.route_keyboard("KeyA", true, false);
+        assert!(press.routed.is_consumed());
+        let escape = dialog.route_keyboard("Escape", true, false);
+        assert!(escape.routed.is_consumed());
+        assert!(!dialog.is_open());
+        assert_eq!(dialog.take_result(), Some(false));
+
+        // A second dialog opens while 'A' is still held — review round 4,
+        // #385's own regression: an earlier `open()` cleared `swallowed_
+        // keys` here, forgetting 'A' was ever swallowed.
+        dialog.open("Another one?", viewport());
+        assert!(dialog.is_open());
+        dialog.route_keyboard("Escape", true, false);
+        assert!(!dialog.is_open());
+        assert_eq!(dialog.take_result(), Some(false));
+
+        // The OS repeats the still-held 'A' after *both* dialogs are
+        // already gone — must still read back as the same swallowed key
+        // from the very first press, not a fresh, unclaimed one.
+        let repeat = dialog.route_keyboard("KeyA", true, true);
+        assert!(repeat.routed.is_consumed());
+
+        // Its eventual key-up, likewise.
+        let release = dialog.route_keyboard("KeyA", false, false);
+        assert!(release.routed.is_consumed());
+
+        // A genuinely fresh press afterwards is an ordinary, unclaimed
+        // key again.
+        let fresh = dialog.route_keyboard("KeyA", true, false);
+        assert!(!fresh.routed.is_consumed());
+    }
+
+    #[test]
+    fn reopening_while_already_open_replaces_rather_than_stacks() {
+        let mut dialog = opened();
+        assert!(dialog.is_open());
+
+        dialog.open("Reopened while still showing", viewport());
+        assert!(dialog.is_open());
+
+        // One Escape must close the dialog that's actually displayed, not
+        // merely pop a duplicate stack entry out from under it (review
+        // round 4, #385).
+        let outcome = dialog.route_keyboard("Escape", true, false);
+        assert!(outcome.routed.is_consumed());
+        assert!(!dialog.is_open());
+        assert_eq!(dialog.take_result(), Some(false));
+    }
+
+    #[test]
+    fn reopening_while_already_open_still_updates_the_message() {
+        let mut dialog = opened();
+        dialog.open("Reopened with a different message", viewport());
+        assert_eq!(dialog.message, "Reopened with a different message");
     }
 }
