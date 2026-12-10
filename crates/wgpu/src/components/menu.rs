@@ -45,25 +45,58 @@ pub struct MenuRow<'a> {
     pub committed: bool,
 }
 
-/// Paints a composed menu's panel chrome plus one row per `rows` entry,
-/// at `rect` (place it first with [`super::popover_rect`]). A
-/// highlighted row gets an `accent` fill behind it and `accent_foreground`
-/// text; a disabled row's label is dimmed instead, even if also
-/// highlighted; a committed row (`Select`) gets a leading `✓ ` marker.
-/// Returns the padded content rect actually used, same contract as
-/// [`super::panel`]/[`super::popover`] — callers that need to know the
+/// The committed-value marker's side length — small enough to sit in the
+/// row's left gutter without crowding the label, square so
+/// `CornerRadii::all(side / 2.0)` renders it as a dot.
+const COMMITTED_MARKER_SIDE: f32 = 6.0;
+
+/// Paints a composed menu's panel chrome, an optional `query` line above
+/// the rows (`Combobox` only — `None` for `Dropdown`/`Select`, which have
+/// no typed filter), plus one row per `rows` entry, at `rect` (place it
+/// first with [`super::popover_rect`]). `rows` is whatever the caller has
+/// already filtered down to the navigable set
+/// (`Combobox::is_item_visible`); this function paints exactly the rows
+/// it's handed, in order, nothing more. A highlighted row gets an
+/// `accent` fill behind it and `accent_foreground` text; a disabled
+/// row's label is dimmed instead, even if also highlighted; a committed
+/// row (`Select`) gets a small leading dot in its left gutter — a filled
+/// quad, not a `✓` glyph, since the bitmap text lane
+/// (`tessellation::tessellate_text`, the default when the `slug` feature
+/// is off) has no entry for `U+2713` in its curated glyph table and would
+/// silently substitute the unrelated hollow-box `FALLBACK_GLYPH`
+/// instead. Returns the padded content rect actually used, same contract
+/// as [`super::panel`]/[`super::popover`] — callers that need to know the
 /// menu's real painted height (e.g. to react to the row count changing)
 /// read it from here rather than recomputing it themselves.
-pub fn menu_rows(scene: &mut Scene, rect: Rect, rows: &[MenuRow], theme: &WgpuTheme) -> Rect {
+pub fn menu_rows(
+    scene: &mut Scene,
+    rect: Rect,
+    query: Option<&str>,
+    rows: &[MenuRow],
+    theme: &WgpuTheme,
+) -> Rect {
     let content = panel(scene, rect, theme.panel_compact());
     let body_style = theme.body_style();
     let row_height = body_style.line_height_px + 8.0;
+
+    let query_height = if query.is_some() { row_height } else { 0.0 };
+    if let Some(query) = query {
+        label(
+            scene,
+            Rect::new(
+                Point::new(content.origin.x + 8.0, content.origin.y + 4.0),
+                Size::new((content.size.width - 16.0).max(0.0), body_style.line_height_px),
+            ),
+            query,
+            body_style,
+        );
+    }
 
     for (index, row) in rows.iter().enumerate() {
         let row_rect = Rect::new(
             Point::new(
                 content.origin.x,
-                content.origin.y + row_height * index as f32,
+                content.origin.y + query_height + row_height * index as f32,
             ),
             Size::new(content.size.width, row_height),
         );
@@ -85,21 +118,32 @@ pub fn menu_rows(scene: &mut Scene, rect: Rect, rows: &[MenuRow], theme: &WgpuTh
         } else {
             body_style.color
         };
-        let text = if row.committed {
-            format!("\u{2713} {}", row.label)
-        } else {
-            row.label.to_string()
-        };
+
+        if row.committed {
+            scene.quad(Quad {
+                rect: Rect::new(
+                    Point::new(
+                        row_rect.origin.x + 2.0,
+                        row_rect.origin.y + (row_height - COMMITTED_MARKER_SIDE) / 2.0,
+                    ),
+                    Size::new(COMMITTED_MARKER_SIDE, COMMITTED_MARKER_SIDE),
+                ),
+                fill: color,
+                corner_radii: CornerRadii::all(COMMITTED_MARKER_SIDE / 2.0),
+                stroke: None,
+            });
+        }
+
         label(
             scene,
             Rect::new(
-                Point::new(row_rect.origin.x + 8.0, row_rect.origin.y + 4.0),
+                Point::new(row_rect.origin.x + 12.0, row_rect.origin.y + 4.0),
                 Size::new(
-                    (row_rect.size.width - 16.0).max(0.0),
+                    (row_rect.size.width - 20.0).max(0.0),
                     body_style.line_height_px,
                 ),
             ),
-            text,
+            row.label,
             crate::types::TextStyle {
                 color,
                 ..body_style
@@ -109,7 +153,10 @@ pub fn menu_rows(scene: &mut Scene, rect: Rect, rows: &[MenuRow], theme: &WgpuTh
 
     Rect::new(
         content.origin,
-        Size::new(content.size.width, row_height * rows.len() as f32),
+        Size::new(
+            content.size.width,
+            query_height + row_height * rows.len() as f32,
+        ),
     )
 }
 
@@ -150,7 +197,7 @@ mod tests {
         let theme = WgpuTheme::default();
         let mut scene = Scene::new(Size::new(400.0, 300.0));
         let rows = rows();
-        menu_rows(&mut scene, rect(), &rows, &theme);
+        menu_rows(&mut scene, rect(), None, &rows, &theme);
 
         let text_count = scene
             .primitives
@@ -168,7 +215,7 @@ mod tests {
     fn highlighted_row_gets_an_accent_quad_behind_it() {
         let theme = WgpuTheme::default();
         let mut scene = Scene::new(Size::new(400.0, 300.0));
-        menu_rows(&mut scene, rect(), &rows(), &theme);
+        menu_rows(&mut scene, rect(), None, &rows(), &theme);
 
         let accent_quads = scene
             .primitives
@@ -199,7 +246,7 @@ mod tests {
                 committed: false,
             },
         ];
-        menu_rows(&mut scene, rect(), &rows, &theme);
+        menu_rows(&mut scene, rect(), None, &rows, &theme);
 
         let colors: Vec<_> = scene
             .primitives
@@ -224,31 +271,77 @@ mod tests {
     }
 
     #[test]
-    fn committed_row_label_carries_the_checkmark_marker() {
+    fn committed_row_gets_a_small_marker_quad_distinct_from_the_highlight_fill() {
         let theme = WgpuTheme::default();
         let mut scene = Scene::new(Size::new(400.0, 300.0));
-        let rows = vec![MenuRow {
-            label: "Large",
-            disabled: false,
-            highlighted: false,
-            committed: true,
-        }];
-        menu_rows(&mut scene, rect(), &rows, &theme);
+        let rows = vec![
+            MenuRow {
+                label: "Not committed",
+                disabled: false,
+                highlighted: false,
+                committed: false,
+            },
+            MenuRow {
+                label: "Large",
+                disabled: false,
+                highlighted: false,
+                committed: true,
+            },
+        ];
+        menu_rows(&mut scene, rect(), None, &rows, &theme);
 
-        let text = scene.primitives.iter().find_map(|p| match p {
-            Primitive::Text(t) => Some(t.content.clone()),
-            _ => None,
-        });
-        assert_eq!(text, Some("\u{2713} Large".to_string()));
+        // Label text is never mutated by `committed` — the marker is its
+        // own primitive (#271 review: a `✓` glyph would silently fall
+        // back to the bitmap lane's unrelated hollow-box placeholder).
+        let labels: Vec<_> = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Text(t) => Some(t.content.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, vec!["Not committed".to_string(), "Large".to_string()]);
+
+        let marker_quads = scene
+            .primitives
+            .iter()
+            .filter(|p| {
+                matches!(p, Primitive::Quad(q) if q.rect.size.width == COMMITTED_MARKER_SIDE)
+            })
+            .count();
+        assert_eq!(
+            marker_quads, 1,
+            "exactly the one committed row gets the small marker quad"
+        );
+    }
+
+    #[test]
+    fn query_line_paints_above_the_rows_and_grows_the_returned_rect() {
+        let theme = WgpuTheme::default();
+        let mut without_scene = Scene::new(Size::new(400.0, 300.0));
+        let without = menu_rows(&mut without_scene, rect(), None, &rows(), &theme);
+
+        let mut with_scene = Scene::new(Size::new(400.0, 300.0));
+        let with = menu_rows(&mut with_scene, rect(), Some("ap"), &rows(), &theme);
+
+        assert!(
+            with.size.height > without.size.height,
+            "the query line adds its own row of height on top of the menu rows"
+        );
+        assert!(with_scene.primitives.iter().any(|p| matches!(
+            p,
+            Primitive::Text(t) if t.content == "ap"
+        )));
     }
 
     #[test]
     fn returned_rect_height_grows_with_the_row_count() {
         let theme = WgpuTheme::default();
         let mut one_row_scene = Scene::new(Size::new(400.0, 300.0));
-        let one = menu_rows(&mut one_row_scene, rect(), &rows()[..1], &theme);
+        let one = menu_rows(&mut one_row_scene, rect(), None, &rows()[..1], &theme);
         let mut three_row_scene = Scene::new(Size::new(400.0, 300.0));
-        let three = menu_rows(&mut three_row_scene, rect(), &rows(), &theme);
+        let three = menu_rows(&mut three_row_scene, rect(), None, &rows(), &theme);
         assert!(three.size.height > one.size.height);
     }
 }
