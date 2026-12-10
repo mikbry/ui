@@ -144,8 +144,8 @@ use crate::components::{
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
 use crate::theme::{
-    ButtonSize, ButtonVariant as ThemeButtonVariant, InputStyle, TextVariant as ThemeTextVariant,
-    WgpuTheme,
+    ButtonSize, ButtonStyle, ButtonVariant as ThemeButtonVariant, InputStyle,
+    TextVariant as ThemeTextVariant, WgpuTheme,
 };
 use crate::types::{
     Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
@@ -1271,7 +1271,7 @@ fn walk_app_tree_inner(
             viewport_width: options.viewport.width,
             cursor_y: 0.0,
             content_x: 0.0,
-            current_foreground: options.theme.body_style().color,
+            current_foreground: seed_ambient_foreground(&options.theme),
             // #506 review round 6: prefer the caller's own
             // `root_backdrop` — the real, concretely-known color behind
             // the whole tree (see that field's own doc comment for why
@@ -1279,10 +1279,7 @@ fn walk_app_tree_inner(
             // back to the `tokens.surface` guess (round 5's own seed,
             // forced opaque: nothing sits further behind the root) when
             // the caller doesn't know it.
-            current_background: options.root_backdrop.unwrap_or(Color {
-                a: 1.0,
-                ..options.theme.tokens.surface
-            }),
+            current_background: seed_ambient_background(&options.theme, options.root_backdrop),
             text_system: options.text_system,
             scroll_offsets: &clamped_scroll_offsets,
             scroll_content_lens: &scroll_content_lens,
@@ -1609,6 +1606,61 @@ fn walk_node(
     Ok(())
 }
 
+/// Seeds [`WgpuRenderCtx::current_foreground`] for the whole walk (#589) —
+/// the exact value [`walk_app_tree`]'s own `WgpuRenderCtx` construction uses
+/// (`options.theme.body_style().color`), pulled out so
+/// `crate::conformance`'s ancestor-aware snapshot builder seeds its own
+/// ambient-foreground stack identically rather than re-deriving it by hand.
+pub(crate) fn seed_ambient_foreground(theme: &WgpuTheme) -> Color {
+    theme.body_style().color
+}
+
+/// Seeds [`WgpuRenderCtx::current_background`] for the whole walk (#589) —
+/// the exact fallback [`walk_app_tree`]'s own `WgpuRenderCtx` construction
+/// uses when the caller passes no [`WalkOptions::root_backdrop`] (`None`
+/// falls back to `theme.tokens.surface`, forced opaque: nothing sits
+/// further behind the root). Pulled out for the same reason as
+/// [`seed_ambient_foreground`].
+pub(crate) fn seed_ambient_background(theme: &WgpuTheme, root_backdrop: Option<Color>) -> Color {
+    root_backdrop.unwrap_or(Color {
+        a: 1.0,
+        ..theme.tokens.surface
+    })
+}
+
+/// `render_view`'s own `text-*` ambient-foreground cascade (#589), pulled
+/// out so `crate::conformance`'s ancestor-aware snapshot builder can push
+/// the same ambient update its own `View` nodes encounter, rather than a
+/// second copy that could drift from this one. A `View` with no `text-*`
+/// class of its own is fully transparent to foreground inheritance — its
+/// children see straight through to whatever `inherited` already carries.
+pub(crate) fn view_ambient_foreground(
+    resolved: &ResolvedStyle,
+    theme: &WgpuTheme,
+    inherited: Color,
+) -> Color {
+    resolved
+        .foreground
+        .map_or(inherited, |role| color_role_foreground(role, theme))
+}
+
+/// `render_view`'s own `bg-*` ambient-background cascade (#589) — see
+/// [`view_ambient_foreground`]'s doc for why this is pulled out. Only a
+/// `View` that actually paints a background quad changes the ambient
+/// backdrop its children (and any disabled descendant dimming against it)
+/// see; one with no `style.background` is fully transparent.
+pub(crate) fn view_ambient_background(
+    resolved: &ResolvedStyle,
+    theme: &WgpuTheme,
+    inherited: Color,
+    blend_space: BlendSpace,
+) -> Color {
+    match resolved.background {
+        Some(role) => composite_over(color_role_fill(role, theme), inherited, blend_space),
+        None => inherited,
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // #287 added `layout`/`rect`; every argument is load-bearing walk state, same escape hatch as `components::dot`/`components::button`.
 fn render_view(
     tree: &AppTree,
@@ -1658,9 +1710,7 @@ fn render_view(
     // that set no color of their own — the same inheritance `mikui-web`
     // gets for free from CSS.
     let saved_foreground = ctx.current_foreground;
-    if let Some(role) = style.foreground {
-        ctx.current_foreground = color_role_foreground(role, ctx.theme);
-    }
+    ctx.current_foreground = view_ambient_foreground(style, ctx.theme, ctx.current_foreground);
 
     // #506 review round 5: a disabled `Button` inside a `bg-*` `View`
     // dims toward that fill, same reasoning as `render_card` above — only
@@ -1668,10 +1718,8 @@ fn render_view(
     // with no `style.background` is fully transparent, so its children
     // see straight through to whatever's already inherited.
     let saved_background = ctx.current_background;
-    if let Some(role) = style.background {
-        let fill = color_role_fill(role, ctx.theme);
-        ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
-    }
+    ctx.current_background =
+        view_ambient_background(style, ctx.theme, ctx.current_background, ctx.blend_space);
 
     walk_children(
         tree,
@@ -1693,6 +1741,32 @@ fn render_view(
     });
 
     Ok(())
+}
+
+/// `render_card`'s own unconditional ambient-foreground cascade (#589),
+/// pulled out the same way [`view_ambient_foreground`] is — unlike a
+/// `View`, a `Card` always resolves its children's inherited foreground
+/// (defaulting to `theme.tokens.surface_foreground` with no `text-*` class
+/// of its own), never passing the parent's `inherited` value straight
+/// through.
+pub(crate) fn card_ambient_foreground(resolved: &ResolvedStyle, theme: &WgpuTheme) -> Color {
+    resolved
+        .foreground
+        .map_or(theme.tokens.surface_foreground, |role| {
+            color_role_foreground(role, theme)
+        })
+}
+
+/// `render_card`'s own unconditional ambient-background cascade (#589) —
+/// see [`card_ambient_foreground`]'s doc. A `Card` always paints
+/// `theme.tokens.card_fill`, so (unlike [`view_ambient_background`]) this
+/// has no "transparent, pass `inherited` straight through" branch.
+pub(crate) fn card_ambient_background(
+    theme: &WgpuTheme,
+    inherited: Color,
+    blend_space: BlendSpace,
+) -> Color {
+    composite_over(theme.tokens.card_fill, inherited, blend_space)
 }
 
 /// Renders [`mikui_runtime::NodeKind::Card`] (#270): `mikui-wgpu` as a
@@ -1733,12 +1807,7 @@ fn render_card(
     // cascades `text-card-foreground` to descendants that set no color of
     // their own (see `render_view`).
     let saved_foreground = ctx.current_foreground;
-    ctx.current_foreground = node
-        .resolved
-        .foreground
-        .map_or(ctx.theme.tokens.surface_foreground, |role| {
-            color_role_foreground(role, ctx.theme)
-        });
+    ctx.current_foreground = card_ambient_foreground(&node.resolved, ctx.theme);
 
     // #506 review round 5: a disabled `Button` inside this `Card` dims
     // toward the card's own fill, not the page behind it — composited
@@ -1746,11 +1815,8 @@ fn render_card(
     // `card_fill` itself is translucent in the default dark theme (#506
     // review round 3's own lesson, one level up the tree).
     let saved_background = ctx.current_background;
-    ctx.current_background = composite_over(
-        ctx.theme.tokens.card_fill,
-        ctx.current_background,
-        ctx.blend_space,
-    );
+    ctx.current_background =
+        card_ambient_background(ctx.theme, ctx.current_background, ctx.blend_space);
 
     walk_children(
         tree,
@@ -2217,6 +2283,24 @@ fn rounded_corner_inset(edge_dist: f32, corner_radius: f32) -> f32 {
     r - (r * r - (r - y) * (r - y)).max(0.0).sqrt()
 }
 
+/// A `Text` node's own `text-*` class (e.g. `text-foreground`) wins; absent
+/// one, it inherits the nearest ancestor `View`/`Card`'s foreground role
+/// (set in `render_view`/`render_card`), falling back to whatever the
+/// ambient cascade itself seeded (`inherited`). Promoted out of
+/// `render_text` (#589) so `crate::conformance`'s ancestor-aware snapshot
+/// builder resolves a `Text` node's color through the exact same function —
+/// one source of truth, not a second copy that could drift from it.
+pub(crate) fn resolve_text_color(
+    style: &ResolvedStyle,
+    theme: &WgpuTheme,
+    inherited: Color,
+) -> Color {
+    match style.foreground {
+        Some(role) => color_role_foreground(role, theme),
+        None => inherited,
+    }
+}
+
 fn render_text(
     node: &mikui_runtime::Node,
     text: &mikui_runtime::TextProps,
@@ -2230,13 +2314,7 @@ fn render_text(
     let line_height = leading_none_line_height_px(font_size, style);
 
     let body_style = ctx.theme.body_style();
-    // The node's own `text-*` class (e.g. `text-foreground`) wins; absent
-    // one, it inherits the nearest ancestor `View`'s foreground role (set
-    // in `render_view`), falling back to the theme's default body color.
-    let color = match style.foreground {
-        Some(role) => color_role_foreground(role, ctx.theme),
-        None => ctx.current_foreground,
-    };
+    let color = resolve_text_color(style, ctx.theme, ctx.current_foreground);
 
     let align = if style.text_center {
         TextAlign::Center
@@ -2369,33 +2447,55 @@ fn render_text_borders(ctx: &mut WgpuRenderCtx<'_>, style: &ResolvedStyle, rect:
     }
 }
 
-/// Renders [`mikui_runtime::NodeKind::Button`]. `button.disabled`,
-/// `ctx.armed_node` (#366), and `ctx.hovered_node` (#294) each may pick a
-/// `ResolvedStyle`-carried color override — or, for armed/hover with no
-/// override, the style's own `active_*` tokens — for this node's
-/// fill/stroke/label. Precedence, highest first: disabled; then, while
-/// armed and/or hovered, a class-declared `active:`/`hover:` override
-/// resolved **per color channel** (background, foreground independently)
-/// — `active:` (while armed) wins a channel over `hover:` (while hovered)
-/// per #359 review, matching Tailwind's cascade, and a press always
-/// implies hover (#366) so without per-channel precedence `active:` could
-/// never actually apply to a button that also declares `hover:`; a
-/// channel neither declares falls back to the generic `active_*` token —
-/// plain idle only when neither armed nor hovered at all. See
-/// [`mikui_runtime::style`]'s module docs ("Backend wiring of state
-/// variants") for how `ctx.hovered_node`/`ctx.armed_node` get here in the
-/// first place (`WgpuApp`'s real pointer hover/press tracking, threaded
-/// through [`WalkOptions::hovered_node`]/[`WalkOptions::armed_node`]).
-fn render_button(
-    node: &mikui_runtime::Node,
-    button: &mikui_runtime::ButtonProps,
-    ctx: &mut WgpuRenderCtx<'_>,
-    rect: Rect,
-    layouts: &mut Vec<NodeLayout>,
-) {
-    let theme = ctx.theme;
-    let variant = map_button_variant(button.variant);
-    let style = theme.button_style(variant, ButtonSize::Default);
+/// What a particular [`mikui_runtime::NodeKind::Button`] sees of the state
+/// [`resolve_button_colors`] needs: the node's own class-resolved
+/// `ResolvedStyle`, `disabled`, and whether the real pointer currently
+/// hovers/arms it (#589) — bundled into one struct rather than five loose
+/// arguments (`clippy::too_many_arguments`), and so a second caller
+/// (`crate::conformance`'s snapshot builder) can build one without reaching
+/// into a live [`WgpuRenderCtx`] it doesn't have.
+pub(crate) struct ButtonColorInput<'a> {
+    pub resolved: &'a ResolvedStyle,
+    pub disabled: bool,
+    pub hovered: bool,
+    pub armed: bool,
+    pub backdrop: Color,
+    pub blend_space: BlendSpace,
+}
+
+/// Resolves a [`mikui_runtime::NodeKind::Button`]'s fill/stroke/label for
+/// the current frame (#589, promoted from `render_button`'s own inline
+/// logic so `crate::conformance`'s ancestor-aware snapshot builder can
+/// compute the exact same colors `render_button` paints — one source of
+/// truth, not a second copy that could drift from it per the #577 "known
+/// gaps" discipline). `input.disabled`, `input.armed` (#366), and
+/// `input.hovered` (#294) each may pick a `ResolvedStyle`-carried color
+/// override — or, for armed/hover with no override, the style's own
+/// `active_*` tokens — for this node's fill/stroke/label. Precedence,
+/// highest first: disabled; then, while armed and/or hovered, a
+/// class-declared `active:`/`hover:` override resolved **per color
+/// channel** (background, foreground independently) — `active:` (while
+/// armed) wins a channel over `hover:` (while hovered) per #359 review,
+/// matching Tailwind's cascade, and a press always implies hover (#366) so
+/// without per-channel precedence `active:` could never actually apply to a
+/// button that also declares `hover:`; a channel neither declares falls
+/// back to the generic `active_*` token — plain idle only when neither
+/// armed nor hovered at all. See [`mikui_runtime::style`]'s module docs
+/// ("Backend wiring of state variants") for how a real render's
+/// `hovered`/`armed` get here in the first place (`WgpuApp`'s real pointer
+/// hover/press tracking, threaded through
+/// [`WalkOptions::hovered_node`]/[`WalkOptions::armed_node`]). Returns the
+/// `(variant, size)`-resolved [`ButtonStyle`] alongside the three resolved
+/// colors so a caller never has to call [`WgpuTheme::button_style`] a
+/// second time (and risk passing a different `(variant, size)` than the one
+/// these colors were actually resolved against).
+pub(crate) fn resolve_button_colors(
+    theme: &WgpuTheme,
+    variant: ThemeButtonVariant,
+    size: ButtonSize,
+    input: ButtonColorInput<'_>,
+) -> (ButtonStyle, Color, Color, Color) {
+    let style = theme.button_style(variant, size);
 
     // #245: a disabled button dims fill/stroke/label by the exact same
     // sRGB-correct `disabled_dim` helper `components::button::button_with`
@@ -2412,8 +2512,8 @@ fn render_button(
     // invariant). `StateStyle` carries no border role, so `stroke_color`
     // is always the dimmed idle stroke, override or not — same as hover's
     // treatment below leaves the border alone.
-    let armed_here = ctx.armed_node == Some(node.id);
-    let hovered_here = ctx.hovered_node == Some(node.id);
+    let armed_here = input.armed;
+    let hovered_here = input.hovered;
     // #359 review: `active:` (while armed) and `hover:` (while hovered)
     // must resolve *per color channel* (background, foreground
     // independently), never as two competing all-or-nothing override
@@ -2423,42 +2523,29 @@ fn render_button(
     // the unrelated `hover:bg-accent` background the instant the button
     // is armed, even though `active:` never said anything about
     // background.
-    let active_pair = armed_here.then(|| node.resolved.active_colors()).flatten();
-    let hover_pair = hovered_here.then(|| node.resolved.hover_colors()).flatten();
+    let active_pair = armed_here.then(|| input.resolved.active_colors()).flatten();
+    let hover_pair = hovered_here
+        .then(|| input.resolved.hover_colors())
+        .flatten();
 
-    // #245: a disabled button dims fill/stroke/label by the exact same
-    // sRGB-correct `disabled_dim` helper `components::button::button_with`
-    // applies (#506), and — below — retains an inert silhouette to block
-    // controls painted underneath. Only enabled buttons get the expanded
-    // touch-target strips.
-    //
-    // #294: a `disabled:*` class override (`ResolvedStyle::disabled_colors`)
-    // picks the fill/label *role* in place of the button's own idle
-    // fill/label — `mikui-console`'s `button_styled_content` mirrors this —
-    // but `disabled_dim` still dims whatever color results, so a
-    // disabled button stays visually distinct from its enabled look even
-    // when the class string authors a disabled-specific color (#245's
-    // invariant). `StateStyle` carries no border role, so `stroke_color`
-    // is always the dimmed idle stroke, override or not — same as hover's
-    // treatment below leaves the border alone.
-    let (fill, stroke_color, label_color) = if button.disabled {
-        let (bg_override, fg_override) = node.resolved.disabled_colors().unwrap_or((None, None));
+    let (fill, stroke_color, label_color) = if input.disabled {
+        let (bg_override, fg_override) = input.resolved.disabled_colors().unwrap_or((None, None));
         // #506 review round 5: `disabled_dim` reproduces CSS group
         // opacity (see its own doc comment), override or not, with no
-        // per-variant precomputation. `ctx.current_background` — not
+        // per-variant precomputation. `input.backdrop` — not
         // `style.disabled_backdrop`'s theme-level guess — is the button's
         // real ambient backdrop: the nearest ancestor `Card`/`bg-*` fill,
         // or the page itself with neither. The border/label paint on top
         // of the *fill*, not directly on that backdrop, so they resolve
         // against the fill's own real composited appearance first.
-        let backdrop = ctx.current_background;
+        let backdrop = input.backdrop;
         let fill_color = bg_override.map_or(style.idle_fill, |role| color_role_fill(role, theme));
         let label = fg_override.map_or(style.idle_label, |role| color_role_foreground(role, theme));
-        let visible_fill = composite_over(fill_color, backdrop, ctx.blend_space);
+        let visible_fill = composite_over(fill_color, backdrop, input.blend_space);
         (
-            disabled_dim(fill_color, backdrop, backdrop, ctx.blend_space),
-            disabled_dim(style.idle_stroke, visible_fill, backdrop, ctx.blend_space),
-            disabled_dim(label, visible_fill, backdrop, ctx.blend_space),
+            disabled_dim(fill_color, backdrop, backdrop, input.blend_space),
+            disabled_dim(style.idle_stroke, visible_fill, backdrop, input.blend_space),
+            disabled_dim(label, visible_fill, backdrop, input.blend_space),
         )
     } else if active_pair.is_some() || hover_pair.is_some() {
         // #359: at least one of `active:`/`hover:` declared a color for
@@ -2502,6 +2589,34 @@ fn render_button(
     } else {
         (style.idle_fill, style.idle_stroke, style.idle_label)
     };
+
+    (style, fill, stroke_color, label_color)
+}
+
+/// Renders [`mikui_runtime::NodeKind::Button`] — resolves its colors via
+/// [`resolve_button_colors`] (#589), then paints them.
+fn render_button(
+    node: &mikui_runtime::Node,
+    button: &mikui_runtime::ButtonProps,
+    ctx: &mut WgpuRenderCtx<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+) {
+    let theme = ctx.theme;
+    let variant = map_button_variant(button.variant);
+    let (style, fill, stroke_color, label_color) = resolve_button_colors(
+        theme,
+        variant,
+        ButtonSize::Default,
+        ButtonColorInput {
+            resolved: &node.resolved,
+            disabled: button.disabled,
+            hovered: ctx.hovered_node == Some(node.id),
+            armed: ctx.armed_node == Some(node.id),
+            backdrop: ctx.current_background,
+            blend_space: ctx.blend_space,
+        },
+    );
 
     let corner_radii = CornerRadii::all(style.corner_radius);
     ctx.scene.quad(Quad {
@@ -2625,16 +2740,39 @@ fn render_button(
 /// class-declared `focus:` override (`ResolvedStyle::focus_colors`) wins
 /// over the theme's own built-in focus look, the same way #294's `hover:`
 /// override wins in `render_button`.
-fn render_text_field(
-    tree: &AppTree,
-    node: &mikui_runtime::Node,
-    field: &mikui_runtime::TextFieldProps,
-    ctx: &mut WgpuRenderCtx<'_>,
-    rect: Rect,
-    layouts: &mut Vec<NodeLayout>,
-) {
-    let theme = ctx.theme;
-    let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
+/// What [`resolve_text_field_style`] needs about a particular
+/// [`mikui_runtime::NodeKind::TextField`] and the frame it's painting into
+/// (#589) — bundled for the same `clippy::too_many_arguments` reason as
+/// [`ButtonColorInput`]. `focused` is the caller's own
+/// `!disabled && tree.focused_text_field() == Some(node.id)` check (#312) —
+/// deliberately *not* resolved inside this struct/function, since that
+/// needs a live `&AppTree` + this node's id, which a context-free pure
+/// resolver has no business reaching for; both `render_text_field` and
+/// `crate::conformance`'s snapshot builder compute it the identical way at
+/// their own call site instead.
+pub(crate) struct TextFieldStyleInput<'a> {
+    pub resolved: &'a ResolvedStyle,
+    pub invalid: bool,
+    pub disabled: bool,
+    pub focused: bool,
+    pub viewport_width: f32,
+    pub blend_space: BlendSpace,
+    pub backdrop: Color,
+    /// Mirrors [`WalkOptions::focus_ring_fade_delta`] — `1.0` (fully
+    /// focused chrome, no lerp) is the correct value for any caller with no
+    /// live fade timer of its own, same as that field's own doc comment.
+    pub focus_ring_fade_delta: f32,
+}
+
+/// Resolves a [`mikui_runtime::NodeKind::TextField`]'s full chrome
+/// (fill/stroke/text/caret color, corner radius, text style) for the
+/// current frame (#589, promoted from `render_text_field`'s own inline
+/// logic for the same "one source of truth" reason as
+/// [`resolve_button_colors`]).
+pub(crate) fn resolve_text_field_style(
+    theme: &WgpuTheme,
+    input: TextFieldStyleInput<'_>,
+) -> InputStyle {
     // #437: resolved against the real viewport width this frame is laying
     // out against, not always the desktop (`md:text-sm`) branch — matching
     // whatever width `WgpuLeafMeasure::measure_text_field` reserved this
@@ -2642,26 +2780,26 @@ fn render_text_field(
     // #546: the idle fill's correct alpha depends on which `BlendSpace`
     // this frame's actual render target composites in, *and* on the real
     // backdrop this field paints on top of (`input_resolve`'s own doc
-    // comment) — `ctx.blend_space` is this walk's real answer
+    // comment) — `input.blend_space` is this walk's real answer
     // (`WalkOptions::blend_space`, threaded from `EmbeddedRenderer::
-    // color_space` on the browser-canvas path), and `ctx.current_background`
-    // is the real ambient ancestor fill (bare page, or a `Card`'s own fill
+    // color_space` on the browser-canvas path), and `input.backdrop` is
+    // the real ambient ancestor fill (bare page, or a `Card`'s own fill
     // when this field is nested in one — the same cascade
     // `render_card`/`render_view` already maintain for disabled-dimming,
     // #506). Neither is always `BlendSpace::Linear`/`tokens.surface`.
-    let backdrop = ctx.current_background;
-    let (idle_style, active_style) = if field.invalid {
+    let backdrop = input.backdrop;
+    let (idle_style, active_style) = if input.invalid {
         (
             theme.input_invalid_for_viewport_and_blend_space(
                 false,
-                ctx.viewport_width,
-                ctx.blend_space,
+                input.viewport_width,
+                input.blend_space,
                 backdrop,
             ),
             theme.input_invalid_for_viewport_and_blend_space(
                 true,
-                ctx.viewport_width,
-                ctx.blend_space,
+                input.viewport_width,
+                input.blend_space,
                 backdrop,
             ),
         )
@@ -2669,14 +2807,14 @@ fn render_text_field(
         (
             theme.input_for_viewport_and_blend_space(
                 false,
-                ctx.viewport_width,
-                ctx.blend_space,
+                input.viewport_width,
+                input.blend_space,
                 backdrop,
             ),
             theme.input_for_viewport_and_blend_space(
                 true,
-                ctx.viewport_width,
-                ctx.blend_space,
+                input.viewport_width,
+                input.blend_space,
                 backdrop,
             ),
         )
@@ -2684,7 +2822,7 @@ fn render_text_field(
     // #457: fade the ring/stroke color from idle to focused chrome over
     // the shared text-field focus-ring fade — the second, oneshot,
     // non-boolean consumer of `mikui_runtime::animation`'s #425
-    // primitive — instead of snapping instantly. `ctx.focus_ring_fade_delta`
+    // primitive — instead of snapping instantly. `input.focus_ring_fade_delta`
     // is the host's own elapsed-based mix factor: `0.0` right as focus
     // lands, `1.0` once the fade completes (or for a host with no live
     // fade timer of its own — see `WgpuApp::rebuild_scene_from_tree`'s
@@ -2695,11 +2833,11 @@ fn render_text_field(
     // invalid field's `idle_style.stroke`/`active_style.stroke` are the
     // same `destructive` token either way (`WgpuTheme::input_invalid`),
     // so this lerp is a no-op there — the destructive ring never fades.
-    let base_style = if focused {
+    let base_style = if input.focused {
         InputStyle {
             stroke: idle_style
                 .stroke
-                .lerp(active_style.stroke, ctx.focus_ring_fade_delta),
+                .lerp(active_style.stroke, input.focus_ring_fade_delta),
             ..active_style
         }
     } else {
@@ -2708,11 +2846,13 @@ fn render_text_field(
     // #359: while focused, a class-declared `focus:` override picks the
     // fill/text-color *role* in place of the theme's own built-in focus
     // look — mirroring how #294's `hover:` override wins over
-    // `render_button`'s built-in hover look. `node.resolved.focus_colors()`
+    // `render_button`'s built-in hover look. `input.resolved.focus_colors()`
     // is `None` unless the class string carried a `focus:` token, so an
     // unstyled field keeps exactly `theme.input(true)`'s look, unchanged.
-    let base_style = if let Some((bg_override, fg_override)) =
-        focused.then(|| node.resolved.focus_colors()).flatten()
+    let base_style = if let Some((bg_override, fg_override)) = input
+        .focused
+        .then(|| input.resolved.focus_colors())
+        .flatten()
     {
         InputStyle {
             fill: bg_override.map_or(base_style.fill, |role| color_role_fill(role, theme)),
@@ -2724,7 +2864,7 @@ fn render_text_field(
     } else {
         base_style
     };
-    let style = if field.disabled {
+    if input.disabled {
         InputStyle {
             fill: base_style.fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
             stroke: base_style.stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
@@ -2734,7 +2874,47 @@ fn render_text_field(
         }
     } else {
         base_style
-    };
+    }
+}
+
+/// A `TextField`'s placeholder color (#589, promoted from
+/// `render_text_field`'s own inline logic for the same reason as
+/// [`resolve_text_field_style`]): the theme's `muted_foreground`, dimmed by
+/// [`DISABLED_ALPHA_FACTOR`] while disabled.
+pub(crate) fn resolve_text_field_placeholder_color(theme: &WgpuTheme, disabled: bool) -> Color {
+    if disabled {
+        theme
+            .tokens
+            .muted_foreground
+            .multiply_alpha(DISABLED_ALPHA_FACTOR)
+    } else {
+        theme.tokens.muted_foreground
+    }
+}
+
+fn render_text_field(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    field: &mikui_runtime::TextFieldProps,
+    ctx: &mut WgpuRenderCtx<'_>,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+) {
+    let theme = ctx.theme;
+    let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
+    let style = resolve_text_field_style(
+        theme,
+        TextFieldStyleInput {
+            resolved: &node.resolved,
+            invalid: field.invalid,
+            disabled: field.disabled,
+            focused,
+            viewport_width: ctx.viewport_width,
+            blend_space: ctx.blend_space,
+            backdrop: ctx.current_background,
+            focus_ring_fade_delta: ctx.focus_ring_fade_delta,
+        },
+    );
 
     let state =
         crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
@@ -2794,14 +2974,7 @@ fn render_text_field(
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
     if field.value.is_empty() && !field.placeholder.is_empty() {
-        let muted = if field.disabled {
-            theme
-                .tokens
-                .muted_foreground
-                .multiply_alpha(DISABLED_ALPHA_FACTOR)
-        } else {
-            theme.tokens.muted_foreground
-        };
+        let muted = resolve_text_field_placeholder_color(theme, field.disabled);
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
             color: muted,

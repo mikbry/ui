@@ -1,4 +1,4 @@
-//! Headless parity/conformance snapshot (#577).
+//! Headless parity/conformance snapshot (#577, extended by #589).
 //!
 //! `mikui_runtime::snapshot::TreeSnapshot` has no computed layout and no
 //! resolved theme values — it can't, since `mikui-layout` and `mikui-wgpu`
@@ -10,55 +10,179 @@
 //! bitmap glyph metrics, real font ids — rather than a second, possibly
 //! disagreeing measurer) — proved GPU-free and theme/measurer-compatible by
 //! `crates/wgpu/tests/mikui_layout_interop.rs` — and attaches the result to
-//! a [`TreeSnapshot`] via [`TreeSnapshot::for_each_node_mut`], so this runs
-//! in a plain `cargo test`/CI process: no GPU adapter, no live window,
-//! deterministic.
+//! a [`TreeSnapshot`], so this runs in a plain `cargo test`/CI process: no
+//! GPU adapter, no live window, deterministic.
 //!
-//! ## Scope: no live interaction state, no ambient ancestor state
+//! ## Ancestor-aware theme resolution (#589)
 //!
-//! Layout is attached for every node — `compute_layout` already produces a
-//! rect for the whole tree, not component-by-component. Theme values are
-//! *not*: `render_button`/`render_text_field`/`render_text` each resolve
-//! their final paint color against live interaction state this builder has
-//! none of (`hover:`/`active:`/`focus:` class overrides driven by a real
-//! pointer/keyboard signal) or ambient ancestor state only a real walk
-//! tracks (`Text`'s foreground inheritance from an ancestor `Card`/`bg-*`
-//! fill, a disabled `Button`'s dim-against-backdrop compositing). See
-//! `crate::walker`'s `render_button` doc comment for exactly how much state
-//! that resolution needs. Reimplementing it here, from a flat per-node
-//! callback with no ancestor/live-state context, risks exactly the
-//! "two copies that can drift" bug class #577 exists to catch, so this
-//! ships only what needs neither:
+//! #577 shipped a *flat* per-node callback ([`TreeSnapshot::for_each_node_mut`])
+//! with no ambient-ancestor or live-interaction-state context, so it
+//! deliberately scoped to only the theme values that need neither. #589
+//! replaces that flat callback with a real depth-first descent — mirroring
+//! `crate::walker::walk_app_tree`'s own `WgpuRenderCtx::current_foreground`/
+//! `current_background` ambient cascade — so the rest of `conformance.rs`'s
+//! original gap list can close *without* a second, parallel color-resolution
+//! path that could drift from `render_button`/`render_text`/
+//! `render_text_field`'s real one (the "two copies that can drift" bug class
+//! #577 exists to catch): every color below is resolved by calling the exact
+//! same `pub(crate)` functions those `render_*` functions now call too
+//! (`crate::walker::resolve_button_colors`, `resolve_text_color`,
+//! `resolve_text_field_style`, `view_ambient_foreground`/`view_ambient_background`,
+//! `card_ambient_foreground`/`card_ambient_background`).
 //!
-//! - An **enabled** `Button`'s idle (unfocused, unhovered, unpressed)
-//!   fill/border/text color + label font size — purely a function of
-//!   `(variant, size)` via `WgpuTheme::button_style`, through the same
-//!   `map_button_variant` mapping `render_button` itself calls. A
-//!   `disabled` button is left unset entirely (not reported as idle) —
-//!   `render_button`'s disabled look is its idle colors composited/dimmed
-//!   against the ambient backdrop, which this builder cannot see.
-//! - A `Card`'s idle fill/border — `WgpuTheme::card_elevated` takes no
-//!   class/ancestor input at all.
-//! - A `Text` node's font size (not color) — purely a function of
-//!   `(variant, resolved_style)` via the same `text_font_size_px` pure
-//!   function `render_text` calls; `Text`'s *color* depends on ambient
-//!   ancestor foreground, so it's left unset.
+//! What this builder now attaches:
 //!
-//! `TextField` (idle or otherwise), every `hover:`/`active:`/`focus:`
-//! override, and `Text`/`TextField` color are a known gap, tracked as a
-//! follow-up.
+//! - **`Button`** — fill/border/text color + label font size, for *both*
+//!   enabled and disabled buttons. A disabled button's colors are dimmed
+//!   against the tracked ambient backdrop (the nearest ancestor `Card`/
+//!   `bg-*` `View` fill, or the page itself with neither) — exactly
+//!   `render_button`'s own `disabled_dim` branch. An enabled button also
+//!   resolves its `hover:`/`active:` class-override colors, or the
+//!   variant's built-in `active_*` fallback, whenever the caller opts into
+//!   [`ConformanceInteractionState::hovered_node`]/`armed_node` naming this
+//!   node — see "Interaction state" below.
+//! - **`Card`** — fill/border, unchanged from #577: `WgpuTheme::card_elevated`
+//!   takes no class/ancestor input at all.
+//! - **`Text`** — font size (unchanged from #577) *and* color: resolved
+//!   against the node's own `text-*` class if any, else the tracked ambient
+//!   foreground (the nearest ancestor `Card`'s or `bg-*`/`text-*` `View`'s
+//!   cascade, or the theme's default body color with neither) — exactly
+//!   `render_text`'s own inheritance.
+//! - **`TextField`** — fill/border/text/placeholder color + font size,
+//!   idle or `invalid`, dimmed while `disabled`, and reflecting the real
+//!   [`mikui_runtime::AppTree::focused_text_field`] chrome (including a
+//!   `focus:` class override) whenever the tree the caller built actually
+//!   has this field focused — `render_text_field`'s own resolution, called
+//!   verbatim. This needs no opt-in: a `TextField`'s focus is tree state
+//!   (`AppTree::focused_text_field`), not a live pointer/keyboard signal, so
+//!   it's always visible to a headless snapshot that walks the same tree.
+//!
+//! ## Interaction state
+//!
+//! A `Button`'s `hover:`/`active:` class overrides (and the built-in
+//! `active_*` hover/press fallback) resolve against *live* pointer state
+//! (`WalkOptions::hovered_node`/`armed_node`) that only a real host
+//! (`WgpuApp`) tracks — `mikui-runtime`'s `AppTree` carries no such state
+//! itself (unlike `focused_text_field`, above). [`ConformanceInteractionState`]
+//! is the explicit, opt-in way for a caller that *does* have a live
+//! `WgpuApp`/pointer state to hand (or simply wants to compute "what would
+//! this button look like hovered/armed") to supply it; its `Default` is the
+//! honest "no live host" baseline (no node named, `BlendSpace::Linear`,
+//! guessed `tokens.surface` backdrop) — the same fallback
+//! `crate::walker::walk_app_tree` itself uses when a caller passes no
+//! [`crate::walker::WalkOptions::hovered_node`]/`armed_node`/`root_backdrop`.
+//! One state per call: to inspect a button's idle, hovered, *and* armed
+//! theme, call [`conformance_snapshot`] three times with three different
+//! [`ConformanceInteractionState`] values, each diffed against the one
+//! `NodeId` under test — it does not pack multiple simultaneous states into
+//! one [`mikui_runtime::snapshot::ResolvedTheme`].
+//!
+//! `focused_node` (the keyboard Tab-focus cycle target, `WalkOptions::focused_node`)
+//! is deliberately **not** a field here: `render_button` only ever reads it
+//! to paint a focus *ring* (`emit_focus_ring`, outside this crate's own
+//! fill/border/text paint, and with no corresponding
+//! [`mikui_runtime::snapshot::ResolvedTheme`] field to report it through) —
+//! a focused `Button`'s fill/border/text are identical to its idle look.
+//! Adding a parameter that could never change anything this builder reports
+//! would be dead weight, not a capability.
+//!
+//! ## A known, structural limitation: `Custom` renderers
+//!
+//! [`crate::bridge::WgpuRendererRegistry`] lets a caller register its own
+//! paint function for a [`mikui_runtime::snapshot::KindSnapshot::Custom`]
+//! node, with a live `&mut WgpuRenderCtx` — which *could*, in principle,
+//! mutate `current_foreground`/`current_background` for its own children
+//! the same way `render_view`/`render_card` do (this crate's walker has no
+//! guard against it). A headless snapshot never calls that caller-registered
+//! code at all, so it has no way to observe such a mutation — any ambient
+//! state a `Custom` node's own renderer sets is invisible here. This is a
+//! structural property of building a snapshot without a live renderer, not
+//! a gap `conformance_snapshot` could close by tracking more state; no known
+//! caller in this workspace does this today (`examples/showcase-common`'s
+//! own custom-renderer fixtures don't touch ambient state), so it's
+//! documented rather than tracked as a case.
 
-use mikui_layout::{compute_layout, Size as LayoutSize};
-use mikui_runtime::snapshot::{KindSnapshot, LayoutBox, ResolvedTheme, Rgba, TreeSnapshot};
-use mikui_runtime::AppTree;
+use mikui_layout::{compute_layout, LayoutResult, Size as LayoutSize};
+use mikui_runtime::snapshot::{
+    KindSnapshot, LayoutBox, NodeSnapshot, ResolvedTheme, Rgba, TreeSnapshot,
+};
+use mikui_runtime::{AppTree, NodeId};
 
-use crate::theme::ButtonSize;
+use crate::components::BlendSpace;
+use crate::theme::{ButtonSize, WgpuTheme};
 use crate::types::Color;
-use crate::walker::{map_button_variant, text_font_size_px, WgpuLeafMeasure};
+use crate::walker::{
+    card_ambient_background, card_ambient_foreground, map_button_variant, resolve_button_colors,
+    resolve_text_color, resolve_text_field_placeholder_color, resolve_text_field_style,
+    seed_ambient_background, seed_ambient_foreground, text_font_size_px, view_ambient_background,
+    view_ambient_foreground, ButtonColorInput, TextFieldStyleInput, WgpuLeafMeasure,
+};
+
+/// Opt-in live interaction state for [`conformance_snapshot`] (#589) — see
+/// this module's "Interaction state" doc section above for what each field
+/// does and why `focused_node` has no field here. `Default` reproduces the
+/// honest no-live-host baseline `crate::walker::walk_app_tree` itself falls
+/// back to for every field here.
+#[derive(Clone, Copy)]
+pub struct ConformanceInteractionState {
+    /// Mirrors [`crate::walker::WalkOptions::hovered_node`] — the `NodeId`
+    /// a real pointer currently hovers, or `None` for no live host.
+    pub hovered_node: Option<NodeId>,
+    /// Mirrors [`crate::walker::WalkOptions::armed_node`] — the `NodeId`
+    /// [`crate::pointer::PointerState::armed`] currently names, or `None`
+    /// for no live host.
+    pub armed_node: Option<NodeId>,
+    /// Mirrors [`crate::walker::WalkOptions::root_backdrop`] — the real
+    /// color behind the whole tree, if the caller knows it, or `None` to
+    /// fall back to a guessed opaque `tokens.surface` (see that field's own
+    /// doc comment for why there's no honest derivation otherwise).
+    pub root_backdrop: Option<Color>,
+    /// Mirrors [`crate::walker::WalkOptions::blend_space`] — which space a
+    /// disabled-state bake (and the ambient-backdrop cascade feeding it)
+    /// blends in. `BlendSpace::Linear` (this renderer's own native GPU
+    /// blend, ADR 0006) matches every native `WgpuApp` mode and is the
+    /// honest default for a caller with no embedded/web target to match.
+    pub blend_space: BlendSpace,
+}
+
+impl Default for ConformanceInteractionState {
+    fn default() -> Self {
+        Self {
+            hovered_node: None,
+            armed_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        }
+    }
+}
+
+/// The ambient foreground/background cascade threaded down through
+/// [`visit_node`]'s recursion — `crate::conformance`'s own mirror of
+/// [`crate::bridge::WgpuRenderCtx::current_foreground`]/`current_background`.
+struct Ambient {
+    foreground: Color,
+    background: Color,
+}
+
+/// Everything [`visit_node`] needs that doesn't change per-node — bundled
+/// so the recursive call stays a 3-argument function
+/// (`clippy::too_many_arguments`) instead of threading six loose
+/// parameters through every level of recursion.
+struct VisitCtx<'a> {
+    theme: &'a WgpuTheme,
+    viewport_width: f32,
+    layout: &'a LayoutResult,
+    interaction: &'a ConformanceInteractionState,
+    /// [`AppTree::focused_text_field`], resolved once up front — tree
+    /// state, not part of `interaction` (see this module's "Interaction
+    /// state" doc section for why `TextField` focus needs no opt-in at
+    /// all).
+    focused_text_field: Option<NodeId>,
+}
 
 /// Build a [`TreeSnapshot`] of `tree` with every node's computed layout box
-/// attached, plus the theme values this module's docs scope — see there for
-/// exactly which `NodeKind`s/states.
+/// and resolved theme values attached — see this module's doc comment for
+/// exactly which `NodeKind`s/fields, and for what `interaction` opts into.
 ///
 /// `measure` should be the same [`WgpuLeafMeasure`] a real render of `tree`
 /// would use (same `theme`, same font ids) so the layout this attaches
@@ -71,60 +195,157 @@ pub fn conformance_snapshot(
     tree: &AppTree,
     viewport: LayoutSize,
     measure: &WgpuLeafMeasure<'_>,
+    interaction: ConformanceInteractionState,
 ) -> TreeSnapshot {
     let theme = measure.theme;
     let layout = compute_layout(tree, viewport, measure);
 
     let mut snapshot = TreeSnapshot::of(tree);
-    snapshot.for_each_node_mut(&mut |node| {
-        if let Some(rect) = layout.get(node.id) {
-            node.layout = Some(LayoutBox {
-                x: rect.origin.x,
-                y: rect.origin.y,
-                width: rect.size.width,
-                height: rect.size.height,
+    let ctx = VisitCtx {
+        theme,
+        viewport_width: measure.viewport_width,
+        layout: &layout,
+        interaction: &interaction,
+        focused_text_field: tree.focused_text_field(),
+    };
+    let mut ambient = Ambient {
+        foreground: seed_ambient_foreground(theme),
+        background: seed_ambient_background(theme, interaction.root_backdrop),
+    };
+    for node in &mut snapshot.nodes {
+        visit_node(node, &ctx, &mut ambient);
+    }
+    snapshot
+}
+
+/// Depth-first visit of `node` and every descendant (root-first, same order
+/// [`mikui_runtime::snapshot::NodeSnapshot::of`] built the tree in — see
+/// that type's own doc comment) — `crate::conformance`'s own mirror of
+/// `crate::walker::walk_children`/`render_view`/`render_card`'s recursion,
+/// so the ambient foreground/background cascade a disabled `Button`'s
+/// dimming and a `Text`/`TextField`'s color need sees exactly what the real
+/// walk would have seen at this point in the tree.
+fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient) {
+    if let Some(rect) = ctx.layout.get(node.id) {
+        node.layout = Some(LayoutBox {
+            x: rect.origin.x,
+            y: rect.origin.y,
+            width: rect.size.width,
+            height: rect.size.height,
+        });
+    }
+
+    let saved_foreground = ambient.foreground;
+    let saved_background = ambient.background;
+
+    // Ambient cascade: only a `View`/`Card` changes what its children see —
+    // mirrors `render_view`/`render_card` exactly (see this module's own
+    // doc comment on why a `Custom` node's own caller-registered renderer
+    // is the one case this can't see).
+    match &node.kind {
+        KindSnapshot::View => {
+            ambient.foreground =
+                view_ambient_foreground(&node.resolved, ctx.theme, ambient.foreground);
+            ambient.background = view_ambient_background(
+                &node.resolved,
+                ctx.theme,
+                ambient.background,
+                ctx.interaction.blend_space,
+            );
+        }
+        KindSnapshot::Card => {
+            ambient.foreground = card_ambient_foreground(&node.resolved, ctx.theme);
+            ambient.background =
+                card_ambient_background(ctx.theme, ambient.background, ctx.interaction.blend_space);
+        }
+        _ => {}
+    }
+
+    match &node.kind {
+        KindSnapshot::Button {
+            variant, disabled, ..
+        } => {
+            let theme_variant = map_button_variant(*variant);
+            let (style, fill, border, text) = resolve_button_colors(
+                ctx.theme,
+                theme_variant,
+                ButtonSize::Default,
+                ButtonColorInput {
+                    resolved: &node.resolved,
+                    disabled: *disabled,
+                    hovered: ctx.interaction.hovered_node == Some(node.id),
+                    armed: ctx.interaction.armed_node == Some(node.id),
+                    backdrop: saved_background,
+                    blend_space: ctx.interaction.blend_space,
+                },
+            );
+            node.theme = Some(ResolvedTheme {
+                fill: Some(to_rgba(fill)),
+                border: Some(to_rgba(border)),
+                text: Some(to_rgba(text)),
+                placeholder: None,
+                font_size_px: Some(style.label_style.font_size_px),
             });
         }
-        match &node.kind {
-            // A disabled button's real idle look is dimmed/composited
-            // against its ambient backdrop (`render_button`'s `disabled_dim`
-            // branch) — this builder tracks no ancestor state, so it leaves
-            // a disabled button's theme unset rather than reporting its
-            // undimmed colors as if they were what actually paints.
-            KindSnapshot::Button {
-                variant,
-                disabled: false,
-                ..
-            } => {
-                let style = theme.button_style(map_button_variant(*variant), ButtonSize::Default);
-                node.theme = Some(ResolvedTheme {
-                    fill: Some(to_rgba(style.idle_fill)),
-                    border: Some(to_rgba(style.idle_stroke)),
-                    text: Some(to_rgba(style.idle_label)),
-                    font_size_px: Some(style.label_style.font_size_px),
-                });
-            }
-            KindSnapshot::Card => {
-                let style = theme.card_elevated();
-                node.theme = Some(ResolvedTheme {
-                    fill: Some(to_rgba(style.fill)),
-                    border: Some(to_rgba(style.stroke)),
-                    text: None,
-                    font_size_px: None,
-                });
-            }
-            KindSnapshot::Text { variant, .. } => {
-                node.theme = Some(ResolvedTheme {
-                    fill: None,
-                    border: None,
-                    text: None,
-                    font_size_px: Some(text_font_size_px(*variant, &node.resolved)),
-                });
-            }
-            _ => {}
+        KindSnapshot::Card => {
+            let style = ctx.theme.card_elevated();
+            node.theme = Some(ResolvedTheme {
+                fill: Some(to_rgba(style.fill)),
+                border: Some(to_rgba(style.stroke)),
+                text: None,
+                placeholder: None,
+                font_size_px: None,
+            });
         }
-    });
-    snapshot
+        KindSnapshot::Text { variant, .. } => {
+            let color = resolve_text_color(&node.resolved, ctx.theme, saved_foreground);
+            node.theme = Some(ResolvedTheme {
+                fill: None,
+                border: None,
+                text: Some(to_rgba(color)),
+                placeholder: None,
+                font_size_px: Some(text_font_size_px(*variant, &node.resolved)),
+            });
+        }
+        KindSnapshot::TextField {
+            disabled, invalid, ..
+        } => {
+            let focused = !*disabled && ctx.focused_text_field == Some(node.id);
+            let style = resolve_text_field_style(
+                ctx.theme,
+                TextFieldStyleInput {
+                    resolved: &node.resolved,
+                    invalid: *invalid,
+                    disabled: *disabled,
+                    focused,
+                    viewport_width: ctx.viewport_width,
+                    blend_space: ctx.interaction.blend_space,
+                    backdrop: saved_background,
+                    // No live fade timer in a headless snapshot — `1.0` is
+                    // the documented correct default (fully focused chrome,
+                    // no lerp); see `TextFieldStyleInput::focus_ring_fade_delta`.
+                    focus_ring_fade_delta: 1.0,
+                },
+            );
+            node.theme = Some(ResolvedTheme {
+                fill: Some(to_rgba(style.fill)),
+                border: Some(to_rgba(style.stroke)),
+                text: Some(to_rgba(style.text_color)),
+                placeholder: Some(to_rgba(resolve_text_field_placeholder_color(
+                    ctx.theme, *disabled,
+                ))),
+                font_size_px: Some(style.text_style.font_size_px),
+            });
+        }
+        _ => {}
+    }
+
+    for child in &mut node.children {
+        visit_node(child, ctx, ambient);
+    }
+
+    ambient.foreground = saved_foreground;
+    ambient.background = saved_background;
 }
 
 /// `WgpuTheme`'s own [0,1] `f32` channels, rounded to the nearest byte —
@@ -143,11 +364,10 @@ fn to_rgba(color: Color) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mikui_core::components::{Button, Card, Mikui, Text as CoreText, View};
+    use crate::components::DISABLED_ALPHA_FACTOR;
+    use mikui_core::components::{Button, Card, Mikui, Text as CoreText, TextField, View};
     use mikui_core::headless::{ButtonVariant, TextVariant};
     use mikui_text::BitmapTextSystem;
-
-    use crate::theme::WgpuTheme;
 
     fn sample_app() -> Mikui {
         Mikui::new().child(
@@ -156,7 +376,8 @@ mod tests {
                 .child(CoreText::new("miklabs/ui").variant(TextVariant::Heading2))
                 .child(Button::new("GitHub").variant(ButtonVariant::Ghost))
                 .child(Button::new("Disabled").disabled(true))
-                .child(Card::new().class("p-6")),
+                .child(Card::new().class("p-6"))
+                .child(TextField::new("").placeholder("Email")),
         )
     }
 
@@ -180,8 +401,12 @@ mod tests {
         let text_system = BitmapTextSystem::new();
         let theme = WgpuTheme::default();
         let measure = headless_measure(&theme, &text_system);
-        let mut snapshot =
-            conformance_snapshot(app.tree(), LayoutSize::new(800.0, 600.0), &measure);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
 
         let mut with_layout = 0;
         let mut total = 0;
@@ -191,11 +416,11 @@ mod tests {
                 with_layout += 1;
             }
         });
-        // Root + row View + heading Text + 2 Buttons + Card == 6 nodes;
-        // `compute_layout` (per `mikui_layout_interop.rs`) produces a rect
-        // for every non-root node, so exactly 5 carry a layout box.
-        assert_eq!(total, 6);
-        assert_eq!(with_layout, 5);
+        // Root + row View + heading Text + 2 Buttons + Card + TextField ==
+        // 7 nodes; `compute_layout` (per `mikui_layout_interop.rs`) produces
+        // a rect for every non-root node, so exactly 6 carry a layout box.
+        assert_eq!(total, 7);
+        assert_eq!(with_layout, 6);
     }
 
     #[test]
@@ -204,8 +429,12 @@ mod tests {
         let text_system = BitmapTextSystem::new();
         let theme = WgpuTheme::default();
         let measure = headless_measure(&theme, &text_system);
-        let mut snapshot =
-            conformance_snapshot(app.tree(), LayoutSize::new(800.0, 600.0), &measure);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
 
         let expected = theme.button_style(
             map_button_variant(mikui_runtime::ButtonVariant::Ghost),
@@ -230,26 +459,234 @@ mod tests {
     }
 
     #[test]
-    fn conformance_snapshot_leaves_a_disabled_button_theme_unset() {
+    fn conformance_snapshot_dims_a_disabled_buttons_colors_against_the_page_backdrop() {
         let app = sample_app();
         let text_system = BitmapTextSystem::new();
         let theme = WgpuTheme::default();
         let measure = headless_measure(&theme, &text_system);
-        let mut snapshot =
-            conformance_snapshot(app.tree(), LayoutSize::new(800.0, 600.0), &measure);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let style = theme.button_style(
+            map_button_variant(mikui_runtime::ButtonVariant::Primary),
+            ButtonSize::Default,
+        );
+        let backdrop = seed_ambient_background(&theme, None);
+        let expected_fill = crate::components::disabled_dim(
+            style.idle_fill,
+            backdrop,
+            backdrop,
+            BlendSpace::Linear,
+        );
 
         let mut found = None;
         snapshot.for_each_node_mut(&mut |node| {
             if let KindSnapshot::Button { label, .. } = &node.kind {
                 if label == "Disabled" {
-                    found = Some(node.theme);
+                    found = node.theme;
                 }
             }
         });
+        let resolved = found.expect("Disabled button node must have theme attached");
         assert_eq!(
-            found.expect("Disabled button node must be visited"),
-            None,
-            "a disabled button's undimmed idle colors are not what actually paints"
+            resolved.fill,
+            Some(to_rgba(expected_fill)),
+            "a disabled Button's fill must be dimmed against the tracked ambient backdrop, \
+             the same as render_button's own disabled_dim branch"
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_dims_a_disabled_buttons_colors_against_a_card_ancestor_backdrop() {
+        let app = Mikui::new().child(Card::new().child(Button::new("Disabled").disabled(true)));
+        let text_system = BitmapTextSystem::new();
+        // `WgpuTheme::dark()`, not `::default()`/`::light()`: light's own
+        // `card_fill` happens to equal `surface` exactly (both pinned to
+        // the same token), which would make this test pass vacuously —
+        // dark's own 0.92-alpha `card_fill` (the HUD-panel translucency
+        // choice `wgpu_known_gaps` already tracks) genuinely composites
+        // to a different color than the bare page.
+        let theme = WgpuTheme::dark();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let style = theme.button_style(
+            map_button_variant(mikui_runtime::ButtonVariant::Primary),
+            ButtonSize::Default,
+        );
+        let page_backdrop = seed_ambient_background(&theme, None);
+        let card_backdrop = card_ambient_background(&theme, page_backdrop, BlendSpace::Linear);
+        let expected_fill = crate::components::disabled_dim(
+            style.idle_fill,
+            card_backdrop,
+            card_backdrop,
+            BlendSpace::Linear,
+        );
+        let page_only_fill = crate::components::disabled_dim(
+            style.idle_fill,
+            page_backdrop,
+            page_backdrop,
+            BlendSpace::Linear,
+        );
+        assert_ne!(
+            expected_fill, page_only_fill,
+            "the fixture must actually push a different ambient background once nested in \
+             a Card, or the assertion below would pass vacuously even if the Card's own \
+             backdrop were never tracked at all"
+        );
+
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "Disabled" {
+                    found = node.theme;
+                }
+            }
+        });
+        let resolved = found.expect("Disabled button node must have theme attached");
+        assert_eq!(
+            resolved.fill,
+            Some(to_rgba(expected_fill)),
+            "a disabled Button nested inside a Card must dim against the Card's own \
+             tracked ambient backdrop, not the bare page's"
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_restores_ambient_background_after_visiting_a_cards_subtree() {
+        let app = Mikui::new()
+            .child(Card::new().child(CoreText::new("inside")))
+            .child(Button::new("Disabled").disabled(true));
+        let text_system = BitmapTextSystem::new();
+        // dark, not light/default, for the same reason as the Card-nested
+        // test above: light's own card_fill coincides with surface, which
+        // would make the "would leak" assertion below pass vacuously.
+        let theme = WgpuTheme::dark();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let style = theme.button_style(
+            map_button_variant(mikui_runtime::ButtonVariant::Primary),
+            ButtonSize::Default,
+        );
+        let page_backdrop = seed_ambient_background(&theme, None);
+        let expected_fill = crate::components::disabled_dim(
+            style.idle_fill,
+            page_backdrop,
+            page_backdrop,
+            BlendSpace::Linear,
+        );
+        let card_backdrop = card_ambient_background(&theme, page_backdrop, BlendSpace::Linear);
+        let wrong_fill_if_leaked = crate::components::disabled_dim(
+            style.idle_fill,
+            card_backdrop,
+            card_backdrop,
+            BlendSpace::Linear,
+        );
+        assert_ne!(
+            expected_fill, wrong_fill_if_leaked,
+            "the preceding Card sibling must actually push a different ambient background, \
+             or this test couldn't tell a real restoration bug from a passing one"
+        );
+
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "Disabled" {
+                    found = node.theme;
+                }
+            }
+        });
+        let resolved = found.expect("Disabled button node must have theme attached");
+        assert_eq!(
+            resolved.fill,
+            Some(to_rgba(expected_fill)),
+            "visiting the preceding Card's own subtree must not leak its ambient \
+             background into this later sibling — visit_node must restore the ambient \
+             state it saved before recursing into each child"
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_dims_a_disabled_buttons_colors_against_a_custom_srgb_direct_backdrop() {
+        let app = Mikui::new().child(
+            Button::new("Disabled")
+                .variant(ButtonVariant::Destructive)
+                .disabled(true),
+        );
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+        let custom_backdrop = Color {
+            r: 0.2,
+            g: 0.4,
+            b: 0.6,
+            a: 1.0,
+        };
+        let interaction = ConformanceInteractionState {
+            root_backdrop: Some(custom_backdrop),
+            blend_space: BlendSpace::SrgbDirect,
+            ..ConformanceInteractionState::default()
+        };
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            interaction,
+        );
+
+        let style = theme.button_style(
+            map_button_variant(mikui_runtime::ButtonVariant::Destructive),
+            ButtonSize::Default,
+        );
+        let expected_fill_srgb = crate::components::disabled_dim(
+            style.idle_fill,
+            custom_backdrop,
+            custom_backdrop,
+            BlendSpace::SrgbDirect,
+        );
+        let expected_fill_linear = crate::components::disabled_dim(
+            style.idle_fill,
+            custom_backdrop,
+            custom_backdrop,
+            BlendSpace::Linear,
+        );
+        assert_ne!(
+            expected_fill_srgb, expected_fill_linear,
+            "Destructive's own idle_fill must have fractional alpha, or this assertion \
+             below would pass vacuously no matter which BlendSpace the \
+             ConformanceInteractionState actually requested"
+        );
+
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if let KindSnapshot::Button { label, .. } = &node.kind {
+                if label == "Disabled" {
+                    found = node.theme;
+                }
+            }
+        });
+        let resolved = found.expect("Disabled button node must have theme attached");
+        assert_eq!(
+            resolved.fill,
+            Some(to_rgba(expected_fill_srgb)),
+            "conformance_snapshot must honor the caller's own root_backdrop/blend_space, \
+             not fall back to seed_ambient_background's guessed tokens.surface or \
+             BlendSpace::Linear"
         );
     }
 
@@ -259,8 +696,12 @@ mod tests {
         let text_system = BitmapTextSystem::new();
         let theme = WgpuTheme::default();
         let measure = headless_measure(&theme, &text_system);
-        let mut snapshot =
-            conformance_snapshot(app.tree(), LayoutSize::new(800.0, 600.0), &measure);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
 
         let expected = theme.card_elevated();
         let mut found = None;
@@ -276,13 +717,17 @@ mod tests {
     }
 
     #[test]
-    fn conformance_snapshot_attaches_text_font_size_but_not_color() {
+    fn conformance_snapshot_attaches_text_font_size_and_the_ambient_foreground_color() {
         let app = sample_app();
         let text_system = BitmapTextSystem::new();
         let theme = WgpuTheme::default();
         let measure = headless_measure(&theme, &text_system);
-        let mut snapshot =
-            conformance_snapshot(app.tree(), LayoutSize::new(800.0, 600.0), &measure);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
 
         let mut found = None;
         snapshot.for_each_node_mut(&mut |node| {
@@ -291,11 +736,279 @@ mod tests {
             }
         });
         let resolved = found.expect("Text node must have theme attached");
+        // The `Text` node sets no `text-*` class of its own and sits under
+        // a row `View` that sets no `bg-*`/`text-*` class either, so it
+        // must inherit the theme's plain default body color (#589) — the
+        // seeded root ambient, not left unset as #577 did.
         assert_eq!(
-            resolved.text, None,
-            "Text color needs ambient ancestor state this builder lacks"
+            resolved.text,
+            Some(to_rgba(seed_ambient_foreground(&theme)))
         );
         assert!(resolved.font_size_px.is_some());
+    }
+
+    #[test]
+    fn conformance_snapshot_text_color_inherits_an_ancestor_views_text_class() {
+        let app = Mikui::new().child(
+            View::new()
+                .class("text-muted-foreground")
+                .child(CoreText::new("muted")),
+        );
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if matches!(&node.kind, KindSnapshot::Text { .. }) {
+                found = node.theme;
+            }
+        });
+        let resolved = found.expect("Text node must have theme attached");
+        assert_eq!(resolved.text, Some(to_rgba(theme.tokens.muted_foreground)));
+    }
+
+    #[test]
+    fn conformance_snapshot_attaches_text_field_idle_colors_and_font_size() {
+        let app = sample_app();
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let expected = theme.input_for_viewport(false, measure.viewport_width);
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if matches!(&node.kind, KindSnapshot::TextField { .. }) {
+                found = node.theme;
+            }
+        });
+        let resolved = found.expect("TextField node must have theme attached");
+        assert_eq!(resolved.fill, Some(to_rgba(expected.fill)));
+        assert_eq!(resolved.border, Some(to_rgba(expected.stroke)));
+        assert_eq!(resolved.text, Some(to_rgba(expected.text_color)));
+        assert_eq!(
+            resolved.placeholder,
+            Some(to_rgba(theme.tokens.muted_foreground)),
+            "an enabled TextField's placeholder is the plain muted_foreground token"
+        );
+        assert_eq!(
+            resolved.font_size_px,
+            Some(expected.text_style.font_size_px)
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_dims_a_disabled_text_fields_placeholder() {
+        let app = Mikui::new().child(TextField::new("").placeholder("Email").disabled(true));
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if matches!(&node.kind, KindSnapshot::TextField { .. }) {
+                found = node.theme;
+            }
+        });
+        let resolved = found.expect("TextField node must have theme attached");
+        assert_eq!(
+            resolved.placeholder,
+            Some(to_rgba(
+                theme
+                    .tokens
+                    .muted_foreground
+                    .multiply_alpha(DISABLED_ALPHA_FACTOR)
+            )),
+            "a disabled TextField's placeholder is alpha-dimmed, not backdrop-composited"
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_reflects_a_really_focused_text_field_without_any_opt_in() {
+        let mut app = Mikui::new().child(TextField::new("").placeholder("Email"));
+        let field_id = app
+            .tree()
+            .nodes()
+            .find(|node| matches!(node.kind, mikui_runtime::NodeKind::TextField(_)))
+            .expect("fixture has a TextField")
+            .id;
+        app.tree_mut().focus_text_field(field_id);
+
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+        // No `ConformanceInteractionState` opt-in at all — focus is tree
+        // state (`AppTree::focused_text_field`), always visible.
+        let mut snapshot = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+
+        let expected = theme.input_for_viewport(true, measure.viewport_width);
+        let mut found = None;
+        snapshot.for_each_node_mut(&mut |node| {
+            if matches!(&node.kind, KindSnapshot::TextField { .. }) {
+                found = node.theme;
+            }
+        });
+        let resolved = found.expect("TextField node must have theme attached");
+        assert_eq!(
+            resolved.fill,
+            Some(to_rgba(expected.fill)),
+            "a focused TextField's fill must reflect its real focused chrome"
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_resolves_hover_and_active_class_override_colors_when_opted_in() {
+        let app = Mikui::new()
+            .child(Button::new("GitHub").class("hover:bg-accent active:text-foreground"));
+        let button_id = app
+            .tree()
+            .nodes()
+            .find(|node| matches!(node.kind, mikui_runtime::NodeKind::Button(_)))
+            .expect("fixture has a Button")
+            .id;
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+
+        let theme_of = |app: &Mikui, interaction: ConformanceInteractionState| {
+            let mut snapshot = conformance_snapshot(
+                app.tree(),
+                LayoutSize::new(800.0, 600.0),
+                &measure,
+                interaction,
+            );
+            let mut found = None;
+            snapshot.for_each_node_mut(&mut |node| {
+                if matches!(&node.kind, KindSnapshot::Button { .. }) {
+                    found = node.theme;
+                }
+            });
+            found.expect("Button node must have theme attached")
+        };
+
+        let idle_theme = theme_of(&app, ConformanceInteractionState::default());
+        let hovered_theme = theme_of(
+            &app,
+            ConformanceInteractionState {
+                hovered_node: Some(button_id),
+                ..ConformanceInteractionState::default()
+            },
+        );
+        let armed_theme = theme_of(
+            &app,
+            ConformanceInteractionState {
+                armed_node: Some(button_id),
+                ..ConformanceInteractionState::default()
+            },
+        );
+
+        // `hover:bg-accent` resolves to the same token `render_button`'s own
+        // `color_role_fill(ColorRole::Accent, ..)` does (walker.rs) —
+        // asserted here against that token directly, since the resolver
+        // itself is module-private.
+        assert_eq!(
+            hovered_theme.fill,
+            Some(to_rgba(theme.tokens.button_ghost_active_fill)),
+            "hover:bg-accent must resolve to the same fill render_button's own class-override \
+             branch would paint"
+        );
+        assert_ne!(
+            hovered_theme.fill, idle_theme.fill,
+            "a hover: class override must actually change the resolved fill, not just \
+             happen to equal the idle one"
+        );
+
+        // `active:text-foreground` resolves to `color_role_foreground(ColorRole::Foreground, ..)`
+        // (walker.rs), i.e. `theme.tokens.surface_foreground`.
+        assert_eq!(
+            armed_theme.text,
+            Some(to_rgba(theme.tokens.surface_foreground)),
+            "active:text-foreground must resolve to the same label color render_button's own \
+             class-override branch would paint"
+        );
+        assert_ne!(
+            armed_theme.text, idle_theme.text,
+            "an active: class override must actually change the resolved text color, not just \
+             happen to equal the idle one"
+        );
+    }
+
+    #[test]
+    fn conformance_snapshot_resolves_a_hovered_buttons_built_in_active_colors_only_when_opted_in() {
+        let app = Mikui::new().child(Button::new("GitHub").variant(ButtonVariant::Ghost));
+        let button_id = app
+            .tree()
+            .nodes()
+            .find(|node| matches!(node.kind, mikui_runtime::NodeKind::Button(_)))
+            .expect("fixture has a Button")
+            .id;
+        let text_system = BitmapTextSystem::new();
+        let theme = WgpuTheme::default();
+        let measure = headless_measure(&theme, &text_system);
+
+        let idle = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState::default(),
+        );
+        let hovered = conformance_snapshot(
+            app.tree(),
+            LayoutSize::new(800.0, 600.0),
+            &measure,
+            ConformanceInteractionState {
+                hovered_node: Some(button_id),
+                ..ConformanceInteractionState::default()
+            },
+        );
+
+        let theme_of = |mut snapshot: TreeSnapshot| {
+            let mut found = None;
+            snapshot.for_each_node_mut(&mut |node| {
+                if matches!(&node.kind, KindSnapshot::Button { .. }) {
+                    found = node.theme;
+                }
+            });
+            found.expect("Button node must have theme attached")
+        };
+        let idle_theme = theme_of(idle);
+        let hovered_theme = theme_of(hovered);
+
+        let style = theme.button_style(
+            map_button_variant(mikui_runtime::ButtonVariant::Ghost),
+            ButtonSize::Default,
+        );
+        assert_eq!(idle_theme.fill, Some(to_rgba(style.idle_fill)));
+        assert_eq!(
+            hovered_theme.fill,
+            Some(to_rgba(style.active_fill)),
+            "opting a Button's NodeId into ConformanceInteractionState::hovered_node must \
+             resolve its built-in hover fallback colors, the same as render_button's own \
+             armed_here || hovered_here branch"
+        );
     }
 
     #[test]
