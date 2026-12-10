@@ -1136,6 +1136,33 @@
           touchEvent('pointerup', OTHER_TOUCH);
           document.documentElement.dataset.confirmDialogAfterCancelResult =
             debug_confirm_dialog_result();
+
+          // Review round 8 (#385 PR review): press OK with the mouse,
+          // drag outside the canvas, and release outside -- the press
+          // was never captured, so no pointerup ever reaches this
+          // canvas, and (unlike a backdrop press, which closes the
+          // dialog immediately) the dialog stays open the whole time.
+          // The mouse then returns with no buttons held; this must
+          // recover the abandoned gesture WITHOUT closing or confirming
+          // the dialog, so a different pointer can still press it fresh
+          // afterward.
+          debug_open_confirm_dialog('Are you sure?');
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          canvas.dispatchEvent(
+            new PointerEvent('pointerleave', { pointerId: PRESSING_TOUCH, bubbles: true }),
+          );
+          canvas.dispatchEvent(new PointerEvent('pointermove', {
+            pointerId: PRESSING_TOUCH, clientX: backdropX, clientY: backdropY,
+            buttons: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogAbandonedMouseIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogAbandonedMouseResult =
+            debug_confirm_dialog_result();
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogAfterAbandonedMouseResult =
+            debug_confirm_dialog_result();
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));

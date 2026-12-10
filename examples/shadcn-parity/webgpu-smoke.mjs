@@ -1137,6 +1137,26 @@ try {
       throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after the first pointer's own press was cancelled, got data-confirm-dialog-after-cancel-result="${afterCancelResult}"\n${dom}`);
     }
     console.log('PASS: a cancelled pointer does not permanently block the dialog for later pointers');
+
+    // Review round 8 (#385 PR review): press OK with the mouse, drag
+    // outside the canvas, and release outside -- the dialog must
+    // recover that abandoned gesture (without closing or confirming
+    // itself) as soon as the mouse returns with no buttons held, even
+    // though it's still open the whole time (unlike a backdrop press,
+    // which closes immediately).
+    const abandonedMouseIsOpen = dataAttr(dom, 'confirm-dialog-abandoned-mouse-is-open');
+    if (abandonedMouseIsOpen !== 'true') {
+      throw new Error(`expected the dialog to stay open after recovering an abandoned mouse gesture, got data-confirm-dialog-abandoned-mouse-is-open="${abandonedMouseIsOpen}"\n${dom}`);
+    }
+    const abandonedMouseResult = dataAttr(dom, 'confirm-dialog-abandoned-mouse-result');
+    if (abandonedMouseResult !== '') {
+      throw new Error(`expected recovering an abandoned mouse gesture to fire no result, got data-confirm-dialog-abandoned-mouse-result="${abandonedMouseResult}"\n${dom}`);
+    }
+    const afterAbandonedMouseResult = dataAttr(dom, 'confirm-dialog-after-abandoned-mouse-result');
+    if (afterAbandonedMouseResult !== 'ok') {
+      throw new Error(`expected a fresh pointer's press/release on OK to still fire "ok" after an abandoned mouse gesture was recovered, got data-confirm-dialog-after-abandoned-mouse-result="${afterAbandonedMouseResult}"\n${dom}`);
+    }
+    console.log('PASS: an abandoned mouse gesture (pressed, dragged outside, released outside) does not permanently block the dialog for later pointers');
   }
 
   console.log('\nAll webgpu-smoke checks passed.');

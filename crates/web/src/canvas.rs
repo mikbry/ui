@@ -467,10 +467,17 @@ struct CanvasApp {
     /// owning pointer's own release ([`CanvasApp::on_pointer_up`]), on
     /// the round-3 orphaned-gesture recovery in
     /// [`CanvasApp::on_pointer_move`], on [`CanvasApp::on_canvas_blur`],
-    /// and — review round 7 — on a `pointercancel` for the owning
-    /// pointer ([`CanvasApp::on_pointer_cancel`]); a `pointerleave` from
-    /// some *other* pointer must not touch it at all (review round 7,
-    /// see [`CanvasApp::on_pointer_leave`]'s own doc).
+    /// on a `pointercancel` for the owning pointer (review round 7,
+    /// [`CanvasApp::on_pointer_cancel`]), and — review round 8 — on the
+    /// owning pointer's own return with no buttons held, checked in
+    /// [`CanvasApp::on_pointer_move`] *before* its open-dialog early
+    /// return (a press directly on OK/Cancel, unlike a backdrop press,
+    /// leaves the dialog open rather than closing it immediately, so
+    /// the round-3 recovery just mentioned — which only ever runs once
+    /// already closed — would otherwise never get a chance to run for
+    /// this pointer at all). A `pointerleave` from some *other* pointer
+    /// must not touch it at all (review round 7, see
+    /// [`CanvasApp::on_pointer_leave`]'s own doc).
     confirm_dialog_pointer_id: Option<i32>,
 }
 
@@ -1107,6 +1114,26 @@ impl CanvasApp {
         // honors the outcome itself, not just `is_open()` (review round 2)
         // — see [`CanvasApp::on_pointer_down`]'s own doc for why.
         let dialog_outcome = self.confirm_dialog.route_cursor_moved(x, y);
+        // Review round 8, #385: recover the *owning* pointer's own
+        // abandoned press before the open-dialog early return just below
+        // ever sees it. Pressing directly on OK/Cancel (unlike a
+        // backdrop press, which pops the modal synchronously) only arms
+        // it — the actual decision waits for a matching release. Press
+        // OK with the mouse, drag outside the canvas, and release
+        // outside: the press was never captured (`confirm_dialog`'s own
+        // press doesn't call `set_pointer_capture`, same reason
+        // `on_pointer_cancel` exists), so no `pointerup` ever reaches
+        // this canvas, and the dialog is still `is_open()` the whole
+        // time. The round-3 recovery below never gets a chance to run —
+        // it only ever fires once already closed — so without this, the
+        // mouse coming back with no buttons held left
+        // `confirm_dialog_pointer_id` wedged on the abandoned mouse
+        // forever, rejecting every subsequent touch/pen press (a
+        // different `pointer_id`) outright.
+        if buttons == 0 && pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            self.confirm_dialog.route_focus_lost();
+            self.confirm_dialog_pointer_id = None;
+        }
         if self.confirm_dialog.is_open() {
             self.rebuild_and_render();
             return;
