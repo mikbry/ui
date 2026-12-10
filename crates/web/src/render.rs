@@ -461,10 +461,24 @@ fn render_slider(
     document: &Document,
     owner: &Rc<RefCell<AppTree>>,
 ) -> Result<Element, JsValue> {
-    let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0);
-    let step = props.get("step").and_then(|v| v.as_f64()).unwrap_or(0.1);
-    let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    // `mikui_core::headless::Slider` stores everything as `f32` — read
+    // back and cast to `f32` *before* formatting for the native element,
+    // not just `.as_f64()`: `serde_json::json!(f32_value)` widens to
+    // `f64` with that `f32`'s own binary noise along for the ride (e.g.
+    // `0.1_f32` widens to `0.10000000149011612_f64`), and formatting that
+    // noisy `f64` produces a `step` attribute the browser treats as
+    // literally that value — ten of them already overshoot `1.0`, making
+    // the *default* `.step(0.1)` configuration exhibit this same
+    // off-grid-endpoint bug `step_grid_is_uneven` exists to catch, even
+    // though `0.0..=1.0` by `0.1` is actually perfectly even. `f32`'s
+    // `Display` always produces the shortest decimal that round-trips
+    // back to the same `f32` (`0.1_f32.to_string()` is exactly `"0.1"`),
+    // which is what both `step_grid_is_uneven`'s own math and the native
+    // element need to agree with core's.
+    let min = props.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let max = props.get("max").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+    let step = props.get("step").and_then(|v| v.as_f64()).unwrap_or(0.1) as f32;
+    let value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let disabled = props
         .get("disabled")
         .and_then(|v| v.as_bool())
@@ -555,7 +569,11 @@ fn render_slider(
                 let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
                     return;
                 };
-                let Some(new_value) = props.get("value").and_then(|v| v.as_f64()) else {
+                let Some(new_value) = props
+                    .get("value")
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32)
+                else {
                     return;
                 };
                 let Some(target) = event.target() else {
@@ -611,7 +629,7 @@ fn sync_slider(
     let mikui_runtime::NodeKind::Custom { props, .. } = &node.kind else {
         return;
     };
-    let authoritative_value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let authoritative_value = props.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     input.set_value(&authoritative_value.to_string());
 }
 
@@ -637,12 +655,26 @@ fn sync_slider(
 /// away from `max` and back re-applies the browser's own sanitizer every
 /// time. The real `step` is used whenever the grid already lines up evenly
 /// with `max`, so ordinary interaction is completely unaffected there.
-fn step_grid_is_uneven(min: f64, max: f64, step: f64) -> bool {
+fn step_grid_is_uneven(min: f32, max: f32, step: f32) -> bool {
     if step <= 0.0 {
         return false;
     }
-    let steps_from_min = (max - min) / step;
-    (steps_from_min - steps_from_min.round()).abs() > 1e-6
+    // Snap `max` through the exact same `round((max - min) / step)`
+    // arithmetic `Slider::snap` runs on every *other* value (it only
+    // special-cases the literal endpoints, so this reproduces what `max`
+    // itself would get if it weren't special-cased) and compares the
+    // result to `max`, rather than checking whether `(max - min) / step`
+    // is an integer directly — comparing a `f32` ratio to its own
+    // `.round()` with a fixed tolerance breaks down as the ratio grows
+    // (f32 precision is relative, not absolute), while this stays exact
+    // down to the same rounding core's own snap already tolerates. The
+    // tolerance scales with `step` rather than using a fixed epsilon, so
+    // it absorbs ordinary f32 rounding noise (`1e-3 * step`, many orders
+    // above actual f32 error) without also accepting a
+    // genuinely uneven grid (where the gap is always a full step).
+    let steps = ((max - min) / step).round();
+    let aligned_max = min + steps * step;
+    (aligned_max - max).abs() > step.abs() * 1e-3
 }
 
 /// Render a `"segmented_select"` `NodeKind::Custom` node (#580/#598) as a

@@ -230,10 +230,13 @@ breaking changes can land on minor bumps).
   is accessibility-tree only and paints nothing on a plain `<button>`
   (unlike `.toggle`'s native checkbox, which *is* its own visual
   indicator), so `styles.css` also carries an opt-in `.segmented-select`/
-  `.segmented-select-option[aria-checked="true"]` rule (shadcn/Radix's
-  own muted-track, lifted-active-segment `TabsList`/`ToggleGroup` look),
-  so the selection is now both correct in the accessibility tree and
-  visibly distinguishable to a sighted user.
+  `.segmented-select-option[aria-checked="true"]` rule (matching the
+  pinned `toggle-group.tsx`'s own default look: a flat, background-less
+  track with `hover:bg-muted`/`data-[state=on]:bg-accent` options — not
+  `TabsList`'s muted-track, lifted-active-segment look, which an earlier
+  draft of this entry incorrectly claimed), so the selection is now both
+  correct in the accessibility tree and visibly distinguishable to a
+  sighted user.
 - **`Slider`/`SegmentedSelect` finished on `mikui-console` (#580/#598).**
   New `ConsoleSlider`/`ConsoleSegmentedSelect` projections and
   `Line::Slider`/`Line::SegmentedSelect` rows, same shape as `ConsoleToggle`/
@@ -267,6 +270,11 @@ breaking changes can land on minor bumps).
   (`←→: Adjust` vs. `←→: Select`), since Left/Right's own meaning
   depends on it.
 - **New `WebPlatformHost`: a real `mikui_core::platform::PlatformHost` implementation for `mikui-web` (#220), closing the gap #206 deliberately left open (see ADR 0009 — `mikui-core` ships only the trait + `NoopPlatformHost`).** Backed by `navigator.clipboard` (`writeText`/`readText`) for `copy_to_clipboard`/`copy_to_clipboard_then`/`paste_from_clipboard`, and `navigator.share` for `share`. Lives in a new `mikui_web::platform` module, exported as `mikui_web::WebPlatformHost`, and is not gated behind the `webgpu` feature — applications using the default DOM backend can wire it into `Button::on_press` the same way `PlatformHost`'s own module doc shows. Distinct from `crate::canvas`'s private, `webgpu`-feature-only `WebClipboardHost` (#447), which stays scoped to routing the WebGPU `<canvas>` path's own hand-rolled `TextField` Ctrl/Cmd+C/X/V and is left untouched. `wasm-bindgen-futures` moves from an optional, `webgpu`-only dependency to an unconditional one, since the new host awaits `Promise`s the same way; `web-sys` gains the `ShareData` feature for `Navigator::share_with_data`. `paste_from_clipboard` checks `Clipboard::readText` is actually present before calling it — Firefox has long shipped `navigator.clipboard`/`writeText` without `readText` for ordinary web content, and the unconditional call used to throw a JS `TypeError` there instead of reporting it through the callback as documented.
+- **`Badge`, `Toggle`, `Slider`, and `SegmentedSelect` added to `examples/shadcn-parity`'s fixture and `examples/native-showcase`'s pinned-shape test (#580/#598 review follow-up).** Four new row-builders in `examples/shadcn-parity/src/lib.rs` (`badges`/`toggles`/`sliders`/`toggle_groups`) follow the existing `card`/`buttons`/`inputs` pattern, appended after `scroll_area` in `canvas_root`, so all four now render in both the `mikui.html` DOM pane and the `webgpu.html` canvas pane of the parity fixture, and in `examples/native-showcase`; `native-showcase`'s own pinned-shape test grew matching `NodeKind::Custom` assertions for each new row. `shadcn.html`'s own reference markup and `parity-targets.mjs`'s computed-style TARGETS for these four are still a follow-up within this same PR — until that lands, #577/#591's browser-oracle parity tooling doesn't exercise them yet.
+
+### Fixed
+- **DOM `Slider` could never actually reach an off-grid `min`/`max` endpoint through drag or keyboard, silently diverging from the rest of the application's own state (#580/#598 review follow-up, `crates/web/src/render.rs`).** A native `<input type="range">`'s own value-sanitization algorithm snaps an assigned value to the nearest point on the step grid measured from `min` — including `max` itself, when `max - min` isn't an exact multiple of `step` (e.g. `min=0, max=10, step=3`: grid points are `0, 3, 6, 9`, so the browser silently rewrote an assigned `10` down to `9`). `mikui_core::headless::Slider::snap` deliberately never snaps `min`/`max` so `End`/`jump_to_max`/a full-width drag can always reach the real endpoints on every backend — `render_slider` now detects an uneven grid and permanently widens the native element's own `step` to `"any"`, replaying `ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End` through `mikui_core::components::slider`'s own entry points itself (the browser's native keyboard stepping no longer agrees with the real `step` once it's `"any"`) and writing the result straight back into the control. A new browser test (`crates/web/tests/slider_off_grid_endpoint.rs`) covers initial render, drag, and keyboard reachability — CI currently only compiles `mikui-web`'s wasm-bindgen-test suites (`--no-run`), it does not execute them in a real browser yet, so this one still needs a local `wasm-pack test --headless --firefox crates/web` (or `--chrome`) run to verify.
+- **An explicit `width` on a labeled `Toggle` dropped its label's layout reservation on wgpu instead of adding to it (#580/#598 review follow-up, `crates/wgpu/src/walker.rs`).** `measure_custom`'s `"toggle"` case computed `track_width + label_width` as the default reservation, but then an explicit `width` prop unconditionally replaced that *entire* sum rather than composing with it — `ToggleRenderer`/`toggle_with_label` always paint the label starting right after the track rect regardless of what `width` is, so a labeled toggle with an explicit width overlapped its own label with whatever sat after it. `measure_custom` now always adds the label width on top of the (possibly explicit) track width.
 
 ### Changed
 - **`TextField`'s builder-level `.html_id(...)` is renamed to `.id(...)`,

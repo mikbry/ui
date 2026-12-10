@@ -195,32 +195,57 @@
      paints nothing without an explicit opt-in rule; without this the
      selected option was indistinguishable from the rest by sight, even
      though `render_segmented_select`'s `onclick` was already keeping
-     `aria-checked` itself correct. Matches real shadcn/Radix
-     `TabsList`/`ToggleGroup`: a muted track with the active segment
-     lifted onto `--background` with a light shadow. */
+     `aria-checked` itself correct.
+
+     Matches the pinned `toggle-group.tsx`'s default rendering —
+     `variant="default"`, `spacing={0}` (both this component's only
+     options, since `mikui_core::components::SegmentedSelect` exposes
+     neither a `.variant()` nor a `.spacing()` builder method): a flat,
+     background-less track (no padding/gap — `spacing=0` merges the
+     options into one connected pill-group, each one rounded only on its
+     outer edge), `bg-transparent` options that pick up `hover:bg-muted`
+     and `data-[state=on]:bg-accent` from the real `toggleVariants`
+     recipe — *not* a muted track with the active segment lifted onto
+     `--background` with a shadow, which is `TabsList`'s look, and only
+     `ToggleGroup`'s own `spacing="default"` + `variant="outline"`
+     combination (neither of which this component offers) ever shows a
+     shadow at all. */
   :where(.segmented-select) {
     display: inline-flex;
-    background-color: var(--muted, oklch(0.97 0 0));
+    align-items: center;
     border-radius: var(--radius-md, 8px);
-    padding: 2px;
-    gap: 2px;
   }
 
   :where(.segmented-select-option) {
     border: none;
-    background: transparent;
-    color: var(--muted-foreground, oklch(0.556 0 0));
-    border-radius: calc(var(--radius-md, 8px) - 2px);
+    background-color: transparent;
+    color: inherit;
+    border-radius: 0;
     padding: 0.25rem 0.75rem;
     font-size: inherit;
+    font-weight: 500;
     cursor: pointer;
-    transition: color 0.15s, background-color 0.15s, box-shadow 0.15s;
+    transition: color 0.15s, background-color 0.15s;
+  }
+
+  :where(.segmented-select-option:first-child) {
+    border-top-left-radius: var(--radius-md, 8px);
+    border-bottom-left-radius: var(--radius-md, 8px);
+  }
+
+  :where(.segmented-select-option:last-child) {
+    border-top-right-radius: var(--radius-md, 8px);
+    border-bottom-right-radius: var(--radius-md, 8px);
+  }
+
+  :where(.segmented-select-option:hover:not(:disabled):not([aria-checked="true"])) {
+    background-color: var(--muted, oklch(0.97 0 0));
+    color: var(--muted-foreground, oklch(0.556 0 0));
   }
 
   :where(.segmented-select-option[aria-checked="true"]) {
-    background-color: var(--background, oklch(1 0 0));
-    color: var(--foreground, oklch(0.145 0 0));
-    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+    background-color: var(--accent, oklch(0.97 0 0));
+    color: var(--accent-foreground, oklch(0.205 0 0));
   }
 
   :where(.segmented-select-option:disabled) {

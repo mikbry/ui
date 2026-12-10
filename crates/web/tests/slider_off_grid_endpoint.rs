@@ -96,6 +96,36 @@ fn slider_at_an_on_grid_value_is_unaffected() {
     assert_eq!(input.step(), "5");
 }
 
+/// Regression for a narrower variant of the same bug: `serde_json::
+/// json!(f32_value)` widens to `f64` carrying that `f32`'s own binary
+/// noise (`0.1_f32` widens to `0.10000000149011612_f64`), so naively
+/// formatting `props["step"].as_f64()` for the native element's `step`
+/// attribute produced `"0.10000000149011612"` instead of `"0.1"` — a
+/// *genuinely* even grid (`0.0..=1.0` by `0.1`) then looked uneven to the
+/// browser's own sanitizer purely from that noise, breaking the single
+/// most common slider configuration in the same way as an intentionally
+/// uneven one.
+#[wasm_bindgen_test]
+fn the_default_point_one_step_configuration_reaches_its_max() {
+    let (input, tree, id) = mount_slider(Slider::new().min(0.0).max(1.0).step(0.1).value(1.0));
+
+    assert_eq!(
+        input.value_as_number(),
+        1.0,
+        "0.0..=1.0 by 0.1 is an even grid — formatting f32 noise must not \
+         make it look uneven to the browser's own sanitizer"
+    );
+    assert_eq!(input.step(), "0.1");
+
+    input.set_value("0.5");
+    let event = web_sys::Event::new("input").expect("Event::new");
+    input
+        .dispatch_event(&event)
+        .expect("dispatch_event should succeed");
+    assert_eq!(tree_value(&tree, id), 0.5);
+    assert_eq!(input.value_as_number(), 0.5);
+}
+
 #[wasm_bindgen_test]
 fn dragging_to_an_off_grid_max_actually_reaches_it() {
     let (input, tree, id) = mount_slider(Slider::new().min(0.0).max(10.0).step(3.0).value(6.0));
