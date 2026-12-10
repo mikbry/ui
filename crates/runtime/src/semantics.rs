@@ -1,0 +1,324 @@
+//! Backend-neutral accessibility semantics for [`crate::tree::Node`] (#68).
+//!
+//! This module is the "runtime/core API [that] expose[s] a way for
+//! built-in and custom components to provide role/name/action metadata"
+//! the issue's acceptance criteria call for. It owns the *vocabulary*
+//! ([`AccessRole`], [`AccessAction`]) and the *derivation rule* per
+//! [`crate::tree::NodeKind`] ([`access_semantics`]) — both backend-neutral,
+//! same posture as [`crate::props::ButtonVariant`]/[`crate::props::TextVariant`].
+//!
+//! `mikui-runtime` has no layout engine (`mikui-layout` depends on *this*
+//! crate, not the other way around — see that crate's ADR 0014), so this
+//! module says nothing about bounds, visibility, or focus *order*: it only
+//! answers "what is this node, semantically" for a node that a layout pass
+//! has already decided is part of the tree. The `mikui-a11y` crate pairs
+//! this module's output with `mikui-layout::LayoutResult` to produce the
+//! actual accessibility tree (bounds, omission of hidden/overlay
+//! subtrees, and focus traversal order) — see
+//! `docs/architecture/0016-backend-neutral-accessibility-tree.md`.
+//!
+//! ## Custom components
+//!
+//! A [`NodeKind::Custom`] node carries an opaque `type_name` + JSON `props`
+//! payload (the registry extension slot every binding already uses). This
+//! module reserves one JSON key on that payload, `"a11y"`, for a component
+//! author to describe its own semantics without `mikui-runtime` needing to
+//! know the component's type:
+//!
+//! ```json
+//! {
+//!   "a11y": {
+//!     "role": "button",
+//!     "name": "Mute",
+//!     "focusable": true,
+//!     "actions": ["press"]
+//!   }
+//! }
+//! ```
+//!
+//! Every field is optional; an absent/malformed `"a11y"` object falls back
+//! to [`AccessRole::Generic`], no name, not focusable, no actions — the
+//! same "still participates, reserves no special treatment" posture
+//! [`crate::tree::NodeKind::Custom`]'s own docs describe for layout sizing.
+//! This convention works identically from Rust, C, and Python: all three
+//! already hand `Custom` nodes their `props` as JSON (`mikui_c`/`mikui_py`
+//! pass a JSON string across the FFI boundary; Rust callers build a
+//! [`serde_json::Value`] directly), so no new binding surface is needed.
+
+use serde::{Deserialize, Serialize};
+
+use crate::tree::{Node, NodeKind};
+
+/// Semantic role of an [`AccessNode`](mikui role vocabulary) — the backend-
+/// neutral equivalent of an ARIA role / `AccessKit::Role`. `#[non_exhaustive]`
+/// so a future role (e.g. a checkbox/toggle once #68's "future toggle/select
+/// actions" land) can be added without a breaking change, same posture as
+/// [`crate::props::ButtonVariant`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessRole {
+    /// The synthetic top-level container a real window/viewport maps to.
+    Window,
+    /// A layout-only container with no semantic meaning of its own —
+    /// `View`, and the fallback for an unrecognized `Custom` node. Mirrors
+    /// ARIA's own `role="generic"`.
+    Generic,
+    /// A themed grouping of related content — `Card`.
+    Group,
+    /// A scrollable viewport — `ScrollArea`.
+    ScrollView,
+    /// Non-interactive text — `Text`.
+    StaticText,
+    /// A pressable control — `Button`.
+    Button,
+    /// A single-line editable text input — `TextField`.
+    TextField,
+    /// Non-text visual content — `Image`.
+    Image,
+}
+
+/// An action a backend can invoke against an [`AccessNode`](mikui action
+/// vocabulary) — the backend-neutral equivalent of an `AccessKit::Action`.
+/// `#[non_exhaustive]`: the issue scopes today's set to `press`, naming
+/// future `toggle`/`select` actions explicitly as later additions, not
+/// omissions.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessAction {
+    /// Activate the node — `Button`'s `on_press`.
+    Press,
+}
+
+/// The accessibility-relevant facts [`access_semantics`] derives from a
+/// node's `kind` alone: role, accessible name/description, disabled state,
+/// and whether it participates in focus traversal + what it can do once
+/// focused. Deliberately carries no `NodeId`, bounds, or tree position —
+/// see this module's own docs for why those live one layer up, in
+/// `mikui-a11y`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessSemantics {
+    pub role: AccessRole,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub disabled: bool,
+    pub focusable: bool,
+    pub actions: Vec<AccessAction>,
+}
+
+impl Default for AccessRole {
+    /// [`AccessRole::Generic`] — the same "no special treatment" fallback
+    /// an unrecognized `Custom` node gets.
+    fn default() -> Self {
+        Self::Generic
+    }
+}
+
+/// JSON shape of a `Custom` node's reserved `"a11y"` props key — see this
+/// module's docs. Every field defaults, so a partial object (e.g. just
+/// `{"name": "Mute"}`) only overrides what it mentions.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct CustomAccessHint {
+    role: Option<AccessRole>,
+    name: Option<String>,
+    description: Option<String>,
+    disabled: bool,
+    focusable: bool,
+    actions: Vec<AccessAction>,
+}
+
+/// Derive a node's accessibility semantics from its `kind` alone (#68).
+/// This is the one place every backend/adapter should read role/name/
+/// action metadata from — never re-deriving a button's role from its
+/// `NodeKind` tag independently.
+pub fn access_semantics(node: &Node) -> AccessSemantics {
+    match &node.kind {
+        NodeKind::Root => AccessSemantics {
+            role: AccessRole::Window,
+            ..Default::default()
+        },
+        NodeKind::View(_) => AccessSemantics {
+            role: AccessRole::Generic,
+            ..Default::default()
+        },
+        NodeKind::Card(_) => AccessSemantics {
+            role: AccessRole::Group,
+            ..Default::default()
+        },
+        NodeKind::ScrollArea(_) => AccessSemantics {
+            role: AccessRole::ScrollView,
+            ..Default::default()
+        },
+        NodeKind::Text(text) => AccessSemantics {
+            role: AccessRole::StaticText,
+            name: non_empty(&text.content),
+            ..Default::default()
+        },
+        NodeKind::Button(button) => {
+            let focusable = !button.disabled;
+            AccessSemantics {
+                role: AccessRole::Button,
+                name: non_empty(&button.label),
+                disabled: button.disabled,
+                focusable,
+                actions: if focusable {
+                    vec![AccessAction::Press]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            }
+        }
+        NodeKind::TextField(field) => AccessSemantics {
+            role: AccessRole::TextField,
+            // No accessible-name source exists yet beyond the field's own
+            // content (#405's `id`/`name` are DOM wiring attributes, not a
+            // label) — fall back to the placeholder, the same affordance a
+            // sighted user gets from an empty `<input placeholder>`. A real
+            // `<label for>`/ARIA-label association is a known gap, not
+            // silently approximated; see this crate's ADR 0016.
+            name: non_empty(&field.value).or_else(|| non_empty(&field.placeholder)),
+            disabled: field.disabled,
+            focusable: !field.disabled,
+            ..Default::default()
+        },
+        NodeKind::Image(_) => AccessSemantics {
+            // `ImageProps` carries no alt-text field yet (#196 never added
+            // one) — a nameless `Image` is a known gap tracked as a
+            // follow-up, not an oversight here; see ADR 0016.
+            role: AccessRole::Image,
+            ..Default::default()
+        },
+        NodeKind::Custom { props, .. } => custom_access_semantics(props),
+    }
+}
+
+fn custom_access_semantics(props: &serde_json::Value) -> AccessSemantics {
+    let hint: CustomAccessHint = props
+        .get("a11y")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    AccessSemantics {
+        role: hint.role.unwrap_or_default(),
+        name: hint.name,
+        description: hint.description,
+        disabled: hint.disabled,
+        focusable: hint.focusable,
+        actions: hint.actions,
+    }
+}
+
+/// `Some(s)` unless `s` is empty — an empty label/content is not a
+/// meaningful accessible name.
+fn non_empty(s: &str) -> Option<String> {
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::props::{ButtonVariant, TextVariant};
+    use crate::tree::AppTree;
+
+    #[test]
+    fn view_is_generic_and_carries_no_name() {
+        let mut tree = AppTree::new();
+        let view = tree.push_view(tree.root(), "flex").unwrap();
+        let semantics = access_semantics(tree.get(view).unwrap());
+        assert_eq!(semantics.role, AccessRole::Generic);
+        assert_eq!(semantics.name, None);
+        assert!(!semantics.focusable);
+        assert!(semantics.actions.is_empty());
+    }
+
+    #[test]
+    fn text_is_static_text_named_by_its_content() {
+        let mut tree = AppTree::new();
+        let text = tree
+            .push_text(tree.root(), "hello", TextVariant::Body, "")
+            .unwrap();
+        let semantics = access_semantics(tree.get(text).unwrap());
+        assert_eq!(semantics.role, AccessRole::StaticText);
+        assert_eq!(semantics.name, Some("hello".to_string()));
+        assert!(!semantics.focusable);
+    }
+
+    #[test]
+    fn enabled_button_is_focusable_named_and_has_a_press_action() {
+        let mut tree = AppTree::new();
+        let button = tree
+            .push_button(tree.root(), "Save", ButtonVariant::Primary, "", None)
+            .unwrap();
+        let semantics = access_semantics(tree.get(button).unwrap());
+        assert_eq!(semantics.role, AccessRole::Button);
+        assert_eq!(semantics.name, Some("Save".to_string()));
+        assert!(!semantics.disabled);
+        assert!(semantics.focusable);
+        assert_eq!(semantics.actions, vec![AccessAction::Press]);
+    }
+
+    #[test]
+    fn disabled_button_is_not_focusable_and_has_no_press_action() {
+        let mut tree = AppTree::new();
+        let button = tree
+            .push_button_with_disabled(tree.root(), "Save", ButtonVariant::Primary, "", None, true)
+            .unwrap();
+        let semantics = access_semantics(tree.get(button).unwrap());
+        assert_eq!(semantics.role, AccessRole::Button);
+        assert!(semantics.disabled);
+        assert!(!semantics.focusable);
+        assert!(semantics.actions.is_empty());
+    }
+
+    #[test]
+    fn text_field_falls_back_to_placeholder_when_value_is_empty() {
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let field = tree
+            .push_text_field(root, "", "Email", "", false, false, None, None)
+            .unwrap();
+        let semantics = access_semantics(tree.get(field).unwrap());
+        assert_eq!(semantics.role, AccessRole::TextField);
+        assert_eq!(semantics.name, Some("Email".to_string()));
+        assert!(semantics.focusable);
+    }
+
+    #[test]
+    fn custom_node_reads_the_reserved_a11y_props_key() {
+        let mut tree = AppTree::new();
+        let props = serde_json::json!({
+            "a11y": {
+                "role": "button",
+                "name": "Mute",
+                "focusable": true,
+                "actions": ["press"]
+            }
+        });
+        let custom = tree
+            .push_custom(tree.root(), "mute_toggle", props, "")
+            .unwrap();
+        let semantics = access_semantics(tree.get(custom).unwrap());
+        assert_eq!(semantics.role, AccessRole::Button);
+        assert_eq!(semantics.name, Some("Mute".to_string()));
+        assert!(semantics.focusable);
+        assert_eq!(semantics.actions, vec![AccessAction::Press]);
+    }
+
+    #[test]
+    fn custom_node_with_no_a11y_key_falls_back_to_generic() {
+        let mut tree = AppTree::new();
+        let custom = tree
+            .push_custom(tree.root(), "test_widget", serde_json::json!({}), "")
+            .unwrap();
+        let semantics = access_semantics(tree.get(custom).unwrap());
+        assert_eq!(semantics.role, AccessRole::Generic);
+        assert_eq!(semantics.name, None);
+        assert!(!semantics.focusable);
+    }
+}

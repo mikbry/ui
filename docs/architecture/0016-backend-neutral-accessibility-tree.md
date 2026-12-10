@@ -1,0 +1,162 @@
+# ADR 0016 — A backend-neutral accessibility tree over `AppTree`
+
+## Status
+
+Accepted (2026-12-10, issue #68).
+
+## Context
+
+mkui renders custom UI through wgpu/vector/text, through a web DOM
+projection, and through a console textual projection — none of these give
+accessibility for free the way a native-widget toolkit would. The runtime
+already has the one substrate every binding agrees on (`AppTree` +
+`NodeId`, ADR 0005) and, since #63/ADR 0014, a shared computed-layout pass
+(`mikui-layout`) that already knows which nodes are actually visible at a
+given viewport. Accessibility needs exactly those two things — "what is
+this node" and "where is it" — plus a derived notion of focus order; it
+should not need a third, parallel tree.
+
+## Decision
+
+Split the work across the two existing crate boundaries rather than
+inventing a new one for semantics:
+
+- **`mikui_runtime::semantics`** (new module, no new crate) owns the
+  *vocabulary*: [`AccessRole`], [`AccessAction`], and the single
+  derivation function `access_semantics(&Node) -> AccessSemantics`
+  (role, accessible name, description, disabled, focusable, actions).
+  This is the "runtime/core API [that] expose[s] a way for built-in and
+  custom components to provide role/name/action metadata" the issue's
+  acceptance criteria name — it lives in `mikui-runtime`, not a leaf
+  crate, specifically so it qualifies as that API, and so `mikui-core`'s
+  Rust-ergonomic builder and the C/Python bindings can all reach it
+  through the one crate they already depend on. It takes no layout input
+  at all: `mikui-runtime` cannot depend on `mikui-layout` (the dependency
+  only runs the other way, same as ADR 0014 established for
+  `mikui-runtime`/`mikui-layout` itself), so role/name/action derivation
+  is necessarily geometry-free.
+- **`mikui-a11y`** (new crate, sibling to `mikui-layout`) owns the
+  *tree*: `compute_accessibility_tree(&AppTree, &LayoutResult) ->
+  AccessTree`. It pairs each node's `access_semantics` with its computed
+  `mikui_layout::Rect`, and derives one thing neither input has on its
+  own — **focus order** — by numbering focusable nodes in tree
+  (pre-)order. Dependency direction: `mikui-runtime` → `mikui-layout` →
+  `mikui-a11y`, one-way, the same shape `mikui-layout` itself sits in.
+  `mikui-a11y` owns no renderer/device/surface type, same "no renderer
+  types" rule `mikui-layout`'s own crate docs enforce (`grep -rn
+  "wgpu::\|web_sys::\|crossterm::" crates/a11y/src` stays empty).
+- **Omission reuses `mikui-layout`'s own rule, verbatim.** A node is in
+  the accessibility tree iff `LayoutResult::get(id)` returns `Some` —
+  nothing is independently re-derived. Per ADR 0014 that already covers
+  both `hidden`/`sm:`-style responsive hiding *and* a
+  `LeafMeasure::is_overlay` subtree. This satisfies the issue's "hidden
+  nodes are omitted" acceptance criterion directly, and it means today's
+  accessibility tree inherits layout's own overlay gap too: an *open*
+  tooltip/menu is invisible to it, same as it is invisible to layout. See
+  Consequences.
+- **Focus order is reading order.** Pre-order tree walk (root's children,
+  depth-first, source sibling order — the same walk
+  `mikui_runtime::snapshot` and `mikui_layout::compute_layout` already
+  use, never the arena's own slot order, which free-list reuse can
+  reshuffle after a remove/reuse cycle, #83), counting only nodes
+  `access_semantics` marks `focusable`. No per-node tab-index override
+  exists in `AppTree` today, so none is modeled — adding one is a
+  `mikui-runtime` data change, not a change to this derivation.
+- **`NodeId` is reused as the accessibility id directly** (`AccessNode::id:
+  NodeId`) rather than minting a parallel id space. "Keep accessibility
+  IDs tied to `NodeId` stability" falls out of this for free: the same
+  generation-counter staleness guard `AppTree` already provides is the
+  only id-stability guarantee the accessibility tree needs or makes.
+- **Buttons**: `role = Button`, `name = label` (`None` if empty),
+  `focusable = !disabled`, `actions = [Press]` iff focusable. A disabled
+  button is still visible/in the tree (bounds and name are not
+  visibility), just not reachable by focus and not actionable — matching
+  real `<button disabled>`/`AXButton` semantics, not merely omitted.
+- **Custom components** provide metadata through one reserved JSON key on
+  the `NodeKind::Custom` props payload every binding already passes as
+  JSON: `{"a11y": {"role": "button", "name": "...", "focusable": true,
+  "actions": ["press"]}}`. Every field is optional; a missing/malformed
+  `"a11y"` object falls back to `AccessRole::Generic`/no name/not
+  focusable — the same "still participates, no special treatment by
+  default" posture `NodeKind::Custom`'s own docs already describe for
+  layout sizing. This needed no new binding surface: `mikui_c`/`mikui_py`
+  already hand a `Custom` node's `props` across the FFI boundary as a
+  JSON string.
+- **One adapter proof ships in this PR, not three.** The issue's
+  Out-of-Scope line draws the line at "platform-specific accessibility
+  backend implementation beyond the first adapter proof" — read plainly,
+  exactly one adapter is in scope. `mikui-a11y::aria_attributes(&AccessNode)
+  -> AriaAttributes` is that proof: a pure function (no `web_sys`, no DOM)
+  mapping a node's role/name/disabled/focusable into the `role`/
+  `aria-label`/`aria-disabled`/`tabindex` values a DOM adapter would set.
+  Wiring it into `mikui-web`'s actual element creation, an `AccessKit`-
+  shaped tree for `mikui-wgpu`/native, and a console textual-affordance
+  adapter are follow-ups (see Consequences) — each is a real per-backend
+  integration, not a design-doc-sized addition, and none is gated by this
+  issue's acceptance criteria, which ask only that adapters be *designed*
+  for.
+
+## Consequences
+
+- **Three concrete follow-up issues are implied, not silently dropped:**
+  1. Wire `aria_attributes` into `mikui-web`'s actual DOM element
+     creation (`crates/web/src`) so a real `<button>`/`<div>` gets these
+     attributes set, not just a data-only mapping function.
+  2. A real `AccessKit`-style tree/adapter for `mikui-wgpu`/native,
+     consuming `mikui-a11y::AccessTree` — this is the "wgpu bridge for
+     custom-rendered backend path" the issue's own Dependencies section
+     names as blocking real native accessibility (#56).
+  3. A console textual-affordance adapter (`crates/console`).
+- **Open overlays are invisible to the accessibility tree**, inherited
+  from `mikui-layout`'s own `is_overlay` omission (ADR 0014). This is a
+  named tolerance, not an oversight: fixing it means giving overlays their
+  own layout pass or their own `LayoutResult`-shaped output first (a
+  `mikui-layout` change), which this issue does not scope. Tracked as a
+  follow-up once a concrete overlay consumer (a real tooltip/menu
+  component) exists to drive the design.
+- **`Image` nodes get no accessible name.** `ImageProps` (#196) has no
+  alt-text field; `access_semantics` reports `role = Image`, `name =
+  None` for every image today. Adding an `alt` field to `ImageProps` is a
+  small, independently reviewable `mikui-runtime` change — tracked as a
+  follow-up rather than bundled here.
+- **`TextField`'s accessible name falls back to its placeholder**, not a
+  real associated `<label>`: no label-association mechanism exists on
+  `TextFieldProps` beyond the DOM-only `id`/`name` attributes `#405`
+  added. Same "known gap, not silently approximated" posture as `Image`.
+- **Falsifiable claims, dated 2026-12-10:**
+  `grep -rn "wgpu::\|web_sys::\|crossterm::" crates/a11y/src` is empty.
+  `grep -n "mikui_a11y" crates/web/src crates/wgpu/src crates/console/src`
+  returns nothing — no backend consumes this crate yet; re-run after the
+  three follow-up issues above land.
+
+## Alternatives considered
+
+- **One combined crate that owns semantics, layout, and the tree.**
+  Rejected — it would force `mikui-runtime`'s own consumers (the Rust
+  builder, `mikui-c`, `mikui-py`, and any test that just wants
+  `access_semantics` for a node with no layout pass at all) to pull in
+  `mikui-layout` and its flex algorithm for no reason. The same "provide
+  the vocabulary where its consumers already are, derive the tree one
+  layer up where the geometry already is" split ADR 0014 used for
+  layout itself.
+- **Re-derive hidden/overlay omission independently inside `mikui-a11y`**
+  (e.g. re-walk `ResolvedStyle::at_viewport(...).hidden` directly) instead
+  of trusting `LayoutResult::get`'s absence. Rejected: it would require
+  this crate to re-implement (or import) the viewport-breakpoint logic
+  `mikui-layout`/`mikui-runtime::style` already own, and the two omission
+  rules could drift out of agreement over time (an accessibility tree
+  that disagrees with the visual tree about what's on screen is worse
+  than one that inherits the same gap layout has). A single source of
+  truth for "is this node part of the tree right now" is worth the
+  coupling to `mikui-layout`'s own `is_overlay` tolerance.
+- **Depend on the `accesskit` crate now** to get a production-shaped tree
+  type for the wgpu/native adapter immediately. Rejected for this PR:
+  pulling in a new external dependency means `deny.toml`/`audit.toml`
+  updates for a type this issue's acceptance criteria do not require yet
+  (only the ADR + one adapter *proof* are asked for) — real `AccessKit`
+  wiring belongs with the follow-up issue that actually builds the
+  wgpu/native adapter, where the dependency has a concrete consumer.
+- **Mint a separate accessibility-id space instead of reusing `NodeId`.**
+  Rejected — `NodeId`'s `(index, generation)` staleness guard already is
+  exactly the stability contract an accessibility id needs; a parallel id
+  space would need the same guard re-implemented for no benefit.

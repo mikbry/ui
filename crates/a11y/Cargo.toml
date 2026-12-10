@@ -1,0 +1,13 @@
+[package]
+name = "mikui-a11y"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Backend-neutral accessibility tree for mikui: pairs mikui-runtime's role/name/action semantics with mikui-layout's computed rects into a tree every backend can adapt (web ARIA, wgpu/native AccessKit-style, console)."
+
+[dependencies]
+mikui-layout = { path = "../layout" }
+mikui-runtime = { path = "../runtime" }

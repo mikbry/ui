@@ -7,6 +7,22 @@ breaking changes can land on minor bumps).
 
 ## [Unreleased]
 
+### Added
+- **Backend-neutral accessibility tree (#68).** `mikui_runtime::semantics`
+  adds `AccessRole`/`AccessAction` and `access_semantics(&Node)`, deriving
+  role/accessible-name/description/disabled/focusable/action metadata
+  from a node's `kind` alone — built-in nodes get it for free, and a
+  `Custom` node can provide its own via a reserved `"a11y"` key on its
+  JSON props. The new `mikui-a11y` crate pairs that with
+  `mikui-layout::LayoutResult` into an `AccessTree`: computed bounds,
+  hidden/overlay nodes omitted (reusing `mikui-layout`'s own rule), and a
+  derived focus-traversal order over focusable nodes. Also ships one
+  adapter proof, `aria_attributes(&AccessNode)`, mapping a node to the
+  ARIA `role`/`aria-label`/`aria-disabled`/`tabindex` values a DOM
+  adapter would set. See ADR 0016 for the shape, the dependency
+  direction, and the wgpu/native `AccessKit` + console adapters this
+  issue defers as follow-ups.
+
 ### Changed
 - **BREAKING: the Python binding now publishes and imports as plain
   `mikui`, not `mikui-py` / `mikui_py` (#561).** The PyPI distribution name
