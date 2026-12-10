@@ -1704,38 +1704,29 @@ impl WgpuApp {
             return false;
         };
 
-        // #580: a `"toggle"` Custom node's `HitTestEntry` carries no
-        // `action` at render time (see `builtins::ToggleRenderer::render`)
-        // — the real action (`on_check_action` vs `on_uncheck_action`)
-        // isn't known until the node has actually flipped. Resolve it
-        // through the one core write-back helper every backend's
-        // activation path calls (console's Space/Enter, `mikui-web`'s
-        // `onchange`) rather than reimplementing the flip here too.
+        // #580/#597: a dynamically-activated Custom node (`"toggle"`, …)
+        // has a `HitTestEntry` that carries no `action` at render time —
+        // the real action isn't known until the click/drag has actually
+        // run. `dispatch_custom_click` resolves it through the node's own
+        // core write-back helper (the same one every backend's
+        // activation path calls) instead of reimplementing it here;
+        // `None` means `click_hit.node` isn't one of those, so fall back
+        // to the ordinary fixed action.
         let action_id = {
             let mut core_mut = core.borrow_mut();
-            let is_toggle = matches!(
-                core_mut.tree().get(click_hit.node).map(|n| &n.kind),
-                Some(NodeKind::Custom { type_name, .. }) if type_name == "toggle"
-            );
-            if is_toggle {
-                let action_id =
-                    mikui_core::components::toggle::activate(core_mut.tree_mut(), click_hit.node);
-                // `activate` already wrote the flipped `checked` prop back
-                // to the tree even when `action_id` comes back `None`
-                // (that only means no `on_change` handler was registered
-                // for this click's direction, not that nothing changed —
-                // a disabled toggle never reaches here at all, since its
-                // `HitTestEntry` is itself `disabled` and `hit_test`
-                // filters those out before a `ClickHit` exists). Mark
-                // dirty unconditionally so a toggle with no `on_change`
-                // still redraws, instead of relying on an action firing.
-                core_mut.tree_mut().mark_dirty();
-                if action_id.is_none() {
-                    return true;
+            match crate::pointer::dispatch_custom_click(core_mut.tree_mut(), click_hit.node) {
+                Some(action_id) => {
+                    // Already marked dirty by `dispatch_custom_click`. A
+                    // dynamically-activated node with nothing registered
+                    // to fire (e.g. a toggle with no `on_change`) still
+                    // redraws — don't fall through to the plain
+                    // "no action, no redraw" `false` below.
+                    if action_id.is_none() {
+                        return true;
+                    }
+                    action_id
                 }
-                action_id
-            } else {
-                click_hit.action
+                None => click_hit.action,
             }
         };
         let Some(action_id) = action_id else {

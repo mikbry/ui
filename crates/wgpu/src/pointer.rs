@@ -256,20 +256,71 @@ pub fn cursor_for_hit(
     if matches!(node_kind, Some(NodeKind::TextField(_))) {
         return PointerCursor::Text;
     }
-    // #580: a "toggle" Custom node's HitTestEntry always carries
-    // `action: None` (see `builtins::ToggleRenderer`'s own doc) — the real
-    // action is resolved dynamically at click time, not stored on the hit
-    // entry — so `hit.action.is_some()` alone would wrongly show the
-    // default cursor over a perfectly clickable toggle.
-    let is_toggle = matches!(
+    // #580/#597: a dynamically-activated Custom node's HitTestEntry
+    // always carries `action: None` (see `dispatch_custom_click`'s own
+    // doc) — the real action/value is resolved at click time, not
+    // stored on the hit entry — so `hit.action.is_some()` alone would
+    // wrongly show the default cursor over a perfectly clickable one.
+    let is_dynamic = matches!(
         node_kind,
-        Some(NodeKind::Custom { type_name, .. }) if type_name == "toggle"
+        Some(NodeKind::Custom { type_name, .. }) if is_dynamically_activated_custom(type_name)
     );
-    if hit.action.is_some() || is_toggle {
+    if hit.action.is_some() || is_dynamic {
         PointerCursor::Pointer
     } else {
         PointerCursor::Default
     }
+}
+
+/// `type_name`s of `NodeKind::Custom` nodes whose real activation
+/// [`dispatch_custom_click`] resolves dynamically (through the node's own
+/// `mikui_core::components::*` core helper) rather than a fixed
+/// `HitTestEntry::action` — a `"toggle"`'s outcome depends on which way
+/// it's about to flip, a `"segmented_select"`'s on which segment the
+/// cursor is over, neither of which a render-time hit entry can carry.
+/// [`cursor_for_hit`] and [`dispatch_custom_click`] both delegate to this
+/// one predicate so the two can't silently drift apart — the Toggle-only
+/// bug the review before this one reproduced (canvas mode fired
+/// `click.action` directly instead) was exactly two call sites hand-
+/// copying the same `type_name == "toggle"` check and it only being
+/// applied to one of them.
+fn is_dynamically_activated_custom(type_name: &str) -> bool {
+    matches!(type_name, "toggle")
+}
+
+/// Route a click on `node` through its own "dynamically activated"
+/// Custom-node core helper (`mikui_core::components::toggle::activate`,
+/// …) instead of reading `ClickHit::action` — the real action (or a
+/// value write-back with no action at all) depends on where/how the
+/// click landed, not something a `HitTestEntry` can carry fixed at
+/// render time. Returns `None` when `node` isn't one of
+/// [`is_dynamically_activated_custom`]'s type names — the caller should
+/// fall back to its own `click.action` for everything else (`Button`,
+/// `MenuList`, …). A `Some(action)` — including `Some(None)`, meaning
+/// "activated, but nothing registered to fire" — always means the tree
+/// was mutated and is already marked dirty; the caller never needs its
+/// own `mark_dirty` call for this path.
+///
+/// Shared by the native `WgpuApp` and `mikui-web`'s registry-backed
+/// canvas mode (both route clicks through the same
+/// `WgpuRendererRegistry`/`HitTestEntry` contract this module defines) —
+/// a single call site each, rather than two copies of the same `match`
+/// that can only ever drift apart.
+pub fn dispatch_custom_click(tree: &mut AppTree, node: NodeId) -> Option<Option<ActionId>> {
+    let type_name = match tree.get(node).map(|n| &n.kind) {
+        Some(NodeKind::Custom { type_name, .. }) if is_dynamically_activated_custom(type_name) => {
+            type_name.clone()
+        }
+        _ => return None,
+    };
+    let action = match type_name.as_str() {
+        "toggle" => mikui_core::components::toggle::activate(tree, node),
+        _ => unreachable!(
+            "is_dynamically_activated_custom only admits type names this match also handles"
+        ),
+    };
+    tree.mark_dirty();
+    Some(action)
 }
 
 /// Convert a raw `winit::ElementState + MouseButton` pair to a typed

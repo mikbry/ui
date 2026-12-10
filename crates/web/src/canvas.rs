@@ -130,10 +130,10 @@ use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::components::ScrollAreaViewport;
 use mikui_wgpu::{
-    clamped_physical_size, growth_target, rect_contains, text_field_caret_hit, walk_app_tree,
-    ClickHit, EmbeddedColorSpace, EmbeddedRenderer, HitTestEntry, NodeLayout, Point, PointerCursor,
-    PointerState, Rect, Scene, ScrollState, Size, WalkOptions, WgpuRendererRegistry, WgpuTheme,
-    WheelDelta,
+    clamped_physical_size, dispatch_custom_click, growth_target, rect_contains,
+    text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
+    HitTestEntry, NodeLayout, Point, PointerCursor, PointerState, Rect, Scene, ScrollState, Size,
+    WalkOptions, WgpuRendererRegistry, WgpuTheme, WheelDelta,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -1795,25 +1795,20 @@ impl CanvasApp {
     }
 
     fn fire_action(&mut self, click: ClickHit) {
-        // #580: mirrors the native `WgpuApp::fire_action`'s own special
-        // case (same `WgpuRendererRegistry`/`bridge::builtins::
-        // ToggleRenderer`, so the same gap applies here) — a `"toggle"`
-        // Custom node's `HitTestEntry` always carries `action: None`,
-        // since the real action depends on which way it's about to flip.
-        // Resolve it through the one core write-back helper every
-        // backend's activation path calls instead of `click.action`
-        // directly. No explicit `mark_dirty`/redraw bookkeeping needed
-        // here (unlike the native version): the caller always calls
-        // `rebuild_and_render` after a release regardless of whether an
-        // action fired.
-        let is_toggle = matches!(
-            self.core.tree().get(click.node).map(|n| &n.kind),
-            Some(NodeKind::Custom { type_name, .. }) if type_name == "toggle"
-        );
-        let action_id = if is_toggle {
-            mikui_core::components::toggle::activate(self.core.tree_mut(), click.node)
-        } else {
-            click.action
+        // #580/#597: mirrors the native `WgpuApp::fire_action`'s own
+        // special case (same `WgpuRendererRegistry`, so the same gap
+        // applies here) — a dynamically-activated Custom node's
+        // `HitTestEntry` always carries `action: None`, since the real
+        // action depends on where/how the click landed.
+        // `dispatch_custom_click` resolves it through the node's own core
+        // write-back helper instead of `click.action` directly; `None`
+        // means `click.node` isn't one of those. No explicit
+        // `mark_dirty`/redraw bookkeeping needed here (unlike the native
+        // version): the caller always calls `rebuild_and_render` after a
+        // release regardless of whether an action fired.
+        let action_id = match dispatch_custom_click(self.core.tree_mut(), click.node) {
+            Some(action_id) => action_id,
+            None => click.action,
         };
         let Some(action_id) = action_id else {
             return;
