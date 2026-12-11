@@ -623,6 +623,17 @@ pub fn accordions(harness: bool) -> View {
         )
 }
 
+/// Pagination row (#582): page 5 of 20, so both ellipses show.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn paginations(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-pagination-row mt-6", harness))
+        .child(Pagination::new(5, 20).class(harness_class(
+            "parity-pagination flex items-center gap-2",
+            harness,
+        )))
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -698,6 +709,7 @@ pub fn canvas_root(harness: bool) -> View {
         .child(avatars(harness))
         .child(collapsibles(harness))
         .child(accordions(harness))
+        .child(paginations(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -709,7 +721,7 @@ pub fn canvas_root(harness: bool) -> View {
 mod web {
     use super::{
         accordions, alerts, avatars, badges, breadcrumbs, buttons, card, collapsibles, inputs,
-        scroll_area, skeletons, sliders, toggle_groups, toggles,
+        paginations, scroll_area, skeletons, sliders, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -741,6 +753,7 @@ mod web {
             .child(avatars(true))
             .child(collapsibles(true))
             .child(accordions(true))
+            .child(paginations(true))
             .run()
     }
 }
@@ -1785,9 +1798,10 @@ mod tests {
         }
         assert_eq!(cards, 1, "exactly one Card node");
         assert_eq!(
-            button_count, 10,
+            button_count, 17,
             "card footer (2) + button row (4) + #582's collapsible (2) \
-             and accordion (2) trigger buttons"
+             and accordion (2) trigger buttons + pagination's 7 buttons \
+             (prev/next + 5 page numbers for page 5 of 20)"
         );
     }
 
@@ -1799,7 +1813,11 @@ mod tests {
             .nodes()
             .filter(|node| matches!(&node.kind, NodeKind::Button(b) if b.disabled))
             .count();
-        assert_eq!(disabled_count, 1, "only the 'Disabled' button is disabled");
+        assert_eq!(
+            disabled_count, 2,
+            "the 'Disabled' button, plus #582's pagination current-page \
+             button (page 5 of 20 has neither Previous nor Next disabled)"
+        );
     }
 
     #[test]
@@ -2797,7 +2815,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 14] = [
+        let expectations: [(&str, RowParity); 15] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2815,6 +2833,7 @@ mod tests {
             ("avatar-row", RowParity::KnownGap(20.0)),
             ("collapsible-row", RowParity::KnownGap(100.0)),
             ("accordion-row", RowParity::KnownGap(92.0)),
+            ("pagination-row", RowParity::KnownGap(36.0)),
         ];
 
         assert_eq!(
@@ -2849,13 +2868,13 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1522.0).abs() < 0.5,
+            (natural_height - 1582.0).abs() < 0.5,
             "natural content height must reflect the post-#525-fix row \
              heights (966, see git history for that figure's own \
-             breakdown) plus #582's six new rows: 6 * mt-6 margins (144) \
-             + their own heights (alert 136 + skeleton 44 + breadcrumb \
-             20 + avatar 20 + collapsible 100 + accordion 92 = 412) = \
-             1522, got {natural_height}"
+             breakdown) plus #582's seven new rows: 7 * mt-6 margins \
+             (168) + their own heights (alert 136 + skeleton 44 + \
+             breadcrumb 20 + avatar 20 + collapsible 100 + accordion 92 \
+             + pagination 36 = 448) = 1582, got {natural_height}"
         );
     }
 

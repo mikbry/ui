@@ -48,6 +48,7 @@ pub mod card;
 pub mod collapsible;
 pub mod image;
 pub mod menu_list;
+pub mod pagination;
 pub mod scroll_area;
 pub mod segmented_select;
 pub mod skeleton;
@@ -67,6 +68,7 @@ pub use card::*;
 pub use collapsible::*;
 pub use image::*;
 pub use menu_list::*;
+pub use pagination::*;
 pub use scroll_area::*;
 pub use segmented_select::*;
 pub use skeleton::*;
@@ -157,6 +159,7 @@ impl LoweringRegistry {
         reg.register::<Avatar>();
         reg.register::<Collapsible>();
         reg.register::<Accordion>();
+        reg.register::<Pagination>();
         reg
     }
 

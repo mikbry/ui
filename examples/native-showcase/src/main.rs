@@ -283,10 +283,11 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            14,
+            15,
             "canvas_root's own card + button row + input row + scroll area \
              + #580's badge/toggle/slider/toggle-group rows + #582's \
-             alert/skeleton/breadcrumb/avatar/collapsible/accordion rows"
+             alert/skeleton/breadcrumb/avatar/collapsible/accordion/\
+             pagination rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -402,6 +403,23 @@ mod tests {
             accordion.children.len(),
             3,
             "open item's trigger + content, closed item's trigger"
+        );
+
+        // #582: Pagination, same composition shape — Previous + 5 page
+        // slots (page 5 of 20, sibling_count 1: 1, ..., 4, 5, 6, ..., 20)
+        // + Next = 7 Button children on the pagination's own View
+        // wrapper.
+        let pagination_row = app.tree().get(wrapper.children[14]).unwrap();
+        assert_eq!(
+            pagination_row.children.len(),
+            1,
+            "one Pagination in the row"
+        );
+        let pagination = app.tree().get(pagination_row.children[0]).unwrap();
+        assert_eq!(
+            pagination.children.len(),
+            9,
+            "Previous + 5 page buttons + Next + 2 ellipsis Text gaps"
         );
     }
 }
