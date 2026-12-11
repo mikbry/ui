@@ -11011,18 +11011,24 @@ mod tests {
         );
     }
 
-    /// #558 vibrancy review round 6 regression: a vibrancy window's real
+    /// #558 vibrancy review round 6/7 regression: a vibrancy window's real
     /// `root_backdrop` is genuinely transparent (`a: 0.0`, the reviewer's
     /// own reproduction — `Renderer::clear_color_for_theme`'s result when
     /// vibrancy is armed), not the always-opaque literal every other test
-    /// in this file (including the one directly above) exercises. Before
-    /// this fix, `composite_over`'s forced `a: 1.0` output meant a
-    /// disabled Outline button's fill alpha jumped from near-zero
-    /// (enabled — the fill is nearly invisible by design) to fully
-    /// opaque, painting a solid patch over the live blur. The CSS
-    /// `disabled:opacity-50` group-opacity semantic, composited against a
-    /// backdrop that is genuinely not there, must leave the result at
-    /// (at most) that `0.5` factor, not `1.0`.
+    /// in this file (including the one directly above) exercises.
+    ///
+    /// Round 6 fixed `composite_over`'s forced `a: 1.0` output, but
+    /// `disabled_dim`'s own final step still *replaced* the composited
+    /// alpha with the flat `DISABLED_CSS_ALPHA_FACTOR` instead of scaling
+    /// it — round 7's own finding, reproduced here: compositing over a
+    /// `0.0`-alpha backdrop leaves `visible.a` exactly equal to the
+    /// fill's own near-zero *enabled* coverage (nothing behind it to add
+    /// opacity), so replacing that with a flat `0.5` made a disabled
+    /// Outline button's fill alpha jump from near-invisible (enabled) to
+    /// a conspicuous `0.5` — *more* opaque than enabled, not half as
+    /// visible — painting a panel over the live blur. The correct CSS
+    /// result scales the enabled coverage *down* by the group-opacity
+    /// factor instead.
     #[test]
     fn disabled_dim_preserves_group_opacity_alpha_over_a_transparent_root_backdrop() {
         let theme = WgpuTheme::dark();
@@ -11070,17 +11076,31 @@ mod tests {
             .expect("disabled button must still paint a quad");
 
         // Exact, not approximate: `backdrop.a == 0.0` cancels the
-        // backdrop's own contribution to the final Porter-Duff "over"
-        // entirely (`out_a = k + 0.0 * (1.0 - k) == k`), so the result is
-        // precisely the CSS group-opacity factor itself, not an
+        // backdrop's own contribution to `visible`'s own Porter-Duff
+        // "over" entirely, leaving `visible.a == style.idle_fill.a`
+        // exactly (compositing over nothing adds no opacity); scaling
+        // that by `DISABLED_CSS_ALPHA_FACTOR` and compositing over the
+        // same `a == 0.0` backdrop again leaves the final alpha exactly
+        // `style.idle_fill.a * DISABLED_CSS_ALPHA_FACTOR`, not an
         // approximation of it.
+        let expected = style.idle_fill.a * DISABLED_CSS_ALPHA_FACTOR;
         let tolerance = 1.0 / 255.0;
         assert!(
-            (painted_fill.a - DISABLED_CSS_ALPHA_FACTOR).abs() < tolerance,
+            (painted_fill.a - expected).abs() < tolerance,
             "a disabled Outline button's fill, composited against a genuinely transparent \
-             window backdrop, must land on the CSS `opacity: 0.5` group-opacity factor \
-             ({DISABLED_CSS_ALPHA_FACTOR}) — got alpha {} (the pre-fix bug forced this to \
-             1.0, fully covering the live blur)",
+             window backdrop, must scale its own enabled coverage ({}) down by the CSS \
+             `opacity: 0.5` group-opacity factor to {expected} — got alpha {} (the pre-fix \
+             bug replaced the enabled coverage with the flat {DISABLED_CSS_ALPHA_FACTOR} \
+             factor instead of scaling it, making a near-invisible disabled fill MORE \
+             opaque than enabled)",
+            style.idle_fill.a,
+            painted_fill.a
+        );
+        assert!(
+            painted_fill.a < style.idle_fill.a,
+            "disabled dimming must make an already near-invisible fill even LESS visible, \
+             never more — got enabled alpha {} and disabled alpha {}",
+            style.idle_fill.a,
             painted_fill.a
         );
     }

@@ -215,7 +215,8 @@ pub(crate) fn composite_over(fg: Color, bg: Color, space: BlendSpace) -> Color {
 ///    overlapping layers within a single frame, which genuinely does differ
 ///    by pipeline (native's physically-correct linear light vs. the
 ///    browser/`EncodedUnorm` path's direct sRGB).
-/// 2. The final 50% group-opacity lerp — `visible` toward `backdrop` — is a
+/// 2. The final 50% group opacity — `visible`'s own alpha, scaled by
+///    [`DISABLED_CSS_ALPHA_FACTOR`], then composited over `backdrop` — is a
 ///    *document-level* CSS semantic (`opacity: 0.5`'s own alpha
 ///    compositing), not an internal GPU rendering detail, and CSS alpha
 ///    compositing is always direct sRGB, on every target, regardless of
@@ -229,15 +230,20 @@ pub(crate) fn composite_over(fg: Color, bg: Color, space: BlendSpace) -> Color {
 ///
 /// CSS `opacity` doesn't apply an independent alpha multiply to each layer
 /// of an element and then composite those layers — it renders the element's
-/// whole (opaque) subtree once, then blends that single already-rendered
-/// result toward whatever's really behind the *whole element* by ONE
-/// factor. Dimming each layer independently against its own immediate
-/// neighbor and composing them afterwards — this helper's own first four
-/// #506 review rounds — isn't equivalent: each round fixed a symptom (a
-/// wrong backdrop, a double conversion, an ignored backdrop alpha, a border
-/// resolved against the element's backdrop instead of the fill it actually
-/// paints over) without ever matching the real group model, and a review
-/// calculated real, visible mismatches each time.
+/// whole subtree once, then *multiplies that single already-rendered
+/// result's own alpha* by ONE factor before compositing it against
+/// whatever's really behind the *whole element* (#558 vibrancy review
+/// round 7, correcting round 6's own wrong claim that this step replaces
+/// `visible`'s alpha with the factor outright — see this function's own
+/// implementation below for why that distinction only stayed invisible
+/// as long as `visible.a` was always `1.0`). Dimming each layer independently
+/// against its own immediate neighbor and composing them afterwards —
+/// this helper's own first four #506 review rounds — isn't equivalent:
+/// each round fixed a symptom (a wrong backdrop, a double conversion, an
+/// ignored backdrop alpha, a border resolved against the element's
+/// backdrop instead of the fill it actually paints over) without ever
+/// matching the real group model, and a review calculated real, visible
+/// mismatches each time.
 ///
 /// `painted_over` is whatever `color` actually paints on top of in this
 /// element's own paint order — the fill, for a border or label; `backdrop`
@@ -245,23 +251,28 @@ pub(crate) fn composite_over(fg: Color, bg: Color, space: BlendSpace) -> Color {
 /// every call site passes a raw theme color, never a half-computed
 /// intermediate. `backdrop` — the real page/card color behind the *whole*
 /// element, not necessarily the same as `painted_over` — is what the final
-/// 50% lerp blends toward; every layer in the same element dims toward the
-/// SAME `backdrop`, which is what makes this group opacity rather than N
+/// step composites the scaled-down `visible` over; every layer in the
+/// same element dims by the SAME factor and composites over the SAME
+/// `backdrop`, which is what makes this group opacity rather than N
 /// independent per-layer corrections.
 ///
 /// Returns the real, [`composite_over`]-computed appearance — no further
-/// per-element alpha multiply; the dimming is already baked in. Opaque
-/// whenever `backdrop.a == 1.0`, same as every pre-#558 caller (#558
-/// vibrancy review round 6: `composite_over` no longer forces `a: 1.0`
-/// unconditionally, so a genuinely transparent `backdrop` — a vibrant
-/// window's real one, alpha `0.0` — now correctly leaves this result
-/// translucent too, e.g. the CSS `0.5` group-opacity factor alone, rather
-/// than flattening a disabled control fully opaque over a backdrop that
-/// is not actually there). A `color` that's fully transparent by design
-/// (`Link`'s borderless fill, a variant with no stroke) stays fully
-/// transparent: an invisible layer is still invisible at any group
-/// opacity, so painting it as an opaque `backdrop`-colored rect here would
-/// be a visible regression, not a fix.
+/// per-element alpha multiply beyond the group-opacity scale already
+/// baked in. Reduces to scaling a fully-opaque `visible` by
+/// [`DISABLED_CSS_ALPHA_FACTOR`] and compositing that over `backdrop`
+/// whenever `visible.a == 1.0` — true of every pre-#558 caller, and of
+/// every real production caller today whenever the window is actually
+/// opaque, since compositing anything over a fully opaque `painted_over`
+/// always yields `visible.a == 1.0` (#558 vibrancy review round 6/7). A
+/// genuinely transparent `backdrop` — a vibrant window's real one, alpha
+/// `0.0` — instead correctly scales the color's own *enabled* coverage
+/// down by the group-opacity factor, never up: a near-invisible enabled
+/// fill stays near-invisible (just dimmer) when disabled, rather than
+/// becoming a conspicuous opaque-ish patch over the live blur. A `color`
+/// that's fully transparent by design (`Link`'s borderless fill, a
+/// variant with no stroke) stays fully transparent: an invisible layer is
+/// still invisible at any group opacity, so painting it as an opaque
+/// `backdrop`-colored rect here would be a visible regression, not a fix.
 pub(crate) fn disabled_dim(
     color: Color,
     painted_over: Color,
@@ -272,8 +283,27 @@ pub(crate) fn disabled_dim(
         return color;
     }
     let visible = composite_over(color, painted_over, space);
+    // #558 vibrancy review round 7: CSS `opacity: 0.5` multiplies the
+    // *already-rendered* buffer's own alpha by the factor — it does not
+    // replace that alpha with the factor outright. Every pre-#558 caller
+    // (and every real production caller today whenever the window is
+    // actually opaque) has `visible.a == 1.0` exactly — compositing
+    // anything over a fully opaque `painted_over` always yields fully
+    // opaque output, by induction all the way back to the opaque window
+    // root — so `visible.a * DISABLED_CSS_ALPHA_FACTOR` and the old,
+    // wrong `.with_alpha(DISABLED_CSS_ALPHA_FACTOR)` were indistinguishable
+    // then: `1.0 * 0.5 == 0.5`. That equivalence silently broke the
+    // instant `visible.a` could be anything else — a vibrancy window's
+    // genuinely transparent backdrop (round 6) makes `visible.a` the
+    // fill's own small *enabled* coverage, and replacing it outright
+    // with `0.5` raised a near-invisible enabled fill (alpha `~0.0035`)
+    // to `0.5` disabled — dramatically *more* opaque, not half as
+    // visible, painting a conspicuous panel over the live blur. The
+    // correct CSS result is the enabled coverage scaled down by the
+    // group-opacity factor (`~0.00175` here), never scaled up.
+    let dimmed_alpha = visible.a * DISABLED_CSS_ALPHA_FACTOR;
     composite_over(
-        visible.with_alpha(DISABLED_CSS_ALPHA_FACTOR),
+        visible.with_alpha(dimmed_alpha),
         backdrop,
         BlendSpace::SrgbDirect,
     )
@@ -1084,14 +1114,18 @@ mod tests {
                     space,
                 ),
             );
-            // Final group-opacity lerp: always direct sRGB (#506 review
-            // round 10), regardless of `space` — a document-level CSS
-            // semantic, not this pipeline's own internal blend.
-            let out_a = over_alpha(k, backdrop.a);
+            // Final group opacity: always direct sRGB (#506 review round
+            // 10), regardless of `space` — a document-level CSS
+            // semantic, not this pipeline's own internal blend. #558
+            // vibrancy review round 7: CSS `opacity: k` *scales*
+            // `visible`'s own alpha by `k` — it does not replace it with
+            // `k` outright (see `disabled_dim`'s own doc).
+            let dimmed_a = visible_a * k;
+            let out_a = over_alpha(dimmed_a, backdrop.a);
             Color::from_srgb(
                 blend_channel(
                     visible.r,
-                    k,
+                    dimmed_a,
                     backdrop.r,
                     backdrop.a,
                     out_a,
@@ -1099,7 +1133,7 @@ mod tests {
                 ),
                 blend_channel(
                     visible.g,
-                    k,
+                    dimmed_a,
                     backdrop.g,
                     backdrop.a,
                     out_a,
@@ -1107,7 +1141,7 @@ mod tests {
                 ),
                 blend_channel(
                     visible.b,
-                    k,
+                    dimmed_a,
                     backdrop.b,
                     backdrop.a,
                     out_a,
@@ -1352,6 +1386,47 @@ mod tests {
             "sanity: the direct-sRGB target and the wrong linear round-trip (round 8's \
              bug, ~{}/255) must differ enough for a 1/255 tolerance to tell them apart",
             wrong_linear_roundtrip * 255.0
+        );
+    }
+
+    /// #558 vibrancy review round 7: `disabled_dim`'s final step must
+    /// *scale* the composited `visible` color's own alpha by
+    /// [`DISABLED_CSS_ALPHA_FACTOR`], not replace it outright — the two
+    /// were indistinguishable in every pre-#558 test (`visible.a` was
+    /// always `1.0` then: `1.0 * 0.5 == 0.5`, the same as replacing it
+    /// with `0.5`), which is exactly how the round-6 regression test
+    /// above stayed green despite enshrining the wrong formula. Picking
+    /// `color`/`painted_over`/`backdrop` all fully transparent (`a:
+    /// 0.0`) isolates the bug cleanly: `visible.a` is `color.a` itself
+    /// (`0.1`, chosen deliberately far from both `1.0` and
+    /// `DISABLED_CSS_ALPHA_FACTOR` so "scale" and "replace" land on
+    /// unmistakably different numbers), and the correct result scales
+    /// it down to `0.05`, not replacing it with the `0.5` factor
+    /// (visually *more* opaque than enabled, the reviewer's own
+    /// reproduction).
+    #[test]
+    fn disabled_dim_scales_visible_alpha_by_the_css_factor_instead_of_replacing_it() {
+        let color = Color::rgba(1.0, 1.0, 1.0, 0.1);
+        let transparent = Color::rgba(0.0, 0.0, 0.0, 0.0);
+
+        let dimmed = disabled_dim(color, transparent, transparent, BlendSpace::Linear);
+
+        let expected_a = color.a * DISABLED_CSS_ALPHA_FACTOR;
+        assert!(
+            (dimmed.a - expected_a).abs() < f32::EPSILON,
+            "disabled_dim must scale the enabled coverage ({}) down by the CSS group-\
+             opacity factor to {expected_a} — got {} (replacing it outright with the flat \
+             {DISABLED_CSS_ALPHA_FACTOR} factor would be MORE opaque than enabled here, \
+             which is backwards)",
+            color.a,
+            dimmed.a
+        );
+        assert!(
+            dimmed.a < color.a,
+            "a disabled layer must never read as MORE opaque than its own enabled \
+             coverage — got enabled {} and disabled {}",
+            color.a,
+            dimmed.a
         );
     }
 
