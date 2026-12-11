@@ -2171,7 +2171,27 @@ impl WgpuApp {
     /// input device the host reads.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn scroll_area_ids(&self) -> Vec<NodeId> {
-        self.scroll_areas.iter().map(|&(id, _)| id).collect()
+        // `scroll_areas` is in walker completion order (children before
+        // their ancestors), so the documented document order is rebuilt
+        // from a pre-order walk of the tree.
+        let Some(core) = self.core.as_ref() else {
+            return self.scroll_areas.iter().map(|&(id, _)| id).collect();
+        };
+        let core = core.borrow();
+        let tree = core.tree();
+        let live: std::collections::HashSet<NodeId> =
+            self.scroll_areas.iter().map(|&(id, _)| id).collect();
+        let mut out = Vec::with_capacity(live.len());
+        let mut stack = vec![tree.root()];
+        while let Some(id) = stack.pop() {
+            if live.contains(&id) {
+                out.push(id);
+            }
+            if let Some(node) = tree.get(id) {
+                stack.extend(node.children.iter().rev().copied());
+            }
+        }
+        out
     }
 
     /// Scroll the `ScrollArea` `node` by `delta` logical pixels (positive
@@ -7322,6 +7342,48 @@ mod tests {
 
         assert!(app.scroll_area_by(id, -1.0e6));
         assert_eq!(app.scroll_offsets.get(&id).copied().unwrap_or(0.0), 0.0);
+    }
+
+    /// `scroll_area_ids` promises document order, outermost-first for
+    /// nested areas, siblings in tree order (the walker's own list is in
+    /// completion order, inner before outer).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn scroll_area_ids_are_in_document_order_outermost_first() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, ScrollArea, View};
+
+        let long = || {
+            View::new()
+                .child(Button::new("a"))
+                .child(Button::new("b"))
+                .child(Button::new("c"))
+                .child(Button::new("d"))
+        };
+        let core = CoreMikui::new()
+            .child(
+                ScrollArea::new().class("h-40").child(
+                    View::new()
+                        .child(Button::new("top"))
+                        .child(ScrollArea::new().class("h-9").child(long()))
+                        .child(Button::new("bottom")),
+                ),
+            )
+            .child(ScrollArea::new().class("h-9").child(long()));
+        let mut app = WgpuApp::with_app_tree(core, WgpuRendererRegistry::with_defaults());
+        assert!(app.update_frame());
+
+        let ids = app.scroll_area_ids();
+        assert_eq!(ids.len(), 3, "outer, inner, and a sibling area");
+        let core = app.core().unwrap().borrow();
+        let tree = core.tree();
+        let root_children = &tree.get(tree.root()).unwrap().children;
+        let outer = root_children[0];
+        assert_eq!(
+            ids[0], outer,
+            "outer area comes before the one nested in it"
+        );
+        assert_eq!(ids[2], root_children[1], "later sibling comes last");
+        assert_ne!(ids[1], outer);
     }
 
     /// Content that fits its viewport has nothing to scroll: every

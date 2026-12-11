@@ -1357,6 +1357,12 @@ jobs:
             ${{ runner.os }}-cargo-msrv-
       # Backend-pinned examples excluded — see the clippy/test jobs (#102).
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
+      # #347: the opt-in `game` feature (gilrs) is not part of the default
+      # `--workspace` check above; verify it on the MSRV toolchain too. The
+      # lockfile pins `uuid` (gilrs's transitive dep) to 1.18.1 because
+      # uuid >= 1.29 requires Rust 1.89.
+      - name: Check gamepad-scroll --features game on MSRV (#347)
+        run: cargo check -p gamepad-scroll --features game --locked
 
   mikui-py-bindings:
     # The interpreter-LINKED Python binding tests. Two suites live under
