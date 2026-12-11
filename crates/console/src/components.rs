@@ -259,6 +259,29 @@ pub struct ConsoleTabs {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Console-side projection of a `"select"` `NodeKind::Custom` node
+/// (#581). Unlike `mikui-wgpu`/`mikui-web`, which give `Select` a real
+/// disclosure list (an in-flow expanding list / a native `<select>`
+/// respectively), this backend has no mouse and no floating popover to
+/// open — so, like [`ConsoleRadioGroup`]/[`ConsoleSegmentedSelect`]
+/// above, it renders as a single cycling row: Left/Right calls
+/// `mikui_core::components::select::select_next`/`select_previous`
+/// directly, which always commits immediately and never opens a list at
+/// all (see that function's own doc). This struct therefore carries no
+/// `open`/`highlighted` field — this backend never sets either to
+/// anything but their already-closed defaults.
+#[derive(Clone, Debug)]
+pub struct ConsoleSelect {
+    pub node: NodeId,
+    pub options: Vec<String>,
+    pub selected: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
 /// Console-side projection of a `"textarea"` `NodeKind::Custom` node
 /// (#581) — carries `node`, same reason [`ConsoleTextField`] does: every
 /// edit writes back through `mikui_core::components::textarea::edit`,
@@ -364,6 +387,7 @@ pub enum Selectable {
     SegmentedSelect(ConsoleSegmentedSelect),
     RadioGroup(ConsoleRadioGroup),
     Tabs(ConsoleTabs),
+    Select(ConsoleSelect),
     Textarea(ConsoleTextarea),
 }
 
@@ -391,6 +415,7 @@ impl Selectable {
             Selectable::SegmentedSelect(_) => None,
             Selectable::RadioGroup(_) => None,
             Selectable::Tabs(_) => None,
+            Selectable::Select(_) => None,
             Selectable::Textarea(_) => None,
         }
     }
@@ -418,6 +443,11 @@ impl Selectable {
                 .get(tabs.selected)
                 .map(String::as_str)
                 .unwrap_or(""),
+            Selectable::Select(select) => select
+                .options
+                .get(select.selected)
+                .map(String::as_str)
+                .unwrap_or(""),
             Selectable::Textarea(field) => &field.value,
         }
     }
@@ -438,6 +468,9 @@ impl Selectable {
         ) || matches!(
             self,
             Selectable::Tabs(tabs) if !tabs.disabled
+        ) || matches!(
+            self,
+            Selectable::Select(select) if !select.disabled
         )
     }
 
@@ -457,6 +490,7 @@ impl Selectable {
             Selectable::RadioGroup(group) => group.scroll_area,
             Selectable::Textarea(textarea) => textarea.scroll_area,
             Selectable::Tabs(tabs) => tabs.scroll_area,
+            Selectable::Select(select) => select.scroll_area,
         }
     }
 
@@ -474,6 +508,7 @@ impl Selectable {
             Selectable::RadioGroup(group) => SelectableId::Node(group.node),
             Selectable::Textarea(textarea) => SelectableId::Node(textarea.node),
             Selectable::Tabs(tabs) => SelectableId::Node(tabs.node),
+            Selectable::Select(select) => SelectableId::Node(select.node),
         }
     }
 }
@@ -533,6 +568,11 @@ pub enum Line {
     /// `Line`s, shown or skipped entirely by `walk_children`'s existing
     /// `hidden`-class check.
     Tabs(usize),
+    /// A `Select` row (#581), referencing its [`Selectable::Select`] in
+    /// the same unified cursor space — see [`ConsoleSelect`]'s own doc
+    /// for why this backend's `Select` never actually opens a disclosure
+    /// list, unlike `mikui-wgpu`/`mikui-web`'s own renderers for it.
+    Select(usize),
     /// One row of a `Textarea` box (#581): `.0` is its
     /// [`Selectable::Textarea`]'s index in the same unified cursor space
     /// every other row shares; `.1` is this row's own 0-based position
@@ -1166,6 +1206,24 @@ fn walk_children(
                     scroll_area: area_id,
                 }));
                 layout.push(Line::Tabs(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "select" => {
+                let index = selectables.len();
+                selectables.push(Selectable::Select(ConsoleSelect {
+                    node: *child_id,
+                    options: props
+                        .get("options")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
+                    selected: props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                layout.push(Line::Select(index));
             }
             NodeKind::Custom { type_name, props } if type_name == "textarea" => {
                 let index = selectables.len();
@@ -2194,6 +2252,44 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_a_select_selectable_that_cycles_directly() {
+        use mikui_core::components::Select;
+
+        let app = Mikui::new().child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System")
+                .selected(1),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(selectables.len(), 1);
+        assert!(matches!(layout.as_slice(), [Line::Select(0)]));
+        let Selectable::Select(select) = &selectables[0] else {
+            panic!("expected a Select selectable")
+        };
+        assert_eq!(select.options, vec!["Light", "Dark", "System"]);
+        assert_eq!(select.selected, 1);
+        assert!(!select.disabled);
+        assert_eq!(selectables[0].label(), "Dark");
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a Select row never has a precomputed action to fire"
+        );
+        assert!(app.tree().get(select.node).is_some());
+    }
+
+    #[test]
     fn walk_tree_produces_a_radio_group_selectable_with_no_selection() {
         use mikui_core::components::RadioGroup;
 
@@ -2304,6 +2400,7 @@ mod tests {
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
                 Selectable::Tabs(_) => panic!("expected only menu items"),
+                Selectable::Select(_) => panic!("expected only menu items"),
                 Selectable::Textarea(_) => panic!("expected only menu items"),
             })
             .collect();
@@ -2344,6 +2441,7 @@ mod tests {
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
                 Selectable::Tabs(_) => panic!("expected only menu items"),
+                Selectable::Select(_) => panic!("expected only menu items"),
                 Selectable::Textarea(_) => panic!("expected only menu items"),
             })
             .collect();

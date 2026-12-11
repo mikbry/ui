@@ -539,7 +539,40 @@
     pointer-events: auto;
   }
 
-  /* `Tabs`' panels are plain `View`s the `tabs-panel`/`hidden` pair on
+  /* `Select` (#581): a real `<select>`, same chrome recipe as
+     `.text-field` above (border/radius/focus-ring/disabled-opacity
+     tokens all reused — shadcn's own `select.tsx` trigger shares
+     `input.tsx`'s exact classes) plus `font-family: inherit` for the
+     same reason `.textarea`'s own comment gives: a bare native form
+     control defaults to the UA font, not the page font. No `appearance:
+     none`/custom chevron — the native disclosure triangle is kept
+     rather than reimplemented, matching every other "lean on a native
+     primitive" choice in this file. */
+  :where(.select) {
+    background-color: var(--background, oklch(1 0 0));
+    color: var(--foreground, oklch(0.145 0 0));
+    border: 1px solid var(--input, oklch(0.922 0 0));
+    border-radius: var(--radius-md, 8px);
+    padding: 0.25rem 0.75rem;
+    font-family: inherit;
+    font-size: inherit;
+    opacity: var(--mikui-disabled-opacity, 1);
+    transition: color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+  }
+
+  :where(.select:focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+
+  :where(.select:disabled) {
+    --mikui-disabled-opacity: 0.5;
+    pointer-events: auto;
+  }
+
+  /* `Tabs`' panels are plain `View`s the bare `hidden` class on
      their own `class` toggles (`mikui_core::components::tabs::
      activate_with`'s write path) — `mikui-wgpu`/`mikui-console` both
      already read `hidden` through `mikui_runtime::style`'s shared

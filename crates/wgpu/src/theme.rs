@@ -960,6 +960,31 @@ pub struct CheckboxStyle {
     pub hit_padding: f32,
 }
 
+/// Concrete, resolved look-and-feel for `Select`'s open option list
+/// (#581) — a vertical stack of plain-text rows below the trigger, the
+/// `highlighted` one tinted (shadcn's own `SelectItem`'s `focus:bg-accent
+/// focus:text-accent-foreground`), the `selected` one in a distinct label
+/// color, matching every other #580/#581 widget's "the renderer never
+/// invents a palette, only `WgpuTheme` does" rule. The trigger itself
+/// reuses [`InputStyle`] (via `WgpuTheme::input`) directly rather than
+/// its own style struct — see `bridge::builtins::SelectRenderer`'s own
+/// doc for why.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelectListStyle {
+    pub list_fill: Color,
+    pub list_stroke: Color,
+    pub list_stroke_width: f32,
+    pub corner_radius: f32,
+    /// Row background painted behind the `highlighted` option only.
+    pub option_highlighted_fill: Color,
+    pub label_idle: Color,
+    /// Label color for the `selected` option specifically — shadcn's own
+    /// `SelectItem` has no bold/weight change for this, just this color
+    /// shift (plus a check-mark glyph this minimal implementation omits).
+    pub label_selected: Color,
+    pub label_style: TextStyle,
+}
+
 /// Concrete, resolved radio-group look-and-feel (#581): a vertical stack
 /// of rows, each a circular outline with a centered dot once selected —
 /// unlike [`CheckboxStyle`]'s square box, the ring itself never fills
@@ -1924,6 +1949,21 @@ impl WgpuTheme {
             segment_corner_radius: self.tokens.spacing.radius_tight,
             label_idle: self.tokens.muted_foreground.with_alpha(0.85),
             label_active: self.tokens.surface_foreground,
+            label_style: self.body_style(),
+        }
+    }
+
+    /// Default `Select` open-list look (#581) — see [`SelectListStyle`]'s
+    /// own doc.
+    pub fn select_list(&self) -> SelectListStyle {
+        SelectListStyle {
+            list_fill: self.tokens.surface,
+            list_stroke: self.tokens.border.with_alpha(0.18),
+            list_stroke_width: self.tokens.spacing.stroke_width_hairline,
+            corner_radius: self.tokens.spacing.radius_compact,
+            option_highlighted_fill: self.tokens.accent,
+            label_idle: self.tokens.surface_foreground,
+            label_selected: self.tokens.primary,
             label_style: self.body_style(),
         }
     }

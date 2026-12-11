@@ -331,6 +331,9 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "tabs" => {
             render_tabs(node, id, props, document, owner)?
         }
+        NodeKind::Custom { type_name, props } if type_name == "select" => {
+            render_select(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } if type_name == "textarea" => {
             render_textarea(node, id, props, document, owner)?
         }
@@ -1747,6 +1750,105 @@ fn apply_tabs_selection(
         let class = if active { "" } else { "hidden" };
         panel.set_class_name(class);
     }
+}
+
+/// Render a `"select"` `NodeKind::Custom` node (#581) as a real
+/// `<select>`/`<option>` pair — same "lean on a native primitive" choice
+/// [`render_text_field`]/[`render_radio_group`] make, and the strongest
+/// case for it of any #581 component: the browser's own `<select>`
+/// already *is* the W3C APG "Listbox" combo-box this component's headless
+/// state machine (`mikui_core::headless::Select`) models by hand for
+/// `mikui-wgpu`/`mikui-console` — open/close, highlight navigation,
+/// type-ahead, and outside-dismissal all come free, so this function
+/// never reads or writes the tree's `open`/`highlighted` props at all
+/// (unlike every other backend's `"select"` renderer). `onchange` only
+/// ever fires with the browser's own already-committed value, so this
+/// drives `mikui_core::components::select::select` directly — the same
+/// single-step "commit an index" entry point `render_radio_group`'s own
+/// `onchange` uses, not the open/highlight/confirm dance `mikui-wgpu`/
+/// `mikui-console`'s keyboard paths replay.
+///
+/// #581/#619 coordination: this is a plain in-flow `<select>`, not a
+/// custom-rendered popover — there is no z-order/overlay concern for
+/// this backend at all (the UA's own native dropdown already paints
+/// above everything), so nothing here touches the `crates/core/src/
+/// overlay.rs` contract #271/#619 (PR #651) is building.
+fn render_select(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let options: Vec<String> = props
+        .get("options")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let select = document
+        .create_element("select")?
+        .dyn_into::<web_sys::HtmlSelectElement>()?;
+    let class = if node.class.raw().is_empty() {
+        "select".to_string()
+    } else {
+        format!("select {}", node.class.raw())
+    };
+    select.set_class_name(&class);
+    select.set_disabled(disabled);
+
+    for (index, option) in options.iter().enumerate() {
+        let option_el = document
+            .create_element("option")?
+            .dyn_into::<web_sys::HtmlOptionElement>()?;
+        option_el.set_value(&index.to_string());
+        option_el.set_text(option);
+        option_el.set_selected(index == selected);
+        select.append_child(&option_el)?;
+    }
+
+    if !disabled {
+        let owner = Rc::clone(owner);
+        let node_index = id.index();
+        let node_generation = id.generation();
+        let onchange = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(target) = target.dyn_into::<web_sys::HtmlSelectElement>() else {
+                return;
+            };
+            let Ok(index) = target.value().parse::<usize>() else {
+                return;
+            };
+            sync_select(&owner, node_index, node_generation, index);
+        }) as Box<dyn FnMut(_)>);
+        select.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+        onchange.forget();
+    }
+
+    Ok(select.into())
+}
+
+/// Drive `mikui_core::components::select::select` for the `"select"`
+/// node at `(index, generation)` in `owner`, then fire whichever action
+/// it returns — the `onchange` half of [`render_select`]'s write-back,
+/// mirroring [`sync_radio_group`].
+fn sync_select(owner: &Rc<RefCell<AppTree>>, index: u32, generation: u32, option_index: usize) {
+    let id = NodeId::from_raw(index, generation);
+    let action = mikui_core::components::select::select(&mut owner.borrow_mut(), id, option_index);
+    let Some(action_id) = action else {
+        return;
+    };
+    let mut ctx = owner.borrow().actions().fire(action_id);
+    if ctx.is_dirty() {
+        owner.borrow_mut().mark_dirty();
+    }
+    ctx.drain_emitted();
 }
 
 /// Render a `"textarea"` `NodeKind::Custom` node (#581) as a real

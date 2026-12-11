@@ -39,7 +39,7 @@ use mikui_text::{FontId, TextSystem};
 
 use crate::components::{caret_for_x, word_click_byte_at_x};
 use crate::theme::WgpuTheme;
-use crate::types::{rect_contains, rect_contains_rounded, Point, Rect};
+use crate::types::{rect_contains, rect_contains_rounded, Point, Rect, Size};
 use crate::walker::HitTestEntry;
 
 /// Pointer-state machine. One instance owned by `WgpuApp`; updated each
@@ -287,7 +287,7 @@ pub fn cursor_for_hit(
 fn is_dynamically_activated_custom(type_name: &str) -> bool {
     matches!(
         type_name,
-        "toggle" | "checkbox" | "segmented_select" | "radio_group" | "tabs" | "slider"
+        "toggle" | "checkbox" | "segmented_select" | "radio_group" | "tabs" | "slider" | "select"
     )
 }
 
@@ -394,6 +394,38 @@ pub fn dispatch_custom_click(
             };
             let index = segment_index_at(hit_rect, cursor.x, tab_count);
             mikui_core::components::tabs::select(tree, node, index)
+        }
+        // #581: `Select`'s whole-control `hit_rect` covers the trigger
+        // plus, only while open, the option list stacked below it (see
+        // `crate::components::select`'s own in-flow-not-popover module
+        // doc). A click in the trigger's own band toggles open/closed;
+        // a click below it resolves to an option row via
+        // `row_index_at` on just the list's own sub-rect, exactly
+        // `"radio_group"`'s own vertical-stack resolution above, just
+        // offset past the trigger.
+        "select" => {
+            let trigger_bottom = hit_rect.origin.y + crate::components::SELECT_TRIGGER_HEIGHT_PX;
+            if cursor.y < trigger_bottom {
+                mikui_core::components::select::toggle(tree, node)
+            } else {
+                let option_count = match tree.get(node).map(|n| &n.kind) {
+                    Some(NodeKind::Custom { props, .. }) => props
+                        .get("options")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0),
+                    _ => 0,
+                };
+                let list_rect = Rect::new(
+                    Point::new(hit_rect.origin.x, trigger_bottom),
+                    Size::new(
+                        hit_rect.size.width,
+                        (hit_rect.origin.y + hit_rect.size.height - trigger_bottom).max(0.0),
+                    ),
+                );
+                let index = row_index_at(list_rect, cursor.y, option_count);
+                mikui_core::components::select::select(tree, node, index)
+            }
         }
         // #580/#598: click-to-position for a `Slider` — the only
         // interaction a host with no drag-tracking of its own (`mikui-
@@ -1539,6 +1571,77 @@ mod tests {
         assert_eq!(app.tree().get(panels[0]).unwrap().class.raw(), "hidden");
         assert_eq!(app.tree().get(panels[1]).unwrap().class.raw(), "hidden");
         assert_eq!(app.tree().get(panels[2]).unwrap().class.raw(), "");
+    }
+
+    #[test]
+    fn dispatch_custom_click_on_a_closed_selects_trigger_band_opens_it() {
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let mut app = CoreMikui::new().child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System"),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let select = root.children[0];
+        // Closed: `measure_custom`'s own height is just the trigger's.
+        let rect = Rect::new(
+            Point::new(0.0, 0.0),
+            Size::new(200.0, crate::components::SELECT_TRIGGER_HEIGHT_PX),
+        );
+
+        let result = dispatch_custom_click(app.tree_mut(), select, rect, Point::new(100.0, 10.0));
+        assert!(result.is_some(), "select must be dynamically activated");
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(select).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["open"], serde_json::json!(true));
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(0),
+            "opening must not commit anything"
+        );
+    }
+
+    #[test]
+    fn dispatch_custom_click_below_the_trigger_commits_the_option_under_the_cursor() {
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let mut app = CoreMikui::new().child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System"),
+        );
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let select = root.children[0];
+        let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
+        let row_height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+        // Open: `measure_custom`'s own height reserves the trigger plus
+        // all 3 option rows.
+        let rect = Rect::new(
+            Point::new(0.0, 0.0),
+            Size::new(200.0, trigger_height + 3.0 * row_height),
+        );
+        mikui_core::components::select::open(app.tree_mut(), select);
+
+        // A release in the *third* row (index 2), below the trigger.
+        let click_y = trigger_height + 2.0 * row_height + row_height * 0.5;
+        let result =
+            dispatch_custom_click(app.tree_mut(), select, rect, Point::new(100.0, click_y));
+        assert!(result.is_some());
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(select).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(
+            props["selected"],
+            serde_json::json!(2),
+            "a release in the third option row must commit index 2"
+        );
+        assert_eq!(props["open"], serde_json::json!(false));
     }
 
     #[test]

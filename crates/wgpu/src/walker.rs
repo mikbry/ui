@@ -1173,6 +1173,30 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                     crate::components::SEGMENTED_SELECT_HEIGHT_PX,
                 )
             }
+            "select" => {
+                // #581: in-flow, not a popover — reserves the trigger's
+                // own height plus one row per option *while open*, so
+                // `mikui-layout` pushes later siblings down rather than
+                // the list painting over them. See
+                // `crate::components::select`'s own module doc for the
+                // #619/#271 coordination note this choice avoids
+                // needing.
+                let option_count = props
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+                let list_height = if open {
+                    option_count as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
+                } else {
+                    0.0
+                };
+                (
+                    crate::components::SELECT_WIDTH_PX,
+                    crate::components::SELECT_TRIGGER_HEIGHT_PX + list_height,
+                )
+            }
             "textarea" => {
                 // #581: `rows` reserves `rows * line_height` of text, plus
                 // the same `InputStyle::padding` top/bottom
@@ -4141,6 +4165,162 @@ mod tests {
     }
 
     #[test]
+    fn opening_then_picking_a_select_option_swaps_which_labels_actually_paint() {
+        // #581 review (same reasoning as Tabs' own
+        // `clicking_tabs_second_tab_swaps_which_panels_text_actually_
+        // paints` above): every other `Select` test checks a tree
+        // mutation in isolation — this proves clicking the trigger, then
+        // clicking an option row, each actually change what this
+        // crate's own paint pass emits, with no stale cache in the way.
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+
+        let mut core = CoreMikui::new().child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System"),
+        );
+
+        let before = walk(&core);
+        assert!(
+            text_primitives(&before.scene)
+                .iter()
+                .any(|t| t.content == "Light"),
+            "the closed trigger must show the selected option's label"
+        );
+        assert!(
+            !text_primitives(&before.scene)
+                .iter()
+                .any(|t| t.content == "Dark"),
+            "a closed select must not paint any option row"
+        );
+
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let select = root.children[0];
+        let hit_rect = before
+            .hit_tests
+            .iter()
+            .find(|h| h.node == select)
+            .expect("select must register a hit entry")
+            .rect;
+
+        // A release inside the trigger's own band opens the list.
+        let opened = pointer::dispatch_custom_click(
+            core.tree_mut(),
+            select,
+            hit_rect,
+            Point::new(hit_rect.origin.x + 10.0, hit_rect.origin.y + 10.0),
+        );
+        assert!(opened.is_some(), "select must be dynamically activated");
+
+        let after_open = walk(&core);
+        assert!(
+            text_primitives(&after_open.scene)
+                .iter()
+                .any(|t| t.content == "Dark"),
+            "an open select must paint every option row"
+        );
+        let hit_rect_open = after_open
+            .hit_tests
+            .iter()
+            .find(|h| h.node == select)
+            .expect("select must still register a hit entry while open")
+            .rect;
+
+        // A release in the second option row ("Dark") commits it and
+        // closes the list again.
+        let row_height = crate::components::SELECT_OPTION_ROW_HEIGHT_PX;
+        let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
+        let picked = pointer::dispatch_custom_click(
+            core.tree_mut(),
+            select,
+            hit_rect_open,
+            Point::new(
+                hit_rect_open.origin.x + 10.0,
+                hit_rect_open.origin.y + trigger_height + row_height * 1.5,
+            ),
+        );
+        assert!(picked.is_some());
+
+        let after_pick = walk(&core);
+        assert!(
+            text_primitives(&after_pick.scene)
+                .iter()
+                .any(|t| t.content == "Dark"),
+            "the trigger must now show the newly committed label"
+        );
+        assert!(
+            !text_primitives(&after_pick.scene)
+                .iter()
+                .any(|t| t.content == "System"),
+            "the list must be closed again after committing"
+        );
+    }
+
+    #[test]
+    fn opening_a_select_pushes_a_later_sibling_down_in_flow() {
+        // #581/#619 review: the whole point of `Select`'s in-flow (not
+        // popover) treatment is that `mikui_layout` actually reserves
+        // the open list's extra height, so a later sibling moves down
+        // rather than the list painting over it — this is the one test
+        // that proves `measure_custom`'s own "select" reservation (see
+        // that test above) is actually consumed by layout, not just
+        // computed and ignored.
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+        use mikui_core::prelude::Text as CoreText;
+
+        let mut core = CoreMikui::new()
+            .child(
+                Select::new()
+                    .option("Light")
+                    .option("Dark")
+                    .option("System"),
+            )
+            .child(CoreText::new("below the select"));
+
+        let before = walk(&core);
+        let y_before = text_primitives(&before.scene)
+            .iter()
+            .find(|t| t.content == "below the select")
+            .expect("the sibling text must paint")
+            .rect
+            .origin
+            .y;
+
+        let root = core.tree().get(core.tree().root()).unwrap();
+        let select = root.children[0];
+        let hit_rect = before
+            .hit_tests
+            .iter()
+            .find(|h| h.node == select)
+            .expect("select must register a hit entry")
+            .rect;
+
+        let opened = pointer::dispatch_custom_click(
+            core.tree_mut(),
+            select,
+            hit_rect,
+            Point::new(hit_rect.origin.x + 10.0, hit_rect.origin.y + 10.0),
+        );
+        assert!(opened.is_some());
+
+        let after = walk(&core);
+        let y_after = text_primitives(&after.scene)
+            .iter()
+            .find(|t| t.content == "below the select")
+            .expect("the sibling text must still paint")
+            .rect
+            .origin
+            .y;
+
+        assert_eq!(
+            y_after,
+            y_before + 3.0 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            "the sibling must move down by exactly the 3 newly-open option rows"
+        );
+    }
+
+    #[test]
     fn text_node_emits_one_text_primitive() {
         let core = CoreMikui::new().child(CoreText::new("hello").variant(TextVariant::Heading1));
         let out = walk(&core);
@@ -5773,6 +5953,49 @@ mod tests {
             crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
             "a missing/empty `labels` array must still reserve at least one tab's width"
         );
+    }
+
+    #[test]
+    fn measure_custom_reserves_option_rows_for_an_open_select_but_not_a_closed_one() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle::default();
+
+        let closed = measure.measure_custom(
+            "select",
+            &serde_json::json!({ "options": ["A", "B", "C"], "open": false }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            closed.size.height,
+            crate::components::SELECT_TRIGGER_HEIGHT_PX,
+            "a closed select reserves only the trigger's own height"
+        );
+
+        let open = measure.measure_custom(
+            "select",
+            &serde_json::json!({ "options": ["A", "B", "C"], "open": true }),
+            &style,
+            None,
+        );
+        assert_eq!(
+            open.size.height,
+            crate::components::SELECT_TRIGGER_HEIGHT_PX
+                + 3.0 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            "an open select pushes later siblings down by one row per option"
+        );
+        assert_eq!(open.size.width, closed.size.width);
     }
 
     /// #311 review follow-up (second gap). `measure_text_inner` reduced a

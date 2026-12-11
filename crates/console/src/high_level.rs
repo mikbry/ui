@@ -17,7 +17,7 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 use crate::app::ConsoleApp;
 use crate::components::{
     walk_tree, ConsoleBadgeVariant, ConsoleCheckbox, ConsoleRadioGroup, ConsoleSegmentedSelect,
-    ConsoleSlider, ConsoleTabs, ConsoleToggle, Line, ScrollWindow, Selectable,
+    ConsoleSelect, ConsoleSlider, ConsoleTabs, ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -493,6 +493,25 @@ impl Mikui {
                     }
                 }
             }
+            Selectable::Select(select) => {
+                // Same write-back shape as `RadioGroup`/`SegmentedSelect`
+                // above — `select_next`/`select_previous` wrap and
+                // commit directly, never opening a list on this backend
+                // at all (see `ConsoleSelect`'s own doc).
+                let node = select.node;
+                let action_id = if forward {
+                    mikui_core::components::select::select_next(self.core.tree_mut(), node)
+                } else {
+                    mikui_core::components::select::select_previous(self.core.tree_mut(), node)
+                };
+                self.core.tree_mut().mark_dirty();
+                if let Some(action_id) = action_id {
+                    let ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                }
+            }
             _ => return,
         }
 
@@ -927,6 +946,17 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::Select(index) => {
+                    if let Some(Selectable::Select(select)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(select_styled_content(select, is_selected), select.dimmed),
+                        )?;
+                        current_row += 1;
+                    }
+                }
                 Line::Textarea(index, row) => {
                     if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
@@ -1076,20 +1106,21 @@ fn build_layout_for_height(
 /// the `Selectable`-indexed, interactive variants (`Line::Button`/
 /// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Checkbox`/
 /// `Line::Slider`/`Line::SegmentedSelect`/`Line::RadioGroup`/`Line::Tabs`/
-/// `Line::Textarea`), and for `Line::ScrollIndicator` (#345) — every one of
-/// them reads live state (cursor/edit-mode, or scroll focus) this helper has
-/// no access to, so `render()` handles each directly in its own dedicated
-/// match arm instead, comparing against `self.app` fresh on every call
-/// rather than anything baked into the `Line` at walk time (an earlier cut
-/// of #345 cached scroll focus in the `Line` itself and went stale the
-/// moment focus changed without a `build_layout()` rebuild — exactly the
-/// kind of bug this live-comparison pattern, already used for selection,
-/// avoids). `walk_children` never wraps any of these in `Line::Dimmed` in
-/// the first place (see that variant's own doc comment), so `render()`'s
-/// `Line::Dimmed` arm never actually calls this with one of them nested
-/// inside — a dimmed `ScrollIndicator` gets its own matching special case
-/// there instead (see that arm's own doc), and the rest dim through their
-/// own `ConsoleButton`/etc. struct's `dimmed` field and [`dim_if`] — see
+/// `Line::Select`/`Line::Textarea`), and for `Line::ScrollIndicator` (#345)
+/// — every one of them reads live state (cursor/edit-mode, or scroll focus)
+/// this helper has no access to, so `render()` handles each directly in its
+/// own dedicated match arm instead, comparing against `self.app` fresh on
+/// every call rather than anything baked into the `Line` at walk time (an
+/// earlier cut of #345 cached scroll focus in the `Line` itself and went
+/// stale the moment focus changed without a `build_layout()` rebuild —
+/// exactly the kind of bug this live-comparison pattern, already used for
+/// selection, avoids). `walk_children` never wraps any of these in
+/// `Line::Dimmed` in the first place (see that variant's own doc comment),
+/// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
+/// them nested inside — a dimmed `ScrollIndicator` gets its own matching
+/// special case there instead (see that arm's own doc), and the rest dim
+/// through their own `ConsoleButton`/etc. struct's `dimmed` field and
+/// [`dim_if`] — see
 /// [`crate::components::ConsoleButton::dimmed`]'s doc.
 fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
     match line {
@@ -1134,6 +1165,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::SegmentedSelect(_)
         | Line::RadioGroup(_)
         | Line::Tabs(_)
+        | Line::Select(_)
         | Line::Textarea(_, _)
         | Line::ScrollIndicator { .. }
         | Line::Dimmed(_) => None,
@@ -1564,6 +1596,39 @@ fn tabs_styled_content(tabs: &ConsoleTabs, is_selected: bool) -> StyledContent<S
         .join(" ");
 
     if tabs.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue().bold()
+    } else {
+        text.white()
+    }
+}
+
+/// Decide the styled text for a `Select` row (#581) — unlike
+/// `tabs_styled_content`/`segmented_select_styled_content`'s space-
+/// joined-with-brackets convention, this shows **only** the committed
+/// option, flanked by cycle chevrons (`‹ Dark ›`), not every option on
+/// the row: a real `Select` exists precisely because its option list is
+/// often long (timezones, countries, …), where space-joining every
+/// option — fine for `Tabs`'/`SegmentedSelect`'s own handful of short
+/// labels — would overrun the terminal width. See [`ConsoleSelect`]'s
+/// own doc for why there's still no disclosure list to reveal here;
+/// Left/Right (the chevrons hint at) just cycles the shown value.
+fn select_styled_content(select: &ConsoleSelect, is_selected: bool) -> StyledContent<String> {
+    let value = select
+        .options
+        .get(select.selected)
+        .map(String::as_str)
+        .unwrap_or("");
+    let text = format!("\u{2039} {value} \u{203a}");
+
+    if select.disabled {
         return if is_selected {
             text.dark_grey().underlined()
         } else {
@@ -2741,6 +2806,36 @@ mod tests {
                 .any(|l| *l == Line::Body("password panel content".to_string())),
             "tab 1's panel must render now that it's selected"
         );
+    }
+
+    #[test]
+    fn right_on_select_commits_the_next_option_directly() {
+        // #581: this backend never opens a disclosure list (see
+        // `ConsoleSelect`'s own doc) — Right just cycles straight to the
+        // next option and commits it, same as `RadioGroup`/
+        // `SegmentedSelect`'s own Left/Right handling.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System")
+                .on_change(move |index| seen_in.borrow_mut().push(index)),
+        );
+        app.build_layout();
+
+        assert_eq!(app.selectables[0].label(), "Light");
+
+        app.adjust_selected(true);
+
+        let Selectable::Select(select) = &app.selectables[0] else {
+            panic!("expected a Select selectable")
+        };
+        assert_eq!(select.selected, 1);
+        assert_eq!(*seen.borrow(), vec![1], "on_change must fire exactly once");
+        assert_eq!(app.selectables[0].label(), "Dark");
     }
 
     #[test]

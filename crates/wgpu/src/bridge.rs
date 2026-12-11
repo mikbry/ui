@@ -289,6 +289,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::SegmentedSelectRenderer);
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::TabsRenderer);
+        registry.register(builtins::SelectRenderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::SeparatorRenderer);
         registry.register(builtins::TextareaRenderer);
@@ -1242,6 +1243,120 @@ pub mod builtins {
                 value_rect: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Select` renderer (#581) — a disclosure trigger plus,
+    /// only while `open`, a vertical list of options stacked directly
+    /// below it (**in-flow**, not a floating popover — see
+    /// `crate::components::select`'s own module doc). `HitTestEntry`
+    /// covers the *whole* control (trigger plus any open list) at
+    /// `action: None`, same reasoning `SegmentedSelectRenderer`'s/
+    /// `RadioGroupRenderer`'s own docs give: which action applies
+    /// depends on *where* the click landed within that rect, resolved at
+    /// click time by `crate::pointer::dispatch_custom_click`'s own
+    /// `"select"` arm — [`is_dynamically_activated_custom`] carries
+    /// `"select"` for that reason.
+    ///
+    /// Reuses `ctx.theme.input(focused)`/[`InputStyle`] for the trigger
+    /// box directly — the exact same chrome `TextareaRenderer` below
+    /// reuses for the same reason — rather than inventing a dedicated
+    /// trigger style, since a `Select` trigger and a text input share
+    /// shadcn's own chrome recipe. `focused` is always `false` here:
+    /// unlike `TextField`/`Textarea`, this backend has no keyboard-focus
+    /// tracking for `Select` yet (its open/highlight state is already
+    /// visible without a separate focus ring) — a documented, minimal
+    /// simplification, not a gap in interaction coverage.
+    pub struct SelectRenderer;
+
+    impl WgpuRenderable for SelectRenderer {
+        fn type_name(&self) -> &str {
+            "select"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let options: Vec<String> = props
+                .get("options")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let selected = props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+            let highlighted = props
+                .get("highlighted")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(selected);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(crate::components::SELECT_WIDTH_PX);
+            let trigger_height = crate::components::SELECT_TRIGGER_HEIGHT_PX;
+            let list_height = if open {
+                options.len() as f32 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX
+            } else {
+                0.0
+            };
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let trigger_rect = Rect::new(Point::new(x, y), Size::new(width, trigger_height));
+            let whole_rect = Rect::new(
+                Point::new(x, y),
+                Size::new(width, trigger_height + list_height),
+            );
+
+            let trigger_style = ctx.theme.input(false);
+            let trigger_style = if disabled {
+                dim_input_style(trigger_style, DISABLED_ALPHA_FACTOR)
+            } else {
+                trigger_style
+            };
+            let list_style = ctx.theme.select_list();
+
+            let trigger_label = options.get(selected).map(String::as_str).unwrap_or("");
+            let option_refs: Vec<&str> = options.iter().map(String::as_str).collect();
+            crate::components::select(
+                ctx.scene,
+                trigger_rect,
+                trigger_label,
+                open,
+                &option_refs,
+                highlighted,
+                (!options.is_empty()).then_some(selected),
+                &trigger_style,
+                &list_style,
+            );
+
+            ctx.hits.push(HitTestEntry {
+                rect: whole_rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(trigger_style.corner_radius),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + whole_rect.size.height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
@@ -2631,6 +2746,110 @@ mod tests {
         assert!(
             hits[0].disabled,
             "a disabled tabs bar's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn select_renderer_covers_trigger_and_open_list_in_one_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({
+            "options": ["Light", "Dark", "System"], "selected": 1, "open": true,
+            "highlighted": 2, "x": 5.0, "y": 10.0
+        });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("select", &node, &props, &mut ctx)
+            .expect("select dispatch ok");
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "select must register exactly one whole-control hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert_eq!(
+            hits[0].rect.size.height,
+            crate::components::SELECT_TRIGGER_HEIGHT_PX
+                + 3.0 * crate::components::SELECT_OPTION_ROW_HEIGHT_PX,
+            "the hit rect must cover the trigger plus all 3 open option rows"
+        );
+    }
+
+    #[test]
+    fn select_renderer_covers_only_the_trigger_while_closed() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["A", "B"], "selected": 0, "open": false });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("select", &node, &props, &mut ctx)
+            .expect("select dispatch ok");
+
+        assert_eq!(
+            hits[0].rect.size.height,
+            crate::components::SELECT_TRIGGER_HEIGHT_PX
+        );
+    }
+
+    #[test]
+    fn select_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "select");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "options": ["A", "B"], "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("select", &node, &props, &mut ctx)
+            .expect("select dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled select's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
     }

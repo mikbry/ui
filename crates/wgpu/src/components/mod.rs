@@ -69,6 +69,7 @@ mod radio_group;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;
+mod select;
 // `pub(crate)`, not private: `walker.rs`'s own test for the real `Card`
 // node's elevation shadow (#481) needs `shadow::layer_count_for` to compute
 // the expected path count, and `walker` is a sibling of `components`, not a
@@ -129,6 +130,10 @@ pub use scrollbar::scrollbar;
 pub use segmented_select::{
     segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
     SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+};
+pub use select::{
+    select, DEFAULT_OPTION_ROW_HEIGHT_PX as SELECT_OPTION_ROW_HEIGHT_PX,
+    DEFAULT_TRIGGER_HEIGHT_PX as SELECT_TRIGGER_HEIGHT_PX, DEFAULT_WIDTH_PX as SELECT_WIDTH_PX,
 };
 pub use slider::{
     fraction_at as slider_fraction_at, slider, slider_with_label, SliderRegions,
