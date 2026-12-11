@@ -571,7 +571,8 @@ impl Mikui {
                 | Line::CardTop
                 | Line::CardBottom
                 | Line::Image { .. }
-                | Line::Badge { .. } => {
+                | Line::Badge { .. }
+                | Line::Separator => {
                     if let Some(styled) = simple_line_styled_content(line) {
                         renderer.print_styled(2, current_row, styled)?;
                         current_row += 1;
@@ -908,6 +909,13 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         // line below it upward, since `render()`'s `if let Some(styled)`
         // guards both the print and the row-advance together.
         Line::Badge { label, variant } => Some(badge_styled_content(label, *variant)),
+        // #581: a dashed full-width row — orientation is not representable
+        // here (see `Line::Separator`'s own doc), so horizontal and
+        // vertical render identically. Reuses `CARD_BORDER_WIDTH` for the
+        // same reason `card_border_row` does: a fixed-width row is simpler
+        // than threading the live terminal width through every `Line`
+        // variant for one cosmetic rule.
+        Line::Separator => Some("─".repeat(CARD_BORDER_WIDTH).dark_grey()),
         Line::Spacer
         | Line::Button(_)
         | Line::MenuListItem(_)

@@ -1103,6 +1103,36 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or((label_style.line_height_px + padding.top + padding.bottom).ceil());
             return Measured::new(width, height);
         }
+        if type_name == "separator" {
+            // Same `explicit_width_px`/`explicit_height_px`-wins-over-the-
+            // hardcoded-default treatment `"slider"` above gets (#580/#598
+            // review follow-up) — a `class("w-full")` separator should
+            // span its container, not the bare 100px placeholder below.
+            let vertical = props
+                .get("orientation")
+                .and_then(|v| v.as_str())
+                .map(|s| s == "vertical")
+                .unwrap_or(false);
+            let (default_width, default_height) =
+                if vertical { (1.0, 100.0) } else { (100.0, 1.0) };
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_width);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            return Measured::new(width, height);
+        }
         let (default_width, default_height) = match type_name {
             "segmented_select" => {
                 let option_count = props

@@ -442,6 +442,14 @@ pub enum Line {
         label: String,
         variant: ConsoleBadgeVariant,
     },
+    /// Console-native rendering of a `"separator"` `NodeKind::Custom` node
+    /// (#581) — a dashed full-width row (orientation has no representable
+    /// effect in this backend: a terminal has no second axis to draw a
+    /// vertical rule along, same documented "console may only
+    /// meaningfully support a subset" gap ADR 0015 allows for `rotation`/
+    /// `scale` on [`Line::Dimmed`]). Non-interactive, no `Selectable`
+    /// entry, same as [`Line::Badge`].
+    Separator,
     /// A content-bearing line wrapped because its source node's `#267`
     /// [`mikui_runtime::Transform::opacity`] was set below `1.0` (via
     /// `AppTree::set_opacity`) — the console's only representable piece of
@@ -728,6 +736,17 @@ fn walk_children(
         let Some(node) = tree.get(*child_id) else {
             continue;
         };
+        // #581: honor the `hidden` utility class — previously ignored
+        // entirely on this backend (a pre-existing gap, not something
+        // #580 introduced), which `Tabs`' own panel-switching now relies
+        // on (see `mikui_core::components::tabs`' doc). The console has
+        // no viewport-width axis of its own, so a responsive override
+        // (`hidden sm:block`) is deliberately never honored here — only
+        // an *unconditional* `hidden` (one that still applies at every
+        // width) skips the child, hence the `f32::INFINITY` probe.
+        if tree.is_hidden_at_viewport(*child_id, f32::INFINITY) {
+            continue;
+        }
         let opacity = ancestor_opacity * node.transform.opacity;
         match &node.kind {
             NodeKind::View(_) => {
@@ -859,6 +878,9 @@ fn walk_children(
             }
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
                 push_badge_line(props, layout, opacity);
+            }
+            NodeKind::Custom { type_name, .. } if type_name == "separator" => {
+                layout.push(dim_if_transparent(Line::Separator, opacity));
             }
             NodeKind::Custom { type_name, props } if type_name == "toggle" => {
                 let index = selectables.len();
@@ -1112,7 +1134,7 @@ fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f
 mod tests {
     use super::*;
     use mikui_core::components::{
-        Badge, BadgeVariant, Button, MenuList, Mikui, Text, TextField, View,
+        Badge, BadgeVariant, Button, MenuList, Mikui, Separator, Text, TextField, View,
     };
     use mikui_core::headless::TextVariant;
     use std::cell::Cell;
@@ -1523,6 +1545,73 @@ mod tests {
                 label: "v1.0".to_string(),
                 variant: ConsoleBadgeVariant::Destructive,
             }]
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_separator_line_with_no_selectable() {
+        // #581: a separator is non-interactive, mirroring badge's own
+        // "stub, no Selectable" shape above.
+        let app = Mikui::new().child(Separator::new());
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(layout, vec![Line::Separator]);
+    }
+
+    #[test]
+    fn walk_children_skips_a_node_with_the_bare_hidden_class() {
+        // #581 fix: console previously ignored the `hidden` utility class
+        // entirely — a pre-existing gap, not a #580 regression — which
+        // `Tabs`' own panel-switching now relies on. A bare `hidden` (no
+        // `sm:`/`md:` override) must be skipped at every width, including
+        // the `f32::INFINITY` probe `walk_children` itself uses.
+        let app = Mikui::new()
+            .child(Text::new("visible"))
+            .child(Text::new("gone").class("hidden"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            layout,
+            vec![Line::Body("visible".to_string()), Line::Spacer]
+        );
+    }
+
+    #[test]
+    fn walk_children_does_not_skip_a_responsively_hidden_node() {
+        // `hidden sm:block` is hidden only *below* the `sm:` breakpoint —
+        // at `f32::INFINITY` the `sm:` override applies, so this node must
+        // stay visible (unlike the bare-`hidden` case above).
+        let app = Mikui::new().child(Text::new("still here").class("hidden sm:block"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            layout,
+            vec![Line::Body("still here".to_string()), Line::Spacer]
         );
     }
 

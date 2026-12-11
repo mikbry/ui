@@ -287,6 +287,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::ToggleRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
         registry.register(builtins::SliderRenderer);
+        registry.register(builtins::SeparatorRenderer);
         registry
     }
 
@@ -504,6 +505,90 @@ pub mod builtins {
             // `overlay == true`: the badge sits on top of an
             // already-laid-out anchor and must not disturb its layout
             // (#192 acceptance criterion #2) — `cursor_y` is left as-is.
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Separator` renderer (#581). Non-interactive — same
+    /// leaf shape as [`BadgeRenderer`], no `HitTestEntry`. Props:
+    ///
+    /// - `orientation` (string, default `"horizontal"`) — `horizontal /
+    ///   vertical`
+    /// - `decorative` (bool, default `true`) — unused for painting (both
+    ///   look identical); carried through only so a caller inspecting the
+    ///   node's own props can read it back. The real `decorative`-vs-not
+    ///   distinction is an accessibility concern (`role="none"` vs
+    ///   `role="separator"`), which `mikui-wgpu` has no ARIA surface to
+    ///   express at all yet — same documented gap `mikui_runtime::
+    ///   semantics` already carries for every other #580/#581 `Custom`
+    ///   component (`"toggle"`/`"segmented_select"` get no `AccessRole`
+    ///   either).
+    /// - `x`, `y` (number, optional) — absolute origin; defaults to the
+    ///   walker's current `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to a full-width
+    ///   1px line for `"horizontal"`, a full-height 1px line for
+    ///   `"vertical"` (see [`crate::walker::WgpuLeafMeasure::measure_custom`]'s
+    ///   `"separator"` arm, which resolves the "full" dimension against
+    ///   `ctx.viewport_width`/the walker's layout-resolved size)
+    pub struct SeparatorRenderer;
+
+    impl WgpuRenderable for SeparatorRenderer {
+        fn type_name(&self) -> &str {
+            "separator"
+        }
+
+        fn render(
+            &self,
+            _node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let vertical = props
+                .get("orientation")
+                .and_then(|v| v.as_str())
+                .map(|s| s == "vertical")
+                .unwrap_or(false);
+            let (default_width, default_height) =
+                if vertical { (1.0, 100.0) } else { (100.0, 1.0) };
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_width);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            ctx.scene.quad(crate::types::Quad {
+                rect,
+                fill: ctx.theme.tokens.border,
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
@@ -1100,7 +1185,7 @@ mod tests {
     use super::*;
     use crate::components::BlendSpace;
     use crate::theme::WgpuTheme;
-    use crate::types::{Scene, Size};
+    use crate::types::{Primitive, Scene, Size};
     use mikui_runtime::{AppTree, NodeId};
     use mikui_text::BitmapTextSystem;
 
@@ -1111,6 +1196,9 @@ mod tests {
         assert!(registry.has_renderer_for("dot"));
         assert!(registry.has_renderer_for("tooltip"));
         assert!(registry.has_renderer_for("toggle"));
+        assert!(registry.has_renderer_for("segmented_select"));
+        assert!(registry.has_renderer_for("slider"));
+        assert!(registry.has_renderer_for("separator"));
         assert!(!registry.has_renderer_for("anything-else"));
         assert!(!registry.has_fallback());
     }
@@ -1477,6 +1565,71 @@ mod tests {
             scene_flow.primitives, scene_overlay.primitives,
             "overlay must change layout bookkeeping only, not what's painted"
         );
+    }
+
+    // ---- #581: Separator paints a hairline, no hit entry ----
+
+    #[test]
+    fn separator_renderer_paints_one_quad_with_no_hit_entry() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "separator");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("separator", &node, &props, &mut ctx)
+            .expect("separator dispatch ok");
+        assert_eq!(
+            ctx.cursor_y, 11.0,
+            "default horizontal separator is a 1px-tall hairline"
+        );
+
+        assert_eq!(scene.primitives.len(), 1, "exactly one quad, no label");
+        assert!(hits.is_empty(), "a separator is not interactive");
+    }
+
+    #[test]
+    fn vertical_separator_defaults_to_a_tall_thin_rect() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "separator");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "orientation": "vertical", "x": 0.0, "y": 0.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("separator", &node, &props, &mut ctx)
+            .expect("separator dispatch ok");
+
+        let Primitive::Quad(quad) = &scene.primitives[0] else {
+            panic!("expected a quad primitive")
+        };
+        assert_eq!(quad.rect.size.width, 1.0);
+        assert_eq!(quad.rect.size.height, 100.0);
     }
 
     // ---- #580: Toggle paints a track+thumb and registers a hit entry ----

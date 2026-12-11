@@ -173,6 +173,31 @@ fn badge_lowers_into_runtime_as_a_custom_badge_node() {
 }
 
 #[test]
+fn separator_lowers_into_runtime_as_a_custom_separator_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s "separator"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering it consumes is host-runnable, same as every other case
+    // above.
+    let core = mikui_core::components::Mikui::new().child(
+        Separator::new()
+            .orientation(SeparatorOrientation::Vertical)
+            .decorative(false),
+    );
+
+    let mut separators = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "separator" {
+                separators += 1;
+                assert_eq!(props["orientation"], serde_json::json!("vertical"));
+                assert_eq!(props["decorative"], serde_json::json!(false));
+            }
+        }
+    }
+    assert_eq!(separators, 1);
+}
+
+#[test]
 fn a_node_s_transform_set_through_apptree_is_visible_on_the_lowered_node() {
     // #267: `mikui-web`'s DOM rendering reads `Node::transform` directly
     // (see `render::transform_css`'s own unit tests for the CSS it

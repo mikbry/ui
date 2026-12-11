@@ -284,6 +284,13 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "badge" => {
             render_badge(node, props, document)?
         }
+        // `"separator"` (#581) is special-cased for the same reason
+        // `"badge"` above is: this closure needs `node` itself to merge
+        // the author's own class, and a separator has no children (same
+        // leaf shape as Badge), so it never recurses.
+        NodeKind::Custom { type_name, props } if type_name == "separator" => {
+            render_separator(node, props, document)?
+        }
         // `"toggle"` (#580) is special-cased for the same reason `"badge"`
         // above is, plus one more: unlike `Badge`, it needs `id` and
         // `owner` to install an `onchange` handler that writes back to
@@ -860,6 +867,50 @@ fn render_badge(
     let el = document.create_element("span")?;
     el.set_class_name(&class);
     el.set_text_content(Some(label));
+    Ok(el)
+}
+
+/// Render a `"separator"` `NodeKind::Custom` node (#581) as a
+/// `<div class="separator separator-{orientation}">` carrying `role`/
+/// `aria-orientation` directly — the chrome (a 1px `border-top`/
+/// `border-left` line) is an application-level CSS concern, same posture
+/// `render_badge`'s own doc takes for `.badge-{variant}`.
+///
+/// `decorative` (Radix's own default: `true`) maps to `role="none"` —
+/// ARIA's own way to say "present but carries no semantic information" —
+/// rather than `role="separator"`, which is reserved for a divider that is
+/// itself the only cue marking a genuine thematic break.
+fn render_separator(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    let orientation = props
+        .get("orientation")
+        .and_then(|v| v.as_str())
+        .unwrap_or("horizontal");
+    let decorative = props
+        .get("decorative")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    let orientation_class = if orientation == "vertical" {
+        "separator-vertical"
+    } else {
+        "separator-horizontal"
+    };
+    let mut class = format!("separator {orientation_class}");
+    if !node.class.raw().is_empty() {
+        class.push(' ');
+        class.push_str(node.class.raw());
+    }
+
+    let el = document.create_element("div")?;
+    el.set_class_name(&class);
+    el.set_attribute("role", if decorative { "none" } else { "separator" })?;
+    if !decorative {
+        el.set_attribute("aria-orientation", orientation)?;
+    }
     Ok(el)
 }
 

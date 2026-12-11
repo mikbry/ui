@@ -45,6 +45,7 @@ pub mod image;
 pub mod menu_list;
 pub mod scroll_area;
 pub mod segmented_select;
+pub mod separator;
 pub mod slider;
 pub mod text;
 pub mod text_field;
@@ -58,6 +59,7 @@ pub use image::*;
 pub use menu_list::*;
 pub use scroll_area::*;
 pub use segmented_select::*;
+pub use separator::*;
 pub use slider::*;
 pub use text::*;
 pub use text_field::*;
@@ -139,6 +141,7 @@ impl LoweringRegistry {
         reg.register::<Toggle>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();
+        reg.register::<Separator>();
         reg
     }
 
