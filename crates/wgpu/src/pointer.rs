@@ -664,14 +664,25 @@ pub fn text_field_word_click_hit(
 /// subtracts it back out before inverting `y`, so a click always
 /// resolves against whatever line the box is *actually showing*.
 ///
-/// Review follow-up: the same applies horizontally
+/// Review follow-up (round 3): the same applies horizontally
 /// (`components::textarea_scroll_offset_x`) — a long, unwrapped line
 /// scrolled left to keep a focused caret in view shifts `x` too, so a
 /// click must subtract that same offset back out before inverting `x`
-/// into a column, exactly mirroring the vertical fix above.
+/// into a column, exactly mirroring the vertical fix above. Column
+/// resolution now measures real per-char glyph positions
+/// (`crate::components::glyph_offsets`, via `text_system`/`font_id` —
+/// the same real font/shaping `components::textarea`'s own paint pass
+/// measures against, not a flat per-char approximation) instead of a
+/// uniform `avg_advance`, so a click always resolves to the same column
+/// the caret would actually paint at for that position — see
+/// `crate::components::textarea`'s own module doc for why the old flat
+/// approximation was wrong for a real proportional font.
+#[allow(clippy::too_many_arguments)] // Mirrors `text_field_caret_hit`'s own real-glyph-measurement parameter list (text_system/font_id alongside the geometry every hit-test here already takes).
 pub fn textarea_caret_hit(
     tree: &AppTree,
     hit_entries: &[HitTestEntry],
+    text_system: &dyn mikui_text::TextSystem,
+    font_id: mikui_text::FontId,
     theme: &WgpuTheme,
     target: Option<NodeId>,
     x: f32,
@@ -703,12 +714,17 @@ pub fn textarea_caret_hit(
         .text_style
         .line_height_px
         .max(style.text_style.font_size_px);
-    let avg_advance = style.text_style.font_size_px * 0.5;
+    let text_style = crate::types::TextStyle {
+        align: crate::types::TextAlign::Start,
+        color: style.text_color,
+        ..style.text_style
+    };
+    let lines: Vec<&str> = value.split('\n').collect();
 
     // Same focused-only contract `TextareaRenderer::render`'s own
     // `painted_caret = focused.then_some(caret)` paints with — an
-    // unfocused box never auto-scrolled in the first place, so `y`
-    // already resolves against line 0 with no offset needed.
+    // unfocused box never auto-scrolled in the first place, so `y`/`x`
+    // already resolve against line 0/column 0 with no offset needed.
     let focused = tree.focused_text_field() == Some(node_id);
     let visible_rows = (text_rect.size.height / line_height).floor().max(1.0);
     let scroll_offset_y = crate::components::textarea_scroll_offset_y(
@@ -718,7 +734,7 @@ pub fn textarea_caret_hit(
         line_height,
     );
 
-    let line_count = value.split('\n').count();
+    let line_count = lines.len();
     let line_index = if line_height > 0.0 {
         (((y - text_rect.origin.y + scroll_offset_y) / line_height)
             .floor()
@@ -727,21 +743,32 @@ pub fn textarea_caret_hit(
         0
     };
     let line_index = line_index.min(line_count.saturating_sub(1));
-    let visible_cols = (text_rect.size.width / avg_advance).floor().max(1.0);
-    let scroll_offset_x = crate::components::textarea_scroll_offset_x(
-        &value,
-        focused.then_some(caret),
-        visible_cols,
-        avg_advance,
-    );
-    let column = if avg_advance > 0.0 {
-        (((x - text_rect.origin.x + scroll_offset_x) / avg_advance)
-            .round()
-            .max(0.0)) as usize
-    } else {
-        0
-    };
-    let caret = crate::components::byte_offset_for_line_and_column(&value, line_index, column);
+
+    let caret_line_and_column =
+        focused.then(|| crate::components::textarea_line_and_column(&value, caret));
+    let caret_x = caret_line_and_column.and_then(|(caret_line, caret_column)| {
+        let line = lines.get(caret_line).copied().unwrap_or("");
+        crate::components::glyph_offsets(text_system, line, font_id, &text_style)
+            .get(caret_column)
+            .copied()
+    });
+    const CARET_WIDTH_PX: f32 = 1.5;
+    let scroll_offset_x =
+        crate::components::textarea_scroll_offset_x(caret_x, text_rect.size.width, CARET_WIDTH_PX);
+
+    let line = lines.get(line_index).copied().unwrap_or("");
+    let offsets = crate::components::glyph_offsets(text_system, line, font_id, &text_style);
+    let target_x = x - text_rect.origin.x + scroll_offset_x;
+    let mut best_column = 0;
+    let mut best_distance = f32::INFINITY;
+    for (column, &offset) in offsets.iter().enumerate() {
+        let distance = (offset - target_x).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best_column = column;
+        }
+    }
+    let caret = crate::components::byte_offset_for_line_and_column(&value, line_index, best_column);
     Some((node_id, caret))
 }
 
@@ -1858,12 +1885,15 @@ mod tests {
             .text_style
             .line_height_px
             .max(style.text_style.font_size_px);
+        let text_system = mikui_text::BitmapTextSystem::new();
 
         // A click right at the text origin resolves to byte 0 (line 0,
         // column 0).
         let (hit_node, caret) = textarea_caret_hit(
             app.tree(),
             &hit_tests,
+            &text_system,
+            FontId::BITMAP,
             &theme,
             Some(field),
             text_rect.origin.x,
@@ -1879,6 +1909,8 @@ mod tests {
         let (_, caret) = textarea_caret_hit(
             app.tree(),
             &hit_tests,
+            &text_system,
+            FontId::BITMAP,
             &theme,
             Some(field),
             text_rect.origin.x + 10_000.0,
@@ -1892,6 +1924,8 @@ mod tests {
         let (_, caret) = textarea_caret_hit(
             app.tree(),
             &hit_tests,
+            &text_system,
+            FontId::BITMAP,
             &theme,
             Some(field),
             text_rect.origin.x + 10_000.0,
@@ -1952,9 +1986,12 @@ mod tests {
         // resolve to "five" — the line that scrolled up to occupy that
         // row — not "one", which the unscrolled box would have shown
         // there before this fix.
+        let text_system = mikui_text::BitmapTextSystem::new();
         let (_, resolved_caret) = textarea_caret_hit(
             app.tree(),
             &hit_tests,
+            &text_system,
+            FontId::BITMAP,
             &theme,
             Some(field),
             text_rect.origin.x,
@@ -2010,9 +2047,12 @@ mod tests {
         // must resolve to the caret's own end-of-line byte offset — the
         // column that scrolled left to occupy that edge — not whatever
         // much-smaller column an unscrolled box would show there.
+        let text_system = mikui_text::BitmapTextSystem::new();
         let (_, resolved_caret) = textarea_caret_hit(
             app.tree(),
             &hit_tests,
+            &text_system,
+            FontId::BITMAP,
             &theme,
             Some(field),
             text_rect.origin.x + text_rect.size.width,
@@ -2042,8 +2082,19 @@ mod tests {
             value_rect: None,
         }];
         let theme = crate::theme::WgpuTheme::default();
+        let text_system = mikui_text::BitmapTextSystem::new();
 
-        assert!(textarea_caret_hit(app.tree(), &hit_tests, &theme, None, 20.0, 20.0).is_none());
+        assert!(textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            None,
+            20.0,
+            20.0
+        )
+        .is_none());
 
         let NodeKind::Custom { props, .. } = &app.tree().get(field).unwrap().kind else {
             panic!("expected a Custom node")
@@ -2051,9 +2102,17 @@ mod tests {
         let mut disabled_props = props.clone();
         disabled_props["disabled"] = serde_json::json!(true);
         app.tree_mut().set_custom_props(field, &disabled_props);
-        assert!(
-            textarea_caret_hit(app.tree(), &hit_tests, &theme, Some(field), 20.0, 20.0).is_none()
-        );
+        assert!(textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &text_system,
+            FontId::BITMAP,
+            &theme,
+            Some(field),
+            20.0,
+            20.0
+        )
+        .is_none());
     }
 
     #[test]

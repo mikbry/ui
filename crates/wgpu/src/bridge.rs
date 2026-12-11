@@ -382,9 +382,9 @@ pub mod builtins {
 
     use super::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable};
     use crate::components::{
-        TooltipPlacement, DISABLED_ALPHA_FACTOR, SEGMENTED_SELECT_HEIGHT_PX,
-        SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
-        SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
+        emit_focus_ring, TooltipPlacement, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA,
+        SEGMENTED_SELECT_HEIGHT_PX, SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX,
+        SLIDER_TRACK_HEIGHT_PX, SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
     };
     use crate::theme::{
         BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, InputStyle, RadioGroupStyle,
@@ -873,15 +873,35 @@ pub mod builtins {
                 .get("disabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            // Review follow-up (round 3): `ctx.resolved_size` — this
+            // node's own `mikui_layout`-computed size, which already
+            // reflects whatever `WgpuLeafMeasure::measure_custom`'s own
+            // `"checkbox"` arm resolved a `w-*`/`h-*` class to — takes
+            // priority over the `width`/`height` props below, same
+            // reasoning and pattern as `SliderRenderer`/`TextareaRenderer`/
+            // `SelectRenderer`/`RadioGroupRenderer`'s own fixes. Before
+            // this fix, `Checkbox::new().class("w-12 h-12")` painted and
+            // hit-tested at the hardcoded 18×18 default regardless of the
+            // class.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(18.0);
-            let height = props
-                .get("height")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(18.0);
             let x = props
                 .get("x")
@@ -903,6 +923,27 @@ pub mod builtins {
             };
             let regions =
                 crate::components::checkbox(ctx.scene, rect, checked, indeterminate, &style);
+
+            // #581 review round 3: `WgpuApp::focus_order`/`apply_tab_press`
+            // now include an enabled `"checkbox"` as a real Tab stop (see
+            // their own doc) — paint the same keyboard-focus ring
+            // `walker::render_button` does, via the identical
+            // `ctx.focused_node` signal, so Tab-focusing one is actually
+            // visible, not just functionally wired. `CheckboxStyle` has no
+            // `focus_ring_color` field of its own (unlike `ButtonStyle`/
+            // `InputStyle`) — `ctx.theme.tokens.primary_ring` is the same
+            // underlying token every one of those resolves to.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.corner_radius,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
 
             ctx.hits.push(HitTestEntry {
                 rect: regions.hit_rect,
@@ -1133,6 +1174,21 @@ pub mod builtins {
             let labels: Vec<&str> = options.iter().map(String::as_str).collect();
             crate::components::radio_group(ctx.scene, rect, &labels, selected, &style);
 
+            // #581 review round 3: same keyboard-focus ring
+            // `CheckboxRenderer` paints, same `ctx.focused_node` signal —
+            // see that renderer's own doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    0.0,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
+
             ctx.hits.push(HitTestEntry {
                 rect,
                 node: node.id,
@@ -1212,15 +1268,29 @@ pub mod builtins {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let default_width = labels.len().max(1) as f32 * SEGMENTED_SELECT_SEGMENT_WIDTH_PX;
-            let width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            // Review follow-up (round 3): `ctx.resolved_size` — same
+            // reasoning and pattern as `CheckboxRenderer`/`SelectRenderer`/
+            // `RadioGroupRenderer`'s own fixes. Before this fix, a
+            // `class("w-*"/"h-*")` on a `Tabs` silently did nothing.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(default_width);
-            let height = props
-                .get("height")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(SEGMENTED_SELECT_HEIGHT_PX);
             let x = props
                 .get("x")
@@ -1252,6 +1322,21 @@ pub mod builtins {
                 &style,
                 |i| i,
             );
+
+            // #581 review round 3: same keyboard-focus ring
+            // `CheckboxRenderer` paints, same `ctx.focused_node` signal —
+            // see that renderer's own doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    rect,
+                    style.track_corner_radius,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
 
             ctx.hits.push(HitTestEntry {
                 rect,
@@ -1285,11 +1370,15 @@ pub mod builtins {
     /// box directly — the exact same chrome `TextareaRenderer` below
     /// reuses for the same reason — rather than inventing a dedicated
     /// trigger style, since a `Select` trigger and a text input share
-    /// shadcn's own chrome recipe. `focused` is always `false` here:
-    /// unlike `TextField`/`Textarea`, this backend has no keyboard-focus
-    /// tracking for `Select` yet (its open/highlight state is already
-    /// visible without a separate focus ring) — a documented, minimal
-    /// simplification, not a gap in interaction coverage.
+    /// shadcn's own chrome recipe. `focused` passed to `ctx.theme.input`
+    /// itself is always `false` (the trigger's *chrome* never grows the
+    /// `InputStyle` focus treatment `TextField` gets) — but #581 review
+    /// round 3 added a real, separate keyboard-focus ring around
+    /// `trigger_rect` via `ctx.focused_node` (`WgpuApp::focus_order`/
+    /// `apply_tab_press` now include an enabled `"select"` as a Tab
+    /// stop), same as `CheckboxRenderer`'s own — so Tab-focusing one is
+    /// visible, on top of whatever `open`/`highlighted` are already
+    /// showing.
     pub struct SelectRenderer;
 
     impl WgpuRenderable for SelectRenderer {
@@ -1380,6 +1469,23 @@ pub mod builtins {
                 &trigger_style,
                 &list_style,
             );
+
+            // #581 review round 3: same keyboard-focus ring
+            // `CheckboxRenderer` paints, same `ctx.focused_node` signal —
+            // around `trigger_rect` specifically (the disclosure control
+            // itself), not `whole_rect` (which grows to include the open
+            // option list) — see this renderer's own doc.
+            if !disabled && ctx.focused_node == Some(node.id) {
+                emit_focus_ring(
+                    ctx.scene,
+                    trigger_rect,
+                    trigger_style.corner_radius,
+                    ctx.theme
+                        .tokens
+                        .primary_ring
+                        .multiply_alpha(FOCUS_RING_HALO_ALPHA),
+                );
+            }
 
             ctx.hits.push(HitTestEntry {
                 rect: whole_rect,
@@ -1525,6 +1631,8 @@ pub mod builtins {
                 painted_caret,
                 line_height,
                 &style,
+                ctx.text_system,
+                ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
             );
 
             ctx.hits.push(HitTestEntry {

@@ -92,7 +92,7 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
 /// empty and this falls back to a sentinel-prefixed measurement rather
 /// than collapsing every position to `0.0` (#446 follow-up, codex review)
 /// — see that branch's own doc for why.
-fn glyph_offsets(
+pub(crate) fn glyph_offsets(
     text_system: &dyn TextSystem,
     text: &str,
     font_id: FontId,
@@ -216,7 +216,7 @@ fn char_index(text: &str, byte_idx: usize) -> usize {
 /// Inverse of [`char_index`]: the byte offset of the `char_idx`-th char
 /// boundary in `text` — `text.chars().count()` itself maps to `text.len()`,
 /// the end-of-text position every call site here already treats as valid.
-fn byte_index_for_char(text: &str, char_idx: usize) -> usize {
+pub(crate) fn byte_index_for_char(text: &str, char_idx: usize) -> usize {
     text.char_indices()
         .nth(char_idx)
         .map(|(byte_idx, _)| byte_idx)

@@ -1262,8 +1262,66 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(default_height);
             return Measured::new(width, height);
         }
+        if type_name == "checkbox" {
+            // Review follow-up (round 3), same bug class the `"slider"`/
+            // `"textarea"`/`"select"`/`"radio_group"` arms above were
+            // fixed for: `explicit_width_px`/`explicit_height_px` must
+            // win over `props`/the hardcoded 18×18 default below, or a
+            // `class("w-12 h-12")` on a `Checkbox` silently does nothing
+            // — `CheckboxRenderer::render`'s own fix reads
+            // `ctx.resolved_size`, but that size is only ever as wide/
+            // tall as what this function returns.
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(18.0);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(18.0);
+            return Measured::new(width, height);
+        }
+        if type_name == "tabs" {
+            // Review follow-up (round 3), same bug class as `"checkbox"`
+            // above: `TabsRenderer` reuses `segmented_select`'s own paint
+            // pass and default sizing (see that renderer's own doc for
+            // the equal-width-segment simplification this mirrors), but
+            // a `class("w-*"/"h-*")` on a `Tabs` silently did nothing
+            // until `TabsRenderer::render`'s own matching fix below.
+            let tab_count = props
+                .get("labels")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let default_width =
+                tab_count.max(1) as f32 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX;
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_width);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::SEGMENTED_SELECT_HEIGHT_PX);
+            return Measured::new(width, height);
+        }
         let (default_width, default_height) = match type_name {
-            "checkbox" => (18.0, 18.0),
             "segmented_select" => {
                 let option_count = props
                     .get("options")
@@ -1273,21 +1331,6 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 (
                     option_count.max(1) as f32
                         * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
-                    crate::components::SEGMENTED_SELECT_HEIGHT_PX,
-                )
-            }
-            "tabs" => {
-                // #581: `TabsRenderer` reuses `segmented_select`'s own
-                // paint pass and default sizing — see that renderer's own
-                // doc for the equal-width-segment simplification this
-                // mirrors.
-                let tab_count = props
-                    .get("labels")
-                    .and_then(|v| v.as_array())
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-                (
-                    tab_count.max(1) as f32 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
                     crate::components::SEGMENTED_SELECT_HEIGHT_PX,
                 )
             }
@@ -5794,6 +5837,94 @@ mod tests {
         );
     }
 
+    /// Review finding (round 3): `components::textarea`'s own paint pass
+    /// used to bound each line to a flat per-char advance-width
+    /// approximation (`font_size_px * 0.5`) rather than real glyph
+    /// measurement — reasonable-looking for a monospace guess, but a
+    /// real proportional font's wide glyphs advance well past that
+    /// guess, so the painted `line_rect` ended up narrower than the
+    /// real glyph run, and the real tessellation pass's own
+    /// `max_width_px`-gated ellipsis synthesis (`slug_text::
+    /// expand_slug_text`, same mechanism `toggle_label_survives_real_
+    /// tessellation_without_ellipsis_fallback` above exercises)
+    /// truncated the line — the review's own repro: 100 `W`s (the
+    /// bundled Lato font's widest common glyph) in a default-width box
+    /// still ended in an ellipsis with the caret at the end. Drives the
+    /// real `WgpuLeafMeasure`/render path end to end with a real Lato
+    /// `CompositeTextSystem`, the same way the toggle test above does —
+    /// every one of the 100 `W` glyphs must survive as a real Slug
+    /// glyph, zero truncated into an ellipsis.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
+    #[test]
+    fn textarea_line_survives_real_tessellation_without_ellipsis_fallback() {
+        use mikui_core::components::{Mikui as CoreMikui, Textarea};
+        use mikui_text::CompositeTextSystem;
+        use mikui_vector2d::{SlugBlobCache, SlugConfig};
+
+        const LATO: &[u8] =
+            include_bytes!("../../../crates/text/tests/fixtures/lato/Lato-Regular.ttf");
+        let mut text_system = CompositeTextSystem::new();
+        let font_id = text_system
+            .register_sfnt_face(std::sync::Arc::from(LATO.to_vec().into_boxed_slice()), 0)
+            .expect("Lato registers");
+
+        let value = "W".repeat(100);
+        let core = CoreMikui::new().child(Textarea::new(value.clone()));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: Some(font_id),
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let line = text_primitives(&out.scene)
+            .into_iter()
+            .find(|t| t.content == value)
+            .expect("textarea line text primitive present")
+            .clone();
+
+        let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+        let expanded = crate::slug_text::expand_slug_text(
+            &[Primitive::Text(line)],
+            Some(font_id),
+            None,
+            None,
+            mikui_text::HintingMode::None,
+            1.0,
+            &text_system,
+            &mut cache,
+        );
+        let slug_glyphs = expanded
+            .iter()
+            .filter(|p| matches!(p, Primitive::SlugGlyph(_)))
+            .count();
+        assert_eq!(
+            slug_glyphs, 100,
+            "all 100 \"W\" glyphs must survive as Slug glyphs — fewer \
+             means the painted line was too narrow and the real \
+             tessellation pass ellipsized/truncated it, exactly that bug"
+        );
+        assert!(
+            !expanded
+                .iter()
+                .any(|p| matches!(p, Primitive::Text(t) if t.content == value)),
+            "the line must not survive as an unexpanded bitmap Text \
+             primitive"
+        );
+    }
+
     /// Review finding reproduction: a real `flex` row walk (not just the
     /// measurer in isolation, like the test above) with an explicit
     /// `width: 44.0` *and* a long label on the first toggle — before the
@@ -6027,6 +6158,49 @@ mod tests {
             zero_tabs.size.width,
             crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
             "a missing/empty `labels` array must still reserve at least one tab's width"
+        );
+    }
+
+    /// Review follow-up (round 3): if a `"tabs"` node's own `style` ever
+    /// does carry an explicit `w-*`/`h-*` (it doesn't via the public
+    /// `Tabs::class` API — see `components::tabs::lower_to_tree`'s own
+    /// doc for why that targets the wrapper `View`, not this bar node —
+    /// but `measure_custom` has no way to know that from here, and a
+    /// future caller could still push a raw `"tabs"` Custom node with its
+    /// own class, the same way this crate's own tests do for other kinds
+    /// elsewhere), it must win over the label-count-derived default,
+    /// matching `TabsRenderer::render`'s own `ctx.resolved_size` fix.
+    #[test]
+    fn measure_custom_honors_an_explicit_width_and_height_on_a_tabs_node() {
+        use mikui_runtime::style::ResolvedStyle;
+
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let measure = WgpuLeafMeasure {
+            theme: &theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            viewport_width: 1024.0,
+        };
+        let style = ResolvedStyle {
+            width: Some(96),
+            height: Some(16),
+            ..ResolvedStyle::default()
+        };
+
+        let sized = measure.measure_custom(
+            "tabs",
+            &serde_json::json!({ "labels": ["Account", "Password"], "selected": 0 }),
+            &style,
+            None,
+        );
+        assert_eq!(sized.size.width, 384.0);
+        assert_eq!(
+            sized.size.height, 64.0,
+            "an explicit `w-96 h-16` must resolve to 384×64, not the \
+             label-count-derived segmented-select default"
         );
     }
 

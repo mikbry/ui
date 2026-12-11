@@ -662,6 +662,34 @@ const RESIZE_REDRAW_PUMP_TICKS: u8 = 60;
 #[cfg(not(target_arch = "wasm32"))]
 const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 
+/// Whether a `Custom` node is one of #581's new interactive form
+/// controls — `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/
+/// `"textarea"` — with real keyboard operability (see each one's own
+/// `mikui_core::headless` `KeyboardInteractable` impl), and so needs the
+/// same "[`WgpuApp::focused_node`] tracks it" treatment `NodeKind::
+/// TextField` already has. Shared by [`WgpuApp::focus_order`]'s own
+/// `is_focusable`, [`WgpuApp::sync_focused_node_on_click`]'s click-vs-
+/// `Button` distinction, and [`WgpuApp::apply_custom_control_key_down`]'s
+/// own dispatch gate — one definition of "which `Custom` kinds this
+/// applies to", rather than repeating (and risking drifting) the same
+/// five-way match in each. `"textarea"` is the one kind of these five
+/// that *also* drives the tree's separate `focused_text_field` singleton
+/// (caret-blink visuals) alongside `self.focused_node` — see
+/// `WgpuApp::handle_text_field_focus_click`'s own doc for that
+/// additional, textarea-specific step.
+#[cfg(not(target_arch = "wasm32"))]
+fn is_keyboard_focusable_custom(type_name: &str, props: &serde_json::Value) -> bool {
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    !disabled
+        && matches!(
+            type_name,
+            "checkbox" | "radio_group" | "select" | "tabs" | "textarea"
+        )
+}
+
 /// Maps [`PointerCursor`] onto the equivalent `winit::window::CursorIcon`
 /// (#445) — the one platform-specific step [`WgpuApp::update_cursor_icon`]
 /// needs around the otherwise backend-neutral `PointerCursor` both
@@ -2411,13 +2439,16 @@ impl WgpuApp {
         }
     }
 
-    /// Keyboard Tab order for the current frame (#388, extended by #390):
-    /// every enabled, actionable `Button` (one with a live `on_press`,
-    /// matching the same "something Enter/Space could fire" bar a real
-    /// `<button>` with no handler wouldn't meaningfully stop at), every
-    /// enabled `TextField`, and every non-empty `ScrollArea` (#390 — the
-    /// `<div tabindex="0">`-style scroll-container stop; gamepad/D-pad
-    /// traversal stays #203, out of scope), in document order.
+    /// Keyboard Tab order for the current frame (#388, extended by #390,
+    /// #581): every enabled, actionable `Button` (one with a live
+    /// `on_press`, matching the same "something Enter/Space could fire"
+    /// bar a real `<button>` with no handler wouldn't meaningfully stop
+    /// at), every enabled `TextField`, every non-empty `ScrollArea`
+    /// (#390 — the `<div tabindex="0">`-style scroll-container stop;
+    /// gamepad/D-pad traversal stays #203, out of scope), and every
+    /// enabled `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/
+    /// `"textarea"` `Custom` node ([`is_keyboard_focusable_custom`]), in
+    /// document order.
     ///
     /// A pre-order walk of [`mikui_runtime::AppTree`]'s own `Node::children`
     /// from the root, not a plain filter over `self.layouts` in its own
@@ -2460,12 +2491,34 @@ impl WgpuApp {
         let core_ref = core.borrow();
         let tree = core_ref.tree();
         let walked: HashSet<NodeId> = self.layouts.iter().map(|layout| layout.node).collect();
+        // #581 review round 3: `NodeKind::Custom` records no `self.layouts`
+        // entry of its own (only its renderer's painted primitives/hit
+        // entries — see `walker.rs`'s own test doc, "`NodeKind::Custom`
+        // records no `out.layouts` entry of its own") — `walked` above
+        // would therefore never contain a `"checkbox"`/`"radio_group"`/
+        // `"select"`/`"tabs"`/`"textarea"` node's own id, no matter what
+        // `is_focusable` says, silently dropping all five from the Tab
+        // order regardless of this method's own `NodeKind::Custom` match
+        // arm. Every one of their renderers pushes exactly one
+        // `HitTestEntry` for the node itself unconditionally (see e.g.
+        // `CheckboxRenderer::render`), so `self.hit_tests` is this frame's
+        // equivalent "was this Custom node actually walked" evidence —
+        // consulted only for `NodeKind::Custom` below, not as a general
+        // substitute for `walked`: a `Custom` node whose own subtree the
+        // walker skipped via `ChildrenHandled` still correctly excludes
+        // its *descendants* either way, since this only ever checks a
+        // node's own id, never walks past a skip to re-include anything
+        // beneath it.
+        let hit_this_frame: HashSet<NodeId> = self.hit_tests.iter().map(|h| h.node).collect();
 
         fn is_focusable(node: &mikui_runtime::Node) -> bool {
             match &node.kind {
                 NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
                 NodeKind::TextField(f) => !f.disabled,
                 NodeKind::ScrollArea(_) => !node.children.is_empty(),
+                NodeKind::Custom { type_name, props } => {
+                    is_keyboard_focusable_custom(type_name, props)
+                }
                 _ => false,
             }
         }
@@ -2474,21 +2527,24 @@ impl WgpuApp {
             tree: &mikui_runtime::AppTree,
             id: NodeId,
             walked: &HashSet<NodeId>,
+            hit_this_frame: &HashSet<NodeId>,
             out: &mut Vec<NodeId>,
         ) {
             let Some(node) = tree.get(id) else {
                 return;
             };
-            if walked.contains(&id) && is_focusable(node) {
+            let was_walked = walked.contains(&id)
+                || (matches!(&node.kind, NodeKind::Custom { .. }) && hit_this_frame.contains(&id));
+            if was_walked && is_focusable(node) {
                 out.push(id);
             }
             for &child in &node.children {
-                visit(tree, child, walked, out);
+                visit(tree, child, walked, hit_this_frame, out);
             }
         }
 
         let mut order = Vec::new();
-        visit(tree, tree.root(), &walked, &mut order);
+        visit(tree, tree.root(), &walked, &hit_this_frame, &mut order);
         order
     }
 
@@ -2532,7 +2588,57 @@ impl WgpuApp {
         // #580/#598: Escape also cancels an in-progress `Slider` drag,
         // same as the scrollbar-thumb drag just above.
         let slider_drag_ended = self.end_slider_drag();
-        self.blur_focused_text_field() || drag_ended || slider_drag_ended || armed_changed
+        // #581 review round 3: Escape also closes a focused, open
+        // `"select"` without committing its highlight — the one key
+        // `apply_custom_control_key_down` deliberately leaves to this
+        // method instead (mirroring `mikui_core::headless::select`'s own
+        // `Escape → close` contract, see that module's doc).
+        let select_closed = self.close_focused_open_select();
+        self.blur_focused_text_field()
+            || select_closed
+            || drag_ended
+            || slider_drag_ended
+            || armed_changed
+    }
+
+    /// Close a focused `"select"` `Custom` node if it's currently open,
+    /// via [`mikui_core::components::select::close`] — the Escape half
+    /// of [`WgpuApp::apply_custom_control_key_down`]'s own select
+    /// handling, split out so [`WgpuApp::apply_escape_press`] (which
+    /// already has its own unconditional, no-focused-node-required
+    /// shape) can call it without duplicating the "is this node a
+    /// focused, open select" check. Returns `false` (not just "no
+    /// change") when there's no focused node, it isn't a `"select"`, or
+    /// it isn't open — `close`'s own unconditional dirty-marking (see
+    /// `select::activate_with`'s doc) only actually matters once this
+    /// confirms there's a real open select to close.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_focused_open_select(&mut self) -> bool {
+        let Some(focused) = self.focused_node else {
+            return false;
+        };
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let core = Rc::clone(core);
+        let is_open_select = {
+            let core_ref = core.borrow();
+            match core_ref.tree().get(focused).map(|node| &node.kind) {
+                Some(NodeKind::Custom { type_name, props }) if type_name == "select" => {
+                    props.get("open").and_then(|v| v.as_bool()).unwrap_or(false)
+                }
+                _ => false,
+            }
+        };
+        if !is_open_select {
+            return false;
+        }
+        let action_id =
+            mikui_core::components::select::close(core.borrow_mut().tree_mut(), focused);
+        if let Some(action_id) = action_id {
+            self.fire_action_id(action_id);
+        }
+        true
     }
 
     /// Cancel an in-progress keyboard Enter/Space activation press, if
@@ -2555,10 +2661,15 @@ impl WgpuApp {
     /// previous (`shift == true`, i.e. Shift+Tab) entry in
     /// [`WgpuApp::focus_order`], wrapping at both ends — ordinary browser
     /// Tab behavior (#388). Also syncs the tree's own `TextField` focus
-    /// (#312): landing on a `TextField` focuses it for typing exactly the
-    /// way a click would (mirrors `handle_text_field_focus_click`'s own
-    /// rule, including its blink-phase restart); leaving one blurs it.
-    /// Returns `true` if anything changed — the caller's signal to
+    /// (#312): landing on a `TextField` *or* a `"textarea"` `Custom` node
+    /// (#581 round 3) focuses it for typing exactly the way a click would
+    /// (mirrors `handle_text_field_focus_click`'s own rule, including its
+    /// blink-phase restart); leaving either blurs it. `focus_order` itself
+    /// also now includes the other four #581 controls (`checkbox`/
+    /// `radio_group`/`select`/`tabs`); Tab landing on one of those sets
+    /// `focused_node` the same as any other stop, but doesn't touch this
+    /// separate text-editing singleton. Returns `true` if anything
+    /// changed — the caller's signal to
     /// rebuild + redraw; `false` only when nothing in the current frame
     /// is focusable at all. Tab landing back on the same node (the
     /// single-focusable-entry wrap-around case) still returns `true` when
@@ -2628,23 +2739,31 @@ impl WgpuApp {
         // call — can run while `core` is still alive and used again
         // further down (`core.borrow_mut().tree_mut().mark_dirty()`).
         let core = Rc::clone(core);
-        let new_is_text_field = {
+        // Review finding (round 3): a `"textarea"` node gets the same
+        // tree-level `focused_text_field` singleton a `TextField` does —
+        // `handle_text_field_focus_click`'s own mouse-click path already
+        // treats the two identically (see its doc); Tab landing on a
+        // textarea must match, or Tab-focusing into one left it unable
+        // to receive typed input until a mouse click first focused it.
+        let new_focuses_text_editing = {
             let core_ref = core.borrow();
-            core_ref
-                .tree()
-                .get(new_focus)
-                .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+            core_ref.tree().get(new_focus).is_some_and(|node| {
+                matches!(&node.kind, NodeKind::TextField(f) if !f.disabled)
+                    || matches!(&node.kind, NodeKind::Custom { type_name, props }
+                        if type_name == "textarea"
+                            && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
+            })
         };
         let focus_changed = {
             let mut core_mut = core.borrow_mut();
             let tree = core_mut.tree_mut();
-            if new_is_text_field {
+            if new_focuses_text_editing {
                 tree.focus_text_field(new_focus)
             } else {
                 tree.blur_text_field()
             }
         };
-        if focus_changed && new_is_text_field {
+        if focus_changed && new_focuses_text_editing {
             // #351: restart the blink phase so a newly Tab-focused field's
             // caret starts visible instead of silently joining whatever
             // phase already happens to be running, same as a click-focus.
@@ -3009,13 +3128,22 @@ impl WgpuApp {
     /// [`WgpuApp::handle_text_field_focus_click`]'s own, separate
     /// text-editing-focus decision for the very same click — `clicked`
     /// is the same `NodeId` that call is handed. A click landing on an
-    /// enabled `TextField` sets `focused_node` to it, keeping a later Tab
-    /// press's "current position" in sync with what the click just
-    /// focused for typing. Any other outcome — a miss, a `Button`,
-    /// anything else — clears it, so a Tab-focused `Button`'s ring never
-    /// lingers once the mouse clicks elsewhere: real `:focus-visible`
-    /// convention is that a mouse-driven focus change shows no ring of
-    /// its own. Also cancels an in-progress keyboard activation press
+    /// enabled `TextField`, or one of #581's keyboard-operable `Custom`
+    /// controls ([`is_keyboard_focusable_custom`] — `checkbox`/
+    /// `radio_group`/`select`/`tabs`/`textarea`), sets `focused_node` to
+    /// it, keeping a later Tab press's "current position" in sync with
+    /// what the click just focused, and a later arrow/Space/Enter key
+    /// ([`WgpuApp::apply_custom_control_key_down`]) routed to the right
+    /// node — review finding (round 3): without this, clicking e.g. a
+    /// `RadioGroup` left `focused_node` unset, so arrow keys right after
+    /// the click did nothing, and the *next* Tab press restarted the
+    /// cycle from the beginning instead of advancing from it (the same
+    /// bug the review's own textarea repro hit). Any other outcome — a
+    /// miss, a `Button`, anything else — clears it, so a Tab-focused
+    /// `Button`'s ring never lingers once the mouse clicks elsewhere:
+    /// real `:focus-visible` convention is that a mouse-driven focus
+    /// change shows no ring of its own. Also cancels an in-progress
+    /// keyboard activation press
     /// (#588 review): without this, holding Space on a focused `Button`
     /// and then clicking empty space (or another control) to move focus
     /// away left the now-unfocused button visibly pressed until the key
@@ -3030,10 +3158,11 @@ impl WgpuApp {
                 return false;
             };
             let core_ref = core.borrow();
-            core_ref
-                .tree()
-                .get(id)
-                .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+            core_ref.tree().get(id).is_some_and(|node| {
+                matches!(&node.kind, NodeKind::TextField(f) if !f.disabled)
+                    || matches!(&node.kind, NodeKind::Custom { type_name, props }
+                        if is_keyboard_focusable_custom(type_name, props))
+            })
         });
         if new_focus == self.focused_node {
             return false;
@@ -3188,6 +3317,152 @@ impl WgpuApp {
         }
         let cursor = self.pointer.cursor_logical(self.cursor_scale_factor())?;
         self.scroll_area_at(cursor)
+    }
+
+    /// Routes a real keyboard key to the Tab-focused `checkbox`/
+    /// `radio_group`/`select`/`tabs` `Custom` node's own tree-level
+    /// write-back (#581 review round 3) — the same functions a mouse
+    /// click already dispatches through
+    /// ([`crate::pointer::dispatch_custom_click`]'s own per-`type_name`
+    /// arms), reused here so Tab-focusing one of these controls and
+    /// using the keyboard actually works, not only a mouse. Must run
+    /// before [`Self::apply_key_to_scroll_area`] in the caller's own
+    /// OR-chain (mirroring where [`Self::apply_focused_text_field_key`]/
+    /// `apply_focused_textarea_key` already sit) — an arrow/Home/End key
+    /// aimed at a focused control must reach it, not an enclosing/
+    /// hovered `ScrollArea` instead.
+    ///
+    /// Key semantics mirror each control's own `mikui_core::headless`
+    /// `KeyboardInteractable` impl (and `mikui-web`'s own real keyboard
+    /// handling, `crates/web/src/render.rs`'s `TabsAction`/radio-group
+    /// arrow dispatch): `checkbox` Space toggles; `radio_group`/`tabs`
+    /// Arrow Right/Down and Left/Up cycle next/previous (wrapping);
+    /// `tabs` additionally supports Home/End (its own tree-level
+    /// `select_first`/`select_last` — unlike `radio_group`, which never
+    /// exposed those at the component layer, so Home/End stays out of
+    /// scope there, consistent with every existing backend); `select`
+    /// Enter/Space confirms the highlight if open, else opens, and
+    /// Arrow Down/Up moves the highlight if open, else opens (Escape's
+    /// own close-if-open path is [`Self::apply_escape_press`]'s, not
+    /// this method's).
+    ///
+    /// `repeat` suppresses `checkbox` Space and `select` Enter/Space —
+    /// a held key auto-repeating would otherwise toggle/re-confirm on
+    /// every OS repeat tick — the same convention the F6 theme-toggle
+    /// handler's own `!event.repeat` guard uses in `window_event`. Arrow/
+    /// Home/End keys are deliberately *not* gated on `repeat`: holding
+    /// one to cycle through several options is ordinary, expected
+    /// navigation.
+    ///
+    /// Every write-back call below already marks the tree dirty
+    /// unconditionally once its node is confirmed enabled (see e.g.
+    /// `components::select::activate_with`'s own doc) whether or not the
+    /// control's value actually changed, so once a key is recognized as
+    /// this control kind's own gesture, this always returns `true` —
+    /// mirroring `fire_action`'s own "already marked dirty… still
+    /// redraws" rule for a dynamically-activated node with nothing
+    /// registered to fire.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_custom_control_key_down(&mut self, physical_key: PhysicalKey, repeat: bool) -> bool {
+        let Some(focused) = self.focused_node else {
+            return false;
+        };
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let core = Rc::clone(core);
+        let (type_name, is_open) = {
+            let core_ref = core.borrow();
+            match core_ref.tree().get(focused).map(|node| &node.kind) {
+                Some(NodeKind::Custom { type_name, props })
+                    if matches!(
+                        type_name.as_str(),
+                        "checkbox" | "radio_group" | "select" | "tabs"
+                    ) =>
+                {
+                    let is_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+                    (type_name.clone(), is_open)
+                }
+                _ => return false,
+            }
+        };
+        let action_id = match type_name.as_str() {
+            "checkbox" => match physical_key {
+                PhysicalKey::Code(KeyCode::Space) if !repeat => {
+                    mikui_core::components::checkbox::activate(
+                        core.borrow_mut().tree_mut(),
+                        focused,
+                    )
+                }
+                _ => return false,
+            },
+            "radio_group" => match physical_key {
+                PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => {
+                    mikui_core::components::radio_group::select_next(
+                        core.borrow_mut().tree_mut(),
+                        focused,
+                    )
+                }
+                PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => {
+                    mikui_core::components::radio_group::select_previous(
+                        core.borrow_mut().tree_mut(),
+                        focused,
+                    )
+                }
+                _ => return false,
+            },
+            "tabs" => match physical_key {
+                PhysicalKey::Code(KeyCode::ArrowRight | KeyCode::ArrowDown) => {
+                    mikui_core::components::tabs::select_next(core.borrow_mut().tree_mut(), focused)
+                }
+                PhysicalKey::Code(KeyCode::ArrowLeft | KeyCode::ArrowUp) => {
+                    mikui_core::components::tabs::select_previous(
+                        core.borrow_mut().tree_mut(),
+                        focused,
+                    )
+                }
+                PhysicalKey::Code(KeyCode::Home) => mikui_core::components::tabs::select_first(
+                    core.borrow_mut().tree_mut(),
+                    focused,
+                ),
+                PhysicalKey::Code(KeyCode::End) => {
+                    mikui_core::components::tabs::select_last(core.borrow_mut().tree_mut(), focused)
+                }
+                _ => return false,
+            },
+            "select" => match physical_key {
+                PhysicalKey::Code(KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter)
+                    if !repeat =>
+                {
+                    if is_open {
+                        mikui_core::components::select::confirm(
+                            core.borrow_mut().tree_mut(),
+                            focused,
+                        )
+                    } else {
+                        mikui_core::components::select::open(core.borrow_mut().tree_mut(), focused)
+                    }
+                }
+                PhysicalKey::Code(KeyCode::ArrowDown) => {
+                    mikui_core::components::select::highlight_next(
+                        core.borrow_mut().tree_mut(),
+                        focused,
+                    )
+                }
+                PhysicalKey::Code(KeyCode::ArrowUp) => {
+                    mikui_core::components::select::highlight_previous(
+                        core.borrow_mut().tree_mut(),
+                        focused,
+                    )
+                }
+                _ => return false,
+            },
+            _ => return false,
+        };
+        if let Some(action_id) = action_id {
+            self.fire_action_id(action_id);
+        }
+        true
     }
 
     /// Apply one arrow/Page Up/Down/Home/End key press as scroll input
@@ -3444,11 +3719,14 @@ impl WgpuApp {
         cursor: crate::types::Point,
     ) -> Option<NodeId> {
         let core = self.core.as_ref()?;
+        let font_id = self.text_field_font_id();
         let hit = {
             let core_ref = core.borrow();
             crate::pointer::textarea_caret_hit(
                 core_ref.tree(),
                 &self.hit_tests,
+                self.text_system.as_ref(),
+                font_id,
                 &self.theme,
                 armed,
                 cursor.x,
@@ -5000,11 +5278,18 @@ impl ApplicationHandler for WgpuApp {
                     // two can never both be focused at once (one shared
                     // singleton, see `AppTree::focus_text_field`'s own
                     // doc), so at most one of the two calls below ever
-                    // actually does anything.
+                    // actually does anything. #581 review round 3:
+                    // `apply_custom_control_key_down` gets the same
+                    // priority for the other four new controls
+                    // (`checkbox`/`radio_group`/`select`/`tabs`) — an
+                    // arrow/Home/End key aimed at a Tab-focused one of
+                    // those must reach it, not an enclosing/hovered
+                    // `ScrollArea` instead.
                     let changed = self
                         .apply_focused_text_field_key(event.physical_key, event.text.as_deref())
                         || self
                             .apply_focused_textarea_key(event.physical_key, event.text.as_deref())
+                        || self.apply_custom_control_key_down(event.physical_key, event.repeat)
                         || self.apply_key_to_scroll_area(event.physical_key);
                     if changed {
                         self.rebuild_scene_from_tree();
@@ -6457,6 +6742,80 @@ mod tests {
         );
     }
 
+    /// #581 review round 3 (literal review finding): "Native textareas
+    /// cannot receive keyboard focus through Tab." Tab must be able to
+    /// land on a `"textarea"` `Custom` node at all (it's a `NodeKind::
+    /// Custom`, not `NodeKind::TextField`, so this exercises
+    /// `focus_order`'s hit-test-based walked check specifically), must
+    /// focus it for typing the same way `handle_text_field_focus_click`'s
+    /// own mouse path already does, and clicking it directly — not just
+    /// Tab-ing onto it — must track it as the current Tab position so a
+    /// *later* Tab press advances from it instead of restarting the
+    /// cycle (the review's own second complaint: "Tab after clicking it
+    /// restarts traversal instead of advancing from it").
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tab_focuses_a_textarea_for_typing_and_a_click_tracks_it_for_the_next_tab() {
+        use mikui_core::components::{Button, Mikui as CoreMikui, Textarea};
+
+        let core = CoreMikui::new()
+            .child(Button::new("A").on_press(|| {}))
+            .child(Textarea::new("hi"))
+            .child(Button::new("B").on_press(|| {}));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            3,
+            "the textarea must be a real Tab stop alongside both buttons: {order:?}"
+        );
+        let (button_a, textarea_id, button_b) = (order[0], order[1], order[2]);
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(button_a));
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(textarea_id));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(textarea_id),
+            "tabbing onto a textarea must focus it for typing, same as a click"
+        );
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(button_b));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            None,
+            "tabbing away from a focused textarea must blur it"
+        );
+
+        // Now the click-tracking half: clicking the textarea directly
+        // (bypassing Tab) must still set `focused_node`, so the *next*
+        // Tab press advances to button B, not back to button A.
+        assert!(app.sync_focused_node_on_click(Some(textarea_id)));
+        assert_eq!(app.focused_node, Some(textarea_id));
+        assert!(app.apply_tab_press(false));
+        assert_eq!(
+            app.focused_node,
+            Some(button_b),
+            "Tab after clicking the textarea must advance from it, not \
+             restart the cycle from the beginning"
+        );
+    }
+
     /// #388: with nothing focusable in the current frame, Tab must be a
     /// pure no-op — no panic on an empty `focus_order`, no spurious
     /// `focused_node` change, no rebuild signal.
@@ -6474,6 +6833,323 @@ mod tests {
         assert_eq!(app.focused_node, None);
         assert!(!app.apply_tab_press(true));
         assert_eq!(app.focused_node, None);
+    }
+
+    /// #581 review round 3: `focus_order` must include an enabled
+    /// `checkbox`/`radio_group`/`select`/`tabs`/`textarea`, in document
+    /// order alongside a `Button`, and must exclude a disabled one of
+    /// each — the same `!disabled` bar every existing Tab stop already
+    /// clears, via [`is_keyboard_focusable_custom`].
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn focus_order_includes_enabled_new_controls_and_excludes_disabled_ones() {
+        use mikui_core::components::{
+            Button, Checkbox, Mikui as CoreMikui, RadioGroup, Select, Tabs, Textarea,
+        };
+
+        let core = CoreMikui::new()
+            .child(Button::new("A").on_press(|| {}))
+            .child(Checkbox::new())
+            .child(Checkbox::new().disabled(true))
+            .child(RadioGroup::new().option("x").option("y"))
+            .child(RadioGroup::new().option("x").disabled(true))
+            .child(Select::new().option("x").option("y"))
+            .child(Select::new().option("x").disabled(true))
+            .child(Tabs::new().tab("A", mikui_core::components::View::new()))
+            .child(
+                Tabs::new()
+                    .tab("A", mikui_core::components::View::new())
+                    .disabled(true),
+            )
+            .child(Textarea::new("hi"))
+            .child(Textarea::new("hi").disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let node_kinds = |app: &WgpuApp, ids: &[NodeId]| -> Vec<String> {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            ids.iter()
+                .map(|&id| match &core_ref.tree().get(id).unwrap().kind {
+                    NodeKind::Button(_) => "button".to_string(),
+                    NodeKind::Custom { type_name, .. } => type_name.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        let order = app.focus_order();
+        assert_eq!(
+            node_kinds(&app, &order),
+            vec![
+                "button",
+                "checkbox",
+                "radio_group",
+                "select",
+                "tabs",
+                "textarea"
+            ],
+            "every enabled new control must be a Tab stop, in document \
+             order, and every disabled one must be skipped: {order:?}"
+        );
+    }
+
+    /// #581 review round 3: Tab must actually cycle onto each of the
+    /// four non-textarea new controls (`checkbox`/`radio_group`/
+    /// `select`/`tabs`), setting [`WgpuApp::focused_node`] the same way
+    /// it already does for a `Button` — none of these are `NodeKind::
+    /// TextField`, so this exercises the `focus_order`/`apply_tab_press`
+    /// path specifically for the new `NodeKind::Custom` arm, independent
+    /// of the tree-level `focused_text_field` singleton `TextField`/
+    /// `textarea` also use.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_tab_press_cycles_onto_each_new_custom_control() {
+        use mikui_core::components::{Checkbox, Mikui as CoreMikui, RadioGroup, Select, Tabs};
+
+        let core = CoreMikui::new()
+            .child(Checkbox::new())
+            .child(RadioGroup::new().option("x").option("y"))
+            .child(Select::new().option("x").option("y"))
+            .child(Tabs::new().tab("A", mikui_core::components::View::new()));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 4);
+
+        for &expected in &order {
+            assert!(app.apply_tab_press(false));
+            assert_eq!(app.focused_node, Some(expected));
+        }
+    }
+
+    /// #581 review round 3 (the literal review finding, generalized):
+    /// clicking a new custom control must track it as the current Tab
+    /// position — `WgpuApp::sync_focused_node_on_click` — exactly the
+    /// bug the review's own textarea repro hit ("Tab after clicking it
+    /// restarts traversal instead of advancing from it"), proven here
+    /// for `radio_group` specifically (any of the five reaches the same
+    /// code path via [`is_keyboard_focusable_custom`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_new_custom_control_tracks_it_so_tab_advances_from_it() {
+        use mikui_core::components::{Mikui as CoreMikui, RadioGroup};
+
+        let core = CoreMikui::new()
+            .child(RadioGroup::new().option("x").option("y"))
+            .child(RadioGroup::new().option("x").option("y"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let order = app.focus_order();
+        assert_eq!(order.len(), 2);
+        let (first, second) = (order[0], order[1]);
+
+        assert!(app.sync_focused_node_on_click(Some(first)));
+        assert_eq!(app.focused_node, Some(first));
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(
+            app.focused_node,
+            Some(second),
+            "Tab must advance from the clicked control to the next Tab \
+             stop, not restart the cycle from the beginning"
+        );
+    }
+
+    /// #581 review round 3: a real keyboard Space `KeyDown` on a
+    /// Tab-focused `checkbox` must toggle it through
+    /// [`WgpuApp::apply_custom_control_key_down`] — the same tree-level
+    /// write-back (`mikui_core::components::checkbox::activate`) a mouse
+    /// click already dispatches through. A repeat `KeyDown` (held key)
+    /// must not toggle it a second time.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn space_key_toggles_a_focused_checkbox_and_ignores_repeats() {
+        use mikui_core::components::{Checkbox, Mikui as CoreMikui};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let core = CoreMikui::new().child(Checkbox::new());
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let checkbox_id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(checkbox_id));
+
+        let is_checked = |app: &WgpuApp| -> bool {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            match &core_ref.tree().get(checkbox_id).unwrap().kind {
+                NodeKind::Custom { props, .. } => props
+                    .get("checked")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                _ => panic!("expected a Custom checkbox node"),
+            }
+        };
+        assert!(!is_checked(&app));
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Space), false));
+        assert!(is_checked(&app), "Space must toggle the focused checkbox");
+
+        assert!(
+            !app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Space), true),
+            "a repeat KeyDown must be ignored outright, not dispatched"
+        );
+        assert!(
+            is_checked(&app),
+            "a repeat KeyDown (held Space) must not toggle it again"
+        );
+    }
+
+    /// #581 review round 3: ArrowRight/ArrowLeft on a Tab-focused
+    /// `radio_group` must cycle its selection via
+    /// [`WgpuApp::apply_custom_control_key_down`], wrapping at both ends
+    /// — mirrors `mikui_core::headless::RadioGroup::handle_key_down`'s
+    /// own contract.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arrow_keys_cycle_a_focused_radio_group_wrapping_at_both_ends() {
+        use mikui_core::components::{Mikui as CoreMikui, RadioGroup};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let core = CoreMikui::new().child(RadioGroup::new().option("x").option("y").option("z"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let radio_id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+
+        let selected = |app: &WgpuApp| -> Option<u64> {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            match &core_ref.tree().get(radio_id).unwrap().kind {
+                NodeKind::Custom { props, .. } => props.get("selected").and_then(|v| v.as_u64()),
+                _ => panic!("expected a Custom radio_group node"),
+            }
+        };
+        assert_eq!(selected(&app), None);
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowRight), false));
+        assert_eq!(selected(&app), Some(0));
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowLeft), false));
+        assert_eq!(
+            selected(&app),
+            Some(2),
+            "ArrowLeft from the first option must wrap to the last"
+        );
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowRight), false));
+        assert_eq!(selected(&app), Some(0));
+    }
+
+    /// #581 review round 3: Home/End on a Tab-focused `tabs` bar must
+    /// jump to the first/last tab via
+    /// [`WgpuApp::apply_custom_control_key_down`] —
+    /// `mikui_core::components::tabs` is the one of these four controls
+    /// that exposes `select_first`/`select_last` at the tree level (see
+    /// that module's own doc), unlike `radio_group`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn home_and_end_keys_jump_a_focused_tabs_bar_to_first_and_last() {
+        use mikui_core::components::{Mikui as CoreMikui, Tabs, View};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let core = CoreMikui::new().child(
+            Tabs::new()
+                .tab("A", View::new())
+                .tab("B", View::new())
+                .tab("C", View::new()),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let tabs_id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+
+        let selected = |app: &WgpuApp| -> u64 {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            match &core_ref.tree().get(tabs_id).unwrap().kind {
+                NodeKind::Custom { props, .. } => {
+                    props.get("selected").and_then(|v| v.as_u64()).unwrap_or(0)
+                }
+                _ => panic!("expected a Custom tabs node"),
+            }
+        };
+        assert_eq!(selected(&app), 0);
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::End), false));
+        assert_eq!(selected(&app), 2);
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Home), false));
+        assert_eq!(selected(&app), 0);
+    }
+
+    /// #581 review round 3: a focused, closed `select` opens on
+    /// ArrowDown (highlighting, not confirming); a focused, open one
+    /// commits the live highlight on Enter; Escape closes an open one
+    /// via [`WgpuApp::apply_escape_press`]'s own
+    /// [`WgpuApp::close_focused_open_select`] — mirrors
+    /// `mikui_core::headless::Select::handle_key_down`'s own contract.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn select_keyboard_dispatch_opens_highlights_confirms_and_escape_closes() {
+        use mikui_core::components::{Mikui as CoreMikui, Select};
+        use winit::keyboard::{KeyCode, PhysicalKey};
+
+        let core = CoreMikui::new().child(Select::new().option("x").option("y").option("z"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let select_id = app.focus_order()[0];
+        assert!(app.apply_tab_press(false));
+
+        let props_of = |app: &WgpuApp| -> serde_json::Value {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            match &core_ref.tree().get(select_id).unwrap().kind {
+                NodeKind::Custom { props, .. } => props.clone(),
+                _ => panic!("expected a Custom select node"),
+            }
+        };
+        let is_open =
+            |p: &serde_json::Value| p.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        assert!(!is_open(&props_of(&app)));
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert!(
+            is_open(&props_of(&app)),
+            "ArrowDown on a closed, focused select must open it"
+        );
+        let highlighted = props_of(&app).get("highlighted").and_then(|v| v.as_u64());
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert_eq!(
+            props_of(&app).get("highlighted").and_then(|v| v.as_u64()),
+            highlighted.map(|h| h + 1),
+            "ArrowDown on an already-open select must move the highlight, not reopen it"
+        );
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::Enter), false));
+        let committed_selected = props_of(&app).get("selected").and_then(|v| v.as_u64());
+        assert_eq!(
+            committed_selected,
+            props_of(&app).get("highlighted").and_then(|v| v.as_u64()),
+            "Enter while open must commit the live highlight"
+        );
+        assert!(
+            !is_open(&props_of(&app)),
+            "Enter must close the list once it confirms"
+        );
+
+        assert!(app.apply_custom_control_key_down(PhysicalKey::Code(KeyCode::ArrowDown), false));
+        assert!(is_open(&props_of(&app)));
+        assert!(app.apply_escape_press());
+        assert!(
+            !is_open(&props_of(&app)),
+            "Escape must close an open select without changing its selection"
+        );
+        assert_eq!(
+            props_of(&app).get("selected").and_then(|v| v.as_u64()),
+            committed_selected,
+            "Escape must not commit the highlight — selection stays whatever Enter last committed"
+        );
     }
 
     /// #588: Tab-focusing a `Button`, then a real Enter `KeyDown` +
@@ -10625,6 +11301,132 @@ mod tests {
             "the selected dot must paint inside row 1's own 48px-tall \
              band ({row_1_band:?}), not row 0's, at y={}",
             dot_quad.rect.origin.y
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_size_class_on_a_checkbox_is_honored_by_both_render_and_hit_testing() {
+        // Review follow-up (round 3): `CheckboxRenderer::render` read
+        // `width`/`height` only from `props`/the hardcoded 18×18 default,
+        // ignoring `ctx.resolved_size` — `class("w-12 h-12")` never
+        // touches `props`, so the real post-layout box stayed 18×18 even
+        // though the class asked for 48×48. `CheckboxRenderer::render`
+        // computes `rect` once and reuses it for both the
+        // `components::checkbox` paint call and this same
+        // `HitTestEntry.rect` below — so asserting the hit-test rect's
+        // size here *is* asserting the painted box size too.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Checkbox::new().class("w-12 h-12"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        // The hit rect is the *painted box* expanded by
+        // `CheckboxStyle::hit_padding` on every side (a bigger invisible
+        // click target around a visually small box) — not equal to the
+        // resolved box size itself.
+        let hit_padding = WgpuTheme::default().checkbox().hit_padding;
+        let hit_rect = app
+            .hit_tests
+            .first()
+            .expect("the checkbox must produce a hit-test entry")
+            .rect;
+        assert_eq!(
+            hit_rect.size,
+            crate::types::Size::new(48.0 + 2.0 * hit_padding, 48.0 + 2.0 * hit_padding),
+            "a `w-12 h-12` class must resolve to the real 48×48 allocated \
+             box (plus hit_padding), not the hardcoded 18×18 default"
+        );
+
+        let box_quad = app
+            .scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                crate::types::Primitive::Quad(q) => Some(q),
+                _ => None,
+            })
+            .expect("the checkbox must paint its box quad first");
+        assert_eq!(
+            box_quad.rect.size,
+            crate::types::Size::new(48.0, 48.0),
+            "the painted box itself must also be 48×48, agreeing with the \
+             hit-test rect's own (padded) size"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_size_class_on_tabs_sizes_the_wrapper_without_stretching_the_bar() {
+        // Review follow-up (round 3): `Tabs::class` targets the wrapper
+        // `View` `lower_to_tree` builds, not the `"tabs"` bar Custom node
+        // itself (see `components::tabs::lower_to_tree`'s own doc) —
+        // mirroring `mikui-web`'s own `.tabs-list { display: inline-flex }`
+        // (shadcn's default: the bar hugs its label content, it never
+        // stretches to fill a wider wrapper). So a `class("w-96 h-16")`
+        // must size the *wrapper* to 384×64 while the bar keeps its own
+        // intrinsic (label-count-derived) size — asserting the opposite
+        // (the bar itself stretching) would be a *regression* against
+        // web, not a fix. `measure_custom`/`TabsRenderer`'s own
+        // `ctx.resolved_size` fix (exercised directly, at the node-style
+        // level, by `measure_custom_honors_an_explicit_width_and_height_
+        // on_a_tabs_node` in `walker.rs`) only ever matters for a node
+        // whose *own* style actually carries a class, which a raw/future
+        // `"tabs"` Custom node could, even though the public `Tabs`
+        // builder itself never produces one.
+        use mikui_core::components::Tabs;
+        use mikui_core::prelude::View;
+
+        let core = mikui_core::components::Mikui::new().child(
+            Tabs::new()
+                .tab("A", View::new())
+                .tab("B", View::new())
+                .class("w-96 h-16"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let wrapper = core_ref
+            .tree()
+            .get(core_ref.tree().root())
+            .unwrap()
+            .children[0];
+        let bar = core_ref.tree().get(wrapper).unwrap().children[0];
+        assert!(matches!(
+            core_ref.tree().get(bar).map(|n| &n.kind),
+            Some(NodeKind::Custom { type_name, .. }) if type_name == "tabs"
+        ));
+
+        let wrapper_rect = app
+            .layouts
+            .iter()
+            .find(|l| l.node == wrapper)
+            .expect("the wrapper must be laid out")
+            .rect;
+        assert_eq!(
+            wrapper_rect.size,
+            crate::types::Size::new(384.0, 64.0),
+            "a `w-96 h-16` class must size the wrapper to 384×64"
+        );
+
+        let bar_rect = app
+            .hit_tests
+            .iter()
+            .find(|entry| entry.node == bar)
+            .expect("the tabs bar must produce a hit-test entry")
+            .rect;
+        assert_eq!(
+            bar_rect.size,
+            crate::types::Size::new(
+                2.0 * crate::components::SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
+                crate::components::SEGMENTED_SELECT_HEIGHT_PX,
+            ),
+            "the bar itself must keep hugging its own label-count-derived \
+             size, matching mikui-web's `.tabs-list` inline-flex display \
+             — the wrapper's own class must not stretch it"
         );
     }
 

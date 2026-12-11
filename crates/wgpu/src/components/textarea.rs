@@ -1,24 +1,28 @@
 //! `textarea` — multi-line text-area chrome (#581).
 //!
-//! Unlike `text_field_editable`'s real-glyph-measured caret/selection
-//! (#182/#351/#446/#504), this paints each explicit line with the plain
-//! [`label`] helper and places the caret via a flat per-char
-//! advance-width approximation — the same simplification
-//! `text_field_editable`'s own module doc says this crate used for
-//! caret/selection *before* #182's exact glyph measurement landed.
-//! Reproducing that system's full per-line `glyph_offsets` equivalent
-//! (plus selection-highlight quads, an IME composing underline, and
-//! clip-bracketed selected-text color) is a large undertaking in its own
-//! right and is intentionally not duplicated here for v1: typing,
-//! Backspace/Delete, Home/End/ArrowUp/ArrowDown navigation (including
+//! Review follow-up (round 3): this used to place the caret via a flat
+//! per-char advance-width approximation (`font_size_px * 0.5`) instead of
+//! `text_field_editable`'s own real `glyph_offsets` measurement —
+//! reasonable-looking for a monospace guess, but a real proportional
+//! font's wide glyphs (confirmed repro: 100 `W`s in the bundled Lato
+//! font) advance well past that guess, so the *approximated* scroll math
+//! undershot how far to scroll, and the real tessellation pass's own
+//! `max_width_px`-gated ellipsis synthesis (#182) then truncated the
+//! caret's own line — exactly the "editing is invisible" bug the
+//! approximation was meant to avoid in the first place. This now reuses
+//! the same per-line `glyph_offsets` call `text_field_editable` does, so
+//! caret placement, horizontal auto-scroll, and hit-testing
+//! ([`crate::pointer::textarea_caret_hit`]) all measure against the same
+//! real glyph positions the tessellation pass will actually paint.
+//!
+//! What's still a documented v1 gap, same as before: no visual
+//! selection-highlight quads and no IME composing underline (typing,
+//! Backspace/Delete, Home/End/ArrowUp/ArrowDown navigation — including
 //! [`mikui_core::headless::TextareaEditState::move_up`]/`move_down`'s own
-//! sticky-column behavior), and Shift+Arrow selection all work correctly
-//! through the data model regardless of how it paints — only the
-//! *visual* selection highlight and a pixel-exact caret position are the
-//! known gap on this backend specifically, documented here rather than
-//! silently approximated away. `mikui-web` has neither gap (a real
-//! `<textarea>` renders both natively); `mikui-console` has no visual
-//! caret/highlight concept to begin with.
+//! sticky-column behavior — and Shift+Arrow selection all work correctly
+//! through the data model regardless of how it paints). `mikui-web` has
+//! neither gap (a real `<textarea>` renders both natively); `mikui-console`
+//! has no visual caret/highlight concept to begin with.
 //!
 //! [`scroll_offset_x`]/[`scroll_offset_y`] derive the scroll position
 //! from the caret's own location alone, every frame — there is no
@@ -30,8 +34,10 @@
 //! caller-adjustable state, which this v1 does not model. Known,
 //! documented gap, not a target for this round's fix.
 
+use crate::components::text_field::glyph_offsets;
 use crate::theme::InputStyle;
 use crate::types::{CornerRadii, Point, Quad, Rect, Scene, Size, Stroke, TextAlign, TextStyle};
+use mikui_text::{FontId, TextSystem};
 
 use super::label;
 
@@ -54,7 +60,7 @@ fn input_box(scene: &mut Scene, rect: Rect, style: &InputStyle) {
 
 /// The 0-based `(line_index, column_in_chars)` of byte offset `caret`
 /// within `value` — the inverse of [`textarea_caret_byte_offset`].
-fn line_and_column(value: &str, caret: usize) -> (usize, usize) {
+pub(crate) fn line_and_column(value: &str, caret: usize) -> (usize, usize) {
     let caret = caret.min(value.len());
     let mut line_index = 0;
     let mut line_start = 0;
@@ -97,28 +103,33 @@ pub fn scroll_offset_y(
 
 /// Pixels [`textarea`]'s paint pass — and [`crate::pointer::
 /// textarea_caret_hit`]'s inverse x → column resolution, which must
-/// agree with whatever column this function says is actually on
-/// screen — shift every line *left* by, so a caret whose own column
-/// has scrolled past `visible_cols` stays in view. The horizontal
-/// counterpart to [`scroll_offset_y`]: this module paints lines with no
-/// wrapping (see this module's own doc), so a line longer than `rect`
-/// is wide needs the same "keep the caret in view" treatment on the x
-/// axis a real `<textarea>` gets from the browser's own horizontal
-/// overflow scroll, or a caret past the visible width silently clips
-/// away with no way back into view. Same focused-only contract: `caret:
-/// None` (unfocused) never scrolls.
-pub fn scroll_offset_x(
-    value: &str,
-    caret: Option<usize>,
-    visible_cols: f32,
-    avg_advance: f32,
-) -> f32 {
-    let caret_column = caret.map(|caret| line_and_column(value, caret).1);
-    let scroll_cols = match caret_column {
-        Some(column) if column as f32 >= visible_cols => column as f32 - visible_cols + 1.0,
+/// agree with whatever position this function says is actually on
+/// screen — shift every line *left* by, so a caret whose own real
+/// pixel position (`caret_x`, from `glyph_offsets` against the
+/// caret's own line — *not* a column count: see this module's own doc
+/// for why a flat per-char approximation under/over-shoots a real
+/// proportional font's glyph widths) has scrolled past the visible
+/// window stays in view. The horizontal counterpart to
+/// [`scroll_offset_y`]: this module paints lines with no wrapping (see
+/// this module's own doc), so a line longer than `rect` is wide needs
+/// the same "keep the caret in view" treatment on the x axis a real
+/// `<textarea>` gets from the browser's own horizontal overflow scroll,
+/// or a caret past the visible width silently clips away with no way
+/// back into view.
+///
+/// `caret_x` is `None` for an unfocused box (never scrolls, same
+/// contract as [`scroll_offset_y`]'s own `caret: None`) or an empty
+/// line. `visible_width_px` is the box's own inset text-rect width;
+/// `caret_width_px` is the painted caret quad's own width, so the
+/// caret's *trailing* edge — not just its leading one — stays inside
+/// the visible window once scrolled.
+pub fn scroll_offset_x(caret_x: Option<f32>, visible_width_px: f32, caret_width_px: f32) -> f32 {
+    match caret_x {
+        Some(caret_x) if caret_x + caret_width_px > visible_width_px => {
+            caret_x + caret_width_px - visible_width_px
+        }
         _ => 0.0,
-    };
-    scroll_cols * avg_advance
+    }
 }
 
 /// The inverse of `line_and_column` (private to this module): the byte offset of `column` chars
@@ -155,15 +166,20 @@ pub fn byte_offset_for_line_and_column(value: &str, line_index: usize, column: u
 /// behavior. An unfocused (`caret: None`) box never auto-scrolls: it
 /// always shows from the top, same as before this fix.
 ///
-/// Review follow-up: this paints each line with no wrapping (see this
-/// module's own doc), so a line longer than `text_rect` is wide used to
-/// just keep advancing the caret horizontally with nothing to keep it
-/// in view — past `text_rect`'s own width, the caret (and the tail of
-/// the line) painted outside the clip opened below and simply
-/// vanished, with ongoing edits at the end of a long line invisible.
-/// Every line now shifts *left* by [`scroll_offset_x`] too, the exact
-/// horizontal counterpart of the vertical auto-scroll above, keeping a
-/// focused caret's own column in view the same way.
+/// Review follow-up (round 3): this paints each line with no wrapping
+/// (see this module's own doc), so a line longer than `text_rect` is
+/// wide used to just keep advancing the caret horizontally with nothing
+/// to keep it in view — past `text_rect`'s own width, the caret (and
+/// the tail of the line) painted outside the clip opened below and
+/// simply vanished, with ongoing edits at the end of a long line
+/// invisible. Every line now shifts *left* by [`scroll_offset_x`] too,
+/// the exact horizontal counterpart of the vertical auto-scroll above,
+/// keeping a focused caret's own real pixel position in view the same
+/// way — measured via `glyph_offsets` against `text_system`/`font_id`
+/// (the real font/shaping the tessellation pass will paint with, not a
+/// flat per-char approximation: see this module's own doc for why that
+/// approximation itself caused a real ellipsis-truncation bug).
+#[allow(clippy::too_many_arguments)] // mirrors `text_field_editable`'s own real-glyph-measurement parameter list (text_system/font_id alongside the existing geometry/style).
 pub fn textarea(
     scene: &mut Scene,
     rect: Rect,
@@ -171,6 +187,8 @@ pub fn textarea(
     caret: Option<usize>,
     line_height: f32,
     style: &InputStyle,
+    text_system: &dyn TextSystem,
+    font_id: FontId,
 ) {
     input_box(scene, rect, style);
     let text_rect = rect.inset(style.padding);
@@ -179,47 +197,66 @@ pub fn textarea(
         color: style.text_color,
         ..style.text_style
     };
-    // Flat per-char advance approximation (see this module's own doc) —
-    // real glyph measurement would need a per-provider `glyph_offsets`
-    // equivalent this v1 doesn't build.
-    let avg_advance = style.text_style.font_size_px * 0.5;
+    const CARET_WIDTH_PX: f32 = 1.5;
 
+    let lines: Vec<&str> = value.split('\n').collect();
     let caret_line_and_column = caret.map(|caret| line_and_column(value, caret));
     let visible_rows = (text_rect.size.height / line_height).floor().max(1.0);
     let scroll_offset_y = scroll_offset_y(value, caret, visible_rows, line_height);
-    let visible_cols = (text_rect.size.width / avg_advance).floor().max(1.0);
-    let scroll_offset_x = scroll_offset_x(value, caret, visible_cols, avg_advance);
+
+    // The caret's own real pixel x within its own line — `None` only
+    // for an unfocused box (`caret_line_and_column` itself `None`),
+    // same contract `scroll_offset_y` already has; a caret on an empty
+    // line still resolves to `Some(0.0)` via `glyph_offsets`' own
+    // single-entry `vec![0.0]` for empty text.
+    let caret_x = caret_line_and_column.and_then(|(line_index, column)| {
+        let line = lines.get(line_index).copied().unwrap_or("");
+        glyph_offsets(text_system, line, font_id, &text_style)
+            .get(column)
+            .copied()
+    });
+    let scroll_offset_x = scroll_offset_x(caret_x, text_rect.size.width, CARET_WIDTH_PX);
 
     scene.push_clip(text_rect);
 
-    // The text-layout system wraps/bounds a run to its own `Text.rect`
-    // width (`crate::tessellation`'s own `system.layout(..,
-    // Some(text.rect.size.width))` call) — widening by `scroll_offset_x`
-    // keeps that budget the same *visible* span as before scrolling
-    // (from the shifted-left origin out to the original right edge),
-    // instead of narrowing it by the exact amount just scrolled into
-    // view and clipping away content the open `push_clip` above would
-    // otherwise still show.
-    let line_width = text_rect.size.width + scroll_offset_x;
-    for (line_index, line) in value.split('\n').enumerate() {
+    for (line_index, line) in lines.iter().enumerate() {
         if line.is_empty() {
             continue;
         }
+        // Real width for *this* line (not just the caret's own line —
+        // any painted line could in principle be long enough to
+        // ellipsize) — the text-layout system wraps/bounds a run to its
+        // own `Text.rect` width (`crate::tessellation`'s own
+        // `system.layout(.., Some(text.rect.size.width))` call), so a
+        // `line_rect` any narrower than the line's own real measured
+        // width would have that system truncate it away, regardless of
+        // `push_clip` above still being the thing that actually crops
+        // it visually. `WIDTH_RECOVERY_EPSILON_PX` guards the exact-fit
+        // case from `f32` rounding landing a hair under the real width
+        // and triggering ellipsis anyway.
+        let real_line_width = glyph_offsets(text_system, line, font_id, &text_style)
+            .last()
+            .copied()
+            .unwrap_or(0.0)
+            + mikui_layout::WIDTH_RECOVERY_EPSILON_PX;
         let line_rect = Rect::new(
             Point::new(
                 text_rect.origin.x - scroll_offset_x,
                 text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y,
             ),
-            Size::new(line_width, line_height),
+            Size::new(real_line_width.max(text_rect.size.width), line_height),
         );
         label(scene, line_rect, line.to_string(), text_style);
     }
 
-    if let Some((line_index, column)) = caret_line_and_column {
-        let caret_x = text_rect.origin.x + column as f32 * avg_advance - scroll_offset_x;
+    if let Some(((line_index, _), caret_x)) = caret_line_and_column.zip(caret_x) {
+        let caret_screen_x = text_rect.origin.x + caret_x - scroll_offset_x;
         let caret_y = text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y;
         scene.quad(Quad {
-            rect: Rect::new(Point::new(caret_x, caret_y), Size::new(1.5, line_height)),
+            rect: Rect::new(
+                Point::new(caret_screen_x, caret_y),
+                Size::new(CARET_WIDTH_PX, line_height),
+            ),
             fill: style.caret_color,
             corner_radii: CornerRadii::all(0.0),
             stroke: None,
@@ -239,11 +276,24 @@ mod tests {
         WgpuTheme::default().input(true)
     }
 
+    fn text_system() -> mikui_text::BitmapTextSystem {
+        mikui_text::BitmapTextSystem::new()
+    }
+
     #[test]
     fn textarea_paints_the_box_and_one_text_primitive_per_non_empty_line() {
         let mut scene = Scene::new(Size::new(300.0, 200.0));
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 80.0));
-        textarea(&mut scene, rect, "first\n\nthird", None, 20.0, &style());
+        textarea(
+            &mut scene,
+            rect,
+            "first\n\nthird",
+            None,
+            20.0,
+            &style(),
+            &text_system(),
+            FontId::BITMAP,
+        );
 
         let quads = scene
             .primitives
@@ -269,7 +319,16 @@ mod tests {
     fn textarea_paints_a_caret_quad_only_when_focused() {
         let mut scene = Scene::new(Size::new(300.0, 200.0));
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 80.0));
-        textarea(&mut scene, rect, "ab\ncd", Some(1), 20.0, &style());
+        textarea(
+            &mut scene,
+            rect,
+            "ab\ncd",
+            Some(1),
+            20.0,
+            &style(),
+            &text_system(),
+            FontId::BITMAP,
+        );
 
         let quads: Vec<_> = scene
             .primitives
@@ -298,6 +357,8 @@ mod tests {
             None,
             20.0,
             &style(),
+            &text_system(),
+            FontId::BITMAP,
         );
 
         let push_index = scene
@@ -344,7 +405,16 @@ mod tests {
         // Caret at the start of "five" (line index 4, the last line).
         let caret = value.len() - "five".len();
 
-        textarea(&mut scene, rect, value, Some(caret), line_height, &style());
+        textarea(
+            &mut scene,
+            rect,
+            value,
+            Some(caret),
+            line_height,
+            &style(),
+            &text_system(),
+            FontId::BITMAP,
+        );
 
         let caret_quad = scene
             .primitives
@@ -391,15 +461,31 @@ mod tests {
         let line_height = 20.0;
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(DEFAULT_WIDTH_PX, 80.0));
         let text_rect = rect.inset(style().padding);
-        let avg_advance = style().text_style.font_size_px * 0.5;
-        let visible_cols = (text_rect.size.width / avg_advance).floor().max(1.0);
+        const CARET_WIDTH_PX: f32 = 1.5;
 
         // An 80-character single line (matches the review's own repro),
         // caret at the very end.
         let value = "x".repeat(80);
         let caret = value.len();
+        let text_style = TextStyle {
+            align: TextAlign::Start,
+            color: style().text_color,
+            ..style().text_style
+        };
+        let caret_x = *glyph_offsets(&text_system(), &value, FontId::BITMAP, &text_style)
+            .last()
+            .expect("glyph_offsets always has at least one entry");
 
-        textarea(&mut scene, rect, &value, Some(caret), line_height, &style());
+        textarea(
+            &mut scene,
+            rect,
+            &value,
+            Some(caret),
+            line_height,
+            &style(),
+            &text_system(),
+            FontId::BITMAP,
+        );
 
         let caret_quad = scene
             .primitives
@@ -421,10 +507,11 @@ mod tests {
         );
 
         // The line itself must have scrolled left by exactly enough to
-        // keep column 80 (the caret's own column) at the last visible
-        // one — same cross-check `textarea_scrolls_so_a_focused_caret_
-        // past_the_last_visible_row_stays_in_view` makes against the
-        // painted line's own y.
+        // keep the caret's own real pixel position (not a flat
+        // per-char approximation — see this module's own doc) at the
+        // last visible one — same cross-check
+        // `textarea_scrolls_so_a_focused_caret_past_the_last_visible_
+        // row_stays_in_view` makes against the painted line's own y.
         let line_text = scene
             .primitives
             .iter()
@@ -433,28 +520,28 @@ mod tests {
                 _ => None,
             })
             .expect("the line must still be painted");
-        let expected_scroll_offset_x = (80.0 - visible_cols + 1.0) * avg_advance;
+        let expected_scroll_offset_x = caret_x + CARET_WIDTH_PX - text_rect.size.width;
         assert_eq!(
             line_text.rect.origin.x,
             text_rect.origin.x - expected_scroll_offset_x,
             "the line must scroll left by exactly enough to keep the \
-             caret's own column in view"
+             caret's own real pixel position in view"
         );
         // The text-layout system bounds a run to its own rect width
         // (`crate::tessellation`'s `system.layout(.., Some(text.rect.
-        // size.width))`), so a `line_rect` left at `text_rect`'s own
-        // (narrower) width after shifting its origin left would have
-        // the layout system truncate away exactly the newly-revealed
-        // tail of the line this scroll was meant to show — the line's
-        // own rect must widen by `scroll_offset_x` so its right edge
-        // still reaches all the way out to the visible window's own
-        // right edge, not fall short of it.
-        assert_eq!(
-            line_text.rect.origin.x + line_text.rect.size.width,
-            text_rect.origin.x + text_rect.size.width,
-            "the line's own rect must still reach the visible window's \
-             right edge after scrolling, not a narrower span that would \
-             have the text layout truncate the newly-revealed tail"
+        // size.width))`), so a `line_rect` any narrower than the
+        // line's own real measured width (`glyph_offsets`' own last
+        // entry) would have that layout system truncate it away — the
+        // line's own rect must be at least as wide as the line's real
+        // measured width, not an exact-fit (or narrower) bound that
+        // would clip off its own tail.
+        assert!(
+            line_text.rect.size.width >= caret_x,
+            "the line's own rect (width {}) must be at least as wide \
+             as the line's real measured width ({caret_x}), not \
+             narrower — a narrower bound would have the text layout \
+             truncate the line's own tail",
+            line_text.rect.size.width
         );
     }
 
