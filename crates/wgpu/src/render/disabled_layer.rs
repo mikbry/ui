@@ -418,6 +418,45 @@ mod tests {
             .expect("disabled_layer.wgsl must pass naga validation");
     }
 
+    /// `LayerParams`'s WGSL definition must stay exactly 16 bytes — the
+    /// same size `bytemuck::bytes_of` produces for the Rust-side struct
+    /// above. WGSL's own struct-member alignment rules mean this is not
+    /// automatic: an earlier draft padded with a single `_pad: vec3<f32>`
+    /// field, which WGSL aligns to 16 bytes and therefore pushes to offset
+    /// 16, making the *struct* 32 bytes — a real CI failure caught this
+    /// exact mismatch (`gpu-offscreen`'s Lavapipe job: "buffer... bound
+    /// with size 16 where the shader expects 32"), since naga's own
+    /// validation has no way to check a WGSL struct's size against an
+    /// unrelated Rust type. Three scalar `f32` paddings (4-byte aligned,
+    /// pack contiguously) fixed it; this test pins that size so a future
+    /// edit to either side's padding fails fast, locally, instead of only
+    /// on the GPU-test runner.
+    #[test]
+    fn layer_params_wgsl_size_matches_the_rust_sides_16_bytes() {
+        use super::LayerParams;
+        use wgpu::naga;
+        assert_eq!(std::mem::size_of::<LayerParams>(), 16);
+        let module = naga::front::wgsl::parse_str(include_str!("disabled_layer.wgsl"))
+            .expect("disabled_layer.wgsl must parse");
+        let mut layouter = naga::proc::Layouter::default();
+        let gctx = naga::proc::GlobalCtx {
+            types: &module.types,
+            constants: &module.constants,
+            overrides: &module.overrides,
+            global_expressions: &module.global_expressions,
+        };
+        layouter.update(gctx).expect("layouter update");
+        let (handle, _) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("LayerParams"))
+            .expect("disabled_layer.wgsl must declare a LayerParams struct");
+        assert_eq!(
+            layouter[handle].size, 16,
+            "LayerParams wgsl size must match the Rust-side struct's 16 bytes"
+        );
+    }
+
     #[cfg(feature = "gpu-tests")]
     mod gpu {
         use super::super::DisabledLayerCompositor;

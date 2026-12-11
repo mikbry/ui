@@ -76,7 +76,16 @@ struct FullscreenVsOut {
 struct LayerParams {
     // CSS group-opacity factor (e.g. `DISABLED_CSS_ALPHA_FACTOR`, 0.5).
     opacity: f32,
-    _pad: vec3<f32>,
+    // Three scalar `f32` paddings, not a `vec3<f32>`: a `vec3<f32>` member
+    // has a 16-byte WGSL alignment, which would push this field to offset
+    // 16 and the struct to 32 bytes — mismatching the Rust-side
+    // `LayerParams`'s 16-byte, 4-byte-aligned `[f32; 3]` padding exactly
+    // (confirmed by CI's `gpu-offscreen` job: "buffer... bound with size
+    // 16 where the shader expects 32"). Scalar `f32`s are 4-byte aligned,
+    // so they pack contiguously right after `opacity`.
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(3) var<uniform> params: LayerParams;
