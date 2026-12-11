@@ -51,6 +51,10 @@ pub struct HudState {
     /// Last known pointer position (logical px), tracked in event order so a
     /// press is resolved against where the pointer was *when it happened*.
     pub pointer: Option<Point>,
+    /// Display scale factor `pointer` is expressed at (logical = physical /
+    /// scale). Tracked in event order so a scale change re-expresses the
+    /// stored pointer before any later press is hit-tested.
+    pub scale: f32,
 }
 
 impl Default for HudState {
@@ -63,6 +67,7 @@ impl Default for HudState {
             panel_visible: true,
             elapsed_secs: 0.0,
             pointer: None,
+            scale: 1.0,
         }
     }
 }
@@ -79,6 +84,9 @@ pub enum HudEvent {
     /// The logical viewport changed. Later events in the same batch are
     /// resolved against the new layout, earlier ones against the old.
     Resized(Size),
+    /// The display scale factor changed. The physical pointer position is
+    /// unchanged, so its logical position is rescaled by `old / new`.
+    ScaleChanged(f32),
 }
 
 /// A keyboard action the host decoded from its own event stream. mikui has
@@ -172,6 +180,16 @@ impl HudState {
         };
         let consumed = match event {
             HudEvent::Resized(_) => false,
+            HudEvent::ScaleChanged(new) => {
+                if new.is_finite() && new > 0.0 && self.scale > 0.0 {
+                    if let Some(p) = &mut self.pointer {
+                        let k = self.scale / new;
+                        *p = Point::new(p.x * k, p.y * k);
+                    }
+                    self.scale = new;
+                }
+                false
+            }
             HudEvent::PointerMoved(p) => {
                 self.pointer = Some(p);
                 self.pointer_moved(viewport, p)
@@ -467,6 +485,47 @@ mod tests {
         assert_eq!(end, big);
         assert_eq!(b.dimmed, HudLayout::new(big).row_at(p) == Some(1));
         assert!(!b.dimmed);
+    }
+
+    #[test]
+    fn click_right_after_a_scale_change_hits_the_row_under_the_physical_pointer() {
+        // The window moves from a 2x display to a 1x one: the viewport doubles
+        // and, the physical pointer being unchanged, its logical position
+        // doubles too. Aim at row 1 of the new layout.
+        let target = center(HudLayout::new(VIEWPORT).rows[1]);
+        let old_logical = Point::new(target.x / 2.0, target.y / 2.0);
+        let half = Size::new(VIEWPORT.width / 2.0, VIEWPORT.height / 2.0);
+        let mut hud = HudState {
+            scale: 2.0,
+            ..HudState::default()
+        };
+        hud.apply(half, HudEvent::PointerMoved(old_logical));
+        // A stale (unscaled) pointer would miss every row at the new layout.
+        assert_eq!(HudLayout::new(VIEWPORT).row_at(old_logical), None);
+        let end = hud.apply_all(
+            half,
+            [
+                HudEvent::ScaleChanged(1.0),
+                HudEvent::Resized(VIEWPORT),
+                HudEvent::PrimaryPressed,
+            ],
+        );
+        assert_eq!(end, VIEWPORT);
+        assert_eq!(hud.pointer, Some(target));
+        assert!(hud.dimmed, "click activated row 1");
+        assert!(hud.spinning, "row 0 untouched");
+        assert_eq!(hud.scale, 1.0);
+    }
+
+    #[test]
+    fn invalid_scale_factors_are_ignored() {
+        let mut hud = HudState::default();
+        hud.apply(VIEWPORT, HudEvent::PointerMoved(Point::new(10.0, 10.0)));
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            hud.apply(VIEWPORT, HudEvent::ScaleChanged(bad));
+        }
+        assert_eq!(hud.scale, 1.0);
+        assert_eq!(hud.pointer, Some(Point::new(10.0, 10.0)));
     }
 
     #[test]

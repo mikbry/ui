@@ -103,23 +103,53 @@ impl Smoke {
 /// colour (or at most the grey-blue floor), and the HUD never covers it, so
 /// the HUD alone can't satisfy it.
 pub fn scene_rendered(rgba: &[u8], width: u32, height: u32) -> bool {
-    const HALF: u32 = 8;
-    if width < 2 * HALF || height < 2 * HALF || rgba.len() < (width * height * 4) as usize {
-        return false;
-    }
     // Upper-centre of the sphere (the lit side), a fixed fraction of the frame.
-    let (cx, cy) = (width / 2, height * 3 / 8);
+    let Some(patch) = sample_patch(
+        rgba,
+        width,
+        height,
+        width / 2,
+        (u64::from(height) * 3 / 8) as u32,
+    ) else {
+        return false;
+    };
     let (mut r, mut b, mut n) = (0u64, 0u64, 0u64);
-    for y in cy - HALF..cy + HALF {
-        for x in cx - HALF..cx + HALF {
-            let i = ((y * width + x) * 4) as usize;
-            r += u64::from(rgba[i]);
-            b += u64::from(rgba[i + 2]);
-            n += 1;
-        }
+    for i in patch {
+        r += u64::from(rgba[i]);
+        b += u64::from(rgba[i + 2]);
+        n += 1;
     }
     // The lit sphere is strongly blue-dominant; clear colour and floor are not.
-    b / n >= r / n + SCENE_BLUE_MARGIN
+    n > 0 && b / n >= r / n + SCENE_BLUE_MARGIN
+}
+
+/// Half-size of the square sample patches.
+const HALF: u32 = 8;
+
+/// Byte offsets of the first channel of every pixel in the `2*HALF` square
+/// centred on `(cx, cy)`, or `None` unless the whole square lies inside a
+/// `width` x `height` frame and `rgba` really holds that many bytes. Every
+/// subtraction and index is checked, so any capture size is safe.
+fn sample_patch(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    cx: u32,
+    cy: u32,
+) -> Option<impl Iterator<Item = usize>> {
+    let (x0, y0) = (cx.checked_sub(HALF)?, cy.checked_sub(HALF)?);
+    let (x1, y1) = (cx.checked_add(HALF)?, cy.checked_add(HALF)?);
+    if x1 > width || y1 > height {
+        return None;
+    }
+    let needed = u64::from(width)
+        .checked_mul(u64::from(height))?
+        .checked_mul(4)?;
+    if (rgba.len() as u64) < needed {
+        return None;
+    }
+    let w = width as usize;
+    Some((y0..y1).flat_map(move |y| (x0..x1).map(move |x| (y as usize * w + x as usize) * 4)))
 }
 
 /// Whether the mikui overlay is present in a captured RGBA8 frame: a patch in
@@ -128,28 +158,21 @@ pub fn scene_rendered(rgba: &[u8], width: u32, height: u32) -> bool {
 /// neutral (the floor is grey-blue, the clear colour dark), so this fails
 /// when `mikui_overlay` is not drawn at all.
 pub fn hud_rendered(rgba: &[u8], width: u32, height: u32) -> bool {
-    const HALF: u32 = 8;
     let panel = HudLayout::new(Size::new(width as f32, height as f32)).panel;
+    // Float -> int casts saturate (negative/NaN -> 0), and the patch check
+    // below rejects anything that does not fit the frame.
     let (cx, cy) = (
         (panel.width_end() - 40.0).max(0.0) as u32,
-        (panel.origin.y + 30.0) as u32,
+        (panel.origin.y + 30.0).max(0.0) as u32,
     );
-    if cx < HALF
-        || cy < HALF
-        || cx + HALF > width
-        || cy + HALF > height
-        || rgba.len() < (width * height * 4) as usize
-    {
+    let Some(patch) = sample_patch(rgba, width, height, cx, cy) else {
         return false;
-    }
-    for y in cy - HALF..cy + HALF {
-        for x in cx - HALF..cx + HALF {
-            let i = ((y * width + x) * 4) as usize;
-            let px = &rgba[i..i + 3];
-            let (lo, hi) = (*px.iter().min().unwrap(), *px.iter().max().unwrap());
-            if lo < HUD_MIN_CHANNEL || hi - lo > HUD_MAX_SPREAD {
-                return false;
-            }
+    };
+    for i in patch {
+        let px = &rgba[i..i + 3];
+        let (lo, hi) = (*px.iter().min().unwrap(), *px.iter().max().unwrap());
+        if lo < HUD_MIN_CHANNEL || hi - lo > HUD_MAX_SPREAD {
+            return false;
         }
     }
     true
@@ -310,6 +333,28 @@ mod tests {
             }
         };
         assert!(result.unwrap_err().contains("overlay missing"));
+    }
+
+    #[test]
+    fn verifiers_never_panic_for_any_capture_size() {
+        // Regression: heights 16..=21 passed the old size check but made
+        // `cy - HALF` underflow. Sweep a wide grid, including degenerate and
+        // truncated buffers; both verifiers must just return a bool.
+        for w in (0..=40).chain([63, 64, 300, 1279, 1280]) {
+            for h in (0..=40).chain([63, 64, 719, 720]) {
+                let full = patch(w, h, [247, 247, 245]);
+                let blue = patch(w, h, [70, 160, 220]);
+                for buf in [&full[..], &blue[..], &full[..full.len() / 2], &[]] {
+                    let _ = scene_rendered(buf, w, h);
+                    let _ = hud_rendered(buf, w, h);
+                }
+            }
+        }
+        assert!(!scene_rendered(&patch(64, 18, [70, 160, 220]), 64, 18));
+        assert!(!scene_rendered(&patch(64, 21, [70, 160, 220]), 64, 21));
+        // Overflowing dimensions are rejected, not wrapped.
+        assert!(!scene_rendered(&[0; 16], u32::MAX, u32::MAX));
+        assert!(!hud_rendered(&[0; 16], u32::MAX, u32::MAX));
     }
 
     #[test]

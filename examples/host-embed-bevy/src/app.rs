@@ -30,6 +30,9 @@ use crate::smoke::{
 struct Hud {
     state: HudState,
     viewport: Size,
+    /// Display scale at the end of the previous frame; `None` before the
+    /// first frame (then the window's own scale is the baseline).
+    scale: Option<f32>,
 }
 
 impl Default for Hud {
@@ -37,6 +40,7 @@ impl Default for Hud {
         Self {
             state: HudState::default(),
             viewport: Size::new(1280.0, 720.0),
+            scale: None,
         }
     }
 }
@@ -192,6 +196,9 @@ fn decode(event: &WindowEvent) -> Option<HudEvent> {
             m.position.y,
         ))),
         WindowEvent::WindowResized(r) => Some(HudEvent::Resized(Size::new(r.width, r.height))),
+        WindowEvent::WindowScaleFactorChanged(s) => {
+            Some(HudEvent::ScaleChanged(s.scale_factor as f32))
+        }
         WindowEvent::CursorLeft(_) => Some(HudEvent::PointerLeft),
         WindowEvent::MouseButtonInput(b)
             if b.button == MouseButton::Left && b.state == ButtonState::Pressed =>
@@ -231,11 +238,15 @@ fn hud_input(
     // Events resolve against the layout current when they arrived: start from
     // the previous frame's viewport and follow `Resized` events in order.
     let previous = hud.viewport;
+    let scale = window.map_or(1.0, |w| w.scale_factor());
+    hud.state.scale = hud.scale.unwrap_or(scale);
     hud.state.elapsed_secs = time.elapsed_secs();
     hud.state
         .apply_all(previous, events.read().filter_map(decode));
     // The window's final size is the truth for this frame's drawing.
     hud.viewport = viewport;
+    hud.state.scale = scale;
+    hud.scale = Some(scale);
     // The viewport may have changed with no pointer event (resize moves the
     // bottom-anchored panel): re-resolve hover from the stored pointer.
     hud.state.refresh_hover(viewport);
@@ -445,6 +456,27 @@ mod tests {
                 HudEvent::PrimaryPressed,
                 HudEvent::Resized(Size::new(1280.0, 764.0)),
             ]
+        );
+    }
+
+    #[test]
+    fn decodes_scale_factor_change_in_order_with_pointer_events() {
+        use bevy::window::WindowScaleFactorChanged;
+        let stream = [
+            WindowEvent::WindowScaleFactorChanged(WindowScaleFactorChanged {
+                window: Entity::PLACEHOLDER,
+                scale_factor: 2.0,
+            }),
+            WindowEvent::MouseButtonInput(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Pressed,
+                window: Entity::PLACEHOLDER,
+            }),
+        ];
+        let decoded: Vec<_> = stream.iter().filter_map(decode).collect();
+        assert_eq!(
+            decoded,
+            [HudEvent::ScaleChanged(2.0), HudEvent::PrimaryPressed]
         );
     }
 
