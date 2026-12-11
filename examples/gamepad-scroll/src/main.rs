@@ -224,6 +224,15 @@ fn check_args(args: impl Iterator<Item = String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Display-free smoke path (`HEADLESS=1`): walks the tree once and returns
+/// how many `ScrollArea`s it laid out. Deliberately never touches winit —
+/// `EventLoop::new()` fails on Linux without a display server, so the
+/// event loop must not even be constructed in this mode.
+fn run_headless(app: &mut WgpuApp) -> usize {
+    app.rebuild_scene_from_tree();
+    app.scroll_area_ids().len()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(msg) = check_args(std::env::args().skip(1)) {
         eprintln!("{msg}");
@@ -231,7 +240,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut app = Mikui::new()?.child(demo_root()).into_app();
     if std::env::var_os("HEADLESS").is_some() {
-        app = app.with_headless(true);
+        let areas = run_headless(&mut app);
+        println!("headless: walked the demo tree, {areas} ScrollArea(s)");
+        return Ok(());
     }
     let event_loop = EventLoop::new()?;
     event_loop.run_app(&mut Host::new(app))?;
@@ -241,6 +252,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headless_walks_the_demo_without_an_event_loop() {
+        let mut app = Mikui::new().unwrap().child(demo_root()).into_app();
+        assert_eq!(run_headless(&mut app), 1, "the demo's single ScrollArea");
+        let id = app.scroll_area_ids()[0];
+        assert!(app.scroll_area_by(id, 40.0), "80-row demo must overflow");
+    }
 
     #[test]
     fn game_flag_is_gated_on_the_feature() {
