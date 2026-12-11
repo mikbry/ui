@@ -1531,7 +1531,7 @@ fn set_active_input_otp_slot(slots: &[Element], filled_count: usize) {
 /// relying on a tree-side class write alone to do anything visible here
 /// — a scope decision this PR makes for `Command`'s own siblings only, not
 /// a general fix for DOM mode's `hidden`/`hidden sm:block` gap.
-fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Element) {
+fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Element, focused: bool) {
     let Some(wrapper_id) = tree.get(leaf_id).and_then(|n| n.parent) else {
         return;
     };
@@ -1545,12 +1545,22 @@ fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Eleme
     // else here paints — `mikui-wgpu`/`mikui-console` get it for free
     // from `ButtonColorInput::highlighted`/`is_command_highlighted`, but
     // DOM mode has no pointer-hover-equivalent mechanism of its own to
-    // piggyback on, so this toggles a plain class directly (styled by
-    // `.command-item-highlighted` in the opt-in `DEFAULT_COMPONENT_CSS`
-    // recipe, same `hover:`-adjacent-but-not-`hover:` shape `.toggle-
-    // input:checked`'s own sibling-styling already uses elsewhere in that
-    // stylesheet).
-    let highlighted_id = mikui_core::components::command::highlighted_button_id(tree, leaf_id);
+    // piggyback on, so this toggles a plain `.command-item-highlighted`
+    // class directly. Not in `DEFAULT_COMPONENT_CSS` (`crates/web/
+    // styles.css`): no #582-tier component's chrome lives there today
+    // (`.card`/`.scroll-area` are the library's own opt-in defaults;
+    // alert/breadcrumb/input-otp/command are all approximate,
+    // example-only CSS, same scope decision as every other #582
+    // component) — the rule lives in `examples/shadcn-parity/mikui.css`
+    // alongside `.command-query`'s own.
+    // `focused` is `false` on blur (see its own call site) — the
+    // highlight is a cue for *this* query box's own keyboard navigation,
+    // so it must disappear the instant focus leaves, not keep marking
+    // whatever index was last highlighted while some other control (or
+    // nothing) has the real keyboard focus.
+    let highlighted_id = focused
+        .then(|| mikui_core::components::command::highlighted_button_id(tree, leaf_id))
+        .flatten();
     let dom_children = wrapper_element.children();
     for (index, child_id) in wrapper_children.iter().enumerate() {
         if *child_id == leaf_id {
@@ -1627,7 +1637,7 @@ fn render_command_query(
             ) {
                 return;
             }
-            sync_command_visibility(&owner_for_input.borrow(), id, &input);
+            sync_command_visibility(&owner_for_input.borrow(), id, &input, true);
         }) as Box<dyn FnMut(_)>);
         input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
         oninput.forget();
@@ -1650,7 +1660,7 @@ fn render_command_query(
                     );
                     if let Some(target) = event.target() {
                         if let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() {
-                            sync_command_visibility(&owner_for_keydown.borrow(), id, &input);
+                            sync_command_visibility(&owner_for_keydown.borrow(), id, &input, true);
                         }
                     }
                 }
@@ -1662,7 +1672,7 @@ fn render_command_query(
                     );
                     if let Some(target) = event.target() {
                         if let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() {
-                            sync_command_visibility(&owner_for_keydown.borrow(), id, &input);
+                            sync_command_visibility(&owner_for_keydown.borrow(), id, &input, true);
                         }
                     }
                 }
@@ -1685,6 +1695,41 @@ fn render_command_query(
         }) as Box<dyn FnMut(_)>);
         input.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
         onkeydown.forget();
+
+        // #582 review: `wgpu`/`console` show the highlight the instant
+        // the query box is focused/edited (`ctx.focused_node == Some(..)`,
+        // `self.editing`) and drop it the instant that ends — DOM mode had
+        // no equivalent, so typing or arrowing was the *only* way the
+        // highlight ever appeared, and it never went away on blur. Enter
+        // on a freshly-focused, never-touched box would silently confirm
+        // an item the user had no visible cue was selected.
+        let owner_for_focus = Rc::clone(owner);
+        let onfocus = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            let id = NodeId::from_raw(node_index, node_generation);
+            sync_command_visibility(&owner_for_focus.borrow(), id, &input, true);
+        }) as Box<dyn FnMut(_)>);
+        input.set_onfocus(Some(onfocus.as_ref().unchecked_ref()));
+        onfocus.forget();
+
+        let owner_for_blur = Rc::clone(owner);
+        let onblur = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            let id = NodeId::from_raw(node_index, node_generation);
+            sync_command_visibility(&owner_for_blur.borrow(), id, &input, false);
+        }) as Box<dyn FnMut(_)>);
+        input.set_onblur(Some(onblur.as_ref().unchecked_ref()));
+        onblur.forget();
     }
 
     Ok(input.into())

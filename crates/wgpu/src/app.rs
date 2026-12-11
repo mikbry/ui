@@ -12027,6 +12027,59 @@ mod tests {
         assert_eq!(props["query"], serde_json::json!("b"));
     }
 
+    /// #582 review: the above test proves the *tree* prop changes; it
+    /// never calls `update_frame()`, so it can't catch a `WalkCache`
+    /// reuse bug the way `moving_the_command_highlight_repaints_the_
+    /// newly_highlighted_item` above did for the highlight — filtering
+    /// repaints through the exact same `AppTree::set_class` +
+    /// `WalkCache` path, on a *different* `NodeId` (the filtered Button)
+    /// than the one that changed (the query leaf), so it is exactly the
+    /// kind of change a per-node cache key could miss. Confirms the real
+    /// `hit_tests` a click/Tab would see actually drop/restore Apple's
+    /// entry, not just that the tree's own `hidden` class flipped.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn filtering_a_command_removes_and_restores_the_hidden_items_hit_test_entry() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+        assert!(app.update_frame());
+
+        let (apple_id, banana_id) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let wrapper = core_ref
+                .tree()
+                .get(core_ref.tree().root())
+                .unwrap()
+                .children[0];
+            let children = &core_ref.tree().get(wrapper).unwrap().children;
+            (children[1], children[2])
+        };
+        assert!(app.hit_tests.iter().any(|h| h.node == apple_id));
+        assert!(app.hit_tests.iter().any(|h| h.node == banana_id));
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+        assert!(app.update_frame());
+        assert!(
+            !app.hit_tests.iter().any(|h| h.node == apple_id),
+            "Apple must have no hit-test entry once filtered out"
+        );
+        assert!(app.hit_tests.iter().any(|h| h.node == banana_id));
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Backspace), None));
+        assert!(app.update_frame());
+        assert!(
+            app.hit_tests.iter().any(|h| h.node == apple_id),
+            "Apple's hit-test entry must come back once the filter clears"
+        );
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn arrow_down_then_enter_activates_the_second_item() {

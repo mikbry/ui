@@ -105,8 +105,8 @@ impl LowerToTree for InputOtp {
     }
 }
 
-/// Apply `key` to the `"input_otp"` node at `id`. Mirrors
-/// [`crate::pointer`]-style dispatch functions' shape (not literally
+/// Apply `key` to the `"input_otp"` node at `id`. Mirrors `mikui_wgpu`'s
+/// own `pointer`-module-style dispatch functions' shape (not literally
 /// shared code, since this crate has no `pointer` module of its own):
 /// `None` means `id` isn't (or is no longer) an `"input_otp"` node at
 /// all — the caller's cue to try some other handler; `Some(None)` means

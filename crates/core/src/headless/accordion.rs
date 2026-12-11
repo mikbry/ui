@@ -4,7 +4,7 @@
 //! between triggers, no rendering concerns at all — same shape
 //! [`super::segmented_select::SegmentedSelect`] uses for its own
 //! "exactly one active" invariant, generalized here to "exactly one, or
-//! any number, open" depending on [`Accordion::multiple`].
+//! any number, open" depending on [`AccordionBuilder::multiple`].
 
 use super::traits::{Focusable, HeadlessComponent, KeyboardInteractable};
 use crate::event::Event;

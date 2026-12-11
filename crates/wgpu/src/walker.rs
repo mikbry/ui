@@ -392,7 +392,7 @@ pub struct WalkOptions<'a> {
     /// than tracking it as separate mutable state of its own, and calls
     /// `mark_dirty` whenever a keystroke changes it. `render_button` reads
     /// this to paint the same `active_*` look hover/armed already use —
-    /// see [`ButtonColorInput::highlighted`]'s own doc for why there's no
+    /// see `ButtonColorInput::highlighted`'s own doc for why there's no
     /// fourth distinct look.
     pub highlighted_node: Option<NodeId>,
     /// The `NodeId` the keyboard Tab-focus cycle currently sits on, if any

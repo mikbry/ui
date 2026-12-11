@@ -883,12 +883,9 @@ impl CanvasApp {
         // reason `armed_node` above needs no filter-matters-for-caching
         // caveat), so this can just be derived fresh inline rather than
         // tracked as a field with its own change-detection.
-        let highlighted_node = self
-            .focused_node
-            .and_then(|id| mikui_core::components::command::highlighted_button_id(
-                self.core.tree(),
-                id,
-            ));
+        let highlighted_node = self.focused_node.and_then(|id| {
+            mikui_core::components::command::highlighted_button_id(self.core.tree(), id)
+        });
         // #457: computed once, here, rather than inline in the `WalkOptions`
         // literal below — this is the single place that both reads the
         // fresh elapsed time *and* clears `focus_ring_fade_anchor_ms` back

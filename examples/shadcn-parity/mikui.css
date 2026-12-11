@@ -454,10 +454,12 @@
 }
 
 /* `Command` (#582): approximate, not a pixel-matched `TARGETS` entry
-   (same exemption the rest of this tier has — see `compare-computed-
-   styles.mjs`'s own opt-in list) — a bordered column, the query
-   `<input>` on top, its own `Button` item rows (already styled by their
-   own `.btn`-equivalent classes) stacked underneath. */
+   (same exemption the rest of this tier has — see the Alert/Skeleton/
+   etc. comment above: not in `parity-targets.mjs`'s `TARGETS` list,
+   pixel parity tracked separately by #577, not required by #582) — a
+   bordered column, the query `<input>` on top, its own `Button` item
+   rows (already styled by their own `.btn`-equivalent classes) stacked
+   underneath. */
 .parity-command {
   display: flex;
   flex-direction: column;
