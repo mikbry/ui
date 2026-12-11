@@ -39,6 +39,7 @@ use std::collections::HashMap;
 use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
 pub mod alert;
+pub mod avatar;
 pub mod badge;
 pub mod breadcrumb;
 pub mod button;
@@ -55,6 +56,7 @@ pub mod toggle;
 pub mod view;
 
 pub use alert::*;
+pub use avatar::*;
 pub use badge::*;
 pub use breadcrumb::*;
 pub use button::*;
@@ -148,6 +150,7 @@ impl LoweringRegistry {
         reg.register::<Alert>();
         reg.register::<Skeleton>();
         reg.register::<Breadcrumb>();
+        reg.register::<Avatar>();
         reg
     }
 

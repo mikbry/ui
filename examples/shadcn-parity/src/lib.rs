@@ -565,6 +565,20 @@ pub fn breadcrumbs(harness: bool) -> View {
         )
 }
 
+/// Avatar row (#582): two fallback-initials avatars (no encoded image
+/// bytes in this fixture — see `mikui_core::components::Avatar`'s own doc
+/// on why that's a complete, not reduced, shape).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn avatars(harness: bool) -> View {
+    View::new()
+        .class(harness_class(
+            "parity-avatar-row flex items-center gap-4 mt-6",
+            harness,
+        ))
+        .child(Avatar::new("CN").class(harness_class("parity-avatar", harness)))
+        .child(Avatar::new("JD").class(harness_class("parity-avatar", harness)))
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -637,6 +651,7 @@ pub fn canvas_root(harness: bool) -> View {
         .child(alerts(harness))
         .child(skeletons(harness))
         .child(breadcrumbs(harness))
+        .child(avatars(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -647,8 +662,8 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        alerts, badges, breadcrumbs, buttons, card, inputs, scroll_area, skeletons, sliders,
-        toggle_groups, toggles,
+        alerts, avatars, badges, breadcrumbs, buttons, card, inputs, scroll_area, skeletons,
+        sliders, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -677,6 +692,7 @@ mod web {
             .child(alerts(true))
             .child(skeletons(true))
             .child(breadcrumbs(true))
+            .child(avatars(true))
             .run()
     }
 }
@@ -2729,7 +2745,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 11] = [
+        let expectations: [(&str, RowParity); 12] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2744,6 +2760,7 @@ mod tests {
             ("alert-row", RowParity::KnownGap(136.0)),
             ("skeleton-row", RowParity::KnownGap(44.0)),
             ("breadcrumb-row", RowParity::KnownGap(20.0)),
+            ("avatar-row", RowParity::KnownGap(20.0)),
         ];
 
         assert_eq!(
@@ -2778,12 +2795,12 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1238.0).abs() < 0.5,
+            (natural_height - 1282.0).abs() < 0.5,
             "natural content height must reflect the post-#525-fix row \
              heights (966, see git history for that figure's own \
-             breakdown) plus #582's three new rows: 3 * mt-6 margins (72) \
+             breakdown) plus #582's four new rows: 4 * mt-6 margins (96) \
              + their own heights (alert 136 + skeleton 44 + breadcrumb \
-             20 = 200) = 1238, got {natural_height}"
+             20 + avatar 20 = 220) = 1282, got {natural_height}"
         );
     }
 

@@ -283,10 +283,10 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            11,
+            12,
             "canvas_root's own card + button row + input row + scroll area \
              + #580's badge/toggle/slider/toggle-group rows + #582's \
-             alert/skeleton/breadcrumb rows"
+             alert/skeleton/breadcrumb/avatar rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -360,5 +360,22 @@ mod tests {
         assert_custom_row(8, 2, "alert", "alert");
         assert_custom_row(9, 2, "skeleton", "skeleton");
         assert_custom_row(10, 1, "breadcrumb", "breadcrumb");
+
+        // #582: Avatar is pure composition (View wrapping a Text
+        // fallback), not a Custom node — see
+        // `mikui_core::components::Avatar`'s own doc.
+        let avatar_row = app.tree().get(wrapper.children[11]).unwrap();
+        assert_eq!(avatar_row.children.len(), 2, "two avatars in the row");
+        for &id in &avatar_row.children {
+            let avatar = app.tree().get(id).unwrap();
+            assert!(matches!(avatar.kind, NodeKind::View(_)));
+            assert_eq!(
+                avatar.children.len(),
+                1,
+                "fallback-only avatar has one child"
+            );
+            let fallback = app.tree().get(avatar.children[0]).unwrap();
+            assert!(matches!(fallback.kind, NodeKind::Text(_)));
+        }
     }
 }
