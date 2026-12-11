@@ -59,7 +59,7 @@ breaking changes can land on minor bumps).
   pre-multiplying is only exact for a plain fill; a combined fill+stroke
   quad's "stroke over fill" compositing is non-linear in its two input
   alphas, so scaling them independently before compositing does not scale
-  the result by the same factor. **Review follow-up, seven more bugs:**
+  the result by the same factor. **Review follow-up, eight more bugs:**
   (1) a sharp-cornered (zero-radius) `Quad`'s fill and stroke used to draw
   as separate hard-edged geometry sharing the fill's own outer boundary —
   two independently alpha-blended draws of that shared border compounded a
@@ -227,7 +227,42 @@ breaking changes can land on minor bumps).
   value (now cached on `Mikui` by `build_layout`) instead of pattern-
   matching a `Line` variant at all — immune to however many layers of
   wrapping get added on top of `Line::ScrollIndicator` in the future.
-  **Disclosed, not fixed (unrelated to any of the seven bugs above,
+  **Review follow-up, bug (8) (`mikui-wgpu`, a #513/#267 interaction, not
+  another bug-7 round):** `render_scroll_area`'s own
+  `reinset_hairline_dividers_to_rounded_corners` (#513) re-insets a
+  full-width hairline divider that lands inside the container's rounded-
+  corner band — but it measured that proximity against the divider's
+  pre-transform `Primitive::Quad.rect` alone, never the real on-screen
+  position a `Primitive::PushTransform`/`PopTransform` scope (#267) around
+  it actually renders at. A `ScrollArea.h-48.w-80` with one
+  `Text.text-sm.py-2.border-t` row — its own top-flush `border-t` divider
+  lands inside the top corner band even with no scroll offset at all, so
+  #513's mechanism trims it either way — scaled to `0.5` moves that
+  divider's real, transformed position well clear of the corners, but the
+  stored `rect` still got clipped by ~14px (reproduced exactly: trimmed
+  from `318` to `304` local pixels) as if nothing had moved. Fixed by
+  tracking an `ActiveTransform` across the `PushTransform`/`PopTransform`
+  markers in the same primitive slice this function already scans,
+  testing proximity against `Affine2::transform_rect_bounds` of the
+  transformed footprint instead of the raw local `rect`, and — when a
+  genuine trim is still needed under an active *pure scale* — mapping the
+  trimmed edges back into local space by dividing back out the uniform
+  scale factor, so whatever reads `rect` later (vertex generation, which
+  re-applies the same transform on top) lands in the right place. Gated to
+  skip (leave untouched) a divider under any active *rotation* instead of
+  approximating it: an advisor review caught that naively dividing back
+  out `a`/`d` either divides by zero at a clean 90° rotation or silently
+  drops the real trim amount at another angle, since a rotation mixes the
+  x/y axes and the whole "distance from a straight edge" premise this
+  function is built on stops describing the divider's real shape once
+  rotated. **Disclosed, not fixed:** a rotated divider is simply left
+  untouched rather than corner-inset at all — the same documented
+  rotated-clip gap above (a GPU scissor can't itself rotate) already
+  means a `ScrollArea`'s rounded-corner clip is only exact under a pure
+  scale, so a rotated divider bleeding past the (already-approximate)
+  rounded chamfer is a narrower instance of a gap this PR discloses
+  elsewhere, not a new one.
+  **Disclosed, not fixed (unrelated to any of the eight bugs above,
   pre-existing, out of this round's scope):** a
   default-themed `Card`'s `slug`-feature chrome (#141) pushes its fill and
   border as two separate `PlacedVectorPath`s whose outer contours

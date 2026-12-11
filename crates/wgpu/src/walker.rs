@@ -148,8 +148,8 @@ use crate::theme::{
     TextVariant as ThemeTextVariant, WgpuTheme,
 };
 use crate::types::{
-    Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point, Primitive, Quad, Rect,
-    Scene, Size, Stroke, Text, TextAlign, TextStyle,
+    ActiveTransform, Affine2, Color, CornerRadii, FontWeight, ImageEncoding, ImageSource, Point,
+    Primitive, Quad, Rect, Scene, Size, Stroke, Text, TextAlign, TextStyle,
 };
 
 /// One interactive region or inert blocker collected during the walk. The
@@ -2438,7 +2438,42 @@ fn reinset_hairline_dividers_to_rounded_corners(
     let max_radius = inner_radius
         .min(inner_rect.size.width * 0.5)
         .min(inner_rect.size.height * 0.5);
+
+    // #267 review follow-up: a divider nested inside an active
+    // `Primitive::PushTransform`/`PopTransform` scope (e.g. a row scaled
+    // down via `set_scale`) must be tested against its real, transformed
+    // footprint — not its pre-transform layout `rect` — or a divider
+    // whose transformed position has moved well clear of the corners
+    // still gets trimmed as if it never moved (reproduced: a `ScrollArea`
+    // row's `border-t` divider, flush with the untransformed top edge,
+    // scaled to `0.5` around its own row's center moves well clear of the
+    // top corner band, but the old code trimmed it anyway since it only
+    // ever read `quad.rect` directly). `inner_rect`/`inner_radius` and
+    // every *untransformed* quad already share one flat, pre-transform
+    // layout space — this stack starts fresh at identity and only
+    // accumulates the transform scopes opened *within* this slice
+    // (`walk_children`'s own descendants, from `render_scroll_area`'s own
+    // call site), so it stays in that same shared space rather than
+    // composing in whatever ambient transform this `ScrollArea` itself
+    // might also be under (that ambient scope, if any, brackets this
+    // entire call from the *outside* and never appears in this slice).
+    let mut transform_stack = vec![ActiveTransform::IDENTITY];
     for primitive in primitives.iter_mut() {
+        match primitive {
+            Primitive::PushTransform(local) => {
+                let active = transform_stack
+                    .last()
+                    .copied()
+                    .unwrap_or(ActiveTransform::IDENTITY);
+                transform_stack.push(active.compose_local(*local));
+                continue;
+            }
+            Primitive::PopTransform => {
+                transform_stack.pop();
+                continue;
+            }
+            _ => {}
+        }
         let Primitive::Quad(quad) = primitive else {
             continue;
         };
@@ -2470,13 +2505,52 @@ fn reinset_hairline_dividers_to_rounded_corners(
             continue;
         }
 
+        let active = transform_stack
+            .last()
+            .copied()
+            .unwrap_or(ActiveTransform::IDENTITY);
+        // A rotation mixes the x/y axes, so a divider's own local y no
+        // longer lines up with "vertical distance from a straight edge"
+        // at all once rotated — the whole corner-inset premise (a
+        // horizontal band hugging a straight top/bottom edge) stops
+        // applying, and the AABB-based approximation below would corrupt
+        // an untransformed-safe divider instead of merely under- or
+        // over-trimming one (advisor review: a divider whose local rect
+        // sits nowhere near either edge can still produce a y-spanning
+        // AABB under a 90° rotation, mapping its *far* corners back to a
+        // near-zero local width — collapsing a divider the pre-#267 code
+        // never touched at all). Composing any number of *pure-scale*
+        // `PushTransform` scopes keeps `b`/`c` at exactly `0.0` (`sin(0)
+        // == 0` exactly, and `Affine2::compose` only ever sums products
+        // that include one of them), so this check is exact, not a
+        // tolerance guess — leave a rotated divider untouched rather
+        // than approximate it (disclosed in "Not built in this PR").
+        if active.affine.b != 0.0 || active.affine.c != 0.0 {
+            continue;
+        }
+        // Exact float equality against the untouched `IDENTITY` constant
+        // is safe here: the stack only ever holds anything else once a
+        // real `PushTransform` composed onto it, so the vast majority of
+        // dividers (no active transform at all) take this branch with no
+        // arithmetic — and so no floating-point drift — on top of the
+        // pre-#267 behavior below.
+        let transformed_rect = if active.affine == Affine2::IDENTITY {
+            quad.rect
+        } else {
+            active.affine.transform_rect_bounds(quad.rect)
+        };
+
         // The divider's own edge closer to the nearer straight edge sets
         // the conservative (largest) inset its full thin height needs —
         // `rounded_corner_inset` only shrinks as the distance from the
         // straight edge grows, so the closer edge always needs at least
-        // as much inset as the farther one.
-        let dist_from_top = quad.rect.origin.y - inner_rect.origin.y;
-        let dist_from_bottom = inner_rect.height_end() - quad.rect.height_end();
+        // as much inset as the farther one. Measured against the
+        // *transformed* footprint (identical to `quad.rect` when
+        // `active` is identity) — a scaled-down divider's real on-screen
+        // position can clear the corner band even though its
+        // pre-transform `rect` alone never moved.
+        let dist_from_top = transformed_rect.origin.y - inner_rect.origin.y;
+        let dist_from_bottom = inner_rect.height_end() - transformed_rect.height_end();
         let inset = if dist_from_top < max_radius {
             rounded_corner_inset(dist_from_top.max(0.0), max_radius)
         } else if dist_from_bottom < max_radius {
@@ -2489,10 +2563,51 @@ fn reinset_hairline_dividers_to_rounded_corners(
         }
         let safe_left = inner_rect.origin.x + inset;
         let safe_right = inner_rect.width_end() - inset;
-        let new_left = quad.rect.origin.x.max(safe_left);
-        let new_right = quad.rect.width_end().min(safe_right);
-        quad.rect.origin.x = new_left;
-        quad.rect.size.width = (new_right - new_left).max(0.0);
+        let new_left = transformed_rect.origin.x.max(safe_left);
+        let new_right = transformed_rect.width_end().min(safe_right);
+
+        if active.affine == Affine2::IDENTITY {
+            quad.rect.origin.x = new_left;
+            quad.rect.size.width = (new_right - new_left).max(0.0);
+            continue;
+        }
+
+        if new_right <= new_left {
+            // Trimmed away entirely — the exact local position no longer
+            // matters once nothing of it is left to paint.
+            quad.rect.size.width = 0.0;
+            continue;
+        }
+        if new_left == transformed_rect.origin.x && new_right == transformed_rect.width_end() {
+            // The transformed footprint already sat entirely inside the
+            // safe interior — nothing to trim. `continue` rather than
+            // fall through into the inverse mapping below, which would
+            // otherwise round-trip `quad.rect` through a divide for no
+            // reason and risk introducing float noise into an otherwise
+            // byte-for-byte-unchanged quad.
+            continue;
+        }
+        // Map the trimmed edges back out of transformed space into the
+        // quad's own local (pre-transform) space — whatever reads
+        // `quad.rect` later (vertex generation) re-applies `active` on
+        // top of it again, so the trim has to be undone here first or it
+        // would land at the wrong place, and by the wrong amount under a
+        // non-`1.0` scale, once actually rendered. Gated to a
+        // rotation-free (pure-scale) affine above, so undoing it is just
+        // dividing back out the uniform scale factor (`a`, equal to `d`
+        // for any such affine) and subtracting the translation — no need
+        // for a full affine inverse.
+        if active.affine.a == 0.0 {
+            // A collapsed (zero-area) transform already renders this quad
+            // at zero size regardless of its own `rect` — leave it as-is
+            // rather than divide by zero.
+            continue;
+        }
+        let local_left = (new_left - active.affine.tx) / active.affine.a;
+        let local_right = (new_right - active.affine.tx) / active.affine.a;
+        let (local_left, local_right) = (local_left.min(local_right), local_left.max(local_right));
+        quad.rect.origin.x = local_left;
+        quad.rect.size.width = (local_right - local_left).max(0.0);
     }
 }
 
@@ -3550,7 +3665,7 @@ mod tests {
     use crate::bridge::WgpuRendererRegistry;
     use crate::pointer;
     use crate::types::Insets;
-    use crate::types::{Primitive, Size, Text as PrimitiveText};
+    use crate::types::{NodeTransform, Primitive, Size, Text as PrimitiveText};
     use mikui_core::components::{
         Button, Card, Mikui as CoreMikui, ScrollArea, Text as CoreText, View,
     };
@@ -5543,6 +5658,285 @@ mod tests {
             unchanged.rect, interior_before,
             "a divider entirely inside the safe interior must come back \
              byte-for-byte unchanged"
+        );
+    }
+
+    /// #267 review follow-up, direct unit coverage: a divider nested
+    /// inside an active `PushTransform`/`PopTransform` scope (e.g. a row
+    /// scaled down via `set_scale`) must be tested against its real,
+    /// transformed footprint, not its pre-transform `rect` alone — or a
+    /// divider whose transformed position has moved well clear of the
+    /// corners still gets trimmed as if it never moved. Mirrors the
+    /// bare #513 fixture above (flush with the top edge, full width) but
+    /// wraps it in a transform scope that scales it by `0.5` around a
+    /// pivot `20px` below it — halving that distance moves its real top
+    /// edge to `y = 10.0`, clear of the `8px` `max_radius` band — so,
+    /// unlike the untransformed case, it must come back untouched.
+    #[test]
+    fn reinset_hairline_dividers_leaves_a_transformed_divider_alone_once_its_real_position_clears_the_corner_band(
+    ) {
+        let inner_rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 50.0));
+        let inner_radius = 8.0;
+        let hairline = 1.0;
+
+        let divider = Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, hairline)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        let divider_before = divider.rect;
+        let mut primitives = vec![
+            Primitive::PushTransform(NodeTransform {
+                pivot: Point::new(50.0, 20.0),
+                rotation: 0.0,
+                scale: 0.5,
+                opacity: 1.0,
+            }),
+            Primitive::Quad(divider),
+            Primitive::PopTransform,
+        ];
+
+        reinset_hairline_dividers_to_rounded_corners(
+            &mut primitives,
+            inner_rect,
+            inner_radius,
+            hairline,
+        );
+
+        let Primitive::Quad(unchanged) = &primitives[1] else {
+            panic!("expected a Quad primitive");
+        };
+        assert_eq!(
+            unchanged.rect, divider_before,
+            "a divider whose transformed position clears the corner band \
+             entirely must come back byte-for-byte unchanged, not trimmed \
+             as if it were still flush with the untransformed edge: \
+             {unchanged:?}"
+        );
+    }
+
+    /// #267 review follow-up, direct unit coverage: the fix above isn't
+    /// just "skip trimming under any active transform" — a divider whose
+    /// transformed position *does* still land inside the unsafe band
+    /// must still be trimmed, by the amount its real (transformed)
+    /// geometry needs, mapped back into its own local (pre-transform)
+    /// space. A divider flush with both of `inner_rect`'s edges (like
+    /// the bare #513 fixture) is scaled by `0.9` around a pivot pinned to
+    /// its own right edge and top edge (`(100.0, 0.0)`) — the right edge
+    /// never moves (it's the pivot), the left edge moves in by a tenth of
+    /// the divider's own width (`0.0` to `10.0`), and the whole thing
+    /// stays flush with the top edge (`y` unchanged), so
+    /// only the left-safe/right-overlapping half of the usual trim
+    /// applies, hand-verified against the exact `Affine2`/
+    /// `rounded_corner_inset` math below.
+    #[test]
+    fn reinset_hairline_dividers_trims_a_transformed_divider_by_the_right_amount_in_local_space() {
+        let inner_rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 50.0));
+        let inner_radius = 8.0;
+        let hairline = 1.0;
+
+        // Transformed footprint: x in [10.0, 100.0], y in [0.0, 0.9] (hand-
+        // derived from `Affine2::around_pivot((100,0), 0.0, 0.9)`: a=d=0.9,
+        // tx=10.0, ty=0.0). `dist_from_top == 0.0` (flush with the top
+        // edge) needs the full `inner_radius` (`8.0`) of inset, so the
+        // safe interior is `[8.0, 92.0]` — clear of the transformed left
+        // edge (`10.0`, already safe) but cutting into the transformed
+        // right edge (`100.0` trims to `92.0`).
+        let divider = Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, hairline)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        let mut primitives = vec![
+            Primitive::PushTransform(NodeTransform {
+                pivot: Point::new(100.0, 0.0),
+                rotation: 0.0,
+                scale: 0.9,
+                opacity: 1.0,
+            }),
+            Primitive::Quad(divider),
+            Primitive::PopTransform,
+        ];
+
+        reinset_hairline_dividers_to_rounded_corners(
+            &mut primitives,
+            inner_rect,
+            inner_radius,
+            hairline,
+        );
+
+        let Primitive::Quad(trimmed) = &primitives[1] else {
+            panic!("expected a Quad primitive");
+        };
+        // Mapped back through the inverse of the same `Affine2` (`a' = d'
+        // = 1/0.9`, `tx' = -100/9`): the untouched transformed left edge
+        // (`10.0`, already safe) maps back to exactly local `x = 0.0`
+        // (the divider's own original left edge, confirming the
+        // left-safe side is left alone, not re-derived), and the
+        // trimmed transformed right edge (`92.0`) maps back to local
+        // `x = 820.0 / 9.0 ≈ 91.111` — not `92.0`, the *transformed*
+        // value, which would be the bug this test guards against (the
+        // fix must undo the scale, not just copy the transformed number
+        // straight into local space).
+        assert!(
+            trimmed.rect.origin.x.abs() < 0.01,
+            "the already-safe left edge must map back to exactly its own \
+             original local x = 0.0, not move at all: {trimmed:?}"
+        );
+        assert!(
+            (trimmed.rect.width_end() - 820.0 / 9.0).abs() < 0.01,
+            "the trimmed right edge must map back through the inverse \
+             transform to local x = 820/9 ≈ 91.111, not the untransformed \
+             92.0 the bug would have produced: {trimmed:?}"
+        );
+    }
+
+    /// #267 review follow-up, direct unit coverage: an active *rotation*
+    /// must leave a divider untouched entirely, not attempt the
+    /// pure-scale-only inverse math an earlier draft of this fix used
+    /// unconditionally. A rotation mixes the x/y axes, so "distance from
+    /// a straight top/bottom edge" no longer describes the divider's own
+    /// local `y` at all once rotated — the corner-inset premise doesn't
+    /// apply, and (an advisor review caught this before it shipped)
+    /// naively dividing the trimmed transformed-space edges back out by
+    /// the affine's own `a`/`d` either divides by zero (`a == 0` at a
+    /// clean 90° rotation, exactly this fixture) or, at another angle,
+    /// silently drops the real trim amount. A 100-wide, 1-tall divider
+    /// flush with the top edge (would ordinarily take the full `8.0`
+    /// corner inset) is rotated 90° around `pivot (1.5, 1.5)` — hand-
+    /// derived to put its 1px-wide transformed footprint at `x ∈ [2.0,
+    /// 3.0]`, `y ∈ [0.0, 100.0]`: squarely inside the unsafe band
+    /// vertically (`dist_from_top == 0.0`) *and* needing a genuine
+    /// horizontal clip (the safe interior starts at `x = 8.0`, well past
+    /// the sliver's own `[2.0, 3.0]`) — so unlike the two tests above,
+    /// skipping only when nothing needs trimming wouldn't save this one;
+    /// only the rotation gate itself does.
+    #[test]
+    fn reinset_hairline_dividers_leaves_a_rotated_divider_untouched_even_when_an_unrotated_one_would_need_trimming(
+    ) {
+        let inner_rect = Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 50.0));
+        let inner_radius = 8.0;
+        let hairline = 1.0;
+
+        let divider = Quad {
+            rect: Rect::new(Point::new(0.0, 0.0), Size::new(100.0, hairline)),
+            fill: Color::TRANSPARENT,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        };
+        let divider_before = divider.rect;
+        let mut primitives = vec![
+            Primitive::PushTransform(NodeTransform {
+                pivot: Point::new(1.5, 1.5),
+                rotation: std::f32::consts::FRAC_PI_2,
+                scale: 1.0,
+                opacity: 1.0,
+            }),
+            Primitive::Quad(divider),
+            Primitive::PopTransform,
+        ];
+
+        reinset_hairline_dividers_to_rounded_corners(
+            &mut primitives,
+            inner_rect,
+            inner_radius,
+            hairline,
+        );
+
+        let Primitive::Quad(unchanged) = &primitives[1] else {
+            panic!("expected a Quad primitive");
+        };
+        assert_eq!(
+            unchanged.rect, divider_before,
+            "a divider under an active rotation must come back \
+             byte-for-byte unchanged, even though its untransformed \
+             local rect alone would ordinarily need the full corner \
+             inset: {unchanged:?}"
+        );
+    }
+
+    /// #267 review follow-up, end-to-end repro: a `ScrollArea.h-48.w-80`
+    /// containing one `Text.text-sm.py-2.border-t` row — the row's own
+    /// top-flush divider lands inside the top corner band even with no
+    /// scroll offset at all (it's the very first/only row) — scaled to
+    /// `0.5` must no longer trim that divider, since its real,
+    /// transformed position moves well clear of the corners. A matching
+    /// unscaled control proves this geometry really does trigger the
+    /// #513 trim mechanism in the first place, or this test would prove
+    /// nothing either way.
+    #[test]
+    fn scroll_area_divider_on_a_scaled_down_row_is_not_trimmed_once_its_transformed_position_clears_the_corner(
+    ) {
+        fn build(scale: Option<f32>) -> (CoreMikui, NodeId) {
+            let mut core = CoreMikui::new().child(
+                ScrollArea::new()
+                    .class("h-48 w-80")
+                    .child(CoreText::new("Row").class("text-sm py-2 border-t")),
+            );
+            let scroll_id = core.tree().get(core.tree().root()).unwrap().children[0];
+            if let Some(scale) = scale {
+                let text_id = core.tree().get(scroll_id).unwrap().children[0];
+                assert!(core.tree_mut().set_scale(text_id, scale));
+            }
+            (core, scroll_id)
+        }
+
+        fn divider_and_scroll_rect(core: &CoreMikui, scroll_id: NodeId) -> (Quad, Rect) {
+            let out = walk(core);
+            let scroll_rect = out
+                .layouts
+                .iter()
+                .find(|l| l.node == scroll_id)
+                .expect("ScrollArea has a layout rect")
+                .rect;
+            let theme = WgpuTheme::default();
+            let border_color = theme.tokens.border;
+            let divider = out
+                .scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.fill == border_color && q.stroke.is_none() => Some(*q),
+                    _ => None,
+                })
+                .expect("the row's own border-t must produce a hairline divider quad");
+            (divider, scroll_rect)
+        }
+
+        let (control_core, control_scroll_id) = build(None);
+        let (control_divider, control_scroll_rect) =
+            divider_and_scroll_rect(&control_core, control_scroll_id);
+        assert!(
+            control_divider.rect.origin.y - control_scroll_rect.origin.y < 8.0,
+            "precondition: the row's own top-flush border-t divider must \
+             land inside the top corner band even unscaled, or this test \
+             isn't exercising the #513 trim mechanism at all: \
+             {control_divider:?} vs box {control_scroll_rect:?}"
+        );
+        assert!(
+            control_divider.rect.origin.x > control_scroll_rect.origin.x + 0.01,
+            "precondition: the unscaled control's divider must actually \
+             be trimmed inward, or this test can't tell a trimmed divider \
+             from an untrimmed one: {control_divider:?}"
+        );
+
+        let (scaled_core, scaled_scroll_id) = build(Some(0.5));
+        let (scaled_divider, scaled_scroll_rect) =
+            divider_and_scroll_rect(&scaled_core, scaled_scroll_id);
+        assert!(
+            (scaled_divider.rect.origin.x - scaled_scroll_rect.origin.x).abs() < 1.5,
+            "a divider whose real, transformed position has moved clear \
+             of the corner band must be left flush with the box's own \
+             left edge, not trimmed inward as if it were still touching \
+             the corner: {scaled_divider:?} vs box {scaled_scroll_rect:?}"
+        );
+        assert!(
+            (scaled_divider.rect.width_end() - scaled_scroll_rect.width_end()).abs() < 1.5,
+            "a divider whose real, transformed position has moved clear \
+             of the corner band must be left flush with the box's own \
+             right edge too: {scaled_divider:?} vs box {scaled_scroll_rect:?}"
         );
     }
 
