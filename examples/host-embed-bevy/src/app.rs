@@ -1,5 +1,6 @@
 //! The Bevy half: scene, input plumbing and the render-world overlay pass.
 
+use bevy::app::ScheduleRunnerPlugin;
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::core_pipeline::Core3d;
@@ -10,11 +11,12 @@ use bevy::render::renderer::{RenderContext, RenderQueue, ViewQuery};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
-use bevy::window::PrimaryWindow;
+use bevy::window::{ExitCondition, PrimaryWindow};
+use bevy::winit::WinitPlugin;
 use mikui_text::CompositeTextSystem;
 use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 
-use crate::hud::{build_scene, HudKey, HudState};
+use crate::hud::{build_scene, resolve_viewport, HudKey, HudState};
 
 /// HUD state plus the logical viewport it is laid out for; extracted to the
 /// render world every frame.
@@ -44,17 +46,34 @@ struct Spinner;
 
 pub fn run() {
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: "mikui over Bevy".into(),
+    if smoke_path().is_some() {
+        // Headless: no window, no winit event loop (works without a display
+        // server); a plain schedule runner drives frames and the camera
+        // renders to an image.
+        app.add_plugins((
+            DefaultPlugins
+                .build()
+                .disable::<WinitPlugin>()
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    ..default()
+                }),
+            ScheduleRunnerPlugin::default(),
+        ));
+    } else {
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "mikui over Bevy".into(),
+                ..default()
+            }),
             ..default()
-        }),
-        ..default()
-    }))
-    .init_resource::<Hud>()
-    .add_systems(Startup, setup_scene)
-    .add_systems(Update, (hud_input, animate_scene).chain())
-    .add_systems(Update, screenshot_smoke);
+        }));
+    }
+    app.init_resource::<Hud>()
+        .add_systems(Startup, setup_scene)
+        .add_systems(Update, (hud_input, animate_scene).chain())
+        .add_systems(Update, screenshot_smoke);
 
     let render_app = app.sub_app_mut(RenderApp);
     render_app.add_systems(ExtractSchedule, extract_hud);
@@ -65,6 +84,11 @@ pub fn run() {
         mikui_overlay.after(upscaling),
     );
     app.run();
+}
+
+/// `MIKUI_BEVY_SCREENSHOT=<file.png>` selects headless smoke mode.
+fn smoke_path() -> Option<String> {
+    std::env::var("MIKUI_BEVY_SCREENSHOT").ok()
 }
 
 /// Offscreen target used by the screenshot smoke (set in `setup_scene`).
@@ -81,7 +105,7 @@ fn setup_scene(
         Camera3d::default(),
         Transform::from_xyz(0.0, 3.5, 8.0).looking_at(Vec3::new(0.0, 0.5, 0.0), Vec3::Y),
     ));
-    if std::env::var_os("MIKUI_BEVY_SCREENSHOT").is_some() {
+    if smoke_path().is_some() {
         // Smoke mode renders to an image instead of the swapchain, so the
         // overlay can be verified headlessly (no visible window needed).
         let mut image = Image::new_target_texture(
@@ -145,15 +169,21 @@ fn hud_input(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
+    smoke: Option<Res<SmokeTarget>>,
 ) {
-    let Ok(window) = windows.single() else {
+    let window = windows.single().ok();
+    let offscreen = smoke.is_some().then_some(SMOKE_SIZE);
+    let Some(viewport) =
+        resolve_viewport(window.map(|w| Size::new(w.width(), w.height())), offscreen)
+    else {
         return;
     };
-    let viewport = Size::new(window.width(), window.height());
     hud.viewport = viewport;
     hud.state.elapsed_secs = time.elapsed_secs();
 
-    let pointer = window.cursor_position().map(|p| Point::new(p.x, p.y));
+    let pointer = window
+        .and_then(|w| w.cursor_position())
+        .map(|p| Point::new(p.x, p.y));
     match pointer {
         Some(p) => {
             hud.state.pointer_moved(viewport, p);
@@ -260,7 +290,7 @@ fn screenshot_smoke(
     target: Option<Res<SmokeTarget>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let Ok(path) = std::env::var("MIKUI_BEVY_SCREENSHOT") else {
+    let Some(path) = smoke_path() else {
         return;
     };
     *frames += 1;

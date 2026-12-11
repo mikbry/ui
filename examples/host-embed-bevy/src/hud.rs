@@ -120,6 +120,13 @@ pub fn rect_contains(rect: Rect, point: Point) -> bool {
         && point.y < rect.height_end()
 }
 
+/// Logical viewport the HUD is laid out for: the primary window when there is
+/// one, otherwise the offscreen render target (headless smoke mode has no
+/// window at all). `None` when neither exists yet.
+pub fn resolve_viewport(window: Option<Size>, offscreen: Option<(u32, u32)>) -> Option<Size> {
+    window.or_else(|| offscreen.map(|(w, h)| Size::new(w as f32, h as f32)))
+}
+
 impl HudState {
     fn activate(&mut self, row: usize) {
         match row {
@@ -304,6 +311,14 @@ mod tests {
             r.origin.x + r.size.width * 0.5,
             r.origin.y + r.size.height * 0.5,
         )
+    }
+
+    #[test]
+    fn viewport_falls_back_to_offscreen_target_without_a_window() {
+        let off = Some((1280, 720));
+        assert_eq!(resolve_viewport(None, off), Some(Size::new(1280.0, 720.0)));
+        assert_eq!(resolve_viewport(Some(VIEWPORT), off), Some(VIEWPORT));
+        assert_eq!(resolve_viewport(None, None), None);
     }
 
     #[test]
