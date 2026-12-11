@@ -385,19 +385,15 @@ fn drop_closing_repeats_from_outline(outline: &GlyphOutline) -> (GlyphOutline, V
                 contour.push((idx, cmd));
             }
             OutlineCommand::Close => {
-                loop {
-                    let Some(&(_, last_cmd)) = contour.last() else {
-                        break;
-                    };
+                while let Some(&(_, last_cmd)) = contour.last() {
                     let last_xy = match last_cmd {
                         OutlineCommand::LineTo { x, y } => Some((x, y)),
                         _ => None, // never pop a closing QuadTo
                     };
-                    if contour.len() > 1 && last_xy == contour_start {
-                        contour.pop();
-                    } else {
+                    if contour.len() <= 1 || last_xy != contour_start {
                         break;
                     }
+                    contour.pop();
                 }
                 kept.append(&mut contour);
                 kept.push((idx, cmd));
