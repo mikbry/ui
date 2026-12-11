@@ -626,13 +626,14 @@ try {
   }
 
   // 10. No keyboard trap at the Tab cycle's boundary (`?testTabEscape=1`,
-  // #423 review, stop count updated by #495, see webgpu.html's own
-  // comment): this fixture's canvas pane has exactly four real Tab stops
-  // (the three `TextField`s plus the trailing `ScrollArea` itself). A
-  // fresh `canvas.focus()` lands on the first (per check 9); four more
-  // forward Tabs then move to the second, third, and fourth (the cycle's
-  // end), and the fourth Tab must not wrap back to the first —
-  // `apply_tab_press` must decline to consume that fourth Tab (no
+  // #423 review, stop count updated by #495, then #581 review round 4,
+  // see webgpu.html's own comment): this fixture's canvas pane has
+  // exactly six real Tab stops (the three `TextField`s, the `ScrollArea`,
+  // and the two enabled `Textarea`s #581 round 4 made Tab-focusable). A
+  // fresh `canvas.focus()` lands on the first (per check 9); five more
+  // forward Tabs then move to the second through sixth (the cycle's
+  // end), and a seventh Tab must not wrap back to the first —
+  // `apply_tab_press` must decline to consume that seventh Tab (no
   // `event.prevent_default()`), so a real browser's own default Tab
   // action can move focus off the canvas instead of cycling forever.
   // `dispatchEvent`'s own return value (`true` unless `preventDefault()`
@@ -645,11 +646,11 @@ try {
     }
     const consumedWithinCycle = dataAttr(dom, 'tab-escape-consumed-within-cycle');
     if (consumedWithinCycle !== 'true') {
-      throw new Error(`expected the second, third, and fourth Tab (still within the 4-stop cycle) to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
+      throw new Error(`expected the second through sixth Tab (still within the 6-stop cycle) to be consumed, got data-tab-escape-consumed-within-cycle="${consumedWithinCycle}"\n${dom}`);
     }
     const notConsumedPastLastStop = dataAttr(dom, 'tab-escape-not-consumed-past-last-stop');
     if (notConsumedPastLastStop !== 'true') {
-      throw new Error(`expected the fourth Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
+      throw new Error(`expected the seventh Tab (past the last stop) to NOT be consumed, so the browser can move focus off the canvas -- got data-tab-escape-not-consumed-past-last-stop="${notConsumedPastLastStop}" (a keyboard trap)\n${dom}`);
     }
     console.log('PASS: Tab past the last focusable stop is left alone instead of wrapping -- no keyboard trap');
   }
@@ -661,8 +662,8 @@ try {
   // backward Shift+Tab-in — a `FocusEvent` carries no Shift-key state of
   // its own. A single Shift+Tab after that arrival being *consumed*
   // (`dispatchEvent` returning `false`) is only possible if it actually
-  // landed on the last of this fixture's four Tab stops (#495: the
-  // trailing `ScrollArea`, not a `TextField`), not the first.
+  // landed on the last of this fixture's six Tab stops (#581 round 4:
+  // the second enabled `Textarea`, not a `TextField`), not the first.
   {
     const dom = await dumpDom(chrome, `${base}?testTabInBackward=1`);
     if (smokeState(dom) !== 'pass') {
@@ -742,7 +743,7 @@ try {
   // sentinel itself) -- no cross-frame introspection needed at all. Both
   // assertions run off the same arrival: a Shift+Tab immediately after
   // must re-escape (boundary, proving this landed on the *first* of this
-  // fixture's four stops, not some middle one), and a plain Tab right
+  // fixture's six stops (#581 round 4), not some middle one), and a plain Tab right
   // after that must still be consumed (still mid-cycle) -- a dispatched
   // `keydown` that isn't consumed never actually moves real DOM focus for
   // a synthetic event, so the first assertion doesn't disturb the second.
