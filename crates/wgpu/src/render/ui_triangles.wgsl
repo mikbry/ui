@@ -219,43 +219,67 @@ struct ClipMaskEntry {
     radii: vec4<f32>,
 };
 
+// #511 second review round: a storage buffer, not a uniform one — `len`
+// active entries, no fixed cap (previously 2, silently dropping the
+// outermost once a third rounded clip nested inside two already-active
+// ones; see `render::ClipMask`'s own doc for the reproduction). WGSL
+// requires a runtime-sized array to be a storage-buffer struct's *last*
+// member, so `len`/`dpr_x`/`dpr_y`/`pad0` come first here, unlike the
+// trailing `len`/pad fields the old fixed-capacity uniform-buffer layout
+// used. `dpr_x`/`dpr_y` (bug 2): every entry's own `center`/`half_size`/
+// `radii` are in *logical* pixels (`render::apply_clip_mask_primitive`'s
+// own `node_scale` only, no DPR baked in) — `clip_mask_coverage` divides
+// `frag_pos` by these once, per draw, to re-enter that same logical
+// space before testing against them, the same way `quad_color`'s own
+// circular-radius SDF test never leaves logical `local_pos` units. A
+// single scalar DPR (or `dpr_x.min(dpr_y)`, this struct's prior bug)
+// baked into a *physical*-space radius instead would collapse an
+// anisotropically-scaled (`dpr_x != dpr_y`) circular logical radius into
+// a smaller circular physical one, rather than the true elliptical
+// physical footprint.
 struct ClipMask {
-    entries: array<ClipMaskEntry, 2>,
     len: u32,
+    dpr_x: f32,
+    dpr_y: f32,
     pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    entries: array<ClipMaskEntry>,
 };
 
-@group(0) @binding(0) var<uniform> clip_mask: ClipMask;
+@group(0) @binding(0) var<storage, read> clip_mask: ClipMask;
 
 // The combined coverage of every active rounded-clip entry at `frag_pos`
 // (physical pixels, `@builtin(position).xy`'s own space): `1.0` fully
 // inside every entry's own rounded rect, ramping to `0.0` just outside
-// the *tightest* one, over one physical pixel — the same analytic
-// coverage ramp `quad_color` already uses for a `Quad`'s own border, not
-// a hard discard, so the clip boundary anti-aliases to match it instead
-// of staircasing against it (#511 review: a hard cut here was tried and
-// rejected — see this function's own history). `max` over each active
-// entry's signed distance is the standard SDF-intersection
+// the *tightest* one, over roughly one physical pixel — the same
+// analytic coverage ramp `quad_color` already uses for a `Quad`'s own
+// border, not a hard discard, so the clip boundary anti-aliases to match
+// it instead of staircasing against it (#511 review: a hard cut here
+// was tried and rejected — see this function's own history). `max` over
+// each active entry's signed distance is the standard SDF-intersection
 // approximation: exactly correct for whether `frag_pos` sits inside
 // every entry (negative iff inside all of them), merely approximate in
 // how two different entries' boundaries blend into one ramp exactly at a
 // corner where both are simultaneously binding — immaterial at the one
 // device pixel this ramp spans. `len == 0` (no active rounded clip, the
 // overwhelming majority of draws) short-circuits to full coverage with
-// no loop at all.
+// no loop, and no `dpr_x`/`dpr_y` division, at all.
 fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
     if (clip_mask.len == 0u) {
         return 1.0;
     }
+    let dpr = vec2<f32>(clip_mask.dpr_x, clip_mask.dpr_y);
+    let p = frag_pos / dpr;
     var max_d = -1e9;
     for (var i = 0u; i < clip_mask.len; i = i + 1u) {
         let e = clip_mask.entries[i];
-        let d = rounded_box_sdf_corners(frag_pos - e.center, e.half_size, e.radii);
+        let d = rounded_box_sdf_corners(p - e.center, e.half_size, e.radii);
         max_d = max(max_d, d);
     }
-    return clamp(0.5 - max_d, 0.0, 1.0);
+    // The ramp width in *logical* units that spans ~1 physical pixel —
+    // the per-axis average, matching `quad_color`'s own `fwidth`-based
+    // feather average.
+    let px = 0.5 * (1.0 / dpr.x + 1.0 / dpr.y);
+    return clamp(0.5 - max_d / px, 0.0, 1.0);
 }
 
 @fragment

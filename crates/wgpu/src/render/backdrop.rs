@@ -725,11 +725,8 @@ mod tests {
         /// common unclipped case (see `Renderer::noop_clip_mask_bind_group`).
         fn noop_clip_mask(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
             let layout = crate::render::build_clip_mask_bind_group_layout(device);
-            let bind_group = crate::render::build_clip_mask_bind_group(
-                device,
-                &layout,
-                crate::render::ClipMask::NONE,
-            );
+            let bind_group =
+                crate::render::build_clip_mask_bind_group(device, &layout, &[], 1.0, 1.0);
             (layout, bind_group)
         }
 

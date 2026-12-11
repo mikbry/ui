@@ -383,15 +383,19 @@ struct ClipMaskEntry {
     radii: vec4<f32>,
 };
 
+// #511 second review round: see `mikui-wgpu`'s `ui_triangles.wgsl` for
+// why this is a storage buffer with a `len`/`dpr_x`/`dpr_y` header ahead
+// of a runtime-sized `entries` tail (no fixed cap), rather than a
+// fixed-capacity uniform buffer.
 struct ClipMask {
-    entries: array<ClipMaskEntry, 2>,
     len: u32,
+    dpr_x: f32,
+    dpr_y: f32,
     pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    entries: array<ClipMaskEntry>,
 };
 
-@group(1) @binding(0) var<uniform> clip_mask: ClipMask;
+@group(1) @binding(0) var<storage, read> clip_mask: ClipMask;
 
 fn clip_mask_corner_radius_for(p: vec2<f32>, radii: vec4<f32>) -> f32 {
     let top = select(radii.x, radii.y, p.x > 0.0);
@@ -409,13 +413,16 @@ fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
     if (clip_mask.len == 0u) {
         return 1.0;
     }
+    let dpr = vec2<f32>(clip_mask.dpr_x, clip_mask.dpr_y);
+    let p = frag_pos / dpr;
     var max_d = -1e9;
     for (var i = 0u; i < clip_mask.len; i = i + 1u) {
         let e = clip_mask.entries[i];
-        let d = clip_mask_sdf(frag_pos - e.center, e.half_size, e.radii);
+        let d = clip_mask_sdf(p - e.center, e.half_size, e.radii);
         max_d = max(max_d, d);
     }
-    return clamp(0.5 - max_d, 0.0, 1.0);
+    let px = 0.5 * (1.0 / dpr.x + 1.0 / dpr.y);
+    return clamp(0.5 - max_d / px, 0.0, 1.0);
 }
 
 @fragment

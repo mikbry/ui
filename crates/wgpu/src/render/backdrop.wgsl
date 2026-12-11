@@ -124,15 +124,19 @@ struct ClipMaskEntry {
     radii: vec4<f32>,
 };
 
+// #511 second review round: see `ui_triangles.wgsl`'s matching `ClipMask`
+// for why this is a storage buffer with a `len`/`dpr_x`/`dpr_y` header
+// ahead of a runtime-sized `entries` tail (no fixed cap), rather than a
+// fixed-capacity uniform buffer.
 struct ClipMask {
-    entries: array<ClipMaskEntry, 2>,
     len: u32,
+    dpr_x: f32,
+    dpr_y: f32,
     pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    entries: array<ClipMaskEntry>,
 };
 
-@group(1) @binding(0) var<uniform> clip_mask: ClipMask;
+@group(1) @binding(0) var<storage, read> clip_mask: ClipMask;
 
 // Same independent-per-corner rounded-rect SDF as `ui_triangles.wgsl`'s
 // `rounded_box_sdf_corners` — duplicated rather than shared (no WGSL
@@ -158,10 +162,11 @@ fn clip_mask_excludes(frag_pos: vec2<f32>) -> bool {
     if (clip_mask.len == 0u) {
         return false;
     }
+    let p = frag_pos / vec2<f32>(clip_mask.dpr_x, clip_mask.dpr_y);
     var max_d = -1e9;
     for (var i = 0u; i < clip_mask.len; i = i + 1u) {
         let e = clip_mask.entries[i];
-        let d = clip_mask_sdf(frag_pos - e.center, e.half_size, e.radii);
+        let d = clip_mask_sdf(p - e.center, e.half_size, e.radii);
         max_d = max(max_d, d);
     }
     return max_d > 0.0;

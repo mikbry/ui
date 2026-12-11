@@ -111,8 +111,8 @@ use super::shadow::{
 };
 use super::{
     apply_clip_mask_primitive, apply_clip_primitive, build_clip_mask_bind_group,
-    build_clip_mask_bind_group_layout, build_ui_pipeline_clip_masked, gui_vertices,
-    resolved_scissor, ClipMask,
+    build_clip_mask_bind_group_layout, build_ui_pipeline_clip_masked, empty_clip_mask,
+    gui_vertices, resolved_scissor, ClipMask,
 };
 #[cfg(feature = "slug")]
 use super::{scene_slug_glyphs, scene_vector_paths, vector_path_paints};
@@ -235,7 +235,7 @@ pub struct EmbeddedRenderer {
     /// single fragment-visible uniform buffer — mirrors
     /// `super::Renderer::clip_mask_bind_group_layout`'s own doc.
     clip_mask_bind_group_layout: wgpu::BindGroupLayout,
-    /// #511: cached `ClipMask::NONE` bind group, reused via a cheap
+    /// #511: cached empty-[`ClipMask`] bind group, reused via a cheap
     /// `.clone()` for the common unclipped case — mirrors
     /// `super::Renderer::noop_clip_mask_bind_group`.
     noop_clip_mask_bind_group: wgpu::BindGroup,
@@ -325,7 +325,7 @@ impl EmbeddedRenderer {
     ) -> Self {
         let clip_mask_bind_group_layout = build_clip_mask_bind_group_layout(device);
         let noop_clip_mask_bind_group =
-            build_clip_mask_bind_group(device, &clip_mask_bind_group_layout, ClipMask::NONE);
+            build_clip_mask_bind_group(device, &clip_mask_bind_group_layout, &[], 1.0, 1.0);
         let ui_pipeline = build_ui_pipeline_clip_masked(
             device,
             target_format,
@@ -620,10 +620,16 @@ impl EmbeddedRenderer {
             // why (a method call captures all of `self`, conflicting with
             // this same scope's later `&mut self.slug_text_cache`/
             // `&mut self.slug_adapter` borrows).
-            let mask_bind_group = if mask.len == 0 {
+            let mask_bind_group = if mask.is_empty() {
                 self.noop_clip_mask_bind_group.clone()
             } else {
-                build_clip_mask_bind_group(device, &self.clip_mask_bind_group_layout, mask)
+                build_clip_mask_bind_group(
+                    device,
+                    &self.clip_mask_bind_group_layout,
+                    &mask,
+                    device_pixel_ratio,
+                    device_pixel_ratio_y,
+                )
             };
             Some(LaneDraw::Triangles {
                 buffer,
@@ -673,7 +679,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
-                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -691,8 +697,6 @@ impl EmbeddedRenderer {
                         apply_clip_mask_primitive(
                             primitive,
                             &mut mask_stack,
-                            device_pixel_ratio,
-                            device_pixel_ratio_y,
                             transform_stack.last(),
                         );
                     }
@@ -702,7 +706,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
-                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -718,7 +722,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
-                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -734,14 +738,16 @@ impl EmbeddedRenderer {
                             device_pixel_ratio,
                             &glyphs,
                         ) {
-                            let mask = mask_stack.last().copied().unwrap_or(ClipMask::NONE);
-                            let mask_bind_group = if mask.len == 0 {
+                            let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                            let mask_bind_group = if mask.is_empty() {
                                 self.noop_clip_mask_bind_group.clone()
                             } else {
                                 build_clip_mask_bind_group(
                                     device,
                                     &self.clip_mask_bind_group_layout,
-                                    mask,
+                                    &mask,
+                                    device_pixel_ratio,
+                                    device_pixel_ratio_y,
                                 )
                             };
                             lane_draws.push(LaneDraw::Slug(
@@ -759,7 +765,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
-                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -776,14 +782,16 @@ impl EmbeddedRenderer {
                             device_pixel_ratio,
                             &paints,
                         ) {
-                            let mask = mask_stack.last().copied().unwrap_or(ClipMask::NONE);
-                            let mask_bind_group = if mask.len == 0 {
+                            let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                            let mask_bind_group = if mask.is_empty() {
                                 self.noop_clip_mask_bind_group.clone()
                             } else {
                                 build_clip_mask_bind_group(
                                     device,
                                     &self.clip_mask_bind_group_layout,
-                                    mask,
+                                    &mask,
+                                    device_pixel_ratio,
+                                    device_pixel_ratio_y,
                                 )
                             };
                             lane_draws.push(LaneDraw::Slug(
@@ -805,7 +813,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
-                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -819,7 +827,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
-                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -833,7 +841,7 @@ impl EmbeddedRenderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
-                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -845,14 +853,16 @@ impl EmbeddedRenderer {
                         transform_stack.last(),
                     );
                     if let Some(buffer) = shadow_vertex_buffer(device, &vertices) {
-                        let mask = mask_stack.last().copied().unwrap_or(ClipMask::NONE);
-                        let mask_bind_group = if mask.len == 0 {
+                        let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                        let mask_bind_group = if mask.is_empty() {
                             self.noop_clip_mask_bind_group.clone()
                         } else {
                             build_clip_mask_bind_group(
                                 device,
                                 &self.clip_mask_bind_group_layout,
-                                mask,
+                                &mask,
+                                device_pixel_ratio,
+                                device_pixel_ratio_y,
                             )
                         };
                         lane_draws.push(LaneDraw::Shadow {
@@ -869,7 +879,7 @@ impl EmbeddedRenderer {
             lane_draws.extend(make_triangles(
                 open,
                 clip_stack.last().copied(),
-                mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
                 transform_stack.last().copied(),
             ));
         }
