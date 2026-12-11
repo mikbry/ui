@@ -19,7 +19,7 @@ use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 
 use std::sync::{Arc, Mutex};
 
-use crate::hud::{build_scene, resolve_viewport, HudEvent, HudKey, HudState};
+use crate::hud::{build_scene, resolve_viewport, HudEvent, HudKey, HudState, MIN_VIEWPORT};
 use crate::smoke::{
     hud_rendered, scene_rendered, verify_artifact, CaptureOutcome, Frame, Smoke, SmokeAction,
 };
@@ -69,10 +69,7 @@ pub fn run() -> std::process::ExitCode {
         ));
     } else {
         app.add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "mikui over Bevy".into(),
-                ..default()
-            }),
+            primary_window: Some(main_window()),
             ..default()
         }));
     }
@@ -93,6 +90,20 @@ pub fn run() -> std::process::ExitCode {
     match app.run() {
         AppExit::Success => std::process::ExitCode::SUCCESS,
         AppExit::Error(code) => std::process::ExitCode::from(code.get()),
+    }
+}
+
+/// The interactive window. It cannot be resized below [`MIN_VIEWPORT`], so
+/// every HUD control stays reachable (Bevy's default minimum is 180 x 120).
+fn main_window() -> Window {
+    Window {
+        title: "mikui over Bevy".into(),
+        resize_constraints: WindowResizeConstraints {
+            min_width: MIN_VIEWPORT.width,
+            min_height: MIN_VIEWPORT.height,
+            ..default()
+        },
+        ..default()
     }
 }
 
@@ -221,6 +232,9 @@ fn hud_input(
     for event in events.read().filter_map(decode) {
         hud.state.apply(viewport, event);
     }
+    // The viewport may have changed with no pointer event (resize moves the
+    // bottom-anchored panel): re-resolve hover from the stored pointer.
+    hud.state.refresh_hover(viewport);
 }
 
 /// Apply the HUD's choices to the 3D scene.
@@ -403,6 +417,13 @@ mod tests {
                 HudEvent::Key(HudKey::Down),
             ]
         );
+    }
+
+    #[test]
+    fn window_cannot_shrink_below_the_hud() {
+        let c = main_window().resize_constraints;
+        assert!(c.min_width >= MIN_VIEWPORT.width);
+        assert!(c.min_height >= MIN_VIEWPORT.height);
     }
 
     #[test]

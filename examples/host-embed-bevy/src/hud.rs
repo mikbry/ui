@@ -24,6 +24,14 @@ const ROW_HEIGHT: f32 = 36.0;
 const ROW_GAP: f32 = 8.0;
 const TOGGLE_SIZE: Size = Size::new(44.0, 24.0);
 
+/// Smallest logical viewport in which the whole HUD (top bar, badge and the
+/// full panel including its toggle) is visible and non-overlapping. Hosts
+/// must not let the window shrink below this.
+pub const MIN_VIEWPORT: Size = Size::new(480.0, 320.0);
+/// Bottom edge of the always-on top bar (health bar, chip, badge); the panel
+/// is never laid out above it.
+const TOP_BAR_BOTTOM: f32 = 48.0;
+
 /// What the user has chosen. Owned by the host (Bevy main world) across
 /// frames; the renderer is immediate-mode and keeps none of it.
 #[derive(Debug, Clone, PartialEq)]
@@ -94,7 +102,7 @@ impl HudLayout {
         let panel = Rect::new(
             Point::new(
                 PANEL_MARGIN,
-                (viewport.height - PANEL_SIZE.height - PANEL_MARGIN).max(0.0),
+                (viewport.height - PANEL_SIZE.height - PANEL_MARGIN).max(TOP_BAR_BOTTOM),
             ),
             PANEL_SIZE,
         );
@@ -155,7 +163,7 @@ impl HudState {
     /// arrival order; batching never changes which row a press or key hits.
     /// Returns whether the HUD consumed the event.
     pub fn apply(&mut self, viewport: Size, event: HudEvent) -> bool {
-        match event {
+        let consumed = match event {
             HudEvent::PointerMoved(p) => {
                 self.pointer = Some(p);
                 self.pointer_moved(viewport, p)
@@ -170,7 +178,21 @@ impl HudState {
                 None => false,
             },
             HudEvent::Key(key) => self.key(key),
-        }
+        };
+        // Anything (a key hiding/showing the panel, ...) can change what is
+        // under a still pointer.
+        self.refresh_hover(viewport);
+        consumed
+    }
+
+    /// Recompute hover from the stored pointer against the current layout.
+    /// Hosts call this whenever the layout can change without a pointer event
+    /// (window resize, panel shown/hidden) — once per frame is enough.
+    pub fn refresh_hover(&mut self, viewport: Size) {
+        self.hovered = match self.pointer {
+            Some(p) if self.panel_visible => HudLayout::new(viewport).row_at(p),
+            _ => None,
+        };
     }
 
     /// Pointer moved (logical px) — updates hover. Returns whether the
@@ -356,6 +378,57 @@ mod tests {
         assert_eq!(resolve_viewport(None, off), Some(Size::new(1280.0, 720.0)));
         assert_eq!(resolve_viewport(Some(VIEWPORT), off), Some(VIEWPORT));
         assert_eq!(resolve_viewport(None, None), None);
+    }
+
+    #[test]
+    fn whole_hud_fits_at_the_minimum_viewport() {
+        let l = HudLayout::new(MIN_VIEWPORT);
+        let inside = |r: Rect| {
+            r.origin.x >= 0.0
+                && r.origin.y >= 0.0
+                && r.width_end() <= MIN_VIEWPORT.width
+                && r.height_end() <= MIN_VIEWPORT.height
+        };
+        assert!(inside(l.panel));
+        assert!(l.rows.iter().all(|r| inside(*r)));
+        assert!(inside(l.toggle));
+        assert!(l.panel.origin.y >= TOP_BAR_BOTTOM, "panel clears top bar");
+        // The pointer can reach the toggle at the smallest size.
+        let mut hud = HudState::default();
+        assert!(hud.pointer_pressed(MIN_VIEWPORT, center(l.toggle)));
+        assert!(!hud.spinning);
+    }
+
+    #[test]
+    fn resize_under_a_still_pointer_refreshes_hover_and_click_target() {
+        let mut hud = HudState::default();
+        let before = HudLayout::new(VIEWPORT);
+        let p = center(before.rows[1]);
+        hud.apply(VIEWPORT, HudEvent::PointerMoved(p));
+        assert_eq!(hud.hovered, Some(1));
+        // Window grows taller: the bottom-anchored panel moves down, so the
+        // same pointer position now sits over a different (or no) row.
+        let taller = Size::new(VIEWPORT.width, VIEWPORT.height + 60.0);
+        let after = HudLayout::new(taller);
+        hud.refresh_hover(taller);
+        assert_eq!(hud.hovered, after.row_at(p));
+        assert_ne!(hud.hovered, Some(1));
+        // Highlight and click agree.
+        let hovered = hud.hovered;
+        hud.apply(taller, HudEvent::PrimaryPressed);
+        assert_eq!(hovered, after.row_at(p));
+        assert_eq!(hud.dimmed, hovered == Some(1));
+    }
+
+    #[test]
+    fn showing_the_panel_under_a_still_pointer_restores_hover() {
+        let mut hud = HudState::default();
+        let p = center(HudLayout::new(VIEWPORT).rows[0]);
+        hud.apply(VIEWPORT, HudEvent::PointerMoved(p));
+        hud.apply(VIEWPORT, HudEvent::Key(HudKey::TogglePanel));
+        assert_eq!(hud.hovered, None);
+        hud.apply(VIEWPORT, HudEvent::Key(HudKey::TogglePanel));
+        assert_eq!(hud.hovered, Some(0));
     }
 
     #[test]
