@@ -3516,6 +3516,29 @@ impl WgpuApp {
     /// mid-click on the hidden half of the blink cycle and stay invisible.
     #[cfg(not(target_arch = "wasm32"))]
     fn begin_text_field_drag(&mut self, armed: Option<NodeId>, x: f32) -> Option<(NodeId, usize)> {
+        // #317 review follow-up: resolve any composition in progress on
+        // the field this click is about to land in *before* computing
+        // the hit-test, exactly as a focus change already does via
+        // `WgpuApp::resolve_ime_on_focus_change` — not after. Cancelling
+        // the composition can shrink the field's value (removing the
+        // uncommitted preedit range), so hit-testing against the
+        // pre-cancel value first and only resolving IME afterward could
+        // compute a caret offset the post-cancel value no longer has
+        // room for. Without resolving at all, the caret write below
+        // invalidates `ime_composing`'s own "snapshot still matches"
+        // check (its `caret` no longer agrees) on the very next IME
+        // event — discarding the stored composing range entirely rather
+        // than cancelling it, leaving the composed text permanently
+        // baked into the field with no way to remove it (a real
+        // `Ime::Disabled` arriving afterward found nothing reusable to
+        // cancel).
+        if self
+            .ime_composing
+            .as_ref()
+            .is_some_and(|(composing_node, _)| Some(*composing_node) == armed)
+        {
+            self.apply_focused_text_field_ime(Ime::Disabled);
+        }
         let core = self.core.as_ref()?;
         let font_id = self.text_field_font_id();
         let hit = {
@@ -12463,6 +12486,105 @@ mod tests {
 
         app.sync_ime_allowed(false);
         assert!(!app.ime_allowed);
+    }
+
+    /// #317 review round 2 (P2): clicking to move the caret inside a
+    /// field that's still composing must resolve the composition first
+    /// — before this fix, `begin_text_field_drag`'s caret write
+    /// invalidated `ime_composing`'s "snapshot still matches" check with
+    /// no resolution happening at all, so a later `Ime::Disabled` found
+    /// nothing reusable to cancel and the uncommitted preedit text
+    /// ("abn") stayed permanently baked into the field. Reproduces the
+    /// review's exact repro: `"ab"` → preedit `"n"` → click at the
+    /// field's own start (caret 0) → `Ime::Disabled` → must land back on
+    /// `"ab"`, not `"abn"`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_to_move_the_caret_mid_composition_resolves_it_instead_of_stranding_the_preedit() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abn");
+
+        app.rebuild_scene_from_tree();
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+
+        let drag = app.begin_text_field_drag(Some(field), text_rect.origin.x);
+        assert_eq!(
+            drag,
+            Some((field, 0)),
+            "the click must resolve against the post-cancel value, not \
+             the stale composing one"
+        );
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("ab".to_string(), 0, None),
+            "resolving the composition on click must cancel the preedit, \
+             not merely lose track of it"
+        );
+
+        // A later `Ime::Disabled` — the OS still sends one eventually —
+        // must be a harmless no-op now that nothing is composing.
+        assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
+    }
+
+    /// #317 review round 2 (P2): `render_text_field` must not keep
+    /// painting a stale `ime_composing` snapshot once the tree's value
+    /// no longer matches it — an external write mid-composition (a
+    /// programmatic `set_text_field_value`, an FFI `set_value`) must be
+    /// visible on the very next rebuild, not only once another real IME
+    /// event happens to arrive and refresh/drop `ime_composing` itself.
+    /// Reproduces the review's exact repro: preedit `"n"` into `"ab"`,
+    /// then an external write to `"external"`, then rebuild — must paint
+    /// `"external"`, not the stale `"abn"`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_external_write_mid_composition_is_painted_on_the_very_next_rebuild() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abn");
+
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_text_field_value(field, "external", 8, None);
+
+        app.rebuild_scene_from_tree();
+        let has_stale_text = app.scene().primitives.iter().any(
+            |p| matches!(p, crate::types::Primitive::Text(text) if text.content.contains("abn")),
+        );
+        assert!(
+            !has_stale_text,
+            "a rebuild right after an external write mid-composition must \
+             never paint the stale composing text"
+        );
+        let has_external_text = app.scene().primitives.iter().any(
+            |p| matches!(p, crate::types::Primitive::Text(text) if text.content.contains("external")),
+        );
+        assert!(
+            has_external_text,
+            "the rebuild must paint the tree's real, current value instead"
+        );
     }
 
     /// #317 review follow-up: the composing underline must actually reach

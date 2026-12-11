@@ -3584,8 +3584,26 @@ fn render_text_field(
     // own doc), so a freshly-built state here would always report
     // `composing: None` and `text_field_editable` would never draw the
     // underline it already knows how to for a composing range.
+    //
+    // #317 review round 2 (P2): only trusted while it still matches the
+    // tree *exactly* — the same "snapshot still matches" discipline
+    // `WgpuApp::apply_focused_text_field_ime` already applies before
+    // reusing its own stored state, mirrored here because painting runs
+    // on every rebuild, not only when another IME event happens to
+    // arrive. Without this, an external write mid-composition (a
+    // programmatic `AppTree::set_text_field_value`, an FFI `set_value`)
+    // kept painting the stale composing text on every rebuild up until
+    // the next real IME event, even though `apply_focused_text_field_ime`
+    // itself already knew to drop the stale state at that point —
+    // rendering just never asked the same question.
     let state = match ctx.ime_composing {
-        Some((composing_node, composing_state)) if focused && composing_node == node.id => {
+        Some((composing_node, composing_state))
+            if focused
+                && composing_node == node.id
+                && composing_state.text() == field.value
+                && composing_state.caret() == field.caret
+                && composing_state.anchor() == field.anchor =>
+        {
             composing_state.clone()
         }
         _ => crate::text_edit::TextEditState::from_parts(

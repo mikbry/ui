@@ -71,6 +71,27 @@ impl ConsoleRenderer {
         Ok(())
     }
 
+    /// Write a stylised string at the terminal's *current* cursor
+    /// position — no `MoveTo` at all, unlike [`Self::print_styled`].
+    ///
+    /// #317 review round 2 (P2): a Shift-extended text-field selection
+    /// paints as 3 consecutive segments (before/selected/after); the
+    /// first positions itself via [`Self::print_styled`], but the other
+    /// two must print right where the terminal's own cursor already
+    /// landed rather than at a column the caller recomputed — a
+    /// recomputed column needs each segment's real *display* width
+    /// (terminal cells), and a naive `str::chars().count()` undercounts
+    /// any double-width glyph (CJK, many emoji): selecting `"你"` out of
+    /// `"你a"` advanced the manual column by 1 despite `"你"` occupying 2
+    /// terminal cells, so the next segment overwrote half of it. The
+    /// terminal itself already gets this right for a plain `print!` with
+    /// no repositioning in between — relying on that, rather than
+    /// reimplementing cell-width math, is the whole fix.
+    pub fn print_styled_inline<D: std::fmt::Display>(&self, content: D) -> io::Result<()> {
+        print!("{content}");
+        Ok(())
+    }
+
     pub fn print_footer(&self, row: u16, text: &str) -> io::Result<()> {
         execute!(
             stdout(),

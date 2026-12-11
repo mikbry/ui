@@ -715,17 +715,18 @@ impl Mikui {
                         // with the selection collapsed to a plain caret).
                         if let Some((start, end)) = is_editing.then(|| field.selection()).flatten()
                         {
-                            let (before, selected, after) =
-                                text_field_selection_segments(field, start, end);
-                            let mut col = 4;
-                            for segment in [before, selected, after] {
-                                let width = segment.content().chars().count() as u16;
-                                renderer.print_styled(
-                                    col,
-                                    current_row,
-                                    dim_if(segment, field.dimmed),
-                                )?;
-                                col += width;
+                            for (col, segment) in
+                                text_field_selection_render_plan(field, start, end, 4)
+                            {
+                                match col {
+                                    Some(col) => renderer.print_styled(
+                                        col,
+                                        current_row,
+                                        dim_if(segment, field.dimmed),
+                                    )?,
+                                    None => renderer
+                                        .print_styled_inline(dim_if(segment, field.dimmed))?,
+                                }
                             }
                         } else {
                             renderer.print_styled(
@@ -1389,6 +1390,32 @@ fn text_field_selection_segments(
         selected.white().on_black().bold(),
         after.black().on_white().bold(),
     )
+}
+
+/// What [`Mikui::render`]'s `Line::TextField` selection arm must print,
+/// in order, to paint [`text_field_selection_segments`]'s 3 segments
+/// (#317 review round 2, P2) — each paired with `Some(col)` to
+/// reposition via [`crate::renderer::ConsoleRenderer::print_styled`]
+/// before printing, or `None` to print inline at wherever the terminal's
+/// own cursor already landed via
+/// [`crate::renderer::ConsoleRenderer::print_styled_inline`].
+///
+/// Only the *first* segment (`before`) repositions, at `col`; `selected`
+/// and `after` deliberately do not — see
+/// [`crate::renderer::ConsoleRenderer::print_styled_inline`]'s own doc
+/// for why an explicit recomputed column for them was the actual bug
+/// (selecting a double-width character like `"你"` undercounted its
+/// terminal-cell width, so the next segment overwrote half of it). This
+/// function is the one place that invariant is encoded and tested —
+/// `Mikui::render` just executes whatever plan it returns.
+fn text_field_selection_render_plan(
+    field: &crate::components::ConsoleTextField,
+    start: usize,
+    end: usize,
+    col: u16,
+) -> [(Option<u16>, StyledContent<String>); 3] {
+    let (before, selected, after) = text_field_selection_segments(field, start, end);
+    [(Some(col), before), (None, selected), (None, after)]
 }
 
 /// Apply a `hover:` state-variant's `(background, foreground)` `ColorRole`
@@ -2449,6 +2476,49 @@ mod tests {
         };
         let (_, _, after) = text_field_selection_segments(&field, 0, 4);
         assert_eq!(after.content(), "]*");
+    }
+
+    /// #317 review round 2 (P2): the review's exact repro — selecting
+    /// `"你"` (a double-width CJK character, 3 UTF-8 bytes, occupying 2
+    /// terminal cells) out of `"你a"` must not reposition before
+    /// `selected`/`after` at all, since a column recomputed from
+    /// `.chars().count()` undercounted `"你"`'s real display width and
+    /// made `after` overwrite half of it. Only `before` gets an explicit
+    /// column; `selected`/`after` rely on the terminal's own correct
+    /// cursor advance — see `text_field_selection_render_plan`'s own doc.
+    #[test]
+    fn text_field_selection_render_plan_only_repositions_before_the_selected_range() {
+        let field = crate::components::ConsoleTextField {
+            node: mikui_runtime::NodeId::from_raw(0, 0),
+            value: "你a".to_string(),
+            caret: 0,
+            anchor: Some(3),
+            placeholder: String::new(),
+            disabled: false,
+            invalid: false,
+            dimmed: false,
+            scroll_area: None,
+        };
+        // "你" is 3 UTF-8 bytes, so the selected range is byte offsets
+        // [0, 3) — exactly the field's own selection() contract.
+        let plan = text_field_selection_render_plan(&field, 0, 3, 4);
+
+        assert_eq!(
+            plan[0].0,
+            Some(4),
+            "`before` must reposition to the field's own starting column"
+        );
+        assert_eq!(plan[0].1.content(), "[");
+        assert_eq!(
+            plan[1].0, None,
+            "`selected` must print inline, not at a recomputed column"
+        );
+        assert_eq!(plan[1].1.content(), "你");
+        assert_eq!(
+            plan[2].0, None,
+            "`after` must print inline, not at a recomputed column"
+        );
+        assert_eq!(plan[2].1.content(), "a]");
     }
 
     // ---- #337: ScrollArea pagination wiring ----
