@@ -386,6 +386,18 @@ pub(crate) fn tessellate_primitives_with_scale(
             // triangles — same "own dedicated GPU pass" shape as
             // `Backdrop` above.
             Primitive::Image(_) => {}
+            // Layer markers (#558 vibrancy review round 8) draw nothing of
+            // their own either — like `PushClip`/`PopClip`, the ordered
+            // render path (`render::mod.rs`'s own dispatch loop) consumes
+            // them before ever classifying a sub-range for this function,
+            // redirecting the primitives *between* them (ordinary
+            // `Quad`/`Text`/etc., which still tessellate normally) into an
+            // offscreen layer instead. A no-op here, not `unreachable!`,
+            // since — unlike `PushClip`/`PopClip` — nothing upstream of
+            // this function filters them out of an arbitrary caller-
+            // supplied slice (ADR 0006's "retained escape hatch" callers
+            // may hand this function anything).
+            Primitive::PushLayer(_) | Primitive::PopLayer => {}
             // Already handled above, before this match, so the `continue`
             // there always fires first.
             Primitive::PushClip(_)

@@ -895,6 +895,32 @@ impl EmbeddedRenderer {
                         });
                     }
                 }
+                RenderCommand::Layer(_) => {
+                    // Offscreen-layer compositing (#558 vibrancy review
+                    // round 8) is not wired into the embedded path — this
+                    // renderer has no spare offscreen texture/frame-
+                    // sampling capability to run it with (see this
+                    // module's own "What it does not (yet) support" doc,
+                    // same reasoning as `Backdrop`/`Image` just above).
+                    // Flush any open triangle run (same lane-flush
+                    // invariant as every other arm here) and silently
+                    // skip the marker itself — the primitives *between* a
+                    // `PushLayer`/`PopLayer` pair are ordinary
+                    // `Quad`/`Text`/etc. primitives with their own lanes,
+                    // so they still draw normally here, at their real
+                    // enabled look, with no dimming applied. Callers must
+                    // not push this pair for a scene this renderer draws
+                    // — see `crate::walker::WalkOptions::
+                    // supports_disabled_layers`.
+                    if let Some(open) = pending_triangles.take() {
+                        lane_draws.extend(make_triangles(
+                            open,
+                            clip_stack.last().copied(),
+                            mask_stack.last().cloned().unwrap_or_else(empty_clip_mask),
+                            transform_stack.last().copied(),
+                        ));
+                    }
+                }
             }
         }
         if let Some(open) = pending_triangles.take() {

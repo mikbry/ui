@@ -1369,6 +1369,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::SrgbDirect,
         };
         let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
@@ -1457,6 +1458,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::SrgbDirect,
         };
 
@@ -1577,6 +1579,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::SrgbDirect,
         };
         let out = walk_app_tree(app.tree(), &registry, &options).expect("walk");
@@ -1984,6 +1987,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
+                supports_disabled_layers: false,
                 blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
             };
             let output = walk_app_tree(app.tree(), &registry, &options).expect("walk (walk_at)");
@@ -2533,6 +2537,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: mikui_wgpu::BlendSpace::SrgbDirect,
         };
         let output = walk_app_tree(app.tree(), &registry, &options).expect("walk (#525 diag)");
@@ -2661,6 +2666,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::SrgbDirect,
         };
         let output = walk_app_tree(app.tree(), &registry, &options).expect("walk");

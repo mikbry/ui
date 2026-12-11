@@ -140,7 +140,7 @@ use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
     card, composite_over, disabled_dim, emit_focus_ring, emit_inset_focus_ring,
     image as render_image_primitive, scroll_area, BlendSpace, ScrollAreaViewport,
-    DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
+    DISABLED_ALPHA_FACTOR, DISABLED_CSS_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
@@ -455,6 +455,46 @@ pub struct WalkOptions<'a> {
     /// regardless of this field (#506 review round 10; see
     /// `components::disabled_dim`'s own doc).
     pub blend_space: BlendSpace,
+    /// Whether this walk's render pipeline can act on a
+    /// `Primitive::PushLayer`/`PopLayer` span (#558 vibrancy review round
+    /// 8): render a disabled node's own chrome at its real *enabled*
+    /// colors into an offscreen layer, then composite that whole layer
+    /// over its real backdrop at group opacity, rather than baking a
+    /// dimmed color into each primitive directly — which, per round 8's
+    /// own finding, compounds coverage wherever two of a control's own
+    /// primitives overlap (a `Button`'s label over its own fill, a
+    /// `TextField`'s value text over its own fill) and double-counts the
+    /// real backdrop whenever it is itself translucent (a vibrant
+    /// window).
+    ///
+    /// Unlike [`Self::blend_space`], this is **not** determined by which
+    /// `BlendSpace` a renderer happens to use — `BlendSpace::Linear` alone
+    /// doesn't say which renderer is consuming this scene (an embedded
+    /// host resolving to `BlendSpace::Linear` has none of this
+    /// capability). It is `true` for exactly one caller today: `WgpuApp`'s
+    /// own real windowed `render::Renderer`, which alone owns the
+    /// offscreen-texture machinery `render::disabled_layer::
+    /// DisabledLayerCompositor` needs. Every other caller — the
+    /// embedded/web `CanvasApp`, the headless `capture_scene_rgba` path,
+    /// and anything else built on `render::embedded::EmbeddedRenderer` —
+    /// leaves this `false` and keeps emitting pre-dimmed colors the way
+    /// `components::disabled_dim`/the `TextField` disabled style already
+    /// compute them, since `EmbeddedRenderer` has no offscreen-texture/
+    /// frame-sampling capability to run the layer compositor against (see
+    /// that module's own "What it does not (yet) support" doc).
+    ///
+    /// Even when this is `true`, a render call site only actually pushes
+    /// a layer when the real backdrop it would composite against is
+    /// genuinely translucent (`backdrop.a < 1.0`) — every opaque-window
+    /// pixel keeps using the already-proven, already-tested per-primitive
+    /// bake unchanged, since compositing anything over a fully opaque
+    /// backdrop can never compound or double-count in the first place
+    /// (the same induction argument #558 review round 7's own fix
+    /// relies on). This keeps the new GPU render-to-texture cost paid
+    /// only where it's actually needed — a vibrant window — rather than
+    /// on every disabled control in the overwhelmingly common opaque
+    /// case.
+    pub supports_disabled_layers: bool,
 }
 
 /// Output of one [`walk_app_tree`] pass: the freshly built scene, the
@@ -1462,6 +1502,7 @@ fn walk_app_tree_inner(
             caret_visible: options.caret_visible,
             focus_ring_fade_delta: options.focus_ring_fade_delta,
             blend_space: options.blend_space,
+            supports_disabled_layers: options.supports_disabled_layers,
         };
 
         if let Some(root) = tree.get(tree.root()) {
@@ -2941,12 +2982,25 @@ pub(crate) struct ButtonColorInput<'a> {
 /// colors so a caller never has to call [`WgpuTheme::button_style`] a
 /// second time (and risk passing a different `(variant, size)` than the one
 /// these colors were actually resolved against).
+///
+/// The last three returned colors (#558 vibrancy review round 8) are the
+/// undimmed, non-backdrop-composited "enabled-look" fill/stroke/label —
+/// equal to the first three when `input.disabled` is `false`, and
+/// otherwise the exact values the first three were themselves dimmed
+/// from. `render_button` paints these instead of the dimmed ones when it
+/// pushes a [`Scene::push_layer`] span: baking the dim into each
+/// primitive directly (what the first three colors are for) composites
+/// each one independently against whatever's already in the framebuffer,
+/// so the fill and the label dim *twice* wherever they overlap — this
+/// function's own disabled branch computes both so there's exactly one
+/// source of truth for "what does this button look like enabled", not a
+/// second copy that could drift from the first.
 pub(crate) fn resolve_button_colors(
     theme: &WgpuTheme,
     variant: ThemeButtonVariant,
     size: ButtonSize,
     input: ButtonColorInput<'_>,
-) -> (ButtonStyle, Color, Color, Color) {
+) -> (ButtonStyle, Color, Color, Color, Color, Color, Color) {
     // #492 review: resolve for the real `blend_space`/`backdrop` this
     // frame actually composites against, not a hardcoded
     // `BlendSpace::Linear`/`tokens.card_fill` guess — `ButtonVariant::
@@ -2989,7 +3043,7 @@ pub(crate) fn resolve_button_colors(
         .then(|| input.resolved.hover_colors())
         .flatten();
 
-    let (fill, stroke_color, label_color) = if input.disabled {
+    let (fill, stroke_color, label_color, base_fill, base_stroke, base_label) = if input.disabled {
         let (bg_override, fg_override) = input.resolved.disabled_colors().unwrap_or((None, None));
         // #506 review round 5: `disabled_dim` reproduces CSS group
         // opacity (see its own doc comment), override or not, with no
@@ -3007,6 +3061,9 @@ pub(crate) fn resolve_button_colors(
             disabled_dim(fill_color, backdrop, backdrop, input.blend_space),
             disabled_dim(style.idle_stroke, visible_fill, backdrop, input.blend_space),
             disabled_dim(label, visible_fill, backdrop, input.blend_space),
+            fill_color,
+            style.idle_stroke,
+            label,
         )
     } else if active_pair.is_some() || hover_pair.is_some() {
         // #359: at least one of `active:`/`hover:` declared a color for
@@ -3032,11 +3089,9 @@ pub(crate) fn resolve_button_colors(
         } else {
             (style.idle_fill, style.idle_stroke, style.idle_label)
         };
-        (
-            bg_role.map_or(fallback_fill, |role| color_role_fill(role, theme)),
-            fallback_stroke,
-            fg_role.map_or(fallback_label, |role| color_role_foreground(role, theme)),
-        )
+        let fill = bg_role.map_or(fallback_fill, |role| color_role_fill(role, theme));
+        let label = fg_role.map_or(fallback_label, |role| color_role_foreground(role, theme));
+        (fill, fallback_stroke, label, fill, fallback_stroke, label)
     } else if armed_here || hovered_here {
         // #366: no class-declared `active:`/`hover:` override applies at
         // all — paint the variant's own `active_*` tokens for either
@@ -3046,12 +3101,34 @@ pub(crate) fn resolve_button_colors(
         // look; every button variant gets real hover/press feedback by
         // default, matching shadcn's own `hover:bg-primary/90`-style
         // behavior that applies regardless of author-declared classes.
-        (style.active_fill, style.active_stroke, style.active_label)
+        (
+            style.active_fill,
+            style.active_stroke,
+            style.active_label,
+            style.active_fill,
+            style.active_stroke,
+            style.active_label,
+        )
     } else {
-        (style.idle_fill, style.idle_stroke, style.idle_label)
+        (
+            style.idle_fill,
+            style.idle_stroke,
+            style.idle_label,
+            style.idle_fill,
+            style.idle_stroke,
+            style.idle_label,
+        )
     };
 
-    (style, fill, stroke_color, label_color)
+    (
+        style,
+        fill,
+        stroke_color,
+        label_color,
+        base_fill,
+        base_stroke,
+        base_label,
+    )
 }
 
 /// Renders [`mikui_runtime::NodeKind::Button`] — resolves its colors via
@@ -3065,19 +3142,46 @@ fn render_button(
 ) {
     let theme = ctx.theme;
     let variant = map_button_variant(button.variant);
-    let (style, fill, stroke_color, label_color) = resolve_button_colors(
-        theme,
-        variant,
-        ButtonSize::Default,
-        ButtonColorInput {
-            resolved: &node.resolved,
-            disabled: button.disabled,
-            hovered: ctx.hovered_node == Some(node.id),
-            armed: ctx.armed_node == Some(node.id),
-            backdrop: ctx.current_background,
-            blend_space: ctx.blend_space,
-        },
-    );
+    let (style, fill, stroke_color, label_color, base_fill, base_stroke, base_label) =
+        resolve_button_colors(
+            theme,
+            variant,
+            ButtonSize::Default,
+            ButtonColorInput {
+                resolved: &node.resolved,
+                disabled: button.disabled,
+                hovered: ctx.hovered_node == Some(node.id),
+                armed: ctx.armed_node == Some(node.id),
+                backdrop: ctx.current_background,
+                blend_space: ctx.blend_space,
+            },
+        );
+
+    // #558 vibrancy review round 8: a disabled button's fill and label
+    // overlap (the label paints on top of the fill), so independently
+    // dimming each one and letting them composite against whatever's
+    // already painted (the normal per-primitive alpha blend) compounds
+    // coverage wherever they overlap — and, over a translucent backdrop,
+    // each dimmed primitive *also* double-counts that backdrop a second
+    // time on top of the ambient cascade that already baked it in. Both
+    // only matter when the real backdrop is itself translucent
+    // (`ctx.current_background.a < 1.0`, a vibrancy window) — over an
+    // opaque backdrop every `disabled_dim` output's alpha is exactly
+    // `1.0` by construction, so independent per-primitive blending
+    // "replaces" rather than "compounds" and the existing, already-tested
+    // CPU-dimmed path below stays bit-identical. `ctx.supports_disabled_layers`
+    // additionally gates this on the render pipeline actually being able
+    // to act on the marker at all (see its own doc comment).
+    let use_layer =
+        button.disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
+    if use_layer {
+        ctx.scene.push_layer(rect, DISABLED_CSS_ALPHA_FACTOR);
+    }
+    let (fill, stroke_color, label_color) = if use_layer {
+        (base_fill, base_stroke, base_label)
+    } else {
+        (fill, stroke_color, label_color)
+    };
 
     let corner_radii = CornerRadii::all(style.corner_radius);
     ctx.scene.quad(Quad {
@@ -3128,6 +3232,9 @@ fn render_button(
         content: button.label.clone(),
         style: label_style,
     });
+    if use_layer {
+        ctx.scene.pop_layer();
+    }
 
     // The touch target (#186) is widened to the platform's minimum
     // size, independent of the painted `rect` — the layout size stays
@@ -3234,10 +3341,24 @@ pub(crate) struct TextFieldStyleInput<'a> {
 /// current frame (#589, promoted from `render_text_field`'s own inline
 /// logic for the same "one source of truth" reason as
 /// [`resolve_button_colors`]).
+///
+/// Returns `(style, base_style)` (#558 vibrancy review round 8, extending
+/// round 6's own audit beyond `Button`): `style` is this function's
+/// original single-`InputStyle` result (dimmed by
+/// [`DISABLED_ALPHA_FACTOR`] when disabled, unchanged otherwise);
+/// `base_style` is the same resolution with disabled-dimming never
+/// applied — equal to `style` whenever `input.disabled` is `false`.
+/// `render_text_field` paints `base_style`'s colors instead of `style`'s
+/// own when it pushes a [`Scene::push_layer`] span, for the same reason
+/// [`resolve_button_colors`]'s own `base_fill`/`base_stroke`/`base_label`
+/// exist: baking the dim into the fill/stroke/text/caret independently
+/// and letting each blend against whatever's already painted compounds
+/// coverage wherever they overlap (a `TextField`'s value text over its
+/// own fill), instead of applying the group's opacity once.
 pub(crate) fn resolve_text_field_style(
     theme: &WgpuTheme,
     input: TextFieldStyleInput<'_>,
-) -> InputStyle {
+) -> (InputStyle, InputStyle) {
     // #437: resolved against the real viewport width this frame is laying
     // out against, not always the desktop (`md:text-sm`) branch — matching
     // whatever width `WgpuLeafMeasure::measure_text_field` reserved this
@@ -3330,15 +3451,16 @@ pub(crate) fn resolve_text_field_style(
         base_style
     };
     if input.disabled {
-        InputStyle {
+        let dimmed = InputStyle {
             fill: base_style.fill.multiply_alpha(DISABLED_ALPHA_FACTOR),
             stroke: base_style.stroke.multiply_alpha(DISABLED_ALPHA_FACTOR),
             text_color: base_style.text_color.multiply_alpha(DISABLED_ALPHA_FACTOR),
             caret_color: base_style.caret_color.multiply_alpha(DISABLED_ALPHA_FACTOR),
             ..base_style
-        }
+        };
+        (dimmed, base_style)
     } else {
-        base_style
+        (base_style, base_style)
     }
 }
 
@@ -3346,14 +3468,20 @@ pub(crate) fn resolve_text_field_style(
 /// `render_text_field`'s own inline logic for the same reason as
 /// [`resolve_text_field_style`]): the theme's `muted_foreground`, dimmed by
 /// [`DISABLED_ALPHA_FACTOR`] while disabled.
-pub(crate) fn resolve_text_field_placeholder_color(theme: &WgpuTheme, disabled: bool) -> Color {
+///
+/// Returns `(color, base_color)` (#558 vibrancy review round 8, same
+/// reason [`resolve_text_field_style`]'s own return grew a second
+/// element): `base_color` is the undimmed `muted_foreground`, equal to
+/// `color` whenever `disabled` is `false`.
+pub(crate) fn resolve_text_field_placeholder_color(
+    theme: &WgpuTheme,
+    disabled: bool,
+) -> (Color, Color) {
+    let base = theme.tokens.muted_foreground;
     if disabled {
-        theme
-            .tokens
-            .muted_foreground
-            .multiply_alpha(DISABLED_ALPHA_FACTOR)
+        (base.multiply_alpha(DISABLED_ALPHA_FACTOR), base)
     } else {
-        theme.tokens.muted_foreground
+        (base, base)
     }
 }
 
@@ -3367,7 +3495,7 @@ fn render_text_field(
 ) {
     let theme = ctx.theme;
     let focused = !field.disabled && tree.focused_text_field() == Some(node.id);
-    let style = resolve_text_field_style(
+    let (style, base_style) = resolve_text_field_style(
         theme,
         TextFieldStyleInput {
             resolved: &node.resolved,
@@ -3381,6 +3509,29 @@ fn render_text_field(
         },
     );
 
+    // #558 vibrancy review round 8: same overlap-compounding/backdrop-
+    // double-counting reasoning as `render_button`'s own `use_layer` —
+    // `text_field_editable` paints fill, stroke, value text, and caret as
+    // independent overlapping primitives, so disabling the field by
+    // pre-dimming each one lets them compound against the real
+    // framebuffer instead of applying the group's opacity once. Gated
+    // the same way, including `ctx.current_background.a < 1.0`: unlike
+    // `Button`, this field's own `multiply_alpha`-based dimming has
+    // *never* been backdrop-aware (it predates #506's `disabled_dim`
+    // entirely), so the overlap bug here isn't new or vibrancy-specific —
+    // but fixing it unconditionally would change every disabled
+    // `TextField`'s already-shipped look on an ordinary opaque window,
+    // well beyond this PR's own vibrancy scope. Left as a real, narrower
+    // pre-existing bug, deliberately not fixed outside the vibrancy case
+    // this PR actually touches (see the PR description's own "Review
+    // round 8" section for this decision).
+    let use_layer =
+        field.disabled && ctx.supports_disabled_layers && ctx.current_background.a < 1.0;
+    if use_layer {
+        ctx.scene.push_layer(rect, DISABLED_ALPHA_FACTOR);
+    }
+    let paint_style = if use_layer { base_style } else { style };
+
     let state =
         crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
     // #351: the caret itself additionally blinks on top of `focused` — the
@@ -3391,7 +3542,7 @@ fn render_text_field(
         ctx.scene,
         rect,
         &state,
-        style,
+        paint_style,
         ctx.text_system,
         ctx.slug_font_id.unwrap_or(FontId::BITMAP),
         show_caret,
@@ -3439,10 +3590,10 @@ fn render_text_field(
     // field is empty, so `text_field_editable`'s own signature/tests stay
     // untouched by this promotion.
     if field.value.is_empty() && !field.placeholder.is_empty() {
-        let muted = resolve_text_field_placeholder_color(theme, field.disabled);
+        let (muted, base_muted) = resolve_text_field_placeholder_color(theme, field.disabled);
         let placeholder_style = TextStyle {
             align: TextAlign::Start,
-            color: muted,
+            color: if use_layer { base_muted } else { muted },
             ..style.text_style
         };
         ctx.scene.text(Text {
@@ -3450,6 +3601,9 @@ fn render_text_field(
             content: field.placeholder.clone(),
             style: placeholder_style,
         });
+    }
+    if use_layer {
+        ctx.scene.pop_layer();
     }
 
     ctx.hits.push(HitTestEntry {
@@ -3817,6 +3971,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
@@ -4054,6 +4209,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -4322,6 +4478,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -4400,6 +4557,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
+                supports_disabled_layers: false,
                 blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -4507,6 +4665,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -4611,6 +4770,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
+                supports_disabled_layers: false,
                 blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -4792,6 +4952,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let bitmap_out =
@@ -4812,6 +4973,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let slug_out = walk_app_tree(core.tree(), &registry, &slug_options).expect("walk (slug)");
@@ -5132,6 +5294,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -6675,6 +6838,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
@@ -8194,6 +8358,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let (out_0, _) =
@@ -8215,6 +8380,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let (out_5, _) =
@@ -8278,6 +8444,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
 
@@ -8331,6 +8498,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
 
@@ -8388,6 +8556,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
 
@@ -8719,6 +8888,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
+                supports_disabled_layers: false,
                 blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -8944,6 +9114,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -9089,6 +9260,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
+                supports_disabled_layers: false,
                 blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -9158,6 +9330,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
+                supports_disabled_layers: false,
                 blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -9218,6 +9391,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let (visible_out, _) =
@@ -9283,6 +9457,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let (idle_out, _) =
@@ -9365,6 +9540,7 @@ mod tests {
                 armed_node: None,
                 focused_node: None,
                 root_backdrop: None,
+                supports_disabled_layers: false,
                 blend_space: BlendSpace::Linear,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -9485,6 +9661,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let hovered_out =
@@ -9559,6 +9736,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -9620,6 +9798,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
@@ -9671,6 +9850,7 @@ mod tests {
             armed_node: Some(button_id),
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
@@ -9727,6 +9907,7 @@ mod tests {
             armed_node: Some(button_id),
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed-not-hovered");
@@ -9786,6 +9967,7 @@ mod tests {
             armed_node: Some(button_id),
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -9846,6 +10028,7 @@ mod tests {
             armed_node: None,
             focused_node: Some(button_id),
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -9930,6 +10113,7 @@ mod tests {
             armed_node: None,
             focused_node: Some(button_id),
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -9998,6 +10182,7 @@ mod tests {
             armed_node: None,
             focused_node: Some(scroll_id),
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -10111,6 +10296,7 @@ mod tests {
             armed_node: None,
             focused_node: Some(scroll_id),
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let focused = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -10228,6 +10414,7 @@ mod tests {
             armed_node: None,
             focused_node: Some(inner_id),
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -10319,6 +10506,7 @@ mod tests {
             armed_node: None,
             focused_node: Some(scroll_id),
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -10388,6 +10576,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk hovered");
@@ -10446,6 +10635,7 @@ mod tests {
             armed_node: Some(button_id),
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed");
@@ -10501,6 +10691,7 @@ mod tests {
             armed_node: Some(button_id),
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
@@ -10561,6 +10752,7 @@ mod tests {
             armed_node: Some(button_id),
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
@@ -10612,6 +10804,7 @@ mod tests {
             armed_node: Some(button_id),
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk armed+hovered");
@@ -10978,6 +11171,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: Some(real_backdrop),
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let core = CoreMikui::new().child(
@@ -11056,6 +11250,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let core = CoreMikui::new().child(
@@ -11102,6 +11297,209 @@ mod tests {
              never more — got enabled alpha {} and disabled alpha {}",
             style.idle_fill.a,
             painted_fill.a
+        );
+    }
+
+    /// #558 vibrancy review round 8: a disabled `Button`'s fill and label
+    /// overlap, so independently dimming each one and letting the GPU's
+    /// normal per-primitive alpha blend run on each compounds coverage
+    /// wherever they overlap (the review's own reproduction: two
+    /// independently-dimmed `0.5`-alpha layers compose to `0.75`
+    /// coverage, not the intended `0.5`) — and, over a translucent
+    /// backdrop, each dimmed primitive also double-counts that backdrop a
+    /// second time. `render_button`'s fix brackets the button's own
+    /// fill/stroke/label in a `Scene::push_layer`/`pop_layer` span and
+    /// paints them at their real, undimmed *enabled* colors inside it —
+    /// this test is the regression guard directly on that wiring: the
+    /// scene must carry the marker pair, opacity must be the real
+    /// `DISABLED_CSS_ALPHA_FACTOR` (not a re-derived guess), and the
+    /// bracketed quad/text colors must be the enabled-look colors, not
+    /// the pre-dimmed ones `disabled_button_paints_dimmed_chrome_and_
+    /// registers_a_blocker` already covers for the opaque/no-layer path.
+    #[test]
+    fn disabled_button_over_a_transparent_backdrop_brackets_its_chrome_in_a_layer_at_enabled_colors(
+    ) {
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let empty_scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &empty_scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            // A genuinely transparent window backdrop (ADR 0006's own
+            // vibrancy case) and a renderer that can act on the marker —
+            // together, exactly `render_button`'s own `use_layer` gate
+            // (#558 vibrancy review round 8).
+            root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            supports_disabled_layers: true,
+            blend_space: BlendSpace::Linear,
+        };
+        let style = theme.button_style(ThemeButtonVariant::Default, ButtonSize::Default);
+
+        let core = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .disabled(true),
+        );
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let push_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("a disabled button over a transparent backdrop must push a layer");
+        let pop_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("every PushLayer must have a matching PopLayer");
+        assert!(
+            push_index < pop_index,
+            "PushLayer must precede its own PopLayer"
+        );
+
+        let Primitive::PushLayer(marker) = &out.scene.primitives[push_index] else {
+            unreachable!("checked above")
+        };
+        assert!(
+            (marker.opacity - DISABLED_CSS_ALPHA_FACTOR).abs() < f32::EPSILON,
+            "the layer's own opacity must be the real DISABLED_CSS_ALPHA_FACTOR \
+             constant, not a re-derived or hardcoded guess — got {}",
+            marker.opacity
+        );
+
+        let bracketed = &out.scene.primitives[push_index..=pop_index];
+        let fill = bracketed
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("the button's own fill quad must be inside the layer bracket");
+        let label = bracketed
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) => Some(t.style.color),
+                _ => None,
+            })
+            .expect("the button's own label text must be inside the layer bracket");
+        assert_eq!(
+            fill, style.idle_fill,
+            "inside the layer, the fill must be the real, undimmed enabled-look color — \
+             dimming is applied once, at PopLayer's own composite, not baked into this \
+             primitive"
+        );
+        assert_eq!(
+            label, style.idle_label,
+            "inside the layer, the label must be the real, undimmed enabled-look color"
+        );
+    }
+
+    /// #558 vibrancy review round 8: a disabled `TextField`'s value text
+    /// paints over its own fill, the same overlap-compounding shape as
+    /// `Button`'s fill/label — `render_text_field` gets the identical
+    /// `Scene::push_layer`/`pop_layer` treatment, gated the same way
+    /// (`ctx.supports_disabled_layers && backdrop.a < 1.0`), per the
+    /// user's own explicit decision to extend round 8's fix to `TextField`
+    /// too in this PR (see the PR description's own "Review round 8"
+    /// heading). The opacity carried on the marker is `DISABLED_ALPHA_FACTOR`
+    /// — `TextField`'s own long-standing disabled-dim factor (#245/#270),
+    /// distinct from `Button`'s `DISABLED_CSS_ALPHA_FACTOR` — proving the
+    /// marker threads the right one through, not a shared hardcoded value.
+    #[test]
+    fn disabled_text_field_over_a_transparent_backdrop_brackets_its_chrome_in_a_layer_at_enabled_colors(
+    ) {
+        let text_system = BitmapTextSystem::new();
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let empty_scroll_offsets = HashMap::new();
+        let options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme,
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &empty_scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: Some(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+            supports_disabled_layers: true,
+            blend_space: BlendSpace::Linear,
+        };
+        let enabled_style = theme.input_for_viewport_and_blend_space(
+            false,
+            800.0,
+            BlendSpace::Linear,
+            Color::rgba(0.0, 0.0, 0.0, 0.0),
+        );
+
+        let core =
+            CoreMikui::new().child(mikui_core::components::TextField::new("hello").disabled(true));
+        let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
+
+        let push_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushLayer(_)))
+            .expect("a disabled text field over a transparent backdrop must push a layer");
+        let pop_index = out
+            .scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopLayer))
+            .expect("every PushLayer must have a matching PopLayer");
+        assert!(push_index < pop_index);
+
+        let Primitive::PushLayer(marker) = &out.scene.primitives[push_index] else {
+            unreachable!("checked above")
+        };
+        assert!(
+            (marker.opacity - DISABLED_ALPHA_FACTOR).abs() < f32::EPSILON,
+            "the layer's own opacity must be TextField's own DISABLED_ALPHA_FACTOR \
+             constant, not Button's DISABLED_CSS_ALPHA_FACTOR or a hardcoded guess — \
+             got {}",
+            marker.opacity
+        );
+
+        let bracketed = &out.scene.primitives[push_index..=pop_index];
+        let fill = bracketed
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Quad(q) => Some(q.fill),
+                _ => None,
+            })
+            .expect("the field's own fill quad must be inside the layer bracket");
+        let value_text = bracketed
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) if t.content == "hello" => Some(t.style.color),
+                _ => None,
+            })
+            .expect("the field's own value text must be inside the layer bracket");
+        assert_eq!(
+            fill, enabled_style.fill,
+            "inside the layer, the fill must be the real, undimmed enabled-look color"
+        );
+        assert_eq!(
+            value_text, enabled_style.text_color,
+            "inside the layer, the value text must be the real, undimmed enabled-look color"
         );
     }
 
@@ -11254,6 +11652,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: Some(black),
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let core = CoreMikui::new().child(
@@ -11603,6 +12002,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         walk_app_tree(core.tree(), &registry, &options).expect("walk")
@@ -11776,6 +12176,7 @@ mod tests {
                     armed_node: None,
                     focused_node: None,
                     root_backdrop: None,
+                    supports_disabled_layers: false,
                     blend_space: BlendSpace::Linear,
                 };
                 let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
@@ -11941,6 +12342,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
 
@@ -12039,6 +12441,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
 
@@ -12098,6 +12501,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
 
@@ -12169,6 +12573,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         }
     }
@@ -12485,6 +12890,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
 

@@ -239,6 +239,17 @@ impl OffscreenRenderer {
         &self.view
     }
 
+    /// The backing texture itself (#558 vibrancy review round 8) — needed
+    /// alongside [`Self::view`] by anything that must address it as a
+    /// `copy_texture_to_texture` source, e.g.
+    /// [`crate::render::disabled_layer::DisabledLayerCompositor::composite`]'s
+    /// own GPU acceptance tests; `TextureView` alone can't address as a
+    /// copy source. Already carries `COPY_SRC` (see this struct's own
+    /// texture descriptor), so no change was needed there.
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
     /// `(width, height)` of the offscreen target, in texels.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)

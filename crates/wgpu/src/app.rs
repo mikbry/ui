@@ -1626,6 +1626,21 @@ impl WgpuApp {
                 // `WalkOptions::blend_space`'s own doc for why this is
                 // unconditional here, unlike `root_backdrop` above.
                 blend_space: BlendSpace::Linear,
+                // #558 vibrancy review round 8: only `self.state.is_some()`
+                // — a real winit window backed by `render::Renderer`, the
+                // one pipeline with the offscreen-texture machinery
+                // `render::disabled_layer::DisabledLayerCompositor` needs
+                // — may push a `Primitive::PushLayer`/`PopLayer` span. The
+                // host-embedding and windowless `capture_scene_rgba` modes
+                // (`self.state.is_none()`) paint through
+                // `render::embedded::EmbeddedRenderer` instead, which has
+                // no such capability — same reasoning `root_backdrop`
+                // above follows, and the same `not(wasm32)` split (wasm32
+                // never has a native `self.state` Renderer to begin with).
+                #[cfg(not(target_arch = "wasm32"))]
+                supports_disabled_layers: self.state.is_some(),
+                #[cfg(target_arch = "wasm32")]
+                supports_disabled_layers: false,
             };
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();

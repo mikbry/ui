@@ -136,6 +136,54 @@ pub struct Backdrop {
     pub tint: Color,
 }
 
+/// Open an offscreen-layer-compositing scope (#558 vibrancy review round
+/// 8): everything pushed after this, up to the matching
+/// [`Primitive::PopLayer`], paints into a transparent scratch layer
+/// instead of the live target; at the matching `PopLayer` that whole
+/// already-rendered layer composites over the real backdrop in one step
+/// — exactly what CSS `opacity` does to an element's own (opaque)
+/// subtree, and the fix the round-8 review's own design hint proposes
+/// for a disabled control's chrome, instead of baking a dimmed color into
+/// each overlapping primitive independently (which compounds coverage
+/// wherever two of them overlap — a disabled `Button`'s label over its
+/// own fill, a disabled `TextField`'s value text over its own fill — and
+/// double-counts the real backdrop whenever that backdrop is itself
+/// translucent, e.g. a vibrant window).
+///
+/// A marker, not a container (mirrors [`Primitive::PushClip`]/
+/// [`Primitive::PopClip`]'s own shape) — the primitives between the two
+/// markers are ordinary `Quad`/`Text`/etc. primitives at their real,
+/// *enabled*-looking colors, so they classify and tessellate through
+/// every existing path unchanged; only the render pipeline's own pass
+/// target is redirected for that span. Native-only: `render::embedded::
+/// EmbeddedRenderer` has no offscreen-texture/frame-sampling capability
+/// to run this with, so it treats both markers as a no-op and draws the
+/// primitives between them directly, at their enabled look, with no
+/// dimming applied — callers must not push this pair for a scene an
+/// `EmbeddedRenderer`-backed host will draw; see
+/// `crate::walker::WalkOptions::supports_disabled_layers`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DisabledLayerMarker {
+    /// The layer's own bounding rect, logical-pixel scene space like
+    /// every other geometry value here (ADR 0006 §"Viewport units
+    /// contract") — what [`Primitive::PopLayer`]'s composite draw is
+    /// scissored to (intersected with whatever clip scope is already
+    /// active, same rule [`Primitive::PushClip`] follows). Must contain
+    /// every primitive pushed between the two markers; a primitive
+    /// painting outside it is clipped away by the composite step even
+    /// though it drew into the scratch layer fine.
+    pub rect: Rect,
+    /// The CSS group-opacity factor this layer's children are dimmed by
+    /// at composite time — carried per-call rather than a single shared
+    /// renderer-side constant, since different disabled controls author
+    /// different factors (e.g. a disabled `Button`'s own
+    /// `DISABLED_CSS_ALPHA_FACTOR`, `0.5`, vs. a disabled `TextField`'s
+    /// own `DISABLED_ALPHA_FACTOR`, `0.45`) — baking one in at the
+    /// render-pipeline level would silently apply the wrong factor to
+    /// whichever caller didn't happen to match it.
+    pub opacity: f32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stroke {
     pub color: Color,
@@ -310,6 +358,14 @@ pub enum Primitive {
     PushTransform(NodeTransform),
     /// End the most recently opened [`Primitive::PushTransform`] scope.
     PopTransform,
+    /// Open an offscreen-layer-compositing scope (#558 vibrancy review
+    /// round 8). See [`DisabledLayerMarker`]'s own doc for the full
+    /// contract.
+    PushLayer(DisabledLayerMarker),
+    /// Close the most recently opened [`Primitive::PushLayer`] scope,
+    /// compositing everything painted since over the real backdrop at
+    /// group opacity. See [`DisabledLayerMarker`]'s own doc.
+    PopLayer,
 }
 
 /// The local (not yet composed with an ancestor's) rotation/scale/opacity a
@@ -1276,6 +1332,19 @@ impl Scene {
     /// Close the most recently opened [`Scene::push_transform`] scope.
     pub fn pop_transform(&mut self) {
         self.push(Primitive::PopTransform);
+    }
+
+    /// Open an offscreen-layer-compositing scope (#558 vibrancy review
+    /// round 8): see [`Primitive::PushLayer`]/[`DisabledLayerMarker`].
+    /// `opacity` is the CSS group-opacity factor this layer's children
+    /// are dimmed by.
+    pub fn push_layer(&mut self, rect: Rect, opacity: f32) {
+        self.push(Primitive::PushLayer(DisabledLayerMarker { rect, opacity }));
+    }
+
+    /// Close the most recently opened [`Scene::push_layer`] scope.
+    pub fn pop_layer(&mut self) {
+        self.push(Primitive::PopLayer);
     }
 
     pub fn shadow(&mut self, shadow: Shadow) {
