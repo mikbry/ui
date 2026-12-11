@@ -522,6 +522,15 @@ pub(crate) fn install_menu_bar(menu_bar: &MenuBar) {
     // menu), so a check living there has no way to tell "this is a
     // real top-level menu" from "this is some nested submenu that
     // happens to share the title".
+    //
+    // And when the *new* menu bar has no top-level "Window" menu at
+    // all, any previous registration's items must be cleared —
+    // `setMainMenu:` only swaps out `mainMenu` itself, it has no idea
+    // `windowsMenu` was ever pointed at part of the menu it just
+    // replaced, so without the `else` below a caller that installs
+    // `[App, Window]` and later replaces it with `[App, Tools]` would
+    // leave AppKit's Window menu, and its still-live, now-orphaned
+    // items, stuck reachable through the old reference.
     if let Some(index) = menu_bar
         .menus
         .iter()
@@ -532,6 +541,23 @@ pub(crate) fn install_menu_bar(menu_bar: &MenuBar) {
         let submenu: Id = unsafe { send0(item, sel("submenu")) };
         unsafe {
             send1::<Id, ()>(app, sel("setWindowsMenu:"), submenu);
+        }
+    } else {
+        // Empirically verified against real AppKit, not just inferred
+        // from docs: `-setWindowsMenu:` is a one-shot setter —
+        // `-setWindowsMenu:nil`, and in fact any further
+        // `-setWindowsMenu:` call at all, is silently ignored once
+        // `windowsMenu` already holds a real menu, no matter what's
+        // passed. So instead of fighting that, empty the *old* menu's
+        // own item list directly: `windowsMenu` keeps pointing at the
+        // same (now harmless, item-less) `NSMenu` instance, but
+        // nothing from the previous "Window" menu — the actual risk
+        // this guards against — stays reachable through it.
+        let old_windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
+        if !old_windows_menu.is_null() {
+            unsafe {
+                send0::<()>(old_windows_menu, sel("removeAllItems"));
+            }
         }
     }
 }
@@ -666,6 +692,23 @@ pub fn __debug_windows_menu_is_none() -> bool {
     let app = shared_application();
     let windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
     windows_menu.is_null()
+}
+
+/// `0` whether `windowsMenu` is literally null (never set — see
+/// [`__debug_windows_menu_is_none`]) or a real, but item-less, `NSMenu`
+/// (the only way `install_menu_bar` can detach a *previous*
+/// registration's items — see its own doc for why `setWindowsMenu:nil`
+/// doesn't do that once `windowsMenu` already holds a real menu).
+#[doc(hidden)]
+pub fn __debug_windows_menu_item_count() -> isize {
+    assert_main_thread();
+    let app = shared_application();
+    let windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
+    if windows_menu.is_null() {
+        return 0;
+    }
+    let count: NSInteger = unsafe { send0(windows_menu, sel("numberOfItems")) };
+    count as isize
 }
 
 #[doc(hidden)]

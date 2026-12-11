@@ -79,6 +79,7 @@ pub use macos::{
     __debug_top_level_menu_delegate_is_shared_target, __debug_top_level_menu_titles,
     __debug_trigger_status_item_menu, __debug_trigger_top_level_submenu_item,
     __debug_windows_menu_is_none, __debug_windows_menu_is_top_level_submenu,
+    __debug_windows_menu_item_count,
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -94,7 +95,15 @@ use stub as platform;
 /// A top-level [`Menu`] titled exactly `"Window"` additionally becomes
 /// the real `NSApplication`'s "Windows" menu (`setWindowsMenu:`), so
 /// macOS auto-populates it with the live open-window list — see
-/// [`MenuBar::windows_menu`].
+/// [`MenuBar::windows_menu`]. Replacing a menu bar that had one with a
+/// `menu_bar` that doesn't empties the *previous* "Window" menu's
+/// items rather than literally clearing `NSApplication.windowsMenu`
+/// back to nil: real AppKit (confirmed empirically, not from any
+/// documented behavior) ignores every further `setWindowsMenu:` call,
+/// nil included, once that property already holds a real menu — so
+/// nothing from the old menu stays reachable through it, even though
+/// the property itself keeps pointing at that same, now-empty,
+/// `NSMenu` instance.
 ///
 /// A documented no-op on every non-macOS target.
 ///

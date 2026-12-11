@@ -124,6 +124,35 @@ fn main() {
         "triggering \"File > New\" (tag 1) must deliver exactly that id"
     );
 
+    // --- Regression: replacing a menu bar that HAD a top-level
+    // "Window" menu with one that doesn't must leave
+    // NSApplication.windowsMenu with no items — specifically, nothing
+    // from the old "Window" menu's own tag-3 item stays reachable
+    // through it. `bar` above already installed a real "Window" menu
+    // and confirmed windowsMenu points at it, so this is a genuine
+    // replace-and-clear, not just "never set in the first place".
+    //
+    // NB: `windowsMenu` itself does NOT become null here — real AppKit
+    // (verified empirically against it, this isn't from any doc)
+    // ignores every `setWindowsMenu:` call, nil included, once it
+    // already holds a real menu. `install_menu_bar` works around that
+    // by emptying the *old* menu's own items instead of trying to
+    // detach it, which is why the check below is an item count, not
+    // `__debug_windows_menu_is_none` (that helper is for "never set in
+    // the first place", exercised above, not "cleared after a
+    // replacement").
+    let replacement_without_window =
+        MenuBar::new().menu(Menu::new("Tools").item(MenuItem::new(200, "Options")));
+    check!(
+        replacement_without_window.windows_menu().is_none(),
+        "the replacement model has no top-level \"Window\" menu at all"
+    );
+    mikui_native::install_menu_bar(&replacement_without_window);
+    check!(
+        mikui_native::__debug_windows_menu_item_count() == 0,
+        "replacing a \"Window\"-having menu bar with one that lacks it must empty windowsMenu"
+    );
+
     // --- Status item: install, verify, trigger, then drop/remove ------
     let status = StatusItem::new()
         .title("42%")
