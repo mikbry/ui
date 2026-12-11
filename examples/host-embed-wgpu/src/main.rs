@@ -172,7 +172,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
-    event::{ElementState, KeyEvent, WindowEvent},
+    event::{ElementState, KeyEvent, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{Key as WinitKey, KeyCode, NamedKey, PhysicalKey},
     window::{Window, WindowId},
@@ -1307,6 +1307,66 @@ impl ComposedDemo {
         self.kind = self.kind.next();
         self.open();
     }
+
+    /// Replaces the stack entry's placeholder zero-size `rect` from
+    /// [`Self::open`] with the panel's real, painted bounds — the same
+    /// "a host recentering an overlay's panel updates its stack entry in
+    /// place" mechanic
+    /// [`mikui_core::overlay::OverlayStack::set_top_rect`]'s own doc
+    /// describes for `InputRouter::update_top_modal_panel_rect`. Without
+    /// this, [`Self::dismiss_on_outside_press`] always sees a rect with
+    /// zero area, so *every* press reads as "outside" — including one
+    /// squarely inside the visible panel. The caller (`HostApp`) computes
+    /// the real rect with the exact same [`render_composed_menu_demo`]
+    /// layout math that paints it, so the two can never drift apart.
+    fn sync_rect(&mut self, rect: mikui_core::geometry::Rect) {
+        self.stack.set_top_rect(rect);
+    }
+
+    /// Pops and closes this demo's one entry if `point` (logical window
+    /// coordinates) lands outside its panel — [`OverlayStack::
+    /// outside_press_dismisses`], called directly rather than through
+    /// `InputRouter` (ADR 0012: this host owns input, it has no router),
+    /// the same way [`OverlayBinding::handle_key`]'s own Escape branch
+    /// pops `stack` and closes `menu` directly on a dismissal decision.
+    /// `hit: None` — this demo never registers any `owned` controls (see
+    /// [`Self::open`]'s `vec![]`), so there's nothing a press could land
+    /// on that `outside_press_dismisses` would need to exempt. No-op,
+    /// returns `false`, while nothing is open.
+    fn dismiss_on_outside_press(&mut self, point: mikui_core::geometry::Point) -> bool {
+        if !self.is_open() || !self.stack.outside_press_dismisses(point, None) {
+            return false;
+        }
+        self.stack.pop();
+        self.close_menu();
+        true
+    }
+
+    /// Pops and closes this demo's one entry on the whole window losing
+    /// focus — the same `focus_loss` dismissal leg `mikui-wgpu`'s
+    /// `InputRouter::route_focus_lost` wires for its own backend, called
+    /// directly for the same ADR-0012 reason
+    /// [`Self::dismiss_on_outside_press`] is. `None`: the
+    /// window itself lost focus, not a shift to some other *known*
+    /// control — the one meaning available to a host with no tree of its
+    /// own to report a more specific target. No-op, returns `false`,
+    /// while nothing is open.
+    fn dismiss_on_focus_lost(&mut self) -> bool {
+        if !self.is_open() || !self.stack.focus_loss_dismisses(None) {
+            return false;
+        }
+        self.stack.pop();
+        self.close_menu();
+        true
+    }
+
+    fn close_menu(&mut self) {
+        match &mut self.menu {
+            ComposedMenuState::Dropdown(m) => m.close(),
+            ComposedMenuState::Select(m) => m.close(),
+            ComposedMenuState::Combobox(m) => m.close(),
+        }
+    }
 }
 
 /// Every piece of per-frame HUD state the host owns across frames — the
@@ -1454,15 +1514,22 @@ fn draw_base_hud(
     }
 }
 
-/// Paints whichever of the three #271 composed menus
-/// [`ComposedDemo`] currently holds, anchored above the base HUD's own
-/// hint label via [`place_anchored`] — a host-supplied screen point, the
-/// other of `place_anchored`'s two anchor kinds from the trigger-element
-/// rect `mikui-wgpu`'s own popover/tooltip callers use (ported from
-/// `tooltip_rect`, see the `overlay` module doc). Content size is
-/// estimated from `menu_rows`' own row-height formula so the placement
-/// decision (which side actually fits) matches what gets painted.
-fn render_composed_menu_demo(scene: &mut Scene, viewport: Size, hud: &HudState, theme: &WgpuTheme) {
+/// The composed-menu panel's own real bounds — anchored above the base
+/// HUD's own hint label via [`place_anchored`] — a host-supplied screen
+/// point, the other of `place_anchored`'s two anchor kinds from the
+/// trigger-element rect `mikui-wgpu`'s own popover/tooltip callers use
+/// (ported from `tooltip_rect`, see the `overlay` module doc). Content
+/// size is estimated from `menu_rows`' own row-height formula so the
+/// placement decision (which side actually fits) matches what gets
+/// painted. Shared between [`render_composed_menu_demo`] (so painting
+/// never computes a different rect than the one registered below) and
+/// `HostApp`'s own sync points, which feed it straight into
+/// [`ComposedDemo::sync_rect`] — the fix for the #271 PR review's
+/// "registers a zero-sized rectangle, never updated" finding (round 2):
+/// a pointer press can only tell an "outside" click from an interior one
+/// against the panel's *actual* painted area, not the placeholder
+/// `open()` pushes before this is ever computed.
+fn composed_menu_rect(viewport: Size, hud: &HudState, theme: &WgpuTheme) -> Rect {
     const PANEL_WIDTH: f32 = 220.0;
 
     let row_height = theme.body_style().line_height_px + 8.0;
@@ -1489,13 +1556,19 @@ fn render_composed_menu_demo(scene: &mut Scene, viewport: Size, hud: &HudState, 
         24.0 + PANEL_WIDTH / 2.0,
         (viewport.height - 40.0).max(0.0),
     )));
-    let rect = from_core_rect(place_anchored(
+    from_core_rect(place_anchored(
         anchor,
         to_core_size(content_size),
         Side::Top,
         8.0,
         to_core_size(viewport),
-    ));
+    ))
+}
+
+/// Paints whichever of the three #271 composed menus [`ComposedDemo`]
+/// currently holds, at the exact rect [`composed_menu_rect`] computes.
+fn render_composed_menu_demo(scene: &mut Scene, viewport: Size, hud: &HudState, theme: &WgpuTheme) {
+    let rect = composed_menu_rect(viewport, hud, theme);
 
     let title_style = theme.text_style(TextVariant::Muted);
     let title_rect = Rect::new(
@@ -1530,6 +1603,10 @@ fn from_core_rect(rect: mikui_core::geometry::Rect) -> Rect {
         Point::new(rect.origin.x, rect.origin.y),
         Size::new(rect.size.width, rect.size.height),
     )
+}
+
+fn to_core_rect(rect: Rect) -> mikui_core::geometry::Rect {
+    mikui_core::geometry::Rect::new(to_core_point(rect.origin), to_core_size(rect.size))
 }
 
 /// The pause menu's rows: a highlight behind [`MenuList::is_selected`]'s
@@ -1805,6 +1882,13 @@ struct HostApp {
     start: Instant,
     last_toast_at: f32,
     toast_cycle: usize,
+    /// Latest `CursorMoved` position, in logical window coordinates —
+    /// `None` until the first move this window ever receives. Backs
+    /// [`Self::on_primary_press`]: a `MouseInput` press needs
+    /// *somewhere* to test against `OverlayStack::
+    /// outside_press_dismisses`, and winit reports a button press with
+    /// no position of its own.
+    cursor_pos: Option<Point>,
 }
 
 impl HostApp {
@@ -1834,7 +1918,66 @@ impl HostApp {
             // rather than only after one full interval of silence.
             last_toast_at: -TOAST_INTERVAL_SECS,
             toast_cycle: 0,
+            cursor_pos: None,
         }
+    }
+
+    /// Re-registers the composed demo's stack-entry rect against its
+    /// current real, painted bounds — see [`composed_menu_rect`]'s own
+    /// doc for why this must run anywhere that rect could change: right
+    /// after opening or cycling kind (both change row count, hence
+    /// height) and on every resize (the anchor point depends on
+    /// `viewport`). A no-op call while closed is harmless —
+    /// `ComposedDemo::sync_rect` only ever touches the top stack entry,
+    /// and there isn't one.
+    fn sync_composed_rect(&mut self) {
+        if !self.hud.composed.is_open() {
+            return;
+        }
+        let rect = composed_menu_rect(self.viewport, &self.hud, &self.theme);
+        self.hud.composed.sync_rect(to_core_rect(rect));
+    }
+
+    /// `WindowEvent::CursorMoved`'s own handling, pulled out of
+    /// `window_event` so it's callable (and testable) with no
+    /// `ActiveEventLoop`/live window. `position` is already converted to
+    /// logical window coordinates by the caller.
+    fn on_cursor_moved(&mut self, position: Point) {
+        self.cursor_pos = Some(position);
+    }
+
+    /// The composed demo's outside-press dismissal leg (#271 PR review:
+    /// "the window handler ignores mouse ... events" — this is that
+    /// handler) — `OverlayStack::outside_press_dismisses`, called
+    /// directly the same way `handle_key` already calls `stack.pop()`
+    /// directly for Escape, since this host has no `InputRouter` to do
+    /// it for it (ADR 0012). Re-syncs the rect first, not just on open/
+    /// cycle/resize: a Combobox's `row_count` shrinks and grows as its
+    /// query filters rows (`ComposedMenuState::row_count`), which moves
+    /// the `Side::Top`-anchored panel's `origin.y` on every keystroke —
+    /// syncing right here, on the one path that actually reads the rect,
+    /// means every other sync point is a (still worth keeping, cheaper
+    /// than debugging why a stale one briefly existed) optimization, not
+    /// what dismissal correctness depends on. No known cursor position
+    /// yet (the very first event this window ever sees could be a press
+    /// before any move) — nothing to test the press against, so skip
+    /// rather than guess.
+    fn on_primary_press(&mut self) {
+        self.sync_composed_rect();
+        if let Some(point) = self.cursor_pos {
+            self.hud
+                .composed
+                .dismiss_on_outside_press(to_core_point(point));
+        }
+    }
+
+    /// The composed demo's focus-loss dismissal leg (#271 PR review:
+    /// "the window handler ignores ... focus-loss events" — this is that
+    /// handler) — same ADR-0012 reason [`Self::on_primary_press`] calls
+    /// `OverlayStack`'s own dismissal check directly rather than through
+    /// a router.
+    fn on_focus_lost(&mut self) {
+        self.hud.composed.dismiss_on_focus_lost();
     }
 
     /// Host-owned keyboard routing (ADR 0012: the host, not mikui, owns
@@ -1853,6 +1996,7 @@ impl HostApp {
         if self.hud.composed.is_open() {
             if event.physical_key == PhysicalKey::Code(KeyCode::Tab) {
                 self.hud.composed.cycle();
+                self.sync_composed_rect();
                 return;
             }
             // Beyond nav/confirm/dismiss, also forward typed characters and
@@ -1887,6 +2031,7 @@ impl HostApp {
                     self.hud.overlay = OverlayState::Open;
                 } else if event.physical_key == PhysicalKey::Code(KeyCode::KeyC) {
                     self.hud.composed.open();
+                    self.sync_composed_rect();
                 }
             }
             OverlayState::Open => match &event.logical_key {
@@ -1982,12 +2127,34 @@ impl ApplicationHandler for HostApp {
                     .map(|window| window.scale_factor())
                     .unwrap_or(1.0);
                 self.viewport = logical_viewport(size, scale);
+                // The anchor point `composed_menu_rect` places the panel
+                // against depends on `viewport` — re-register it so a
+                // resize while the composed demo is open can't leave a
+                // stale rect behind for the next outside-press check.
+                self.sync_composed_rect();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed && !event.repeat {
                     self.handle_key(&event, event_loop);
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = self
+                    .window
+                    .as_ref()
+                    .map(|window| window.scale_factor())
+                    .unwrap_or(1.0) as f32;
+                self.on_cursor_moved(Point::new(
+                    position.x as f32 / scale,
+                    position.y as f32 / scale,
+                ));
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => self.on_primary_press(),
+            WindowEvent::Focused(false) => self.on_focus_lost(),
             WindowEvent::RedrawRequested => {
                 let elapsed = self.start.elapsed().as_secs_f32();
                 // #263: `cpu_update_ms` times only the pure-CPU scene-build
@@ -2302,6 +2469,218 @@ mod tests {
         demo.open();
         assert!(demo.is_open());
         assert_eq!(demo.stack.len(), 1, "open() must push exactly one entry");
+    }
+
+    // ---- outside-press/focus-loss dismissal for the composed demo ----
+
+    fn some_rect() -> mikui_core::geometry::Rect {
+        mikui_core::geometry::Rect::new(
+            mikui_core::geometry::Point::new(100.0, 100.0),
+            mikui_core::geometry::Size::new(220.0, 160.0),
+        )
+    }
+
+    #[test]
+    fn composed_demo_sync_rect_replaces_the_placeholder() {
+        let mut demo = ComposedDemo::new();
+        demo.open();
+        demo.sync_rect(some_rect());
+        assert_eq!(demo.stack.top_rect(), Some(some_rect()));
+    }
+
+    #[test]
+    fn composed_demo_dismiss_on_outside_press_closes_for_a_point_outside_the_synced_rect() {
+        let mut demo = ComposedDemo::new();
+        demo.open();
+        demo.sync_rect(some_rect());
+        let outside = mikui_core::geometry::Point::new(0.0, 0.0);
+        assert!(demo.dismiss_on_outside_press(outside));
+        assert!(!demo.is_open());
+        assert_eq!(demo.stack.len(), 0);
+    }
+
+    #[test]
+    fn composed_demo_dismiss_on_outside_press_leaves_it_open_for_a_point_inside_the_synced_rect() {
+        let mut demo = ComposedDemo::new();
+        demo.open();
+        demo.sync_rect(some_rect());
+        let inside = mikui_core::geometry::Point::new(150.0, 150.0);
+        assert!(!demo.dismiss_on_outside_press(inside));
+        assert!(demo.is_open());
+        assert_eq!(demo.stack.len(), 1);
+    }
+
+    #[test]
+    fn composed_demo_dismiss_on_outside_press_is_a_no_op_while_closed() {
+        let mut demo = ComposedDemo::new();
+        assert!(!demo.dismiss_on_outside_press(mikui_core::geometry::Point::new(0.0, 0.0)));
+    }
+
+    #[test]
+    fn composed_demo_dismiss_on_focus_lost_closes_the_open_entry() {
+        let mut demo = ComposedDemo::new();
+        demo.open();
+        demo.sync_rect(some_rect());
+        assert!(demo.dismiss_on_focus_lost());
+        assert!(!demo.is_open());
+        assert_eq!(demo.stack.len(), 0);
+    }
+
+    #[test]
+    fn composed_demo_dismiss_on_focus_lost_is_a_no_op_while_closed() {
+        let mut demo = ComposedDemo::new();
+        assert!(!demo.dismiss_on_focus_lost());
+    }
+
+    #[test]
+    fn host_app_sync_composed_rect_registers_the_real_painted_panel_rect() {
+        // The actual integration the review asked for: `HostApp` must
+        // register the *same* rect `render_composed_menu_demo` paints,
+        // not a stale placeholder, so a real outside-press is judged
+        // against where the panel genuinely is on screen.
+        let mut app = HostApp::new();
+        app.hud.composed.open();
+        app.sync_composed_rect();
+
+        let expected = composed_menu_rect(app.viewport, &app.hud, &app.theme);
+        assert_eq!(
+            app.hud.composed.stack.top_rect(),
+            Some(to_core_rect(expected))
+        );
+        assert!(
+            expected.size.width > 0.0 && expected.size.height > 0.0,
+            "the registered rect must have real area, not the open()-time \
+             zero-size placeholder, got {expected:?}"
+        );
+    }
+
+    #[test]
+    fn host_app_sync_composed_rect_is_a_no_op_while_closed() {
+        let mut app = HostApp::new();
+        app.sync_composed_rect();
+        assert_eq!(app.hud.composed.stack.top_rect(), None);
+    }
+
+    // ---- `HostApp`'s own window-event handlers (`on_cursor_moved`/
+    // `on_primary_press`/`on_focus_lost`) — the actual fix for "the
+    // window handler ignores mouse and focus-loss events": these are
+    // that handler, exercised end to end against a real `HostApp`,
+    // not just the lower-level `ComposedDemo` methods they call. ----
+
+    #[test]
+    fn host_app_primary_press_outside_the_real_panel_dismisses_the_composed_demo() {
+        let mut app = HostApp::new();
+        app.hud.composed.open();
+        app.sync_composed_rect();
+        let rect = composed_menu_rect(app.viewport, &app.hud, &app.theme);
+
+        app.on_cursor_moved(Point::new(rect.origin.x - 10.0, rect.origin.y - 10.0));
+        app.on_primary_press();
+
+        assert!(!app.hud.composed.is_open());
+    }
+
+    #[test]
+    fn host_app_primary_press_inside_the_real_panel_leaves_the_composed_demo_open() {
+        let mut app = HostApp::new();
+        app.hud.composed.open();
+        app.sync_composed_rect();
+        let rect = composed_menu_rect(app.viewport, &app.hud, &app.theme);
+
+        app.on_cursor_moved(Point::new(
+            rect.origin.x + rect.size.width * 0.5,
+            rect.origin.y + rect.size.height * 0.5,
+        ));
+        app.on_primary_press();
+
+        assert!(app.hud.composed.is_open());
+    }
+
+    #[test]
+    fn host_app_primary_press_with_no_known_cursor_position_is_a_no_op() {
+        let mut app = HostApp::new();
+        app.hud.composed.open();
+        app.sync_composed_rect();
+        assert_eq!(app.cursor_pos, None, "no CursorMoved has been seen yet");
+
+        app.on_primary_press();
+
+        assert!(
+            app.hud.composed.is_open(),
+            "a press with nothing to test against must not guess and dismiss"
+        );
+    }
+
+    #[test]
+    fn host_app_focus_lost_dismisses_the_composed_demo() {
+        let mut app = HostApp::new();
+        app.hud.composed.open();
+        app.sync_composed_rect();
+
+        app.on_focus_lost();
+
+        assert!(!app.hud.composed.is_open());
+    }
+
+    #[test]
+    fn host_app_primary_press_resyncs_the_rect_first_so_a_combobox_query_cant_leave_it_stale() {
+        // #271 PR review follow-up: `composed_menu_rect`'s height (hence,
+        // anchored `Side::Top`, its `origin.y`) depends on
+        // `ComposedMenuState::row_count`, which for a `Combobox` shrinks
+        // and grows as its query filters rows — on every keystroke, not
+        // just on open/cycle/resize. If `on_primary_press` judged a press
+        // against whatever rect was last registered instead of
+        // re-syncing first, a query cleared back to the full list (more
+        // rows, taller panel, smaller `origin.y`) after a narrower sync
+        // would leave a stale, shorter rect behind — reading a press on
+        // the real panel's own now-visible top rows as "outside" it.
+        let mut app = HostApp::new();
+        app.hud.composed.kind = ComposedMenuKind::Combobox;
+        app.hud.composed.open();
+        app.hud
+            .composed
+            .handle_key(mikui_core::input::Key::Char('b'));
+        assert_eq!(
+            app.hud.composed.menu.row_count(),
+            1,
+            "only \"Bravo\" matches \"b\""
+        );
+        let narrow_rect = composed_menu_rect(app.viewport, &app.hud, &app.theme);
+        app.sync_composed_rect();
+        assert_eq!(
+            app.hud.composed.stack.top_rect(),
+            Some(to_core_rect(narrow_rect))
+        );
+
+        app.hud
+            .composed
+            .handle_key(mikui_core::input::Key::Backspace);
+        let full_rect = composed_menu_rect(app.viewport, &app.hud, &app.theme);
+        assert!(
+            full_rect.size.height > narrow_rect.size.height,
+            "the full, unfiltered list must be taller than the one-match \
+             filtered view, got full={full_rect:?} narrow={narrow_rect:?}"
+        );
+        // Still inside the real, current (full-list) panel, but above
+        // the stale narrow rect's own top edge — the exact point a
+        // stale-rect bug would misjudge as "outside".
+        let point_only_in_the_full_rect =
+            Point::new(full_rect.origin.x + 10.0, full_rect.origin.y + 2.0);
+
+        app.on_cursor_moved(point_only_in_the_full_rect);
+        app.on_primary_press();
+
+        assert!(
+            app.hud.composed.is_open(),
+            "a press inside the real, current panel must not dismiss it \
+             just because an earlier, narrower sync is stale"
+        );
+        assert_eq!(
+            app.hud.composed.stack.top_rect(),
+            Some(to_core_rect(full_rect)),
+            "on_primary_press must leave the stack's rect re-synced to \
+             the current panel, not the stale one it started with"
+        );
     }
 
     #[test]

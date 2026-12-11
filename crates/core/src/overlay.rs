@@ -424,17 +424,32 @@ pub trait OverlayMenu {
 /// What handling one key decided, from [`OverlayBinding::handle_key`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyOutcome {
-    /// Whether this key belonged to the overlay. `false` only means
-    /// "Escape, but it wasn't actually this entry's turn" — every other
-    /// key this method sees is already known to belong to an open menu.
+    /// Whether this key belonged to the overlay. `false` means either
+    /// "Escape, but it wasn't actually this entry's turn" or "Tab, and
+    /// this entry doesn't dismiss on focus loss" — every other key this
+    /// method sees is already known to belong to an open menu. Tab that
+    /// *does* dismiss is the one exception in the other direction: it
+    /// reports `false` even though it belonged to this entry, so the
+    /// caller's own native Tab-focus-traversal still runs immediately
+    /// afterward instead of being swallowed (see [`OverlayBinding::
+    /// handle_key`]'s own Tab branch).
     pub consumed: bool,
     /// `Some(index)` the one time this key caused the menu to confirm and
     /// close on its own (an activation key — see
     /// [`crate::input::Key::is_activation`] — that closed it); `None`
-    /// otherwise, including on Escape, which never fires anything.
+    /// otherwise, including on Escape and Tab, neither of which ever
+    /// fires anything.
     pub confirmed: Option<usize>,
     /// The trigger to refocus, the one time this key closed the overlay
-    /// (Escape or a confirm); `None` on every key that leaves it open.
+    /// (Escape, Tab, or a confirm); `None` on every key that leaves it
+    /// open. A caller refocuses this node itself — moving the host's own
+    /// keyboard focus there — rather than relying on the key that closed
+    /// the overlay to land it there on its own; on Tab specifically,
+    /// that refocus must land *before* the key is allowed to reach the
+    /// host's native focus traversal (`consumed: false` above), so that
+    /// traversal's own "next focusable after the current one" starts
+    /// counting from the trigger, not from wherever focus was inside the
+    /// now-closed menu.
     pub refocus: Option<NodeId>,
 }
 
@@ -444,9 +459,11 @@ pub struct KeyOutcome {
 /// and `mikui-web`'s own per-backend `OverlayBinding`s used to hand-roll
 /// separately, now shared. `mikui-wgpu`'s own `components::OverlayBinding`
 /// stays its own type (it syncs against `InputRouter`, which makes
-/// dismissal decisions on its own between events — Escape, an outside
-/// press, a non-modal Tab boundary — that this simpler, caller-drives-
-/// everything shape has no equivalent of) but still reuses
+/// dismissal decisions on its own between events — an outside press in
+/// particular — that this simpler, caller-drives-everything shape has no
+/// equivalent of; Escape and a non-modal Tab boundary, the other two,
+/// this shape's own [`Self::handle_key`] now decides directly) but still
+/// reuses
 /// [`OverlayMenu`]/[`KeyOutcome`]'s own "forward a key, detect a
 /// confirm-driven close" half (see that type's `confirm_key`).
 pub struct OverlayBinding {
@@ -483,11 +500,16 @@ impl OverlayBinding {
     /// sync with whatever it decides: Escape pops `stack`'s entry — but
     /// only when [`OverlayStack::escape_target`] says it's actually this
     /// entry's turn, the same "only the topmost entry is live" invariant
-    /// every other dismissal path relies on — and closes `menu`; any
-    /// other key that makes `menu` confirm and close on its own pops the
-    /// now-stale `stack` entry to match. Does **not** handle *opening* —
-    /// that's the caller's own trigger-button concern, outside this
-    /// contract (#601) — call [`Self::open`] for that first.
+    /// every other dismissal path relies on — and closes `menu`; Tab,
+    /// likewise, pops and closes when [`OverlayStack::
+    /// focus_loss_dismisses`] says this entry doesn't trap it, but
+    /// leaves the key itself unconsumed (see [`KeyOutcome::consumed`])
+    /// so the caller's own native Tab-focus-traversal, starting from the
+    /// refocused trigger, runs right after; any other key that makes
+    /// `menu` confirm and close on its own pops the now-stale `stack`
+    /// entry to match. Does **not** handle *opening* — that's the
+    /// caller's own trigger-button concern, outside this contract
+    /// (#601) — call [`Self::open`] for that first.
     pub fn handle_key(
         &self,
         stack: &mut OverlayStack,
@@ -526,6 +548,50 @@ impl OverlayBinding {
                 consumed: true,
                 confirmed: None,
                 refocus: refocus.or(Some(self.trigger)),
+            };
+        }
+
+        if matches!(key, Key::Tab) {
+            // A non-modal entry doesn't trap Tab the way a dialog's own
+            // Tab focus trap does — it dismisses instead, the same
+            // `focus_loss`-dismissal leg `InputRouter::decide_tab_press`
+            // already implements for the wgpu backend. Without this
+            // branch, Tab fell all the way through to `confirm_key`,
+            // which forwards it into `menu.handle_key_down("Tab")` —
+            // ignored by every
+            // composed menu, so `menu.is_open()` stays true and this
+            // returned `consumed: true` with the menu still open: an
+            // open Dropdown that traps Tab forever, since a caller
+            // honoring `consumed` never lets its own native Tab-focus-
+            // traversal run either.
+            //
+            // `focus_loss_dismisses(None)` — not `escape_target`'s
+            // `Some(self.node)` shape — is the right check: Tab leaving
+            // this entry is "focus moved to parts unknown" exactly like
+            // window focus loss, not a targeted dismissal of one
+            // specific entry, so it's this entry's own `focus_loss` flag
+            // that decides, same predicate `route_focus_lost` uses.
+            if stack.focus_loss_dismisses(None) {
+                let refocus = stack.pop().and_then(|entry| entry.trigger);
+                menu.close();
+                // Deliberately NOT consumed, unlike every other key this
+                // method handles: the whole point is to let the host's
+                // own native Tab-focus-traversal continue immediately
+                // after this entry closes, rather than swallowing the
+                // key and leaving focus nowhere.
+                return KeyOutcome {
+                    consumed: false,
+                    confirmed: None,
+                    refocus: refocus.or(Some(self.trigger)),
+                };
+            }
+            // Opted out of focus-loss dismissal (not reachable through
+            // `Self::open`) — same "consumed, no reaction" shape as the
+            // Escape branch above.
+            return KeyOutcome {
+                consumed: true,
+                confirmed: None,
+                refocus: None,
             };
         }
 

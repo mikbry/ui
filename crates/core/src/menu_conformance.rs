@@ -17,9 +17,13 @@
 //! previous highlight on a *different* item than the fixture's default,
 //! so a restart-to-0 bug can't hide behind "it happened to land there
 //! anyway"), and `Escape` closing without firing, also returning focus to
-//! the trigger. Every key in the script must be consumed — a composed
-//! menu that lets any of these reach the host's own input is exactly the
-//! bug class #271's acceptance criteria exist to catch.
+//! the trigger. Every key but the last must be consumed — a composed
+//! menu that lets any of *those* reach the host's own input is exactly
+//! the bug class #271's acceptance criteria exist to catch. The script
+//! ends by reopening and pressing `Tab`: a non-modal entry doesn't trap
+//! Tab the way a dialog's own Tab focus trap does, so this one key must
+//! close the menu *without* being consumed, letting the host's own
+//! native Tab-focus-traversal run immediately afterward.
 //!
 //! This is deliberately *not* `#[cfg(test)]`: a `cfg(test)` item is
 //! invisible outside the crate that declares it, and each backend's own
@@ -182,6 +186,38 @@ pub fn run_menu_conformance(harness: &mut impl MenuHarness) {
         o.focus,
         MenuFocus::Trigger,
         "step 7: expected focus back on the trigger after Escape, got {o:?}"
+    );
+
+    harness.press(Key::Enter);
+    let o = harness.observe();
+    assert!(
+        o.open,
+        "step 8 (reopen before testing Tab): menu must reopen, got {o:?}"
+    );
+
+    harness.press(Key::Tab);
+    let o = harness.observe();
+    // Unlike every key above, Tab must NOT be consumed: a non-modal
+    // entry doesn't trap it the way a dialog's own Tab focus trap does
+    // — it dismisses instead, and the host's own native Tab-focus-
+    // traversal must still run immediately afterward, same as
+    // `InputRouter::decide_tab_press` already does for the wgpu
+    // backend once a dismissed non-modal entry leaves nothing above it.
+    assert!(
+        !o.consumed,
+        "step 9 (Tab dismisses without trapping focus): Tab must NOT be \
+         consumed, got {o:?}"
+    );
+    assert!(!o.open, "step 9: menu must close on Tab, got {o:?}");
+    assert_eq!(
+        o.fired,
+        vec![2],
+        "step 9: Tab must not fire anything, got {o:?}"
+    );
+    assert_eq!(
+        o.focus,
+        MenuFocus::Trigger,
+        "step 9: expected focus back on the trigger after Tab, got {o:?}"
     );
 }
 

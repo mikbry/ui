@@ -84,6 +84,7 @@ mod tests {
             Key::Enter => KeyCode::Enter,
             Key::Down => KeyCode::Down,
             Key::Escape => KeyCode::Esc,
+            Key::Tab => KeyCode::Tab,
             other => panic!("menu conformance script sent an unexpected key: {other:?}"),
         }
     }

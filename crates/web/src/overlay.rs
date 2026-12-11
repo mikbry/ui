@@ -92,6 +92,7 @@ mod tests {
         assert_eq!(from_dom_key_str("Enter"), Some(Key::Enter));
         assert_eq!(from_dom_key_str("ArrowDown"), Some(Key::Down));
         assert_eq!(from_dom_key_str("Escape"), Some(Key::Escape));
+        assert_eq!(from_dom_key_str("Tab"), Some(Key::Tab));
     }
 
     #[test]

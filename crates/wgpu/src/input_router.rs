@@ -469,9 +469,9 @@ impl InputRouter {
         // trigger — e.g. the dialog button a popover was opened from —
         // so closing a *nested* non-modal entry hands focus back to
         // exactly where it was before the push cleared it, rather than
-        // leaving `trapped_focus_node` stranded at `None` (review: #271
-        // PR, request-changes round 2). Only when `trigger` is still one
-        // of the now-topmost entry's own owned controls: a modal
+        // leaving `trapped_focus_node` stranded at `None`. Only when
+        // `trigger` is still one of the now-topmost entry's own owned
+        // controls: a modal
         // (`push_modal` never tracks a trigger) or a trigger that isn't
         // part of whatever is newly topmost (stack now empty, or an
         // unrelated entry) must not resurrect a stale Tab-trap position.
@@ -746,11 +746,10 @@ impl InputRouter {
     /// rather than left armed for a possibly-stale release to resurrect
     /// (review P2#2).
     ///
-    /// Also the production wiring for #271's focus-loss dismissal leg
-    /// (review: #271 PR, request-changes round 2) — losing the whole
-    /// window/document's focus is exactly "focus left every known
-    /// control" ([`InputRouter::notify_focus_moved`]`(None)`), which
-    /// `DismissOn::popover`'s own `focus_loss` opts into and
+    /// Also the production wiring for #271's focus-loss dismissal leg —
+    /// losing the whole window/document's focus is exactly "focus left
+    /// every known control" ([`InputRouter::notify_focus_moved`]`(None)`),
+    /// which `DismissOn::popover`'s own `focus_loss` opts into and
     /// `DismissOn::modal` never does. Loops the same way
     /// `decide_tab_press` cascades through several non-modal entries
     /// that have nothing to hand focus to: one window losing focus can
@@ -2530,9 +2529,9 @@ mod tests {
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
     }
 
-    // ---- review (#271 PR, request-changes round 2): focus-loss dismissal
-    // must actually be wired to a real focus event, not just reachable via
-    // `notify_focus_moved` with no production caller. ----
+    // ---- focus-loss dismissal must actually be wired to a real focus
+    // event, not just reachable via `notify_focus_moved` with no
+    // production caller. ----
 
     #[test]
     fn window_focus_loss_dismisses_a_popover_via_the_shared_policy() {
@@ -2611,9 +2610,9 @@ mod tests {
         );
     }
 
-    // ---- review (#271 PR, request-changes round 2): popping a nested
-    // non-modal entry must restore the parent's own Tab-trap position to
-    // the trigger it was opened from, not strand it at None. ----
+    // ---- popping a nested non-modal entry must restore the parent's own
+    // Tab-trap position to the trigger it was opened from, not strand it
+    // at None. ----
 
     #[test]
     fn escape_dismissing_a_nested_popover_restores_the_dialogs_trap_focus_to_its_trigger() {
@@ -3211,6 +3210,7 @@ mod tests {
                 Key::Enter => PhysicalKey::Code(KeyCode::Enter),
                 Key::Down => PhysicalKey::Code(KeyCode::ArrowDown),
                 Key::Escape => PhysicalKey::Code(KeyCode::Escape),
+                Key::Tab => PhysicalKey::Code(KeyCode::Tab),
                 other => panic!("unexpected key in the menu conformance script: {other:?}"),
             };
             // Direction 1 (router decides on its own, e.g. Escape): route
