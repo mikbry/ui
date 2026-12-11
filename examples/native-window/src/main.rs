@@ -9,6 +9,14 @@
 //! `cargo run -p native-window --release` opens the window. This is a
 //! workspace package, so the `-p <package>` form is correct — not the
 //! `cargo run --example <name>` form, which does not apply here.
+//!
+//! `MIKUI_EMBEDDED_TITLEBAR=1 cargo run -p native-window --release`
+//! (macOS only) opens the same window with #557's "modern Mac app"
+//! embedded-traffic-lights chrome armed instead of the default titlebar
+//! — the one-command visual repro for `Mikui::with_embedded_titlebar`,
+//! same `*_ENV_VAR=1` opt-in shape as `Mikui::run`'s own `HEADLESS=1`.
+//! Off by default so this smoke test's own regression-visibility goal
+//! (above) stays the untouched baseline.
 
 use mikui_wgpu::{Color, CornerRadii, Mikui, Point, Primitive, Quad, Rect, Scene, Size};
 
@@ -32,7 +40,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `Scene` API (ADR 0006). The native-window smoke deliberately
     // exercises this direct-to-renderer path so a regression in the
     // tessellation pipeline still shows up here.
-    let mikui = Mikui::with_scene(build_scene());
+    let embedded_titlebar = std::env::var_os("MIKUI_EMBEDDED_TITLEBAR").is_some();
+    let mikui = Mikui::with_scene(build_scene()).with_embedded_titlebar(embedded_titlebar);
     mikui.run()?;
     Ok(())
 }

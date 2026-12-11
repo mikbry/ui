@@ -113,6 +113,17 @@ pub struct Mikui {
     /// `theme_toggle_enabled` above, just for a value `WgpuApp` needs to
     /// keep mutating afterwards rather than copy once.
     theme_toggle_flag: Rc<Cell<bool>>,
+    /// Opt-in "modern Mac app" window chrome (#557), set via
+    /// [`Mikui::with_embedded_titlebar`]. Threaded into the `WgpuApp` on
+    /// `.run()` via [`WgpuApp::set_embedded_titlebar`] — `false` keeps
+    /// `WgpuApp`'s own default (the window's ordinary opaque titlebar
+    /// bar), same "host decides" shape as `platform_host`/
+    /// `theme_toggle_enabled` above. Read only by [`Mikui::into_app`],
+    /// which (like `text_system`/`theme_toggle_enabled` above) is
+    /// native-only — a wasm32 host drives its own canvas loop instead of
+    /// `Mikui::run`, so this field is legitimately write-only there.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    embedded_titlebar: bool,
 }
 
 impl Mikui {
@@ -131,6 +142,7 @@ impl Mikui {
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
+            embedded_titlebar: false,
         })
     }
 
@@ -154,6 +166,7 @@ impl Mikui {
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
+            embedded_titlebar: false,
         })
     }
 
@@ -186,6 +199,7 @@ impl Mikui {
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
+            embedded_titlebar: false,
         })
     }
 
@@ -314,6 +328,20 @@ impl Mikui {
         self
     }
 
+    /// Opt into the "modern Mac app" embedded-traffic-lights window
+    /// chrome (#557): the window's titlebar bar disappears and its
+    /// close/minimize/zoom buttons sit directly in the content view
+    /// instead. `run` threads it into the live [`WgpuApp`] via
+    /// [`WgpuApp::set_embedded_titlebar`]; leaving it unset (`false`, the
+    /// default) keeps `WgpuApp`'s own ordinary-titlebar default — same
+    /// "host decides" shape as [`Mikui::with_platform_host`]/
+    /// [`Mikui::with_theme_toggle`]. A no-op on every non-macOS target —
+    /// see [`WgpuApp::set_embedded_titlebar`]'s own doc.
+    pub fn with_embedded_titlebar(mut self, enabled: bool) -> Self {
+        self.embedded_titlebar = enabled;
+        self
+    }
+
     /// Shared handle for a showcase's own visible theme-toggle button
     /// (#569) — give the clone to that button's `Button::on_press`
     /// handler (`move || flag.set(true)`; a plain `Fn()` has no
@@ -358,6 +386,7 @@ impl Mikui {
             platform_host: None,
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
+            embedded_titlebar: false,
         }
     }
 
@@ -475,6 +504,7 @@ impl Mikui {
             }
             app.set_theme_toggle_enabled(self.theme_toggle_enabled);
             app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
+            app.set_embedded_titlebar(self.embedded_titlebar);
             app
         } else {
             let mut app = self.app;
@@ -492,6 +522,7 @@ impl Mikui {
             }
             app.set_theme_toggle_enabled(self.theme_toggle_enabled);
             app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
+            app.set_embedded_titlebar(self.embedded_titlebar);
             app
         }
     }
@@ -891,6 +922,24 @@ mod tests {
             .with_theme_toggle(true)
             .into_app();
         assert!(scene_app.theme_toggle_enabled());
+    }
+
+    /// #557: `with_embedded_titlebar` must thread through `into_app` on
+    /// both construction paths — same "the escape hatch must not
+    /// silently drop it" concern `with_theme_toggle`'s own test above
+    /// documents.
+    #[test]
+    fn with_embedded_titlebar_threads_through_into_app_on_both_construction_paths() {
+        let declarative_app = Mikui::new()
+            .expect("Mikui::new")
+            .with_embedded_titlebar(true)
+            .into_app();
+        assert!(declarative_app.embedded_titlebar());
+
+        let scene_app = Mikui::with_scene(Scene::new(Size::new(640.0, 480.0)))
+            .with_embedded_titlebar(true)
+            .into_app();
+        assert!(scene_app.embedded_titlebar());
     }
 
     /// #569: `theme_toggle_flag` must hand out the exact `Rc` `into_app`
