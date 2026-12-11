@@ -2291,8 +2291,12 @@ fn render_card(
     // `Card`'s own fill override is what a nested disabled `Button` dims
     // against too.
     let saved_background = ctx.current_background;
-    ctx.current_background =
-        card_ambient_background(style.fill, style.shadow, ctx.current_background, ctx.blend_space);
+    ctx.current_background = card_ambient_background(
+        style.fill,
+        style.shadow,
+        ctx.current_background,
+        ctx.blend_space,
+    );
 
     walk_children(
         tree,
@@ -4906,6 +4910,7 @@ mod tests {
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
+                supports_disabled_layers: false,
             };
             let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
             let texts = text_primitives(&out.scene);
@@ -5988,6 +5993,7 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
+            supports_disabled_layers: false,
         };
         let hovered_out =
             walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
@@ -6060,6 +6066,7 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
+            supports_disabled_layers: false,
         };
         let hovered_out =
             walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
@@ -10134,7 +10141,7 @@ mod tests {
         );
 
         assert_eq!(out.hit_tests.len(), 1);
-        let blocker = out.hit_tests[0];
+        let blocker = &out.hit_tests[0];
         assert!(blocker.disabled);
         assert_eq!(blocker.action, None);
     }
