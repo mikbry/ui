@@ -1113,6 +1113,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mikui-native"
+version = "0.10.0"
+
+[[package]]
 name = "mikui-py"
 version = "0.10.0"
 dependencies = [
@@ -1284,6 +1288,14 @@ dependencies = [
  "indexmap",
  "rustc-hash",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "native-menu-tray"
+version = "0.10.0"
+dependencies = [
+ "mikui-native",
+ "winit",
 ]
 
 [[package]]

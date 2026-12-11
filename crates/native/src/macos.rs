@@ -1,0 +1,800 @@
+//! macOS backend: `NSMenu`/`NSMenuItem`/`NSStatusBar`/`NSStatusItem` built
+//! through hand-written, raw Objective-C FFI. No `objc2`, no `objc`
+//! crate, no `cacao` — just `objc_msgSend` (never called as a Rust
+//! variadic function: each call site transmutes it to the exact
+//! `extern "C" fn(Id, Sel, ..) -> R` signature that call needs, since a
+//! variadic call would pass arguments on the wrong ABI path on arm64),
+//! `objc_getClass`/`sel_registerName` for manual class/selector lookup,
+//! and explicit `retain`/`release` message sends for manual memory
+//! management.
+//!
+//! Every call here needs the AppKit framework linked in (the
+//! `#[link(...)]` on the `extern "C"` block below does that) and the
+//! real main thread (AppKit's own, not optional, requirement for
+//! `NSApplication`/`NSMenu`/`NSStatusBar` — see [`assert_main_thread`]).
+
+use std::collections::VecDeque;
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::sync::{Mutex, OnceLock};
+
+use crate::{Menu, MenuBar, MenuEntry, MenuItem, MenuItemId, Modifiers, StatusItem};
+
+// ---------------------------------------------------------------------
+// Raw runtime types
+// ---------------------------------------------------------------------
+
+/// An Objective-C object pointer (`id`). Used for classes too — a
+/// `Class` responds to `objc_msgSend` exactly like any other object, so
+/// there is no separate type for it here.
+pub(crate) type Id = *mut c_void;
+/// A registered selector (`SEL`), opaque beyond its pointer value.
+pub(crate) type Sel = *const c_void;
+#[allow(non_camel_case_types)]
+type NSInteger = isize;
+#[allow(non_camel_case_types)]
+type NSUInteger = usize;
+#[allow(non_camel_case_types)]
+type CGFloat = f64;
+
+/// `BOOL`'s underlying representation differs by architecture: real C
+/// `bool` (1 byte, `0`/`1`) on arm64, `signed char` on x86_64 (kept for
+/// ABI compatibility with older 32-bit-era code) — see
+/// `<objc/objc.h>`'s `OBJC_BOOL_IS_BOOL`. Every macOS target mikui builds
+/// for today is 64-bit (there is no 32-bit macOS Rust target), so this
+/// is the only split that matters.
+#[cfg(target_arch = "aarch64")]
+type ObjcBool = bool;
+#[cfg(not(target_arch = "aarch64"))]
+type ObjcBool = i8;
+
+#[cfg(target_arch = "aarch64")]
+fn to_objc_bool(value: bool) -> ObjcBool {
+    value
+}
+#[cfg(not(target_arch = "aarch64"))]
+fn to_objc_bool(value: bool) -> ObjcBool {
+    value as i8
+}
+
+#[cfg(target_arch = "aarch64")]
+fn from_objc_bool(value: ObjcBool) -> bool {
+    value
+}
+#[cfg(not(target_arch = "aarch64"))]
+fn from_objc_bool(value: ObjcBool) -> bool {
+    value != 0
+}
+
+const NS_UTF8_STRING_ENCODING: NSUInteger = 4;
+/// `NSControlStateValueOn`/`Off` (`NSMenuItem.state`).
+const NS_CONTROL_STATE_VALUE_ON: NSInteger = 1;
+const NS_CONTROL_STATE_VALUE_OFF: NSInteger = 0;
+/// `NSEventModifierFlags` bits (`NSEvent.h`) — confirmed against
+/// `objc2-app-kit`'s generated `NSEvent.rs` (pulled transitively via
+/// `winit` on macOS), not recalled from memory.
+const NS_EVENT_MODIFIER_FLAG_SHIFT: NSUInteger = 1 << 17;
+const NS_EVENT_MODIFIER_FLAG_CONTROL: NSUInteger = 1 << 18;
+const NS_EVENT_MODIFIER_FLAG_OPTION: NSUInteger = 1 << 19;
+const NS_EVENT_MODIFIER_FLAG_COMMAND: NSUInteger = 1 << 20;
+/// `NSVariableStatusItemLength` (`NSStatusBar.h`) — let the status item
+/// size itself to its content instead of a fixed width.
+const NS_VARIABLE_STATUS_ITEM_LENGTH: CGFloat = -1.0;
+
+extern "C" {
+    fn objc_getClass(name: *const c_char) -> Id;
+    fn sel_registerName(name: *const c_char) -> Sel;
+    /// Declared with zero parameters deliberately: it is never *called*
+    /// through this declaration directly (that would be the banned
+    /// variadic-call path). Every real call transmutes its address to
+    /// the exact `extern "C" fn(Id, Sel, ..) -> R` the call site needs —
+    /// see [`send0`]/[`send1`]/[`send3`].
+    fn objc_msgSend();
+
+    fn objc_getProtocol(name: *const c_char) -> Id;
+    fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra_bytes: usize) -> Id;
+    fn objc_registerClassPair(class: Id);
+    fn class_addProtocol(class: Id, protocol: Id) -> ObjcBool;
+    fn class_addMethod(
+        class: Id,
+        selector: Sel,
+        imp: *const c_void,
+        type_encoding: *const c_char,
+    ) -> ObjcBool;
+
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {}
+
+// ---------------------------------------------------------------------
+// Low-level send helpers — see `objc_msgSend`'s own doc above.
+// ---------------------------------------------------------------------
+
+unsafe fn send0<R>(receiver: Id, selector: Sel) -> R {
+    let imp = std::mem::transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> R>(
+        objc_msgSend as *const (),
+    );
+    imp(receiver, selector)
+}
+
+unsafe fn send1<A1, R>(receiver: Id, selector: Sel, a1: A1) -> R {
+    let imp = std::mem::transmute::<*const (), unsafe extern "C" fn(Id, Sel, A1) -> R>(
+        objc_msgSend as *const (),
+    );
+    imp(receiver, selector, a1)
+}
+
+unsafe fn send3<A1, A2, A3, R>(receiver: Id, selector: Sel, a1: A1, a2: A2, a3: A3) -> R {
+    let imp = std::mem::transmute::<*const (), unsafe extern "C" fn(Id, Sel, A1, A2, A3) -> R>(
+        objc_msgSend as *const (),
+    );
+    imp(receiver, selector, a1, a2, a3)
+}
+
+fn sel(name: &str) -> Sel {
+    let cname = CString::new(name).expect("mikui-native: selector name must not contain NUL");
+    unsafe { sel_registerName(cname.as_ptr()) }
+}
+
+fn class(name: &str) -> Id {
+    let cname = CString::new(name).expect("mikui-native: class name must not contain NUL");
+    let cls = unsafe { objc_getClass(cname.as_ptr()) };
+    assert!(
+        !cls.is_null(),
+        "mikui-native: AppKit class {name:?} not found — is the AppKit framework linked \
+         and this process actually running on macOS?"
+    );
+    cls
+}
+
+/// `NSApplication.sharedApplication` — lazily creates the process's
+/// shared application singleton if it doesn't already exist, so this is
+/// safe to call before any other AppKit setup has run. Not owned by the
+/// caller (accessor method, not `alloc`/`new`/`copy`): never released.
+fn shared_application() -> Id {
+    unsafe { send0(class("NSApplication"), sel("sharedApplication")) }
+}
+
+/// `[NSThread isMainThread]`. AppKit's own documented requirement —
+/// `NSApplication`/`NSMenu`/`NSStatusBar` are simply not safe to drive
+/// off the main thread, and the failure mode off it ranges from a
+/// silent no-op to a crash deep inside AppKit, not a clean Rust-level
+/// error this crate could catch and return instead.
+fn assert_main_thread() {
+    let is_main: ObjcBool = unsafe { send0(class("NSThread"), sel("isMainThread")) };
+    assert!(
+        from_objc_bool(is_main),
+        "mikui-native: must be called from the main thread — AppKit's \
+         NSApplication/NSMenu/NSStatusBar are not safe to drive from any other thread"
+    );
+}
+
+struct AutoreleasePool(*mut c_void);
+
+impl AutoreleasePool {
+    fn new() -> Self {
+        Self(unsafe { objc_autoreleasePoolPush() })
+    }
+}
+
+impl Drop for AutoreleasePool {
+    fn drop(&mut self) {
+        unsafe { objc_autoreleasePoolPop(self.0) };
+    }
+}
+
+/// Builds an autoreleased `NSString` via `initWithBytes:length:encoding:`
+/// rather than going through a `CString`/`stringWithUTF8String:` pair —
+/// avoids both the `CString::new` panic on an embedded NUL byte and any
+/// implicit assumption that a menu title never contains one.
+fn ns_string(value: &str) -> Id {
+    let obj: Id = unsafe { send0(class("NSString"), sel("alloc")) };
+    let bytes = value.as_bytes();
+    let initialized: Id = unsafe {
+        send3(
+            obj,
+            sel("initWithBytes:length:encoding:"),
+            bytes.as_ptr() as *const c_void,
+            bytes.len() as NSUInteger,
+            NS_UTF8_STRING_ENCODING,
+        )
+    };
+    // Autorelease so every call site below can treat this exactly like
+    // the many AppKit convenience constructors it's substituting for,
+    // without a matching `release` of its own to remember.
+    unsafe { send0::<Id>(initialized, sel("autorelease")) }
+}
+
+/// Reads an `NSString`'s UTF-8 bytes back into an owned Rust `String`,
+/// copying immediately (test/introspection use only — see the
+/// `__debug_*` functions below) rather than holding onto the `char *`
+/// `UTF8String` hands back, which is only valid for the `NSString`
+/// object's own lifetime.
+fn string_from_ns_string(value: Id) -> String {
+    if value.is_null() {
+        return String::new();
+    }
+    let ptr: *const c_char = unsafe { send0(value, sel("UTF8String")) };
+    if ptr.is_null() {
+        return String::new();
+    }
+    unsafe { CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn modifier_mask(modifiers: Modifiers) -> NSUInteger {
+    let mut mask = 0;
+    if modifiers.shift {
+        mask |= NS_EVENT_MODIFIER_FLAG_SHIFT;
+    }
+    if modifiers.control {
+        mask |= NS_EVENT_MODIFIER_FLAG_CONTROL;
+    }
+    if modifiers.option {
+        mask |= NS_EVENT_MODIFIER_FLAG_OPTION;
+    }
+    if modifiers.command {
+        mask |= NS_EVENT_MODIFIER_FLAG_COMMAND;
+    }
+    mask
+}
+
+// ---------------------------------------------------------------------
+// Action routing: one hand-registered runtime class, one process-
+// lifetime instance, shared as every menu's `delegate` and every
+// actionable item's `target` — see issue #555's own "Implementation
+// notes" for why a shared delegate rather than a per-item callback.
+// `NSMenuDelegate` itself has no click-delivery method (every one of its
+// methods is `@optional` and none of them fire on an item click) — clicks
+// go to the clicked item's own `target`/`action` pair instead, which is
+// exactly what the shared instance's `handleMenuAction:` method below
+// receives.
+// ---------------------------------------------------------------------
+
+static ACTIONS: Mutex<Option<VecDeque<MenuItemId>>> = Mutex::new(None);
+
+fn push_action(id: MenuItemId) {
+    let mut queue = ACTIONS.lock().expect("mikui-native: action queue poisoned");
+    queue.get_or_insert_with(VecDeque::new).push_back(id);
+}
+
+pub(crate) fn poll_actions() -> Vec<MenuItemId> {
+    let mut queue = ACTIONS.lock().expect("mikui-native: action queue poisoned");
+    queue.get_or_insert_with(VecDeque::new).drain(..).collect()
+}
+
+/// `v@:@` — void return, taking the implicit `self`/`_cmd` plus one
+/// object argument (the clicked `NSMenuItem`, AppKit's own convention
+/// for a plain `(id)sender` action method).
+extern "C" fn handle_menu_action(_this: Id, _cmd: Sel, sender: Id) {
+    // AppKit calls into this directly from its own event-dispatch stack;
+    // an unwinding panic crossing that boundary is undefined behavior,
+    // not a Rust panic some outer `catch_unwind` would ever see.
+    let outcome = std::panic::catch_unwind(|| {
+        let tag: NSInteger = unsafe { send0(sender, sel("tag")) };
+        push_action(tag as MenuItemId);
+    });
+    if outcome.is_err() {
+        eprintln!("mikui-native: panic in menu action handler, suppressed at the FFI boundary");
+    }
+}
+
+fn shared_target() -> Id {
+    static SHARED_TARGET: OnceLock<SharedTarget> = OnceLock::new();
+
+    /// `Id` is a raw pointer, so it isn't `Sync` by default — this
+    /// process-lifetime singleton (deliberately never released, see its
+    /// own construction site) is only ever read, and AppKit itself
+    /// requires every real use of it to already be on the main thread
+    /// (`assert_main_thread`), so sharing the pointer value across
+    /// threads here is sound even though nothing is ever mutated through
+    /// it from Rust.
+    struct SharedTarget(Id);
+    unsafe impl Send for SharedTarget {}
+    unsafe impl Sync for SharedTarget {}
+
+    SHARED_TARGET
+        .get_or_init(|| {
+            // `OnceLock::get_or_init` already guarantees this closure
+            // runs at most once across however many threads race to
+            // call `shared_target`, so registering the runtime class
+            // here needs no `Once` of its own.
+            register_target_class();
+            let target_class = class("MikuiNativeMenuTarget");
+            let instance: Id = unsafe { send0(target_class, sel("alloc")) };
+            let instance: Id = unsafe { send0(instance, sel("init")) };
+            // Intentionally retained forever: this is the single shared
+            // `target`/`delegate` every installed menu and item points
+            // at for the life of the process. `target`/`delegate` are
+            // both weak references in AppKit — releasing this instance
+            // while any menu still existed would leave those as dangling
+            // pointers, crashing on the next click.
+            SharedTarget(instance)
+        })
+        .0
+}
+
+fn register_target_class() {
+    let name = CString::new("MikuiNativeMenuTarget").unwrap();
+    let existing = unsafe { objc_getClass(name.as_ptr()) };
+    if !existing.is_null() {
+        // Already registered (e.g. a previous call in this same process
+        // — `Once` already prevents that from this crate's own call
+        // sites, but `objc_allocateClassPair` returns nil for a name
+        // that's registered at all, including by something else
+        // entirely, so re-checking here is the only way to fail loudly
+        // instead of hitting that nil below).
+        return;
+    }
+
+    let superclass = class("NSObject");
+    let new_class = unsafe { objc_allocateClassPair(superclass, name.as_ptr(), 0) };
+    assert!(
+        !new_class.is_null(),
+        "mikui-native: objc_allocateClassPair(\"MikuiNativeMenuTarget\") returned nil"
+    );
+
+    let action_selector = sel("handleMenuAction:");
+    let type_encoding = CString::new("v@:@").unwrap();
+    let added = unsafe {
+        class_addMethod(
+            new_class,
+            action_selector,
+            handle_menu_action as *const c_void,
+            type_encoding.as_ptr(),
+        )
+    };
+    assert!(
+        from_objc_bool(added),
+        "mikui-native: class_addMethod(handleMenuAction:) failed"
+    );
+
+    // Best-effort `NSMenuDelegate` conformance: every one of its methods
+    // is `@optional` and this class implements none of them (action
+    // routing goes through `target`/`action`, not the delegate — see
+    // this module's own doc above), so conformance itself has no
+    // behavioral effect. Added anyway, since it costs nothing and
+    // documents the shared-delegate relationship to anything that
+    // inspects the class at runtime.
+    let protocol_name = CString::new("NSMenuDelegate").unwrap();
+    let protocol = unsafe { objc_getProtocol(protocol_name.as_ptr()) };
+    if !protocol.is_null() {
+        unsafe {
+            class_addProtocol(new_class, protocol);
+        }
+    }
+
+    unsafe { objc_registerClassPair(new_class) };
+}
+
+// ---------------------------------------------------------------------
+// Menu bar construction
+// ---------------------------------------------------------------------
+
+/// Builds a real, retained (`+1`, owned by this call) `NSMenu` from a
+/// model [`Menu`], recursively building and wiring any nested submenus —
+/// see issue #555's own "Implementation notes" for the
+/// build-submenu-items-first-then-wrap convention this follows. The
+/// returned menu's single owned reference is the caller's to balance
+/// (typically by handing it to `setSubmenu:`/`setMainMenu:`, which each
+/// retain their own, then releasing this one).
+fn build_menu(menu: &Menu, target: Id) -> Id {
+    let title = ns_string(&menu.title);
+    let ns_menu: Id = unsafe { send0(class("NSMenu"), sel("alloc")) };
+    let ns_menu: Id = unsafe { send1(ns_menu, sel("initWithTitle:"), title) };
+
+    // Without this, AppKit auto-manages `enabled` from target/action
+    // validation instead of honoring `MenuItem::enabled` directly.
+    unsafe {
+        send1::<ObjcBool, ()>(ns_menu, sel("setAutoenablesItems:"), to_objc_bool(false));
+    }
+    unsafe {
+        send1::<Id, ()>(ns_menu, sel("setDelegate:"), target);
+    }
+
+    for entry in &menu.entries {
+        match entry {
+            MenuEntry::Item(item) => {
+                let ns_item = build_menu_item(item, target);
+                unsafe {
+                    send1::<Id, ()>(ns_menu, sel("addItem:"), ns_item);
+                    send0::<()>(ns_item, sel("release"));
+                }
+            }
+            MenuEntry::Separator => {
+                let separator: Id = unsafe { send0(class("NSMenuItem"), sel("separatorItem")) };
+                unsafe {
+                    send1::<Id, ()>(ns_menu, sel("addItem:"), separator);
+                }
+            }
+            MenuEntry::Submenu(submenu) => {
+                let ns_submenu = build_menu(submenu, target);
+                let wrapper_title = ns_string(&submenu.title);
+                let wrapper: Id = unsafe { send0(class("NSMenuItem"), sel("alloc")) };
+                let wrapper: Id = unsafe {
+                    send3(
+                        wrapper,
+                        sel("initWithTitle:action:keyEquivalent:"),
+                        wrapper_title,
+                        std::ptr::null::<c_void>(),
+                        ns_string(""),
+                    )
+                };
+                unsafe {
+                    send1::<Id, ()>(wrapper, sel("setSubmenu:"), ns_submenu);
+                }
+                unsafe {
+                    send0::<()>(ns_submenu, sel("release"));
+                    send1::<Id, ()>(ns_menu, sel("addItem:"), wrapper);
+                    send0::<()>(wrapper, sel("release"));
+                }
+            }
+        }
+    }
+
+    ns_menu
+}
+
+/// Builds a real, retained (`+1`, owned by this call — the caller
+/// releases it after `addItem:`) `NSMenuItem` for one actionable
+/// [`MenuItem`].
+fn build_menu_item(item: &MenuItem, target: Id) -> Id {
+    let title = ns_string(&item.title);
+    let (key_text, modifiers) = match &item.key_equivalent {
+        Some(ke) => (ke.key.to_string(), ke.modifiers),
+        // AppKit's own "no shortcut" value is an empty string, not a
+        // placeholder character — a stray NUL char here would otherwise
+        // become a literal (if invisible) one-character key equivalent.
+        None => (String::new(), Modifiers::default()),
+    };
+    let key_string = ns_string(&key_text);
+
+    let ns_item: Id = unsafe { send0(class("NSMenuItem"), sel("alloc")) };
+    let ns_item: Id = unsafe {
+        send3(
+            ns_item,
+            sel("initWithTitle:action:keyEquivalent:"),
+            title,
+            sel("handleMenuAction:"),
+            key_string,
+        )
+    };
+
+    unsafe {
+        send1::<Id, ()>(ns_item, sel("setTarget:"), target);
+        send1::<NSInteger, ()>(ns_item, sel("setTag:"), item.id as NSInteger);
+        send1::<ObjcBool, ()>(ns_item, sel("setEnabled:"), to_objc_bool(item.enabled));
+        send1::<NSInteger, ()>(
+            ns_item,
+            sel("setState:"),
+            if item.checked {
+                NS_CONTROL_STATE_VALUE_ON
+            } else {
+                NS_CONTROL_STATE_VALUE_OFF
+            },
+        );
+        if item.key_equivalent.is_some() {
+            send1::<NSUInteger, ()>(
+                ns_item,
+                sel("setKeyEquivalentModifierMask:"),
+                modifier_mask(modifiers),
+            );
+        }
+    }
+
+    ns_item
+}
+
+pub(crate) fn install_menu_bar(menu_bar: &MenuBar) {
+    assert_main_thread();
+    let _pool = AutoreleasePool::new();
+    let target = shared_target();
+
+    let app = shared_application();
+    let menu_bar_model = Menu {
+        title: String::new(),
+        entries: menu_bar
+            .menus
+            .iter()
+            .cloned()
+            .map(MenuEntry::Submenu)
+            .collect(),
+    };
+    let ns_menu_bar = build_menu(&menu_bar_model, target);
+    unsafe {
+        send1::<Id, ()>(app, sel("setMainMenu:"), ns_menu_bar);
+        send0::<()>(ns_menu_bar, sel("release"));
+    }
+
+    // #555 implementation notes: `NSApplication.setWindowsMenu:` is the
+    // one extra, easy-to-miss step macOS needs to auto-populate the
+    // standard "Window" menu's open-window list — but only for a
+    // genuine *top-level* menu titled exactly "Window"
+    // ([`MenuBar::windows_menu`]'s own exact-title match), never a
+    // same-titled submenu nested anywhere else in the tree (a tray
+    // menu, a submenu-of-a-submenu, …). Deliberately done here against
+    // the already-installed `mainMenu`, by top-level index, rather than
+    // inside `build_menu` — that recursive helper is shared by every
+    // submenu at every depth (and by `install_status_item`'s own tray
+    // menu), so a check living there has no way to tell "this is a
+    // real top-level menu" from "this is some nested submenu that
+    // happens to share the title".
+    //
+    // And when the *new* menu bar has no top-level "Window" menu at
+    // all, any previous registration's items must be cleared —
+    // `setMainMenu:` only swaps out `mainMenu` itself, it has no idea
+    // `windowsMenu` was ever pointed at part of the menu it just
+    // replaced, so without the `else` below a caller that installs
+    // `[App, Window]` and later replaces it with `[App, Tools]` would
+    // leave AppKit's Window menu, and its still-live, now-orphaned
+    // items, stuck reachable through the old reference.
+    if let Some(index) = menu_bar
+        .menus
+        .iter()
+        .position(|menu| menu.title == "Window")
+    {
+        let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
+        let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), index as NSInteger) };
+        let submenu: Id = unsafe { send0(item, sel("submenu")) };
+        unsafe {
+            send1::<Id, ()>(app, sel("setWindowsMenu:"), submenu);
+        }
+    } else {
+        // Empirically verified against real AppKit, not just inferred
+        // from docs: `-setWindowsMenu:` is a one-shot setter —
+        // `-setWindowsMenu:nil`, and in fact any further
+        // `-setWindowsMenu:` call at all, is silently ignored once
+        // `windowsMenu` already holds a real menu, no matter what's
+        // passed. So instead of fighting that, empty the *old* menu's
+        // own item list directly: `windowsMenu` keeps pointing at the
+        // same (now harmless, item-less) `NSMenu` instance, but
+        // nothing from the previous "Window" menu — the actual risk
+        // this guards against — stays reachable through it.
+        let old_windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
+        if !old_windows_menu.is_null() {
+            unsafe {
+                send0::<()>(old_windows_menu, sel("removeAllItems"));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Status item (tray icon)
+// ---------------------------------------------------------------------
+
+pub(crate) struct StatusItemHandleImpl {
+    /// Our own explicit extra retain on top of `statusItemWithLength:`'s
+    /// autoreleased return — see [`install_status_item`]'s own doc for
+    /// why that extra retain is required at all.
+    item: Id,
+}
+
+impl Drop for StatusItemHandleImpl {
+    fn drop(&mut self) {
+        let _pool = AutoreleasePool::new();
+        let status_bar: Id = unsafe { send0(class("NSStatusBar"), sel("systemStatusBar")) };
+        unsafe {
+            send1::<Id, ()>(status_bar, sel("removeStatusItem:"), self.item);
+            send0::<()>(self.item, sel("release"));
+        }
+    }
+}
+
+pub(crate) fn install_status_item(config: &StatusItem) -> StatusItemHandleImpl {
+    assert_main_thread();
+    let _pool = AutoreleasePool::new();
+    let target = shared_target();
+
+    // `NSStatusBar.systemStatusBar` needs the process's window-server
+    // connection already established, which only happens as a side
+    // effect of `NSApplication.sharedApplication` — calling it here
+    // (not just relying on `install_menu_bar` to have run first) is
+    // what keeps a status-item-only caller (no menu bar at all) from
+    // crashing deep inside CoreGraphics the first time it touches the
+    // status bar.
+    let _app = shared_application();
+
+    let status_bar: Id = unsafe { send0(class("NSStatusBar"), sel("systemStatusBar")) };
+    let item: Id = unsafe {
+        send1(
+            status_bar,
+            sel("statusItemWithLength:"),
+            NS_VARIABLE_STATUS_ITEM_LENGTH,
+        )
+    };
+    // `statusItemWithLength:` is an accessor-style method (no
+    // alloc/new/copy prefix), so its return is autoreleased, not owned —
+    // without this explicit retain it can vanish the moment the current
+    // autorelease pool drains, before `StatusItemHandleImpl` ever gets a
+    // chance to use it.
+    unsafe {
+        send0::<()>(item, sel("retain"));
+    }
+
+    if let Some(title) = &config.title {
+        let button: Id = unsafe { send0(item, sel("button")) };
+        if !button.is_null() {
+            let ns_title = ns_string(title);
+            unsafe {
+                send1::<Id, ()>(button, sel("setTitle:"), ns_title);
+            }
+        }
+    }
+
+    if let Some(menu) = &config.menu {
+        let ns_menu = build_menu(menu, target);
+        unsafe {
+            send1::<Id, ()>(item, sel("setMenu:"), ns_menu);
+            send0::<()>(ns_menu, sel("release"));
+        }
+    }
+
+    StatusItemHandleImpl { item }
+}
+
+// ---------------------------------------------------------------------
+// Test-only introspection seam. `#[doc(hidden)]` and not part of this
+// crate's real public contract — `tests/macos_appkit.rs` (an external,
+// `harness = false` integration test, since AppKit requires the real
+// process main thread and libtest does not run tests there) needs a way
+// to read back the real `NSMenu`/`NSStatusItem` state
+// `install_menu_bar`/`install_status_item`'s minimal public API
+// deliberately exposes nothing about.
+// ---------------------------------------------------------------------
+
+#[doc(hidden)]
+pub fn __debug_top_level_menu_titles() -> Vec<String> {
+    assert_main_thread();
+    let app = shared_application();
+    let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
+    if main_menu.is_null() {
+        return Vec::new();
+    }
+    let count: NSInteger = unsafe { send0(main_menu, sel("numberOfItems")) };
+    (0..count)
+        .map(|index| {
+            let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), index) };
+            let title: Id = unsafe { send0(item, sel("title")) };
+            string_from_ns_string(title)
+        })
+        .collect()
+}
+
+#[doc(hidden)]
+pub fn __debug_top_level_menu_delegate_is_shared_target(top_index: isize) -> bool {
+    assert_main_thread();
+    let app = shared_application();
+    let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
+    let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), top_index as NSInteger) };
+    let submenu: Id = unsafe { send0(item, sel("submenu")) };
+    let delegate: Id = unsafe { send0(submenu, sel("delegate")) };
+    delegate == shared_target()
+}
+
+#[doc(hidden)]
+pub fn __debug_windows_menu_is_top_level_submenu(top_index: isize) -> bool {
+    assert_main_thread();
+    let app = shared_application();
+    let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
+    let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), top_index as NSInteger) };
+    let submenu: Id = unsafe { send0(item, sel("submenu")) };
+    let windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
+    !submenu.is_null() && submenu == windows_menu
+}
+
+#[doc(hidden)]
+pub fn __debug_windows_menu_is_none() -> bool {
+    assert_main_thread();
+    let app = shared_application();
+    let windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
+    windows_menu.is_null()
+}
+
+/// `0` whether `windowsMenu` is literally null (never set — see
+/// [`__debug_windows_menu_is_none`]) or a real, but item-less, `NSMenu`
+/// (the only way `install_menu_bar` can detach a *previous*
+/// registration's items — see its own doc for why `setWindowsMenu:nil`
+/// doesn't do that once `windowsMenu` already holds a real menu).
+#[doc(hidden)]
+pub fn __debug_windows_menu_item_count() -> isize {
+    assert_main_thread();
+    let app = shared_application();
+    let windows_menu: Id = unsafe { send0(app, sel("windowsMenu")) };
+    if windows_menu.is_null() {
+        return 0;
+    }
+    let count: NSInteger = unsafe { send0(windows_menu, sel("numberOfItems")) };
+    count as isize
+}
+
+#[doc(hidden)]
+pub fn __debug_trigger_top_level_submenu_item(top_index: isize, item_index: isize) {
+    assert_main_thread();
+    let app = shared_application();
+    let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
+    let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), top_index as NSInteger) };
+    let submenu: Id = unsafe { send0(item, sel("submenu")) };
+    unsafe {
+        send1::<NSInteger, ()>(
+            submenu,
+            sel("performActionForItemAtIndex:"),
+            item_index as NSInteger,
+        );
+    }
+}
+
+#[doc(hidden)]
+pub fn __debug_status_item_title(handle: &crate::StatusItemHandle) -> Option<String> {
+    assert_main_thread();
+    let item = handle.0.item;
+    let button: Id = unsafe { send0(item, sel("button")) };
+    if button.is_null() {
+        return None;
+    }
+    let title: Id = unsafe { send0(button, sel("title")) };
+    let title = string_from_ns_string(title);
+    if title.is_empty() {
+        None
+    } else {
+        Some(title)
+    }
+}
+
+#[doc(hidden)]
+pub fn __debug_status_item_menu_item_count(handle: &crate::StatusItemHandle) -> isize {
+    assert_main_thread();
+    let item = handle.0.item;
+    let menu: Id = unsafe { send0(item, sel("menu")) };
+    if menu.is_null() {
+        return 0;
+    }
+    let count: NSInteger = unsafe { send0(menu, sel("numberOfItems")) };
+    count as isize
+}
+
+#[doc(hidden)]
+pub fn __debug_trigger_status_item_menu(handle: &crate::StatusItemHandle, item_index: isize) {
+    assert_main_thread();
+    let item = handle.0.item;
+    let menu: Id = unsafe { send0(item, sel("menu")) };
+    unsafe {
+        send1::<NSInteger, ()>(
+            menu,
+            sel("performActionForItemAtIndex:"),
+            item_index as NSInteger,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Modifiers;
+
+    // Pure-Rust helpers only — anything touching AppKit needs the real
+    // main thread and a running process, which `cargo test`'s libtest
+    // harness does not provide (see `tests/macos_appkit.rs`).
+
+    #[test]
+    fn modifier_mask_combines_the_right_bits() {
+        assert_eq!(modifier_mask(Modifiers::default()), 0);
+        assert_eq!(
+            modifier_mask(Modifiers::command().and(Modifiers::shift())),
+            NS_EVENT_MODIFIER_FLAG_COMMAND | NS_EVENT_MODIFIER_FLAG_SHIFT
+        );
+        assert_eq!(
+            modifier_mask(Modifiers::option().and(Modifiers::control())),
+            NS_EVENT_MODIFIER_FLAG_OPTION | NS_EVENT_MODIFIER_FLAG_CONTROL
+        );
+    }
+
+    #[test]
+    fn objc_bool_round_trips() {
+        assert!(from_objc_bool(to_objc_bool(true)));
+        assert!(!from_objc_bool(to_objc_bool(false)));
+    }
+}

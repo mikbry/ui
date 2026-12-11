@@ -17,6 +17,29 @@ pub enum ThemeMode {
     System,
 }
 
+impl ThemeMode {
+    /// Resolves this mode to a concrete light/dark boolean (`true` =
+    /// dark), given the host platform's own light/dark signal, if it has
+    /// one. `Light`/`Dark` ignore `system_dark` entirely — only `System`
+    /// reads it. `system_dark: None` (platform has no signal, or hasn't
+    /// reported one yet) resolves `System` to light, matching every
+    /// backend's existing light-first default (#549/#550) rather than
+    /// guessing dark.
+    ///
+    /// Pure and platform-agnostic so each backend's own event wiring
+    /// (`mikui-web`'s `matchMedia`, `mikui-wgpu`'s winit
+    /// `WindowEvent::ThemeChanged`) can funnel its platform signal
+    /// through one shared, unit-tested decision instead of duplicating
+    /// the `System` fallback logic per backend.
+    pub fn resolve_dark(&self, system_dark: Option<bool>) -> bool {
+        match self {
+            ThemeMode::Dark => true,
+            ThemeMode::Light => false,
+            ThemeMode::System => system_dark.unwrap_or(false),
+        }
+    }
+}
+
 /// Color themes (matches the shadcn UI catalog).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -170,5 +193,22 @@ mod tests {
         let theme = Theme::default();
         assert_eq!(theme.mode, ThemeMode::System);
         assert_eq!(theme.color, ColorTheme::Default);
+    }
+
+    #[test]
+    fn resolve_dark_ignores_system_signal_for_explicit_modes() {
+        assert!(!ThemeMode::Light.resolve_dark(Some(true)));
+        assert!(ThemeMode::Dark.resolve_dark(Some(false)));
+    }
+
+    #[test]
+    fn resolve_dark_system_follows_the_platform_signal() {
+        assert!(ThemeMode::System.resolve_dark(Some(true)));
+        assert!(!ThemeMode::System.resolve_dark(Some(false)));
+    }
+
+    #[test]
+    fn resolve_dark_system_defaults_to_light_with_no_signal() {
+        assert!(!ThemeMode::System.resolve_dark(None));
     }
 }
