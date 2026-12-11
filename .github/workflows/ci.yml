@@ -994,12 +994,11 @@ jobs:
     # here — this issue is CI infrastructure only, same "out of scope" the
     # issue body itself states).
     #
-    # `webgpu-smoke.mjs` is wired in but non-gating (`continue-on-error` on
-    # its own step below) — not a design choice like `capture.mjs`'s, but
-    # an empirical finding: headless Chrome's software-Vulkan WebGPU path
-    # proved unreliable on this runner across four investigation rounds
-    # (see that step's own comment). `mikui-wgpu`'s native wgpu test suite
-    # remains the real gate on canvas-pane regressions.
+    # `webgpu-smoke.mjs` is a real gate, same as `compare-computed-
+    # styles.mjs` above — see that step's own comment for why an earlier
+    # revision of this job wrongly treated it as unfixably flaky (a
+    # `--virtual-time-budget`-only timing bug in the script, not an actual
+    # environment limitation) before PR review caught it.
     #
     # Issue item 2 (verify the `changes` job's path filter actually covers
     # this example): already satisfied — that job's regex
@@ -1098,32 +1097,21 @@ jobs:
         env:
           CHROME_EXTRA_ARGS: --no-sandbox
         run: node examples/shadcn-parity/compare-computed-styles.mjs
-      # Non-gating, unlike the two steps above (#411 PR investigation): a
-      # real WebGPU adapter over software Vulkan proved unreliable on this
-      # runner specifically, not fixable from ci.yml. Confirmed empirically
-      # across four separate CI runs — Chrome's own documented headless-
-      # WebGPU recipe, this repo's own proven Lavapipe ICD install (mirrors
-      # `gpu-offscreen` above), `--enable-logging=stderr --v=1` for Chrome's
-      # own diagnostics, and `--disable-dev-shm-usage` (the standard fix for
-      # a CI VM's GPU/renderer process misbehaving) — every run reaches the
-      # same silent hang: ANGLE gets as far as Vulkan physical-device
-      # selection (`vulkan_icd.cpp:391 (ChoosePhysicalDevice): Preferred
-      # device ICD not found. Using default physicalDevice instead.` — a
-      # benign fallback, not an error) and then `requestAdapter()` never
-      # resolves and Chrome logs nothing further; `webgpu-smoke.mjs`'s own
-      # 10s/20s/30s retry budgets all exhaust in ~2 real seconds total,
-      # confirming it's a genuine hang, not merely slow. No further flag
-      # combination surfaced an actual error to fix. `continue-on-error`
-      # here is the same precedent `capture.mjs` already set above (wired
-      # in per the issue, not gating CI) — not a silent skip: the step
-      # still runs and still shows failed/warned in the Actions UI, and
-      # `mikui-wgpu`'s own native wgpu test suite (`test`/`gpu-offscreen`
-      # jobs, same Lavapipe ICD, no browser in the loop) remains the real
-      # gate on canvas-pane regressions. See the PR's own description for
-      # this finding; re-promote this to a hard gate if a later Chrome/
-      # runner image update makes it reliable.
-      - name: WebGPU canvas pane browser smoke (webgpu-smoke.mjs, #277) — non-gating (unreliable headless WebGPU on this runner)
-        continue-on-error: true
+      # An earlier revision of this job made this step `continue-on-error`
+      # after it kept failing across four CI runs even with the Lavapipe
+      # ICD installed. That diagnosis was wrong, caught in PR review: the
+      # retry loop's escalating `--virtual-time-budget` (10s/20s/30s) never
+      # gave the real, cross-process GPU adapter request genuine wall-clock
+      # time at all — per Chrome's own docs (developer.chrome.com/docs/
+      # automation-and-testing/headless-cli), `--virtual-time-budget` is a
+      # timer *fast-forward* ("as fast as possible"), not a real-time wait,
+      # so exhausting it in ~2 real seconds proved nothing about a hang.
+      # `webgpu-smoke.mjs`'s `dumpDomOnce` now also passes `--timeout`
+      # (Chrome's actually-real-time flag) alongside the same budget value,
+      # giving the adapter request a genuine wall-clock window — this step
+      # is a real gate again, same as `compare-computed-styles.mjs` above,
+      # not tolerant of any failure, environment or otherwise.
+      - name: WebGPU canvas pane browser smoke (webgpu-smoke.mjs, #277)
         env:
           CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --enable-logging=stderr --v=1
         run: node examples/shadcn-parity/webgpu-smoke.mjs

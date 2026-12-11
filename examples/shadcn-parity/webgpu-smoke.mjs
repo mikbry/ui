@@ -90,6 +90,23 @@ const port = server.address().port;
 // `--disable-gpu` and no `--virtual-time-budget` shorter than 10s: a real
 // WebGPU adapter/device negotiation is cross-process IPC to the GPU process,
 // slower than this fixture's other (pure-DOM/CSS) smoke tests' few seconds.
+//
+// `--virtual-time-budget` alone is the wrong tool for that wait: per
+// Chrome's own docs (developer.chrome.com/docs/automation-and-testing/
+// headless-cli) it's a timer *fast-forward* ("make the page believe that
+// the time actually goes by" while running "as fast as possible") —
+// `setTimeout`/`setInterval`-bound code gets sped through, it does not
+// make Chrome block in real wall-clock time. #411 PR review caught this:
+// a run that exhausted all three (virtual) budgets in ~2 *real* seconds
+// total looked like proof of a hung adapter request, but was really just
+// virtual time racing past real, non-timer-bound IPC that genuinely
+// hadn't had a chance to finish yet — never a real wait at all. `--timeout`
+// is the flag actually documented as a real-time cap ("the maximum wait
+// time ... after which the page's content is captured ... even if the
+// page is still loading"); pairing it with the same budget value forces an
+// actual wall-clock wait up to that many real ms before any snapshot,
+// while `--virtual-time-budget` still fast-forwards whatever timer-bound
+// settle logic the *other* checks in this file rely on within that window.
 async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBudget }) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-webgpu-smoke-'));
   try {
@@ -104,10 +121,12 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBu
       // actually isolating.
       `--window-size=${windowSize}`,
       `--force-device-scale-factor=${scaleFactor}`,
-      '--dump-dom', `--virtual-time-budget=${virtualTimeBudget}`,
+      '--dump-dom',
+      `--virtual-time-budget=${virtualTimeBudget}`,
+      `--timeout=${virtualTimeBudget}`,
       ...EXTRA_CHROME_ARGS,
       url,
-    ], { timeout: 45000 });
+    ], { timeout: virtualTimeBudget + 15000 });
     if (result.status !== 0) {
       throw new Error(`chrome exited ${result.status}\n${result.stderr}`);
     }

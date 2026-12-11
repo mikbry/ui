@@ -939,18 +939,18 @@ Out of scope for #277, unrelated to this pane specifically:
 - `Primitive::Backdrop`/`Primitive::Image` support in
   `EmbeddedRenderer::render_into` — already tracked by #250.
 - ~~Wiring `webgpu-smoke.mjs` into CI~~ — done in #411 (the
-  `shadcn-parity-browser` job), but non-gating there (`continue-on-error`):
-  headless Chrome's software-Vulkan WebGPU path proved unreliable on the
-  CI runner itself across four separate investigation rounds — Chrome's
-  own documented headless-WebGPU flags, this repo's own Mesa/Lavapipe ICD
-  (the same fix `gpu-offscreen` already uses for native wgpu tests),
-  verbose Chrome logging, and `--disable-dev-shm-usage` all still hit the
-  same silent hang (ANGLE reaches Vulkan physical-device selection, then
-  `requestAdapter()` never resolves and Chrome logs nothing further) — not
-  a code or script bug to fix here, and not a design choice like
-  `capture.mjs`'s own non-gating status above. `mikui-wgpu`'s native wgpu
-  test suite (`test`/`gpu-offscreen` jobs, no browser involved) remains
-  the real gate on canvas-pane regressions.
+  `shadcn-parity-browser` job), as a real gate, same as
+  `compare-computed-styles.mjs` above. An earlier revision of that PR made
+  this step `continue-on-error` after the script's retry loop kept
+  reporting `data-smoke` unset across several CI runs; PR review caught
+  that the diagnosis was wrong — `dumpDomOnce`'s escalating
+  `--virtual-time-budget` (10s/20s/30s) never actually gave the real,
+  cross-process GPU adapter request any real wall-clock time at all.
+  Per Chrome's own docs, `--virtual-time-budget` is a timer *fast-forward*
+  ("as fast as possible"), not a real-time wait, so every retry exhausting
+  in ~2 real seconds proved nothing about a hang. Fixed by also passing
+  `--timeout` (Chrome's actually-real-time flag) alongside the same budget
+  value in `dumpDomOnce`; see that function's own doc comment.
 
 ~~Out of scope for #406... filed as #411~~ — done. #411's `shadcn-parity-
 browser` CI job runs `compare-computed-styles.mjs` as a gate, partitioned
