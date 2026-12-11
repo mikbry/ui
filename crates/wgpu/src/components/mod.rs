@@ -90,6 +90,10 @@ pub(crate) use button::DISABLED_ALPHA_FACTOR;
 // helper `components::button::button_with` applies (#506), instead of a
 // second, independently-drifting copy of the correction.
 pub(crate) use button::disabled_dim;
+// Crate-private: `walker::render_button` resolves its border through this
+// instead of a bare `disabled_dim` call (#533) — see that function's own
+// doc for why the border needs its own, non-`slug`/`slug`-forked path.
+pub(crate) use button::disabled_stroke_color;
 // Crate-private: `walker::render_card`/`render_view` need this to keep
 // `WgpuRenderCtx::current_background` (#506 review round 5) opaque at
 // every ancestor transition — a Card's own fill is itself translucent in

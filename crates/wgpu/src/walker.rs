@@ -138,9 +138,9 @@ use mikui_text::{FontId, HintingMode, LayoutSpec, TextSystem, VariationSettings}
 
 use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
-    card, composite_over, disabled_dim, emit_focus_ring, emit_inset_focus_ring,
-    image as render_image_primitive, scroll_area, BlendSpace, ScrollAreaViewport,
-    DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
+    card, composite_over, disabled_dim, disabled_stroke_color, emit_focus_ring,
+    emit_inset_focus_ring, image as render_image_primitive, scroll_area, BlendSpace,
+    ScrollAreaViewport, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
 };
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
@@ -3148,7 +3148,16 @@ pub(crate) fn resolve_button_colors(
         let visible_fill = composite_over(fill_color, backdrop, input.blend_space);
         (
             disabled_dim(fill_color, backdrop, backdrop, input.blend_space),
-            disabled_dim(style.idle_stroke, visible_fill, backdrop, input.blend_space),
+            // #533: the border's own composite over the fill goes through
+            // `disabled_stroke_color`, not a bare `disabled_dim` call — see
+            // that function's own doc for the non-`slug`/`slug` fork.
+            disabled_stroke_color(
+                style.idle_stroke,
+                fill_color,
+                visible_fill,
+                backdrop,
+                input.blend_space,
+            ),
             disabled_dim(label, visible_fill, backdrop, input.blend_space),
         )
     } else if active_pair.is_some() || hover_pair.is_some() {
