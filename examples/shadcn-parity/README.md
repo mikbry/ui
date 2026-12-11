@@ -301,22 +301,37 @@ input-height bug (`height: 2.25rem` → `1.75rem` in `mikui.css`) makes every
 input variant's `height` finding read `"28px" vs "36px"` across all eight
 combinations; restoring the fix makes that finding disappear again.
 
-Reports, not a pass/fail gate: per #406's own proposal, this prints every
-mismatch found (component, property, mikui value, shadcn value) rather than
-a boolean, the same level of detail a manual investigation would produce.
-It exits non-zero when it finds any — useful for a future CI job (see
-"Deferred" below) — but today's run against this fixture's own `main`
-already finds real, previously-undocumented gaps worth filing as follow-ups
-rather than this run being "clean": every button's `line-height`/vertical
-`padding` versus button.tsx's own recipe; every input's `line-height`,
-vertical `padding`, `box-shadow`, and `background-color` versus input.tsx's
-own recipe; and the already-documented Card corner-radius gap (see the
-comparison table below) confirmed computationally rather than by eye. (An
-earlier draft of this list also named the input focus-target's
-`border-color` mismatching its own ring color — review round 5, PR #412
-found that finding no longer reproduces under the round 5 capture fix,
-likely an artifact of the settle-poll mechanism that fix replaced, not a
-real gap; removed from this list accordingly.)
+Reports every mismatch found (component, property, mikui value, shadcn
+value), the same level of detail a manual investigation would produce — not
+just a boolean. It exits non-zero on a *new* mismatch: `compare-lib.mjs`'s
+`partitionFindings` partitions every finding against `known-gaps.mjs`'s
+`KNOWN_GAPS` allowlist (#411) first, and the exit code reflects only the
+unlisted remainder (plus any allowlist entry that matched nothing this run —
+a stale entry, printed separately, that should be removed so a regression of
+that exact gap is caught again). Printed output still shows every finding,
+known or new, with the known ones annotated with their allowlisted reason.
+Run against this fixture's own `main`, every one of today's 34 real,
+previously-undocumented gaps is allowlisted (zero new, zero stale — see
+"Known gaps" below): every button's `line-height`/vertical `padding` versus
+button.tsx's own recipe; every input's `line-height`, vertical `padding`,
+`box-shadow`, and `background-color` versus input.tsx's own recipe; and the
+already-documented Card corner-radius gap (see the comparison table below)
+confirmed computationally rather than by eye — all tracked in #647 (the
+actual CSS fixes; #411 is CI infrastructure only). (An earlier draft of this
+list also named the input focus-target's `border-color` mismatching its own
+ring color — review round 5, PR #412 found that finding no longer reproduces
+under the round 5 capture fix, likely an artifact of the settle-poll
+mechanism that fix replaced, not a real gap; removed from this list
+accordingly.)
+
+**Known gaps / CI allowlist (#411).** `known-gaps.mjs`'s `KNOWN_GAPS` map
+(keyed `${target}/${property}`, one entry covers every {theme, width, focus}
+combination the same gap reproduces across) is both this allowlist and the
+#590 conformance harness's `KnownGaps` source (see "Conformance harness"
+below) — the same 34 entries serve both consumers. Wired into CI as the
+`shadcn-parity-browser` job's gating step: run `node
+examples/shadcn-parity/compare-computed-styles.mjs` and the exit code is 0
+unless it finds a mismatch not already named there.
 
 ## Conformance harness (#590)
 
@@ -344,8 +359,9 @@ cargo test -p shadcn-parity conformance
   `buildCases`), alongside the pinned `Oracle` metadata and every raw
   shadcn-side value (`shadcn_raw`). `oracle/web-report.json` is this
   export, committed — refreshed manually by re-running the command above
-  (same "last captured" convention as `screenshots/manifest.json`; no
-  `.mjs` workflow in this directory runs in CI yet — see "Deferred" above).
+  (same "last captured" convention as `screenshots/manifest.json`; `--export`
+  itself isn't part of the `shadcn-parity-browser` CI job below — only the
+  plain gating run is — so this stays a manual refresh).
 - `known-gaps.mjs`: the 34 (target, property) gaps `--export`'s own first
   run already finds, named explicitly with a reason each, so a future
   refresh can tell "a known gap, still open" from "a new regression." Its
@@ -442,9 +458,12 @@ cargo test -p shadcn-parity conformance
   for a model to make here in the first place.
 
 Deferred, same "ship the load-bearing minimum" reason as `capture.mjs`'s
-own CI-wiring deferral above: wiring either half into CI (no headless
-Chrome in any job yet — the web half still needs one to *capture*, though
-not to *check*); and a console-backend extractor (no DOM/CSS or GPU scene
+own CI-wiring deferral above: wiring the `--export` regeneration + `cargo
+test -p shadcn-parity conformance` + `COVERAGE.md` refresh into CI — #411's
+`shadcn-parity-browser` job (headless Chrome's first CI job) runs the plain
+`compare-computed-styles.mjs` gate only, not `--export`, so `oracle/
+web-report.json` stays a manual refresh (see "Computed-style diff
+workflow" above); and a console-backend extractor (no DOM/CSS or GPU scene
 to extract from today). #589 closed the other item that used to be listed
 here (extending the wgpu-backend check past Button/Card idle colors to
 `TextField` and `Text` color) — `render_button`'s own `focus:` state has
@@ -885,8 +904,9 @@ rather than blocking this PR:
 
 - Automated pixel diffing between `screenshots/` runs (today: self-check
   assertions + manual visual review).
-- Wiring `capture.mjs` into CI (today: a local, documented, reproducible
-  command).
+- ~~Wiring `capture.mjs` into CI~~ — done in #411 (the `shadcn-parity-
+  browser` job), as a non-gating smoke: it asserts the self-check only,
+  never diffs the PNGs it writes against the committed baseline.
 - True mobile-width (375px) viewport emulation via the DevTools Protocol,
   instead of headless Chrome's 500px `--window-size` floor.
 
@@ -918,19 +938,13 @@ Out of scope for #277, unrelated to this pane specifically:
 
 - `Primitive::Backdrop`/`Primitive::Image` support in
   `EmbeddedRenderer::render_into` — already tracked by #250.
-- Wiring `webgpu-smoke.mjs` into CI, same status as `capture.mjs` above.
+- ~~Wiring `webgpu-smoke.mjs` into CI~~ — done in #411 (the
+  `shadcn-parity-browser` job).
 
-Out of scope for #406, same "ship the load-bearing minimum" reason as
-`capture.mjs`'s own CI-wiring deferral above, filed as #411:
-
-- Wiring `compare-computed-styles.mjs` into CI so a future PR reintroducing
-  any of these gaps fails loudly instead of waiting for another manual
-  review. Today: a local, documented, reproducible command, same status
-  `capture.mjs` and `webgpu-smoke.mjs` have had since #278/#277 — no `.mjs`
-  workflow in this directory runs in CI yet, headless Chrome isn't
-  installed in any job, and `build.sh` isn't either; #411 wires all three
-  together rather than bolting one more special case onto `ci.yml`.
-- A baseline/allowlist file so a wired-in CI job can gate on *new*
-  mismatches rather than the real, pre-existing gaps this run already
-  found (see "Computed-style diff workflow" above) — needed before #411
-  can gate CI, not before this tool is useful stand-alone as a report.
+~~Out of scope for #406... filed as #411~~ — done. #411's `shadcn-parity-
+browser` CI job runs `compare-computed-styles.mjs` as a gate, partitioned
+through `known-gaps.mjs`'s allowlist (`compare-lib.mjs`'s
+`partitionFindings`) so the 34 real, pre-existing gaps this run already
+found (tracked in #647) don't fail the build, while a *new* mismatch — or a
+stale allowlist entry that stops matching anything — does. See "Computed-
+style diff workflow" above for the exact exit-code rule.

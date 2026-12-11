@@ -56,6 +56,17 @@ function chromeBinary() {
     : 'google-chrome';
 }
 
+// #411: extra Chrome flags, space-separated, appended to every launch below.
+// CI needs two things this way rather than hardcoded here: `--no-sandbox`
+// (a container/root-less runner's sandbox often rejects Chrome's own
+// default — same rationale as capture.mjs/compare-computed-styles.mjs), and
+// a software-Vulkan WebGPU path on a runner with no real GPU (`--use-angle=
+// vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-
+// webgpu`, Chrome's own documented headless-WebGPU recipe — falls back to
+// its bundled SwiftShader Vulkan implementation when no hardware adapter is
+// present). Tune ci.yml without touching this file.
+const EXTRA_CHROME_ARGS = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -94,6 +105,7 @@ async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBu
       `--window-size=${windowSize}`,
       `--force-device-scale-factor=${scaleFactor}`,
       '--dump-dom', `--virtual-time-budget=${virtualTimeBudget}`,
+      ...EXTRA_CHROME_ARGS,
       url,
     ], { timeout: 45000 });
     if (result.status !== 0) {
