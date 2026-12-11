@@ -48,6 +48,7 @@ pub mod card;
 pub mod collapsible;
 pub mod command;
 pub mod context_menu;
+pub mod hover_card;
 pub mod image;
 pub mod input_otp;
 pub mod menu_list;
@@ -80,6 +81,16 @@ pub use command::*;
 pub use context_menu::{
     apply_trigger_key, close_context_menu, is_context_menu_open, open_context_menu,
     open_trigger_ids, trigger_for, ContextMenu, ContextMenuItem, ContextMenuKey,
+};
+// Not a glob re-export: `hover_card::trigger_for` shares its name with
+// `context_menu::trigger_for` above (and `pending_deadline`/
+// `should_be_open` are generic enough to risk a future collision too) —
+// every backend already calls these through the fully-qualified
+// `mikui_core::components::hover_card::` path, same convention
+// `context_menu`'s own comment above explains.
+pub use hover_card::{
+    close_hover_card, hover_card_close_delay, hover_card_open_delay, is_hover_card_open,
+    open_hover_card, HoverCard,
 };
 pub use image::*;
 pub use input_otp::*;
@@ -179,6 +190,7 @@ impl LoweringRegistry {
         reg.register::<InputOtp>();
         reg.register::<Command>();
         reg.register::<ContextMenu>();
+        reg.register::<HoverCard>();
         reg
     }
 
