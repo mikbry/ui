@@ -943,14 +943,23 @@ Out of scope for #277, unrelated to this pane specifically:
   `compare-computed-styles.mjs` above. An earlier revision of that PR made
   this step `continue-on-error` after the script's retry loop kept
   reporting `data-smoke` unset across several CI runs; PR review caught
-  that the diagnosis was wrong — `dumpDomOnce`'s escalating
-  `--virtual-time-budget` (10s/20s/30s) never actually gave the real,
-  cross-process GPU adapter request any real wall-clock time at all.
-  Per Chrome's own docs, `--virtual-time-budget` is a timer *fast-forward*
-  ("as fast as possible"), not a real-time wait, so every retry exhausting
-  in ~2 real seconds proved nothing about a hang. Fixed by also passing
-  `--timeout` (Chrome's actually-real-time flag) alongside the same budget
-  value in `dumpDomOnce`; see that function's own doc comment.
+  that the diagnosis was wrong on two counts — blanket `continue-on-error`
+  would have suppressed genuine regressions too, and the "hang" evidence
+  itself was invalid: `dumpDomOnce`'s escalating `--virtual-time-budget`
+  (10s/20s/30s) is a timer *fast-forward* ("as fast as possible" per
+  Chrome's own docs), not a real-time wait, so every retry exhausting in
+  ~2 real seconds proved nothing, and `--timeout` (tried next) turned out
+  to only ever be a real-time ceiling on initial navigation, never a
+  floor that extends waiting for later async JS. The actual fix:
+  `dumpDomOnce` now drives the page over a real Chrome DevTools Protocol
+  WebSocket connection, polling `data-smoke` against a real wall-clock
+  deadline — bypassing Chrome's virtual-time machinery entirely; see that
+  function's own doc comment. That, in turn, uncovered a second, unrelated
+  bug once the adapter negotiation finally got genuine time to complete:
+  `canvasSize()`'s regex was matching `data-content-height`'s value
+  instead of the real `height=` attribute about half the time — a
+  test-helper bug, not a Rust/rendering one — now fixed in the same
+  commit.
 
 ~~Out of scope for #406... filed as #411~~ — done. #411's `shadcn-parity-
 browser` CI job runs `compare-computed-styles.mjs` as a gate, partitioned

@@ -996,9 +996,8 @@ jobs:
     #
     # `webgpu-smoke.mjs` is a real gate, same as `compare-computed-
     # styles.mjs` above — see that step's own comment for why an earlier
-    # revision of this job wrongly treated it as unfixably flaky (a
-    # `--virtual-time-budget`-only timing bug in the script, not an actual
-    # environment limitation) before PR review caught it.
+    # revision of this job wrongly treated it as unfixably flaky before
+    # PR review caught it, and for the real fix.
     #
     # Issue item 2 (verify the `changes` job's path filter actually covers
     # this example): already satisfied — that job's regex
@@ -1099,21 +1098,40 @@ jobs:
         run: node examples/shadcn-parity/compare-computed-styles.mjs
       # An earlier revision of this job made this step `continue-on-error`
       # after it kept failing across four CI runs even with the Lavapipe
-      # ICD installed. That diagnosis was wrong, caught in PR review: the
-      # retry loop's escalating `--virtual-time-budget` (10s/20s/30s) never
-      # gave the real, cross-process GPU adapter request genuine wall-clock
-      # time at all — per Chrome's own docs (developer.chrome.com/docs/
-      # automation-and-testing/headless-cli), `--virtual-time-budget` is a
-      # timer *fast-forward* ("as fast as possible"), not a real-time wait,
-      # so exhausting it in ~2 real seconds proved nothing about a hang.
-      # `webgpu-smoke.mjs`'s `dumpDomOnce` now also passes `--timeout`
-      # (Chrome's actually-real-time flag) alongside the same budget value,
-      # giving the adapter request a genuine wall-clock window — this step
+      # ICD installed. That diagnosis was wrong, caught in PR review on two
+      # counts: (1) blanket `continue-on-error` suppresses genuine
+      # regressions too, not just an environment gap; (2) the "it's an
+      # unfixable hang" evidence itself was invalid — per Chrome's own docs
+      # (developer.chrome.com/docs/automation-and-testing/headless-cli),
+      # `--virtual-time-budget` is a timer *fast-forward* ("as fast as
+      # possible"), not a real-time wait, so the retry loop's escalating
+      # 10s/20s/30s budgets all exhausting in ~2 real seconds proved
+      # nothing about a hang, and `--timeout` (tried next) turned out to
+      # only ever be a real-time *ceiling* on initial navigation, never a
+      # floor that extends waiting for later async JS.
+      #
+      # The actual fix: `webgpu-smoke.mjs`'s `dumpDomOnce` now drives the
+      # page over a real Chrome DevTools Protocol WebSocket connection from
+      # Node (`--remote-debugging-port=0`, the `DevToolsActivePort` file,
+      # `Runtime.evaluate` polling), bypassing Chrome's virtual-time
+      # machinery entirely and polling `data-smoke` against a real
+      # `setTimeout`-driven wall-clock deadline (`WEBGPU_SMOKE_REAL_WAIT_MS`
+      # below) — see that function's own doc comment. `dumpDom` logs the
+      # real elapsed ms on every call (visible in this step's own log) as
+      # proof the wait was real, not raced past. Once that gave the
+      # adapter negotiation genuine time, a second, unrelated bug surfaced
+      # and was fixed in the same commit: `canvasSize()`'s regex matched
+      # `data-content-height`'s value instead of the real `height=`
+      # attribute on about half of comparisons (see that function's own
+      # comment) — a test-helper bug, not a Rust/rendering one. This step
       # is a real gate again, same as `compare-computed-styles.mjs` above,
-      # not tolerant of any failure, environment or otherwise.
+      # not tolerant of any failure, environment or otherwise. 60s (vs the
+      # script's own 30s default) gives Lavapipe's software Vulkan path
+      # extra real headroom on a shared CI runner.
       - name: WebGPU canvas pane browser smoke (webgpu-smoke.mjs, #277)
         env:
-          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --enable-logging=stderr --v=1
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
         run: node examples/shadcn-parity/webgpu-smoke.mjs
 
   test-doc:
