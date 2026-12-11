@@ -154,14 +154,34 @@ pub fn rect_contains(rect: Rect, point: Point) -> bool {
         && point.y < rect.height_end()
 }
 
-/// Viewport the first event of a frame resolves against: the previous
-/// frame's, except before any frame has run, when the stored value is only a
-/// placeholder and the real current viewport is the truth.
-pub fn event_baseline(seen_a_frame: bool, stored: Size, current: Size) -> Size {
-    if seen_a_frame {
-        stored
+/// Geometry (logical viewport, display scale) the first event of a frame
+/// resolves against.
+///
+/// After a frame has run it is the previous frame's end state. Before that the
+/// stored values are only placeholders, so the window's current geometry
+/// (`now`) is the truth — except when the batch itself carries a valid
+/// [`HudEvent::ScaleChanged`]: the events before it happened at the default
+/// 1x scale (what a window reports until the platform says otherwise) with
+/// the same physical size, so the batch starts there and the in-order replay
+/// rescales it up to `now`.
+pub fn batch_start(
+    previous: Option<(Size, f32)>,
+    now: (Size, f32),
+    events: &[HudEvent],
+) -> (Size, f32) {
+    if let Some(previous) = previous {
+        return previous;
+    }
+    let (viewport, scale) = now;
+    let rescaled = events
+        .iter()
+        .any(|e| matches!(e, HudEvent::ScaleChanged(s) if s.is_finite() && *s > 0.0));
+    if rescaled && scale.is_finite() && scale > 0.0 {
+        let start = HudState::default().scale;
+        let k = scale / start;
+        (Size::new(viewport.width * k, viewport.height * k), start)
     } else {
-        current
+        now
     }
 }
 
@@ -249,6 +269,25 @@ impl HudState {
             viewport = next;
         }
         viewport
+    }
+
+    /// Run one host frame: replay `events` from `start` (see [`batch_start`]),
+    /// then reconcile with the window's final `scale` (re-expressing the
+    /// stored pointer if the scale changed without an event) and re-resolve
+    /// hover against `viewport`, the window's final layout.
+    pub fn frame(
+        &mut self,
+        start: (Size, f32),
+        events: impl IntoIterator<Item = HudEvent>,
+        viewport: Size,
+        scale: f32,
+    ) {
+        self.scale = start.1;
+        let end = self.apply_all(start.0, events);
+        if self.scale != scale {
+            self.apply(end, HudEvent::ScaleChanged(scale));
+        }
+        self.refresh_hover(viewport);
     }
 
     /// Recompute hover from the stored pointer against the current layout.
@@ -579,17 +618,77 @@ mod tests {
     fn first_frame_events_resolve_against_the_real_viewport_not_the_placeholder() {
         let placeholder = Size::new(1280.0, 720.0);
         let real = Size::new(1600.0, 1000.0);
-        assert_eq!(event_baseline(false, placeholder, real), real);
-        assert_eq!(event_baseline(true, placeholder, real), placeholder);
-        // A first-frame click on a row of the real layout lands.
-        let p = center(HudLayout::new(real).rows[1]);
-        assert_ne!(HudLayout::new(placeholder).row_at(p), Some(1));
-        let mut hud = HudState::default();
-        hud.apply_all(
-            event_baseline(false, placeholder, real),
-            [HudEvent::PointerMoved(p), HudEvent::PrimaryPressed],
+        let click = [
+            HudEvent::PointerMoved(center(HudLayout::new(real).rows[1])),
+            HudEvent::PrimaryPressed,
+        ];
+        assert_eq!(batch_start(None, (real, 1.0), &click), (real, 1.0));
+        assert_eq!(
+            batch_start(Some((placeholder, 1.0)), (real, 1.0), &click),
+            (placeholder, 1.0)
         );
+        assert_ne!(
+            HudLayout::new(placeholder).row_at(center(HudLayout::new(real).rows[1])),
+            Some(1)
+        );
+        let mut hud = HudState::default();
+        hud.frame((real, 1.0), click, real, 1.0);
         assert!(hud.dimmed);
+    }
+
+    #[test]
+    fn first_frame_scale_change_starts_the_batch_at_the_pre_change_geometry() {
+        let final_viewport = Size::new(640.0, 480.0);
+        let events = [
+            HudEvent::PointerMoved(Point::new(10.0, 10.0)),
+            HudEvent::ScaleChanged(2.0),
+        ];
+        // Events before the change happened at 1x with the same physical size.
+        assert_eq!(
+            batch_start(None, (final_viewport, 2.0), &events),
+            (Size::new(1280.0, 960.0), 1.0)
+        );
+        // Invalid scales do not move the baseline.
+        let bad = [HudEvent::ScaleChanged(f32::NAN)];
+        assert_eq!(
+            batch_start(None, (final_viewport, 2.0), &bad),
+            (final_viewport, 2.0)
+        );
+    }
+
+    #[test]
+    fn first_frame_move_scale_change_click_hits_the_row_under_the_rescaled_pointer() {
+        let final_viewport = Size::new(640.0, 480.0);
+        let target = center(HudLayout::new(final_viewport).rows[1]);
+        let at_1x = Point::new(target.x * 2.0, target.y * 2.0);
+        // Replaying with the final scale (the old behaviour) leaves the pointer
+        // at its 1x position and misses.
+        assert_ne!(HudLayout::new(final_viewport).row_at(at_1x), Some(1));
+        let events = [
+            HudEvent::PointerMoved(at_1x),
+            HudEvent::ScaleChanged(2.0),
+            HudEvent::PrimaryPressed,
+        ];
+        let start = batch_start(None, (final_viewport, 2.0), &events);
+        let mut hud = HudState::default();
+        hud.frame(start, events, final_viewport, 2.0);
+        assert_eq!(hud.pointer, Some(target));
+        assert!(hud.dimmed, "click hit row 1");
+        assert_eq!(hud.scale, 2.0);
+    }
+
+    #[test]
+    fn scale_change_without_an_event_still_rescales_the_pointer() {
+        let final_viewport = Size::new(640.0, 480.0);
+        let target = center(HudLayout::new(final_viewport).rows[1]);
+        let mut hud = HudState {
+            pointer: Some(Point::new(target.x * 2.0, target.y * 2.0)),
+            ..HudState::default()
+        };
+        hud.frame((final_viewport, 1.0), [], final_viewport, 2.0);
+        assert_eq!(hud.pointer, Some(target));
+        assert_eq!(hud.hovered, Some(1));
+        assert_eq!(hud.scale, 2.0);
     }
 
     #[test]

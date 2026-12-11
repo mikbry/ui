@@ -20,7 +20,7 @@ use mikui_wgpu::{EmbeddedColorSpace, EmbeddedRenderer, Point, Size, WgpuTheme};
 use std::sync::{Arc, Mutex};
 
 use crate::hud::{
-    build_scene, event_baseline, resolve_viewport, HudEvent, HudKey, HudState, MIN_VIEWPORT,
+    batch_start, build_scene, resolve_viewport, HudEvent, HudKey, HudState, MIN_VIEWPORT,
 };
 use crate::smoke::{
     hud_rendered, scene_rendered, verify_artifact, CaptureOutcome, Frame, Smoke, SmokeAction,
@@ -237,21 +237,18 @@ fn hud_input(
     else {
         return;
     };
-    // Events resolve against the layout current when they arrived: start from
-    // the previous frame's viewport and follow `Resized` events in order.
-    let previous = event_baseline(hud.scale.is_some(), hud.viewport, viewport);
     let scale = window.map_or(1.0, |w| w.scale_factor());
-    hud.state.scale = hud.scale.unwrap_or(scale);
+    let events: Vec<HudEvent> = events.read().filter_map(decode).collect();
+    // Events resolve against the geometry current when they arrived: the
+    // previous frame's end state, followed in order through `Resized` and
+    // `ScaleChanged` events.
+    let previous = hud.scale.map(|s| (hud.viewport, s));
+    let start = batch_start(previous, (viewport, scale), &events);
     hud.state.elapsed_secs = time.elapsed_secs();
-    hud.state
-        .apply_all(previous, events.read().filter_map(decode));
-    // The window's final size is the truth for this frame's drawing.
+    hud.state.frame(start, events, viewport, scale);
+    // The window's final geometry is the truth for this frame's drawing.
     hud.viewport = viewport;
-    hud.state.scale = scale;
     hud.scale = Some(scale);
-    // The viewport may have changed with no pointer event (resize moves the
-    // bottom-anchored panel): re-resolve hover from the stored pointer.
-    hud.state.refresh_hover(viewport);
 }
 
 /// Apply the HUD's choices to the 3D scene.
@@ -480,6 +477,78 @@ mod tests {
             decoded,
             [HudEvent::ScaleChanged(2.0), HudEvent::PrimaryPressed]
         );
+    }
+
+    /// Run `hud_input` once, in a real Bevy `App`, over `events` sent in one
+    /// batch to a primary window of `physical` px at `scale`.
+    fn run_hud_input(physical: (u32, u32), scale: f32, events: Vec<WindowEvent>) -> Hud {
+        use bevy::window::WindowResolution;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<WindowEvent>()
+            .init_resource::<Hud>()
+            .add_systems(Update, hud_input);
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(physical.0, physical.1)
+                    .with_scale_factor_override(scale),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        for e in events {
+            app.world_mut().write_message(e);
+        }
+        app.update();
+        app.world().resource::<Hud>().clone()
+    }
+
+    fn cursor(x: f32, y: f32) -> WindowEvent {
+        WindowEvent::CursorMoved(CursorMoved {
+            window: Entity::PLACEHOLDER,
+            position: Vec2::new(x, y),
+            delta: None,
+        })
+    }
+
+    fn left_press() -> WindowEvent {
+        WindowEvent::MouseButtonInput(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            window: Entity::PLACEHOLDER,
+        })
+    }
+
+    fn scale_change(scale: f64) -> WindowEvent {
+        use bevy::window::WindowScaleFactorChanged;
+        WindowEvent::WindowScaleFactorChanged(WindowScaleFactorChanged {
+            window: Entity::PLACEHOLDER,
+            scale_factor: scale,
+        })
+    }
+
+    #[test]
+    fn hud_input_first_batch_move_at_1x_then_2x_then_click_hits_the_row() {
+        // 1280x960 physical at 2x = 640x480 logical.
+        let viewport = Size::new(640.0, 480.0);
+        let target = crate::hud::HudLayout::new(viewport).rows[1];
+        let target = Point::new(
+            target.origin.x + target.size.width * 0.5,
+            target.origin.y + target.size.height * 0.5,
+        );
+        let hud = run_hud_input(
+            (1280, 960),
+            2.0,
+            vec![
+                cursor(target.x * 2.0, target.y * 2.0),
+                scale_change(2.0),
+                left_press(),
+            ],
+        );
+        assert_eq!(hud.state.pointer, Some(target));
+        assert!(hud.state.dimmed, "click hit \"Dim the light.\"");
+        assert_eq!(hud.viewport, viewport);
+        assert_eq!(hud.scale, Some(2.0));
     }
 
     #[test]
