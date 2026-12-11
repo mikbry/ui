@@ -76,6 +76,9 @@ pub enum HudEvent {
     /// Primary button pressed at the last known pointer position.
     PrimaryPressed,
     Key(HudKey),
+    /// The logical viewport changed. Later events in the same batch are
+    /// resolved against the new layout, earlier ones against the old.
+    Resized(Size),
 }
 
 /// A keyboard action the host decoded from its own event stream. mikui has
@@ -163,7 +166,12 @@ impl HudState {
     /// arrival order; batching never changes which row a press or key hits.
     /// Returns whether the HUD consumed the event.
     pub fn apply(&mut self, viewport: Size, event: HudEvent) -> bool {
+        let viewport = match event {
+            HudEvent::Resized(size) => size,
+            _ => viewport,
+        };
         let consumed = match event {
+            HudEvent::Resized(_) => false,
             HudEvent::PointerMoved(p) => {
                 self.pointer = Some(p);
                 self.pointer_moved(viewport, p)
@@ -183,6 +191,23 @@ impl HudState {
         // under a still pointer.
         self.refresh_hover(viewport);
         consumed
+    }
+
+    /// Apply a batch in arrival order, tracking [`HudEvent::Resized`] so each
+    /// event sees the viewport that was current when it happened. Returns the
+    /// viewport after the last event.
+    pub fn apply_all(
+        &mut self,
+        mut viewport: Size,
+        events: impl IntoIterator<Item = HudEvent>,
+    ) -> Size {
+        for event in events {
+            self.apply(viewport, event);
+            if let HudEvent::Resized(size) = event {
+                viewport = size;
+            }
+        }
+        viewport
     }
 
     /// Recompute hover from the stored pointer against the current layout.
@@ -418,6 +443,30 @@ mod tests {
         hud.apply(taller, HudEvent::PrimaryPressed);
         assert_eq!(hovered, after.row_at(p));
         assert_eq!(hud.dimmed, hovered == Some(1));
+    }
+
+    #[test]
+    fn click_and_resize_in_one_batch_resolve_in_arrival_order() {
+        let small = VIEWPORT;
+        let big = Size::new(VIEWPORT.width, VIEWPORT.height + 60.0);
+        // A point that is the "dim" row in `small` but not in `big`.
+        let p = center(HudLayout::new(small).rows[1]);
+        assert_ne!(HudLayout::new(big).row_at(p), Some(1));
+        let click = [HudEvent::PointerMoved(p), HudEvent::PrimaryPressed];
+
+        // click, then resize: the click hits the old layout.
+        let mut a = HudState::default();
+        let end = a.apply_all(small, click.into_iter().chain([HudEvent::Resized(big)]));
+        assert_eq!(end, big);
+        assert!(a.dimmed, "click resolved against the pre-resize layout");
+        assert_eq!(a.hovered, HudLayout::new(big).row_at(p));
+
+        // resize, then click: the click hits the new layout.
+        let mut b = HudState::default();
+        let end = b.apply_all(small, [HudEvent::Resized(big)].into_iter().chain(click));
+        assert_eq!(end, big);
+        assert_eq!(b.dimmed, HudLayout::new(big).row_at(p) == Some(1));
+        assert!(!b.dimmed);
     }
 
     #[test]

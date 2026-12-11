@@ -191,6 +191,7 @@ fn decode(event: &WindowEvent) -> Option<HudEvent> {
             m.position.x,
             m.position.y,
         ))),
+        WindowEvent::WindowResized(r) => Some(HudEvent::Resized(Size::new(r.width, r.height))),
         WindowEvent::CursorLeft(_) => Some(HudEvent::PointerLeft),
         WindowEvent::MouseButtonInput(b)
             if b.button == MouseButton::Left && b.state == ButtonState::Pressed =>
@@ -227,11 +228,14 @@ fn hud_input(
     else {
         return;
     };
-    hud.viewport = viewport;
+    // Events resolve against the layout current when they arrived: start from
+    // the previous frame's viewport and follow `Resized` events in order.
+    let previous = hud.viewport;
     hud.state.elapsed_secs = time.elapsed_secs();
-    for event in events.read().filter_map(decode) {
-        hud.state.apply(viewport, event);
-    }
+    hud.state
+        .apply_all(previous, events.read().filter_map(decode));
+    // The window's final size is the truth for this frame's drawing.
+    hud.viewport = viewport;
     // The viewport may have changed with no pointer event (resize moves the
     // bottom-anchored panel): re-resolve hover from the stored pointer.
     hud.state.refresh_hover(viewport);
@@ -415,6 +419,31 @@ mod tests {
                 HudEvent::PrimaryPressed,
                 HudEvent::Key(HudKey::Activate),
                 HudEvent::Key(HudKey::Down),
+            ]
+        );
+    }
+
+    #[test]
+    fn decodes_resize_in_order_with_pointer_events() {
+        use bevy::window::WindowResized;
+        let stream = [
+            WindowEvent::MouseButtonInput(MouseButtonInput {
+                button: MouseButton::Left,
+                state: ButtonState::Pressed,
+                window: Entity::PLACEHOLDER,
+            }),
+            WindowEvent::WindowResized(WindowResized {
+                window: Entity::PLACEHOLDER,
+                width: 1280.0,
+                height: 764.0,
+            }),
+        ];
+        let decoded: Vec<_> = stream.iter().filter_map(decode).collect();
+        assert_eq!(
+            decoded,
+            [
+                HudEvent::PrimaryPressed,
+                HudEvent::Resized(Size::new(1280.0, 764.0)),
             ]
         );
     }
