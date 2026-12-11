@@ -1,24 +1,35 @@
-//! #534 (follow-up to #532): confirms the *root cause* #532 left open —
-//! the ~2px Input run-width delta between the WebGPU canvas pane and
-//! shadcn's real DOM reference, measured on the fixed-value
-//! "disabled@example.com" field ([`examples/shadcn-parity`]'s `inputs()`).
+//! #534 (follow-up to #532): item 532's original report flagged a ~2px
+//! Input run-width delta between the WebGPU canvas pane and shadcn's real
+//! DOM reference on the fixed-value "disabled@example.com" field
+//! ([`examples/shadcn-parity`]'s `inputs()`), left unexplained. Re-measured
+//! here (see `examples/shadcn-parity/measure-input-text.mjs` and
+//! `README.md`'s "Input text re-measurement" section), that delta is **not
+//! reproducible** against this pane as it ships today — both panes land on
+//! an identical ink bounding box in both themes.
 //!
-//! `SfntFace::kerning` (`crate::sfnt`) only ever reads the legacy OpenType
-//! `kern` table — there is no `GPOS` pair-positioning support anywhere in
-//! this crate. The shipped Lato fixture carries a real `GPOS` table (a
-//! browser's own shaper, e.g. HarfBuzz/CoreText, consults it under the
-//! default `font-kerning: normal`) but **no `kern` table at all**, so every
-//! pair in a Lato run kerns to exactly `0` here regardless of what the font
-//! itself says two glyphs should do — a silent, whole-run divergence from
-//! any real browser rendering the same text in the same font, compounding
-//! over a 21-character string into a visible run-width gap.
+//! Chasing a root cause for the *original* report did turn up a real,
+//! independently-confirmed gap, pinned by this test: `SfntFace::kerning`
+//! (`crate::sfnt`) only ever reads the legacy OpenType `kern` table — there
+//! is no `GPOS` pair-positioning support anywhere in this crate. The
+//! shipped Lato fixture carries a real `GPOS` table (a browser's own
+//! shaper, e.g. HarfBuzz/CoreText, consults it under the default
+//! `font-kerning: normal`) but **no `kern` table at all**, so every pair in
+//! a Lato run kerns to exactly `0` here regardless of what the font itself
+//! says two glyphs should do. **This is real, but it is not the
+//! explanation for item 532's reported delta**: measured directly (a real
+//! browser's own kerned vs. unkerned `measureText` for this exact string),
+//! Lato's own `GPOS` kerning closes "disabled@example.com" up by only
+//! 0.22px — two orders of magnitude too small to be a ~2px gap, and small
+//! enough to round away entirely once text lands on discrete device
+//! pixels.
 //!
 //! This test doesn't re-derive the missing `GPOS` pairs (that needs a real
-//! OpenType `GPOS` parser, out of this issue's re-measurement scope) — it
-//! pins the one fact a fix would have to change: every adjacent pair in
-//! "disabled@example.com" kerns to `0` under this crate's current decoder,
-//! so [`mikui_text::CompositeTextSystem`]'s laid-out run width is exactly
-//! the unkerned sum of Lato's own `hmtx` advances for this string.
+//! OpenType `GPOS` parser, a separate feature out of this issue's
+//! re-measurement scope) — it pins the one fact a future fix would have to
+//! change: every adjacent pair in "disabled@example.com" kerns to `0` under
+//! this crate's current decoder, so
+//! [`mikui_text::CompositeTextSystem`]'s laid-out run width is exactly the
+//! unkerned sum of Lato's own `hmtx` advances for this string.
 
 use std::sync::Arc;
 
