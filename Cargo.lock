@@ -1208,6 +1208,7 @@ dependencies = [
  "mikui-conformance",
  "mikui-core",
  "mikui-layout",
+ "mikui-native",
  "mikui-runtime",
  "mikui-style",
  "mikui-text",

@@ -4,7 +4,9 @@
 //! `#[cfg(target_os = "macos")]`. A future Windows/Linux backend
 //! replaces this module's contents, not its callers' code.
 
-use crate::{MenuBar, MenuItemId, StatusItem};
+use std::ffi::c_void;
+
+use crate::{MenuBar, MenuItemId, StatusItem, VibrancyMaterial, VibrancyState};
 
 pub(crate) fn install_menu_bar(_menu_bar: &MenuBar) {}
 
@@ -16,6 +18,13 @@ pub(crate) fn install_status_item(_config: &StatusItem) -> StatusItemHandleImpl 
 
 pub(crate) fn poll_actions() -> Vec<MenuItemId> {
     Vec::new()
+}
+
+pub(crate) fn install_vibrancy(
+    _ns_view: *mut c_void,
+    _material: VibrancyMaterial,
+    _state: VibrancyState,
+) {
 }
 
 #[cfg(test)]
@@ -33,5 +42,14 @@ mod tests {
     fn install_status_item_returns_a_handle_and_poll_actions_stays_empty() {
         let _handle = install_status_item(&StatusItem::new().title("42%"));
         assert_eq!(poll_actions(), Vec::new());
+    }
+
+    #[test]
+    fn install_vibrancy_is_a_no_op() {
+        install_vibrancy(
+            std::ptr::null_mut(),
+            VibrancyMaterial::default(),
+            VibrancyState::default(),
+        );
     }
 }

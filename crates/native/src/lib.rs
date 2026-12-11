@@ -1,19 +1,22 @@
-//! Native OS menu bar + tray icon (#555), macOS first.
+//! Native OS menu bar + tray icon (#555) and window vibrancy (#558),
+//! macOS first.
 //!
 //! **Zero external dependencies.** No `muda`, no `tray-icon`, no `objc2`,
-//! no `cacao` — the macOS backend (a private `macos` module, cfg-gated
-//! in) hand-writes the Objective-C message-send ABI directly
-//! (`objc_msgSend`, manual class/selector lookup via
-//! `objc_getClass`/`sel_registerName`, manual retain/release), informed
-//! by reading `objc2-app-kit`'s and `muda`'s own bindings only as a
+//! no `cacao`, no `window-vibrancy` — the macOS backend (a private
+//! `macos` module, cfg-gated in) hand-writes the Objective-C
+//! message-send ABI directly (`objc_msgSend`, manual class/selector
+//! lookup via `objc_getClass`/`sel_registerName`, manual retain/release),
+//! informed by reading `objc2-app-kit`'s, `muda`'s, and (for
+//! [`install_vibrancy`]) `window-vibrancy`'s own sources only as a
 //! *correctness reference* for selector signatures and
-//! memory-management conventions — this crate depends on neither.
+//! memory-management conventions — this crate depends on none of them.
 //!
 //! A private `model` module (re-exported at the crate root) is the
-//! platform-agnostic menu/tray shape: [`MenuBar`], [`Menu`], [`MenuItem`],
-//! [`StatusItem`]. It compiles, and is fully unit-testable, on every
-//! target. The three free functions below ([`install_menu_bar`],
-//! [`install_status_item`], [`poll_actions`]) are the only way to turn
+//! platform-agnostic menu/tray/vibrancy shape: [`MenuBar`], [`Menu`],
+//! [`MenuItem`], [`StatusItem`], [`VibrancyMaterial`], [`VibrancyState`].
+//! It compiles, and is fully unit-testable, on every target. The four
+//! free functions below ([`install_menu_bar`], [`install_status_item`],
+//! [`poll_actions`], [`install_vibrancy`]) are the only way to turn
 //! that model into real OS UI; off macOS they compile to documented
 //! no-ops (a private `stub` module) rather than being `cfg`-gated out,
 //! so calling code never needs a `#[cfg(target_os = "macos")]` of its
@@ -164,4 +167,44 @@ pub fn install_status_item(config: &StatusItem) -> StatusItemHandle {
 /// Always empty on every non-macOS target.
 pub fn poll_actions() -> Vec<MenuItemId> {
     platform::poll_actions()
+}
+
+/// Apply macOS window vibrancy (#558): install a real `NSVisualEffectView`
+/// as `ns_view`'s window's content-view backing, with that window's
+/// existing content view re-added as the vibrancy view's own subview so
+/// real UI keeps rendering on top of the blur. Hand-written AppKit FFI,
+/// no external crates — informed by reading the `window-vibrancy`
+/// crate's own macOS source as a correctness reference, without
+/// depending on it. See this crate's private `macos` module doc (the
+/// real implementation behind this function) for the exact recipe and
+/// for a pointer to the (deliberately unimplemented) `NSGlassEffectView`
+/// Liquid Glass material.
+///
+/// `ns_view` is a raw platform window handle — e.g. a winit window's
+/// `raw_window_handle::RawWindowHandle::AppKit(handle).ns_view` on
+/// macOS. A documented no-op on every non-macOS target (the pointer is
+/// simply ignored there), same "caller stays cfg-free" shape as
+/// [`install_menu_bar`]/[`install_status_item`] — a caller building for
+/// every target can call this unconditionally rather than gating the
+/// call itself behind `#[cfg(target_os = "macos")]`.
+///
+/// # Safety
+///
+/// On macOS, `ns_view` must be a valid, non-null pointer to a live
+/// `NSView`, already installed as some window's content view, for the
+/// duration of this call — this crate has no way to verify that from a
+/// bare pointer. Must also be called from the main thread (same
+/// requirement as [`install_menu_bar`]).
+///
+/// # Panics
+///
+/// On macOS: if not called from the main thread, if `ns_view` is null,
+/// or if it isn't installed in a real window yet. Never panics on any
+/// other target (the pointer is unused there).
+pub unsafe fn install_vibrancy(
+    ns_view: *mut std::ffi::c_void,
+    material: VibrancyMaterial,
+    state: VibrancyState,
+) {
+    platform::install_vibrancy(ns_view, material, state);
 }

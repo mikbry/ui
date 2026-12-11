@@ -124,6 +124,15 @@ pub struct Mikui {
     /// `Mikui::run`, so this field is legitimately write-only there.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     embedded_titlebar: bool,
+    /// Opt-in macOS window vibrancy (#558), set via
+    /// [`Mikui::with_vibrancy`]. Threaded into the `WgpuApp` on `.run()`
+    /// via [`WgpuApp::set_vibrancy`] — `false` keeps `WgpuApp`'s own
+    /// default (the window's ordinary opaque background), same "host
+    /// decides" shape as `embedded_titlebar` above. Read only by
+    /// [`Mikui::into_app`], which (like `embedded_titlebar`) is
+    /// native-only.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    vibrancy: bool,
 }
 
 impl Mikui {
@@ -143,6 +152,7 @@ impl Mikui {
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
             embedded_titlebar: false,
+            vibrancy: false,
         })
     }
 
@@ -167,6 +177,7 @@ impl Mikui {
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
             embedded_titlebar: false,
+            vibrancy: false,
         })
     }
 
@@ -200,6 +211,7 @@ impl Mikui {
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
             embedded_titlebar: false,
+            vibrancy: false,
         })
     }
 
@@ -342,6 +354,20 @@ impl Mikui {
         self
     }
 
+    /// Opt into macOS window vibrancy (#558): a real `NSVisualEffectView`
+    /// installed as the window's content-view backing, so its background
+    /// becomes a translucent, frosted-glass layer that samples and
+    /// blurs whatever is behind it. `run` threads it into the live
+    /// [`WgpuApp`] via [`WgpuApp::set_vibrancy`]; leaving it unset
+    /// (`false`, the default) keeps `WgpuApp`'s own ordinary opaque
+    /// background — same "host decides" shape as
+    /// [`Mikui::with_embedded_titlebar`]. A no-op on every non-macOS
+    /// target — see [`WgpuApp::set_vibrancy`]'s own doc.
+    pub fn with_vibrancy(mut self, enabled: bool) -> Self {
+        self.vibrancy = enabled;
+        self
+    }
+
     /// Shared handle for a showcase's own visible theme-toggle button
     /// (#569) — give the clone to that button's `Button::on_press`
     /// handler (`move || flag.set(true)`; a plain `Fn()` has no
@@ -387,6 +413,7 @@ impl Mikui {
             theme_toggle_enabled: false,
             theme_toggle_flag: Rc::new(Cell::new(false)),
             embedded_titlebar: false,
+            vibrancy: false,
         }
     }
 
@@ -505,6 +532,7 @@ impl Mikui {
             app.set_theme_toggle_enabled(self.theme_toggle_enabled);
             app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
             app.set_embedded_titlebar(self.embedded_titlebar);
+            app.set_vibrancy(self.vibrancy);
             app
         } else {
             let mut app = self.app;
@@ -523,6 +551,7 @@ impl Mikui {
             app.set_theme_toggle_enabled(self.theme_toggle_enabled);
             app.set_theme_toggle_flag(Rc::clone(&self.theme_toggle_flag));
             app.set_embedded_titlebar(self.embedded_titlebar);
+            app.set_vibrancy(self.vibrancy);
             app
         }
     }
@@ -940,6 +969,23 @@ mod tests {
             .with_embedded_titlebar(true)
             .into_app();
         assert!(scene_app.embedded_titlebar());
+    }
+
+    /// #558: `with_vibrancy` must thread through `into_app` on both
+    /// construction paths — same "the escape hatch must not silently
+    /// drop it" concern as `with_embedded_titlebar`'s own test above.
+    #[test]
+    fn with_vibrancy_threads_through_into_app_on_both_construction_paths() {
+        let declarative_app = Mikui::new()
+            .expect("Mikui::new")
+            .with_vibrancy(true)
+            .into_app();
+        assert!(declarative_app.vibrancy());
+
+        let scene_app = Mikui::with_scene(Scene::new(Size::new(640.0, 480.0)))
+            .with_vibrancy(true)
+            .into_app();
+        assert!(scene_app.vibrancy());
     }
 
     /// #569: `theme_toggle_flag` must hand out the exact `Rc` `into_app`

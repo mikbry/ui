@@ -770,6 +770,151 @@ pub fn __debug_trigger_status_item_menu(handle: &crate::StatusItemHandle, item_i
     }
 }
 
+// ---------------------------------------------------------------------
+// Window vibrancy (#558): a real `NSVisualEffectView` installed as a
+// caller-supplied window's content-view backing. Unlike the menu
+// bar/status item above, this crate builds no `NSWindow` of its own
+// here — the window already exists (a host's winit window, typically)
+// by the time [`install_vibrancy`] is called, so this operates on a
+// caller-supplied raw `NSView*` rather than anything constructed in
+// this module.
+//
+// Correctness reference: informed by reading the `window-vibrancy`
+// crate's own macOS source (not depended on — see this crate's own
+// "zero external dependencies" doc at the top of `lib.rs`) for the
+// exact AppKit recipe: `[window contentView]` → build an
+// `NSVisualEffectView` sized to its bounds → `setMaterial:`/`setState:`
+// → `[window setContentView: blurredView]` → `[blurredView
+// addSubview: originalContentView]`. That last step (done *after* the
+// content-view swap, not before — AppKit keeps `originalContentView`
+// alive across the swap itself) is what keeps the window's real UI
+// rendering on top of the vibrancy layer instead of being replaced by
+// it.
+//
+// Forward-looking note (do not implement yet — #558's own scope note):
+// the newer Liquid Glass material (macOS 26+) has real prior art in
+// the Rio terminal's winit fork, which wraps a different AppKit type
+// entirely for it — `NSGlassEffectView`, not `NSVisualEffectView`.
+// That's separately-tracked, deferred work (the
+// `SurfaceMaterial`/`PlatformHint` extensibility slot already reserved
+// in `mikui-style`, #548); this module only ever builds the older,
+// simpler `NSVisualEffectView` (macOS 10.10+).
+// ---------------------------------------------------------------------
+
+/// `NSAutoresizingMaskOptions`: width + height both flexible, so the
+/// vibrancy view keeps filling the window on every resize without this
+/// crate needing to observe `NSView` frame-change notifications itself.
+const NS_VIEW_WIDTH_SIZABLE: NSUInteger = 1 << 1;
+const NS_VIEW_HEIGHT_SIZABLE: NSUInteger = 1 << 4;
+
+/// `NSRect` (`CGRect`'s AppKit alias): four `CGFloat`s. On arm64 (the
+/// only macOS target mikui ships for today — see this module's own
+/// doc), a 4-`f64` struct is a Homogeneous Floating-point Aggregate
+/// under AAPCS64 and passes/returns entirely in `V0`-`V3`, so plain
+/// `send0`/`send1` (no `objc_msgSend_stret` split) are correct here —
+/// same reasoning `crates/wgpu/tests/macos_embedded_titlebar.rs` (#557)
+/// already documents for its own `NSRect` use.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NSRect {
+    #[allow(dead_code)]
+    x: CGFloat,
+    #[allow(dead_code)]
+    y: CGFloat,
+    width: CGFloat,
+    height: CGFloat,
+}
+
+/// `NSVisualEffectView.Material` raw values (`AppKit/NSVisualEffectView.h`)
+/// — confirmed against the `window-vibrancy` crate's own source (see
+/// this section's own module doc), not recalled from memory alone.
+fn material_raw_value(material: crate::VibrancyMaterial) -> NSInteger {
+    use crate::VibrancyMaterial::*;
+    match material {
+        Titlebar => 3,
+        Selection => 4,
+        Menu => 5,
+        Popover => 6,
+        Sidebar => 7,
+        HeaderView => 10,
+        Sheet => 11,
+        WindowBackground => 12,
+        HudWindow => 13,
+        FullScreenUi => 15,
+        Tooltip => 17,
+        ContentBackground => 18,
+        UnderWindowBackground => 21,
+        UnderPageBackground => 22,
+    }
+}
+
+/// `NSVisualEffectView.State` raw values (`AppKit/NSVisualEffectView.h`).
+fn state_raw_value(state: crate::VibrancyState) -> NSInteger {
+    use crate::VibrancyState::*;
+    match state {
+        FollowsWindowActiveState => 0,
+        Active => 1,
+        Inactive => 2,
+    }
+}
+
+/// Real implementation behind [`crate::install_vibrancy`] — see that
+/// function's own doc for the full safety contract. `ns_view` is
+/// trusted non-null and well-formed here; the public wrapper is what
+/// carries the `unsafe` and the safety doc, since a bare `*mut c_void`
+/// crossing the crate boundary is exactly the kind of input this
+/// module can't itself verify.
+pub(crate) fn install_vibrancy(
+    ns_view: Id,
+    material: crate::VibrancyMaterial,
+    state: crate::VibrancyState,
+) {
+    assert_main_thread();
+    assert!(
+        !ns_view.is_null(),
+        "mikui-native: install_vibrancy requires a non-null NSView"
+    );
+    let _pool = AutoreleasePool::new();
+
+    let window: Id = unsafe { send0(ns_view, sel("window")) };
+    assert!(
+        !window.is_null(),
+        "mikui-native: install_vibrancy's NSView must already be installed in a real NSWindow"
+    );
+
+    // Not owned (accessor) — kept alive across the `setContentView:`
+    // swap below by AppKit itself (the message send holds its own
+    // reference for the call's duration), then explicitly by
+    // `addSubview:`'s own retain once it becomes the vibrancy view's
+    // subview. No manual retain needed on this side.
+    let original_content_view: Id = unsafe { send0(window, sel("contentView")) };
+    let bounds: NSRect = unsafe { send0(original_content_view, sel("bounds")) };
+
+    let effect_view: Id = unsafe { send0(class("NSVisualEffectView"), sel("alloc")) };
+    let effect_view: Id = unsafe { send1(effect_view, sel("initWithFrame:"), bounds) };
+    unsafe {
+        send1::<NSUInteger, ()>(
+            effect_view,
+            sel("setAutoresizingMask:"),
+            NS_VIEW_WIDTH_SIZABLE | NS_VIEW_HEIGHT_SIZABLE,
+        );
+        send1::<NSInteger, ()>(
+            effect_view,
+            sel("setMaterial:"),
+            material_raw_value(material),
+        );
+        send1::<NSInteger, ()>(effect_view, sel("setState:"), state_raw_value(state));
+        // Order matters: install `effect_view` as the window's content
+        // view *first*, then re-add the original content view as its
+        // subview — see this section's own module doc for why the
+        // reverse order is unsafe (the original view would momentarily
+        // have no owner at all between the two calls).
+        send1::<Id, ()>(window, sel("setContentView:"), effect_view);
+        send1::<Id, ()>(effect_view, sel("addSubview:"), original_content_view);
+        send0::<()>(effect_view, sel("release"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,5 +941,45 @@ mod tests {
     fn objc_bool_round_trips() {
         assert!(from_objc_bool(to_objc_bool(true)));
         assert!(!from_objc_bool(to_objc_bool(false)));
+    }
+
+    #[test]
+    fn vibrancy_material_raw_values_are_distinct() {
+        use crate::VibrancyMaterial::*;
+        let materials = [
+            Titlebar,
+            Selection,
+            Menu,
+            Popover,
+            Sidebar,
+            HeaderView,
+            Sheet,
+            WindowBackground,
+            HudWindow,
+            FullScreenUi,
+            Tooltip,
+            ContentBackground,
+            UnderWindowBackground,
+            UnderPageBackground,
+        ];
+        let mut raw_values: Vec<NSInteger> =
+            materials.into_iter().map(material_raw_value).collect();
+        raw_values.sort_unstable();
+        raw_values.dedup();
+        assert_eq!(
+            raw_values.len(),
+            materials.len(),
+            "every VibrancyMaterial variant must map to a distinct raw NSInteger"
+        );
+    }
+
+    #[test]
+    fn vibrancy_state_raw_values_are_distinct() {
+        use crate::VibrancyState::*;
+        let states = [FollowsWindowActiveState, Active, Inactive];
+        let mut raw_values: Vec<NSInteger> = states.into_iter().map(state_raw_value).collect();
+        raw_values.sort_unstable();
+        raw_values.dedup();
+        assert_eq!(raw_values.len(), states.len());
     }
 }

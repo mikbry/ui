@@ -261,6 +261,19 @@ pub struct WgpuApp {
     /// cross-wasm shared-handle wiring like #569's button needs.
     #[cfg(not(target_arch = "wasm32"))]
     embedded_titlebar: bool,
+    /// Opt-in macOS window vibrancy (#558) — `false` by default, same
+    /// "the host decides" shape as `embedded_titlebar` just above. When
+    /// enabled, `resumed` (private — the winit window-creation path)
+    /// installs a real `NSVisualEffectView` as the just-created window's
+    /// content-view backing via `mikui_native::install_vibrancy`, once,
+    /// right after `event_loop.create_window` succeeds — unlike
+    /// `embedded_titlebar`, this can't be expressed as a `WindowAttributes`
+    /// flag at all; it's a post-creation AppKit call, which is also why
+    /// it needs the live `Window` (via `apply_vibrancy`, not
+    /// `window_attributes`). A no-op on every other target (same reason
+    /// as `embedded_titlebar`: no non-macOS implementation exists).
+    #[cfg(not(target_arch = "wasm32"))]
+    vibrancy: bool,
     /// Most recent `(physical_width, physical_height, os_scale_factor)` an
     /// embedding host pushed via [`WgpuApp::set_surface_size`] (#179).
     /// `None` until the first call. Lets [`WgpuApp::set_ui_scale`] recompute
@@ -773,6 +786,8 @@ impl WgpuApp {
             #[cfg(not(target_arch = "wasm32"))]
             embedded_titlebar: false,
             #[cfg(not(target_arch = "wasm32"))]
+            vibrancy: false,
+            #[cfg(not(target_arch = "wasm32"))]
             last_surface_size: None,
             #[cfg(not(target_arch = "wasm32"))]
             redraw_requested: false,
@@ -1243,6 +1258,28 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_embedded_titlebar(&mut self, enabled: bool) {
         self.embedded_titlebar = enabled;
+    }
+
+    /// Whether macOS window vibrancy (#558) is armed for the next
+    /// `resumed` event. See [`WgpuApp::set_vibrancy`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn vibrancy(&self) -> bool {
+        self.vibrancy
+    }
+
+    /// Arm (or disarm) macOS window vibrancy (#558) for the next
+    /// `resumed` event — `false` by default on every `mikui-wgpu`
+    /// consumer until it opts in, matching [`WgpuApp::set_embedded_titlebar`]'s
+    /// own "the host decides" shape. On macOS this installs a real
+    /// `NSVisualEffectView` as the window's content-view backing right
+    /// after it's created, so the window's background becomes a
+    /// translucent, frosted-glass layer that samples and blurs whatever
+    /// is behind it; a no-op on every other target (no non-macOS
+    /// implementation exists — `mikui_native::install_vibrancy`'s own
+    /// doc covers why).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_vibrancy(&mut self, enabled: bool) {
+        self.vibrancy = enabled;
     }
 
     /// Run the event loop in headless mode — build the scene once, then
@@ -4369,6 +4406,68 @@ pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
     apply_embedded_titlebar(Window::default_attributes())
 }
 
+/// Applies macOS window vibrancy (#558) to a just-created, live `window`:
+/// a real `NSVisualEffectView` installed as its content-view backing via
+/// `mikui_native::install_vibrancy` — see that function's own doc for the
+/// exact AppKit recipe (informed by the `window-vibrancy` crate's own
+/// source, not depended on) and for a pointer to the deliberately
+/// unimplemented `NSGlassEffectView` Liquid Glass material.
+///
+/// Unlike [`apply_embedded_titlebar`], this can't be expressed as a
+/// `WindowAttributes` flag at all — vibrancy has no `WindowAttributesExtMacOS`
+/// equivalent, so it needs a live `Window` to pull a real
+/// `RawWindowHandle::AppKit` out of, after `event_loop.create_window`
+/// already ran. A free function (not a method), mirroring
+/// `apply_embedded_titlebar`, so [`__debug_apply_vibrancy`] can drive it
+/// against a real window without a live `WgpuApp` to call it on.
+///
+/// Silently returns without calling into `mikui_native` if `window`'s
+/// raw handle isn't the `AppKit` variant (should be unreachable — this
+/// is only ever called from the `#[cfg(target_os = "macos")]` call site
+/// in `resumed` below — but there is no sound way to turn an unexpected
+/// `RawWindowHandle` variant into a `*mut c_void` to pass on regardless).
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)] // second FFI seam in the crate — see crate-root `deny` rationale
+fn apply_vibrancy(window: &Window) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return;
+    };
+    let ns_view = handle.ns_view.as_ptr().cast();
+    // SAFETY: `ns_view` comes straight from winit's own `RawWindowHandle`
+    // for this live `window`, so it is a valid, non-null `NSView*`
+    // already installed in a real `NSWindow` for as long as `window`
+    // itself stays alive — which outlives this call (`resumed` keeps
+    // `window` in `WgpuAppState` afterward). `install_vibrancy`'s own
+    // doc covers the rest of its safety contract (main thread, already
+    // installed in a window) — both already hold here: `resumed` only
+    // ever runs on winit's main thread, and `window_handle()` having
+    // just succeeded on a live window already implies the latter.
+    unsafe {
+        mikui_native::install_vibrancy(
+            ns_view,
+            mikui_native::VibrancyMaterial::default(),
+            mikui_native::VibrancyState::default(),
+        );
+    }
+}
+
+/// Test-only seam (#558): drives [`apply_vibrancy`] against a real window
+/// without a live `WgpuApp` instance. Not part of this crate's public
+/// contract (`#[doc(hidden)]`) — same shape, and same reason, as
+/// [`__debug_embedded_titlebar_window_attributes`]: a real-AppKit test
+/// needs to exercise the exact production call, not a reimplementation
+/// of it.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn __debug_apply_vibrancy(window: &Window) {
+    apply_vibrancy(window);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl ApplicationHandler for WgpuApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -4396,6 +4495,15 @@ impl ApplicationHandler for WgpuApp {
                 return;
             }
         };
+        // #558: install real AppKit window vibrancy, if armed, right
+        // after the window exists — this has no `WindowAttributes`
+        // equivalent (see `apply_vibrancy`'s own doc), so it can't be
+        // folded into `window_attributes()` the way `embedded_titlebar`
+        // is.
+        #[cfg(target_os = "macos")]
+        if self.vibrancy {
+            apply_vibrancy(&window);
+        }
         // #555: resolve `System` from the real window's own initial
         // light/dark report before the renderer is constructed, so the
         // `renderer.set_clear_color(self.theme.tokens.surface)` call
