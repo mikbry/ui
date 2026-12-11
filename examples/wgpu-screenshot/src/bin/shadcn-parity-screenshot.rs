@@ -190,6 +190,7 @@ fn walk_options<'a>(
         focused_node: None,
         root_backdrop,
         blend_space: mikui_wgpu::BlendSpace::Linear,
+        supports_disabled_layers: false,
     }
 }
 

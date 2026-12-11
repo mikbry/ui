@@ -90,6 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         focused_node: None,
         root_backdrop: None,
         blend_space: mikui_wgpu::BlendSpace::Linear,
+        supports_disabled_layers: false,
     };
     let output = mikui_wgpu::walk_app_tree(core.tree(), &registry, &options)?;
 

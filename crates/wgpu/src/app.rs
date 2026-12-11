@@ -1519,6 +1519,13 @@ impl WgpuApp {
                 // `WalkOptions::blend_space`'s own doc for why this is
                 // unconditional here, unlike `root_backdrop` above.
                 blend_space: BlendSpace::Linear,
+                // #533: this is the one caller of the real native windowed
+                // `Renderer` — the only render pipeline today with the
+                // offscreen-texture machinery `DisabledLayerCompositor`
+                // needs. See `WalkOptions::supports_disabled_layers`'s own
+                // doc for why every other caller (the embedded/web path,
+                // `capture_scene_rgba`) must leave this `false`.
+                supports_disabled_layers: true,
             };
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();

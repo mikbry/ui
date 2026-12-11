@@ -216,6 +216,7 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
+            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         assert!(
@@ -286,6 +287,7 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
+            supports_disabled_layers: false,
         };
         let out = walk_app_tree(core.tree(), &registry, &options).expect("walk");
         let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));

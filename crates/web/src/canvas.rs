@@ -938,6 +938,13 @@ impl CanvasApp {
             // actually built `self.renderer` with (`surface_format.
             // is_srgb()`, below) — not a hardcoded assumption.
             blend_space: self.renderer.color_space().into(),
+            // #533: `self.renderer` is an `EmbeddedRenderer` — no
+            // offscreen-texture/frame-sampling capability to run
+            // `DisabledLayerCompositor` against (see that renderer's own
+            // "What it does not (yet) support" doc). A disabled `Button`
+            // here keeps painting the corrected-math dimmed colors
+            // `disabled_dim`/`disabled_stroke_color` compute directly.
+            supports_disabled_layers: false,
         };
         let output = match walk_app_tree(self.core.tree(), &self.registry, &options) {
             Ok(output) => output,
@@ -6373,6 +6380,7 @@ mod tests {
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
+            supports_disabled_layers: false,
         };
         walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/Button/TextField tree must always walk")
@@ -6965,6 +6973,7 @@ mod tests {
             focused_node,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
+            supports_disabled_layers: false,
         };
         walk_app_tree(core.tree(), &registry, &options)
             .expect("a plain View/ScrollArea/Button tree must always walk")

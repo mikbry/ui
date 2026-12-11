@@ -106,6 +106,26 @@
 //! caller in this workspace does this today (`examples/showcase-common`'s
 //! own custom-renderer fixtures don't touch ambient state), so it's
 //! documented rather than tracked as a case.
+//!
+//! ## A second known, structural limitation: the native offscreen layer (#533)
+//!
+//! A disabled `Button` on `WgpuApp`'s own real windowed
+//! [`crate::render::Renderer`] (`WalkOptions::supports_disabled_layers ==
+//! true`) paints its chrome into an offscreen layer composited over the
+//! real backdrop *by the GPU*, at render time — a step this CPU-only,
+//! GPU-free builder has no pipeline to run. `resolve_button_colors` still
+//! returns a dimmed-color prediction unconditionally (the formula a
+//! `supports_disabled_layers == false` caller, e.g. the embedded/web
+//! path, actually paints) — which is only an *approximation* of the real
+//! windowed renderer's own GPU-composited result once a card's own
+//! drop shadow is involved: `render_card`'s `current_background` (the
+//! ambient backdrop both this builder and the offscreen layer's
+//! compositor read) doesn't include `card_elevated()`'s own shadow,
+//! something the two issue #533 review comments flagged and the
+//! structural fix doesn't change here either. Same reasoning as the
+//! `Custom`-renderer limitation above: building a snapshot without a live
+//! renderer can't observe what only that renderer's own GPU pass
+//! computes, so it's documented rather than tracked as a case.
 
 use mikui_layout::{compute_layout, LayoutResult, Size as LayoutSize};
 use mikui_runtime::snapshot::{
@@ -276,7 +296,14 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
             variant, disabled, ..
         } => {
             let theme_variant = map_button_variant(*variant);
-            let (style, fill, border, text) = resolve_button_colors(
+            // #533: `resolve_button_colors` also returns the button's
+            // undimmed "base" colors, for the real renderer's own native
+            // offscreen-layer disabled path — this CPU-only, GPU-free
+            // conformance snapshot has no layer compositor to run and
+            // intentionally keeps reporting the dimmed formula
+            // unconditionally (see this module's own doc comment), so
+            // those three are discarded here.
+            let (style, fill, border, text, ..) = resolve_button_colors(
                 ctx.theme,
                 theme_variant,
                 ButtonSize::Default,

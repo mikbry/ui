@@ -500,7 +500,9 @@ fn cross_provider_slug_and_bitmap_fallback_compose_in_order() {
                     panic!("test scene has no Transform primitives; Transform command unexpected");
                 }
                 RenderCommand::Layer(_) => {
-                    panic!("test scene has no Layer primitives; Layer command unexpected");
+                    panic!(
+                        "test scene has no PushLayer/PopLayer primitives; Layer command unexpected"
+                    );
                 }
             }
         }
