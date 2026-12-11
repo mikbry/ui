@@ -94,6 +94,7 @@ pub(crate) use button::disabled_dim;
 // instead of a bare `disabled_dim` call (#533) — see that function's own
 // doc for why the border needs its own, non-`slug`/`slug`-forked path.
 pub(crate) use button::disabled_stroke_color;
+pub(crate) use button::StrokeDrawShape;
 // Crate-private: `walker::render_card`/`render_view` need this to keep
 // `WgpuRenderCtx::current_background` (#506 review round 5) opaque at
 // every ancestor transition — a Card's own fill is itself translucent in

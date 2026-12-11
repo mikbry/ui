@@ -140,7 +140,8 @@ use crate::bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRendererRegistry};
 use crate::components::{
     card, composite_over, disabled_dim, disabled_stroke_color, emit_focus_ring,
     emit_inset_focus_ring, image as render_image_primitive, scroll_area, BlendSpace,
-    ScrollAreaViewport, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA, MIN_TOUCH_TARGET_PX,
+    ScrollAreaViewport, StrokeDrawShape, DISABLED_ALPHA_FACTOR, FOCUS_RING_HALO_ALPHA,
+    MIN_TOUCH_TARGET_PX,
 };
 use crate::scroll::ScrollState;
 use crate::tessellation::map_align;
@@ -3247,13 +3248,20 @@ pub(crate) fn resolve_button_colors(
             disabled_dim(fill_color, backdrop, backdrop, input.blend_space),
             // #533: the border's own composite over the fill goes through
             // `disabled_stroke_color`, not a bare `disabled_dim` call — see
-            // that function's own doc for the non-`slug`/`slug` fork.
+            // that function's own doc. `render_button` (this file) always
+            // paints one combined `Quad` with both `fill` and `stroke` set,
+            // in every build — `StrokeDrawShape::Combined` always, never
+            // picked by the crate's `slug` feature (#533 review P2: that
+            // used to be wrong here under `slug`, this crate's own default
+            // feature, since only `components::button::emit_chrome`'s own
+            // low-level API genuinely forks by it).
             disabled_stroke_color(
                 style.idle_stroke,
                 fill_color,
                 visible_fill,
                 backdrop,
                 input.blend_space,
+                StrokeDrawShape::Combined,
             ),
             disabled_dim(label, visible_fill, backdrop, input.blend_space),
             fill_color,
@@ -11826,6 +11834,82 @@ mod tests {
             idle_fill, wrong_default_idle,
             "regression guard for idle, same reasoning as hover's own \
              check above"
+        );
+    }
+
+    /// #533 review P2: `resolve_button_colors`'s disabled stroke must use
+    /// `StrokeDrawShape::Combined`, matching `render_button`'s own
+    /// unconditional combined-`Quad` chrome, regardless of whether this
+    /// crate's `slug` feature is compiled in — `disabled_stroke_color`'s
+    /// old `#[cfg(feature = "slug")]` fork wrongly picked
+    /// `SeparateCrossDraw` instead whenever `slug` was on (this crate's
+    /// own default feature), silently mis-computing every tree-walked
+    /// disabled border-carrying button's stroke. `Outline`'s translucent
+    /// idle fill/stroke (the same category of color the #533 issue itself
+    /// was filed against) makes the two formulas diverge, so this test is
+    /// non-vacuous: it would catch a regression back to the cfg-based
+    /// dispatch even though this file never names the `slug` feature.
+    #[test]
+    fn resolve_button_colors_disabled_stroke_always_uses_the_combined_quad_formula() {
+        let theme = WgpuTheme::dark();
+        let backdrop = theme.tokens.surface;
+        let resolved = ResolvedStyle::default();
+
+        let (style, _, stroke_color, ..) = resolve_button_colors(
+            &theme,
+            ThemeButtonVariant::Outline,
+            ButtonSize::Default,
+            ButtonColorInput {
+                resolved: &resolved,
+                disabled: true,
+                hovered: false,
+                armed: false,
+                backdrop,
+                blend_space: BlendSpace::SrgbDirect,
+            },
+        );
+
+        let idle_style = theme.button_style_for_blend_space(
+            ThemeButtonVariant::Outline,
+            ButtonSize::Default,
+            BlendSpace::SrgbDirect,
+            backdrop,
+        );
+        let visible_fill = composite_over(idle_style.idle_fill, backdrop, BlendSpace::SrgbDirect);
+        let expected = disabled_stroke_color(
+            idle_style.idle_stroke,
+            idle_style.idle_fill,
+            visible_fill,
+            backdrop,
+            BlendSpace::SrgbDirect,
+            StrokeDrawShape::Combined,
+        );
+        assert_eq!(
+            stroke_color, expected,
+            "resolve_button_colors must compute its disabled stroke via \
+             StrokeDrawShape::Combined, matching render_button's own \
+             always-one-combined-Quad geometry"
+        );
+
+        let wrong_shape = disabled_stroke_color(
+            idle_style.idle_stroke,
+            idle_style.idle_fill,
+            visible_fill,
+            backdrop,
+            BlendSpace::SrgbDirect,
+            StrokeDrawShape::SeparateCrossDraw,
+        );
+        assert_ne!(
+            stroke_color, wrong_shape,
+            "sanity: Outline's translucent idle fill/stroke must actually \
+             make Combined and SeparateCrossDraw diverge on SrgbDirect, or \
+             this test would pass even with the old, wrong cfg-based fork \
+             reinstated"
+        );
+        assert_eq!(
+            style.idle_stroke, idle_style.idle_stroke,
+            "sanity: fixture's style must match the one resolve_button_colors \
+             itself resolved"
         );
     }
 

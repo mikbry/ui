@@ -1730,10 +1730,14 @@ impl Renderer {
                     for primitive in &primitives[range] {
                         match primitive {
                             crate::types::Primitive::PushLayer(marker) => {
-                                lane_draws.push(LaneDraw::PushLayer(
-                                    marker.rect,
-                                    clip_stack.last().copied(),
-                                ));
+                                // #533 review P1: see `transform_layer_rect`'s
+                                // own doc for why this must consult
+                                // `transform_stack`, not use `marker.rect`
+                                // raw.
+                                let rect =
+                                    transform_layer_rect(marker.rect, transform_stack.last());
+                                lane_draws
+                                    .push(LaneDraw::PushLayer(rect, clip_stack.last().copied()));
                             }
                             crate::types::Primitive::PopLayer => {
                                 lane_draws.push(LaneDraw::PopLayer);
@@ -2515,6 +2519,35 @@ pub(crate) fn resolved_scissor(
 /// this module gates out for wasm32 — an ungated copy would just be dead
 /// code there, which `cargo clippy --target wasm32-unknown-unknown -- -D
 /// warnings` (CI's own wasm32 lane) treats as a hard failure.
+/// A [`Primitive::PushLayer`] marker's own `rect`, mapped into the space
+/// its child geometry actually renders in (#533 review P1) — the
+/// `Transform`-lane counterpart of [`apply_clip_primitive`]'s own
+/// `transform_rect` closure, extracted as a named, independently-tested
+/// function because (unlike that closure) this one has exactly one call
+/// site but no cheap way to exercise it short of a full GPU render.
+///
+/// `marker.rect` is always recorded in the pushing node's own
+/// untransformed logical space — scene construction never bakes an
+/// ancestor `PushTransform` into it, the same convention every other
+/// `Primitive`'s own geometry follows (#267). But the layer's *children*
+/// (every `Triangles`/`Image`/`Shadow` draw between this marker and its
+/// matching `PopLayer`) tessellate against whatever `transform` is active
+/// when they're walked, same as any other primitive. Compositing the
+/// finished layer back using the raw, untransformed `rect` as its own
+/// scissor would therefore clip a scaled-up or rotated disabled widget
+/// back down to its pre-transform footprint — exactly the #533 review's
+/// reported bug. `None` (no active transform) returns `rect` unchanged;
+/// `Some` applies [`Affine2::transform_rect_bounds`] — exact under a pure
+/// scale, the documented axis-aligned-bounding-box fallback under
+/// rotation (a GPU scissor can never itself be rotated).
+#[cfg(not(target_arch = "wasm32"))]
+fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTransform>) -> Rect {
+    match transform {
+        Some(t) => t.affine.transform_rect_bounds(rect),
+        None => rect,
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn layer_scissor(
     rect: Rect,
@@ -4348,6 +4381,45 @@ mod tests {
         }
         // But the NDC-feeding position *did* change under the rotation.
         assert_ne!(without[0].position, with[0].position);
+    }
+
+    /// #533 review P1: a `PushLayer` marker's own `rect` must be mapped
+    /// through the active `PushTransform` before it becomes the layer's
+    /// composite scissor, exactly like every other geometry primitive
+    /// already is — otherwise a scaled-up or rotated disabled widget gets
+    /// clipped back down to its pre-transform footprint when the layer is
+    /// composited back over the real backdrop.
+    #[test]
+    fn transform_layer_rect_scales_the_marker_rect_under_an_active_transform() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        // No active transform: unchanged, same as `marker.rect` was used
+        // directly before this fix.
+        assert_eq!(transform_layer_rect(rect, None), rect);
+
+        // A 2x scale around the rect's own center must double its size —
+        // under a pure scale `transform_rect_bounds` is exact, not an
+        // approximation (see its own doc), so this is an exact assertion,
+        // not a tolerance check.
+        let transform = crate::types::ActiveTransform {
+            affine: crate::types::Affine2::around_pivot(crate::Point::new(5.0, 5.0), 0.0, 2.0),
+            opacity: 1.0,
+        };
+        let scaled = transform_layer_rect(rect, Some(&transform));
+        assert!(
+            (scaled.size.width - 20.0).abs() < 1e-4 && (scaled.size.height - 20.0).abs() < 1e-4,
+            "a scaled-up disabled widget's layer rect must grow with it, not stay pinned to \
+             its pre-transform size — got {scaled:?}"
+        );
+        let center_x = scaled.origin.x + scaled.size.width * 0.5;
+        let center_y = scaled.origin.y + scaled.size.height * 0.5;
+        assert!(
+            (center_x - 5.0).abs() < 1e-4 && (center_y - 5.0).abs() < 1e-4,
+            "scaling around the rect's own center must keep it centered in place — got \
+             {scaled:?}"
+        );
     }
 
     #[test]

@@ -276,12 +276,11 @@ fn group_opacity_lerp(visible: Color, backdrop: Color) -> Color {
 /// `cross_draw_space`, the real per-target blend space for THAT separate
 /// draw call.
 ///
-/// Only correct for the non-`slug` combined-`Quad` chrome path — see
-/// [`disabled_stroke_color`]'s own doc for the `slug` fork, where stroke and
-/// fill are two separate `VectorPath` draws and their composite genuinely IS
-/// a cross-draw GPU blend varying by target like everything else, with no
-/// in-shader step to mirror separately.
-#[cfg(not(feature = "slug"))]
+/// Only correct for a combined-`Quad` chrome path — see
+/// [`disabled_stroke_color`]'s own doc for the [`StrokeDrawShape::SeparateCrossDraw`]
+/// case, where stroke and fill are two separate `VectorPath` draws and their
+/// composite genuinely IS a cross-draw GPU blend varying by target like
+/// everything else, with no in-shader step to mirror separately.
 fn visible_border(
     stroke: Color,
     fill: Color,
@@ -300,7 +299,6 @@ fn visible_border(
 /// result's own alpha is real (`top.a + bottom.a * (1.0 - top.a)`, `< 1.0`
 /// whenever both inputs are translucent), not forced to `1.0` — `bottom`
 /// here is a second paint layer, not an opaque ambient backdrop.
-#[cfg(not(feature = "slug"))]
 fn linear_premultiplied_over(top: Color, bottom: Color) -> Color {
     let out_a = top.a + bottom.a * (1.0 - top.a);
     let mix_channel_pm = |top_c: f32, bottom_c: f32| -> f32 {
@@ -323,7 +321,6 @@ fn linear_premultiplied_over(top: Color, bottom: Color) -> Color {
 /// path. `stroke`/`fill` are both the node's real, un-dimmed theme colors;
 /// `cross_draw_space` is the real per-target space the (fill+stroke)-combined
 /// draw's own GPU blend over `backdrop` runs in.
-#[cfg(not(feature = "slug"))]
 fn disabled_dim_border(
     stroke: Color,
     fill: Color,
@@ -337,39 +334,71 @@ fn disabled_dim_border(
     group_opacity_lerp(visible, backdrop)
 }
 
+/// Whether a border-carrying variant's stroke-over-fill composite is a
+/// single in-shader linear mix inside one combined [`Quad`] draw, or a
+/// genuine cross-draw GPU blend between two separate draws — see
+/// [`disabled_stroke_color`]'s own doc for which formula each needs.
+///
+/// #533 review P2: this used to be picked by a blanket `#[cfg(feature =
+/// "slug")]` on [`disabled_stroke_color`] itself, on the (wrong) premise
+/// that `slug` on means every border-carrying button paints as two
+/// separate `VectorPath` draws. That premise only holds for this module's
+/// own low-level [`emit_chrome`] (whose two definitions really do fork
+/// that way) — [`crate::walker::render_button`], the real tree-walked
+/// paint path every actual `mikui_runtime::Node::Button` goes through,
+/// always emits one combined `Primitive::Quad` with both `fill` and
+/// `stroke` set, in *every* build, `slug` included (see its own doc
+/// comment). Under `slug` — this crate's own default feature — every
+/// tree-walked disabled border-carrying button was therefore silently
+/// computed with the wrong (cross-draw) formula. Now an explicit
+/// parameter the caller sets from what it actually draws, not from a
+/// global feature flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// `SeparateCrossDraw` is only ever constructed from `button_with`'s own
+// `#[cfg(feature = "slug")]` arm (this module's `emit_chrome` is the one
+// real two-draw case) — without `slug`, that arm doesn't exist, so the
+// variant is otherwise dead by construction, not by mistake.
+#[cfg_attr(not(feature = "slug"), allow(dead_code))]
+pub(crate) enum StrokeDrawShape {
+    /// One combined `Quad` draw, fill and stroke mixed in-shader
+    /// (`quad_color`'s `aa_mode == 2.0` path) — [`crate::walker::
+    /// render_button`]'s own geometry, in every build, and this module's
+    /// own non-`slug` [`emit_chrome`].
+    Combined,
+    /// Two separate draws (a fill-only and a stroke-only `VectorPath`,
+    /// this module's own `slug` [`emit_chrome`]) whose composite is a
+    /// genuine cross-draw GPU blend, no in-shader step to mirror.
+    SeparateCrossDraw,
+}
+
 /// The real, disabled-dimmed border color for a border-carrying button
-/// variant (#533). Forks on the `slug` feature because whether stroke-over-
-/// fill is a single in-shader linear mix (combined `Quad`, non-`slug` —
-/// [`disabled_dim_border`]) or a genuine cross-draw GPU blend (separate
-/// `VectorPath` draws, `slug` — plain [`disabled_dim`], unchanged from
-/// pre-#533) differs by build. `fill` and `visible_fill` are both supplied
-/// so either arm has exactly what it needs without computing the other's
+/// variant (#533), picking its formula from `shape` — the caller's own
+/// account of what it's actually about to draw (#533 review P2; see
+/// [`StrokeDrawShape`]'s own doc for why this is no longer a blanket
+/// `#[cfg(feature = "slug")]` fork) — not by recomputing it from the
+/// crate's `slug` feature. `fill` and `visible_fill` are both supplied so
+/// either arm has exactly what it needs without computing the other's
 /// input: `fill` is the node's real, un-dimmed fill (what the border mixes
-/// with in-shader, non-`slug`); `visible_fill` is that same fill already
-/// composited over `backdrop` at `cross_draw_space` (what the border's own,
-/// separate GPU draw blends over, `slug`) — callers already compute
+/// with in-shader, [`StrokeDrawShape::Combined`]); `visible_fill` is that
+/// same fill already composited over `backdrop` at `cross_draw_space`
+/// (what the border's own, separate GPU draw blends over,
+/// [`StrokeDrawShape::SeparateCrossDraw`]) — callers already compute
 /// `visible_fill` for the label's own dimming, so this never derives a
 /// second copy.
-#[cfg(not(feature = "slug"))]
 pub(crate) fn disabled_stroke_color(
     stroke: Color,
     fill: Color,
-    _visible_fill: Color,
-    backdrop: Color,
-    cross_draw_space: BlendSpace,
-) -> Color {
-    disabled_dim_border(stroke, fill, backdrop, cross_draw_space)
-}
-
-#[cfg(feature = "slug")]
-pub(crate) fn disabled_stroke_color(
-    stroke: Color,
-    _fill: Color,
     visible_fill: Color,
     backdrop: Color,
     cross_draw_space: BlendSpace,
+    shape: StrokeDrawShape,
 ) -> Color {
-    disabled_dim(stroke, visible_fill, backdrop, cross_draw_space)
+    match shape {
+        StrokeDrawShape::Combined => disabled_dim_border(stroke, fill, backdrop, cross_draw_space),
+        StrokeDrawShape::SeparateCrossDraw => {
+            disabled_dim(stroke, visible_fill, backdrop, cross_draw_space)
+        }
+    }
 }
 
 /// Gap, in px, [`emit_inset_focus_ring`] leaves between the element's own
@@ -455,8 +484,24 @@ pub fn button_with(
         let visible_fill = composite_over(fill, backdrop, space);
         // #533: the border's own composite over the fill goes through
         // `disabled_stroke_color`, not a bare `disabled_dim`/`composite_over`
-        // call — see that function's own doc for the non-`slug`/`slug` fork.
-        stroke_color = disabled_stroke_color(stroke_color, fill, visible_fill, backdrop, space);
+        // call — see that function's own doc. `stroke_shape` mirrors
+        // `emit_chrome`'s own fork just below (#533 review P2: this is
+        // the one real caller where the shape genuinely does depend on
+        // the `slug` feature, since this module's own `emit_chrome` is
+        // what forks that way — unlike `crate::walker::render_button`,
+        // which always emits one combined `Quad`).
+        #[cfg(not(feature = "slug"))]
+        let stroke_shape = StrokeDrawShape::Combined;
+        #[cfg(feature = "slug")]
+        let stroke_shape = StrokeDrawShape::SeparateCrossDraw;
+        stroke_color = disabled_stroke_color(
+            stroke_color,
+            fill,
+            visible_fill,
+            backdrop,
+            space,
+            stroke_shape,
+        );
         label_color = disabled_dim(label_color, visible_fill, backdrop, space);
         fill = disabled_dim(fill, backdrop, backdrop, space);
     }
@@ -1540,7 +1585,6 @@ mod tests {
     /// BOTH steps in `SrgbDirect`, landing on the wrong byte value whenever
     /// fill and/or stroke carry their own alpha (shadcn's `Outline` idle
     /// fill, and its dark-mode `idle_stroke`, both do).
-    #[cfg(not(feature = "slug"))]
     #[test]
     fn disabled_stroke_color_keeps_the_in_shader_border_mix_linear_on_the_srgb_direct_path() {
         let fill = Color::from_srgb(0.2, 0.2, 0.2).with_alpha(0.4);
@@ -1554,6 +1598,7 @@ mod tests {
             visible_fill_srgb,
             backdrop,
             BlendSpace::SrgbDirect,
+            StrokeDrawShape::Combined,
         );
 
         // The pre-#533 formula: the in-shader mix ran in `SrgbDirect` too.
@@ -1591,7 +1636,6 @@ mod tests {
     /// nothing was wrong. Guards against the fix itself introducing a
     /// regression for the non-translucent case every existing theme token
     /// outside `Outline`/dark-mode `--border` actually uses.
-    #[cfg(not(feature = "slug"))]
     #[test]
     fn disabled_stroke_color_matches_the_pre_533_formula_when_fill_and_stroke_are_opaque() {
         let fill = Color::from_srgb(0.1, 0.1, 0.1);
@@ -1600,7 +1644,14 @@ mod tests {
 
         for space in [BlendSpace::Linear, BlendSpace::SrgbDirect] {
             let visible_fill = composite_over(fill, backdrop, space);
-            let fixed = disabled_stroke_color(stroke, fill, visible_fill, backdrop, space);
+            let fixed = disabled_stroke_color(
+                stroke,
+                fill,
+                visible_fill,
+                backdrop,
+                space,
+                StrokeDrawShape::Combined,
+            );
             let pre_533 = disabled_dim(stroke, visible_fill, backdrop, space);
             assert!(
                 (fixed.r - pre_533.r).abs() < 1e-5,
@@ -1617,7 +1668,6 @@ mod tests {
     /// coincide — so #533's fix must be a genuine no-op for native
     /// regardless of fill/stroke translucency, confirming the bug was
     /// real only on the browser/`SrgbDirect` path.
-    #[cfg(not(feature = "slug"))]
     #[test]
     fn disabled_stroke_color_is_a_no_op_for_native_linear_even_when_translucent() {
         let fill = Color::from_srgb(0.2, 0.2, 0.2).with_alpha(0.4);
@@ -1625,7 +1675,14 @@ mod tests {
         let backdrop = Color::from_srgb(1.0, 1.0, 1.0);
 
         let visible_fill = composite_over(fill, backdrop, BlendSpace::Linear);
-        let fixed = disabled_stroke_color(stroke, fill, visible_fill, backdrop, BlendSpace::Linear);
+        let fixed = disabled_stroke_color(
+            stroke,
+            fill,
+            visible_fill,
+            backdrop,
+            BlendSpace::Linear,
+            StrokeDrawShape::Combined,
+        );
         let pre_533 = disabled_dim(stroke, visible_fill, backdrop, BlendSpace::Linear);
 
         assert!(
