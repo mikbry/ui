@@ -45,6 +45,12 @@ mikui-vector2d = { path = "../../crates/vector2d", optional = true }
 # their own (mikui-wgpu's components layer only draws it), so the headless
 # selection/navigation logic comes from mikui-core directly.
 mikui-core = { path = "../../crates/core" }
+# `NodeId` (#271) — `mikui_core::overlay::OverlayBinding::new`'s own
+# `node`/`trigger` identity tokens. This crate has no real `AppTree` of its
+# own (see the module doc's "host owns input" ADR 0012 note), so these are
+# synthesized fixed IDs, same role `mikui-console`'s/`mikui-web`'s own
+# `overlay.rs` test harnesses already give them — not a real tree lookup.
+mikui-runtime = { path = "../../crates/runtime" }
 wgpu = { workspace = true }
 winit = { workspace = true }
 bytemuck = { workspace = true }

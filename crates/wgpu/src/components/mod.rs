@@ -29,11 +29,25 @@
 //!   [`toast_stack`], [`toast_history`], [`dialog`], [`titled_dialog`].
 //!   Each takes a variant / size / state and pulls concrete colors from
 //!   the theme. This is the layer view code calls.
-//! - **atoms** — [`badge`], [`dot`], [`counter_chip`], [`tooltip`].
-//!   Self-contained shadcn-aligned signals. `tooltip` additionally needs
-//!   caller-owned hover/focus state ([`crate::tooltip::TooltipState`]) to
-//!   decide visibility — see that module and `components::tooltip`'s docs
-//!   (#192).
+//! - **atoms** — [`badge`], [`dot`], [`counter_chip`], [`tooltip`],
+//!   [`popover`]. Self-contained shadcn-aligned signals. `tooltip`
+//!   additionally needs caller-owned hover/focus state
+//!   ([`crate::tooltip::TooltipState`]) to decide visibility — see that
+//!   module and `components::tooltip`'s docs (#192). `popover` is built
+//!   entirely from the shared overlay contract (#271,
+//!   [`mikui_core::overlay`]): [`popover_rect`] shares `tooltip_rect`'s
+//!   placement primitive, and open/close is the caller's
+//!   [`mikui_core::overlay::PopoverState`] plus
+//!   [`crate::input_router::InputRouter::push_overlay`] — see
+//!   `components::popover`'s docs. A dropdown/select/combobox
+//!   (`mikui_core::headless::Dropdown`/`Select`/`Combobox`) layers
+//!   [`OverlayBinding`] on top of that same `push_overlay`/`pop_overlay`
+//!   pair, to keep the headless state's own open/closed flag and the
+//!   router's stack entry for it from going out of sync in either
+//!   direction — see `components::overlay_binding`'s docs. Painting one
+//!   is [`menu_rows`]: the same panel chrome placed at the same
+//!   `popover_rect`, plus one row per [`MenuRow`] — see
+//!   `components::menu`'s docs.
 //!
 //! Built-in components registered with `WgpuRendererRegistry` (see `bridge.rs`)
 //! cover the shadcn-aligned atoms; custom components register via
@@ -62,7 +76,14 @@ mod dialog;
 mod dot;
 mod image;
 mod info_list;
+mod menu;
+// `InputRouter` itself is native-only (#271's `OverlayBinding` has no
+// reason to exist on `wasm32` — `mikui-web`'s own overlay-sync glue is a
+// separate module, not this one).
+#[cfg(not(target_arch = "wasm32"))]
+mod overlay_binding;
 mod panel;
+mod popover;
 mod progress_bar;
 mod scroll_area;
 mod scrollbar;
@@ -114,7 +135,11 @@ pub use dialog::{dialog, titled_dialog};
 pub use dot::dot;
 pub use image::{fit_uv, image};
 pub use info_list::info_list;
+pub use menu::{menu_rows, MenuRow};
+#[cfg(not(target_arch = "wasm32"))]
+pub use overlay_binding::OverlayBinding;
 pub use panel::{glass_panel, panel, titled_panel};
+pub use popover::{popover, popover_rect};
 pub use progress_bar::progress_bar;
 pub use scroll_area::{scroll_area, scroll_area_regions, ScrollAreaRegions, ScrollAreaViewport};
 pub use scrollbar::scrollbar;

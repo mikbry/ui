@@ -1,0 +1,372 @@
+//! Sync glue between a headless overlay component's own open/closed state
+//! ([`mikui_core::overlay::PopoverState`], via `Dropdown`/`Select`/
+//! `Combobox`) and [`InputRouter`]'s `OverlayStack` entry for it (#271).
+//!
+//! The two have no way to see each other without this: the router can
+//! dismiss its entry on its own (Escape, an outside press, a non-modal
+//! Tab boundary) with nothing to tell the headless state it happened; the
+//! headless state can close itself on its own (`confirm()`, typically)
+//! with nothing to tell the router its entry is now stale. Left unsynced
+//! in either direction, the stale side either traps input nothing is
+//! really using (a stale router entry still topmost, still consuming
+//! every key — see [`InputRouter::decide_key_press`]'s doc) or shows the
+//! host state that disagrees with what's actually interactive (a headless
+//! state that still thinks it's open).
+//!
+//! [`OverlayBinding`] is deliberately *not* generic over the headless
+//! component's own type — it knows nothing about `Dropdown`/`Select`/
+//! `Combobox` specifically, only the one `NodeId`/trigger identity every
+//! one of them pushes onto the router the same way. A caller owning the
+//! headless state calls `close()`/`handle_key_down` on it directly,
+//! wherever this module's own doc says to; this module never reaches into
+//! it.
+
+use mikui_core::input::Key;
+use mikui_core::overlay::{DismissOn, OverlayMenu};
+use mikui_runtime::NodeId;
+
+use crate::input_router::InputRouter;
+use crate::types::Rect;
+
+/// Binds one overlay's `NodeId`/trigger identity to [`InputRouter`]'s
+/// stack — see the module doc for why this exists.
+pub struct OverlayBinding {
+    node: NodeId,
+    trigger: NodeId,
+}
+
+impl OverlayBinding {
+    pub fn new(node: NodeId, trigger: NodeId) -> Self {
+        Self { node, trigger }
+    }
+
+    /// Pushes this overlay onto `router` as a non-modal
+    /// [`DismissOn::popover`] entry with this binding's trigger recorded
+    /// — call this at the same point the caller opens its own headless
+    /// state (`Dropdown::open`, etc.), with the same `rect`/`owned` the
+    /// caller's paint pass just placed it at.
+    pub fn open(&self, router: &mut InputRouter, rect: Rect, owned: Vec<NodeId>) {
+        router.push_overlay_with_trigger(
+            self.node,
+            rect,
+            owned,
+            DismissOn::popover(),
+            self.trigger,
+        );
+    }
+
+    /// Call once after every [`InputRouter::route`]/`route_key_with_hits`
+    /// call — syncs a dismissal the router decided on its own (Escape, an
+    /// outside press, a non-modal Tab boundary) back onto the headless
+    /// state. `Some(trigger)` when this binding's own entry was the one
+    /// dismissed: the caller must close its headless state and restore
+    /// focus/cursor to the returned node. `None` otherwise: nothing of
+    /// this binding's was dismissed this event.
+    ///
+    /// Claims only this binding's own node via
+    /// [`InputRouter::take_dismissed_for`] — a cascading Tab press (two
+    /// stacked non-modal entries, each with nothing focusable) can
+    /// dismiss more than one entry in a single event, each belonging to a
+    /// *different* `OverlayBinding`; this must not drain or answer for
+    /// some other binding's own queued entry, or that binding's own later
+    /// call here would wrongly see nothing even though its own entry
+    /// really was dismissed. [`InputRouter`]'s own queue still bounds
+    /// staleness (cleared every event a caller doesn't claim from), so a
+    /// skipped sync still can't resurface several events later.
+    pub fn sync_after_route(&self, router: &mut InputRouter) -> Option<NodeId> {
+        router
+            .take_dismissed_for(self.node)
+            .map(|trigger| trigger.unwrap_or(self.trigger))
+    }
+
+    /// Call after forwarding a key into the headless state closed it on
+    /// its own (`confirm()`, typically, rather than a router-decided
+    /// dismissal) — pops the now-stale router entry and returns the
+    /// trigger to restore focus to. `None` when the router's topmost
+    /// entry isn't this binding's own node (it wasn't pushed, something
+    /// else is now on top, or `sync_after_route` already popped it this
+    /// same event) — nothing of this binding's is left to pop.
+    pub fn sync_after_close(&self, router: &mut InputRouter) -> Option<NodeId> {
+        if router.top_modal() != Some(self.node) {
+            return None;
+        }
+        router
+            .pop_overlay_with_trigger()
+            .map(|(_, trigger)| trigger.unwrap_or(self.trigger))
+    }
+
+    /// Forwards `key` into an already-open `menu`, then syncs a
+    /// resulting confirm-driven close back onto `router`
+    /// ([`Self::sync_after_close`]) — the production version of
+    /// "forward the key, then notice it closed itself", rather than each
+    /// caller re-deriving that sequence. Mirrors
+    /// [`mikui_core::overlay::OverlayBinding::confirm_key`]'s own shape,
+    /// but syncs against [`InputRouter`] instead of a plain
+    /// `OverlayStack` — the router's *own* dismissal paths (Escape, an
+    /// outside press, a non-modal Tab boundary) stay in
+    /// [`Self::sync_after_route`], since those are decided autonomously
+    /// by `InputRouter` between events, not by this call. `None` when
+    /// this binding's entry isn't the router's topmost (a covered
+    /// entry's `menu` is never forwarded the key at all), when `menu` is
+    /// still open after `key` (nothing to sync yet), or when
+    /// `sync_after_close` finds nothing of this binding's left to pop.
+    pub fn confirm_key(
+        &self,
+        router: &mut InputRouter,
+        menu: &mut impl OverlayMenu,
+        key: Key,
+    ) -> Option<NodeId> {
+        // Only the router's topmost entry is ever live (#271 acceptance
+        // criterion #4) — a covered entry's `menu` must not see the key
+        // at all, not even to navigate it.
+        if router.top_modal() != Some(self.node) {
+            return None;
+        }
+        // `as_str_in`, not `as_str` — see `mikui_core::overlay::
+        // OverlayBinding::confirm_key`'s own doc on why: `as_str` drops
+        // a typed non-ASCII character silently instead of forwarding it.
+        let mut key_buf = [0u8; 4];
+        if let Some(key_str) = key.as_str_in(&mut key_buf) {
+            menu.handle_key_down(key_str);
+        }
+        if menu.is_open() {
+            return None;
+        }
+        self.sync_after_close(router)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{Point, Size};
+
+    fn rect() -> Rect {
+        Rect::new(Point::new(0.0, 0.0), Size::new(60.0, 40.0))
+    }
+
+    #[test]
+    fn open_pushes_a_popover_scoped_entry_with_the_trigger_recorded() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        binding.open(&mut router, rect(), vec![]);
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+    }
+
+    #[test]
+    fn sync_after_route_closes_on_a_router_decided_dismissal() {
+        // A plain `pop_modal()` doesn't set `last_dismissed` — only the
+        // *internal* dismissal paths do (Escape, outside-press, Tab). Go
+        // through a real one (Escape, via `route_key`) so this proves the
+        // actual wiring rather than a pop that would never come from
+        // `route` in the first place.
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        binding.open(&mut router, rect(), vec![]);
+        router.route_key(
+            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+            winit::event::ElementState::Pressed,
+            false,
+        );
+        assert_eq!(
+            binding.sync_after_route(&mut router),
+            Some(NodeId::from_raw(5, 0))
+        );
+    }
+
+    #[test]
+    fn sync_after_route_ignores_a_dismissal_that_belongs_to_a_different_entry() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        router.push_modal(NodeId::from_raw(2, 0), rect(), vec![]); // unrelated dialog
+        router.route_key(
+            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+            winit::event::ElementState::Pressed,
+            false,
+        );
+        assert_eq!(binding.sync_after_route(&mut router), None);
+    }
+
+    #[test]
+    fn syncing_the_wrong_binding_first_does_not_eat_the_right_ones_dismissal() {
+        // Regression guard: the old single-slot `last_dismissed` let
+        // whichever binding called `sync_after_route` first drain the
+        // *one* queued dismissal regardless of whose node it actually
+        // belonged to — so even though only `upper`'s entry was ever
+        // dismissed here, `lower.sync_after_route` (called first, same as
+        // a host syncing bindings in some arbitrary order) would eat it,
+        // and `upper.sync_after_route`'s own later call would then find
+        // nothing. Each binding must claim only its own node now.
+        let mut router = InputRouter::new();
+        let lower = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let upper = OverlayBinding::new(NodeId::from_raw(2, 0), NodeId::from_raw(6, 0));
+        lower.open(&mut router, rect(), vec![]);
+        upper.open(&mut router, rect(), vec![]);
+
+        // Escape only ever dismisses the topmost entry (`upper`) — not a
+        // cascade, just two bindings sharing one router.
+        router.route_key(
+            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+            winit::event::ElementState::Pressed,
+            false,
+        );
+
+        assert_eq!(
+            lower.sync_after_route(&mut router),
+            None,
+            "lower's own entry was never dismissed"
+        );
+        assert_eq!(
+            upper.sync_after_route(&mut router),
+            Some(NodeId::from_raw(6, 0)),
+            "upper's dismissal must still be there after lower's own \
+             (non-matching) sync call"
+        );
+    }
+
+    #[test]
+    fn a_tab_cascade_through_two_empty_entries_notifies_both_bindings() {
+        // Both entries have nothing focusable in their `owned` set — the
+        // exact shape a real `Dropdown`/`Select`/`Combobox` binding opens
+        // with (`open(..., vec![])`, since keyboard nav is driven by
+        // `handle_key_down`, not Tab-focusable rows). One Tab press pops
+        // both in `decide_tab_press`'s own cascade loop; the old
+        // single-slot `last_dismissed` kept only the last hop, so
+        // `lower`'s own menu would never learn it was dismissed.
+        let mut router = InputRouter::new();
+        let lower = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let upper = OverlayBinding::new(NodeId::from_raw(2, 0), NodeId::from_raw(6, 0));
+        lower.open(&mut router, rect(), vec![]);
+        upper.open(&mut router, rect(), vec![]);
+
+        router.route_key(
+            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Tab),
+            winit::event::ElementState::Pressed,
+            false,
+        );
+
+        assert_eq!(
+            upper.sync_after_route(&mut router),
+            Some(NodeId::from_raw(6, 0)),
+            "upper was dismissed first in the cascade"
+        );
+        assert_eq!(
+            lower.sync_after_route(&mut router),
+            Some(NodeId::from_raw(5, 0)),
+            "lower's own hop must survive upper's own sync call"
+        );
+        assert!(router.top_modal().is_none());
+    }
+
+    #[test]
+    fn sync_after_close_pops_a_stale_entry_left_behind_by_a_headless_confirm() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        binding.open(&mut router, rect(), vec![]);
+        // The headless state closed itself (confirm) — the router was
+        // never told, so its entry is still topmost here.
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+
+        assert_eq!(
+            binding.sync_after_close(&mut router),
+            Some(NodeId::from_raw(5, 0))
+        );
+        assert!(router.top_modal().is_none());
+    }
+
+    #[test]
+    fn sync_after_close_is_a_no_op_when_this_binding_was_never_pushed() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        assert_eq!(binding.sync_after_close(&mut router), None);
+    }
+
+    #[test]
+    fn confirm_key_returns_none_while_the_menu_stays_open() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let mut dropdown = mikui_core::headless::Dropdown::builder()
+            .item("A")
+            .item("B")
+            .build();
+        dropdown.open();
+        binding.open(&mut router, rect(), vec![]);
+
+        assert_eq!(
+            binding.confirm_key(&mut router, &mut dropdown, Key::Down),
+            None
+        );
+        assert!(dropdown.is_open());
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+    }
+
+    #[test]
+    fn confirm_key_forwards_a_non_ascii_character_into_a_comboboxs_query() {
+        // Regression guard, same bug as `mikui_core::overlay::
+        // OverlayBinding::confirm_key`'s own test: `Key::as_str` can't
+        // represent 'é' as a `&'static str` and returns `None`, so
+        // `confirm_key` used to skip `handle_key_down` entirely and the
+        // typed character never reached the query.
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let mut combobox = mikui_core::headless::Combobox::builder()
+            .item("Café")
+            .item("Bistro")
+            .build();
+        combobox.open();
+        binding.open(&mut router, rect(), vec![]);
+
+        assert_eq!(
+            binding.confirm_key(&mut router, &mut combobox, Key::Char('é')),
+            None,
+            "still open: nothing to sync"
+        );
+        assert_eq!(combobox.query(), "é");
+    }
+
+    #[test]
+    fn confirm_key_does_not_forward_the_key_when_covered_by_another_entry() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let mut dropdown = mikui_core::headless::Dropdown::builder()
+            .item("A")
+            .item("B")
+            .build();
+        dropdown.open();
+        binding.open(&mut router, rect(), vec![]);
+        // Something else got pushed on top — not this binding's turn.
+        router.push_modal(NodeId::from_raw(2, 0), rect(), vec![]);
+
+        let selected_before = dropdown.selected_index();
+        assert_eq!(
+            binding.confirm_key(&mut router, &mut dropdown, Key::Enter),
+            None
+        );
+        assert_eq!(
+            dropdown.selected_index(),
+            selected_before,
+            "a covered entry's menu must not even see the key"
+        );
+        assert!(dropdown.is_open(), "a covered entry must not fire/close");
+        assert_eq!(router.top_modal(), Some(NodeId::from_raw(2, 0)));
+    }
+
+    #[test]
+    fn confirm_key_pops_the_router_entry_once_the_menu_confirms_and_closes() {
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let mut dropdown = mikui_core::headless::Dropdown::builder()
+            .item("A")
+            .item("B")
+            .build();
+        dropdown.open();
+        binding.open(&mut router, rect(), vec![]);
+
+        assert_eq!(
+            binding.confirm_key(&mut router, &mut dropdown, Key::Enter),
+            Some(NodeId::from_raw(5, 0))
+        );
+        assert!(!dropdown.is_open());
+        assert!(router.top_modal().is_none());
+    }
+}

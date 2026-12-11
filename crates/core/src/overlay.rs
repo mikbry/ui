@@ -1,0 +1,1081 @@
+//! Shared layering, dismissal, and anchored-placement contract for overlay
+//! surfaces (#271, C4 of #173).
+//!
+//! Focus, layering, and dismissal used to be reinvented per component:
+//! dialog's backdrop/stacking (`mikui-wgpu::input_router::InputRouter`'s
+//! `modal_stack`, #188), menu list's own key handling, tooltip's own
+//! show/hide timing. [`OverlayStack`] is the one generalized mechanism
+//! underneath all of them — an explicit stack of "active overlays" so only
+//! one dismissal scope is ever live at a time, and [`place_anchored`] is the
+//! positioning primitive underneath a trigger-anchored surface (a popover,
+//! a dropdown, a select, a combobox) without re-laying-out the rest of the
+//! tree.
+//!
+//! This module is deliberately *not* the world-anchored/camera-projected
+//! placement system #178 tracks (displacement between overlapping bubbles,
+//! hiding an anchor behind the camera, 60fps jitter-free tracking of a
+//! moving 3D point) — #178's anchoring split is the dependency named in
+//! #271 precisely so this module stays the simple 2D case: a host-supplied
+//! screen point, or a trigger element's rect, placed against a viewport.
+//!
+//! ## What migrates onto this, and what doesn't
+//!
+//! - `mikui-wgpu::input_router::InputRouter`'s dialog modal stack migrates
+//!   its storage onto [`OverlayStack`] (#271) — the Tab focus-trap cycling
+//!   and the press-to-arm pointer gesture stay exactly where they are, in
+//!   the backend; they are not part of the layering/dismissal *contract*,
+//!   they're `InputRouter`-specific mechanics built on top of it.
+//! - `mikui-wgpu`'s tooltip placement (`components::tooltip_rect`)
+//!   migrates onto [`place_anchored`]; `TooltipState`'s hover/focus
+//!   *visibility* timing is a separate concern (when to show, not where, or
+//!   how to dismiss) and is out of this issue's scope.
+//! - The headless `MenuList` has no dismissal code to migrate: it already
+//!   defers Tab/Escape to "a surrounding focus trap" by design (see its own
+//!   module doc) — nothing here changes that.
+
+use mikui_runtime::NodeId;
+
+use crate::geometry::{Point, Rect, Size};
+use crate::input::Key;
+
+// ---------------------------------------------------------------------------
+// Anchored placement
+// ---------------------------------------------------------------------------
+
+/// Where a placed surface is anchored: a host-supplied screen point (e.g. a
+/// projected 3D position, or a raw pointer location) or a trigger element's
+/// own rect (e.g. the button that opens a popover).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Anchor {
+    /// A bare screen point — treated as a zero-size rect, so every
+    /// [`Side`] still has a well-defined edge to place against.
+    Point(Point),
+    /// A trigger element's rect; the anchor's sides are the element's own
+    /// edges.
+    Element(Rect),
+}
+
+impl Anchor {
+    fn rect(self) -> Rect {
+        match self {
+            Anchor::Point(p) => Rect::new(p, Size::ZERO),
+            Anchor::Element(r) => r,
+        }
+    }
+}
+
+/// Which side of the anchor a placed surface prefers to render on.
+/// [`place_anchored`] flips to the opposite side when the preferred side
+/// would run off the viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Side {
+    fn flipped(self) -> Self {
+        match self {
+            Side::Top => Side::Bottom,
+            Side::Bottom => Side::Top,
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+        }
+    }
+}
+
+/// Compute a placed rect for `content_size` against `anchor` on the given
+/// `side`, offset by `gap` pixels, flipping to the opposite side first if
+/// the preferred side would run off `viewport`, then clamping the result so
+/// it never draws outside `viewport` (e.g. an anchor near a corner with no
+/// room on either side).
+///
+/// Pure geometry — no theme, no scene — ported from
+/// `mikui-wgpu::components::tooltip::tooltip_rect`, which now delegates
+/// here (#271).
+pub fn place_anchored(
+    anchor: Anchor,
+    content_size: Size,
+    side: Side,
+    gap: f32,
+    viewport: Size,
+) -> Rect {
+    let anchor_rect = anchor.rect();
+    let side = if fits(anchor_rect, content_size, side, gap, viewport) {
+        side
+    } else {
+        side.flipped()
+    };
+    clamp_to_viewport(placed_rect(anchor_rect, content_size, side, gap), viewport)
+}
+
+fn fits(anchor: Rect, content_size: Size, side: Side, gap: f32, viewport: Size) -> bool {
+    match side {
+        Side::Top => anchor.origin.y - gap - content_size.height >= 0.0,
+        Side::Bottom => {
+            anchor.origin.y + anchor.size.height + gap + content_size.height <= viewport.height
+        }
+        Side::Left => anchor.origin.x - gap - content_size.width >= 0.0,
+        Side::Right => {
+            anchor.origin.x + anchor.size.width + gap + content_size.width <= viewport.width
+        }
+    }
+}
+
+fn placed_rect(anchor: Rect, content_size: Size, side: Side, gap: f32) -> Rect {
+    let origin = match side {
+        Side::Top => Point::new(
+            anchor.origin.x + (anchor.size.width - content_size.width) * 0.5,
+            anchor.origin.y - gap - content_size.height,
+        ),
+        Side::Bottom => Point::new(
+            anchor.origin.x + (anchor.size.width - content_size.width) * 0.5,
+            anchor.origin.y + anchor.size.height + gap,
+        ),
+        Side::Left => Point::new(
+            anchor.origin.x - gap - content_size.width,
+            anchor.origin.y + (anchor.size.height - content_size.height) * 0.5,
+        ),
+        Side::Right => Point::new(
+            anchor.origin.x + anchor.size.width + gap,
+            anchor.origin.y + (anchor.size.height - content_size.height) * 0.5,
+        ),
+    };
+    Rect::new(origin, content_size)
+}
+
+fn clamp_to_viewport(rect: Rect, viewport: Size) -> Rect {
+    let max_x = (viewport.width - rect.size.width).max(0.0);
+    let max_y = (viewport.height - rect.size.height).max(0.0);
+    Rect::new(
+        Point::new(
+            rect.origin.x.clamp(0.0, max_x),
+            rect.origin.y.clamp(0.0, max_y),
+        ),
+        rect.size,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Layering + dismissal
+// ---------------------------------------------------------------------------
+
+/// Which dismissal triggers an overlay entry opts into. The shared
+/// dismissal contract (#271): click-outside, Escape, and focus-loss each
+/// trigger dismissal consistently, rather than each component wiring its
+/// own key/pointer handling — but not every surface wants every trigger. A
+/// modal dialog traps focus instead of ever losing it, so it opts out of
+/// `focus_loss`; a popover wants all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DismissOn {
+    pub escape: bool,
+    pub outside_press: bool,
+    pub focus_loss: bool,
+}
+
+impl DismissOn {
+    /// A modal dialog (#188): Escape and a backdrop click both dismiss, but
+    /// focus can never actually *leave* it (it owns a Tab focus trap
+    /// instead), so `focus_loss` never applies.
+    pub const fn modal() -> Self {
+        Self {
+            escape: true,
+            outside_press: true,
+            focus_loss: false,
+        }
+    }
+
+    /// A non-modal, lighter-weight surface (popover, dropdown, select,
+    /// combobox): all three dismissal triggers apply.
+    pub const fn popover() -> Self {
+        Self {
+            escape: true,
+            outside_press: true,
+            focus_loss: true,
+        }
+    }
+
+    /// Opts out of every dismissal trigger (e.g. a surface the host closes
+    /// programmatically only).
+    pub const fn none() -> Self {
+        Self {
+            escape: false,
+            outside_press: false,
+            focus_loss: false,
+        }
+    }
+}
+
+/// One entry on an [`OverlayStack`]: the node identity Escape/backdrop-click
+/// target, the rect that tells a backdrop click from an interior one, the
+/// explicit set of `NodeId`s this entry owns, and which dismissal triggers
+/// apply to it.
+///
+/// `owned` is **identity**, not geometry — the same invariant
+/// `InputRouter`'s pre-#271 `ModalEntry` already relied on (see its own doc
+/// comment): a lower, now-covered entry's control, or an unrelated control
+/// the caller forgot to omit, can sit at any rect, including one that
+/// happens to overlap this entry's. Geometric containment could silently
+/// let such a control fire or gain focus; explicit ownership cannot.
+#[derive(Debug, Clone)]
+pub struct OverlayEntry {
+    pub node: NodeId,
+    pub rect: Rect,
+    pub owned: Vec<NodeId>,
+    pub dismiss: DismissOn,
+    /// Whether this entry traps focus inside itself — a dialog's own Tab
+    /// focus-trap cycling (#188): Tab/Shift+Tab cycle through `owned` and
+    /// can never land outside it. A non-modal entry (`false`) does not
+    /// trap: a backend's own Tab-cycling is free to let focus move past
+    /// `owned`, and when it does, that is exactly a focus-loss — see
+    /// [`OverlayStack::focus_loss_dismisses`]. Independent of [`DismissOn`]
+    /// on purpose: `DismissOn::none()`'s `focus_loss: false` means "does
+    /// not dismiss when focus leaves", which is a different thing from
+    /// "traps focus so it never leaves" — deriving one from the other
+    /// would conflate those two entries.
+    pub modal: bool,
+    /// The node focus should return to once this entry closes (e.g. the
+    /// button/trigger that opened it) — the cross-backend conformance
+    /// fixture's "focus return to the trigger" requirement. `None` when
+    /// the caller has no single trigger node to return to (or doesn't
+    /// track one). [`OverlayStack::pop`] hands this back on the popped
+    /// entry; restoring the actual OS/DOM/cursor focus is each backend's
+    /// own mechanic, same as Tab-cycling itself.
+    pub trigger: Option<NodeId>,
+}
+
+/// An explicit stack of active overlays (#271): only one dismissal scope is
+/// ever live at a time — whichever entry is topmost — and a new overlay
+/// pushed on top correctly suspends the one below it, the same mechanism
+/// `InputRouter`'s dialog stacking already needed, generalized to any
+/// layered surface (dialog, popover, dropdown, select, combobox).
+#[derive(Debug, Default)]
+pub struct OverlayStack {
+    entries: Vec<OverlayEntry>,
+}
+
+impl OverlayStack {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Open an overlay. Escape/backdrop-click/focus-loss now target this
+    /// entry before anything else observes them.
+    pub fn push(&mut self, entry: OverlayEntry) {
+        self.entries.push(entry);
+    }
+
+    /// Close whichever overlay is topmost (by any means — a button, a
+    /// backdrop click, Escape, focus loss). Callers close overlays in
+    /// last-opened-first-closed order, same as `InputRouter::pop_modal`.
+    pub fn pop(&mut self) -> Option<OverlayEntry> {
+        self.entries.pop()
+    }
+
+    pub fn top(&self) -> Option<&OverlayEntry> {
+        self.entries.last()
+    }
+
+    pub fn top_node(&self) -> Option<NodeId> {
+        self.top().map(|entry| entry.node)
+    }
+
+    pub fn top_rect(&self) -> Option<Rect> {
+        self.top().map(|entry| entry.rect)
+    }
+
+    /// Update the topmost entry's `rect` in place (#385) — e.g. a host
+    /// recentering a dialog/overlay's panel after the canvas it's hosted
+    /// on resizes. A no-op when the stack is empty. Never touches any
+    /// other field: a backend's own Tab-trap focus or pointer-arming state
+    /// is its own concern, not this stack's.
+    pub fn set_top_rect(&mut self, rect: Rect) {
+        if let Some(entry) = self.entries.last_mut() {
+            entry.rect = rect;
+        }
+    }
+
+    /// `NodeId`s the topmost entry explicitly owns (empty slice if the
+    /// stack is empty, or the topmost entry declared no controls).
+    pub fn top_owned(&self) -> &[NodeId] {
+        self.top()
+            .map(|entry| entry.owned.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Escape always targets the topmost entry, and only that entry — a
+    /// lower, covered overlay is inert while anything sits on top of it,
+    /// which is exactly how only one dismissal scope stays live at a time.
+    /// `None` when the stack is empty or the topmost entry didn't opt into
+    /// escape-dismissal.
+    pub fn escape_target(&self) -> Option<NodeId> {
+        let top = self.top()?;
+        top.dismiss.escape.then_some(top.node)
+    }
+
+    /// Whether a primary-button press should dismiss the topmost entry: it
+    /// opted into outside-press dismissal, the press didn't land on one of
+    /// its own owned controls (`hit`), and it didn't land inside its rect
+    /// either (a click on otherwise-inert chrome is swallowed, not treated
+    /// as "outside"). `false` when the stack is empty.
+    pub fn outside_press_dismisses(&self, point: Point, hit: Option<NodeId>) -> bool {
+        let Some(top) = self.top() else {
+            return false;
+        };
+        if !top.dismiss.outside_press {
+            return false;
+        }
+        if hit.is_some_and(|hit| top.owned.contains(&hit)) {
+            return false;
+        }
+        !top.rect.contains(point)
+    }
+
+    /// Whether focus moving to `node` (`None` = focus left every known
+    /// control) should dismiss the topmost entry: it opted into
+    /// focus-loss dismissal and the new focus target, if any, isn't one of
+    /// its own. `false` when the stack is empty. A modal entry
+    /// ([`DismissOn::modal`]) never dismisses this way because its own Tab
+    /// focus trap prevents focus from leaving it in the first place.
+    pub fn focus_loss_dismisses(&self, node: Option<NodeId>) -> bool {
+        let Some(top) = self.top() else {
+            return false;
+        };
+        if !top.dismiss.focus_loss {
+            return false;
+        }
+        match node {
+            Some(node) => !top.owned.contains(&node),
+            None => true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Popover (minimal, built entirely from the above)
+// ---------------------------------------------------------------------------
+
+/// Open/closed state for a minimal popover-style surface (#271 acceptance
+/// criterion #1): a new component built entirely from [`OverlayStack`] and
+/// [`place_anchored`], with no layering/dismissal code of its own. Opening
+/// pushes an [`OverlayEntry`] (typically [`DismissOn::popover`]) onto the
+/// host's [`OverlayStack`]; closing — by any means the stack already
+/// supports — pops it. `PopoverState` itself only tracks whether the
+/// surface is open, the same minimal shape as every other headless
+/// component's state in [`crate::headless`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PopoverState {
+    open: bool,
+}
+
+impl PopoverState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Composed-menu binding (console/web share this; mikui-wgpu's own
+// `components::OverlayBinding` wraps `InputRouter` instead — see its doc)
+// ---------------------------------------------------------------------------
+
+/// What a headless composed-menu component ([`crate::headless::Dropdown`] /
+/// [`crate::headless::Select`]) needs to expose for [`OverlayBinding`] to
+/// drive it generically (#271). Promoted out of what used to be a private,
+/// duplicated trait: `menu_conformance`'s own reference harness had one
+/// copy, and `mikui-console`/`mikui-web`'s sync-glue modules each had a
+/// second, byte-identical one wrapping their own `OverlayStack` — bespoke
+/// per-backend code the shared contract is supposed to replace, not
+/// reproduce three times.
+pub trait OverlayMenu {
+    fn is_open(&self) -> bool;
+    fn selected_index(&self) -> Option<usize>;
+    fn handle_key_down(&mut self, key: &str);
+    fn open(&mut self);
+    fn close(&mut self);
+}
+
+/// What handling one key decided, from [`OverlayBinding::handle_key`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyOutcome {
+    /// Whether this key belonged to the overlay. `false` only means
+    /// "Escape, but it wasn't actually this entry's turn" — every other
+    /// key this method sees is already known to belong to an open menu.
+    pub consumed: bool,
+    /// `Some(index)` the one time this key caused the menu to confirm and
+    /// close on its own (an activation key — see
+    /// [`crate::input::Key::is_activation`] — that closed it); `None`
+    /// otherwise, including on Escape, which never fires anything.
+    pub confirmed: Option<usize>,
+    /// The trigger to refocus, the one time this key closed the overlay
+    /// (Escape or a confirm); `None` on every key that leaves it open.
+    pub refocus: Option<NodeId>,
+}
+
+/// Binds one overlay's `NodeId`/trigger identity to an [`OverlayStack`]
+/// entry, and drives any [`OverlayMenu`] against it in sync with that
+/// entry — the generalized shape of the state machine `mikui-console`'s
+/// and `mikui-web`'s own per-backend `OverlayBinding`s used to hand-roll
+/// separately, now shared. `mikui-wgpu`'s own `components::OverlayBinding`
+/// stays its own type (it syncs against `InputRouter`, which makes
+/// dismissal decisions on its own between events — Escape, an outside
+/// press, a non-modal Tab boundary — that this simpler, caller-drives-
+/// everything shape has no equivalent of) but still reuses
+/// [`OverlayMenu`]/[`KeyOutcome`]'s own "forward a key, detect a
+/// confirm-driven close" half (see that type's `confirm_key`).
+pub struct OverlayBinding {
+    node: NodeId,
+    trigger: NodeId,
+}
+
+impl OverlayBinding {
+    pub fn new(node: NodeId, trigger: NodeId) -> Self {
+        Self { node, trigger }
+    }
+
+    /// Opens `menu` and pushes its `OverlayStack` entry together, so the
+    /// two can never go out of sync at the moment that matters most.
+    pub fn open(
+        &self,
+        stack: &mut OverlayStack,
+        menu: &mut impl OverlayMenu,
+        rect: Rect,
+        owned: Vec<NodeId>,
+    ) {
+        menu.open();
+        stack.push(OverlayEntry {
+            node: self.node,
+            rect,
+            owned,
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(self.trigger),
+        });
+    }
+
+    /// Forwards one key to an already-open `menu`, keeping `stack` in
+    /// sync with whatever it decides: Escape pops `stack`'s entry — but
+    /// only when [`OverlayStack::escape_target`] says it's actually this
+    /// entry's turn, the same "only the topmost entry is live" invariant
+    /// every other dismissal path relies on — and closes `menu`; any
+    /// other key that makes `menu` confirm and close on its own pops the
+    /// now-stale `stack` entry to match. Does **not** handle *opening* —
+    /// that's the caller's own trigger-button concern, outside this
+    /// contract (#601) — call [`Self::open`] for that first.
+    pub fn handle_key(
+        &self,
+        stack: &mut OverlayStack,
+        menu: &mut impl OverlayMenu,
+        key: Key,
+    ) -> KeyOutcome {
+        // Only the topmost entry's dismissal scope is ever live (#271
+        // acceptance criterion #4) — a covered menu must not react to
+        // *any* key, not just Escape. Checked once, here, before either
+        // branch below ever touches `menu`.
+        if stack.top_node() != Some(self.node) {
+            return KeyOutcome {
+                consumed: false,
+                confirmed: None,
+                refocus: None,
+            };
+        }
+
+        if matches!(key, Key::Escape) {
+            if stack.escape_target() != Some(self.node) {
+                // On top, but this entry didn't opt into escape-dismissal
+                // (not reachable through `Self::open`, which always
+                // requests `DismissOn::popover()` — kept correct anyway
+                // for a caller that pushed this entry's `OverlayEntry`
+                // some other way). Still consumed: the overlay owns the
+                // key, it just has no reaction to it.
+                return KeyOutcome {
+                    consumed: true,
+                    confirmed: None,
+                    refocus: None,
+                };
+            }
+            let refocus = stack.pop().and_then(|entry| entry.trigger);
+            menu.close();
+            return KeyOutcome {
+                consumed: true,
+                confirmed: None,
+                refocus: refocus.or(Some(self.trigger)),
+            };
+        }
+
+        self.confirm_key(stack, menu, key)
+    }
+
+    /// The "forward a key, detect a confirm-driven close, sync the stack"
+    /// half of [`Self::handle_key`] on its own — shared with
+    /// `mikui-wgpu::components::OverlayBinding`, whose own Escape/outside-
+    /// press/Tab dismissal is decided by `InputRouter` instead of by this
+    /// call. Guards the same "only the topmost entry is live" invariant
+    /// [`Self::handle_key`] does — a covered entry's `menu` is never
+    /// forwarded a key, even when called directly rather than through
+    /// `handle_key`.
+    pub fn confirm_key(
+        &self,
+        stack: &mut OverlayStack,
+        menu: &mut impl OverlayMenu,
+        key: Key,
+    ) -> KeyOutcome {
+        if stack.top_node() != Some(self.node) {
+            return KeyOutcome {
+                consumed: false,
+                confirmed: None,
+                refocus: None,
+            };
+        }
+
+        let selected_before = menu.selected_index();
+        // `as_str_in`, not `as_str`: a typed non-ASCII character (`'é'`,
+        // say) must still reach the menu's own query — `as_str` can only
+        // represent printable ASCII as a `&'static str` and silently
+        // skips everything else, which would drop the character from the
+        // user's input even though this call still reports `consumed:
+        // true` below.
+        let mut key_buf = [0u8; 4];
+        if let Some(key_str) = key.as_str_in(&mut key_buf) {
+            menu.handle_key_down(key_str);
+        }
+        if menu.is_open() {
+            return KeyOutcome {
+                consumed: true,
+                confirmed: None,
+                refocus: None,
+            };
+        }
+        // `top_node() == Some(self.node)` above guarantees this pop is
+        // ours.
+        let popped = stack.pop();
+        let confirmed = if key.is_activation() {
+            selected_before
+        } else {
+            None
+        };
+        KeyOutcome {
+            consumed: true,
+            confirmed,
+            refocus: Some(
+                popped
+                    .and_then(|entry| entry.trigger)
+                    .unwrap_or(self.trigger),
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(idx: u32) -> NodeId {
+        NodeId::from_raw(idx, 0)
+    }
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect::new(Point::new(x, y), Size::new(w, h))
+    }
+
+    fn modal_entry(node: NodeId, rect: Rect, owned: Vec<NodeId>) -> OverlayEntry {
+        OverlayEntry {
+            node,
+            rect,
+            owned,
+            dismiss: DismissOn::modal(),
+            modal: true,
+            trigger: None,
+        }
+    }
+
+    fn popover_entry(node: NodeId, rect: Rect, owned: Vec<NodeId>) -> OverlayEntry {
+        OverlayEntry {
+            node,
+            rect,
+            owned,
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: None,
+        }
+    }
+
+    // ---- place_anchored ----
+
+    #[test]
+    fn element_anchor_top_placement_sits_above_and_centered() {
+        let anchor = Anchor::Element(rect(100.0, 100.0, 40.0, 20.0));
+        let content = Size::new(60.0, 24.0);
+        let viewport = Size::new(400.0, 300.0);
+        let placed = place_anchored(anchor, content, Side::Top, 6.0, viewport);
+        assert_eq!(placed.origin.y, 100.0 - 6.0 - 24.0);
+        assert_eq!(placed.origin.x, 100.0 + (40.0 - 60.0) * 0.5);
+    }
+
+    #[test]
+    fn element_anchor_flips_to_bottom_when_top_would_run_off_viewport() {
+        let anchor = Anchor::Element(rect(100.0, 2.0, 40.0, 20.0));
+        let content = Size::new(60.0, 24.0);
+        let viewport = Size::new(400.0, 300.0);
+        let placed = place_anchored(anchor, content, Side::Top, 6.0, viewport);
+        assert_eq!(placed.origin.y, 2.0 + 20.0 + 6.0);
+    }
+
+    #[test]
+    fn element_anchor_clamps_into_viewport_when_no_side_fits() {
+        let anchor = Anchor::Element(rect(10.0, 0.0, 40.0, 10.0));
+        let content = Size::new(60.0, 500.0);
+        let viewport = Size::new(400.0, 300.0);
+        let placed = place_anchored(anchor, content, Side::Top, 6.0, viewport);
+        assert_eq!(placed.origin.y, 0.0);
+    }
+
+    #[test]
+    fn point_anchor_places_relative_to_a_zero_size_rect() {
+        // A host-supplied screen point (#271's simpler sibling of #178's
+        // camera-projected anchoring): no element extent, so the bubble
+        // centers directly on the point and offsets by `gap` alone.
+        let anchor = Anchor::Point(Point::new(200.0, 150.0));
+        let content = Size::new(40.0, 20.0);
+        let viewport = Size::new(400.0, 300.0);
+        let placed = place_anchored(anchor, content, Side::Bottom, 5.0, viewport);
+        assert_eq!(placed.origin.x, 200.0 + (0.0 - 40.0) * 0.5);
+        assert_eq!(placed.origin.y, 150.0 + 5.0);
+    }
+
+    #[test]
+    fn point_anchor_flips_and_clamps_same_as_an_element_anchor() {
+        let anchor = Anchor::Point(Point::new(2.0, 2.0));
+        let content = Size::new(60.0, 24.0);
+        let viewport = Size::new(400.0, 300.0);
+        let placed = place_anchored(anchor, content, Side::Left, 6.0, viewport);
+        assert_eq!(placed.origin.x, 2.0 + 0.0 + 6.0, "must flip to the right");
+        assert!(placed.origin.y >= 0.0);
+    }
+
+    // ---- OverlayStack: layering ----
+
+    #[test]
+    fn empty_stack_has_no_top_and_no_escape_target() {
+        let stack = OverlayStack::new();
+        assert!(stack.is_empty());
+        assert_eq!(stack.top_node(), None);
+        assert_eq!(stack.escape_target(), None);
+    }
+
+    #[test]
+    fn push_then_pop_restores_empty_stack() {
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 10.0, 10.0), vec![]));
+        assert_eq!(stack.top_node(), Some(node(1)));
+        assert_eq!(stack.pop().map(|e| e.node), Some(node(1)));
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn only_the_topmost_entry_is_the_escape_target_when_overlays_stack() {
+        // Acceptance criterion #4: only one dismissal scope is ever active
+        // at a time when overlays stack (a popover opened on top of an
+        // already-open dialog, say).
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 300.0, 200.0), vec![])); // the dialog
+        stack.push(popover_entry(node(2), rect(50.0, 50.0, 80.0, 40.0), vec![])); // a popover opened from inside the dialog
+
+        assert_eq!(
+            stack.escape_target(),
+            Some(node(2)),
+            "Escape must target the popover, not the dialog beneath it"
+        );
+        assert_eq!(stack.pop().map(|e| e.node), Some(node(2)));
+        assert_eq!(
+            stack.escape_target(),
+            Some(node(1)),
+            "once the popover is gone, Escape falls through to the dialog"
+        );
+    }
+
+    // ---- OverlayStack: outside-press dismissal ----
+
+    #[test]
+    fn outside_press_dismisses_when_the_press_hits_nothing_owned_and_lands_outside_the_rect() {
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(
+            node(1),
+            rect(100.0, 100.0, 100.0, 100.0),
+            vec![node(10)],
+        ));
+        assert!(stack.outside_press_dismisses(Point::new(0.0, 0.0), None));
+    }
+
+    #[test]
+    fn press_on_an_owned_control_never_dismisses() {
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(
+            node(1),
+            rect(100.0, 100.0, 100.0, 100.0),
+            vec![node(10)],
+        ));
+        assert!(!stack.outside_press_dismisses(Point::new(0.0, 0.0), Some(node(10))));
+    }
+
+    #[test]
+    fn press_inside_the_rect_on_nothing_owned_is_swallowed_not_dismissed() {
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(
+            node(1),
+            rect(100.0, 100.0, 100.0, 100.0),
+            vec![node(10)],
+        ));
+        assert!(!stack.outside_press_dismisses(Point::new(150.0, 150.0), None));
+    }
+
+    #[test]
+    fn outside_press_never_dismisses_when_opted_out() {
+        let mut stack = OverlayStack::new();
+        stack.push(OverlayEntry {
+            node: node(1),
+            rect: rect(100.0, 100.0, 100.0, 100.0),
+            owned: vec![],
+            dismiss: DismissOn::none(),
+            modal: false,
+            trigger: None,
+        });
+        assert!(!stack.outside_press_dismisses(Point::new(0.0, 0.0), None));
+    }
+
+    #[test]
+    fn outside_press_on_an_empty_stack_never_dismisses() {
+        let stack = OverlayStack::new();
+        assert!(!stack.outside_press_dismisses(Point::new(0.0, 0.0), None));
+    }
+
+    #[test]
+    fn stacked_outside_press_only_ever_targets_the_topmost_entry() {
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 300.0, 200.0), vec![]));
+        stack.push(popover_entry(node(2), rect(50.0, 50.0, 80.0, 40.0), vec![]));
+        // Outside the popover's own rect, but still inside the dialog's —
+        // the popover is the only thing this press can dismiss.
+        assert!(stack.outside_press_dismisses(Point::new(10.0, 10.0), None));
+        assert_eq!(stack.pop().map(|e| e.node), Some(node(2)));
+        // The same point is now inside the (now topmost) dialog's rect, so
+        // it swallows instead of dismissing.
+        assert!(!stack.outside_press_dismisses(Point::new(10.0, 10.0), None));
+    }
+
+    // ---- OverlayStack: focus-loss dismissal ----
+
+    #[test]
+    fn focus_loss_dismisses_a_popover_when_focus_leaves_its_owned_set() {
+        let mut stack = OverlayStack::new();
+        stack.push(popover_entry(
+            node(1),
+            rect(0.0, 0.0, 80.0, 40.0),
+            vec![node(10)],
+        ));
+        assert!(stack.focus_loss_dismisses(Some(node(99))));
+        assert!(stack.focus_loss_dismisses(None));
+        assert!(!stack.focus_loss_dismisses(Some(node(10))));
+    }
+
+    #[test]
+    fn focus_loss_never_dismisses_a_modal_because_its_trap_already_prevents_it() {
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(
+            node(1),
+            rect(0.0, 0.0, 80.0, 40.0),
+            vec![node(10)],
+        ));
+        assert!(!stack.focus_loss_dismisses(None));
+        assert!(!stack.focus_loss_dismisses(Some(node(99))));
+    }
+
+    // ---- OverlayEntry: modal + trigger ----
+
+    #[test]
+    fn modal_flag_is_independent_of_dismiss_on() {
+        // modal_entry()/popover_entry() set `modal` consistently with their
+        // `dismiss`, but the two fields are independent on the type itself
+        // — a caller can opt a non-modal entry out of every dismissal
+        // trigger (e.g. a host-closed-only sheet) without that making it
+        // trap focus.
+        let entry = OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 10.0, 10.0),
+            owned: vec![],
+            dismiss: DismissOn::none(),
+            modal: false,
+            trigger: None,
+        };
+        assert!(!entry.modal);
+        assert!(!entry.dismiss.focus_loss);
+    }
+
+    #[test]
+    fn pop_hands_back_the_entrys_trigger_for_focus_return() {
+        let mut stack = OverlayStack::new();
+        stack.push(OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(node(42)), // the button that opened it
+        });
+        let popped = stack.pop().expect("entry was pushed");
+        assert_eq!(popped.trigger, Some(node(42)));
+    }
+
+    #[test]
+    fn pop_trigger_is_none_when_the_caller_tracked_none() {
+        let mut stack = OverlayStack::new();
+        stack.push(modal_entry(node(1), rect(0.0, 0.0, 80.0, 40.0), vec![]));
+        assert_eq!(stack.pop().and_then(|e| e.trigger), None);
+    }
+
+    // ---- PopoverState ----
+
+    #[test]
+    fn popover_state_starts_closed() {
+        assert!(!PopoverState::new().is_open());
+    }
+
+    #[test]
+    fn popover_state_open_close_toggle() {
+        let mut state = PopoverState::new();
+        state.open();
+        assert!(state.is_open());
+        state.close();
+        assert!(!state.is_open());
+        state.toggle();
+        assert!(state.is_open());
+        state.toggle();
+        assert!(!state.is_open());
+    }
+
+    // ---- OverlayBinding ----
+
+    /// Minimal `OverlayMenu` test double — a real `Dropdown`/`Select`
+    /// would pull in `crate::headless`, which this module has no other
+    /// reason to depend on; a fake with a `confirms_on` setting is enough
+    /// to exercise `OverlayBinding` on its own, independent of either
+    /// component.
+    struct FakeMenu {
+        open: bool,
+        selected: Option<usize>,
+        confirms_on: &'static str,
+        last_key: Option<String>,
+    }
+
+    impl OverlayMenu for FakeMenu {
+        fn is_open(&self) -> bool {
+            self.open
+        }
+        fn selected_index(&self) -> Option<usize> {
+            self.selected
+        }
+        fn handle_key_down(&mut self, key: &str) {
+            self.last_key = Some(key.to_string());
+            if key == self.confirms_on {
+                self.open = false;
+            }
+        }
+        fn open(&mut self) {
+            self.open = true;
+        }
+        fn close(&mut self) {
+            self.open = false;
+        }
+    }
+
+    fn fake_menu() -> FakeMenu {
+        FakeMenu {
+            open: false,
+            selected: Some(0),
+            confirms_on: "Enter",
+            last_key: None,
+        }
+    }
+
+    #[test]
+    fn binding_open_opens_the_menu_and_pushes_its_entry_with_the_trigger() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        assert!(menu.is_open());
+        assert_eq!(stack.top_node(), Some(node(1)));
+        assert_eq!(stack.top().unwrap().trigger, Some(node(5)));
+    }
+
+    #[test]
+    fn handle_key_escape_closes_the_menu_pops_the_entry_and_refocuses_the_trigger() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Escape);
+        assert!(outcome.consumed);
+        assert_eq!(outcome.confirmed, None);
+        assert_eq!(outcome.refocus, Some(node(5)));
+        assert!(!menu.is_open());
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn handle_key_escape_is_not_consumed_when_a_different_entry_is_on_top() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        // Something else got pushed on top — not this binding's turn.
+        stack.push(popover_entry(node(2), rect(0.0, 0.0, 10.0, 10.0), vec![]));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Escape);
+        assert!(!outcome.consumed);
+        assert_eq!(outcome.refocus, None);
+        assert!(menu.is_open(), "the lower entry's menu must stay untouched");
+        assert_eq!(stack.len(), 2, "neither entry was popped");
+    }
+
+    #[test]
+    fn handle_key_does_not_forward_a_nav_key_to_a_covered_entrys_menu() {
+        // Criterion #4 isn't just about Escape: ArrowDown/Enter must not
+        // reach a menu that's covered by something else either, or the
+        // lower entry would silently move its own highlight (or worse,
+        // fire an item) while invisible underneath the top entry.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let selected_before = menu.selected;
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        stack.push(popover_entry(node(2), rect(0.0, 0.0, 10.0, 10.0), vec![]));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Down);
+        assert!(!outcome.consumed);
+        assert_eq!(outcome.confirmed, None);
+        assert_eq!(outcome.refocus, None);
+        assert_eq!(
+            menu.selected_index(),
+            selected_before,
+            "a covered entry's menu must not even see the key"
+        );
+        assert_eq!(stack.len(), 2);
+    }
+
+    #[test]
+    fn handle_key_does_not_let_a_covered_entrys_menu_confirm() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        stack.push(popover_entry(node(2), rect(0.0, 0.0, 10.0, 10.0), vec![]));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Enter);
+        assert!(!outcome.consumed);
+        assert_eq!(outcome.confirmed, None);
+        assert!(
+            menu.is_open(),
+            "a covered entry's own Enter must never fire/close it"
+        );
+        assert_eq!(stack.len(), 2, "neither entry was popped");
+    }
+
+    #[test]
+    fn handle_key_forwards_a_non_confirming_key_and_leaves_everything_open() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Down);
+        assert!(outcome.consumed);
+        assert_eq!(outcome.confirmed, None);
+        assert_eq!(outcome.refocus, None);
+        assert!(menu.is_open());
+        assert_eq!(stack.len(), 1, "still open: nothing to pop");
+    }
+
+    #[test]
+    fn handle_key_forwards_a_non_ascii_character_instead_of_dropping_it() {
+        // Regression guard: `Key::as_str` can only represent printable
+        // ASCII as a `&'static str` and returns `None` for anything else
+        // — `confirm_key` used to skip `handle_key_down` entirely in that
+        // case, silently dropping a typed character like 'é' even though
+        // the key is still reported as consumed.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Char('é'));
+        assert!(outcome.consumed);
+        assert_eq!(
+            menu.last_key.as_deref(),
+            Some("é"),
+            "the non-ASCII character must still reach the menu's own handler"
+        );
+        assert!(menu.is_open(), "'é' isn't this menu's confirm key");
+    }
+
+    #[test]
+    fn handle_key_on_a_confirming_key_pops_the_now_stale_entry_and_refocuses() {
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        menu.selected = Some(2);
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Enter);
+        assert!(outcome.consumed);
+        assert_eq!(outcome.confirmed, Some(2));
+        assert_eq!(outcome.refocus, Some(node(5)));
+        assert!(!menu.is_open());
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn handle_key_does_not_report_confirmed_when_the_closing_key_was_not_an_activation_key() {
+        // A menu closing itself for a reason other than Enter/Space
+        // (hypothetically) must not be misread as "fired".
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        menu.confirms_on = "Tab";
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Tab);
+        assert_eq!(
+            outcome.confirmed, None,
+            "Tab is not an activation key, even though it closed the menu"
+        );
+        assert_eq!(outcome.refocus, Some(node(5)));
+    }
+}
