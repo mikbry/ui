@@ -917,6 +917,15 @@ fn walk_children(
                 }));
                 layout.push(Line::SegmentedSelect(index));
             }
+            NodeKind::Custom { type_name, props } if type_name == "alert" => {
+                push_alert_lines(props, layout, opacity);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
+                push_skeleton_line(props, layout, opacity);
+            }
+            NodeKind::Custom { type_name, props } if type_name == "breadcrumb" => {
+                push_breadcrumb_line(props, layout, opacity);
+            }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
                 // unrecognized custom node has no built-in console
@@ -1106,6 +1115,66 @@ fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f
         .to_string();
     let variant = console_badge_variant(props.get("variant").and_then(|v| v.as_str()));
     layout.push(dim_if_transparent(Line::Badge { label, variant }, opacity));
+}
+
+/// Push lines for an `"alert"` `NodeKind::Custom` node (#582). Terminal has
+/// no bordered-box chrome, so this reuses `Line::Heading`/`Line::Muted` —
+/// a title line followed by an optional description line, non-interactive.
+fn push_alert_lines(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f32) {
+    let title = props
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let variant = props
+        .get("variant")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    let prefix = if variant == "destructive" {
+        "[!] "
+    } else {
+        "[i] "
+    };
+    layout.push(dim_if_transparent(
+        Line::Heading(format!("{prefix}{title}")),
+        opacity,
+    ));
+    if let Some(description) = props
+        .get("description")
+        .and_then(|v| v.as_str())
+        .filter(|d| !d.is_empty())
+    {
+        layout.push(dim_if_transparent(
+            Line::Muted(description.to_string()),
+            opacity,
+        ));
+    }
+    layout.push(Line::Spacer);
+}
+
+/// Push a line for a `"skeleton"` `NodeKind::Custom` node (#582). The
+/// terminal's own "muted placeholder" cue: a `Line::Muted` row of shade
+/// blocks, non-interactive (same as `Line::Image`).
+fn push_skeleton_line(_props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f32) {
+    layout.push(dim_if_transparent(
+        Line::Muted("░░░░░░░░░░░░".to_string()),
+        opacity,
+    ));
+}
+
+/// Push a line for a `"breadcrumb"` `NodeKind::Custom` node (#582): a
+/// single flattened `Line::Body` row, items joined by `" / "` — the
+/// terminal's flat, no-nested-box-model rendering (ADR 0015), same spirit
+/// as `Line::ScrollIndicator`'s own flattening. Non-interactive: a real
+/// `on_select` navigation needs a pointer/focus model this backend's
+/// breadcrumb row doesn't have yet.
+fn push_breadcrumb_line(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f32) {
+    let items: Vec<String> = props
+        .get("items")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    layout.push(dim_if_transparent(Line::Body(items.join(" / ")), opacity));
+    layout.push(Line::Spacer);
 }
 
 #[cfg(test)]
@@ -1523,6 +1592,85 @@ mod tests {
                 label: "v1.0".to_string(),
                 variant: ConsoleBadgeVariant::Destructive,
             }]
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_an_alert_as_heading_plus_muted_description() {
+        use mikui_core::components::{Alert, AlertVariant};
+
+        let app = Mikui::new().child(
+            Alert::new("Heads up!")
+                .description("Something needs attention.")
+                .variant(AlertVariant::Destructive),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty(), "an alert is non-interactive");
+        assert_eq!(
+            layout,
+            vec![
+                Line::Heading("[!] Heads up!".to_string()),
+                Line::Muted("Something needs attention.".to_string()),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_tree_produces_a_skeleton_as_a_muted_placeholder_line() {
+        use mikui_core::components::Skeleton;
+
+        let app = Mikui::new().child(Skeleton::new());
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert!(matches!(layout.as_slice(), [Line::Muted(_)]));
+    }
+
+    #[test]
+    fn walk_tree_flattens_a_breadcrumb_into_one_body_line() {
+        use mikui_core::components::Breadcrumb;
+
+        let app = Mikui::new().child(
+            Breadcrumb::new()
+                .item("Home")
+                .item("Products")
+                .item("Widget"),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(
+            layout,
+            vec![
+                Line::Body("Home / Products / Widget".to_string()),
+                Line::Spacer,
+            ]
         );
     }
 

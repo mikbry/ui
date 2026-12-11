@@ -38,26 +38,32 @@ use std::collections::HashMap;
 
 use mikui_runtime::{AppTree, ClassParseError, NodeId};
 
+pub mod alert;
 pub mod badge;
+pub mod breadcrumb;
 pub mod button;
 pub mod card;
 pub mod image;
 pub mod menu_list;
 pub mod scroll_area;
 pub mod segmented_select;
+pub mod skeleton;
 pub mod slider;
 pub mod text;
 pub mod text_field;
 pub mod toggle;
 pub mod view;
 
+pub use alert::*;
 pub use badge::*;
+pub use breadcrumb::*;
 pub use button::*;
 pub use card::*;
 pub use image::*;
 pub use menu_list::*;
 pub use scroll_area::*;
 pub use segmented_select::*;
+pub use skeleton::*;
 pub use slider::*;
 pub use text::*;
 pub use text_field::*;
@@ -139,6 +145,9 @@ impl LoweringRegistry {
         reg.register::<Toggle>();
         reg.register::<Slider>();
         reg.register::<SegmentedSelect>();
+        reg.register::<Alert>();
+        reg.register::<Skeleton>();
+        reg.register::<Breadcrumb>();
         reg
     }
 

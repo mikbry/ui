@@ -506,6 +506,65 @@ pub fn toggle_groups(harness: bool) -> View {
         )
 }
 
+/// Alert row (#582): a default and a destructive alert, each with a title
+/// and description.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn alerts(harness: bool) -> View {
+    View::new()
+        .class(harness_class(
+            "parity-alert-row flex flex-col gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            Alert::new("Heads up!")
+                .description("You can add components to your app using the cli.")
+                .class(harness_class("parity-alert", harness)),
+        )
+        .child(
+            Alert::new("Error")
+                .description("Your session has expired. Please log in again.")
+                .variant(AlertVariant::Destructive)
+                .class(harness_class("parity-alert-destructive", harness)),
+        )
+}
+
+/// Skeleton row (#582): a couple of placeholder bars of different widths.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn skeletons(harness: bool) -> View {
+    View::new()
+        .class(harness_class(
+            "parity-skeleton-row flex flex-col gap-2 mt-6",
+            harness,
+        ))
+        .child(
+            Skeleton::new()
+                .width(250.0)
+                .height(20.0)
+                .class(harness_class("parity-skeleton", harness)),
+        )
+        .child(
+            Skeleton::new()
+                .width(200.0)
+                .height(16.0)
+                .class(harness_class("parity-skeleton", harness)),
+        )
+}
+
+/// Breadcrumb row (#582): a three-item trail with the last item as the
+/// current page.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn breadcrumbs(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-breadcrumb-row mt-6", harness))
+        .child(
+            Breadcrumb::new()
+                .item("Home")
+                .item("Components")
+                .item("Breadcrumb")
+                .class(harness_class("parity-breadcrumb", harness)),
+        )
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -573,6 +632,11 @@ pub fn canvas_root(harness: bool) -> View {
         .child(toggles(harness))
         .child(sliders(harness))
         .child(toggle_groups(harness))
+        // #582: appended after every pre-existing row, same convention
+        // #580 established above.
+        .child(alerts(harness))
+        .child(skeletons(harness))
+        .child(breadcrumbs(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -582,7 +646,10 @@ pub fn canvas_root(harness: bool) -> View {
 // mount target for it to find (#277).
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
-    use super::{badges, buttons, card, inputs, scroll_area, sliders, toggle_groups, toggles};
+    use super::{
+        alerts, badges, breadcrumbs, buttons, card, inputs, scroll_area, skeletons, sliders,
+        toggle_groups, toggles,
+    };
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(start)]
@@ -607,6 +674,9 @@ mod web {
             .child(toggles(true))
             .child(sliders(true))
             .child(toggle_groups(true))
+            .child(alerts(true))
+            .child(skeletons(true))
+            .child(breadcrumbs(true))
             .run()
     }
 }
@@ -2659,7 +2729,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 8] = [
+        let expectations: [(&str, RowParity); 11] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2671,6 +2741,9 @@ mod tests {
             ("toggle-row", RowParity::KnownGap(24.0)),
             ("slider-row", RowParity::KnownGap(64.0)),
             ("toggle-group-row", RowParity::DomMatch(36.0)),
+            ("alert-row", RowParity::KnownGap(136.0)),
+            ("skeleton-row", RowParity::KnownGap(44.0)),
+            ("breadcrumb-row", RowParity::KnownGap(20.0)),
         ];
 
         assert_eq!(
@@ -2705,11 +2778,12 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 966.0).abs() < 0.5,
+            (natural_height - 1238.0).abs() < 0.5,
             "natural content height must reflect the post-#525-fix row \
-             heights above (card 196 + 7 * mt-6 margins 168 + the 7 other \
-             rows' own heights 36+180+192+22+24+64+36=554 + p-6 top/bottom \
-             48 = 966), got {natural_height}"
+             heights (966, see git history for that figure's own \
+             breakdown) plus #582's three new rows: 3 * mt-6 margins (72) \
+             + their own heights (alert 136 + skeleton 44 + breadcrumb \
+             20 = 200) = 1238, got {natural_height}"
         );
     }
 

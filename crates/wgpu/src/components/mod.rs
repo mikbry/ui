@@ -53,7 +53,9 @@
 //! [shadcn/ui]: https://ui.shadcn.com/
 //! [`miklabs/ui`]: https://github.com/mikbry/ui
 
+mod alert;
 mod badge;
+mod breadcrumb;
 mod button;
 mod card;
 mod chip_group;
@@ -67,6 +69,7 @@ mod progress_bar;
 mod scroll_area;
 mod scrollbar;
 mod segmented_select;
+mod skeleton;
 // `pub(crate)`, not private: `walker.rs`'s own test for the real `Card`
 // node's elevation shadow (#481) needs `shadow::layer_count_for` to compute
 // the expected path count, and `walker` is a sibling of `components`, not a
@@ -80,7 +83,9 @@ mod toast;
 mod toggle;
 mod tooltip;
 
+pub use alert::{alert, AlertVariant};
 pub use badge::badge;
+pub use breadcrumb::breadcrumb;
 pub use button::{button, button_with, ButtonRegions, MIN_TOUCH_TARGET_PX};
 // Crate-private: `walker::render_text_field` dims its own disabled chrome
 // by this same nominal factor (#245/#270) — unaffected by #506's
@@ -122,6 +127,7 @@ pub use segmented_select::{
     segmented_select, DEFAULT_HEIGHT_PX as SEGMENTED_SELECT_HEIGHT_PX,
     SEGMENT_WIDTH_PX as SEGMENTED_SELECT_SEGMENT_WIDTH_PX,
 };
+pub use skeleton::skeleton;
 pub use slider::{
     fraction_at as slider_fraction_at, slider, slider_with_label, SliderRegions,
     DEFAULT_HEIGHT_PX as SLIDER_HEIGHT_PX, DEFAULT_TRACK_HEIGHT_PX as SLIDER_TRACK_HEIGHT_PX,

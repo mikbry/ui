@@ -1103,7 +1103,44 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or((label_style.line_height_px + padding.top + padding.bottom).ceil());
             return Measured::new(width, height);
         }
+        if type_name == "breadcrumb" {
+            let items: Vec<String> = props
+                .get("items")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let body_style = self.theme.body_style();
+            let font = self.slug_font_id.unwrap_or(FontId::BITMAP);
+            let separator_width = crate::components::measure_label_width(
+                self.text_system,
+                font,
+                body_style.font_size_px,
+                body_style.line_height_px,
+                "/",
+            ) + 16.0;
+            let width: f32 = items
+                .iter()
+                .map(|item| {
+                    crate::components::measure_label_width(
+                        self.text_system,
+                        font,
+                        body_style.font_size_px,
+                        body_style.line_height_px,
+                        item,
+                    )
+                })
+                .sum::<f32>()
+                + separator_width * items.len().saturating_sub(1) as f32;
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(20.0);
+            return Measured::new(width, height);
+        }
         let (default_width, default_height) = match type_name {
+            "badge" => (80.0, 22.0),
+            "alert" => (320.0, 60.0),
+            "skeleton" => (100.0, 16.0),
             "segmented_select" => {
                 let option_count = props
                     .get("options")

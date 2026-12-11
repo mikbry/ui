@@ -287,6 +287,9 @@ impl WgpuRendererRegistry {
         registry.register(builtins::ToggleRenderer);
         registry.register(builtins::SegmentedSelectRenderer);
         registry.register(builtins::SliderRenderer);
+        registry.register(builtins::AlertRenderer);
+        registry.register(builtins::SkeletonRenderer);
+        registry.register(builtins::BreadcrumbRenderer);
         registry
     }
 
@@ -504,6 +507,176 @@ pub mod builtins {
             // `overlay == true`: the badge sits on top of an
             // already-laid-out anchor and must not disturb its layout
             // (#192 acceptance criterion #2) — `cursor_y` is left as-is.
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Alert` renderer (#582). Props:
+    ///
+    /// - `title` (string, required)
+    /// - `description` (string, default `""`)
+    /// - `variant` (string, default `"default"`) — `default / destructive`
+    /// - `x`, `y` (number, optional) — defaults to the walker's current
+    ///   `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to `(320, 60)`
+    pub struct AlertRenderer;
+
+    impl WgpuRenderable for AlertRenderer {
+        fn type_name(&self) -> &str {
+            "alert"
+        }
+
+        fn render(
+            &self,
+            _node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let title = props.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let description = props
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let variant = alert_variant(props.get("variant").and_then(|v| v.as_str()));
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(320.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(60.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+            crate::components::alert(ctx.scene, rect, title, description, variant, ctx.theme);
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Skeleton` renderer (#582). Props:
+    ///
+    /// - `x`, `y` (number, optional) — defaults to the walker's current
+    ///   `(content_x, cursor_y)`
+    /// - `width`, `height` (number, optional) — defaults to `(100, 16)`
+    pub struct SkeletonRenderer;
+
+    impl WgpuRenderable for SkeletonRenderer {
+        fn type_name(&self) -> &str {
+            "skeleton"
+        }
+
+        fn render(
+            &self,
+            _node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(100.0);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(16.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+            crate::components::skeleton(ctx.scene, rect, ctx.theme);
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Breadcrumb` renderer (#582). Props:
+    ///
+    /// - `items` (array of string, required)
+    /// - `current_index` (number, default: last item)
+    /// - `x`, `y` (number, optional) — defaults to the walker's current
+    ///   `(content_x, cursor_y)`
+    /// - `height` (number, optional) — defaults to `20`
+    pub struct BreadcrumbRenderer;
+
+    impl WgpuRenderable for BreadcrumbRenderer {
+        fn type_name(&self) -> &str {
+            "breadcrumb"
+        }
+
+        fn render(
+            &self,
+            _node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let items: Vec<String> = props
+                .get("items")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let current_index = props
+                .get("current_index")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or_else(|| items.len().saturating_sub(1));
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(20.0);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let body_style = ctx.theme.body_style();
+            let font_size = body_style.font_size_px;
+            let line_height = body_style.line_height_px;
+            let text_system = ctx.text_system;
+            let font = ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP);
+            crate::components::breadcrumb(
+                ctx.scene,
+                Point::new(x, y),
+                height,
+                &items,
+                current_index,
+                ctx.theme,
+                |s| {
+                    crate::components::measure_label_width(
+                        text_system,
+                        font,
+                        font_size,
+                        line_height,
+                        s,
+                    )
+                },
+            );
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }
@@ -1043,6 +1216,13 @@ pub mod builtins {
             "left" => TooltipPlacement::Left,
             "right" => TooltipPlacement::Right,
             _ => TooltipPlacement::Top,
+        }
+    }
+
+    fn alert_variant(s: Option<&str>) -> crate::components::AlertVariant {
+        match s.unwrap_or("default") {
+            "destructive" => crate::components::AlertVariant::Destructive,
+            _ => crate::components::AlertVariant::Default,
         }
     }
 

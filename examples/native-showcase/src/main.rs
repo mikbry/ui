@@ -283,9 +283,10 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            8,
+            11,
             "canvas_root's own card + button row + input row + scroll area \
-             + #580's badge/toggle/slider/toggle-group rows"
+             + #580's badge/toggle/slider/toggle-group rows + #582's \
+             alert/skeleton/breadcrumb rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -355,5 +356,9 @@ mod tests {
         assert_custom_row(5, 3, "toggle", "toggle");
         assert_custom_row(6, 2, "slider", "slider");
         assert_custom_row(7, 2, "segmented_select", "toggle-group");
+        // #582: Alert/Skeleton/Breadcrumb, same `NodeKind::Custom` shape.
+        assert_custom_row(8, 2, "alert", "alert");
+        assert_custom_row(9, 2, "skeleton", "skeleton");
+        assert_custom_row(10, 1, "breadcrumb", "breadcrumb");
     }
 }

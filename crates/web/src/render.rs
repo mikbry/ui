@@ -284,6 +284,17 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "badge" => {
             render_badge(node, props, document)?
         }
+        // `"alert"`/`"skeleton"`/`"breadcrumb"` (#582) are non-interactive,
+        // same shape as `"badge"` above.
+        NodeKind::Custom { type_name, props } if type_name == "alert" => {
+            render_alert(node, props, document)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "skeleton" => {
+            render_skeleton(node, props, document)?
+        }
+        NodeKind::Custom { type_name, props } if type_name == "breadcrumb" => {
+            render_breadcrumb(node, props, document)?
+        }
         // `"toggle"` (#580) is special-cased for the same reason `"badge"`
         // above is, plus one more: unlike `Badge`, it needs `id` and
         // `owner` to install an `onchange` handler that writes back to
@@ -861,6 +872,144 @@ fn render_badge(
     el.set_class_name(&class);
     el.set_text_content(Some(label));
     Ok(el)
+}
+
+/// Render an `"alert"` `NodeKind::Custom` node (#582) as a `<div
+/// role="alert">` with a title and an optional description, mirroring
+/// shadcn's `alert.tsx` two-variant set.
+fn render_alert(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    let title = props.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let description = props.get("description").and_then(|v| v.as_str());
+    let variant = props
+        .get("variant")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    let variant_class = if variant == "destructive" {
+        "alert-destructive"
+    } else {
+        "alert-default"
+    };
+
+    let mut class = format!("alert {variant_class}");
+    if !node.class.raw().is_empty() {
+        class.push(' ');
+        class.push_str(node.class.raw());
+    }
+
+    let el = document.create_element("div")?;
+    el.set_class_name(&class);
+    el.set_attribute("role", "alert")?;
+
+    let title_el = document.create_element("div")?;
+    title_el.set_class_name("alert-title");
+    title_el.set_text_content(Some(title));
+    el.append_child(&title_el)?;
+
+    if let Some(description) = description.filter(|d| !d.is_empty()) {
+        let description_el = document.create_element("div")?;
+        description_el.set_class_name("alert-description");
+        description_el.set_text_content(Some(description));
+        el.append_child(&description_el)?;
+    }
+
+    Ok(el)
+}
+
+/// Render a `"skeleton"` `NodeKind::Custom` node (#582) as a `<div>`
+/// carrying the `skeleton` class — the actual shimmer/pulse animation is
+/// an application-level CSS concern, same posture `render_badge`'s own
+/// doc documents for per-variant color.
+fn render_skeleton(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    let mut class = "skeleton".to_string();
+    if !node.class.raw().is_empty() {
+        class.push(' ');
+        class.push_str(node.class.raw());
+    }
+
+    let el = document.create_element("div")?;
+    el.set_class_name(&class);
+
+    let mut style = String::new();
+    if let Some(width) = props.get("width").and_then(|v| v.as_f64()) {
+        style.push_str(&format!("width: {width}px; "));
+    }
+    if let Some(height) = props.get("height").and_then(|v| v.as_f64()) {
+        style.push_str(&format!("height: {height}px; "));
+    }
+    if !style.is_empty() {
+        el.set_attribute("style", style.trim())?;
+    }
+
+    Ok(el)
+}
+
+/// Render a `"breadcrumb"` `NodeKind::Custom` node (#582) as a `<nav
+/// aria-label="breadcrumb">` wrapping an `<ol>` of items, the last one
+/// `aria-current="page"` (not a link) — mirrors shadcn's `breadcrumb.tsx`.
+fn render_breadcrumb(
+    node: &mikui_runtime::Node,
+    props: &serde_json::Value,
+    document: &Document,
+) -> Result<Element, JsValue> {
+    let items: Vec<String> = props
+        .get("items")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let current_index = props
+        .get("current_index")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize)
+        .unwrap_or_else(|| items.len().saturating_sub(1));
+
+    let mut class = "breadcrumb".to_string();
+    if !node.class.raw().is_empty() {
+        class.push(' ');
+        class.push_str(node.class.raw());
+    }
+
+    let nav = document.create_element("nav")?;
+    nav.set_class_name(&class);
+    nav.set_attribute("aria-label", "breadcrumb")?;
+
+    let list = document.create_element("ol")?;
+    list.set_class_name("breadcrumb-list");
+
+    for (index, item) in items.iter().enumerate() {
+        let li = document.create_element("li")?;
+        li.set_class_name("breadcrumb-item");
+        if index == current_index {
+            let span = document.create_element("span")?;
+            span.set_class_name("breadcrumb-page");
+            span.set_attribute("aria-current", "page")?;
+            span.set_text_content(Some(item));
+            li.append_child(&span)?;
+        } else {
+            let link = document.create_element("a")?;
+            link.set_class_name("breadcrumb-link");
+            link.set_text_content(Some(item));
+            li.append_child(&link)?;
+        }
+        list.append_child(&li)?;
+
+        if index + 1 < items.len() {
+            let separator = document.create_element("li")?;
+            separator.set_class_name("breadcrumb-separator");
+            separator.set_attribute("aria-hidden", "true")?;
+            separator.set_text_content(Some("/"));
+            list.append_child(&separator)?;
+        }
+    }
+
+    nav.append_child(&list)?;
+    Ok(nav)
 }
 
 /// Render a `"toggle"` `NodeKind::Custom` node (#580) as a real
