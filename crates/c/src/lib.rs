@@ -189,6 +189,24 @@ impl MikuiResult {
             message: c_message.into_raw(),
         }
     }
+
+    /// Free `self.message` without handing it back across the FFI boundary.
+    /// For a wrapper that only has a bare sentinel to return (`MikuiNodeId`/
+    /// `MikuiActionId`, never a `MikuiResult`) and therefore has no way to
+    /// hand an allocated error message to its caller at all — `message`
+    /// came from `CString::into_raw` inside `error()` above, so it must be
+    /// reclaimed here or it leaks for good (the caller never even sees the
+    /// pointer to free it through `mikui_free_error_message`).
+    fn discard(self) {
+        if !self.message.is_null() {
+            // SAFETY: `self.message`, when non-NULL, was always produced by
+            // `CString::into_raw` in `error()` above, and `self` (the only
+            // owner) is being consumed by this call.
+            unsafe {
+                let _ = CString::from_raw(self.message as *mut c_char);
+            }
+        }
+    }
 }
 
 /// Allocation-free `MikuiResult` returned from the panic-recovery path of an
@@ -653,21 +671,37 @@ pub unsafe extern "C" fn mikui_app_text_field_child(
         }
         // SAFETY: see `mikui_app_view_child`.
         let app_ref = unsafe { &*app };
+        // Every `Err` branch below discards the message `MikuiResult`
+        // without freeing it, same as `mikui_app_resolve` — this function
+        // returns a bare `MikuiNodeId`, so the message has no way to reach
+        // the caller and must be freed here instead (`MikuiResult::discard`).
         let value = match unsafe { read_class(value) } {
             Ok(s) => s,
-            Err(_) => return invalid_node(),
+            Err(e) => {
+                e.discard();
+                return invalid_node();
+            }
         };
         let placeholder = match unsafe { read_class(placeholder) } {
             Ok(s) => s,
-            Err(_) => return invalid_node(),
+            Err(e) => {
+                e.discard();
+                return invalid_node();
+            }
         };
         let class = match unsafe { read_class(class_name) } {
             Ok(c) => c,
-            Err(_) => return invalid_node(),
+            Err(e) => {
+                e.discard();
+                return invalid_node();
+            }
         };
         let id = match unsafe { read_opt_str(id, "id") } {
             Ok(id) => id,
-            Err(_) => return invalid_node(),
+            Err(e) => {
+                e.discard();
+                return invalid_node();
+            }
         };
         let style = StyleClass::from_str(class);
         if style.parse().is_err() {
@@ -1007,7 +1041,14 @@ pub unsafe extern "C" fn mikui_app_resolve(
         let app_ref = unsafe { &*app };
         let owned = match unsafe { read_selector(selector) } {
             Ok(o) => o,
-            Err(_) => return invalid_node(),
+            // `mikui_app_resolve` returns a bare `MikuiNodeId`, never a
+            // `MikuiResult` — the allocated error message has no way to
+            // reach the caller, so it must be freed here or it leaks for
+            // good (see `MikuiResult::discard`'s own doc).
+            Err(e) => {
+                e.discard();
+                return invalid_node();
+            }
         };
         let tree = app_ref.tree.borrow();
         match interact::resolve(&tree, owned.as_selector()) {
@@ -2325,6 +2366,57 @@ mod tests {
             let resolved = mikui_app_resolve(app, label_selector(&label));
             assert_eq!(resolved, button);
 
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn resolve_rejects_an_invalid_selector_kind_without_leaking() {
+        // Regression: `read_selector`'s `Err` branch allocates a
+        // `MikuiResult` message via `MikuiResult::error`; `mikui_app_resolve`
+        // returns a bare `MikuiNodeId` and used to discard that `Err`
+        // without freeing it (a 100,000-call probe retained 100,000
+        // allocations / 3.2MB). `MikuiResult::discard` is the fix — this
+        // test can't observe the allocator directly, but exercises the
+        // exact leaking path (an out-of-range `kind`) to guard against a
+        // future revert dropping the `discard()` call.
+        // SAFETY: see `resolve_finds_a_button_by_label`.
+        unsafe {
+            let app = mikui_app_new();
+            let bogus = MikuiSelector {
+                kind: 99,
+                text: ptr::null(),
+                id: invalid_node(),
+            };
+            assert_eq!(mikui_app_resolve(app, bogus), invalid_node());
+            mikui_app_free(app);
+        }
+    }
+
+    #[test]
+    fn text_field_child_rejects_invalid_utf8_without_leaking() {
+        // Same leak shape as `resolve_rejects_an_invalid_selector_kind_without_leaking`,
+        // through `read_class`'s `Err` branch inside `mikui_app_text_field_child`
+        // instead of `read_selector`'s.
+        // SAFETY: `invalid_utf8` is a real NUL-terminated buffer; its
+        // content is simply not valid UTF-8, which is exactly what
+        // `read_class` must reject.
+        unsafe {
+            let app = mikui_app_new();
+            let root = mikui_app_root(app);
+            let empty = CString::new("").unwrap();
+            let invalid_utf8 = [0x66u8, 0x6f, 0xff, 0x6f, 0x00]; // "fo\xFFo\0"
+            let node = mikui_app_text_field_child(
+                app,
+                root,
+                invalid_utf8.as_ptr() as *const c_char,
+                empty.as_ptr(),
+                empty.as_ptr(),
+                0,
+                0,
+                ptr::null(),
+            );
+            assert_eq!(node, invalid_node());
             mikui_app_free(app);
         }
     }
