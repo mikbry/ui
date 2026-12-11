@@ -2699,6 +2699,219 @@ mod tests {
     }
 
     #[test]
+    fn tab_shift_tab_and_focus_loss_across_popover_nested_modal_scenarios() {
+        // Table-driven coverage: four scenarios checked together for
+        // both Tab directions — a popover inside a dialog, two nested
+        // popovers with nothing focusable, a modal dialog alone, and a
+        // popover dismissed by the whole window losing focus (run under
+        // both Shift states, not Tab directions — there's no key press
+        // to have a direction — to prove `route_modifiers_changed`'s own
+        // doc comment's claim that focus loss never reads `shift_held`).
+        // Popovers are opened through the real `components::
+        // OverlayBinding`, not a raw `push_overlay_with_trigger` call,
+        // and each case checks `sync_after_route`'s own return value
+        // (what a host is told to refocus) and whether the key was
+        // consumed, not just the router's internal `trapped_focus_node`/
+        // `top_modal` state: those two can already be right while
+        // `sync_after_route` still reports something stale (see
+        // `sync_after_route_returns_the_tab_cascades_own_further_landing_not_the_stale_trigger`'s
+        // dedicated test, same bug this table also happens to cover for
+        // the popover-inside-dialog rows).
+        //
+        // `a`/`t`/`b`: three Tab-focusable dialog controls, with `t`
+        // (not `a`, the first) as the popover's own trigger, so a
+        // forward and a backward Tab from the restored trigger land on
+        // two different, identifiable controls rather than
+        // coincidentally agreeing.
+        let dialog = NodeId::from_raw(1, 0);
+        let a = NodeId::from_raw(10, 0);
+        let t = NodeId::from_raw(11, 0);
+        let b = NodeId::from_raw(12, 0);
+        let popover_node = NodeId::from_raw(2, 0);
+        let popover2_node = NodeId::from_raw(3, 0);
+
+        enum Scenario {
+            PopoverInsideDialog,
+            NestedPopovers,
+            ModalDialogAlone,
+            FocusLoss,
+        }
+
+        struct Case {
+            name: &'static str,
+            scenario: Scenario,
+            shift: bool,
+            expect_top: Option<NodeId>,
+            expect_trap: Option<NodeId>,
+            // One entry per `OverlayBinding` this scenario opens, in the
+            // order opened — `sync_after_route`'s own return value for
+            // each, `None` when that binding's entry was never
+            // dismissed this event.
+            expect_refocus: Vec<Option<NodeId>>,
+            expect_consumed: Option<bool>,
+        }
+
+        let cases = [
+            Case {
+                name: "popover inside dialog, Tab",
+                scenario: Scenario::PopoverInsideDialog,
+                shift: false,
+                expect_top: Some(dialog),
+                expect_trap: Some(b),
+                expect_refocus: vec![Some(b)],
+                expect_consumed: Some(true),
+            },
+            Case {
+                name: "popover inside dialog, Shift+Tab",
+                scenario: Scenario::PopoverInsideDialog,
+                shift: true,
+                expect_top: Some(dialog),
+                expect_trap: Some(a),
+                expect_refocus: vec![Some(a)],
+                expect_consumed: Some(true),
+            },
+            Case {
+                name: "nested popovers, Tab",
+                scenario: Scenario::NestedPopovers,
+                shift: false,
+                expect_top: None,
+                expect_trap: None,
+                expect_refocus: vec![Some(a), Some(t)],
+                expect_consumed: Some(false),
+            },
+            Case {
+                name: "nested popovers, Shift+Tab",
+                scenario: Scenario::NestedPopovers,
+                shift: true,
+                expect_top: None,
+                expect_trap: None,
+                expect_refocus: vec![Some(a), Some(t)],
+                expect_consumed: Some(false),
+            },
+            Case {
+                name: "modal dialog alone, Tab",
+                scenario: Scenario::ModalDialogAlone,
+                shift: false,
+                expect_top: Some(dialog),
+                expect_trap: Some(a),
+                expect_refocus: vec![],
+                expect_consumed: Some(true),
+            },
+            Case {
+                name: "modal dialog alone, Shift+Tab",
+                scenario: Scenario::ModalDialogAlone,
+                shift: true,
+                expect_top: Some(dialog),
+                expect_trap: Some(b),
+                expect_refocus: vec![],
+                expect_consumed: Some(true),
+            },
+            Case {
+                name: "focus loss, Shift not held",
+                scenario: Scenario::FocusLoss,
+                shift: false,
+                expect_top: None,
+                expect_trap: None,
+                expect_refocus: vec![Some(a)],
+                expect_consumed: None,
+            },
+            Case {
+                name: "focus loss, Shift held",
+                scenario: Scenario::FocusLoss,
+                shift: true,
+                expect_top: None,
+                expect_trap: None,
+                expect_refocus: vec![Some(a)],
+                expect_consumed: None,
+            },
+        ];
+
+        for case in cases {
+            let mut router = InputRouter::new();
+            let bindings: Vec<crate::components::OverlayBinding>;
+            let entries: Vec<HitTestEntry>;
+
+            match case.scenario {
+                Scenario::PopoverInsideDialog => {
+                    router.push_modal(dialog, dialog_panel_rect(), vec![a, t, b]);
+                    let popover = crate::components::OverlayBinding::new(popover_node, t);
+                    popover.open(&mut router, popover_rect(), vec![]);
+                    bindings = vec![popover];
+                    entries = vec![
+                        button_at(10, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+                        button_at(11, Rect::new(Point::new(40.0, 10.0), Size::new(20.0, 20.0))),
+                        button_at(12, Rect::new(Point::new(70.0, 10.0), Size::new(20.0, 20.0))),
+                    ];
+                }
+                Scenario::NestedPopovers => {
+                    let lower = crate::components::OverlayBinding::new(popover_node, a);
+                    lower.open(&mut router, popover_rect(), vec![]);
+                    let upper = crate::components::OverlayBinding::new(popover2_node, t);
+                    upper.open(&mut router, popover_rect(), vec![]);
+                    bindings = vec![lower, upper];
+                    entries = vec![];
+                }
+                Scenario::ModalDialogAlone => {
+                    router.push_modal(dialog, dialog_panel_rect(), vec![a, t, b]);
+                    bindings = vec![];
+                    entries = vec![
+                        button_at(10, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+                        button_at(11, Rect::new(Point::new(40.0, 10.0), Size::new(20.0, 20.0))),
+                        button_at(12, Rect::new(Point::new(70.0, 10.0), Size::new(20.0, 20.0))),
+                    ];
+                }
+                Scenario::FocusLoss => {
+                    let popover = crate::components::OverlayBinding::new(popover_node, a);
+                    popover.open(&mut router, popover_rect(), vec![]);
+                    bindings = vec![popover];
+                    entries = vec![];
+                }
+            }
+
+            router.route_modifiers_changed(case.shift);
+            let outcome = if matches!(case.scenario, Scenario::FocusLoss) {
+                router.route_focus_lost();
+                None
+            } else {
+                Some(
+                    router
+                        .route_keyboard(RouterKey::Tab, true, false, &entries)
+                        .routed
+                        .is_consumed(),
+                )
+            };
+
+            assert_eq!(outcome, case.expect_consumed, "{}: key consumed", case.name);
+            assert_eq!(
+                router.top_modal(),
+                case.expect_top,
+                "{}: top_modal",
+                case.name
+            );
+            assert_eq!(
+                router.trapped_focus_node(),
+                case.expect_trap,
+                "{}: trapped_focus_node",
+                case.name
+            );
+            assert_eq!(
+                bindings.len(),
+                case.expect_refocus.len(),
+                "{}: expect_refocus must cover every binding this scenario opened",
+                case.name
+            );
+            for (binding, expected) in bindings.iter().zip(case.expect_refocus) {
+                assert_eq!(
+                    binding.sync_after_route(&mut router),
+                    expected,
+                    "{}: sync_after_route",
+                    case.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn tab_dismisses_a_non_modal_overlay_with_nothing_focusable() {
         let mut router = InputRouter::new();
         router.push_overlay(
@@ -3222,10 +3435,16 @@ mod tests {
                 .router
                 .route_key(physical, ElementState::Pressed, false);
             self.consumed = outcome.routed.is_consumed();
-            if let Some(trigger) = self.binding.sync_after_route(&mut self.router) {
+            if let Some(refocus) = self.binding.sync_after_route(&mut self.router) {
+                // This harness never pushes a dialog underneath, so
+                // `sync_after_route` always falls back to the trigger —
+                // there's nothing further for a Tab cascade to land on.
+                // A dialog-underneath case belongs to
+                // `components::overlay_binding`'s own dedicated test,
+                // not here.
                 assert_eq!(
-                    trigger, self.expected_trigger,
-                    "sync_after_route returned the wrong trigger"
+                    refocus, self.expected_trigger,
+                    "sync_after_route returned the wrong node to refocus"
                 );
                 self.menu.close();
                 self.focus = MenuFocus::Trigger;

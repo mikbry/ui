@@ -28,7 +28,17 @@ pub fn to_core_key(code: KeyCode) -> Option<Key> {
     match code {
         KeyCode::Enter => Some(Key::Enter),
         KeyCode::Esc => Some(Key::Escape),
-        KeyCode::Tab => Some(Key::Tab),
+        // `BackTab` is crossterm's own name for Shift+Tab — mapped onto
+        // the same `Key::Tab` `OverlayBinding::handle_key` dismisses on,
+        // not a separate variant: the shared `Key` vocabulary has no
+        // Shift modifier of its own, so backward traversal and forward
+        // traversal both only ever need "is this entry's turn to
+        // dismiss on Tab", never "which direction". Mapping it alongside
+        // `Tab` doesn't touch `Mikui::run`'s own, unrelated
+        // `KeyCode::Tab`/`KeyCode::BackTab` arms (scroll-area focus
+        // cycling, see their own doc) — those read the raw crossterm
+        // event directly, never through this function.
+        KeyCode::Tab | KeyCode::BackTab => Some(Key::Tab),
         KeyCode::Up => Some(Key::Up),
         KeyCode::Down => Some(Key::Down),
         KeyCode::Left => Some(Key::Left),
@@ -53,7 +63,7 @@ mod tests {
     use mikui_core::menu_conformance::{
         run_menu_conformance, MenuFocus, MenuHarness, MenuObservation,
     };
-    use mikui_core::overlay::{OverlayBinding, OverlayMenu, OverlayStack};
+    use mikui_core::overlay::{DismissOn, OverlayBinding, OverlayEntry, OverlayMenu, OverlayStack};
     use mikui_runtime::NodeId;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -71,6 +81,167 @@ mod tests {
         assert_eq!(to_core_key(KeyCode::Enter), Some(Key::Enter));
         assert_eq!(to_core_key(KeyCode::Down), Some(Key::Down));
         assert_eq!(to_core_key(KeyCode::Esc), Some(Key::Escape));
+        assert_eq!(to_core_key(KeyCode::Tab), Some(Key::Tab));
+    }
+
+    #[test]
+    fn to_core_key_maps_back_tab_onto_the_same_dismissal_key_as_tab() {
+        assert_eq!(to_core_key(KeyCode::BackTab), Some(Key::Tab));
+    }
+
+    #[test]
+    fn tab_and_back_tab_reach_the_same_dismissal_path_across_four_scenarios() {
+        // Table-driven coverage across every scenario this layer can
+        // express. Unlike `mikui-wgpu`'s own `InputRouter`, this
+        // simpler, caller-drives-everything binding has no
+        // Tab-cycling-*direction* concept of its own — `Key` carries no
+        // Shift modifier at all — so "Tab" and "Shift+Tab" here can only
+        // ever mean "the same dismissal decision, reached through either
+        // crossterm key code".
+        let dialog_trigger = NodeId::from_raw(50, 0);
+        let popover_trigger = NodeId::from_raw(60, 0);
+        let popover2_trigger = NodeId::from_raw(70, 0);
+
+        enum Scenario {
+            PopoverInsideDialog,
+            NestedPopovers,
+            ModalDialogAlone,
+            FocusLossPrimitive,
+        }
+
+        for scenario in [
+            Scenario::PopoverInsideDialog,
+            Scenario::NestedPopovers,
+            Scenario::ModalDialogAlone,
+            Scenario::FocusLossPrimitive,
+        ] {
+            for key_code in [KeyCode::Tab, KeyCode::BackTab] {
+                let key = to_core_key(key_code).expect("Tab and BackTab must both map to a Key");
+
+                match scenario {
+                    Scenario::PopoverInsideDialog => {
+                        let mut stack = OverlayStack::new();
+                        stack.push(OverlayEntry {
+                            node: NodeId::from_raw(1, 0),
+                            rect: rect(),
+                            owned: vec![],
+                            dismiss: DismissOn::modal(),
+                            modal: true,
+                            trigger: None,
+                        });
+                        let binding = OverlayBinding::new(NodeId::from_raw(2, 0), popover_trigger);
+                        let mut menu = Dropdown::builder().item("x").build();
+                        binding.open(&mut stack, &mut menu, rect(), vec![]);
+
+                        let outcome = binding.handle_key(&mut stack, &mut menu, key);
+                        assert!(!menu.is_open(), "{key_code:?}: popover must close");
+                        assert!(
+                            !outcome.consumed,
+                            "{key_code:?}: Tab must not be consumed once it dismisses"
+                        );
+                        assert_eq!(outcome.refocus, Some(popover_trigger));
+                        assert_eq!(stack.len(), 1, "the dialog's own entry must survive");
+                    }
+                    Scenario::NestedPopovers => {
+                        let mut stack = OverlayStack::new();
+                        let lower = OverlayBinding::new(NodeId::from_raw(1, 0), popover_trigger);
+                        let upper = OverlayBinding::new(NodeId::from_raw(2, 0), popover2_trigger);
+                        let mut lower_menu = Dropdown::builder().item("x").build();
+                        let mut upper_menu = Dropdown::builder().item("x").build();
+                        lower.open(&mut stack, &mut lower_menu, rect(), vec![]);
+                        upper.open(&mut stack, &mut upper_menu, rect(), vec![]);
+
+                        let upper_outcome =
+                            upper.handle_key(&mut stack, &mut upper_menu, key.clone());
+                        assert!(
+                            !upper_menu.is_open(),
+                            "{key_code:?}: upper popover must close first"
+                        );
+                        assert!(
+                            !upper_outcome.consumed,
+                            "{key_code:?}: Tab must not be consumed once it dismisses"
+                        );
+                        assert_eq!(upper_outcome.refocus, Some(popover2_trigger));
+                        assert_eq!(stack.len(), 1);
+
+                        let lower_outcome = lower.handle_key(&mut stack, &mut lower_menu, key);
+                        assert!(
+                            !lower_menu.is_open(),
+                            "{key_code:?}: lower popover must close once it's topmost"
+                        );
+                        assert!(
+                            !lower_outcome.consumed,
+                            "{key_code:?}: Tab must not be consumed once it dismisses"
+                        );
+                        assert_eq!(lower_outcome.refocus, Some(popover_trigger));
+                        assert_eq!(stack.len(), 0);
+                    }
+                    Scenario::ModalDialogAlone => {
+                        let mut stack = OverlayStack::new();
+                        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), dialog_trigger);
+                        let mut menu = Dropdown::builder().item("x").build();
+                        menu.open();
+                        stack.push(OverlayEntry {
+                            node: NodeId::from_raw(1, 0),
+                            rect: rect(),
+                            owned: vec![],
+                            dismiss: DismissOn::modal(),
+                            modal: true,
+                            trigger: None,
+                        });
+
+                        let outcome = binding.handle_key(&mut stack, &mut menu, key);
+                        assert!(
+                            menu.is_open(),
+                            "{key_code:?}: a modal entry's own Tab trap must never dismiss on Tab"
+                        );
+                        assert!(
+                            outcome.consumed,
+                            "{key_code:?}: still consumed — the entry owns the key, it just \
+                             has no reaction"
+                        );
+                        assert_eq!(stack.len(), 1);
+                    }
+                    Scenario::FocusLossPrimitive => {
+                        let mut stack = OverlayStack::new();
+                        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), popover_trigger);
+                        let mut menu = Dropdown::builder().item("x").build();
+                        binding.open(&mut stack, &mut menu, rect(), vec![]);
+
+                        // `OverlayStack::focus_loss_dismisses` is the
+                        // primitive a host's own focus-loss handler
+                        // checks before acting — `OverlayBinding` has no
+                        // focus-loss method of its own at this layer
+                        // (`examples/host-embed-wgpu`'s `ComposedDemo::
+                        // dismiss_on_focus_lost` does the identical two
+                        // calls below directly against its own stack,
+                        // for the same reason: this binding only ever
+                        // reacts to keys).
+                        assert!(stack.focus_loss_dismisses(None));
+                        stack.pop();
+                        menu.close();
+
+                        // The real interaction this row exists to prove:
+                        // once focus loss has already closed this entry,
+                        // a *later* Tab or BackTab must find nothing of
+                        // its own left to react to, not double-pop an
+                        // already-empty stack or wrongly report it
+                        // consumed the key.
+                        let outcome = binding.handle_key(&mut stack, &mut menu, key);
+                        assert!(
+                            !outcome.consumed,
+                            "{key_code:?}: nothing of this binding's is left to react to \
+                             after focus loss already closed it"
+                        );
+                        assert_eq!(
+                            stack.len(),
+                            0,
+                            "{key_code:?}: must not touch the now-empty stack"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// The inverse of [`to_core_key`], for just the keys

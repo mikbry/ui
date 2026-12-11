@@ -58,10 +58,16 @@ impl OverlayBinding {
     /// Call once after every [`InputRouter::route`]/`route_key_with_hits`
     /// call — syncs a dismissal the router decided on its own (Escape, an
     /// outside press, a non-modal Tab boundary) back onto the headless
-    /// state. `Some(trigger)` when this binding's own entry was the one
+    /// state. `Some(node)` when this binding's own entry was the one
     /// dismissed: the caller must close its headless state and restore
-    /// focus/cursor to the returned node. `None` otherwise: nothing of
-    /// this binding's was dismissed this event.
+    /// focus/cursor to the returned node — *not necessarily this
+    /// binding's own trigger*: a Tab press that dismisses this entry can,
+    /// in that same event, go on to land the router's own Tab-trap
+    /// further along (a dialog's own next control, once the popover
+    /// opened from its previous one is dismissed and that same Tab press
+    /// keeps cycling the now-topmost dialog forward); `node` is
+    /// whichever of the two is actually current. `None` otherwise:
+    /// nothing of this binding's was dismissed this event.
     ///
     /// Claims only this binding's own node via
     /// [`InputRouter::take_dismissed_for`] — a cascading Tab press (two
@@ -74,9 +80,26 @@ impl OverlayBinding {
     /// staleness (cleared every event a caller doesn't claim from), so a
     /// skipped sync still can't resurface several events later.
     pub fn sync_after_route(&self, router: &mut InputRouter) -> Option<NodeId> {
-        router
-            .take_dismissed_for(self.node)
-            .map(|trigger| trigger.unwrap_or(self.trigger))
+        let trigger = router.take_dismissed_for(self.node)?;
+        // A Tab press that dismisses this entry can, in the very same
+        // event, go on to land the router's own Tab-trap on a real
+        // focusable control further along — e.g. a dialog's own control
+        // B, once the popover opened from its control A is dismissed
+        // and that same Tab press continues cycling the now-topmost
+        // dialog forward (`InputRouter::decide_tab_press`'s own cascade
+        // loop keeps going, it doesn't stop at the pop). That later
+        // landing is Tab's actual, completed destination for this
+        // event; the trigger this entry was opened from (captured at
+        // the moment it was popped, before the cascade had a chance to
+        // move further) is only the right answer when nothing further
+        // got focused at all — Escape, an outside press, or a Tab
+        // cascade that empties the whole stack, every one of which
+        // leaves `trapped_focus_node()` at `None`.
+        Some(
+            router
+                .trapped_focus_node()
+                .unwrap_or_else(|| trigger.unwrap_or(self.trigger)),
+        )
     }
 
     /// Call after forwarding a key into the headless state closed it on
@@ -139,10 +162,25 @@ impl OverlayBinding {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Point, Size};
+    use crate::input_router::RouterKey;
+    use crate::types::{CornerRadii, Point, Size};
+    use crate::walker::HitTestEntry;
 
     fn rect() -> Rect {
         Rect::new(Point::new(0.0, 0.0), Size::new(60.0, 40.0))
+    }
+
+    fn button(idx: u32, rect: Rect) -> HitTestEntry {
+        HitTestEntry {
+            disabled: false,
+            rect,
+            node: NodeId::from_raw(idx, 0),
+            action: None,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }
     }
 
     #[test]
@@ -256,6 +294,47 @@ mod tests {
             "lower's own hop must survive upper's own sync call"
         );
         assert!(router.top_modal().is_none());
+    }
+
+    #[test]
+    fn sync_after_route_returns_the_tab_cascades_own_further_landing_not_the_stale_trigger() {
+        // A dialog with Tab-focusable controls A and B, and a popover
+        // opened from A. Tab dismisses the popover (it has nothing of
+        // its own to cycle through) *and*, in the very same
+        // `decide_tab_press` call, continues cycling the now-topmost
+        // dialog forward onto B — `router.trapped_focus_node()` already
+        // reports B right after the press. `sync_after_route` must
+        // report that, not the dismissal's own queued trigger (A,
+        // captured at the moment the popover was popped, before the
+        // cascade had a chance to move further).
+        let mut router = InputRouter::new();
+        let a = NodeId::from_raw(10, 0);
+        let t = NodeId::from_raw(11, 0);
+        let b = NodeId::from_raw(12, 0);
+        router.push_modal(NodeId::from_raw(1, 0), rect(), vec![a, t, b]);
+        let popover = OverlayBinding::new(NodeId::from_raw(2, 0), t);
+        popover.open(&mut router, rect(), vec![]);
+
+        let entries = [
+            button(10, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+            button(11, Rect::new(Point::new(40.0, 10.0), Size::new(20.0, 20.0))),
+            button(12, Rect::new(Point::new(70.0, 10.0), Size::new(20.0, 20.0))),
+        ];
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(b),
+            "the same Tab press must land the dialog's own trap on B, \
+             one step past the restored trigger T"
+        );
+        assert_eq!(
+            popover.sync_after_route(&mut router),
+            Some(b),
+            "sync_after_route must report the Tab cascade's own \
+             completed landing (B), not the stale trigger (T) the \
+             popover was opened from"
+        );
     }
 
     #[test]
