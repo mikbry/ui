@@ -545,9 +545,12 @@ mod backdrop;
 
 /// Textured-quad pipeline behind `Primitive::Image` (#196): the pipeline/
 /// shader builders, the vertex-mapping math, and [`image::ImageTextures`]
-/// (the decode/upload/cache + host-texture registry). Native-only today —
-/// see [`backdrop`]'s doc above.
-#[cfg(not(target_arch = "wasm32"))]
+/// (the decode/upload/cache + host-texture registry). Unlike [`backdrop`]
+/// above, **cross-platform, not native-only** (#321, mirroring [`shadow`]'s
+/// own cross-platform promotion in #481 round 8): both [`Renderer`] and
+/// [`embedded::EmbeddedRenderer`] (the wasm32 `mikui-web` `webgpu-canvas`
+/// host) wire this pipeline in, so an `Image` renders the same way through
+/// either path rather than only in the standalone winit-owned renderer.
 mod image;
 
 /// Analytic signed-distance pipeline behind `Primitive::Shadow` (#481
@@ -975,6 +978,7 @@ impl Renderer {
             INTERMEDIATE_FORMAT,
             sample_count,
             image_textures.bind_group_layout(),
+            "fs_image_clip_masked",
             &clip_mask_bind_group_layout,
         );
         let shadow_pipeline = build_shadow_pipeline_clip_masked(
