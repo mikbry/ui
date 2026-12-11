@@ -215,14 +215,18 @@ impl Mikui {
                     // (e.g. a scrollable log/text pane), and a quick jump
                     // between areas without walking every control in
                     // between. Tab was free: this run loop never read it
-                    // before #345.
+                    // before #345. No `build_layout()` needed: scroll focus
+                    // never changes page content, only which area PageUp/
+                    // PageDown target next and which `ScrollIndicator`
+                    // renders its "> " marker — both read live from
+                    // `self.app` on the very next `render()` call, below in
+                    // this same loop (see `Line::ScrollIndicator::area`'s
+                    // own doc for why that's never cached).
                     KeyCode::Tab => {
                         self.app.focus_next_scroll_area(self.scroll_area_count);
-                        self.build_layout();
                     }
                     KeyCode::BackTab => {
                         self.app.focus_prev_scroll_area(self.scroll_area_count);
-                        self.build_layout();
                     }
                     KeyCode::Char('q') | KeyCode::Esc => break,
                     _ => {}
@@ -440,12 +444,8 @@ impl Mikui {
 
     fn build_layout(&mut self) {
         let (_, height) = self.app.renderer().size();
-        let (layout, selectables, stats) = build_layout_for_height(
-            self.core.tree(),
-            self.app.scroll_pages(),
-            self.app.focused_scroll_area(),
-            height,
-        );
+        let (layout, selectables, stats) =
+            build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
         // #345: clamp every tracked area's own page (not just the focused
         // one — `clamp_scroll_page` alone would let a non-focused area's
         // page run away) and the focus index itself, in case the tree's
@@ -505,13 +505,40 @@ impl Mikui {
                 | Line::Muted(_)
                 | Line::CardTop
                 | Line::CardBottom
-                | Line::ScrollIndicator { .. }
                 | Line::Image { .. }
                 | Line::Badge { .. } => {
                     if let Some(styled) = simple_line_styled_content(line) {
                         renderer.print_styled(2, current_row, styled)?;
                         current_row += 1;
                     }
+                }
+                // #345: unlike the group above, "is this the focused
+                // ScrollArea" is decided here, against the live
+                // `ConsoleApp::focused_scroll_area()`, every render — never
+                // baked into the `Line` at walk time. Same reason
+                // `Line::Button`/`Line::MenuListItem`/etc. below compare
+                // `self.app.selected_index()` live instead of caching
+                // "selected" in the `Line`: focus (like selection) can
+                // change without `self.layout` being rebuilt — Tab/Shift-Tab
+                // and arrow-key focus-follow (`Mikui::sync_focused_scroll_
+                // area`) both mutate only `self.app`, not the tree, so
+                // nothing triggers `build_layout()` for them. Caching
+                // "focused" in the `Line` the way an earlier cut of #345
+                // did left the `>` marker stuck on whichever area was
+                // focused as of the last rebuild — stale the moment focus
+                // moved without one.
+                Line::ScrollIndicator {
+                    page,
+                    total_pages,
+                    area,
+                } => {
+                    let focused = *area == self.app.focused_scroll_area();
+                    renderer.print_styled(
+                        2,
+                        current_row,
+                        scroll_indicator_styled_content(*page, *total_pages, focused),
+                    )?;
+                    current_row += 1;
                 }
                 // #267: the one representable piece of the per-node
                 // transform primitive this backend has — see
@@ -521,8 +548,29 @@ impl Mikui {
                 // can ever appear wrapped here — the `Selectable`-indexed
                 // interactive rows dim through `dim_if` instead (see each
                 // one's own `Line::*` match arm above).
+                //
+                // A wrapped `Line::ScrollIndicator` (#345) needs the same
+                // live-focus treatment as the unwrapped arm above, not
+                // `simple_line_styled_content`'s (which no longer has an
+                // answer for it at all — see that function's own doc) —
+                // handled as its own case here rather than falling through,
+                // same "would otherwise vanish" concern the #267 review
+                // already found for a dimmed `Line::Badge`.
                 Line::Dimmed(inner) => {
-                    if let Some(styled) = simple_line_styled_content(inner) {
+                    if let Line::ScrollIndicator {
+                        page,
+                        total_pages,
+                        area,
+                    } = inner.as_ref()
+                    {
+                        let focused = *area == self.app.focused_scroll_area();
+                        renderer.print_styled(
+                            2,
+                            current_row,
+                            scroll_indicator_styled_content(*page, *total_pages, focused).dim(),
+                        )?;
+                        current_row += 1;
+                    } else if let Some(styled) = simple_line_styled_content(inner) {
                         renderer.print_styled(2, current_row, styled.dim())?;
                         current_row += 1;
                     }
@@ -728,8 +776,10 @@ fn build_layout_for_height(
     // page each independently shows. An index missing an entry (a brand
     // new area this walk, or a single-area tree's index 0 before the first
     // page-down) falls back to page 0, same as `ScrollWindow`'s own doc.
+    // No `focused_scroll_area` parameter — which area is focused is a
+    // render-time fact compared live, not something the walk needs to know
+    // (see `Line::ScrollIndicator::area`'s own doc).
     scroll_pages: &[usize],
-    focused_scroll_area: usize,
     height: u16,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
     let mut probe_layout = Vec::new();
@@ -756,7 +806,6 @@ fn build_layout_for_height(
         page: 0,
         page_lines,
         pages: scroll_pages,
-        focused_area: focused_scroll_area,
     };
     let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
     (layout, selectables, stats)
@@ -769,16 +818,24 @@ fn build_layout_for_height(
 /// exact same styling logic and chain `.dim()` onto the result, rather than
 /// duplicating each variant's text/color decision a second time.
 ///
-/// `None` for `Line::Spacer` (prints nothing, just advances the row) and
-/// for the six `Selectable`-indexed, interactive variants (`Line::Button`/
+/// `None` for `Line::Spacer` (prints nothing, just advances the row), for
+/// the six `Selectable`-indexed, interactive variants (`Line::Button`/
 /// `Line::MenuListItem`/`Line::TextField`/`Line::Toggle`/`Line::Slider`/
-/// `Line::SegmentedSelect`) — those read live cursor/edit-mode state this
-/// helper has no access to, and `walk_children` never wraps one in
+/// `Line::SegmentedSelect`), and for `Line::ScrollIndicator` (#345) — all
+/// seven read live state (cursor/edit-mode, or scroll focus) this helper has
+/// no access to, so `render()` handles each directly in its own dedicated
+/// match arm instead, comparing against `self.app` fresh on every call
+/// rather than anything baked into the `Line` at walk time (an earlier cut
+/// of #345 cached scroll focus in the `Line` itself and went stale the
+/// moment focus changed without a `build_layout()` rebuild — exactly the
+/// kind of bug this live-comparison pattern, already used for selection,
+/// avoids). `walk_children` never wraps any of these seven in
 /// `Line::Dimmed` in the first place (see that variant's own doc comment),
 /// so `render()`'s `Line::Dimmed` arm never actually calls this with one of
-/// those six nested inside. Each of those six dims through its own
-/// `ConsoleButton`/etc. struct's `dimmed` field and [`dim_if`] instead — see
-/// [`crate::components::ConsoleButton::dimmed`]'s doc.
+/// them nested inside — a dimmed `ScrollIndicator` gets its own matching
+/// special case there instead (see that arm's own doc), and the other six
+/// dim through their own `ConsoleButton`/etc. struct's `dimmed` field and
+/// [`dim_if`] — see [`crate::components::ConsoleButton::dimmed`]'s doc.
 fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
     match line {
         Line::Heading(text) => Some(text.clone().white().bold()),
@@ -786,19 +843,6 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         Line::Muted(text) => Some(text.clone().dark_grey()),
         Line::CardTop => Some(card_border_row(true).dark_grey()),
         Line::CardBottom => Some(card_border_row(false).dark_grey()),
-        Line::ScrollIndicator {
-            page,
-            total_pages,
-            focused,
-        } => {
-            // #345: the same "> "/"  " leading-marker convention
-            // `Line::MenuListItem` already uses for the selection cursor —
-            // legible without relying on color, and truthful even in a
-            // tree with just one `ScrollArea` (it's trivially always the
-            // focused one there).
-            let marker = if *focused { "> " } else { "  " };
-            Some(format!("{marker}[{page}/{total_pages}]").dark_grey())
-        }
         // Documented stub (#196): no sixel/kitty-graphics support here, so
         // an `Image` node's terminal-native visual cue is a bracketed
         // placeholder carrying its dimensions, same bracketing idiom
@@ -825,8 +869,30 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::Toggle(_)
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
+        | Line::ScrollIndicator { .. }
         | Line::Dimmed(_) => None,
     }
+}
+
+/// The (possibly focused-marked) styled content for a `Line::ScrollIndicator`
+/// row (#345) — pulled out of `render()`'s own dedicated match arm so it's
+/// unit-testable, and so the `Line::Dimmed` arm's matching special case can
+/// reuse the exact same text/color decision and chain `.dim()` onto the
+/// result, mirroring `simple_line_styled_content`'s own reuse pattern for
+/// everything else. `focused` is always decided by the caller against the
+/// live `ConsoleApp::focused_scroll_area()`, never read from the `Line`
+/// itself — see this function's own call sites in `render()` for why.
+fn scroll_indicator_styled_content(
+    page: usize,
+    total_pages: usize,
+    focused: bool,
+) -> StyledContent<String> {
+    // The same "> "/"  " leading-marker convention `Line::MenuListItem`
+    // already uses for the selection cursor — legible without relying on
+    // color, and truthful even in a tree with just one `ScrollArea` (it's
+    // trivially always the focused one there).
+    let marker = if focused { "> " } else { "  " };
+    format!("{marker}[{page}/{total_pages}]").dark_grey()
 }
 
 /// Chain `.dim()` onto `content` when `dimmed` is set — the `Selectable`-
@@ -2195,8 +2261,7 @@ mod tests {
         );
 
         let height: u16 = 24;
-        let (layout, _selectables, _stats) =
-            build_layout_for_height(app.core.tree(), &[], 0, height);
+        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), &[], height);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of
@@ -2214,8 +2279,19 @@ mod tests {
 
     /// Every `Line::ScrollIndicator` in `app.layout`, in tree-walk order, as
     /// `(page, total_pages, focused)` — sees through `Line::Dimmed` the same
-    /// way `scroll_indicator_total_pages` does.
+    /// way `scroll_indicator_total_pages` does. `focused` is computed the
+    /// exact same way `render()`'s own dedicated `Line::ScrollIndicator`
+    /// arm does: comparing the `Line`'s stable `area` ordinal against
+    /// `app.app.focused_scroll_area()` live, on every call — never read
+    /// from a cached flag on the `Line` itself. That's deliberate, not
+    /// incidental: an earlier cut of #345 baked a `focused: bool` straight
+    /// into `Line::ScrollIndicator` at walk time, which went stale the
+    /// moment focus changed (Tab, or arrow-key focus-follow) without a
+    /// `build_layout()` rebuild in between — exactly the bug this helper's
+    /// own live comparison, mirroring `render()`'s, is built to catch if it
+    /// ever regresses.
     fn scroll_indicators(app: &Mikui) -> Vec<(usize, usize, bool)> {
+        let focused_area = app.app.focused_scroll_area();
         app.layout
             .iter()
             .filter_map(|l| {
@@ -2227,8 +2303,8 @@ mod tests {
                     Line::ScrollIndicator {
                         page,
                         total_pages,
-                        focused,
-                    } => Some((*page, *total_pages, *focused)),
+                        area,
+                    } => Some((*page, *total_pages, *area == focused_area)),
                     _ => None,
                 }
             })
@@ -2315,19 +2391,27 @@ mod tests {
         let mut app = two_sibling_scroll_areas_with_25_rows_each();
         app.build_layout();
 
+        // No `build_layout()` after `focus_next_scroll_area` below —
+        // `Mikui::run`'s own `KeyCode::Tab` arm doesn't call one either
+        // (see its own doc comment), and the marker must still be correct:
+        // this is the regression test for the exact bug report this fix
+        // addresses (focus moved, but the displayed `>` marker stayed on
+        // the old area until the next unrelated rebuild).
         app.app.focus_next_scroll_area(app.scroll_area_count);
-        app.build_layout();
         assert_eq!(
             scroll_indicators(&app)
                 .iter()
                 .map(|(.., focused)| *focused)
                 .collect::<Vec<_>>(),
             vec![false, true],
-            "Tab must move scroll focus to the next top-level ScrollArea"
+            "Tab must move scroll focus to the next top-level ScrollArea, and the \
+             displayed marker must reflect it immediately, with no rebuild in between"
         );
 
         // With focus now on area 1, PageDown must advance *its* page, not
-        // area 0's (which stays parked on page 1 the whole test).
+        // area 0's (which stays parked on page 1 the whole test). This
+        // *does* need `build_layout()` — unlike scroll focus, page content
+        // really is cached in `self.layout`.
         app.app.scroll_page_down();
         app.build_layout();
         assert_eq!(
@@ -2340,14 +2424,13 @@ mod tests {
         );
 
         app.app.focus_prev_scroll_area(app.scroll_area_count);
-        app.build_layout();
         assert_eq!(
             scroll_indicators(&app)
                 .iter()
                 .map(|(.., focused)| *focused)
                 .collect::<Vec<_>>(),
             vec![true, false],
-            "Shift-Tab must move scroll focus back to the previous ScrollArea"
+            "Shift-Tab must move scroll focus back, immediately, with no rebuild"
         );
     }
 
@@ -2368,12 +2451,29 @@ mod tests {
             "starts on area 0's default"
         );
 
+        // Reproduces the bug report verbatim: `Mikui::run`'s own Up/Down/
+        // Left/Right arms call `sync_focused_scroll_area` but never
+        // `build_layout()` afterwards (arrow-key navigation never needed
+        // to rebuild `self.layout` before #345 either), so the fix must
+        // hold with no rebuild between the cursor move and reading the
+        // marker — not just after one, which an earlier cut of #345
+        // happened to get right only by accident whenever some *other*
+        // handler coincidentally rebuilt afterwards.
         app.app.set_selected_index(1);
         app.sync_focused_scroll_area();
         assert_eq!(
             app.app.focused_scroll_area(),
             1,
             "moving the cursor onto area 1's own Button must move scroll focus there"
+        );
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![false, true],
+            "the displayed '>' marker must move onto area 1 immediately, with no \
+             rebuild between the cursor move and this read"
         );
 
         app.app.set_selected_index(0);
@@ -2382,6 +2482,62 @@ mod tests {
             app.app.focused_scroll_area(),
             0,
             "moving back onto area 0's Button must move focus back"
+        );
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![true, false],
+            "and the marker must move back with it, still with no rebuild"
+        );
+    }
+
+    /// The other half of the bug report: `Mikui::run`'s own seed sequence
+    /// (`build_layout()`, then `set_selected_index(seed)` +
+    /// `sync_focused_scroll_area()`, *before* entering the alt screen and
+    /// rendering for the first time — see `run`'s own comment) must show
+    /// the right marker on that very first render, with no second
+    /// `build_layout()` call in between. Reproduced verbatim here rather
+    /// than via `run()` itself, which blocks on a real terminal event loop
+    /// and has no capturing seam to test against (same constraint
+    /// `simple_line_styled_content`'s own tests document).
+    #[test]
+    fn seeding_initial_focus_into_a_non_first_scroll_area_sets_its_marker_with_no_second_rebuild() {
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            mikui_core::components::ScrollArea::new().child(CoreButton::new("outside the menu")),
+        );
+        app = app.child(
+            mikui_core::components::ScrollArea::new().child(
+                MenuList::new()
+                    .item("First")
+                    .item("Second")
+                    .selected_index(1),
+            ),
+        );
+        app.build_layout();
+
+        let seed = app
+            .selectables
+            .iter()
+            .position(|s| matches!(s, Selectable::MenuItem(item) if item.initial))
+            .expect("the MenuList's selected_index(1) item must be marked initial");
+        app.app.set_selected_index(seed);
+        app.sync_focused_scroll_area();
+
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            1,
+            "the seeded selection lands in area 1 (the MenuList's own ScrollArea)"
+        );
+        assert_eq!(
+            scroll_indicators(&app)
+                .iter()
+                .map(|(.., focused)| *focused)
+                .collect::<Vec<_>>(),
+            vec![false, true],
+            "the marker must already show area 1 focused on the very first render, \
+             with no build_layout() call between seeding and this read"
         );
     }
 
@@ -2480,13 +2636,16 @@ mod tests {
         );
     }
 
-    /// The six interactive, `Selectable`-indexed variants have no
-    /// position-independent styled content to hand back — `render()`'s own
-    /// `Line::Dimmed` arm relies on exactly this to know it can never
-    /// receive one of these nested inside a `Line::Dimmed` in practice
-    /// (`walk_children` never wraps one; each dims through its own struct's
+    /// The six interactive, `Selectable`-indexed variants, plus
+    /// `Line::ScrollIndicator` (#345), have no position-independent styled
+    /// content to hand back — `render()`'s own `Line::Dimmed` arm relies on
+    /// exactly this to know it can never receive one of these nested inside
+    /// a `Line::Dimmed` in practice (`walk_children` never wraps one; the
+    /// six `Selectable`-indexed ones dim through their own struct's
     /// `dimmed` field and `dim_if` instead — see
-    /// [`crate::components::ConsoleButton::dimmed`]'s doc).
+    /// [`crate::components::ConsoleButton::dimmed`]'s doc — and
+    /// `ScrollIndicator` gets its own matching special case in that arm,
+    /// see `render`'s own doc comment there).
     #[test]
     fn simple_line_styled_content_has_no_answer_for_interactive_or_spacer_lines() {
         assert!(simple_line_styled_content(&Line::Spacer).is_none());
@@ -2496,7 +2655,25 @@ mod tests {
         assert!(simple_line_styled_content(&Line::Toggle(0)).is_none());
         assert!(simple_line_styled_content(&Line::Slider(0)).is_none());
         assert!(simple_line_styled_content(&Line::SegmentedSelect(0)).is_none());
+        assert!(simple_line_styled_content(&Line::ScrollIndicator {
+            page: 1,
+            total_pages: 1,
+            area: 0,
+        })
+        .is_none());
         assert!(simple_line_styled_content(&Line::Dimmed(Box::new(Line::Spacer))).is_none());
+    }
+
+    /// #345: the leading marker is the only thing `focused` changes — same
+    /// no-color-terminal-legible convention as `Line::MenuListItem`'s own
+    /// "> "/"  " cue.
+    #[test]
+    fn scroll_indicator_styled_content_shows_a_marker_only_when_focused() {
+        let focused = scroll_indicator_styled_content(2, 5, true);
+        assert_eq!(focused.content(), "> [2/5]");
+
+        let not_focused = scroll_indicator_styled_content(2, 5, false);
+        assert_eq!(not_focused.content(), "  [2/5]");
     }
 
     /// #267 review follow-up: `render()`'s `Line::Dimmed(inner)` arm calls

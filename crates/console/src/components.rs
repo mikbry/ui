@@ -331,13 +331,21 @@ pub enum Line {
     ScrollIndicator {
         page: usize,
         total_pages: usize,
-        /// Whether this is the top-level `ScrollArea` PageUp/PageDown
-        /// currently target (#345) — `high_level::Mikui::render` prints a
-        /// leading marker on this row when set, the same "> "/"  " cue
-        /// [`Line::MenuListItem`] already uses for the selection cursor, so
-        /// a tree with more than one `ScrollArea` shows which one scroll
-        /// focus is on without relying on color alone.
-        focused: bool,
+        /// This top-level `ScrollArea`'s own ordinal index (#345, tree-walk
+        /// order — the same order [`ScrollStats::scroll_area_count`] counts
+        /// in), a stable fact about *which area this is*, not a snapshot of
+        /// whether it happens to be focused right now. `high_level::Mikui::
+        /// render` compares this against the live `ConsoleApp::
+        /// focused_scroll_area()` fresh on every render (the same pattern
+        /// `Line::Button`/`Line::MenuListItem`/etc. already use for "is this
+        /// one selected," never baked into the `Line`) to decide whether to
+        /// print the leading "> " marker [`Line::MenuListItem`] already uses
+        /// for the selection cursor. Caching a `focused: bool` here instead
+        /// — an earlier cut of #345 did exactly that — goes stale the
+        /// moment focus changes without a `build_layout()` rebuild (Tab/
+        /// Shift-Tab and arrow-key focus-follow both mutate only
+        /// `ConsoleApp`, never the tree, so nothing triggers one).
+        area: usize,
     },
     /// Console-native rendering of a `"badge"` `NodeKind::Custom` node
     /// (#580) — `mikui_core::components::Badge` lowers to the exact same
@@ -440,8 +448,12 @@ fn console_badge_variant(s: Option<&str>) -> ConsoleBadgeVariant {
 /// `ScrollArea` (or none), which is most of this module's own tests, can
 /// keep passing just `page` and never touch `pages` at all. `page_lines` is
 /// how many flattened lines make up one page, shared equally by every
-/// top-level `ScrollArea` in the frame. `focused_area` is the ordinal index
-/// [`Line::ScrollIndicator::focused`] is set for.
+/// top-level `ScrollArea` in the frame.
+///
+/// Carries no notion of *which* area is scroll-focused (#345) — that's a
+/// render-time fact compared live against `ConsoleApp::focused_scroll_area()`
+/// (see [`Line::ScrollIndicator::area`]'s own doc for why), not something
+/// this walk-time struct needs to know at all.
 ///
 /// `Default` yields `page_lines: usize::MAX`, i.e. "show everything on one
 /// page" — the right behavior for call sites (most existing tests) that
@@ -451,7 +463,6 @@ pub struct ScrollWindow<'a> {
     pub page: usize,
     pub page_lines: usize,
     pub pages: &'a [usize],
-    pub focused_area: usize,
 }
 
 impl Default for ScrollWindow<'_> {
@@ -460,7 +471,6 @@ impl Default for ScrollWindow<'_> {
             page: 0,
             page_lines: usize::MAX,
             pages: &[],
-            focused_area: 0,
         }
     }
 }
@@ -915,7 +925,7 @@ fn push_scroll_area_lines(
         Line::ScrollIndicator {
             page: page + 1,
             total_pages,
-            focused: scroll.focused_area == area_index,
+            area: area_index,
         },
         ancestor_opacity,
     ));
@@ -1813,7 +1823,7 @@ mod tests {
         assert!(layout.contains(&Line::ScrollIndicator {
             page: 1,
             total_pages: 1,
-            focused: true,
+            area: 0,
         }));
     }
 
@@ -1854,7 +1864,7 @@ mod tests {
         assert!(layout.contains(&Line::ScrollIndicator {
             page: 1,
             total_pages: 2,
-            focused: true,
+            area: 0,
         }));
 
         let app = build();
@@ -1879,7 +1889,7 @@ mod tests {
         assert!(layout.contains(&Line::ScrollIndicator {
             page: 2,
             total_pages: 2,
-            focused: true,
+            area: 0,
         }));
     }
 
@@ -1915,7 +1925,7 @@ mod tests {
         assert!(layout.contains(&Line::ScrollIndicator {
             page: 2,
             total_pages: 2,
-            focused: true,
+            area: 0,
         }));
     }
 
