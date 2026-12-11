@@ -872,6 +872,7 @@ pub mod builtins {
                 corner_radii,
                 clip_rect: None,
                 value_rect: None,
+                rounded_clip: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -980,6 +981,7 @@ pub mod builtins {
                 corner_radii,
                 clip_rect: None,
                 value_rect: None,
+                rounded_clip: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)

@@ -450,6 +450,8 @@ impl Selectable {
             // `ConsoleCommandQuery` has no `scroll_area` field either,
             // same pre-existing gap as `InputOtp` above.
             Selectable::CommandQuery(_) => None,
+            // Neither does `ConsoleContextMenuTrigger`/`ConsoleHoverCardTrigger`.
+            Selectable::ContextMenuTrigger(_) | Selectable::HoverCardTrigger(_) => None,
         }
     }
 
@@ -465,6 +467,8 @@ impl Selectable {
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
             Selectable::InputOtp(otp) => SelectableId::Node(otp.node),
             Selectable::CommandQuery(query) => SelectableId::Node(query.node),
+            Selectable::ContextMenuTrigger(trigger) => SelectableId::Node(trigger.node),
+            Selectable::HoverCardTrigger(trigger) => SelectableId::Node(trigger.node),
         }
     }
 }
