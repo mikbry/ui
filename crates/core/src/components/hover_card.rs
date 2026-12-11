@@ -251,6 +251,18 @@ pub fn hover_card_close_delay(tree: &AppTree, trigger_id: NodeId) -> Option<Dura
     read_trigger_state(tree, trigger_id).map(|s| Duration::from_millis(s.close_delay_ms))
 }
 
+/// Every `"hover_card_trigger"` node in the tree, open or closed — unlike
+/// `ContextMenu::open_trigger_ids`, a backend's own per-trigger hover
+/// anchor needs to track a *closed* trigger too (to detect the hover
+/// starting in the first place), so this returns all of them rather than
+/// only the open ones.
+pub fn all_trigger_ids(tree: &AppTree) -> Vec<NodeId> {
+    tree.nodes()
+        .filter(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "hover_card_trigger"))
+        .map(|n| n.id)
+        .collect()
+}
+
 /// Given either the content `View` (or anything inside it) or the
 /// trigger leaf itself, returns the `"hover_card_trigger"` node id — same
 /// fixed-depth-walk shape as `ContextMenu::trigger_for`, for the same

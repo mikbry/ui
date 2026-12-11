@@ -2893,8 +2893,9 @@ mod tests {
             ("command-row", RowParity::KnownGap(144.0)),
             // Closed by default: the content `View` collapses to zero,
             // so this row is just the trigger `<button>`'s own height —
-            // same 36px every other single-row-of-buttons row above gets.
-            ("context-menu-row", RowParity::KnownGap(36.0)),
+            // the same real `btn`/`h-9` (36px) recipe `button-row`'s own
+            // `DomMatch` above already pins, not a gap of its own.
+            ("context-menu-row", RowParity::DomMatch(36.0)),
         ];
 
         assert_eq!(

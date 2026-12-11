@@ -89,8 +89,8 @@ pub use context_menu::{
 // `mikui_core::components::hover_card::` path, same convention
 // `context_menu`'s own comment above explains.
 pub use hover_card::{
-    close_hover_card, hover_card_close_delay, hover_card_open_delay, is_hover_card_open,
-    open_hover_card, HoverCard,
+    all_trigger_ids as hover_card_trigger_ids, close_hover_card, hover_card_close_delay,
+    hover_card_open_delay, is_hover_card_open, open_hover_card, HoverCard,
 };
 pub use image::*;
 pub use input_otp::*;
