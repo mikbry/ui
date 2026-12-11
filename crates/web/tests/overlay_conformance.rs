@@ -9,12 +9,14 @@
 //! afterward; its own `focus` field is a local `MenuFocus` enum, set by
 //! the test harness itself, not read back from the browser. This test
 //! wires the exact same production `OverlayBinding`/`Dropdown` pair to a
-//! real `<button>` trigger through a real `keydown` listener (test-only
-//! glue — `mikui-web` has no production listener to reuse yet, since
-//! neither `Dropdown`/`Select`/`Combobox` nor their trigger are a
-//! `NodeKind` the walker integrates (#601)), fires a real synthetic
-//! `KeyboardEvent` at it, and asserts `document().active_element()`
-//! lands back on the trigger after Escape.
+//! real `<button>` trigger and a real stand-in menu item (see below),
+//! both under one container `keydown` listener (test-only glue —
+//! `mikui-web` has no production listener to reuse yet, since neither
+//! `Dropdown`/`Select`/`Combobox` nor their trigger are a `NodeKind` the
+//! walker integrates (#601)), fires real synthetic `KeyboardEvent`s at
+//! whichever real DOM element actually holds focus, and asserts
+//! `document().active_element()` lands back on the trigger after
+//! Escape.
 //!
 //! A second real, focusable element stands in for the menu's own first
 //! item (not itself part of this test's claim — real menu-item DOM
@@ -22,7 +24,13 @@
 //! without *some* real focus actually leaving the trigger while the
 //! menu is open, "Escape returns focus to the trigger" would be true
 //! whether or not the production refocus call underneath it ever ran at
-//! all, since the trigger never lost focus to begin with).
+//! all, since the trigger never lost focus to begin with). The listener
+//! lives on a shared container ancestor, not the trigger alone, so
+//! dispatching Escape at whichever element is actually focused — the
+//! stand-in item, same as a real menu's own items — exercises the real
+//! dismissal path a bubbling keydown would take, rather than relying on
+//! the test calling the trigger's own listener directly regardless of
+//! where focus really is.
 //!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
@@ -46,7 +54,8 @@ fn popover_rect() -> Rect {
     Rect::new(Point::new(0.0, 0.0), Size::new(0.0, 0.0))
 }
 
-fn mount_button(doc: &web_sys::Document, tabindex: Option<&str>) -> web_sys::HtmlButtonElement {
+fn mount_button(parent: &web_sys::Element, tabindex: Option<&str>) -> web_sys::HtmlButtonElement {
+    let doc = document();
     let button = doc
         .create_element("button")
         .expect("create button")
@@ -57,32 +66,38 @@ fn mount_button(doc: &web_sys::Document, tabindex: Option<&str>) -> web_sys::Htm
             .set_attribute("tabindex", tabindex)
             .expect("set tabindex");
     }
-    doc.body()
-        .expect("document body")
-        .append_child(&button)
-        .expect("append button");
+    parent.append_child(&button).expect("append button");
     button
 }
 
-/// Mounts a real `<button>` trigger, plus a second real button standing
-/// in for the menu's own first item (see the module doc), into `<body>`.
-/// Wires a real `keydown` listener on the trigger that drives
-/// `OverlayBinding`/`Dropdown` through the shared #271 contract: opens
-/// on Enter/Space while closed (moving real focus onto the stand-in
-/// item, the way a real menu's own first item would grab it), forwards
-/// every other key into `handle_key` while open, and calls the
-/// trigger's own real `.focus()` whenever `handle_key` reports a
-/// `refocus` destination — the one piece of this contract any real host
-/// integration will eventually need, written here as the production
-/// `OverlayBinding`/`from_dom_key_str` functions intend it to be used,
-/// not reimplemented. Returns `(trigger, stand_in_item)` so the test can
-/// dispatch synthetic events and read `document().active_element()`
-/// back at each step.
+/// Mounts a container `<div>` holding a real `<button>` trigger and a
+/// second real button standing in for the menu's own first item (see
+/// the module doc). Wires a single real `keydown` listener on the
+/// *container* — not the trigger alone — so a key dispatched at
+/// whichever child element actually holds focus still reaches it via
+/// bubbling, the same as a real menu's own event delegation would.
+/// Drives `OverlayBinding`/`Dropdown` through the shared #271 contract:
+/// opens on Enter/Space while the trigger holds focus and the menu is
+/// closed (moving real focus onto the stand-in item, the way a real
+/// menu's own first item would grab it), forwards every other key into
+/// `handle_key` while open, and calls the trigger's own real `.focus()`
+/// whenever `handle_key` reports a `refocus` destination — the one
+/// piece of this contract any real host integration will eventually
+/// need, written here as the production `OverlayBinding`/
+/// `from_dom_key_str` functions intend it to be used, not reimplemented.
+/// Returns `(trigger, stand_in_item)` so the test can dispatch synthetic
+/// events at whichever one really holds focus and read
+/// `document().active_element()` back at each step.
 fn mount_trigger_with_real_keydown_dispatch(
 ) -> (web_sys::HtmlButtonElement, web_sys::HtmlButtonElement) {
     let doc = document();
-    let trigger = mount_button(&doc, None);
-    let stand_in_item = mount_button(&doc, Some("0"));
+    let container = doc.create_element("div").expect("create container");
+    doc.body()
+        .expect("document body")
+        .append_child(&container)
+        .expect("append container");
+    let trigger = mount_button(&container, None);
+    let stand_in_item = mount_button(&container, Some("0"));
 
     let stack = Rc::new(RefCell::new(OverlayStack::new()));
     let menu = Rc::new(RefCell::new(
@@ -116,7 +131,7 @@ fn mount_trigger_with_real_keydown_dispatch(
             let _ = trigger_for_closure.focus();
         }
     }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
-    trigger
+    container
         .add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref())
         .expect("add keydown listener");
     closure.forget();
@@ -124,9 +139,13 @@ fn mount_trigger_with_real_keydown_dispatch(
     (trigger, stand_in_item)
 }
 
+/// Dispatches a real `KeyboardEvent` at `target`, letting it bubble —
+/// the test always passes whichever real DOM element currently holds
+/// focus, matching what a real key press actually targets.
 fn dispatch_keydown(target: &web_sys::EventTarget, key: &str) {
     let init = web_sys::KeyboardEventInit::new();
     init.set_key(key);
+    init.set_bubbles(true);
     let event = web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
         .expect("KeyboardEvent::new_with_keyboard_event_init_dict");
     target
@@ -162,10 +181,17 @@ fn escape_returns_real_dom_focus_to_the_trigger_through_a_real_keydown_dispatch(
          nothing"
     );
 
-    dispatch_keydown(&trigger, "Escape");
+    // Dispatch from the element that actually holds focus right now —
+    // the stand-in item, not the trigger — the same element a real key
+    // press would target. The listener lives on their shared container,
+    // so this exercises the real bubbling dismissal path instead of
+    // calling the trigger's own listener directly regardless of where
+    // focus really is.
+    dispatch_keydown(&stand_in_item, "Escape");
     assert!(
         active_element_is(&trigger),
-        "a real keydown dispatch of Escape, through the real \
+        "a real keydown dispatch of Escape, from the element that \
+         actually holds focus, through the real \
          OverlayBinding::handle_key the production contract uses, must \
          land real DOM focus back on the trigger — not just report the \
          right NodeId internally, and not leave it stranded on the \

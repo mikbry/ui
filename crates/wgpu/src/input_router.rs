@@ -431,8 +431,25 @@ impl InputRouter {
             modal,
             trigger,
         });
-        self.trap_focus = None;
-        self.boundary_crossed = false;
+        // Review, this round: `OverlayStack::push` now replaces an
+        // existing entry for the same node in place (round 5's dedup
+        // fix) rather than always appending, so a push can land on a
+        // node stacked *underneath* whatever is genuinely topmost right
+        // now — refreshing a covered dialog's own rect/owned set, say,
+        // while a popover opened from a control inside it is still open
+        // above it. `trap_focus`/`boundary_crossed` track Tab-cycle
+        // state for the topmost entry, not the one just pushed; reset
+        // them unconditionally and a push to a covered entry wipes out
+        // the active, topmost dialog's own mid-cycle focus for no
+        // reason the pushed entry had anything to do with. Only reset
+        // when this push actually lands on top — a brand new entry
+        // (always topmost by construction) or a reopen of what was
+        // already topmost — where the entry whose Tab cycle `trap_focus`
+        // describes is the very one that just changed shape.
+        if self.modal_stack.top_node() == Some(node) {
+            self.trap_focus = None;
+            self.boundary_crossed = false;
+        }
     }
 
     /// Update the topmost open modal's own `panel_rect` in place — e.g. a
@@ -857,6 +874,15 @@ impl InputRouter {
     /// a DOM host passes whatever it derives a `PointerEvent`/`MouseEvent`
     /// position into there.
     pub fn route_cursor_moved(&mut self, x: f64, y: f64) -> RouteOutcome {
+        // Same event-granularity staleness bound as `route_pointer_input`'s
+        // own clear (review, this round): a host that skips claiming an
+        // Escape/outside-press/Tab dismissal from an earlier event must
+        // not have its *next* unrelated cursor move hand that stale
+        // `last_dismissed` entry back on the next `sync_after_route` —
+        // `route`'s own clear only covers callers going through it; a
+        // `wasm32` DOM host, or any direct caller of this backend-neutral
+        // method, bypasses that.
+        self.last_dismissed.clear();
         self.pointer.update_cursor_raw(x, y);
         // The gesture-ownership flag (not `pointer.armed()`) decides this:
         // Escape/`CursorLeft` clear `armed` to stop the click from firing
@@ -866,6 +892,9 @@ impl InputRouter {
     }
 
     pub fn route_cursor_left(&mut self) -> RouteOutcome {
+        // Same event-granularity staleness bound as `route_cursor_moved`'s
+        // own clear, just above (review, this round).
+        self.last_dismissed.clear();
         let consumed = self.gesture_owned;
         // Clears `armed` so a later release can't fire the click, and
         // marks the cursor absent so a hover query (#192) stops
@@ -919,6 +948,9 @@ impl InputRouter {
     /// `gesture_owned`, there's no stray action to fire, so this is
     /// deliberately not reset in [`InputRouter::route_focus_lost`].
     pub fn route_modifiers_changed(&mut self, shift: bool) -> RouteOutcome {
+        // Same event-granularity staleness bound as `route_cursor_moved`'s
+        // own clear, above (review, this round).
+        self.last_dismissed.clear();
         self.shift_held = shift;
         RouteOutcome::ignored()
     }
@@ -4067,6 +4099,160 @@ mod tests {
             "take_dismissed_for must report the Tab cascade's own \
              completed landing (B), not the stale trigger (A) the \
              popover was opened from"
+        );
+    }
+
+    #[test]
+    fn refreshing_a_covered_overlay_does_not_reset_the_dialog_stacked_above_it() {
+        // Review, this round: `OverlayStack::push` (round 5) replaces an
+        // existing node's own entry in place rather than moving it to
+        // the top, so a push refreshing a *covered* overlay — the same
+        // node pushed again with a new rect/owned set, while something
+        // else is stacked on top of it — must not disturb whatever
+        // dialog is actually topmost right now. Before this round,
+        // `push_overlay_entry` reset `trap_focus`/`boundary_crossed`
+        // unconditionally on every push, including this one: a parent
+        // dialog refreshing its own panel rect (a host recentering it,
+        // say) while a child dialog opened on top of it still had Tab
+        // focus on its own second control reset that focus back to
+        // nothing, restarting the child's own Tab cycle from scratch.
+        let mut router = InputRouter::new();
+        let parent = NodeId::from_raw(1, 0);
+        let child = NodeId::from_raw(2, 0);
+        let c1 = NodeId::from_raw(10, 0);
+        let c2 = NodeId::from_raw(11, 0);
+        let c3 = NodeId::from_raw(12, 0);
+
+        router.push_modal(parent, dialog_panel_rect(), vec![]);
+        router.push_modal(child, dialog_panel_rect(), vec![c1, c2, c3]);
+
+        let entries = [
+            button_at(10, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(11, Rect::new(Point::new(40.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(12, Rect::new(Point::new(70.0, 10.0), Size::new(20.0, 20.0))),
+        ];
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(c2),
+            "two Tabs into a fresh 3-control dialog must land on its \
+             second control"
+        );
+
+        // Refresh the covered parent in place — same node, same shape,
+        // nothing about the still-open child dialog changed.
+        router.push_modal(parent, dialog_panel_rect(), vec![]);
+
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(c2),
+            "refreshing the covered parent must not reset the \
+             still-topmost child dialog's own Tab-cycle position"
+        );
+
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(c3),
+            "the next Tab must continue the child's own cycle onward to \
+             its third control, not restart at the first as if the \
+             parent's refresh had reset it"
+        );
+    }
+
+    #[test]
+    fn an_unclaimed_dismissal_does_not_survive_into_a_later_cursor_moved_event() {
+        // Review, this round: `route`'s own `last_dismissed.clear()`
+        // only runs for callers going through `route` itself —
+        // `route_cursor_moved` is also a public, backend-neutral entry
+        // point a `wasm32` DOM host (or any direct caller) can reach
+        // without ever going through `route`, and it used to leave the
+        // queue untouched. A host that skips claiming an Escape
+        // dismissal (never calls `take_dismissed`/`sync_after_route`
+        // before the next event) must not have an unrelated later
+        // pointer move hand that stale entry back.
+        let mut router = InputRouter::new();
+        let trigger = NodeId::from_raw(5, 0);
+        router.push_overlay_with_trigger(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            trigger,
+        );
+        router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        );
+
+        router.route_cursor_moved(1.0, 1.0);
+
+        assert_eq!(
+            router.take_dismissed(),
+            None,
+            "an unrelated cursor move must clear a dismissal nothing \
+             claimed yet, not let it leak into this later event"
+        );
+    }
+
+    #[test]
+    fn an_unclaimed_dismissal_does_not_survive_into_a_later_cursor_left_event() {
+        // Same hazard as `route_cursor_moved`'s own version just above,
+        // for `route_cursor_left`.
+        let mut router = InputRouter::new();
+        let trigger = NodeId::from_raw(5, 0);
+        router.push_overlay_with_trigger(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            trigger,
+        );
+        router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        );
+
+        router.route_cursor_left();
+
+        assert_eq!(
+            router.take_dismissed(),
+            None,
+            "the cursor leaving the window must clear a dismissal \
+             nothing claimed yet, not let it leak into this later event"
+        );
+    }
+
+    #[test]
+    fn an_unclaimed_dismissal_does_not_survive_into_a_later_modifiers_changed_event() {
+        // Same hazard as `route_cursor_moved`'s own version above, for
+        // `route_modifiers_changed`.
+        let mut router = InputRouter::new();
+        let trigger = NodeId::from_raw(5, 0);
+        router.push_overlay_with_trigger(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            trigger,
+        );
+        router.route_key(
+            PhysicalKey::Code(KeyCode::Escape),
+            ElementState::Pressed,
+            false,
+        );
+
+        router.route_modifiers_changed(true);
+
+        assert_eq!(
+            router.take_dismissed(),
+            None,
+            "an unrelated modifiers-changed event must clear a \
+             dismissal nothing claimed yet, not let it leak into this \
+             later event"
         );
     }
 
