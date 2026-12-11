@@ -323,11 +323,18 @@ pub struct WgpuApp {
     /// or a stranded composition left behind by a focus change
     /// ([`WgpuApp::resolve_ime_on_focus_change`], #317 review round 4,
     /// P2) — right after forcing the OS to drop that session, and
-    /// cleared again on the next `Ime::Enabled` or `Ime::Disabled`,
-    /// whichever the OS sends to acknowledge the reset (or, with
-    /// nothing freshly cancelled, by `resolve_ime_on_focus_change`
-    /// itself on the very next focus change — see its own doc). While
-    /// set, [`WgpuApp::apply_focused_text_field_ime`] drops any
+    /// cleared again only by the next real `Ime::Enabled` or
+    /// `Ime::Disabled`, whichever the OS sends to acknowledge the
+    /// reset. `resolve_ime_on_focus_change` OR's a cancellation of its
+    /// own into this flag rather than ever assigning it outright (#317
+    /// review round 5, P2) — a focus change that cancels nothing of its
+    /// own must leave an already-pending reset from an earlier,
+    /// still-unacknowledged cancellation alone; clearing it there, as
+    /// an earlier version of this flag did, could wipe out that pending
+    /// reset moments before the stale session it was guarding against
+    /// delivered its late event, letting it land in the newly-focused
+    /// field instead of being dropped. While set,
+    /// [`WgpuApp::apply_focused_text_field_ime`] drops any
     /// `Ime::Preedit`/`Ime::Commit` outright instead of applying it.
     ///
     /// Without this, a session the OS hadn't fully torn down yet by the
@@ -3846,6 +3853,19 @@ impl WgpuApp {
         let Some((node_id, anchor)) = self.text_field_drag else {
             return false;
         };
+        // #317 review round 5 (P2): resolve any composition in progress
+        // on the dragged field *before* this drag update writes to it —
+        // same reasoning, and the same ordering,
+        // [`WgpuApp::begin_text_field_drag`]'s own doc gives for the
+        // initial press. A composition can start *after* the press that
+        // seeded this drag (the field was already focused and
+        // composing, or starts composing mid-drag) — the next
+        // `CursorMoved` here would otherwise write a new caret/anchor
+        // straight into the tree via a snapshot that knows nothing
+        // about the composing range, invalidating `ime_composing`'s own
+        // "snapshot still matches" check the exact same way an
+        // unresolved click/key/paste does.
+        self.resolve_stranded_ime_composition_on(Some(node_id));
         let Some(core) = self.core.as_ref() else {
             return false;
         };
@@ -4090,6 +4110,35 @@ impl WgpuApp {
         else {
             return false;
         };
+        // #317 review round 5 (P2): decide whether this key performs a
+        // text-field action at all *before* resolving any composition
+        // in progress below — this mirrors the real mutating match
+        // further down exactly (an unassigned Ctrl/Cmd shortcut, or a
+        // bare control character with no composed text, falls through
+        // to the same `return false` there), on purpose: a key this
+        // function doesn't actually handle must not discard a live
+        // preedit just because winit forwarded it here at all — e.g. an
+        // unimplemented shortcut like Ctrl+Z, which already correctly
+        // no-ops the field itself, was still cancelling the composition
+        // as a side effect before this fix.
+        let is_handled = match physical_key {
+            PhysicalKey::Code(
+                KeyCode::ArrowLeft
+                | KeyCode::ArrowRight
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Backspace
+                | KeyCode::Delete,
+            ) => true,
+            PhysicalKey::Code(KeyCode::KeyA) if self.ctrl_held => true,
+            _ if self.ctrl_held || self.cmd_held => false,
+            _ => {
+                matches!(text, Some(text) if !text.is_empty() && !text.chars().any(|c| c.is_control()))
+            }
+        };
+        if !is_handled {
+            return false;
+        }
         // #317 review round 4 (P2): resolve any composition in progress
         // on this field *before* reading its value/caret/anchor below —
         // same reasoning `begin_text_field_drag` already applies for a
@@ -4278,6 +4327,23 @@ impl WgpuApp {
             }
             Ime::Disabled => {
                 self.ime_drop_stale_until_ack = false;
+                // #317 review round 5 (P2): invalidate the cursor-area
+                // cache on *every* real `Ime::Disabled`, not only the
+                // off/on cycle this app forces itself through
+                // `WgpuApp::sync_ime_allowed` (round 4's fix, which only
+                // covers disables *this app* initiates). Winit disables
+                // and re-enables text input on its own as the window's
+                // native surface loses and regains OS focus — switching
+                // away and back entirely — without this app ever calling
+                // `sync_ime_allowed` for it. On Wayland that native cycle
+                // clears the compositor's own idea of the cursor
+                // rectangle the exact same way a self-initiated one
+                // does, but the field's own position never changed, so
+                // `WgpuApp::update_ime_cursor_area`'s cache would
+                // otherwise see the identical `(position, size)` on the
+                // following `Ime::Enabled` and skip resending a rectangle
+                // the compositor no longer actually has.
+                self.ime_cursor_area = None;
                 let Some(mut state) = reused else {
                     return false;
                 };
@@ -4487,6 +4553,14 @@ impl WgpuApp {
             .core
             .as_ref()
             .and_then(|core| core.borrow().tree().focused_text_field())?;
+        // #317 review round 5 (P2): fetched *before* the composition
+        // resolve below, not after — same "decide whether this is
+        // actually handled first" reasoning as
+        // [`WgpuApp::apply_focused_text_field_key`]'s own fix: a
+        // Ctrl/Cmd+V this function is about to no-op anyway because no
+        // host is configured must not discard a live preedit for
+        // nothing.
+        let platform_host = self.platform_host.clone()?;
         // #317 review round 4 (P2): resolve any composition in progress
         // on the focused field before a paste can overwrite it — same
         // reasoning [`WgpuApp::apply_focused_text_field_key`]'s own doc
@@ -4512,7 +4586,6 @@ impl WgpuApp {
             self.cancel_ime_composition_and_reset_native_session();
         }
         let core = self.core.as_ref()?;
-        let platform_host = self.platform_host.clone()?;
         if ch.eq_ignore_ascii_case("c") {
             if let Some(text) = self.copy_focused_text_field_selection() {
                 let _ = platform_host.copy_to_clipboard(&text);
@@ -5512,29 +5585,23 @@ impl WgpuApp {
     /// off outright, the same as before this method existed.
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_ime_on_focus_change(&mut self, new_focused: Option<NodeId>) {
-        // #317 review round 4 (P2): whether a stranded composition gets
-        // cancelled *by this call* — not "was a composition stranded at
-        // the top of this function," which this used to clear
-        // unconditionally. This runs from `on_about_to_wait_tick`, once
-        // per frame, strictly after the focus change that triggered it
-        // already landed in the tree — so a commit the OS delivers for
-        // the old field's composition *after* the focus-changing click
-        // but *before* this tick runs still resolves against the old
-        // field correctly (`ime_composing` still names it). But once
-        // this call below cancels that composition, `ime_composing`
-        // goes back to `None` — a commit delivered from that same
-        // now-cancelled session arriving *after* this tick runs would
-        // otherwise fall through `apply_focused_text_field_ime`'s own
-        // "no stored node -> whatever's currently focused" default and
-        // land in the *new* field instead, exactly the cross-field leak
-        // `ime_drop_stale_until_ack` exists to catch — but only if this
-        // call actually sets it, which unconditionally clearing it here
-        // (as this used to) defeats. When nothing is cancelled below,
-        // clearing it is still correct: with no fresh cancellation of
-        // this call's own to protect, whatever an unrelated earlier
-        // guard was still waiting on is moot now that focus has moved
-        // on (same reasoning this doc previously gave for clearing
-        // unconditionally — it just can't be unconditional anymore).
+        // #317 review round 5 (P2): OR'd into the flag, never assigned
+        // outright — round 4's version assigned `cancelled_a_composition`
+        // here unconditionally, which could *clear* a reset some earlier,
+        // still-unacknowledged call already put in flight. Concretely: a
+        // same-field click mid-composition cancels and sets the flag via
+        // `cancel_ime_composition_and_reset_native_session`; if focus then
+        // moves to a different field before the OS ever acknowledges that
+        // reset with a real `Ime::Enabled`/`Ime::Disabled`, this function
+        // runs next and finds nothing of its own to cancel
+        // (`ime_composing` is already `None`) — assigning `false` here
+        // would wipe out the still-pending guard right before the stale
+        // session's late commit arrives, letting it land in the
+        // newly-focused field instead of being dropped. Only a real
+        // `Ime::Enabled`/`Ime::Disabled` (already handled in
+        // `apply_focused_text_field_ime`) legitimately clears the flag;
+        // a focus change can only ever *add* a reason to keep dropping,
+        // via its own cancellation below, never take one away.
         let mut cancelled_a_composition = false;
         if let Some((composing_node, _)) = self.ime_composing {
             if Some(composing_node) != new_focused {
@@ -5552,7 +5619,7 @@ impl WgpuApp {
                 self.ime_cursor_area = None;
             }
         }
-        self.ime_drop_stale_until_ack = cancelled_a_composition;
+        self.ime_drop_stale_until_ack |= cancelled_a_composition;
     }
 
     /// Cancel this app's own in-progress IME composition *and* force the
@@ -12105,6 +12172,204 @@ mod tests {
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
     }
 
+    /// #317 review round 5 (P2): a drag update mid-composition had the
+    /// identical bug `clicking_to_move_the_caret_mid_composition_resolves_
+    /// it_instead_of_stranding_the_preedit` fixed only for the initial
+    /// press — a composition that starts *after* the mouse-down seeding
+    /// this drag (the field was already focused and composing, or starts
+    /// composing while the button stays held) hits
+    /// `extend_text_field_drag_selection` on the very next `CursorMoved`,
+    /// which wrote straight into the tree too.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_drag_update_mid_composition_resolves_it_instead_of_baking_in_the_preedit() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("abcd"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        app.rebuild_scene_from_tree();
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+
+        // The press that seeds the drag — no composition active yet.
+        app.text_field_drag = app.begin_text_field_drag(Some(field), text_rect.origin.x);
+        assert!(app.text_field_drag.is_some());
+
+        // Composition starts while the button is still held down.
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("Z".into(), Some((1, 1)))));
+        assert!(
+            text_field_value_caret_anchor(&app, field).0.contains('Z'),
+            "sanity: the preedit must actually be live before the drag update"
+        );
+
+        // The next `CursorMoved` extends the drag — must resolve the
+        // composition first instead of writing a new caret/anchor
+        // through a snapshot that still thinks "Zabcd" is ordinary text.
+        app.extend_text_field_drag_selection(text_rect.origin.x + text_rect.size.width / 2.0);
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field).0,
+            "abcd",
+            "the drag update must land on the already-cancelled, \
+             non-composing field, not bake the preedit in as plain text"
+        );
+        assert!(app.ime_composing.is_none());
+
+        // A later `Ime::Disabled` must be a harmless no-op now that
+        // nothing is composing, not a panic or a second, spurious edit.
+        assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abcd");
+    }
+
+    /// #317 review round 5 (P2): the keyboard handler used to resolve a
+    /// live composition before even deciding whether the forwarded key
+    /// does anything at all — an unassigned Ctrl-held shortcut (Ctrl+Z,
+    /// with no `select_all`/arrow/backspace/delete meaning here) already
+    /// correctly no-ops the field, but was still discarding the preedit
+    /// as a side effect on the way to that no-op. Fixed by deciding
+    /// whether the key is handled first.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_unhandled_forwarded_key_mid_composition_does_not_cancel_the_preedit() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abn");
+
+        app.ctrl_held = true;
+        assert!(!app.apply_focused_text_field_key(PhysicalKey::Code(KeyCode::KeyZ), None));
+        assert!(
+            app.ime_composing.is_some(),
+            "an unhandled Ctrl-held key must leave the live composition untouched"
+        );
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abn");
+
+        // The composition is still perfectly cancellable afterward — it
+        // was never silently invalidated by the no-op key. (This is a
+        // real cancel of a still-live composition, so it returns `true`
+        // — unlike the no-op `Disabled` the other tests in this module
+        // send *after* an earlier call already resolved it.)
+        assert!(app.apply_focused_text_field_ime(Ime::Disabled));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
+    }
+
+    /// #317 review round 5 (P2) — same class as the keyboard case above,
+    /// via the separate clipboard-shortcut path: a Ctrl/Cmd+V this
+    /// function is about to no-op anyway (no `platform_host` configured)
+    /// must not discard a live preedit for nothing.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_with_no_platform_host_mid_composition_does_not_cancel_the_preedit() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abn");
+
+        app.ctrl_held = true;
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            None
+        );
+        assert!(
+            app.ime_composing.is_some(),
+            "a paste this function can't actually perform must leave the \
+             live composition untouched"
+        );
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abn");
+
+        // A real cancel of a still-live composition — returns `true`,
+        // same reasoning as the keyboard sibling test above.
+        assert!(app.apply_focused_text_field_ime(Ime::Disabled));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
+    }
+
+    /// #317 review round 5 (P2): a same-field click cancels a composition
+    /// and sets `ime_drop_stale_until_ack` via
+    /// [`WgpuApp::cancel_ime_composition_and_reset_native_session`], but
+    /// the OS hasn't acknowledged that reset yet when focus then moves to
+    /// a *different* field entirely. `resolve_ime_on_focus_change` finds
+    /// nothing of its own left to cancel (the click already did) — the
+    /// previous version assigned the flag outright in that case, clearing
+    /// the still-pending guard right before the cancelled session's late
+    /// commit arrived, letting it land in the newly-focused field. Fixed
+    /// by OR-ing a cancellation of this call's own into the flag instead
+    /// of ever clearing it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_same_field_click_cancel_still_blocks_a_late_commit_after_focus_moves_elsewhere() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
+
+        // A same-field click cancels the composition right away — before
+        // any tick runs — and sets the stale-event guard.
+        app.rebuild_scene_from_tree();
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field_a)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        app.begin_text_field_drag(Some(field_a), text_rect.origin.x);
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
+        assert!(app.ime_drop_stale_until_ack);
+
+        // Before the OS ever acknowledges that reset, focus moves to B —
+        // the tick finds nothing of its own to cancel (A's composition
+        // is already gone) and must not clear the still-pending guard.
+        app.handle_text_field_focus_click(Some(field_b));
+        app.on_about_to_wait_tick();
+        assert!(
+            app.ime_drop_stale_until_ack,
+            "a focus change that cancels nothing of its own must not \
+             clear an already-pending reset from an earlier cancellation"
+        );
+
+        // The stale commit from A's click-cancelled session must be
+        // dropped outright, not land in B just because B is now focused.
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("z".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b).0,
+            "yo",
+            "a stale commit from A's click-cancelled session must not leak into B"
+        );
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "ab");
+
+        // The OS's own acknowledgement un-wedges B for real typing.
+        assert!(!app.apply_focused_text_field_ime(Ime::Enabled));
+        assert!(app.apply_focused_text_field_ime(Ime::Commit("z".into())));
+        assert_eq!(text_field_value_caret_anchor(&app, field_b).0, "yoz");
+    }
+
     // ---- #459: caret blink restarts once a clipboard cut/paste mutation
     // actually succeeds ----
 
@@ -13177,6 +13442,51 @@ mod tests {
             app.ime_cursor_area.is_some(),
             "Ime::Enabled must resend the cursor area right away, not \
              leave the cache empty until the next tick"
+        );
+    }
+
+    /// #317 review round 5 (P2): sibling to the two tests above, for a
+    /// real `Ime::Disabled`/`Ime::Enabled` pair this app never asked for
+    /// at all — winit disables and re-enables text input on its own as
+    /// the window's native surface loses and regains OS focus (switching
+    /// away to another app and back), with neither
+    /// [`WgpuApp::sync_ime_allowed`] nor
+    /// [`WgpuApp::cancel_ime_composition_and_reset_native_session`]
+    /// ever called for it. Round 4's cache invalidation lived only in
+    /// `sync_ime_allowed`, which this path never touches — this test
+    /// drives `apply_focused_text_field_ime` directly with the raw
+    /// `Disabled`/`Enabled` pair, bypassing both helpers, to prove the
+    /// cache is invalidated by the real event itself too.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_native_disable_enable_cycle_outside_any_reset_this_app_initiated_still_resends_the_cursor_area(
+    ) {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        app.rebuild_scene_from_tree();
+        app.update_ime_cursor_area();
+        assert!(app.ime_cursor_area.is_some());
+
+        // The field never moved and nothing about this app's own state
+        // changed — exactly winit's native window-focus-lifecycle
+        // disable, not anything `sync_ime_allowed`/`cancel_ime_
+        // composition_and_reset_native_session` drove.
+        assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
+        assert_eq!(
+            app.ime_cursor_area, None,
+            "a real Ime::Disabled must invalidate the cache on its own, \
+             even when nothing in this app triggered the disable"
+        );
+
+        assert!(!app.apply_focused_text_field_ime(Ime::Enabled));
+        assert!(
+            app.ime_cursor_area.is_some(),
+            "the following Ime::Enabled must resend the rectangle rather \
+             than finding a stale cache that looks unchanged"
         );
     }
 
