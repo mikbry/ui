@@ -210,10 +210,11 @@ pub fn hint_outline_with_zones(
 /// does too — `mikui-vector2d-wgpu`'s own `pack()` is what actually makes
 /// that true: it snaps a `Full`-hinted glyph's pen x to the physical pixel
 /// grid (via `PlacedSlugGlyph::snap_pen_x`, set by `place_slug_run`
-/// whenever a run requests `Full`), the x-axis counterpart of #157 Phase
-/// 3's own y-axis small-text baseline snap — except unconditional on text
-/// size, since `Full`'s x-axis widths matter at every size, not only below
-/// the small-text threshold #157 gates y on.
+/// whenever a run requests `Full`), unconditional on text size since
+/// `Full`'s x-axis widths matter at every size — the x-axis counterpart of
+/// `PlacedSlugGlyph::snap_baseline` (#261 review follow-up), which snaps
+/// the y-axis baseline the same way for every hinted mode, not only
+/// `Full`, and not only below #157 Phase 3's own small-text threshold.
 fn hint_x_axis(y_hinted: &GlyphOutline, scale_px_per_unit: f32) -> GlyphOutline {
     let transposed = swap_xy(y_hinted);
     let x_hinted_transposed =
@@ -1047,7 +1048,23 @@ struct SnappedLevel {
 ///   relative to that neighbour's own resolved row instead — offset by the
 ///   pair's original, unsnapped gap, so the two keep the same relative
 ///   distance they had before hinting, just anchored to where the
-///   neighbour actually ended up rather than to raw zero.
+///   neighbour actually ended up rather than to raw zero. The candidate is
+///   only actually committed once it's checked against *both* of the
+///   give-up's own neighbours, not just the one it nearly collided with —
+///   reanchoring away from one neighbour's row can otherwise land on the
+///   wrong side of the *other* one, an inversion rather than a collision
+///   (the real bug a 2026-12 review caught: Lato-Regular 'Z' at 9px
+///   reanchors correctly against its far neighbour while inverting
+///   against its immediate one). As a final safety net, every cluster
+///   (resolved, reanchored, or still a bare give-up) is then pulled up to
+///   at least its predecessor's own final position, in ascending
+///   original-height order, before this function returns — covers a
+///   longer chain of consecutive give-ups the one-step neighbour check
+///   above can't see on its own. A plain tie, not a forced minimum
+///   separation: forcing every pair apart by a full device pixel
+///   regardless of how much room is actually available would cascade
+///   into far more collisions than this net exists to fix, in a detail-
+///   heavy glyph with no room to spare.
 ///
 /// Every [`HintingMode`] that isn't `None` resolves every touched edge
 /// through this function first, pins included — [`HintingMode::Light`]
@@ -1125,6 +1142,39 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
     // unsnapped position (applied when `assigned` is read back below).
     let mut assigned: Vec<Option<f32>> = natural.iter().copied().map(Some).collect();
 
+    // Would placing cluster `i` at device-pixel position `px` keep this
+    // glyph's own original ascending order against every *other* cluster,
+    // and avoid collapsing a pair that was never meant to merge (two
+    // distinct clusters are always more than `MERGE_DISTANCE_PX` apart in
+    // their original, unsnapped positions — the clustering step above
+    // already merged anything closer) to within 0.1 device pixels — the
+    // same tolerance [`proposal_keeps_invariants`] and this function's own
+    // regression tests use. Checked against every other cluster's own
+    // *effective* position (its resolved row if it has one, or its own
+    // raw, unsnapped position otherwise) — not just one immediate
+    // neighbour: a check that only looks one neighbour at a time (this
+    // function's own collision-avoidance and give-up-reanchor logic,
+    // before a 2026-12 review) can still let a move or reanchor land on
+    // the wrong side of, or collapse against, a cluster two or more steps
+    // away, which neither of those narrower checks could see.
+    let fits = |assigned: &[Option<f32>], i: usize, px: f32| -> bool {
+        for (j, cluster_j) in clusters.iter().enumerate() {
+            if j == i {
+                continue;
+            }
+            let orig_gap_px = (clusters[i][0] - cluster_j[0]) * scale_px_per_unit;
+            if orig_gap_px.abs() <= MERGE_DISTANCE_PX {
+                continue;
+            }
+            let effective_j_px = assigned[j].unwrap_or_else(|| cluster_j[0] * scale_px_per_unit);
+            let gap_px = px - effective_j_px;
+            if orig_gap_px.signum() != gap_px.signum() || gap_px.abs() <= 0.1 {
+                return false;
+            }
+        }
+        true
+    };
+
     // Resolve same-row collisions one adjacent pair at a time. Resolving
     // one collision can occasionally surface a new one next to it (a moved
     // height can land on a row its *other* neighbour already held), so this
@@ -1143,23 +1193,12 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
                 continue;
             }
 
-            // A neighbour's *effective* row: its resolved integer row if it
-            // has one, or its own raw (unsnapped) position converted to
-            // device pixels otherwise. Using `assigned[i]` directly here
-            // would let a move sail straight past an already-gave-up
-            // (`None`) neighbour — `None` means "not on an integer row",
-            // not "not there" — and invert that neighbour's own stroke.
-            let effective_px =
-                |i: usize| assigned[i].unwrap_or_else(|| clusters[i][0] * scale_px_per_unit);
-            let next_blocks = |candidate: f32| (k + 1 < n) && effective_px(k + 1) <= candidate;
-            let prev_blocks = |candidate: f32| (k >= 2) && effective_px(k - 2) >= candidate;
-
-            if !pinned(k) && !next_blocks(cur_px + 1.0) {
+            if !pinned(k) && fits(&assigned, k, cur_px + 1.0) {
                 assigned[k] = Some(cur_px + 1.0);
                 changed = true;
                 continue;
             }
-            if !pinned(k - 1) && !prev_blocks(prev_px - 1.0) {
+            if !pinned(k - 1) && fits(&assigned, k - 1, prev_px - 1.0) {
                 assigned[k - 1] = Some(prev_px - 1.0);
                 changed = true;
                 continue;
@@ -1195,40 +1234,91 @@ fn snap_levels(ys_touched: &[f32], scale_px_per_unit: f32) -> Vec<SnappedLevel> 
 
     // A give-up cluster's raw position is meant to sidestep the collision
     // it gave up resolving — but "raw" is only off-grid by coincidence, and
-    // at some scales it lands back on the very row it collided with (a
-    // coordinate that happens to be an exact multiple of the device-pixel
-    // grid at this particular size). When that happens, re-express the
-    // give-up relative to whichever resolved neighbour it nearly collided
-    // with instead: that neighbour's own resolved row, offset by the
-    // pair's original, unsnapped gap — preserving the same relative
-    // distance the pair had before hinting, just anchored to where the
-    // neighbour actually ended up rather than to raw zero.
-    for k in 0..n {
-        if assigned[k].is_some() {
-            continue;
-        }
-        let raw_px = clusters[k][0] * scale_px_per_unit;
-        for neighbor in [k.checked_sub(1), (k + 1 < n).then_some(k + 1)]
-            .into_iter()
-            .flatten()
-        {
-            let Some(neighbor_px) = assigned[neighbor] else {
+    // can collide with, or land on the wrong side of, some other cluster
+    // entirely (a coordinate that happens to be an exact multiple of the
+    // device-pixel grid at this particular size, or simply too close to a
+    // cluster its own resolution never considered). Three things can
+    // happen to a still-unresolved give-up, tried in order: its own raw
+    // position already `fits` (nothing to do); a position reanchored near
+    // one of its neighbours — that neighbour's own resolved row, offset by
+    // the pair's original, unsnapped gap, so the two keep the same
+    // relative distance they had before hinting — `fits` instead (commit
+    // it); or neither does, in which case whichever neighbour is actually
+    // in the way gets demoted back to its own give-up state, so it (or
+    // this cluster) can find a fit on a later pass once the conflict is
+    // gone. Demotion only ever turns a resolved cluster into a give-up,
+    // never the reverse in the same step, and two give-ups' own raw
+    // positions always `fit` each other (distinct cluster anchors are
+    // always more than `MERGE_DISTANCE_PX` apart by construction), so this
+    // always settles — bounded at `n` passes, the same budget every other
+    // re-scanning loop in this function uses.
+    for _ in 0..n {
+        let mut changed = false;
+        for k in 0..n {
+            if assigned[k].is_some() || pinned(k) {
                 continue;
-            };
-            if (raw_px - neighbor_px).abs() <= 0.1 {
-                let original_gap_px = (clusters[k][0] - clusters[neighbor][0]) * scale_px_per_unit;
-                assigned[k] = Some(neighbor_px + original_gap_px);
-                break;
             }
+            let raw_px = clusters[k][0] * scale_px_per_unit;
+            if fits(&assigned, k, raw_px) {
+                continue;
+            }
+
+            let mut resolved = false;
+            for neighbor in [k.checked_sub(1), (k + 1 < n).then_some(k + 1)]
+                .into_iter()
+                .flatten()
+            {
+                let Some(neighbor_px) = assigned[neighbor] else {
+                    continue;
+                };
+                let original_gap_px = (clusters[k][0] - clusters[neighbor][0]) * scale_px_per_unit;
+                let candidate_px = neighbor_px + original_gap_px;
+                if fits(&assigned, k, candidate_px) {
+                    assigned[k] = Some(candidate_px);
+                    resolved = true;
+                    break;
+                }
+            }
+            if resolved {
+                changed = true;
+                continue;
+            }
+
+            for neighbor in [k.checked_sub(1), (k + 1 < n).then_some(k + 1)]
+                .into_iter()
+                .flatten()
+            {
+                if !pinned(neighbor) && assigned[neighbor].is_some() {
+                    assigned[neighbor] = None;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Final safety net: in the rare case the bounded re-scan above didn't
+    // fully settle, every cluster is pulled up to at least its
+    // predecessor's own final position (ascending original-height order)
+    // before this function returns — the one invariant this function
+    // never gives up on, even when it can no longer also guarantee the
+    // no-collapse half of `fits`. Clusters are processed in ascending
+    // order, so a single forward running-max pass is both necessary and
+    // sufficient to make the whole sequence non-decreasing.
+    let mut final_px: Vec<f32> = (0..n)
+        .map(|k| assigned[k].unwrap_or_else(|| clusters[k][0] * scale_px_per_unit))
+        .collect();
+    for k in 1..n {
+        if final_px[k] < final_px[k - 1] {
+            final_px[k] = final_px[k - 1];
         }
     }
 
     let mut snapped = Vec::with_capacity(ys_touched.len());
-    for (cluster, &maybe_px) in clusters.iter().zip(assigned.iter()) {
-        let snapped_y = match maybe_px {
-            Some(px) => px / scale_px_per_unit,
-            None => cluster[0],
-        };
+    for (cluster, &px) in clusters.iter().zip(final_px.iter()) {
+        let snapped_y = px / scale_px_per_unit;
         for &original_y in cluster {
             snapped.push(SnappedLevel {
                 original_y,

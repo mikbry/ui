@@ -43,8 +43,15 @@ fn on_curve_ys(outline: &GlyphOutline) -> Vec<f32> {
         .collect()
 }
 
-const SIZES_PX: [f32; 15] = [
-    8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 16.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0, 64.0, 96.0,
+/// Fractional sizes are deliberately interleaved with integer ones, not
+/// appended separately — a bug that only shows up at a non-integer size
+/// (the `snap_levels` give-up-fallback inversion a 2026-12 review caught at
+/// Abel 'e' 11.5px, invisible at every integer size in this same list) must
+/// be caught by every test below that sweeps `SIZES_PX`, not just a
+/// dedicated fractional-only test that could itself go stale.
+const SIZES_PX: [f32; 20] = [
+    8.0, 8.3, 9.0, 10.0, 11.0, 11.5, 12.0, 13.0, 13.7, 16.0, 20.0, 20.6, 24.0, 28.0, 32.0, 40.0,
+    48.0, 48.2, 64.0, 96.0,
 ];
 
 /// Every non-[`HintingMode::None`] mode — every one of them must keep the
