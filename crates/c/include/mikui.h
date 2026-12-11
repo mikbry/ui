@@ -26,6 +26,34 @@ typedef enum MikuiErrorCode {
   MIKUI_INVALID_PARAMETER = 2,
   MIKUI_RUNTIME_ERROR = 3,
   MIKUI_OUT_OF_MEMORY = 4,
+  /**
+   * `mikui_app_press`/`_set_value`/`_set_focus` (#592): the selector
+   * matched zero live nodes. Values 0–4 are stable from before this PR;
+   * 5–9 are additive and mirror `mikui_runtime::interact::ResolveError`/
+   * `InteractError` one-to-one so a caller can branch on the reason
+   * without string-matching `MikuiResult::message`.
+   */
+  MIKUI_SELECTOR_NOT_FOUND = 5,
+  /**
+   * The selector matched more than one live node — see
+   * `MikuiResult::message` for which (`ResolveError::Ambiguous`'s
+   * `Display` lists every matching id).
+   */
+  MIKUI_SELECTOR_AMBIGUOUS = 6,
+  /**
+   * The resolved node exists but isn't the kind the operation needs
+   * (e.g. `_set_value` against a selector that resolved to a `Button`).
+   */
+  MIKUI_WRONG_NODE_KIND = 7,
+  /**
+   * The resolved node is disabled.
+   */
+  MIKUI_NODE_DISABLED = 8,
+  /**
+   * `mikui_app_press` resolved a real, enabled `Button`, but it has no
+   * `on_press` registered.
+   */
+  MIKUI_NO_ACTION = 9,
 } MikuiErrorCode;
 
 /**
@@ -57,9 +85,37 @@ typedef struct MikuiResult {
   const char *message;
 } MikuiResult;
 
+/**
+ * `repr(C)` mirror of `mikui_runtime::interact::Selector<'_>` (#592). `kind`
+ * is one of the `MIKUI_SELECTOR_*` constants below — a plain `c_int`, not a
+ * native C enum: those constants mirror `MIKUI_BUTTON_*`/`MIKUI_TEXT_*`'s
+ * own shape rather than a real enum type, because this value comes *from*
+ * arbitrary C input rather than only ever being produced by this crate —
+ * an out-of-range discriminant on an actual Rust enum read off the FFI
+ * boundary is undefined behaviour the moment it's matched on, where an
+ * unrecognized `c_int` is just a value `read_selector` rejects with an
+ * ordinary error.
+ *
+ * `text` is read for `_LABEL`/`_PLACEHOLDER`/`_CLASS`; `id` for `_ID`. The
+ * field that `kind` doesn't select is ignored.
+ */
+typedef struct MikuiSelector {
+  int kind;
+  const char *text;
+  struct MikuiNodeId id;
+} MikuiSelector;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+extern const int MIKUI_SELECTOR_LABEL;
+
+extern const int MIKUI_SELECTOR_PLACEHOLDER;
+
+extern const int MIKUI_SELECTOR_CLASS;
+
+extern const int MIKUI_SELECTOR_ID;
 
 extern const int MIKUI_BUTTON_PRIMARY;
 
@@ -158,6 +214,22 @@ struct MikuiNodeId mikui_app_button_child_with_disabled(struct MikuiApp *app,
                                                         int disabled);
 
 /**
+ * Append a `TextField` under `parent` (#592 follow-up to #312's runtime
+ * shape): the node kind [`mikui_app_set_value`]/[`mikui_app_set_focus`]
+ * operate on. Pass NULL for `id` to render no HTML `id` attribute (see
+ * [`mikui_runtime::TextFieldProps::id`]); every other string argument
+ * follows [`mikui_app_view_child`]'s NULL-is-empty convention.
+ */
+struct MikuiNodeId mikui_app_text_field_child(struct MikuiApp *app,
+                                              struct MikuiNodeId parent,
+                                              const char *value,
+                                              const char *placeholder,
+                                              const char *class_name,
+                                              int disabled,
+                                              int invalid,
+                                              const char *id);
+
+/**
  * Remove `node` and every descendant from the tree, unregistering any
  * action a removed `Button` held (#83). Returns `MikuiErrorCode::
  * MikuiSuccess` on success, or `MikuiErrorCode::MikuiInvalidParameter` if
@@ -183,6 +255,67 @@ struct MikuiActionId mikui_app_register_callback(struct MikuiApp *app,
  * is pressed.
  */
 struct MikuiResult mikui_app_fire_action(struct MikuiApp *app, struct MikuiActionId id);
+
+/**
+ * Resolve `selector` to exactly one live node. Returns
+ * `MikuiNodeId{UINT_MAX, UINT_MAX}` if it matched zero or more than one,
+ * with no way to tell which from the return value alone — see
+ * `mikui_app_resolve_checked` for a side-effect-free way to get the
+ * specific [`MikuiErrorCode`] reason, or `mikui_app_press`/`_set_value`/
+ * `_set_focus` for the equivalent *driving* operations, which also report
+ * it (but, unlike this function and `_checked`, actually fire/mutate/focus
+ * on success).
+ */
+struct MikuiNodeId mikui_app_resolve(const struct MikuiApp *app, struct MikuiSelector selector);
+
+/**
+ * Resolve `selector` like [`mikui_app_resolve`], but — unlike it — report
+ * *why* zero or more than one node matched, without any of
+ * `mikui_app_press`/`_set_value`/`_set_focus`'s side effects (no fire, no
+ * mutation, no focus change): the side-effect-free way to tell
+ * `MikuiSelectorNotFound` apart from `MikuiSelectorAmbiguous` (#592's own
+ * issue text names shaping `ResolveError::Ambiguous`'s candidate list for
+ * the C ABI as part of this driver's design question; `MikuiResult::message`
+ * lists every colliding node, same as the other three operations' own
+ * error text).
+ *
+ * On success, `*out_node` is the resolved id and the return value's `code`
+ * is `MikuiSuccess`. On failure, `*out_node` is set to the invalid
+ * sentinel and the return value's `code` names the reason. `out_node` must
+ * be a valid, non-NULL pointer to a writable `MikuiNodeId`.
+ */
+struct MikuiResult mikui_app_resolve_checked(const struct MikuiApp *app,
+                                             struct MikuiSelector selector,
+                                             struct MikuiNodeId *out_node);
+
+/**
+ * Resolve `selector` to an enabled `Button` with a registered `on_press`
+ * and fire it — the FFI-equivalent of a real click, through a selector
+ * instead of the `MikuiActionId` [`mikui_app_fire_action`] already takes.
+ *
+ * `mikui_runtime::interact::press` only fires a *locally* registered
+ * action (see its own `PressOutcome` doc) — every button an FFI binding
+ * builds registers through [`mikui_app_register_callback`] instead, a
+ * remote slot `interact::press` alone cannot reach. This finishes that
+ * dispatch through the same `invoke_foreign_callback` path
+ * `mikui_app_fire_action` uses.
+ */
+struct MikuiResult mikui_app_press(struct MikuiApp *app, struct MikuiSelector selector);
+
+/**
+ * Resolve `selector` to an enabled `TextField` and replace its value — the
+ * FFI-equivalent of typing into it. See `mikui_runtime::interact::set_value`.
+ */
+struct MikuiResult mikui_app_set_value(struct MikuiApp *app,
+                                       struct MikuiSelector selector,
+                                       const char *value);
+
+/**
+ * Resolve `selector` to an enabled `TextField` and focus it — the
+ * FFI-equivalent of a click/Tab landing on it. See
+ * `mikui_runtime::interact::set_focus`.
+ */
+struct MikuiResult mikui_app_set_focus(struct MikuiApp *app, struct MikuiSelector selector);
 
 /**
  * Run the application via the real console backend. Hands the runtime

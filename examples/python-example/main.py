@@ -54,6 +54,15 @@ def main():
     app.button_child(button_row, "Ghost", mikui.BUTTON_GHOST, "")
     app.button_child(button_row, "Link", mikui.BUTTON_LINK, "")
 
+    app.text_field_child(content, "", "you@example.com", "")
+
+    # Selector-based interaction driver: find and drive nodes by label/
+    # placeholder instead of the handle this file already has in scope —
+    # the same API a CI harness without that handle uses.
+    app.press(mikui.Selector.label("Primary"))
+    app.set_value(mikui.Selector.placeholder("you@example.com"), "demo@mikui.dev")
+    app.set_focus(mikui.Selector.placeholder("you@example.com"))
+
     print(f"Tree size: {app.node_count()} nodes")
     print("Starting mikui application...")
     app.run_console()

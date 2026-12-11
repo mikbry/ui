@@ -29,9 +29,10 @@
 //! `App::register_callback`, so the snapshot byte-equality property
 //! still holds.
 
-use mikui_py::{App, PyNodeId};
+use mikui_py::{App, PyNodeId, PySelector};
 use mikui_runtime::snapshot::TreeSnapshot;
 use mikui_runtime::{ButtonVariant, TextVariant};
+use pyo3::prelude::*;
 
 fn build_reference_tree_json() -> String {
     let mut tree = mikui_runtime::AppTree::new();
@@ -267,4 +268,177 @@ fn scroll_area_child_stale_parent_raises_python_value_error() {
         err_text.contains("stale") || err_text.contains("invalid"),
         "expected stale/invalid in error message, got: {err_text}"
     );
+}
+
+#[test]
+fn text_field_child_stale_parent_raises_python_value_error() {
+    // Same guard as `scroll_area_child_stale_parent_raises_python_value_error`,
+    // exercised through `text_field_child` (#592).
+    let app = App::new_for_test();
+    let stale = PyNodeId {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+    let result = app.text_field_child(stale, "", "", "", false, false, None);
+    assert!(result.is_err(), "stale parent must produce an error");
+    let err_text = result.unwrap_err().to_string();
+    assert!(
+        err_text.contains("stale") || err_text.contains("invalid"),
+        "expected stale/invalid in error message, got: {err_text}"
+    );
+}
+
+/// #592: `App::text_field_child` must snapshot byte-identically to the
+/// Rust reference builder (mirrors `disabled_button_produces_byte_identical_
+/// snapshots_in_rust_and_py` for the `TextField` node kind).
+#[test]
+fn text_field_child_produces_byte_identical_snapshots_in_rust_and_py() {
+    let rust_json = {
+        let mut tree = mikui_runtime::AppTree::new();
+        let root = tree.root();
+        tree.push_text_field(root, "hello", "Email", "", false, false, None)
+            .unwrap();
+        TreeSnapshot::of(&tree).to_json()
+    };
+
+    let app = App::new_for_test();
+    let root = app.root();
+    app.text_field_child(root, "hello", "Email", "", false, false, None)
+        .unwrap();
+    let py_json = app.snapshot_json();
+
+    assert_eq!(rust_json, py_json);
+}
+
+/// #592: `App::resolve` finds a node by label without needing the
+/// `PyNodeId` handle this test already has in scope — the Python-facing
+/// mirror of `mikui_runtime::interact::resolve`.
+#[test]
+fn resolve_finds_a_button_by_label() {
+    let app = App::new_for_test();
+    let root = app.root();
+    let button = app
+        .button_child(
+            root,
+            "Save",
+            ButtonVariant::Primary.to_ffi(),
+            "",
+            None,
+            false,
+        )
+        .unwrap();
+
+    let resolved = app.resolve(&PySelector::label("Save")).unwrap();
+    assert_eq!(resolved, button);
+}
+
+#[test]
+fn resolve_raises_python_value_error_when_nothing_matches() {
+    let app = App::new_for_test();
+    let err = app.resolve(&PySelector::label("Nope")).unwrap_err();
+    assert!(err.to_string().contains("no live node matched"));
+}
+
+/// #592: `App::set_value`/`App::set_focus` drive a `TextField` by
+/// selector — the Python-facing mirror of `mikui_runtime::interact::
+/// set_value`/`set_focus`.
+#[test]
+fn set_value_and_set_focus_drive_the_field_found_by_placeholder() {
+    let app = App::new_for_test();
+    let root = app.root();
+    let field = app
+        .text_field_child(root, "", "Email", "", false, false, None)
+        .unwrap();
+
+    app.set_value(&PySelector::placeholder("Email"), "hello@example.com")
+        .unwrap();
+    let json = app.snapshot_json();
+    assert!(json.contains("hello@example.com"));
+
+    assert_eq!(app.focused_text_field_for_test(), None);
+    app.set_focus(&PySelector::placeholder("Email")).unwrap();
+    assert_eq!(app.focused_text_field_for_test(), Some(field));
+}
+
+#[test]
+fn set_value_rejects_a_selector_resolving_to_a_non_text_field() {
+    let app = App::new_for_test();
+    let root = app.root();
+    app.button_child(
+        root,
+        "Save",
+        ButtonVariant::Primary.to_ffi(),
+        "",
+        None,
+        false,
+    )
+    .unwrap();
+
+    let err = app.set_value(&PySelector::label("Save"), "x").unwrap_err();
+    assert!(err.to_string().contains("not a text_field"));
+}
+
+/// #592: `App::press` must finish dispatch through the Python callback
+/// table, not just `mikui_runtime::interact::press`'s local-registry
+/// `fire` (a no-op for every button this binding builds — see
+/// `press`'s own doc on `mikui_py::App`).
+#[test]
+fn press_fires_the_registered_python_callback() {
+    pyo3::Python::attach(|py| {
+        let app = App::new_for_test();
+        let root = app.root();
+
+        let globals = pyo3::types::PyDict::new(py);
+        let script = std::ffi::CString::new(
+            r#"
+fired = []
+def on_click():
+    fired.append(True)
+"#,
+        )
+        .unwrap();
+        py.run(script.as_c_str(), Some(&globals), None).unwrap();
+        let on_click = globals.get_item("on_click").unwrap().unwrap().unbind();
+
+        let action = app.register_callback(on_click);
+        app.button_child(
+            root,
+            "Save",
+            ButtonVariant::Primary.to_ffi(),
+            "",
+            Some(action),
+            false,
+        )
+        .unwrap();
+
+        app.press(py, &PySelector::label("Save")).unwrap();
+
+        let fired: Vec<bool> = globals
+            .get_item("fired")
+            .unwrap()
+            .unwrap()
+            .extract()
+            .unwrap();
+        assert_eq!(fired, vec![true]);
+    });
+}
+
+#[test]
+fn press_raises_python_value_error_on_a_disabled_button() {
+    let app = App::new_for_test();
+    let root = app.root();
+    app.button_child(
+        root,
+        "Cancel",
+        ButtonVariant::Secondary.to_ffi(),
+        "",
+        None,
+        true,
+    )
+    .unwrap();
+
+    pyo3::Python::attach(|py| {
+        let err = app.press(py, &PySelector::label("Cancel")).unwrap_err();
+        assert!(err.to_string().contains("disabled"));
+    });
 }

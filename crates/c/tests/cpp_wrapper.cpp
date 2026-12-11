@@ -111,5 +111,52 @@ int main() {
     }
     assert(removal_threw);
 
+    // Selector-based interaction driver (#592): find and drive nodes by
+    // label/placeholder instead of the NodeId handle this file already
+    // has in scope.
+    int save_fired = 0;
+    auto on_save = app->registerCallback([&save_fired]() { ++save_fired; });
+    auto save_button = app->buttonChild(container, "Save", mikui::ButtonVariant::Primary, "",
+                                         on_save);
+    assert(save_button.valid());
+
+    auto resolved = app->resolve(mikui::Selector::label("Save"));
+    assert(resolved == save_button);
+    assert(!app->resolve(mikui::Selector::label("Nope")).valid());
+
+    // Regression: `Selector::raw()` must send a non-NULL `text` even for an
+    // empty string — `read_str` (unlike `read_class`) rejects NULL
+    // outright, so an earlier `text_.empty() ? nullptr : ...` made
+    // `label("")`/`placeholder("")` always fail to resolve, even though an
+    // empty label/placeholder is an ordinary value a node can match.
+    auto blank_text = app->textChild(container, "", mikui::TextVariant::Body);
+    assert(blank_text.valid());
+    assert(app->resolve(mikui::Selector::label("")) == blank_text);
+
+    app->press(mikui::Selector::label("Save"));
+    assert(save_fired == 1);
+
+    auto field = app->textFieldChild(container, "", "Email");
+    assert(field.valid());
+    app->setValue(mikui::Selector::placeholder("Email"), "hello@example.com");
+    app->setFocus(mikui::Selector::id(field));
+    std::string field_json = app->snapshotJson();
+    assert(field_json.find("hello@example.com") != std::string::npos);
+
+    // A disabled button rejects press with a MikuiException whose code
+    // names why (#592's `MikuiErrorCode` family) — not just message text.
+    auto disabled_press_button = app->buttonChild(
+        container, "Cancel", mikui::ButtonVariant::Secondary, "", mikui::kNoAction,
+        /*disabled=*/true);
+    bool press_threw = false;
+    try {
+        app->press(mikui::Selector::label("Cancel"));
+    } catch (const mikui::MikuiException& e) {
+        press_threw = true;
+        assert(e.code() == MIKUI_NODE_DISABLED);
+    }
+    assert(press_threw);
+    (void)disabled_press_button;
+
     return 0;
 }
