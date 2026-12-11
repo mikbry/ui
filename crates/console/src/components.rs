@@ -71,8 +71,8 @@ pub struct ConsoleButton {
     pub scroll_area: Option<usize>,
     /// This control's position in `walk_tree`'s single running, full
     /// (unwindowed) depth-first walk order — review follow-up to #345.
-    /// Allocated once, by [`ScrollStats::alloc_stable_order`], at the
-    /// moment this `Selectable` is actually *constructed*: inside a
+    /// Allocated once, by `ScrollStats`'s own private `alloc_stable_order`,
+    /// at the moment this `Selectable` is actually *constructed*: inside a
     /// top-level `ScrollArea`'s own full scratch walk
     /// (`push_scroll_area_lines`) if it lives inside one, or directly by
     /// `walk_children` otherwise. Unlike this control's position in the
