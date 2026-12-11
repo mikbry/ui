@@ -74,7 +74,7 @@ pub use animation::{
 };
 pub use diff::{diff_keyed, DiffOp};
 pub use props::{
-    ButtonVariant, ButtonVariantParseError, ImageFit, ImageFormat, TextVariant,
+    ButtonVariant, ButtonVariantParseError, ImageFit, ImageFitParseError, ImageFormat, TextVariant,
     TextVariantParseError,
 };
 pub use semantics::{

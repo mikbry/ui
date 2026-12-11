@@ -31,7 +31,9 @@
 
 use mikui_py::{App, PyNodeId, PySelector};
 use mikui_runtime::snapshot::TreeSnapshot;
-use mikui_runtime::{ButtonVariant, TextVariant};
+use mikui_runtime::{
+    ButtonVariant, ImageFit, ImageFormat, ImageSource, TextVariant, TextureHandle,
+};
 use pyo3::prelude::*;
 
 fn build_reference_tree_json() -> String {
@@ -337,6 +339,117 @@ fn resolve_raises_python_value_error_when_nothing_matches() {
     let app = App::new_for_test();
     let err = app.resolve(&PySelector::label("Nope")).unwrap_err();
     assert!(err.to_string().contains("no live node matched"));
+}
+
+/// 2x1 RGBA PNG, hand-assembled (no `png` crate dependency needed for
+/// test-only code here — mirrors `mikui-c`'s own test fixture).
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0xF4, 0x22, 0x7F,
+    0x8A, 0x00, 0x00, 0x00, 0x0E, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xE0, 0x12, 0x91, 0xFB,
+    0x0F, 0xC2, 0x00, 0x08, 0x33, 0x02, 0x77, 0x54, 0x4A, 0xF2, 0x74, 0x00, 0x00, 0x00, 0x00, 0x49,
+    0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+/// #320: `App::image_child_from_bytes` must snapshot byte-identically to
+/// the Rust reference builder.
+#[test]
+fn image_child_from_bytes_produces_byte_identical_snapshots_in_rust_and_py() {
+    let rust_json = {
+        let mut tree = mikui_runtime::AppTree::new();
+        let root = tree.root();
+        tree.push_image(
+            root,
+            ImageSource::Encoded {
+                format: ImageFormat::Png,
+                bytes: TINY_PNG.to_vec(),
+            },
+            ImageFit::Cover,
+            2,
+            1,
+            "rounded-lg",
+        )
+        .unwrap();
+        TreeSnapshot::of(&tree).to_json()
+    };
+
+    let app = App::new_for_test();
+    let root = app.root();
+    app.image_child_from_bytes(root, TINY_PNG, ImageFit::Cover.to_ffi(), "rounded-lg")
+        .unwrap();
+    let py_json = app.snapshot_json();
+
+    assert_eq!(rust_json, py_json);
+}
+
+/// #320: `App::image_child_from_texture` must snapshot byte-identically to
+/// the Rust reference builder.
+#[test]
+fn image_child_from_texture_produces_byte_identical_snapshots_in_rust_and_py() {
+    let rust_json = {
+        let mut tree = mikui_runtime::AppTree::new();
+        let root = tree.root();
+        tree.push_image(
+            root,
+            ImageSource::Texture(TextureHandle(42)),
+            ImageFit::Contain,
+            64,
+            32,
+            "",
+        )
+        .unwrap();
+        TreeSnapshot::of(&tree).to_json()
+    };
+
+    let app = App::new_for_test();
+    let root = app.root();
+    app.image_child_from_texture(root, 42, 64, 32, ImageFit::Contain.to_ffi(), "")
+        .unwrap();
+    let py_json = app.snapshot_json();
+
+    assert_eq!(rust_json, py_json);
+}
+
+#[test]
+fn image_child_from_bytes_rejects_undecodable_bytes() {
+    let app = App::new_for_test();
+    let root = app.root();
+    let err = app
+        .image_child_from_bytes(root, b"not an image", ImageFit::Contain.to_ffi(), "")
+        .unwrap_err();
+    assert!(!err.to_string().is_empty());
+}
+
+#[test]
+fn image_child_from_bytes_stale_parent_raises_python_value_error() {
+    let app = App::new_for_test();
+    let stale = PyNodeId {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+    let result = app.image_child_from_bytes(stale, TINY_PNG, ImageFit::Contain.to_ffi(), "");
+    assert!(result.is_err(), "stale parent must produce an error");
+    let err_text = result.unwrap_err().to_string();
+    assert!(
+        err_text.contains("stale") || err_text.contains("invalid"),
+        "expected stale/invalid in error message, got: {err_text}"
+    );
+}
+
+#[test]
+fn image_child_from_texture_stale_parent_raises_python_value_error() {
+    let app = App::new_for_test();
+    let stale = PyNodeId {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+    let result = app.image_child_from_texture(stale, 1, 1, 1, ImageFit::Contain.to_ffi(), "");
+    assert!(result.is_err(), "stale parent must produce an error");
+    let err_text = result.unwrap_err().to_string();
+    assert!(
+        err_text.contains("stale") || err_text.contains("invalid"),
+        "expected stale/invalid in error message, got: {err_text}"
+    );
 }
 
 /// #592: `App::set_value`/`App::set_focus` drive a `TextField` by

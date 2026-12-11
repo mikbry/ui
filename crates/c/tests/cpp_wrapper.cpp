@@ -14,8 +14,10 @@
 #include "../../../bindings/cpp/mikui.hpp"
 
 #include <cassert>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 int main() {
     auto app = mikui::createApp();
@@ -157,6 +159,32 @@ int main() {
     }
     assert(press_threw);
     (void)disabled_press_button;
+
+    // `imageChildFromBytes`/`imageChildFromTexture` (#320): a 2x1 RGBA PNG
+    // decodes to recover width/height; a texture handle carries its own.
+    const std::vector<uint8_t> tiny_png = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0xF4, 0x22, 0x7F, 0x8A, 0x00, 0x00, 0x00,
+        0x0E, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0xE0, 0x12, 0x91, 0xFB,
+        0x0F, 0xC2, 0x00, 0x08, 0x33, 0x02, 0x77, 0x54, 0x4A, 0xF2, 0x74, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    };
+    auto image = app->imageChildFromBytes(container, tiny_png, mikui::ImageFit::Cover,
+                                           "rounded-lg");
+    assert(image.valid());
+
+    auto texture_image = app->imageChildFromTexture(container, /*textureHandle=*/42, 64, 32);
+    assert(texture_image.valid());
+
+    std::string image_json = app->snapshotJson();
+    assert(image_json.find("\"width\":2") != std::string::npos);
+    assert(image_json.find("\"fit\":\"cover\"") != std::string::npos);
+    assert(image_json.find("\"width\":64") != std::string::npos);
+
+    // Undecodable bytes must return an invalid NodeId, not throw or abort.
+    const std::vector<uint8_t> garbage = {'n', 'o', 't', ' ', 'a', 'n', ' ', 'i', 'm', 'g'};
+    assert(!app->imageChildFromBytes(container, garbage).valid());
 
     return 0;
 }

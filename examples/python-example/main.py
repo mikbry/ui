@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """mikui Python Example — handle-based, runtime-backed (Sprint 4)."""
 
+import base64
 import glob
 import sys
 
@@ -55,6 +56,13 @@ def main():
     app.button_child(button_row, "Link", mikui.BUTTON_LINK, "")
 
     app.text_field_child(content, "", "you@example.com", "")
+
+    # Image (#320): a 2x1 RGBA PNG, base64-encoded here for inlining — a
+    # real caller would read an actual image file's bytes instead.
+    tiny_png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR42mPgEpH7D8IACDMCd1RK8nQAAAAASUVORK5CYII="
+    )
+    app.image_child_from_bytes(content, tiny_png, mikui.IMAGE_FIT_COVER, "rounded-lg")
 
     # Selector-based interaction driver: find and drive nodes by label/
     # placeholder instead of the handle this file already has in scope —
