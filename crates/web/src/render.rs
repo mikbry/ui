@@ -328,6 +328,9 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "radio_group" => {
             render_radio_group(node, id, props, document, owner)?
         }
+        NodeKind::Custom { type_name, props } if type_name == "textarea" => {
+            render_textarea(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -1513,6 +1516,196 @@ fn sync_radio_group(
         owner.borrow_mut().mark_dirty();
     }
     ctx.drain_emitted();
+}
+
+/// Render a `"textarea"` `NodeKind::Custom` node (#581) as a real
+/// `<textarea>`.
+///
+/// Unlike `mikui-wgpu`/`mikui-console`, which drive every keystroke
+/// through [`mikui_core::headless::TextareaEditState`] by hand (no native
+/// multi-line widget to lean on), this leans on the *browser's own*
+/// native `<textarea>` — typing, caret movement, visual word-wrap, and
+/// even arrow-key line navigation all come for free, the same choice
+/// [`render_text_field`] already makes for single-line fields. The
+/// `oninput`/`onfocus`/`onblur`/`selectionchange`/`keyup`/`mouseup`
+/// listeners (and the UTF-16↔byte conversion) mirror
+/// [`render_text_field`]'s own set exactly — see that function's doc for
+/// the full #329 reasoning on why `selectionchange` is needed alongside
+/// `input`/`blur`. Reuses the same singleton
+/// [`mikui_runtime::AppTree::focus_text_field`]/[`AppTree::blur_text_field`]
+/// `render_text_field` does — that method deliberately does not check the
+/// focused node's actual kind (see its own doc), so one slot already
+/// tracks "whichever field currently owns the caret," textarea included;
+/// `mikui-wgpu`/`mikui-console`'s own keyboard-dispatch loop reads the
+/// node's `NodeKind` back out of the tree to decide which editing path to
+/// drive, rather than this crate needing a second singleton.
+fn render_textarea(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+    let placeholder = props
+        .get("placeholder")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let anchor = props
+        .get("anchor")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+
+    let textarea = document
+        .create_element("textarea")?
+        .dyn_into::<web_sys::HtmlTextAreaElement>()?;
+    textarea.set_value(value);
+    textarea.set_placeholder(placeholder);
+    textarea.set_rows(rows);
+    textarea.set_disabled(disabled);
+
+    // Restore the supplied `caret`/`anchor` — see `render_text_field`'s
+    // own comment on why `set_value` alone isn't enough.
+    let caret_utf16 = byte_offset_to_utf16_offset(value, caret) as u32;
+    match anchor {
+        Some(anchor) => {
+            let anchor_utf16 = byte_offset_to_utf16_offset(value, anchor) as u32;
+            let (start, end, direction) = if caret <= anchor {
+                (caret_utf16, anchor_utf16, "backward")
+            } else {
+                (anchor_utf16, caret_utf16, "forward")
+            };
+            textarea.set_selection_range_with_direction(start, end, direction)?;
+        }
+        None => textarea.set_selection_range(caret_utf16, caret_utf16)?,
+    }
+
+    let class = if node.class.raw().is_empty() {
+        "textarea".to_string()
+    } else {
+        format!("textarea {}", node.class.raw())
+    };
+    textarea.set_class_name(&class);
+
+    if !disabled {
+        let node_idx = id.index();
+        let node_gen = id.generation();
+
+        let owner_for_input = Rc::clone(owner);
+        let textarea_for_input = textarea.clone();
+        let oninput = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(&owner_for_input, node_idx, node_gen, &textarea_for_input);
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_oninput(Some(oninput.as_ref().unchecked_ref()));
+        oninput.forget();
+
+        let owner_for_focus = Rc::clone(owner);
+        let onfocus = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            focus_text_field(&owner_for_focus, node_idx, node_gen);
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_onfocus(Some(onfocus.as_ref().unchecked_ref()));
+        onfocus.forget();
+
+        let owner_for_blur = Rc::clone(owner);
+        let textarea_for_blur = textarea.clone();
+        let onblur = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(&owner_for_blur, node_idx, node_gen, &textarea_for_blur);
+            blur_text_field(&owner_for_blur);
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_onblur(Some(onblur.as_ref().unchecked_ref()));
+        onblur.forget();
+
+        let owner_for_selection = Rc::clone(owner);
+        let textarea_for_selection = textarea.clone();
+        let onselectionchange = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(
+                &owner_for_selection,
+                node_idx,
+                node_gen,
+                &textarea_for_selection,
+            );
+        }) as Box<dyn FnMut(_)>);
+        textarea.add_event_listener_with_callback(
+            "selectionchange",
+            onselectionchange.as_ref().unchecked_ref(),
+        )?;
+        onselectionchange.forget();
+
+        let owner_for_keyup = Rc::clone(owner);
+        let textarea_for_keyup = textarea.clone();
+        let onkeyup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(&owner_for_keyup, node_idx, node_gen, &textarea_for_keyup);
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_onkeyup(Some(onkeyup.as_ref().unchecked_ref()));
+        onkeyup.forget();
+
+        let owner_for_mouseup = Rc::clone(owner);
+        let textarea_for_mouseup = textarea.clone();
+        let onmouseup = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            sync_textarea(
+                &owner_for_mouseup,
+                node_idx,
+                node_gen,
+                &textarea_for_mouseup,
+            );
+        }) as Box<dyn FnMut(_)>);
+        textarea.set_onmouseup(Some(onmouseup.as_ref().unchecked_ref()));
+        onmouseup.forget();
+    }
+
+    Ok(textarea.into())
+}
+
+/// Read `textarea`'s current value and selection and write them into
+/// `owner`'s `"textarea"` node at `(index, generation)` — the `"textarea"`
+/// counterpart of [`sync_text_field`]; see that function's own doc for the
+/// UTF-16↔byte conversion and directional-selection reasoning, identical
+/// here. Goes through [`mikui_core::components::textarea::edit`] (the one
+/// write-back path every backend's activation code drives) rather than a
+/// dedicated `AppTree` method: the browser's native `<textarea>` already
+/// performed the actual edit (typing, backspace, visual-wrap-aware arrow
+/// keys, …), so the closure below discards whatever stale state `edit`
+/// read out of the tree and substitutes the browser's own value/caret/
+/// anchor wholesale — there is no headless operation to replay. This also
+/// means a browser-driven change always resets `preferred_column`
+/// (`from_parts` never sets it): correct, since the sticky column only
+/// matters to `mikui-wgpu`/`mikui-console`'s own hand-rolled vertical
+/// navigation, which this value never came from.
+fn sync_textarea(
+    owner: &Rc<RefCell<AppTree>>,
+    index: u32,
+    generation: u32,
+    textarea: &web_sys::HtmlTextAreaElement,
+) -> bool {
+    let id = NodeId::from_raw(index, generation);
+    let value = textarea.value();
+    let start = textarea.selection_start().ok().flatten().unwrap_or(0) as usize;
+    let end = textarea
+        .selection_end()
+        .ok()
+        .flatten()
+        .map(|v| v as usize)
+        .unwrap_or(start);
+    let backward = textarea.selection_direction().ok().flatten().as_deref() == Some("backward");
+    let (caret_utf16, anchor_utf16) = if start == end {
+        (start, None)
+    } else if backward {
+        (start, Some(end))
+    } else {
+        (end, Some(start))
+    };
+    let caret = utf16_offset_to_byte_offset(&value, caret_utf16);
+    let anchor = anchor_utf16.map(|a| utf16_offset_to_byte_offset(&value, a));
+
+    mikui_core::components::textarea::edit(&mut owner.borrow_mut(), id, |state| {
+        *state = mikui_core::headless::TextareaEditState::from_parts(value, caret, anchor);
+    })
 }
 
 fn render_button(

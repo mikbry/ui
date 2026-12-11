@@ -202,6 +202,52 @@ fn radio_group_lowers_into_runtime_as_a_custom_radio_group_node() {
 }
 
 #[test]
+fn textarea_lowers_into_runtime_as_a_custom_textarea_node() {
+    // #581: `mikui-web`'s DOM construction (`render_node`'s "textarea"
+    // special-case) needs a real browser — see the module doc — but the
+    // lowering + `mikui_core::components::textarea::edit` write-back the
+    // `oninput`/`onblur`/`selectionchange` handlers call do not.
+    let core = mikui_core::components::Mikui::new().child(Textarea::new("hello\nworld").rows(5));
+
+    let mut textareas = 0;
+    for node in core.tree().nodes() {
+        if let NodeKind::Custom { type_name, props } = &node.kind {
+            if type_name == "textarea" {
+                textareas += 1;
+                assert_eq!(props["value"], serde_json::json!("hello\nworld"));
+                assert_eq!(props["rows"], serde_json::json!(5));
+                assert_eq!(props["disabled"], serde_json::json!(false));
+                assert_eq!(props["caret"], serde_json::json!("hello\nworld".len()));
+                assert_eq!(props["anchor"], serde_json::json!(null));
+            }
+        }
+    }
+    assert_eq!(textareas, 1);
+}
+
+#[test]
+fn textarea_edit_write_back_is_host_runnable_without_a_browser() {
+    // The `sync_textarea`/`render_textarea` DOM glue needs a real
+    // browser, but the write-back path it drives —
+    // `mikui_core::components::textarea::edit` — does not, same as
+    // `radio_group_lowers_into_runtime_as_a_custom_radio_group_node`
+    // above exercises for `select`.
+    let mut core = mikui_core::components::Mikui::new().child(Textarea::new("ab"));
+    let root = core.tree().get(core.tree().root()).unwrap();
+    let id = root.children[0];
+
+    mikui_core::components::textarea::edit(core.tree_mut(), id, |state| {
+        state.move_left(false);
+        state.insert_newline();
+    });
+
+    let NodeKind::Custom { props, .. } = &core.tree().get(id).unwrap().kind else {
+        panic!("expected a Custom node")
+    };
+    assert_eq!(props["value"], serde_json::json!("a\nb"));
+}
+
+#[test]
 fn badge_lowers_into_runtime_as_a_custom_badge_node() {
     // #580: `mikui-web`'s DOM construction (`render_node`'s "badge"
     // special-case) needs a real browser — see the module doc — but the

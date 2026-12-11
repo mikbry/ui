@@ -167,6 +167,56 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
+                // #581: a `Textarea` row in edit mode needs a different
+                // key vocabulary from a `TextField`'s — Enter inserts a
+                // newline instead of ending the edit session (see
+                // `TextareaEditState::insert_newline`'s own doc: Enter is
+                // not reserved for host submit/confirm the way it is on
+                // `TextField`), and Up/Down drive the field's own
+                // sticky-column vertical movement rather than meaning
+                // anything navigational, since edit mode already
+                // exclusively owns every arrow key here regardless of
+                // widget kind — there is no competing "move the
+                // selection cursor" meaning for Up/Down to fall back to
+                // mid-edit the way there could be on an always-live-
+                // keyboard-focus backend (wgpu/web); only Esc ends a
+                // `Textarea`'s edit session.
+                Event::Key(KeyEvent { code, .. })
+                    if self.editing
+                        && matches!(
+                            self.selectables.get(self.app.selected_index()),
+                            Some(Selectable::Textarea(_))
+                        ) =>
+                {
+                    match code {
+                        KeyCode::Esc => self.editing = false,
+                        KeyCode::Enter => {
+                            self.edit_selected_textarea(|state| state.insert_newline())
+                        }
+                        KeyCode::Backspace => {
+                            self.edit_selected_textarea(|state| state.backspace())
+                        }
+                        KeyCode::Delete => self.edit_selected_textarea(|state| state.delete()),
+                        KeyCode::Left => {
+                            self.edit_selected_textarea(|state| state.move_left(false))
+                        }
+                        KeyCode::Right => {
+                            self.edit_selected_textarea(|state| state.move_right(false))
+                        }
+                        KeyCode::Up => self.edit_selected_textarea(|state| state.move_up(false)),
+                        KeyCode::Down => {
+                            self.edit_selected_textarea(|state| state.move_down(false))
+                        }
+                        KeyCode::Home => {
+                            self.edit_selected_textarea(|state| state.move_home(false))
+                        }
+                        KeyCode::End => self.edit_selected_textarea(|state| state.move_end(false)),
+                        KeyCode::Char(c) => {
+                            self.edit_selected_textarea(|state| state.insert_char(c))
+                        }
+                        _ => {}
+                    }
+                }
                 Event::Key(KeyEvent { code, .. }) if self.editing => match code {
                     KeyCode::Enter | KeyCode::Esc => self.editing = false,
                     KeyCode::Backspace => self.edit_selected_text_field(|state| state.backspace()),
@@ -208,6 +258,9 @@ impl Mikui {
                     }
                     KeyCode::Enter => match self.selectables.get(self.app.selected_index()) {
                         Some(Selectable::TextField(field)) if !field.disabled => {
+                            self.editing = true;
+                        }
+                        Some(Selectable::Textarea(field)) if !field.disabled => {
                             self.editing = true;
                         }
                         // Space-only, like native `<input type="checkbox">`
@@ -479,6 +532,33 @@ impl Mikui {
             state.caret(),
             state.anchor(),
         );
+        self.build_layout();
+    }
+
+    /// Apply `edit` to the currently-selected `Textarea`'s live edit
+    /// state (#581) — the textarea counterpart of
+    /// `edit_selected_text_field`, but simpler: it hands the whole
+    /// write-back to `mikui_core::components::textarea::edit`, which
+    /// already reads `value`/`caret`/`anchor`/`preferred_column` fresh
+    /// from the node's current props and writes all four back — the
+    /// same helper `mikui-wgpu`'s own `apply_focused_textarea_key` and
+    /// `mikui-web`'s `sync_textarea` drive, so there is no separate
+    /// `TextareaEditState::from_parts`/write-back dance to duplicate
+    /// here. A no-op if the selection isn't an enabled `Textarea` (same
+    /// defensive reasoning `edit_selected_text_field`'s own doc gives).
+    fn edit_selected_textarea(
+        &mut self,
+        edit: impl FnOnce(&mut mikui_core::headless::TextareaEditState),
+    ) {
+        let Some(Selectable::Textarea(field)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if field.disabled {
+            return;
+        }
+        let node = field.node;
+        mikui_core::components::textarea::edit(self.core.tree_mut(), node, edit);
         self.build_layout();
     }
 
@@ -806,6 +886,21 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::Textarea(index, row) => {
+                    if let Some(Selectable::Textarea(field)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        let is_editing = is_selected && editing;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                textarea_styled_content(field, *row, is_selected, is_editing),
+                                field.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
             }
         }
 
@@ -996,6 +1091,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::Slider(_)
         | Line::SegmentedSelect(_)
         | Line::RadioGroup(_)
+        | Line::Textarea(_, _)
         | Line::ScrollIndicator { .. }
         | Line::Dimmed(_) => None,
     }
@@ -1451,6 +1547,92 @@ fn text_field_styled_content(
         } else {
             text.red()
         };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// 0-based (line_index, column) of `byte_offset` within `value`, scanning
+/// for `\n` — this crate's own render-time duplicate of the byte-offset
+/// math `mikui_core::headless::TextareaEditState`'s private `column_of`
+/// uses internally. That helper isn't public (and this crate can't reach
+/// it anyway) — matches the "kept duplicated rather than shared"
+/// precedent `TextEditState`/`TextareaEditState` already set for each
+/// other's own char-boundary helpers.
+fn line_and_column(value: &str, byte_offset: usize) -> (usize, usize) {
+    let byte_offset = byte_offset.min(value.len());
+    let mut line_index = 0;
+    let mut line_start = 0;
+    for (i, b) in value.bytes().enumerate() {
+        if i >= byte_offset {
+            break;
+        }
+        if b == b'\n' {
+            line_index += 1;
+            line_start = i + 1;
+        }
+    }
+    let column = value[line_start..byte_offset].chars().count();
+    (line_index, column)
+}
+
+/// The byte offset of `column` chars into `line`, clamped to its own
+/// length — the inverse half `line_and_column` needs to place a caret
+/// marker within whichever row of the box it currently lands on.
+fn byte_at_column(line: &str, column: usize) -> usize {
+    line.char_indices()
+        .nth(column)
+        .map(|(i, _)| i)
+        .unwrap_or(line.len())
+}
+
+/// Decide the styled text for one row of a `Textarea` box (#581) — the
+/// multi-row counterpart of `text_field_styled_content`. A `Textarea`
+/// always reserves exactly `field.rows` rows, even past the content's
+/// own last line or past what the terminal can show — no internal
+/// scrolling within the box if the text grows past that fixed height: a
+/// known, intentional v1 gap, matching the flat-approximation choice
+/// `mikui-wgpu`'s own Textarea paint module documents for its caret/
+/// selection fidelity. The caret marker (the same block-cursor glyph
+/// `text_field_styled_content` uses) only ever appears on whichever
+/// single row its own line actually falls on.
+fn textarea_styled_content(
+    field: &crate::components::ConsoleTextarea,
+    row: u32,
+    is_selected: bool,
+    is_editing: bool,
+) -> StyledContent<String> {
+    const CURSOR: &str = "\u{2588}";
+    let lines: Vec<&str> = field.value.split('\n').collect();
+    let content = lines.get(row as usize).copied().unwrap_or("");
+    let shown = if is_editing {
+        let (caret_line, caret_column) = line_and_column(&field.value, field.caret);
+        if caret_line as u32 == row {
+            let caret_byte = byte_at_column(content, caret_column);
+            let (before, after) = content.split_at(caret_byte);
+            format!("{before}{CURSOR}{after}")
+        } else {
+            content.to_string()
+        }
+    } else {
+        content.to_string()
+    };
+    let text = format!("| {shown}");
+
+    if field.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_editing {
+        return text.black().on_white().bold();
     }
 
     if is_selected {
@@ -2053,6 +2235,108 @@ mod tests {
         app.activate_selected(); // must not panic / must be a no-op
         let Selectable::TextField(field) = &app.selectables[0] else {
             panic!("expected a TextField selectable")
+        };
+        assert_eq!(field.value, "ab");
+    }
+
+    // ---- #581: Textarea typed-input edit mode ----
+
+    #[test]
+    fn edit_selected_textarea_inserts_at_the_caret_through_the_tree() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab"));
+        app.build_layout();
+
+        app.edit_selected_textarea(|state| state.insert_char('c'));
+
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "abc");
+        assert_eq!(field.caret, 3);
+    }
+
+    #[test]
+    fn edit_selected_textarea_enter_inserts_a_newline_rather_than_ending_the_edit_session() {
+        // #581: unlike a `TextField`, Enter on a `Textarea` is content,
+        // not a mode toggle — `run`'s own match on `code` must dispatch
+        // `KeyCode::Enter` to `edit_selected_textarea`'s `insert_newline`
+        // arm while a Textarea is selected, never to the generic
+        // `editing = false` arm `TextField` uses. This exercises the
+        // write-back `insert_newline` drives, independent of `run`'s key
+        // dispatch itself (covered separately below).
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab"));
+        app.build_layout();
+
+        app.edit_selected_textarea(|state| state.insert_newline());
+
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "ab\n");
+        assert_eq!(field.caret, 3);
+    }
+
+    #[test]
+    fn edit_selected_textarea_up_down_move_between_lines_with_a_sticky_column() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("abcd\nxy\nefgh"));
+        app.build_layout();
+        {
+            let Selectable::Textarea(field) = &app.selectables[0] else {
+                panic!("expected a Textarea selectable")
+            };
+            let node = field.node;
+            mikui_core::components::textarea::edit(app.core.tree_mut(), node, |state| {
+                *state =
+                    mikui_core::headless::TextareaEditState::from_parts("abcd\nxy\nefgh", 3, None);
+            });
+            app.build_layout();
+        }
+
+        app.edit_selected_textarea(|state| state.move_down(false));
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        // Line 1 ("xy") is shorter than column 3, so the caret clamps to
+        // its own end (byte 7).
+        assert_eq!(field.caret, 7);
+
+        app.edit_selected_textarea(|state| state.move_down(false));
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        // Back on a long-enough line, the remembered column (3) wins.
+        assert_eq!(field.caret, 11);
+    }
+
+    #[test]
+    fn edit_selected_textarea_is_a_no_op_on_a_disabled_field() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab").disabled(true));
+        app.build_layout();
+
+        app.edit_selected_textarea(|state| state.insert_char('c'));
+
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(
+            field.value, "ab",
+            "a disabled textarea must not accept edits"
+        );
+    }
+
+    #[test]
+    fn enter_on_a_textarea_does_not_fire_any_action() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab"));
+        app.build_layout();
+
+        app.activate_selected(); // must not panic / must be a no-op
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
         };
         assert_eq!(field.value, "ab");
     }

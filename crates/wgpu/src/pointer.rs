@@ -592,6 +592,67 @@ pub fn text_field_word_click_hit(
     Some((node_id, value, at))
 }
 
+/// Pixel-`(x, y)` → caret byte-offset hit-test for a `"textarea"` Custom
+/// node (#581) — the multi-line counterpart of [`text_field_caret_hit`].
+/// Unlike that function, this does not delegate to real glyph
+/// measurement (`caret_for_x`): `crate::components::textarea`'s own paint
+/// pass uses a flat per-char advance-width approximation for the caret
+/// (see that module's own doc for why), so the hit-test inverts the exact
+/// same approximation rather than a more precise one it then wouldn't
+/// agree with. `y` picks the line (`crate::components::
+/// byte_offset_for_line_and_column`'s `line_index`); `x` picks the column
+/// within it. `None` on a miss, a disabled field, or a stale/missing
+/// hit-test rect — same contract as `text_field_caret_hit`.
+pub fn textarea_caret_hit(
+    tree: &AppTree,
+    hit_entries: &[HitTestEntry],
+    theme: &WgpuTheme,
+    target: Option<NodeId>,
+    x: f32,
+    y: f32,
+) -> Option<(NodeId, usize)> {
+    let node_id = target?;
+    let value = match tree.get(node_id).map(|node| &node.kind) {
+        Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if disabled {
+                return None;
+            }
+            props.get("value").and_then(|v| v.as_str())?.to_string()
+        }
+        _ => return None,
+    };
+    let field_rect = hit_entries
+        .iter()
+        .find(|entry| entry.node == node_id)
+        .map(|entry| entry.rect)?;
+    let style = theme.input(true);
+    let text_rect = field_rect.inset(style.padding);
+    let line_height = style
+        .text_style
+        .line_height_px
+        .max(style.text_style.font_size_px);
+    let avg_advance = style.text_style.font_size_px * 0.5;
+
+    let line_count = value.split('\n').count();
+    let line_index = if line_height > 0.0 {
+        (((y - text_rect.origin.y) / line_height).floor().max(0.0)) as usize
+    } else {
+        0
+    };
+    let line_index = line_index.min(line_count.saturating_sub(1));
+    let column = if avg_advance > 0.0 {
+        (((x - text_rect.origin.x) / avg_advance).round().max(0.0)) as usize
+    } else {
+        0
+    };
+    let caret = crate::components::byte_offset_for_line_and_column(&value, line_index, column);
+    Some((node_id, caret))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1533,6 +1594,107 @@ mod tests {
         let rect = Rect::new(Point::new(0.0, 0.0), Size::new(80.0, 22.0));
 
         assert!(dispatch_custom_click(app.tree_mut(), id, rect, Point::new(5.0, 5.0)).is_none());
+    }
+
+    fn textarea_app(value: &str) -> (mikui_core::components::Mikui, NodeId) {
+        let app = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new(value));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let field = root.children[0];
+        (app, field)
+    }
+
+    #[test]
+    fn textarea_caret_hit_resolves_the_line_from_y_and_the_column_from_x() {
+        let (app, field) = textarea_app("abcd\nxy\nefgh");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 80.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.input(true);
+        let text_rect = rect.inset(style.padding);
+        let line_height = style
+            .text_style
+            .line_height_px
+            .max(style.text_style.font_size_px);
+
+        // A click right at the text origin resolves to byte 0 (line 0,
+        // column 0).
+        let (hit_node, caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+            text_rect.origin.y,
+        )
+        .expect("click on an enabled textarea resolves");
+        assert_eq!(hit_node, field);
+        assert_eq!(caret, 0);
+
+        // A click on line 2's row (y shifted down by one line_height),
+        // well past its right edge, clamps to the end of that line ("xy",
+        // byte offset 7), not off the end of the whole value.
+        let (_, caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &theme,
+            Some(field),
+            text_rect.origin.x + 10_000.0,
+            text_rect.origin.y + line_height + 1.0,
+        )
+        .expect("click on an enabled textarea resolves");
+        assert_eq!(caret, 7);
+
+        // A click well below the last line clamps to the last line, not
+        // off the end of the value.
+        let (_, caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &theme,
+            Some(field),
+            text_rect.origin.x + 10_000.0,
+            text_rect.origin.y + 10_000.0,
+        )
+        .expect("click on an enabled textarea resolves");
+        assert_eq!(caret, "abcd\nxy\nefgh".len());
+    }
+
+    #[test]
+    fn textarea_caret_hit_returns_none_for_a_miss_or_a_disabled_field() {
+        let (mut app, field) = textarea_app("ab");
+        let rect = Rect::new(Point::new(10.0, 10.0), Size::new(200.0, 40.0));
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+        let theme = crate::theme::WgpuTheme::default();
+
+        assert!(textarea_caret_hit(app.tree(), &hit_tests, &theme, None, 20.0, 20.0).is_none());
+
+        let NodeKind::Custom { props, .. } = &app.tree().get(field).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        let mut disabled_props = props.clone();
+        disabled_props["disabled"] = serde_json::json!(true);
+        app.tree_mut().set_custom_props(field, &disabled_props);
+        assert!(
+            textarea_caret_hit(app.tree(), &hit_tests, &theme, Some(field), 20.0, 20.0).is_none()
+        );
     }
 
     #[test]

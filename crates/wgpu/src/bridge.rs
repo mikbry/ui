@@ -290,6 +290,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::RadioGroupRenderer);
         registry.register(builtins::SliderRenderer);
         registry.register(builtins::SeparatorRenderer);
+        registry.register(builtins::TextareaRenderer);
         registry
     }
 
@@ -381,10 +382,10 @@ pub mod builtins {
     use crate::components::{
         TooltipPlacement, DISABLED_ALPHA_FACTOR, SEGMENTED_SELECT_HEIGHT_PX,
         SEGMENTED_SELECT_SEGMENT_WIDTH_PX, SLIDER_HEIGHT_PX, SLIDER_TRACK_HEIGHT_PX,
-        SLIDER_WIDTH_PX, TOOLTIP_GAP_PX,
+        SLIDER_WIDTH_PX, TEXTAREA_WIDTH_PX, TOOLTIP_GAP_PX,
     };
     use crate::theme::{
-        BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, RadioGroupStyle,
+        BadgeSize, BadgeVariant, CheckboxStyle, DotSize, DotVariant, InputStyle, RadioGroupStyle,
         SegmentedStyle, SliderStyle, ToggleStyle,
     };
     use crate::types::{CornerRadii, DotAnimation, PanelLayout, Point, Rect, Size};
@@ -1135,6 +1136,120 @@ pub mod builtins {
         }
     }
 
+    /// Built-in `Textarea` renderer (#581). Not click-to-toggle like
+    /// `CheckboxRenderer`/`RadioGroupRenderer` above — its `HitTestEntry`
+    /// exists only so `WgpuApp::handle_mouse_press`/`place_textarea_caret`
+    /// can resolve a click to this node's rect, through
+    /// `crate::pointer::textarea_caret_hit`, the same way `NodeKind::
+    /// TextField`'s own non-`Custom` click/focus path works — never
+    /// through `crate::pointer::dispatch_custom_click`, which this
+    /// `type_name` is deliberately absent from
+    /// (`is_dynamically_activated_custom`'s own doc). `action: None`
+    /// because a textarea never carries one (same reasoning
+    /// `SliderRenderer`'s own doc gives): the caret/value write-back goes
+    /// through `mikui_core::components::textarea::edit` from the
+    /// app-level click/keyboard handlers instead, never from a fixed
+    /// action resolved at render time.
+    ///
+    /// Reuses `ctx.theme.input(focused)` directly rather than a
+    /// dedicated `TextareaStyle` — the exact same chrome
+    /// `text_field_editable` paints a `TextField` with, at a simpler
+    /// fidelity level (see `components::textarea`'s own module doc for
+    /// why): no viewport-width/blend-space/backdrop/invalid/focus-ring-
+    /// fade resolution `resolve_text_field_style` layers on top for that
+    /// node kind. `focused` comes from `ctx.tree.focused_text_field()` —
+    /// the same singleton `TextField` uses (see `render_textarea`'s own
+    /// doc on `mikui-web`'s side for why that's not a second, textarea-
+    /// specific slot).
+    pub struct TextareaRenderer;
+
+    impl WgpuRenderable for TextareaRenderer {
+        fn type_name(&self) -> &str {
+            "textarea"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
+            let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let focused = ctx.tree.focused_text_field() == Some(node.id);
+
+            let base_style = ctx.theme.input(focused);
+            let line_height = base_style
+                .text_style
+                .line_height_px
+                .max(base_style.text_style.font_size_px);
+            let default_height =
+                rows * line_height + base_style.padding.top + base_style.padding.bottom;
+
+            let width = props
+                .get("width")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(TEXTAREA_WIDTH_PX);
+            let height = props
+                .get("height")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(default_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let style = if disabled {
+                dim_input_style(base_style, DISABLED_ALPHA_FACTOR)
+            } else {
+                base_style
+            };
+            let painted_caret = focused.then_some(caret);
+            crate::components::textarea(ctx.scene, rect, value, painted_caret, line_height, &style);
+
+            ctx.hits.push(HitTestEntry {
+                rect,
+                node: node.id,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.corner_radius),
+                clip_rect: None,
+                rounded_clip: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Dim the four [`InputStyle`] fields `components::textarea` actually
+    /// reads by `factor`, mirroring [`dim_checkbox_style`]'s own
+    /// per-field dim (geometry, and the selection-highlight fields this
+    /// v1 never paints, untouched).
+    fn dim_input_style(style: InputStyle, factor: f32) -> InputStyle {
+        InputStyle {
+            fill: style.fill.multiply_alpha(factor),
+            stroke: style.stroke.multiply_alpha(factor),
+            text_color: style.text_color.multiply_alpha(factor),
+            caret_color: style.caret_color.multiply_alpha(factor),
+            ..style
+        }
+    }
+
     /// Built-in `Slider` renderer (#580/#598). Like [`ToggleRenderer`]/
     /// [`SegmentedSelectRenderer`], this is interactive: it registers one
     /// [`HitTestEntry`] (widened to the thumb's full visual extent at
@@ -1402,6 +1517,7 @@ mod tests {
         assert!(registry.has_renderer_for("radio_group"));
         assert!(registry.has_renderer_for("slider"));
         assert!(registry.has_renderer_for("separator"));
+        assert!(registry.has_renderer_for("textarea"));
         assert!(!registry.has_renderer_for("anything-else"));
         assert!(!registry.has_fallback());
     }
@@ -2289,6 +2405,137 @@ mod tests {
             "a disabled radio_group's hit entry must block, not activate"
         );
         assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn textarea_renderer_registers_a_hit_entry_with_no_fixed_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props =
+            serde_json::json!({ "value": "hello", "rows": 3, "caret": 5, "x": 5.0, "y": 10.0 });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+
+        assert_eq!(
+            hits.len(),
+            1,
+            "textarea must register exactly one hit entry"
+        );
+        assert_eq!(hits[0].node, node_id);
+        assert_eq!(hits[0].action, None);
+        assert!(!hits[0].disabled);
+        assert!(
+            scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "hello")),
+            "the value must be painted"
+        );
+    }
+
+    #[test]
+    fn textarea_renderer_marks_a_disabled_hit_entry_disabled_with_no_action() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "value": "ab", "disabled": true });
+        let text_system = BitmapTextSystem::new();
+
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+
+        assert!(
+            hits[0].disabled,
+            "a disabled textarea's hit entry must block, not activate"
+        );
+        assert_eq!(hits[0].action, None);
+    }
+
+    #[test]
+    fn textarea_renderer_paints_a_caret_only_when_this_node_is_the_focused_text_field() {
+        // #581: the caret only shows while this exact node holds the
+        // shared `AppTree::focused_text_field` singleton — matching
+        // `TextField`'s own focused-only caret contract
+        // (`components::textarea`'s own doc).
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+        let props = serde_json::json!({ "value": "ab", "caret": 1 });
+
+        let mut unfocused_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut unfocused_hits: Vec<HitTestEntry> = Vec::new();
+        {
+            let mut ctx = render_ctx(
+                &tree,
+                &registry,
+                &mut unfocused_scene,
+                &theme,
+                &mut unfocused_hits,
+                &text_system,
+            );
+            registry
+                .render_custom_node("textarea", &node, &props, &mut ctx)
+                .expect("textarea dispatch ok");
+        }
+        let unfocused_quads = unfocused_scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, crate::types::Primitive::Quad(_)))
+            .count();
+        assert_eq!(unfocused_quads, 1, "box only — no caret while unfocused");
+
+        tree.focus_text_field(node_id);
+        let mut focused_scene = Scene::new(Size::new(400.0, 300.0));
+        let mut focused_hits: Vec<HitTestEntry> = Vec::new();
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut focused_scene,
+            &theme,
+            &mut focused_hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+        let focused_quads = focused_scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, crate::types::Primitive::Quad(_)))
+            .count();
+        assert_eq!(focused_quads, 2, "box + caret while focused");
     }
 
     #[test]

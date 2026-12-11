@@ -52,6 +52,7 @@ pub mod separator;
 pub mod slider;
 pub mod text;
 pub mod text_field;
+pub mod textarea;
 pub mod toggle;
 pub mod view;
 
@@ -75,6 +76,7 @@ pub use separator::*;
 pub use slider::*;
 pub use text::*;
 pub use text_field::*;
+pub use textarea::*;
 pub use toggle::Toggle;
 pub use view::*;
 
@@ -157,6 +159,7 @@ impl LoweringRegistry {
         reg.register::<SegmentedSelect>();
         reg.register::<RadioGroup>();
         reg.register::<Separator>();
+        reg.register::<Textarea>();
         reg
     }
 

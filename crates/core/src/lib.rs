@@ -60,7 +60,7 @@ pub mod prelude {
     pub use crate::components::{
         Badge, BadgeSize, BadgeVariant, Button, Card, Checkbox, Component, Image, ImageFit,
         ImageSource, Label, MenuList, Mikui, RadioGroup, ScrollArea, SegmentedSelect, Separator,
-        SeparatorOrientation, Slider, Text, TextField, TextureHandle, Toggle, View,
+        SeparatorOrientation, Slider, Text, TextField, Textarea, TextureHandle, Toggle, View,
     };
 
     // Image decode support (#196) — `ImageDecodeError` is the fallible half
@@ -75,7 +75,8 @@ pub mod prelude {
         RadioGroup as HeadlessRadioGroup, RadioGroupBuilder,
         SegmentedSelect as HeadlessSegmentedSelect, SegmentedSelectBuilder,
         Slider as HeadlessSlider, SliderBuilder, Text as HeadlessText, TextAlign, TextBuilder,
-        TextEditState, TextVariant, TextWeight, Toggle as HeadlessToggle, ToggleBuilder,
+        TextEditState, TextVariant, TextWeight, TextareaEditState, Toggle as HeadlessToggle,
+        ToggleBuilder,
     };
 
     // Error handling

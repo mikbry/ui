@@ -78,6 +78,7 @@ mod slider;
 mod swatch;
 mod text;
 mod text_field;
+mod textarea;
 mod toast;
 mod toggle;
 mod tooltip;
@@ -138,6 +139,9 @@ pub use swatch::swatch;
 pub use text::{heading, label, text};
 pub use text_field::{
     caret_for_x, text_field, text_field_editable, word_click_byte_at_x, word_range_at,
+};
+pub use textarea::{
+    byte_offset_for_line_and_column, textarea, DEFAULT_WIDTH_PX as TEXTAREA_WIDTH_PX,
 };
 pub use toast::{toast_history, toast_stack};
 pub(crate) use toggle::measure_label_width;

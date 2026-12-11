@@ -6,6 +6,7 @@ pub mod segmented_select;
 pub mod slider;
 pub mod text;
 pub mod text_edit;
+pub mod textarea;
 pub mod toggle;
 pub mod traits;
 
@@ -17,5 +18,6 @@ pub use segmented_select::*;
 pub use slider::*;
 pub use text::*;
 pub use text_edit::*;
+pub use textarea::*;
 pub use toggle::*;
 pub use traits::*;

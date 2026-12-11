@@ -1158,6 +1158,25 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                     option_count as f32 * crate::components::RADIO_GROUP_ROW_HEIGHT_PX,
                 )
             }
+            "textarea" => {
+                // #581: `rows` reserves `rows * line_height` of text, plus
+                // the same `InputStyle::padding` top/bottom
+                // `components::textarea`'s own paint pass insets its text
+                // rect by — `self.theme.input(true)` (not `(false)`) for
+                // the same reason `caret_for_x`'s own doc gives: active
+                // vs. idle only ever differ in color, never in the
+                // padding/text_style geometry this measurement reads.
+                let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
+                let style = self.theme.input(true);
+                let line_height = style
+                    .text_style
+                    .line_height_px
+                    .max(style.text_style.font_size_px);
+                (
+                    crate::components::TEXTAREA_WIDTH_PX,
+                    rows * line_height + style.padding.top + style.padding.bottom,
+                )
+            }
             _ => return Measured::default(),
         };
         let width = props

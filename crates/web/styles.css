@@ -434,6 +434,36 @@
     cursor: not-allowed;
   }
 
+  /* `Textarea` (#581): a real `<textarea>`, same chrome recipe as
+     `.text-field` above (border/radius/focus-ring/disabled-opacity/
+     invalid tokens all reused) — `font-family: inherit` is the one
+     addition, since a bare `<textarea>` defaults to the UA's monospace
+     font while `<input>` already inherits the page font. */
+  :where(.textarea) {
+    background-color: var(--background, oklch(1 0 0));
+    color: var(--foreground, oklch(0.145 0 0));
+    border: 1px solid var(--input, oklch(0.922 0 0));
+    border-radius: var(--radius-md, 8px);
+    padding: 0.5rem 0.75rem;
+    font-family: inherit;
+    font-size: inherit;
+    resize: vertical;
+    opacity: var(--mikui-disabled-opacity, 1);
+    transition: color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+  }
+
+  :where(.textarea:focus-visible) {
+    border-color: var(--ring, oklch(0.708 0 0));
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
+  }
+
+  :where(.textarea:disabled) {
+    --mikui-disabled-opacity: 0.5;
+    pointer-events: auto;
+  }
+
   /* `Separator` (#581): a single hairline divider, themed with the same
      `--border` token `.card`/`.scroll-area` already use above. */
   :where(.separator) {

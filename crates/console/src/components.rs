@@ -234,6 +234,35 @@ pub struct ConsoleRadioGroup {
     pub scroll_area: Option<NodeId>,
 }
 
+/// Console-side projection of a `"textarea"` `NodeKind::Custom` node
+/// (#581) — carries `node`, same reason [`ConsoleTextField`] does: every
+/// edit writes back through `mikui_core::components::textarea::edit`,
+/// not just a construction-time snapshot. Unlike [`ConsoleTextField`],
+/// this struct carries no `anchor`/`preferred_column` of its own — those
+/// only matter to the *live* edit state `edit_selected_textarea` builds
+/// fresh from the tree's current props on every key, never to this
+/// render-time snapshot (same reasoning `ConsoleTextField`'s own typed-
+/// edit loop gives for leaving Shift-extended selection out of scope
+/// here: this backend has no modifier-aware key source to drive an
+/// `anchor` with anyway).
+///
+/// `rows` is this box's *fixed* visible height in terminal rows — see
+/// [`Line::Textarea`]'s own doc for why one `ConsoleTextarea` backs
+/// `rows` separate `Line`s instead of the one-`Line`-per-`Selectable`
+/// shape every other row here uses.
+#[derive(Clone, Debug)]
+pub struct ConsoleTextarea {
+    pub node: NodeId,
+    pub value: String,
+    pub caret: usize,
+    pub rows: u32,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc.
+    pub scroll_area: Option<NodeId>,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -308,6 +337,7 @@ pub enum Selectable {
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
     RadioGroup(ConsoleRadioGroup),
+    Textarea(ConsoleTextarea),
 }
 
 impl Selectable {
@@ -333,6 +363,7 @@ impl Selectable {
             Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
             Selectable::RadioGroup(_) => None,
+            Selectable::Textarea(_) => None,
         }
     }
 
@@ -354,6 +385,7 @@ impl Selectable {
                 .and_then(|i| group.options.get(i))
                 .map(String::as_str)
                 .unwrap_or(""),
+            Selectable::Textarea(field) => &field.value,
         }
     }
 
@@ -387,6 +419,7 @@ impl Selectable {
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
             Selectable::RadioGroup(group) => group.scroll_area,
+            Selectable::Textarea(textarea) => textarea.scroll_area,
         }
     }
 
@@ -402,6 +435,7 @@ impl Selectable {
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
             Selectable::RadioGroup(group) => SelectableId::Node(group.node),
+            Selectable::Textarea(textarea) => SelectableId::Node(textarea.node),
         }
     }
 }
@@ -454,6 +488,22 @@ pub enum Line {
     /// split, plus the wrap-instead-of-clamp and optional-selection
     /// differences from [`Line::SegmentedSelect`].
     RadioGroup(usize),
+    /// One row of a `Textarea` box (#581): `.0` is its
+    /// [`Selectable::Textarea`]'s index in the same unified cursor space
+    /// every other row shares; `.1` is this row's own 0-based position
+    /// within the box (`0..field.rows`). Unlike every other
+    /// `Selectable`-indexed `Line` variant here, which is a strict
+    /// one-`Line`-per-`Selectable` pairing, a multi-line `Textarea`
+    /// pushes `field.rows` of these sharing one `.0` — `walk_children`'s
+    /// own `"textarea"` arm pushes the `Selectable` exactly once, then
+    /// one `Line::Textarea(index, row)` per visible row, so Up/Down
+    /// within the field (while editing) and the box's own multi-row
+    /// caret/highlight (while just selected) both resolve against the
+    /// one shared `ConsoleTextarea`, not `rows` independent copies of
+    /// it. `push_scroll_area_lines`'s remap keeps that invariant across
+    /// a page boundary too — see its own doc for why that one arm needs
+    /// a small local cache the other remap arms don't.
+    Textarea(usize, u32),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -1054,6 +1104,29 @@ fn walk_children(
                 }));
                 layout.push(Line::RadioGroup(index));
             }
+            NodeKind::Custom { type_name, props } if type_name == "textarea" => {
+                let index = selectables.len();
+                let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
+                selectables.push(Selectable::Textarea(ConsoleTextarea {
+                    node: *child_id,
+                    value: props
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    caret: props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                    rows,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                    scroll_area: area_id,
+                }));
+                for row in 0..rows {
+                    layout.push(Line::Textarea(index, row));
+                }
+            }
             NodeKind::Root | NodeKind::Custom { .. } => {
                 // Root is unreachable here (we started at its children). An
                 // unrecognized custom node has no built-in console
@@ -1144,6 +1217,18 @@ fn push_scroll_area_lines(
     let start = page * page_lines;
     let end = (start + page_lines).min(total_lines);
 
+    // #581: unlike every other `Line`-to-`Selectable` pairing here, a
+    // `Textarea`'s `rows` lines all share one local index (see
+    // `Line::Textarea`'s own doc) — a plain per-line `remap_selectable`
+    // call would push a fresh copy of that one `ConsoleTextarea` into
+    // `selectables` for every row, splitting what must stay one shared
+    // control into `rows` unrelated ones. This cache remaps a given
+    // local index to its new global one exactly once, on that
+    // `Textarea`'s first row, and every later row of the same control
+    // (on the same page — this cache lives only for the duration of one
+    // `push_scroll_area_lines` call) reuses it.
+    let mut textarea_remap: std::collections::HashMap<usize, usize> =
+        std::collections::HashMap::new();
     for line in &content[start..end] {
         let remapped = match line {
             Line::Button(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Button),
@@ -1163,6 +1248,14 @@ fn push_scroll_area_lines(
             }
             Line::RadioGroup(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::RadioGroup)
+            }
+            Line::Textarea(i, row) => {
+                let global_index = *textarea_remap.entry(*i).or_insert_with(|| {
+                    let global_index = selectables.len();
+                    selectables.push(scoped_selectables[*i].clone());
+                    global_index
+                });
+                Line::Textarea(global_index, *row)
             }
             other => other.clone(),
         };
@@ -2089,6 +2182,7 @@ mod tests {
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
+                Selectable::Textarea(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -2127,6 +2221,7 @@ mod tests {
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::RadioGroup(_) => panic!("expected only menu items"),
+                Selectable::Textarea(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);
@@ -2791,5 +2886,99 @@ mod tests {
         };
         assert_eq!(select.options, vec!["A", "B"]);
         assert_eq!(select.selected, 1);
+    }
+
+    #[test]
+    fn walk_children_builds_one_textarea_selectable_with_one_line_per_row() {
+        use mikui_core::components::Textarea;
+
+        let app = Mikui::new().child(Textarea::new("abc").rows(3));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            1,
+            "a multi-row Textarea must still be exactly one Selectable"
+        );
+        let Selectable::Textarea(field) = &selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "abc");
+        assert_eq!(field.caret, "abc".len());
+        assert_eq!(field.rows, 3);
+        assert!(!field.disabled);
+
+        let rows: Vec<(usize, u32)> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Textarea(index, row) => Some((*index, *row)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![(0, 0), (0, 1), (0, 2)],
+            "exactly `rows` lines, all sharing the same selectable index, in order"
+        );
+    }
+
+    /// Same collision `scroll_area_checkbox_does_not_collide_with_an_
+    /// outside_controls_index` guards against, for `Textarea` — plus the
+    /// extra invariant that a multi-row `Textarea`'s remap must not split
+    /// its own rows into separate selectables (see `Line::Textarea`'s own
+    /// doc and `push_scroll_area_lines`'s `textarea_remap` cache).
+    #[test]
+    fn scroll_area_textarea_does_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::Textarea;
+
+        let app = Mikui::new().child(Textarea::new("outside").rows(2)).child(
+            mikui_core::components::ScrollArea::new().child(Textarea::new("inside").rows(2)),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            2,
+            "both the outside and the inside textarea must get their own \
+             real, global selectable — the inside one's rows must not \
+             fragment into more than one"
+        );
+        let textarea_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Textarea(i, _) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            textarea_lines,
+            vec![0, 0, 1, 1],
+            "2 rows per textarea, each pair sharing one index"
+        );
+
+        let Selectable::Textarea(outside) = &selectables[0] else {
+            panic!("expected the outside row to be a Textarea selectable")
+        };
+        let Selectable::Textarea(inside) = &selectables[1] else {
+            panic!("expected the inside row to be a Textarea selectable")
+        };
+        assert_eq!(outside.value, "outside");
+        assert_eq!(inside.value, "inside");
     }
 }

@@ -3310,11 +3310,14 @@ impl WgpuApp {
     /// Decide and apply the click-to-focus/blur consequence of a mouse
     /// release (#312). `clicked` is whatever `NodeId` the press-to-arm
     /// gesture resolved to (`None` on a miss). Focuses `clicked` if it
-    /// names a live, enabled `TextField`; otherwise blurs whichever field
-    /// (if any) was focused — covering both "clicked empty space" and
-    /// "clicked some other control" the same way a real `<input>` loses
-    /// focus to a click anywhere else on the page. Returns whether the
-    /// tree's focus state actually changed (the caller's signal to
+    /// names a live, enabled `TextField` **or** `"textarea"` `Custom`
+    /// node (#581 — the same shared `focused_text_field` singleton, see
+    /// `AppTree::focus_text_field`'s own doc for why that's not a second,
+    /// textarea-specific slot); otherwise blurs whichever field (if any)
+    /// was focused — covering both "clicked empty space" and "clicked
+    /// some other control" the same way a real `<input>`/`<textarea>`
+    /// loses focus to a click anywhere else on the page. Returns whether
+    /// the tree's focus state actually changed (the caller's signal to
     /// rebuild + redraw).
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_text_field_focus_click(&mut self, clicked: Option<NodeId>) -> bool {
@@ -3322,10 +3325,12 @@ impl WgpuApp {
             return false;
         };
         let focusable = clicked.filter(|id| {
-            core.borrow()
-                .tree()
-                .get(*id)
-                .is_some_and(|node| matches!(&node.kind, NodeKind::TextField(f) if !f.disabled))
+            core.borrow().tree().get(*id).is_some_and(|node| {
+                matches!(&node.kind, NodeKind::TextField(f) if !f.disabled)
+                    || matches!(&node.kind, NodeKind::Custom { type_name, props }
+                        if type_name == "textarea"
+                            && !props.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false))
+            })
         });
         let newly_focused = focusable.is_some();
         let changed = {
@@ -3419,6 +3424,49 @@ impl WgpuApp {
             self.restart_caret_blink();
         }
         Some((node_id, caret))
+    }
+
+    /// Place a `"textarea"` node's caret at `cursor`'s resolved
+    /// line/column (#581) — the textarea counterpart of
+    /// [`WgpuApp::begin_text_field_drag`], but with no drag-selection
+    /// tracking of its own (documented v1 scope limit, see
+    /// `crate::components::textarea`'s own module doc): a click places
+    /// the caret; it never seeds a selection-extending drag the way a
+    /// `TextField` press does. Focus itself is handled separately, on
+    /// release, by [`WgpuApp::handle_text_field_focus_click`] (already
+    /// extended to admit an enabled `"textarea"` node) — this only moves
+    /// the caret, matching `begin_text_field_drag`'s own "#446: positions
+    /// its caret under the pointer immediately" contract.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn place_textarea_caret(
+        &mut self,
+        armed: Option<NodeId>,
+        cursor: crate::types::Point,
+    ) -> Option<NodeId> {
+        let core = self.core.as_ref()?;
+        let hit = {
+            let core_ref = core.borrow();
+            crate::pointer::textarea_caret_hit(
+                core_ref.tree(),
+                &self.hit_tests,
+                &self.theme,
+                armed,
+                cursor.x,
+                cursor.y,
+            )
+        };
+        let (node_id, caret) = hit?;
+        let changed = {
+            let mut core_mut = core.borrow_mut();
+            mikui_core::components::textarea::edit(core_mut.tree_mut(), node_id, |state| {
+                let text = state.text().to_string();
+                *state = mikui_core::headless::TextareaEditState::from_parts(text, caret, None);
+            })
+        };
+        if changed {
+            self.restart_caret_blink();
+        }
+        Some(node_id)
     }
 
     /// Standard double-click interval (#571) — the OS doesn't expose its
@@ -3629,10 +3677,20 @@ impl WgpuApp {
         // field still knows which one to keep focused — see
         // `text_field_click_gesture`'s own doc.
         self.text_field_click_gesture = text_field_hit;
+        // #581: a press landing on an enabled `"textarea"` node places
+        // its caret immediately, same reasoning as the `TextField` case
+        // above — but with no drag-selection/double-click tracking of
+        // its own (`place_textarea_caret`'s own doc), so there is
+        // nothing to seed into `text_field_click_gesture` here: an
+        // ordinary click's ambient press-then-release-on-the-same-node
+        // flow already focuses it on release
+        // (`handle_text_field_focus_click`, extended to admit this node
+        // kind) with no extra bookkeeping needed.
+        let textarea_hit = self.place_textarea_caret(armed, cursor);
         // #366: repaint the newly-armed button's `active_*` press
         // feedback immediately, rather than waiting for the eventual
         // release/action rebuild.
-        self.update_armed_node() || text_field_hit.is_some()
+        self.update_armed_node() || text_field_hit.is_some() || textarea_hit.is_some()
     }
 
     /// #446: while [`WgpuApp::text_field_drag`] holds a `(node, anchor)`
@@ -3945,6 +4003,95 @@ impl WgpuApp {
         // caret is visible right at the insertion point instead of
         // silently invisible for up to half a blink period purely because
         // of when the key happened to land.
+        self.restart_caret_blink();
+        true
+    }
+
+    /// Apply one key press to the focused `"textarea"` node, if any
+    /// (#581) — the textarea counterpart of
+    /// [`WgpuApp::apply_focused_text_field_key`], mirroring its exact
+    /// structure (same early-return shape, same Ctrl/Cmd-held-with-no-
+    /// shortcut no-op guard, same "declines and falls through to
+    /// `apply_key_to_scroll_area` for anything it doesn't handle"
+    /// contract) over [`mikui_core::headless::TextareaEditState`] instead
+    /// of [`crate::text_edit::TextEditState`]. Two differences: `ArrowUp`/
+    /// `ArrowDown` move between explicit lines (`TextareaEditState::
+    /// move_up`/`move_down`'s own sticky-column behavior — this is why
+    /// the write-back goes through `mikui_core::components::
+    /// textarea::edit`, which round-trips `preferred_column`, not a
+    /// hand-rolled direct prop write), and `Enter` inserts a line break
+    /// rather than falling through as an unhandled control character.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_textarea_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        text: Option<&str>,
+    ) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(id) = core.borrow().tree().focused_text_field() else {
+            return false;
+        };
+        let Some((value, caret, anchor, preferred_column)) = ({
+            let core_ref = core.borrow();
+            core_ref.tree().get(id).and_then(|node| match &node.kind {
+                mikui_runtime::NodeKind::Custom { type_name, props } if type_name == "textarea" => {
+                    let disabled = props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    if disabled {
+                        return None;
+                    }
+                    let value = props
+                        .get("value")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let anchor = props
+                        .get("anchor")
+                        .and_then(|v| v.as_u64())
+                        .map(|v| v as usize);
+                    let preferred_column = props
+                        .get("preferred_column")
+                        .and_then(|v| v.as_u64())
+                        .map(|v| v as usize);
+                    Some((value, caret, anchor, preferred_column))
+                }
+                _ => None,
+            })
+        }) else {
+            return false;
+        };
+
+        let mut state = mikui_core::headless::TextareaEditState::from_parts(value, caret, anchor)
+            .with_preferred_column(preferred_column);
+        let extend = self.shift_held;
+        match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowLeft) => state.move_left(extend),
+            PhysicalKey::Code(KeyCode::ArrowRight) => state.move_right(extend),
+            PhysicalKey::Code(KeyCode::ArrowUp) => state.move_up(extend),
+            PhysicalKey::Code(KeyCode::ArrowDown) => state.move_down(extend),
+            PhysicalKey::Code(KeyCode::Home) => state.move_home(extend),
+            PhysicalKey::Code(KeyCode::End) => state.move_end(extend),
+            PhysicalKey::Code(KeyCode::Backspace) => state.backspace(),
+            PhysicalKey::Code(KeyCode::Delete) => state.delete(),
+            PhysicalKey::Code(KeyCode::Enter) => state.insert_newline(),
+            PhysicalKey::Code(KeyCode::KeyA) if self.ctrl_held => state.select_all(),
+            _ if self.ctrl_held || self.cmd_held => return false,
+            _ => match text {
+                Some(text) if !text.is_empty() && !text.chars().any(|c| c.is_control()) => {
+                    state.insert_str(text)
+                }
+                _ => return false,
+            },
+        }
+
+        mikui_core::components::textarea::edit(core.borrow_mut().tree_mut(), id, |s| {
+            *s = state;
+        });
         self.restart_caret_blink();
         true
     }
@@ -4742,9 +4889,16 @@ impl ApplicationHandler for WgpuApp {
                     // #335: only try scroll-area keys once the focused
                     // `TextField` path (if any) has already declined this
                     // key — Home/End stay the field's own caret-move keys
-                    // while one is focused.
+                    // while one is focused. #581: a focused `"textarea"`
+                    // gets the same priority, via a sibling check — the
+                    // two can never both be focused at once (one shared
+                    // singleton, see `AppTree::focus_text_field`'s own
+                    // doc), so at most one of the two calls below ever
+                    // actually does anything.
                     let changed = self
                         .apply_focused_text_field_key(event.physical_key, event.text.as_deref())
+                        || self
+                            .apply_focused_textarea_key(event.physical_key, event.text.as_deref())
                         || self.apply_key_to_scroll_area(event.physical_key);
                     if changed {
                         self.rebuild_scene_from_tree();
@@ -10148,6 +10302,213 @@ mod tests {
         };
         assert_eq!(f.caret, "hello world".len());
         assert_eq!(f.anchor, Some(0));
+    }
+
+    // ---- #581: native `Textarea` click-to-focus / click-to-caret /
+    // keyboard editing ----
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn textarea_node(app: &WgpuApp) -> NodeId {
+        let core = app.core.as_ref().expect("app built with_app_tree");
+        let core_ref = core.borrow();
+        let root = core_ref.tree().get(core_ref.tree().root()).unwrap();
+        root.children[0]
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn textarea_value(app: &WgpuApp, id: NodeId) -> String {
+        let core = app.core.as_ref().unwrap();
+        let core_ref = core.borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom textarea node")
+        };
+        props
+            .get("value")
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .to_string()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn textarea_caret(app: &WgpuApp, id: NodeId) -> usize {
+        let core = app.core.as_ref().unwrap();
+        let core_ref = core.borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom textarea node")
+        };
+        props.get("caret").and_then(|v| v.as_u64()).unwrap() as usize
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_an_enabled_textarea_focuses_it_like_a_text_field() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = textarea_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the textarea is hit-testable once rebuilt")
+            .rect;
+        let press = crate::types::Point::new(field_rect.origin.x + 5.0, field_rect.origin.y + 5.0);
+
+        let armed = app.pointer.on_press(&app.hit_tests, press);
+        assert!(app.handle_text_field_focus_click(armed));
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(core_ref.tree().focused_text_field(), Some(field));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_disabled_textarea_does_not_focus_it() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("hi").disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = textarea_node(&app);
+
+        assert!(!app.handle_text_field_focus_click(Some(field)));
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(core_ref.tree().focused_text_field(), None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_a_textarea_positions_the_caret_under_the_click() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("abcd\nxy\nefgh"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = textarea_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the textarea is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        let line_height = app
+            .theme
+            .input(true)
+            .text_style
+            .line_height_px
+            .max(app.theme.input(true).text_style.font_size_px);
+
+        // A click on line 2 ("xy"), at its own text origin, resolves to
+        // byte offset 5 ("abcd\n".len()) — line 0's own 5 bytes
+        // (including its newline) plus column 0 of line 1.
+        let cursor =
+            crate::types::Point::new(text_rect.origin.x, text_rect.origin.y + line_height + 1.0);
+        let hit = app.place_textarea_caret(Some(field), cursor);
+        assert_eq!(hit, Some(field));
+        assert_eq!(textarea_caret(&app, field), 5);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_a_disabled_textarea_does_not_place_a_caret() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("hi").disabled(true));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = textarea_node(&app);
+
+        assert_eq!(
+            app.place_textarea_caret(Some(field), crate::types::Point::new(0.0, 0.0)),
+            None
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn typing_into_a_focused_textarea_inserts_at_the_caret() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new(""));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = textarea_node(&app);
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .focus_text_field(field);
+
+        assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")));
+        assert_eq!(textarea_value(&app, field), "a");
+        assert_eq!(textarea_caret(&app, field), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn enter_inserts_a_newline_in_a_focused_textarea_instead_of_being_swallowed() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = textarea_node(&app);
+        {
+            let core = app.core.as_ref().unwrap();
+            let mut core_mut = core.borrow_mut();
+            core_mut.tree_mut().focus_text_field(field);
+            mikui_core::components::textarea::edit(core_mut.tree_mut(), field, |state| {
+                *state = mikui_core::headless::TextareaEditState::from_parts("ab", 2, None);
+            });
+        }
+
+        assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::Enter), None));
+        assert_eq!(textarea_value(&app, field), "ab\n");
+        assert_eq!(textarea_caret(&app, field), 3);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arrow_up_down_move_between_lines_in_a_focused_textarea() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("abcd\nxy\nefgh"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = textarea_node(&app);
+        {
+            let core = app.core.as_ref().unwrap();
+            let mut core_mut = core.borrow_mut();
+            core_mut.tree_mut().focus_text_field(field);
+            mikui_core::components::textarea::edit(core_mut.tree_mut(), field, |state| {
+                *state =
+                    mikui_core::headless::TextareaEditState::from_parts("abcd\nxy\nefgh", 3, None);
+            });
+        }
+
+        assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::ArrowDown), None));
+        // Line 1 ("xy") is shorter than column 3, so the caret clamps to
+        // its own end (byte 7) while remembering the original column.
+        assert_eq!(textarea_caret(&app, field), 7);
+
+        assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::ArrowDown), None));
+        // Back on a long-enough line, the remembered column (3) wins.
+        assert_eq!(textarea_caret(&app, field), 11);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_key_with_nothing_focused_is_a_no_op() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        assert!(!app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")));
     }
 
     // ---- #571: double-click to select word ----
