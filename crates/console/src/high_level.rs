@@ -10,14 +10,15 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
     style::{Color, StyledContent, Stylize},
 };
+use mikui_core::components::command::CommandKey;
 use mikui_core::components::{Component, InputOtpKey};
 use mikui_core::headless::TextEditState;
 use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleInputOtp, ConsoleSegmentedSelect, ConsoleSlider,
-    ConsoleToggle, Line, ScrollWindow, Selectable,
+    walk_tree, ConsoleBadgeVariant, ConsoleCommandQuery, ConsoleInputOtp, ConsoleSegmentedSelect,
+    ConsoleSlider, ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -167,6 +168,33 @@ impl Mikui {
                     kind: KeyEventKind::Release,
                     ..
                 }) => continue,
+                // #582: a `CommandQuery` row in edit mode takes Up/Down
+                // *and* Enter for its own list-navigation purposes
+                // (move/confirm the highlighted item, not the global
+                // cursor/leave-edit-mode those keys mean everywhere
+                // else) — checked first, same reason the `InputOtp` arm
+                // below is, so it doesn't fall into `TextField`'s
+                // generic branch, whose Up/Down/Enter all mean something
+                // else entirely.
+                Event::Key(KeyEvent { code, .. })
+                    if self.editing
+                        && matches!(
+                            self.selectables.get(self.app.selected_index()),
+                            Some(Selectable::CommandQuery(_))
+                        ) =>
+                {
+                    match code {
+                        KeyCode::Esc => self.stop_editing(),
+                        KeyCode::Enter => self.confirm_command(),
+                        KeyCode::Up => self.move_command_highlight(-1),
+                        KeyCode::Down => self.move_command_highlight(1),
+                        KeyCode::Backspace => {
+                            self.edit_selected_command_query(CommandKey::Backspace)
+                        }
+                        KeyCode::Char(c) => self.edit_selected_command_query(CommandKey::Insert(c)),
+                        _ => {}
+                    }
+                }
                 // #582: an `InputOtp` row in edit mode takes its own,
                 // narrower key set (just Backspace/Char — no mid-string
                 // caret, no Delete/Home/End, see `mikui_core::components::
@@ -279,6 +307,9 @@ impl Mikui {
                 self.editing = true;
             }
             Some(Selectable::InputOtp(otp)) if !otp.disabled => {
+                self.editing = true;
+            }
+            Some(Selectable::CommandQuery(query)) if !query.disabled => {
                 self.editing = true;
             }
             _ => self.activate_selected(),
@@ -498,6 +529,65 @@ impl Mikui {
         }
         let node = otp.node;
         let outcome = mikui_core::components::input_otp::apply_key(self.core.tree_mut(), node, key);
+        if let Some(Some(action_id)) = outcome {
+            let mut ctx = self.core.tree().actions().fire(action_id);
+            if ctx.is_dirty() {
+                self.core.tree_mut().mark_dirty();
+            }
+            ctx.drain_emitted();
+        }
+        self.build_layout();
+    }
+
+    /// Mirrors [`Self::edit_selected_input_otp`]'s own shape: defensive
+    /// guard, delegate to the core function, fire any returned action,
+    /// rebuild. `mikui_core::components::command::apply_query_key` never
+    /// returns an action itself (only `confirm_command`'s `Enter` does),
+    /// so there's nothing to fire here, just a changed-or-not signal to
+    /// rebuild on.
+    fn edit_selected_command_query(&mut self, key: CommandKey) {
+        let Some(Selectable::CommandQuery(query)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if query.disabled {
+            return;
+        }
+        let node = query.node;
+        mikui_core::components::command::apply_query_key(self.core.tree_mut(), node, key);
+        self.build_layout();
+    }
+
+    /// Move the highlighted item among a `Command`'s own sibling
+    /// `Button` rows — `Up`/`Down` while editing a `CommandQuery` row,
+    /// not the console's own global selection cursor (see
+    /// [`ConsoleCommandQuery`]'s own doc for why).
+    fn move_command_highlight(&mut self, delta: i32) {
+        let Some(Selectable::CommandQuery(query)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if query.disabled {
+            return;
+        }
+        let node = query.node;
+        mikui_core::components::command::move_highlight(self.core.tree_mut(), node, delta);
+        self.build_layout();
+    }
+
+    /// `Enter` while editing a `CommandQuery` row — confirms the
+    /// currently-highlighted item instead of leaving edit mode (see
+    /// [`ConsoleCommandQuery`]'s own doc for why).
+    fn confirm_command(&mut self) {
+        let Some(Selectable::CommandQuery(query)) = self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if query.disabled {
+            return;
+        }
+        let node = query.node;
+        let outcome = mikui_core::components::command::confirm_highlighted(self.core.tree(), node);
         if let Some(Some(action_id)) = outcome {
             let mut ctx = self.core.tree().actions().fire(action_id);
             if ctx.is_dirty() {
@@ -821,6 +911,21 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::CommandQuery(index) => {
+                    if let Some(Selectable::CommandQuery(query)) = self.selectables.get(*index) {
+                        let is_selected = self.app.selected_index() == *index;
+                        let is_editing = is_selected && editing;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                command_query_styled_content(query, is_selected, is_editing),
+                                query.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
             }
         }
 
@@ -1003,6 +1108,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::SegmentedSelect(_)
         | Line::ScrollIndicator { .. }
         | Line::InputOtp(_)
+        | Line::CommandQuery(_)
         | Line::Dimmed(_) => None,
     }
 }
@@ -1427,6 +1533,45 @@ fn input_otp_styled_content(
     let text = format!("[{slots}]");
 
     if otp.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_editing {
+        return text.black().on_white().bold();
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// Mirrors [`input_otp_styled_content`]'s own shape — a `[query...]`
+/// box with a block cursor at the end of the typed text while editing,
+/// the placeholder shown dimmed when `query` is empty and not editing.
+fn command_query_styled_content(
+    query: &ConsoleCommandQuery,
+    is_selected: bool,
+    is_editing: bool,
+) -> StyledContent<String> {
+    const CURSOR: &str = "\u{2588}";
+    let shown = if query.query.is_empty() && !is_editing {
+        query.placeholder.as_str()
+    } else {
+        query.query.as_str()
+    };
+    let text = if is_editing {
+        format!("[{shown}{CURSOR}]")
+    } else {
+        format!("[{shown}]")
+    };
+
+    if query.disabled {
         return if is_selected {
             text.dark_grey().underlined()
         } else {
@@ -2083,6 +2228,72 @@ mod tests {
         app.build_layout();
 
         app.edit_selected_input_otp(InputOtpKey::Insert('1'));
+        assert!(matches!(app.selectables[0], Selectable::Button(_)));
+    }
+
+    #[test]
+    fn edit_selected_command_query_filters_as_it_types() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        app.build_layout();
+
+        app.edit_selected_command_query(CommandKey::Insert('b'));
+
+        let visible: Vec<&str> = app
+            .selectables
+            .iter()
+            .filter_map(|s| match s {
+                Selectable::Button(b) if !b.dimmed => Some(b.label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(visible, vec!["Banana"]);
+    }
+
+    #[test]
+    fn move_command_highlight_then_confirm_activates_the_second_item() {
+        let picked = Rc::new(RefCell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana")
+                .on_select(move |index| *picked_in.borrow_mut() = Some(index)),
+        );
+        app.build_layout();
+
+        app.move_command_highlight(1);
+        app.confirm_command();
+
+        assert_eq!(*picked.borrow(), Some(1));
+    }
+
+    #[test]
+    fn enter_on_a_command_query_row_starts_editing_and_esc_ends_it() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Command::new().item("Apple"));
+        app.build_layout();
+        assert!(!app.editing);
+
+        app.handle_enter();
+        assert!(app.editing);
+
+        app.stop_editing();
+        assert!(!app.editing);
+    }
+
+    #[test]
+    fn edit_selected_command_query_moving_the_selection_away_rejects_a_stray_keystroke() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Button::new("Save").on_press(|| {}));
+        app.build_layout();
+
+        app.edit_selected_command_query(CommandKey::Insert('a'));
         assert!(matches!(app.selectables[0], Selectable::Button(_)));
     }
 

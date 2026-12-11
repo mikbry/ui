@@ -324,6 +324,12 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "input_otp" => {
             render_input_otp(node, id, props, document, owner)?
         }
+        // `"command_query"` (#582) is special-cased for the same
+        // `id`/`owner` reason `"toggle"`/`"slider"`/`"input_otp"` above
+        // are.
+        NodeKind::Custom { type_name, props } if type_name == "command_query" => {
+            render_command_query(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -1487,6 +1493,155 @@ fn set_active_input_otp_slot(slots: &[Element], filled_count: usize) {
             let _ = class_list.remove_1("input-otp-slot-active");
         }
     }
+}
+
+/// Reflect `leaf_id`'s current sibling visibility (as [`mikui_core::
+/// components::command`]'s `refilter` last left it, via `AppTree::
+/// set_class`) onto the real DOM, position-matched against `leaf_
+/// element`'s own siblings in the already-rendered `<div>` `render_node`
+/// built for the `Command`'s `View` wrapper.
+///
+/// `mikui-web`'s DOM mode never gives *any* node's `hidden` class a CSS
+/// effect (`crates/web/styles.css` has no `.hidden` rule at all — unlike
+/// `mikui-wgpu`'s walker/`mikui-console`'s own `walk_children`, which
+/// both read `node.resolved.hidden` directly off the tree every walk);
+/// only `mikui-web`'s *other* render path, the WebGPU `canvas` mode, gets
+/// it for free, because that one *is* `mikui-wgpu`'s walker under the
+/// hood. So unlike `sync_input_otp`'s read-the-tree-back approach, this
+/// sets `style.display` on each sibling DOM element directly rather than
+/// relying on a tree-side class write alone to do anything visible here
+/// — a scope decision this PR makes for `Command`'s own siblings only, not
+/// a general fix for DOM mode's `hidden`/`hidden sm:block` gap.
+fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Element) {
+    let Some(wrapper_id) = tree.get(leaf_id).and_then(|n| n.parent) else {
+        return;
+    };
+    let Some(wrapper_children) = tree.get(wrapper_id).map(|n| n.children.clone()) else {
+        return;
+    };
+    let Some(wrapper_element) = leaf_element.parent_element() else {
+        return;
+    };
+    let dom_children = wrapper_element.children();
+    for (index, child_id) in wrapper_children.iter().enumerate() {
+        if *child_id == leaf_id {
+            continue;
+        }
+        let Some(node) = tree.get(*child_id) else {
+            continue;
+        };
+        let Some(dom_child) = dom_children.item(index as u32) else {
+            continue;
+        };
+        let Ok(dom_child) = dom_child.dyn_into::<web_sys::HtmlElement>() else {
+            continue;
+        };
+        let _ = dom_child
+            .style()
+            .set_property("display", if node.resolved.hidden { "none" } else { "" });
+    }
+}
+
+fn render_command_query(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    let query = props.get("query").and_then(|v| v.as_str()).unwrap_or("");
+    let placeholder = props
+        .get("placeholder")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let input = document
+        .create_element("input")?
+        .dyn_into::<web_sys::HtmlInputElement>()?;
+    input.set_type("text");
+    input.set_value(query);
+    input.set_placeholder(placeholder);
+    input.set_disabled(disabled);
+    if !node.class.raw().is_empty() {
+        input.set_class_name(node.class.raw());
+    }
+
+    if !disabled {
+        let node_index = id.index();
+        let node_generation = id.generation();
+
+        let owner_for_input = Rc::clone(owner);
+        let oninput = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let Some(target) = event.target() else {
+                return;
+            };
+            let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() else {
+                return;
+            };
+            let id = NodeId::from_raw(node_index, node_generation);
+            let raw_query = input.value();
+            if !mikui_core::components::command::set_query(
+                &mut owner_for_input.borrow_mut(),
+                id,
+                &raw_query,
+            ) {
+                return;
+            }
+            sync_command_visibility(&owner_for_input.borrow(), id, &input);
+        }) as Box<dyn FnMut(_)>);
+        input.set_oninput(Some(oninput.as_ref().unchecked_ref()));
+        oninput.forget();
+
+        // `ArrowUp`/`ArrowDown` move the highlighted item instead of the
+        // native caret (same `preventDefault` convention `render_slider`'s
+        // own `onkeydown` uses); `Enter` confirms it — neither has a
+        // browser-native `<input>` behavior worth keeping, unlike every
+        // other key (`Left`/`Right`/`Home`/`End`/`Backspace`/typing),
+        // which the real `<input>` already handles for free.
+        let owner_for_keydown = Rc::clone(owner);
+        let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            let id = NodeId::from_raw(node_index, node_generation);
+            match event.key().as_str() {
+                "ArrowUp" => {
+                    mikui_core::components::command::move_highlight(
+                        &mut owner_for_keydown.borrow_mut(),
+                        id,
+                        -1,
+                    );
+                }
+                "ArrowDown" => {
+                    mikui_core::components::command::move_highlight(
+                        &mut owner_for_keydown.borrow_mut(),
+                        id,
+                        1,
+                    );
+                }
+                "Enter" => {
+                    let action = {
+                        let tree = owner_for_keydown.borrow();
+                        mikui_core::components::command::confirm_highlighted(&tree, id)
+                    };
+                    if let Some(Some(action)) = action {
+                        let mut ctx = owner_for_keydown.borrow().actions().fire(action);
+                        if ctx.is_dirty() {
+                            owner_for_keydown.borrow_mut().mark_dirty();
+                        }
+                        ctx.drain_emitted();
+                    }
+                }
+                _ => return,
+            }
+            event.prevent_default();
+        }) as Box<dyn FnMut(_)>);
+        input.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
+        onkeydown.forget();
+    }
+
+    Ok(input.into())
 }
 
 fn render_input_otp(

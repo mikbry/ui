@@ -46,6 +46,7 @@ pub mod breadcrumb;
 pub mod button;
 pub mod card;
 pub mod collapsible;
+pub mod command;
 pub mod image;
 pub mod input_otp;
 pub mod menu_list;
@@ -67,6 +68,7 @@ pub use breadcrumb::*;
 pub use button::*;
 pub use card::*;
 pub use collapsible::*;
+pub use command::*;
 pub use image::*;
 pub use input_otp::*;
 pub use menu_list::*;
@@ -163,6 +165,7 @@ impl LoweringRegistry {
         reg.register::<Accordion>();
         reg.register::<Pagination>();
         reg.register::<InputOtp>();
+        reg.register::<Command>();
         reg
     }
 

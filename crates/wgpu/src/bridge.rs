@@ -291,6 +291,7 @@ impl WgpuRendererRegistry {
         registry.register(builtins::SkeletonRenderer);
         registry.register(builtins::BreadcrumbRenderer);
         registry.register(builtins::InputOtpRenderer);
+        registry.register(builtins::CommandQueryRenderer);
         registry
     }
 
@@ -635,6 +636,124 @@ pub mod builtins {
                 rounded_clip: None,
             });
             ctx.cursor_y = (y + slot_size).max(ctx.cursor_y);
+            Ok(WgpuRenderOutcome::ChildrenHandled)
+        }
+    }
+
+    /// Built-in `Command`'s query-box renderer (#582, `type_name =
+    /// "command_query"`). Paints with the *exact* chrome/font a real
+    /// `TextField` does — `resolve_text_field_style`/
+    /// `text_field_editable` are the same calls `render_text_field`'s
+    /// own built-in path makes, just fed this node's own `props` instead
+    /// of a `TextFieldProps` — so a `Command`'s query box is
+    /// indistinguishable from a real text field even though it's a
+    /// `Custom` leaf underneath. Props:
+    ///
+    /// - `query` (string) — the text typed so far
+    /// - `placeholder` (string, optional)
+    /// - `disabled` (bool, optional)
+    /// - `caret`/`anchor` — caret/selection byte offsets into `query`;
+    ///   see [`mikui_core::components::command::apply_query_key`]'s own
+    ///   doc for why only the native `mikui-wgpu`/`mikui-console` paths
+    ///   read these (a real `<input>`'s own caret is authoritative on
+    ///   `mikui-web`).
+    pub struct CommandQueryRenderer;
+
+    impl WgpuRenderable for CommandQueryRenderer {
+        fn type_name(&self) -> &str {
+            "command_query"
+        }
+
+        fn render(
+            &self,
+            node: &Node,
+            props: &serde_json::Value,
+            ctx: &mut WgpuRenderCtx<'_>,
+        ) -> Result<WgpuRenderOutcome, MikuiError> {
+            let query = props.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let anchor = props
+                .get("anchor")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let width = ctx.resolved_size.map(|s| s.width).unwrap_or(240.0);
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .unwrap_or(ctx.theme.tokens.spacing.input_height);
+            let x = props
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.content_x);
+            let y = props
+                .get("y")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .unwrap_or(ctx.cursor_y);
+            let rect = Rect::new(Point::new(x, y), Size::new(width, height));
+
+            let focused = !disabled && ctx.focused_node == Some(node.id);
+            let style = crate::walker::resolve_text_field_style(
+                ctx.theme,
+                crate::walker::TextFieldStyleInput {
+                    resolved: &node.resolved,
+                    invalid: false,
+                    disabled,
+                    focused,
+                    viewport_width: ctx.viewport_width,
+                    blend_space: ctx.blend_space,
+                    backdrop: ctx.current_background,
+                    focus_ring_fade_delta: 1.0,
+                },
+            );
+            let state = crate::text_edit::TextEditState::from_parts(query, caret, anchor);
+            let show_caret = focused && ctx.caret_visible;
+            crate::components::text_field_editable(
+                ctx.scene,
+                rect,
+                &state,
+                style,
+                ctx.text_system,
+                ctx.slug_font_id.unwrap_or(mikui_text::FontId::BITMAP),
+                show_caret,
+            );
+            if query.is_empty() {
+                let placeholder = props
+                    .get("placeholder")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !placeholder.is_empty() {
+                    let placeholder_color =
+                        crate::walker::resolve_text_field_placeholder_color(ctx.theme, disabled);
+                    let text_rect = rect.inset(style.padding);
+                    crate::components::label(
+                        ctx.scene,
+                        text_rect,
+                        placeholder,
+                        crate::types::TextStyle {
+                            align: crate::types::TextAlign::Start,
+                            color: placeholder_color,
+                            ..style.text_style
+                        },
+                    );
+                }
+            }
+
+            ctx.hits.push(HitTestEntry {
+                node: node.id,
+                rect,
+                action: None,
+                disabled,
+                corner_radii: CornerRadii::all(style.corner_radius),
+                clip_rect: None,
+                value_rect: None,
+            });
+            ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
         }
     }

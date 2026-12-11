@@ -212,6 +212,33 @@ pub struct ConsoleInputOtp {
     pub dimmed: bool,
 }
 
+/// Console-side projection of a `Command`'s query box — the
+/// `"command_query"` `NodeKind::Custom` node, same shape [`ConsoleInputOtp`]
+/// above is (`node` for write-back, Enter toggles typed-input edit mode,
+/// no precomputed `on_activate()`). Unlike `InputOtp`, Up/Down *also*
+/// work while editing — they move the highlighted item among `Command`'s
+/// own sibling `Button` rows (`mikui_core::components::command::
+/// move_highlight`), not the console's own global row cursor — and Enter
+/// confirms that highlighted item (`confirm_highlighted`) rather than
+/// just leaving edit mode, since a `Command` is a list first, a text
+/// field second (same reasoning `WgpuApp::apply_focused_command_key`'s
+/// own doc gives). The item `Button`/empty-state `Text` rows this filters
+/// are ordinary sibling `Selectable`s elsewhere in this same cursor space
+/// — `mikui_core::components::command::refilter`'s `AppTree::set_class`
+/// writes are what makes `walk_children`'s own `node.resolved.hidden`
+/// check (#582 review: it didn't honor `hidden` at all before this) skip
+/// a filtered-out one on the very next re-walk, no separate console-side
+/// visibility plumbing needed.
+#[derive(Clone, Debug)]
+pub struct ConsoleCommandQuery {
+    pub node: NodeId,
+    pub query: String,
+    pub placeholder: String,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -285,6 +312,7 @@ pub enum Selectable {
     Slider(ConsoleSlider),
     SegmentedSelect(ConsoleSegmentedSelect),
     InputOtp(ConsoleInputOtp),
+    CommandQuery(ConsoleCommandQuery),
 }
 
 impl Selectable {
@@ -309,6 +337,7 @@ impl Selectable {
             Selectable::Slider(_) => None,
             Selectable::SegmentedSelect(_) => None,
             Selectable::InputOtp(_) => None,
+            Selectable::CommandQuery(_) => None,
         }
     }
 
@@ -325,6 +354,7 @@ impl Selectable {
                 .map(String::as_str)
                 .unwrap_or(""),
             Selectable::InputOtp(otp) => &otp.value,
+            Selectable::CommandQuery(query) => &query.query,
         }
     }
 
@@ -419,6 +449,12 @@ pub enum Line {
     /// [`Line::TextField`]'s does, rather than going through
     /// `activate_selected`.
     InputOtp(usize),
+    /// A `Command`'s query-box row (#582), referencing its
+    /// [`Selectable::CommandQuery`] in the same unified cursor space —
+    /// see that variant's own doc for why Up/Down work differently here
+    /// than any other row (move the highlighted item, not the global
+    /// cursor) while editing.
+    CommandQuery(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -766,6 +802,21 @@ fn walk_children(
         let Some(node) = tree.get(*child_id) else {
             continue;
         };
+        // #582: a `hidden`-classed node must be as absent here as it is
+        // from `mikui-layout`'s flow and `mikui-wgpu`'s own
+        // `walk_children` (`walker.rs`'s own `node.resolved.at_viewport(
+        // ...).hidden` check) — before this, `set_class(id, "hidden")`
+        // (Command's own live-filter mechanism, #582) hid an item on
+        // wgpu/web but left it a selectable `Line` here. Plain
+        // `node.resolved.hidden`, not `at_viewport`: a terminal has no
+        // real "viewport width" to resolve `sm:`/`md:` variants against,
+        // so only the unconditional `hidden` utility (no breakpoint
+        // prefix) is honored here — a bare `sm:hidden` with no base
+        // `hidden` stays visible in this backend, a deliberate, narrower
+        // scope than wgpu/web's own responsive behavior.
+        if node.resolved.hidden {
+            continue;
+        }
         let opacity = ancestor_opacity * node.transform.opacity;
         match &node.kind {
             NodeKind::View(_) => {
@@ -972,6 +1023,28 @@ fn walk_children(
                     dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::InputOtp(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "command_query" => {
+                let index = selectables.len();
+                selectables.push(Selectable::CommandQuery(ConsoleCommandQuery {
+                    node: *child_id,
+                    query: props
+                        .get("query")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    placeholder: props
+                        .get("placeholder")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                }));
+                layout.push(Line::CommandQuery(index));
             }
             NodeKind::Custom { type_name, props } if type_name == "alert" => {
                 push_alert_lines(props, layout, opacity);
@@ -1714,6 +1787,109 @@ mod tests {
     }
 
     #[test]
+    fn walk_tree_produces_a_command_query_selectable_plus_a_button_per_item() {
+        use mikui_core::components::Command;
+
+        let app = Mikui::new().child(Command::new().item("Apple").item("Banana"));
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        // query row + 2 item buttons (the empty-state `Text` stays
+        // `hidden` since both items match the empty query, so it never
+        // produces a `Selectable` or a `Line` at all).
+        assert_eq!(selectables.len(), 3);
+        assert!(matches!(
+            layout.as_slice(),
+            [Line::CommandQuery(0), Line::Button(1), Line::Button(2)]
+        ));
+        let Selectable::CommandQuery(query) = &selectables[0] else {
+            panic!("expected a CommandQuery selectable")
+        };
+        assert_eq!(query.query, "");
+        assert!(!query.disabled);
+        assert_eq!(
+            selectables[0].on_activate(),
+            None,
+            "a CommandQuery never has a precomputed action to fire"
+        );
+    }
+
+    #[test]
+    fn walk_tree_skips_a_commands_filtered_out_item_button() {
+        // #582: `mikui_core::components::command::set_query`'s own
+        // `AppTree::set_class` writes must actually make a filtered-out
+        // item disappear from this backend's selectable list too, not
+        // just `mikui-wgpu`'s/`mikui-layout`'s — this is the regression
+        // `walk_tree_skips_a_node_classed_hidden` above exists for,
+        // exercised through `Command`'s own real filter path instead of
+        // a bare `set_class` call.
+        use mikui_core::components::Command;
+
+        let mut app = Mikui::new().child(Command::new().item("Apple").item("Banana"));
+        let query_id = {
+            let wrapper = app.tree().get(app.tree().root()).unwrap().children[0];
+            app.tree().get(wrapper).unwrap().children[0]
+        };
+        mikui_core::components::command::set_query(app.tree_mut(), query_id, "an");
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        let labels: Vec<&str> = selectables
+            .iter()
+            .filter_map(|s| match s {
+                Selectable::Button(b) => Some(b.label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, vec!["Banana"]);
+    }
+
+    #[test]
+    fn walk_tree_skips_a_node_classed_hidden() {
+        // #582: `Command`'s own live-filter mechanism (and any future
+        // show/hide-in-place component) works by calling `AppTree::
+        // set_class(id, "hidden")` on a built-in node after construction
+        // — `mikui-layout`/`mikui-wgpu` already drop such a node from
+        // flow/paint/hit-testing (`walker.rs`'s own `node.resolved.
+        // at_viewport(...).hidden` check); this is the console-side half
+        // of that same contract.
+        let mut app = Mikui::new()
+            .child(Text::new("visible"))
+            .child(Text::new("hidden me"));
+        let hidden_id = app.tree().get(app.tree().root()).unwrap().children[1];
+        app.tree_mut().set_class(hidden_id, "hidden").unwrap();
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert!(selectables.is_empty());
+        assert_eq!(
+            layout,
+            vec![Line::Body("visible".to_string()), Line::Spacer]
+        );
+    }
+
+    #[test]
     fn walk_tree_produces_a_badge_line_with_no_selectable() {
         // #580: a badge is non-interactive — it must never add a
         // `Selectable`, same as `Line::Image`'s own stub.
@@ -2081,6 +2257,7 @@ mod tests {
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::InputOtp(_) => panic!("expected only menu items"),
+                Selectable::CommandQuery(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -2118,6 +2295,7 @@ mod tests {
                 Selectable::Slider(_) => panic!("expected only menu items"),
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::InputOtp(_) => panic!("expected only menu items"),
+                Selectable::CommandQuery(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

@@ -452,3 +452,26 @@
   border: none;
   padding: 0;
 }
+
+/* `Command` (#582): approximate, not a pixel-matched `TARGETS` entry
+   (same exemption the rest of this tier has — see `compare-computed-
+   styles.mjs`'s own opt-in list) — a bordered column, the query
+   `<input>` on top, its own `Button` item rows (already styled by their
+   own `.btn`-equivalent classes) stacked underneath. */
+.parity-command {
+  display: flex;
+  flex-direction: column;
+  width: 16rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.command-query {
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0.5rem 0.75rem;
+  font-size: var(--text-sm);
+  outline: none;
+}

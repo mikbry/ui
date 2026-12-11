@@ -644,6 +644,20 @@ pub fn input_otps(harness: bool) -> View {
         )
 }
 
+/// Command row (#582): three items, unfiltered.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn commands(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-command-row mt-6", harness))
+        .child(
+            Command::new()
+                .item("Apple")
+                .item("Banana")
+                .item("Cherry")
+                .class(harness_class("parity-command", harness)),
+        )
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -721,6 +735,7 @@ pub fn canvas_root(harness: bool) -> View {
         .child(accordions(harness))
         .child(paginations(harness))
         .child(input_otps(harness))
+        .child(commands(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -731,8 +746,8 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        accordions, alerts, avatars, badges, breadcrumbs, buttons, card, collapsibles, input_otps,
-        inputs, paginations, scroll_area, skeletons, sliders, toggle_groups, toggles,
+        accordions, alerts, avatars, badges, breadcrumbs, buttons, card, collapsibles, commands,
+        input_otps, inputs, paginations, scroll_area, skeletons, sliders, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -766,6 +781,7 @@ mod web {
             .child(accordions(true))
             .child(paginations(true))
             .child(input_otps(true))
+            .child(commands(true))
             .run()
     }
 }
@@ -1810,10 +1826,11 @@ mod tests {
         }
         assert_eq!(cards, 1, "exactly one Card node");
         assert_eq!(
-            button_count, 17,
+            button_count, 20,
             "card footer (2) + button row (4) + #582's collapsible (2) \
              and accordion (2) trigger buttons + pagination's 7 buttons \
-             (prev/next + 5 page numbers for page 5 of 20)"
+             (prev/next + 5 page numbers for page 5 of 20) + command's 3 \
+             item buttons (Apple/Banana/Cherry)"
         );
     }
 
@@ -2827,7 +2844,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 16] = [
+        let expectations: [(&str, RowParity); 17] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2847,6 +2864,7 @@ mod tests {
             ("accordion-row", RowParity::KnownGap(92.0)),
             ("pagination-row", RowParity::KnownGap(36.0)),
             ("input-otp-row", RowParity::KnownGap(40.0)),
+            ("command-row", RowParity::KnownGap(144.0)),
         ];
 
         assert_eq!(
@@ -2881,14 +2899,14 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1646.0).abs() < 0.5,
+            (natural_height - 1814.0).abs() < 0.5,
             "natural content height must reflect the post-#525-fix row \
              heights (966, see git history for that figure's own \
-             breakdown) plus #582's eight new rows: 8 * mt-6 margins \
-             (192) + their own heights (alert 136 + skeleton 44 + \
+             breakdown) plus #582's nine new rows: 9 * mt-6 margins \
+             (216) + their own heights (alert 136 + skeleton 44 + \
              breadcrumb 20 + avatar 20 + collapsible 100 + accordion 92 \
-             + pagination 36 + input-otp 40 = 488) = 1646, got \
-             {natural_height}"
+             + pagination 36 + input-otp 40 + command 144 = 632) = 1814, \
+             got {natural_height}"
         );
     }
 

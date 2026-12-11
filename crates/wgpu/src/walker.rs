@@ -1148,6 +1148,50 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 + length.saturating_sub(1) as f32 * crate::components::INPUT_OTP_SLOT_GAP_PX;
             return Measured::new(width, slot_size);
         }
+        if type_name == "command_query" {
+            // Mirrors `measure_text_field`'s own content-driven width:
+            // `CommandQueryRenderer::render` paints at the exact same
+            // `WgpuTheme::input_for_viewport` chrome/font a real
+            // `TextField` does (it's the same `InputStyle`/`
+            // text_field_editable` call), so measuring against anything
+            // else would reserve a box the paint pass then disagrees
+            // with.
+            let input_style = self.theme.input_for_viewport(false, self.viewport_width);
+            let height = self.theme.tokens.spacing.input_height;
+            let text_style = input_style.text_style;
+            let query = props.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let placeholder = props
+                .get("placeholder")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let query_width = self
+                .measure_sized_text(
+                    query,
+                    text_style.font_size_px,
+                    text_style.line_height_px,
+                    TextAlign::Start,
+                    None,
+                    crate::types::FontWeight::Regular,
+                )
+                .size
+                .width;
+            let placeholder_width = self
+                .measure_sized_text(
+                    placeholder,
+                    text_style.font_size_px,
+                    text_style.line_height_px,
+                    TextAlign::Start,
+                    None,
+                    crate::types::FontWeight::Regular,
+                )
+                .size
+                .width;
+            let content_width = query_width.max(placeholder_width).max(160.0);
+            return Measured::new(
+                content_width + input_style.padding.left + input_style.padding.right,
+                height,
+            );
+        }
         let (default_width, default_height) = match type_name {
             "badge" => (80.0, 22.0),
             "alert" => (320.0, 60.0),
@@ -1214,6 +1258,16 @@ fn custom_is_overlay(type_name: &str, props: &serde_json::Value) -> bool {
             .unwrap_or(false),
         _ => false,
     }
+}
+
+/// Whether a `Custom` node type gets its own [`NodeLayout`] entry (#582)
+/// — the allow-list [`WalkOutput::layouts`]'s own render-dispatch arm
+/// consults, kept as one place rather than a scattered `== "..."` check
+/// per type: `"input_otp"`/`"command_query"` both need Tab order
+/// (`WgpuApp::focus_order`'s own `walked` set is built from this list),
+/// every other `Custom` type still gets none.
+fn custom_needs_node_layout(type_name: &str) -> bool {
+    matches!(type_name, "input_otp" | "command_query")
 }
 
 /// Converts a backend-neutral [`mikui_layout::Rect`] into this crate's own
@@ -1946,18 +2000,18 @@ fn walk_node_dispatch(
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
             stats.saw_custom = true;
-            // #582: `"input_otp"` is the first `Custom` type that needs a
-            // real `NodeLayout` entry — `WgpuApp::focus_order`'s `visit`
-            // only treats a node as focusable once it has one (the same
-            // gate `Button`/`TextField`/`ScrollArea` clear via their own
-            // dedicated `render_*` calls above). Every other `Custom` type
-            // still records none, per this struct's own doc comment
-            // ("`Custom`-node renderers may push their own `NodeLayout`
-            // entries... in a future sprint") — scoped to just the one
-            // type that actually needs Tab order today, rather than
-            // widening every existing Custom type's behavior along with
-            // it.
-            if type_name == "input_otp" {
+            // #582: `"input_otp"`/`"command_query"` are the first `Custom`
+            // types that need a real `NodeLayout` entry — `WgpuApp::
+            // focus_order`'s `visit` only treats a node as focusable once
+            // it has one (the same gate `Button`/`TextField`/
+            // `ScrollArea` clear via their own dedicated `render_*` calls
+            // above). Every other `Custom` type still records none, per
+            // this struct's own doc comment ("`Custom`-node renderers may
+            // push their own `NodeLayout` entries... in a future sprint")
+            // — `custom_needs_node_layout` keeps the allow-list in one
+            // place rather than one scattered `== "..."` check per type
+            // added here, going forward.
+            if custom_needs_node_layout(type_name) {
                 layouts.push(NodeLayout {
                     node: node.id,
                     rect: rect.unwrap_or_else(fallback_rect),

@@ -666,6 +666,17 @@ const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 /// (#445) — the one platform-specific step [`WgpuApp::update_cursor_icon`]
 /// needs around the otherwise backend-neutral `PointerCursor` both
 /// `mikui-wgpu` and `mikui-web` share.
+/// Whether a `Custom` node `type_name` can hold `self.focused_node` /
+/// Tab focus at all (#582) — one allow-list `is_focusable`/
+/// `sync_focused_node_on_click` both consult, rather than one scattered
+/// `== "..."` check per type added here going forward (mirrors
+/// `crate::walker`'s own `custom_needs_node_layout`, the sibling
+/// allow-list a focusable `Custom` type also needs to be in).
+#[cfg(not(target_arch = "wasm32"))]
+fn custom_is_focus_targetable(type_name: &str) -> bool {
+    matches!(type_name, "input_otp" | "command_query")
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn winit_cursor_icon(cursor: PointerCursor) -> CursorIcon {
     match cursor {
@@ -2557,15 +2568,17 @@ impl WgpuApp {
                 NodeKind::Button(b) => !b.disabled && b.on_press.is_some(),
                 NodeKind::TextField(f) => !f.disabled,
                 NodeKind::ScrollArea(_) => !node.children.is_empty(),
-                // #582: InputOtp is the first `Custom` node type to join
-                // Tab order at all — see `apply_focused_input_otp_key`'s
-                // own doc for why its keystrokes need a focused node to
-                // land on in the first place, the same reason `TextField`
-                // is in this match.
-                NodeKind::Custom { type_name, props } if type_name == "input_otp" => !props
-                    .get("disabled")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
+                // #582: `"input_otp"`/`"command_query"` are the first
+                // `Custom` node types to join Tab order at all — see
+                // `apply_focused_input_otp_key`'s own doc for why their
+                // keystrokes need a focused node to land on in the first
+                // place, the same reason `TextField` is in this match.
+                NodeKind::Custom { type_name, props } if custom_is_focus_targetable(type_name) => {
+                    !props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                }
                 _ => false,
             }
         }
@@ -3138,10 +3151,14 @@ impl WgpuApp {
                 .get(id)
                 .is_some_and(|node| match &node.kind {
                     NodeKind::TextField(f) => !f.disabled,
-                    NodeKind::Custom { type_name, props } if type_name == "input_otp" => !props
-                        .get("disabled")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
+                    NodeKind::Custom { type_name, props }
+                        if custom_is_focus_targetable(type_name) =>
+                    {
+                        !props
+                            .get("disabled")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false)
+                    }
                     _ => false,
                 })
         });
@@ -4109,6 +4126,82 @@ impl WgpuApp {
         true
     }
 
+    /// Keyboard dispatch for a focused `"command_query"` node (#582) —
+    /// widens [`Self::apply_focused_text_field_key`]'s own shape with
+    /// `ArrowUp`/`ArrowDown` (move the highlighted item, not the caret)
+    /// and `Enter` (confirm it), since a `Command` is a list first, a
+    /// text field second. Reads `self.focused_node` (the generic Tab
+    /// target `"input_otp"` already shares, not `tree.focused_text_
+    /// field()` — a `Command`'s query box is a `Custom` leaf, not a
+    /// `NodeKind::TextField`).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_command_key(&mut self, physical_key: PhysicalKey, text: Option<&str>) -> bool {
+        use mikui_core::components::command::CommandKey;
+
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let Some(id) = self.focused_node else {
+            return false;
+        };
+        let is_command_query = {
+            let core_ref = core.borrow();
+            matches!(
+                core_ref.tree().get(id).map(|n| &n.kind),
+                Some(NodeKind::Custom { type_name, .. }) if type_name == "command_query"
+            )
+        };
+        if !is_command_query {
+            return false;
+        }
+
+        if physical_key == PhysicalKey::Code(KeyCode::Enter) {
+            let core = Rc::clone(core);
+            let outcome =
+                mikui_core::components::command::confirm_highlighted(core.borrow().tree(), id);
+            let Some(action) = outcome else {
+                return false;
+            };
+            if let Some(action) = action {
+                self.fire_action_id(action);
+            }
+            return true;
+        }
+
+        let extend = self.shift_held;
+        let key = match physical_key {
+            PhysicalKey::Code(KeyCode::ArrowUp) => CommandKey::Up,
+            PhysicalKey::Code(KeyCode::ArrowDown) => CommandKey::Down,
+            PhysicalKey::Code(KeyCode::ArrowLeft) => CommandKey::MoveLeft(extend),
+            PhysicalKey::Code(KeyCode::ArrowRight) => CommandKey::MoveRight(extend),
+            PhysicalKey::Code(KeyCode::Home) => CommandKey::MoveHome(extend),
+            PhysicalKey::Code(KeyCode::End) => CommandKey::MoveEnd(extend),
+            PhysicalKey::Code(KeyCode::Backspace) => CommandKey::Backspace,
+            PhysicalKey::Code(KeyCode::Delete) => CommandKey::Delete,
+            PhysicalKey::Code(KeyCode::KeyA) if self.ctrl_held => CommandKey::SelectAll,
+            // #329, same guard as `apply_focused_text_field_key`'s own.
+            _ if self.ctrl_held || self.cmd_held => return false,
+            _ => match text {
+                Some(text) => {
+                    let mut chars = text.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(ch), None) if !ch.is_control() => CommandKey::Insert(ch),
+                        _ => return false,
+                    }
+                }
+                None => return false,
+            },
+        };
+
+        let core = Rc::clone(core);
+        let changed =
+            mikui_core::components::command::apply_query_key(core.borrow_mut().tree_mut(), id, key);
+        if changed == Some(true) {
+            self.restart_caret_blink();
+        }
+        changed.unwrap_or(false)
+    }
+
     /// Ctrl/Cmd+C's and +X's shared read-only half (#447): read the
     /// focused `TextField`'s selection via `TextEditState::copy`, same
     /// `from_parts`-on-the-node's-current-value shape as
@@ -4973,6 +5066,8 @@ impl ApplicationHandler for WgpuApp {
                     // while one is focused.
                     let changed = self
                         .apply_focused_input_otp_key(event.physical_key, event.text.as_deref())
+                        || self
+                            .apply_focused_command_key(event.physical_key, event.text.as_deref())
                         || self.apply_focused_text_field_key(
                             event.physical_key,
                             event.text.as_deref(),
@@ -11805,6 +11900,170 @@ mod tests {
             1,
             "on_complete must fire once the paste fills it"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn command_query_node(app: &WgpuApp) -> NodeId {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let id = core_ref
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "command_query"))
+            .expect("fixture must contain the command_query node")
+            .id;
+        id
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn command_joins_tab_order_when_enabled() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Command::new().item("Apple"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert_eq!(
+            app.focus_order().len(),
+            1,
+            "an enabled command's query box is focusable"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn disabled_command_is_excluded_from_tab_order() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .disabled(true),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        assert!(app.focus_order().is_empty());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn typing_into_a_focused_command_filters_its_items() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["query"], serde_json::json!("b"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn arrow_down_then_enter_activates_the_second_item() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::ArrowDown), None));
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None));
+
+        assert_eq!(picked.get(), Some(1));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn enter_on_the_default_highlight_activates_the_first_item() {
+        let picked = Rc::new(Cell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana")
+                .on_select(move |index| picked_in.set(Some(index))),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None));
+
+        assert_eq!(picked.get(), Some(0));
+    }
+
+    /// #329 regression, same guard `apply_focused_text_field_key` already
+    /// has: a Ctrl/Cmd-held key with no shortcut of its own for
+    /// `"command_query"` must be a no-op, not insert a stray character
+    /// from a platform's composed `text` for an app-level shortcut.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn apply_focused_command_key_ignores_a_ctrl_held_letter() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Command::new().item("Apple"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+        app.ctrl_held = true;
+
+        assert!(!app.apply_focused_command_key(PhysicalKey::Code(KeyCode::KeyB), Some("b")));
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::Custom { props, .. } = &core_ref.tree().get(id).unwrap().kind else {
+            panic!("expected a Custom node")
+        };
+        assert_eq!(props["query"], serde_json::json!(""));
+    }
+
+    /// #582 review: a click must be able to focus the query box, the
+    /// same regression `clicking_an_input_otp_focuses_it_for_keyboard_
+    /// input` proves for `"input_otp"` — real press/release, not a
+    /// direct `sync_focused_node_on_click` call, so this also proves the
+    /// query box's own `HitTestEntry` really arms under `PointerState::
+    /// on_press`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn clicking_a_command_query_box_focuses_it_for_keyboard_input() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Command::new().item("Apple"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let id = command_query_node(&app);
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == id)
+            .expect("CommandQueryRenderer must push its own hit-test entry");
+        let press = crate::types::Point::new(
+            hit.rect.origin.x + hit.rect.size.width / 2.0,
+            hit.rect.origin.y + hit.rect.size.height / 2.0,
+        );
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+
+        assert_eq!(app.focused_node, Some(id));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

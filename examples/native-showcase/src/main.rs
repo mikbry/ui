@@ -283,11 +283,11 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            16,
+            17,
             "canvas_root's own card + button row + input row + scroll area \
              + #580's badge/toggle/slider/toggle-group rows + #582's \
              alert/skeleton/breadcrumb/avatar/collapsible/accordion/\
-             pagination/input-otp rows"
+             pagination/input-otp/command rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -433,6 +433,24 @@ mod tests {
         assert!(
             matches!(&input_otp.kind, NodeKind::Custom { type_name, .. } if type_name == "input_otp"),
             "InputOtp lowers to a single input_otp Custom leaf"
+        );
+
+        // #582: unlike InputOtp, `Command` composes its own `View`
+        // wrapper (a `command_query` Custom leaf + one `Button` per item
+        // + a hidden empty-state `Text`) rather than lowering to a bare
+        // leaf itself — see `mikui_core::components::Command`'s own doc
+        // for why.
+        let command_row = app.tree().get(wrapper.children[16]).unwrap();
+        assert_eq!(command_row.children.len(), 1, "one Command in the row");
+        let command = app.tree().get(command_row.children[0]).unwrap();
+        assert_eq!(
+            command.children.len(),
+            5,
+            "query leaf + 3 item buttons (Apple/Banana/Cherry) + empty-state text"
+        );
+        assert!(
+            matches!(&app.tree().get(command.children[0]).unwrap().kind, NodeKind::Custom { type_name, .. } if type_name == "command_query"),
+            "Command's first child is its own command_query Custom leaf"
         );
     }
 }

@@ -33,6 +33,7 @@ web-sys = { workspace = true, features = [
     "KeyboardEventInit",
     "EventTarget",
     "DomTokenList",
+    "HtmlCollection",
     "CssStyleDeclaration",
     "Node",
     "console",
