@@ -284,6 +284,26 @@ pub struct ConsoleHoverCardTrigger {
     pub dimmed: bool,
 }
 
+/// Console-side projection of a `ContextMenu`'s trigger — the
+/// `"alert_dialog_trigger"` `NodeKind::Custom` node (#672 round 2).
+/// Same shape as [`ConsoleContextMenuTrigger`] — `open`/`highlighted`
+/// are read-time snapshots of live tree state, with the run loop's own
+/// "selected row is an open trigger" guard reading them straight from
+/// here, same reason that struct's own doc gives. `highlighted`
+/// identifies Cancel (`0`) or Action (`1`) — see `AlertDialog`'s own
+/// trigger-prop doc for why the console needs this at all when
+/// `mikui-wgpu` doesn't (no real per-`NodeId` Tab focus here).
+#[derive(Clone, Debug)]
+pub struct ConsoleAlertDialogTrigger {
+    pub node: NodeId,
+    pub label: String,
+    pub open: bool,
+    pub highlighted: usize,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -360,6 +380,7 @@ pub enum Selectable {
     CommandQuery(ConsoleCommandQuery),
     ContextMenuTrigger(ConsoleContextMenuTrigger),
     HoverCardTrigger(ConsoleHoverCardTrigger),
+    AlertDialogTrigger(ConsoleAlertDialogTrigger),
 }
 
 impl Selectable {
@@ -394,6 +415,9 @@ impl Selectable {
             // derived purely from selection (`sync_hover_cards`'s own
             // doc), not fired on Enter.
             Selectable::HoverCardTrigger(_) => None,
+            // Same reason as `ContextMenuTrigger` just above — `handle_
+            // enter`'s own dedicated match arm opens it instead.
+            Selectable::AlertDialogTrigger(_) => None,
         }
     }
 
@@ -413,6 +437,7 @@ impl Selectable {
             Selectable::CommandQuery(query) => &query.query,
             Selectable::ContextMenuTrigger(trigger) => &trigger.label,
             Selectable::HoverCardTrigger(trigger) => &trigger.label,
+            Selectable::AlertDialogTrigger(trigger) => &trigger.label,
         }
     }
 
@@ -450,8 +475,11 @@ impl Selectable {
             // `ConsoleCommandQuery` has no `scroll_area` field either,
             // same pre-existing gap as `InputOtp` above.
             Selectable::CommandQuery(_) => None,
-            // Neither does `ConsoleContextMenuTrigger`/`ConsoleHoverCardTrigger`.
-            Selectable::ContextMenuTrigger(_) | Selectable::HoverCardTrigger(_) => None,
+            // Neither does `ConsoleContextMenuTrigger`/`ConsoleHoverCardTrigger`/
+            // `ConsoleAlertDialogTrigger`.
+            Selectable::ContextMenuTrigger(_)
+            | Selectable::HoverCardTrigger(_)
+            | Selectable::AlertDialogTrigger(_) => None,
         }
     }
 
@@ -469,6 +497,7 @@ impl Selectable {
             Selectable::CommandQuery(query) => SelectableId::Node(query.node),
             Selectable::ContextMenuTrigger(trigger) => SelectableId::Node(trigger.node),
             Selectable::HoverCardTrigger(trigger) => SelectableId::Node(trigger.node),
+            Selectable::AlertDialogTrigger(trigger) => SelectableId::Node(trigger.node),
         }
     }
 }
@@ -542,6 +571,15 @@ pub enum Line {
     /// Up/Down/Enter/Esc branch needed, since `open` is derived purely
     /// from selection, never toggled by a keystroke on this row.
     HoverCardTrigger(usize),
+    /// An `AlertDialog`'s trigger row (#672 round 2), referencing its
+    /// [`Selectable::AlertDialogTrigger`] in the same unified cursor
+    /// space — same mechanism [`Line::ContextMenuTrigger`]'s own doc
+    /// describes (Up/Down/Enter/Esc work differently here than any
+    /// other row while `open`; its title/description `Text` rows and
+    /// Cancel/Action `Button` rows are ordinary siblings elsewhere in
+    /// this same flattened layout, pushed by this same `walk_children`
+    /// pass once the content `View` is no longer `hidden`).
+    AlertDialogTrigger(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -1168,6 +1206,28 @@ fn walk_children(
                     dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::HoverCardTrigger(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "alert_dialog_trigger" => {
+                let index = selectables.len();
+                selectables.push(Selectable::AlertDialogTrigger(ConsoleAlertDialogTrigger {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+                    highlighted: props
+                        .get("highlighted")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as usize,
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                }));
+                layout.push(Line::AlertDialogTrigger(index));
             }
             NodeKind::Custom { type_name, props } if type_name == "alert" => {
                 push_alert_lines(props, layout, opacity);
@@ -2383,6 +2443,7 @@ mod tests {
                 Selectable::CommandQuery(_) => panic!("expected only menu items"),
                 Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
                 Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
+                Selectable::AlertDialogTrigger(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -2423,6 +2484,7 @@ mod tests {
                 Selectable::CommandQuery(_) => panic!("expected only menu items"),
                 Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
                 Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
+                Selectable::AlertDialogTrigger(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

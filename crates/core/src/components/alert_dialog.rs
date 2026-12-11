@@ -163,6 +163,13 @@ impl LowerToTree for AlertDialog {
         let trigger_props = json!({
             "label": trigger_label,
             "open": false,
+            // `mikui-console`'s own equivalent of `mikui-wgpu`'s real
+            // Tab-focus trap between the two real `Button` nodes (#672
+            // round 2) — the console's cursor model has no per-`NodeId`
+            // Tab focus of its own (see `ContextMenu`'s own `highlighted`
+            // prop for the established precedent this mirrors); `0` =
+            // Cancel, `1` = Action. Unused by `mikui-wgpu`/`mikui-web`.
+            "highlighted": 0,
             "disabled": disabled,
         });
         tree.push_custom(
@@ -206,6 +213,7 @@ impl LowerToTree for AlertDialog {
 struct TriggerState {
     open: bool,
     disabled: bool,
+    highlighted: usize,
 }
 
 fn read_trigger_state(tree: &AppTree, id: NodeId) -> Option<TriggerState> {
@@ -222,6 +230,10 @@ fn read_trigger_state(tree: &AppTree, id: NodeId) -> Option<TriggerState> {
             .get("disabled")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        highlighted: props
+            .get("highlighted")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize,
     })
 }
 
@@ -246,7 +258,7 @@ pub fn action_button_id(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
     content_id_of(tree, trigger_id).and_then(|id| tree.get(id)?.children.get(3).copied())
 }
 
-fn write_open(tree: &mut AppTree, id: NodeId, open: bool) -> bool {
+fn write_trigger_props(tree: &mut AppTree, id: NodeId, open: bool, highlighted: usize) -> bool {
     let Some(node) = tree.get(id) else {
         return false;
     };
@@ -255,11 +267,15 @@ fn write_open(tree: &mut AppTree, id: NodeId, open: bool) -> bool {
     };
     let mut new_props = props.clone();
     new_props["open"] = json!(open);
+    new_props["highlighted"] = json!(highlighted);
     tree.set_custom_props(id, &new_props)
 }
 
-/// Opens `trigger_id`'s dialog. `false` if `trigger_id` isn't an
-/// `"alert_dialog_trigger"` node, is disabled, or is already open.
+/// Opens `trigger_id`'s dialog (resets the highlight to Cancel, index
+/// `0` — same "always reopen pointed at the safe default" convention
+/// `ContextMenu::open_context_menu` already follows). `false` if
+/// `trigger_id` isn't an `"alert_dialog_trigger"` node, is disabled, or
+/// is already open.
 pub fn open_alert_dialog(tree: &mut AppTree, trigger_id: NodeId) -> bool {
     let Some(state) = read_trigger_state(tree, trigger_id) else {
         return false;
@@ -267,7 +283,7 @@ pub fn open_alert_dialog(tree: &mut AppTree, trigger_id: NodeId) -> bool {
     if state.disabled || state.open {
         return false;
     }
-    let changed = write_open(tree, trigger_id, true);
+    let changed = write_trigger_props(tree, trigger_id, true, 0);
     if changed {
         if let Some(content_id) = content_id_of(tree, trigger_id) {
             let _ = tree.set_class(content_id, "");
@@ -286,7 +302,7 @@ pub fn close_alert_dialog(tree: &mut AppTree, trigger_id: NodeId) -> bool {
     if !state.open {
         return false;
     }
-    let changed = write_open(tree, trigger_id, false);
+    let changed = write_trigger_props(tree, trigger_id, false, state.highlighted);
     if changed {
         if let Some(content_id) = content_id_of(tree, trigger_id) {
             let _ = tree.set_class(content_id, "hidden");
@@ -297,6 +313,40 @@ pub fn close_alert_dialog(tree: &mut AppTree, trigger_id: NodeId) -> bool {
 
 pub fn is_alert_dialog_open(tree: &AppTree, trigger_id: NodeId) -> bool {
     read_trigger_state(tree, trigger_id).is_some_and(|s| s.open)
+}
+
+/// `mikui-console`'s own navigation (#672 round 2 — see the trigger's
+/// own `highlighted` prop doc): move the highlighted button by `delta`
+/// (`-1`/`+1`), wrapping between Cancel (`0`) and Action (`1`). No-op on
+/// a closed dialog.
+pub fn move_highlight(tree: &mut AppTree, trigger_id: NodeId, delta: i32) -> bool {
+    let Some(state) = read_trigger_state(tree, trigger_id) else {
+        return false;
+    };
+    if !state.open {
+        return false;
+    }
+    let next = (state.highlighted as i32 + delta).rem_euclid(2) as usize;
+    if next == state.highlighted {
+        return false;
+    }
+    write_trigger_props(tree, trigger_id, state.open, next)
+}
+
+/// `mikui-console`'s own `highlighted`-button lookup — `None` means
+/// `trigger_id` isn't an `"alert_dialog_trigger"` node or the dialog is
+/// closed (nothing to confirm); otherwise the Cancel or Action
+/// `NodeId` the trigger's own `highlighted` index currently names.
+pub fn highlighted_button_id(tree: &AppTree, trigger_id: NodeId) -> Option<NodeId> {
+    let state = read_trigger_state(tree, trigger_id)?;
+    if !state.open {
+        return None;
+    }
+    if state.highlighted == 0 {
+        cancel_button_id(tree, trigger_id)
+    } else {
+        action_button_id(tree, trigger_id)
+    }
 }
 
 /// Given the content `View` (or anything inside it — the title, the
@@ -411,6 +461,65 @@ mod tests {
         let id = trigger_id(&app);
         assert!(!open_alert_dialog(app.tree_mut(), id));
         assert!(!is_alert_dialog_open(app.tree(), id));
+    }
+
+    #[test]
+    fn move_highlight_wraps_between_cancel_and_action() {
+        let mut app = Mikui::new().child(AlertDialog::new("Delete"));
+        let id = trigger_id(&app);
+        open_alert_dialog(app.tree_mut(), id);
+        assert_eq!(
+            highlighted_button_id(app.tree(), id),
+            cancel_button_id(app.tree(), id)
+        );
+
+        assert!(move_highlight(app.tree_mut(), id, 1));
+        assert_eq!(
+            highlighted_button_id(app.tree(), id),
+            action_button_id(app.tree(), id)
+        );
+
+        assert!(move_highlight(app.tree_mut(), id, 1));
+        assert_eq!(
+            highlighted_button_id(app.tree(), id),
+            cancel_button_id(app.tree(), id),
+            "must wrap back to Cancel"
+        );
+
+        assert!(move_highlight(app.tree_mut(), id, -1));
+        assert_eq!(
+            highlighted_button_id(app.tree(), id),
+            action_button_id(app.tree(), id),
+            "must wrap backwards to Action"
+        );
+    }
+
+    #[test]
+    fn move_highlight_is_a_no_op_while_closed() {
+        let mut app = Mikui::new().child(AlertDialog::new("Delete"));
+        let id = trigger_id(&app);
+        assert!(!move_highlight(app.tree_mut(), id, 1));
+    }
+
+    #[test]
+    fn highlighted_button_id_is_none_while_closed() {
+        let app = Mikui::new().child(AlertDialog::new("Delete"));
+        let id = trigger_id(&app);
+        assert_eq!(highlighted_button_id(app.tree(), id), None);
+    }
+
+    #[test]
+    fn opening_resets_the_highlight_to_cancel() {
+        let mut app = Mikui::new().child(AlertDialog::new("Delete"));
+        let id = trigger_id(&app);
+        open_alert_dialog(app.tree_mut(), id);
+        move_highlight(app.tree_mut(), id, 1);
+        close_alert_dialog(app.tree_mut(), id);
+        open_alert_dialog(app.tree_mut(), id);
+        assert_eq!(
+            highlighted_button_id(app.tree(), id),
+            cancel_button_id(app.tree(), id)
+        );
     }
 
     #[test]

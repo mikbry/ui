@@ -17,9 +17,9 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleCommandQuery, ConsoleContextMenuTrigger,
-    ConsoleHoverCardTrigger, ConsoleInputOtp, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle,
-    Line, ScrollWindow, Selectable,
+    walk_tree, ConsoleAlertDialogTrigger, ConsoleBadgeVariant, ConsoleCommandQuery,
+    ConsoleContextMenuTrigger, ConsoleHoverCardTrigger, ConsoleInputOtp, ConsoleSegmentedSelect,
+    ConsoleSlider, ConsoleToggle, Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -217,6 +217,29 @@ impl Mikui {
                         _ => {}
                     }
                 }
+                // #672 round 2: an open `AlertDialog` trigger row — same
+                // reasoning and shape as the `ContextMenu` arm just
+                // above, except Up/Down there only ever has two stops
+                // (Cancel/Action — see `ConsoleAlertDialogTrigger`'s own
+                // doc) and `Enter` both fires the highlighted button's
+                // own action *and* closes the dialog (see
+                // `confirm_alert_dialog`'s own doc for why closing can't
+                // happen inside either `Button`'s `on_press` itself,
+                // same reasoning `AlertDialog`'s own doc gives).
+                Event::Key(KeyEvent { code, .. })
+                    if matches!(
+                        self.selectables.get(self.app.selected_index()),
+                        Some(Selectable::AlertDialogTrigger(trigger)) if trigger.open
+                    ) =>
+                {
+                    match code {
+                        KeyCode::Esc => self.close_selected_alert_dialog(),
+                        KeyCode::Enter => self.confirm_alert_dialog(),
+                        KeyCode::Up => self.move_alert_dialog_highlight(-1),
+                        KeyCode::Down => self.move_alert_dialog_highlight(1),
+                        _ => {}
+                    }
+                }
                 // #582: an `InputOtp` row in edit mode takes its own,
                 // narrower key set (just Backspace/Char — no mid-string
                 // caret, no Delete/Home/End, see `mikui_core::components::
@@ -343,6 +366,13 @@ impl Mikui {
             Some(Selectable::ContextMenuTrigger(trigger)) if !trigger.disabled => {
                 let node = trigger.node;
                 mikui_core::components::open_context_menu(self.core.tree_mut(), node);
+                self.build_layout();
+            }
+            // #672 round 2: opens the dialog — same shape as
+            // `ContextMenuTrigger` just above, same reason.
+            Some(Selectable::AlertDialogTrigger(trigger)) if !trigger.disabled => {
+                let node = trigger.node;
+                mikui_core::components::alert_dialog::open_alert_dialog(self.core.tree_mut(), node);
                 self.build_layout();
             }
             _ => self.activate_selected(),
@@ -663,6 +693,14 @@ impl Mikui {
                     trigger.node,
                 ) == Some(node)
             }
+            // #672 round 2: same shared dispatcher, now also covering
+            // `AlertDialog` — see that fn's own doc.
+            Some(Selectable::AlertDialogTrigger(trigger)) if trigger.open => {
+                mikui_core::components::command::highlighted_button_id(
+                    self.core.tree(),
+                    trigger.node,
+                ) == Some(node)
+            }
             _ => false,
         }
     }
@@ -725,6 +763,74 @@ impl Mikui {
         };
         let node = trigger.node;
         mikui_core::components::close_context_menu(self.core.tree_mut(), node);
+        self.build_layout();
+    }
+
+    /// `Up`/`Down` on an open `AlertDialog` trigger (#672 round 2) —
+    /// `ConsoleAlertDialogTrigger`'s own console-only equivalent of
+    /// `mikui-wgpu`'s real Tab-focus trap between Cancel/Action: moves
+    /// the highlighted button (the console has no per-`NodeId` cursor
+    /// of its own, see `AlertDialog`'s trigger-prop doc), wrapping
+    /// between the two.
+    fn move_alert_dialog_highlight(&mut self, delta: i32) {
+        let Some(Selectable::AlertDialogTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if !trigger.open {
+            return;
+        }
+        let node = trigger.node;
+        mikui_core::components::alert_dialog::move_highlight(self.core.tree_mut(), node, delta);
+        self.build_layout();
+    }
+
+    /// `Enter` on an open `AlertDialog` trigger — fires the highlighted
+    /// button's (Cancel's or Action's) own action, then closes the
+    /// dialog and refocuses the trigger row — same "caller closes it,
+    /// not the button's own `on_press`" shape `ContextMenu`'s own
+    /// `confirm_context_menu` follows, for the same reason
+    /// (`AlertDialog`'s own doc).
+    fn confirm_alert_dialog(&mut self) {
+        let Some(Selectable::AlertDialogTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if !trigger.open {
+            return;
+        }
+        let node = trigger.node;
+        if let Some(button_id) =
+            mikui_core::components::alert_dialog::highlighted_button_id(self.core.tree(), node)
+        {
+            if let mikui_runtime::NodeKind::Button(b) =
+                &self.core.tree().get(button_id).unwrap().kind
+            {
+                if let Some(action_id) = b.on_press {
+                    let mut ctx = self.core.tree().actions().fire(action_id);
+                    if ctx.is_dirty() {
+                        self.core.tree_mut().mark_dirty();
+                    }
+                    ctx.drain_emitted();
+                }
+            }
+        }
+        mikui_core::components::alert_dialog::close_alert_dialog(self.core.tree_mut(), node);
+        self.build_layout();
+    }
+
+    /// `Esc` on an open `AlertDialog` trigger — closes without
+    /// confirming anything, same shape as `close_selected_context_menu`.
+    fn close_selected_alert_dialog(&mut self) {
+        let Some(Selectable::AlertDialogTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        let node = trigger.node;
+        mikui_core::components::alert_dialog::close_alert_dialog(self.core.tree_mut(), node);
         self.build_layout();
     }
 
@@ -1130,6 +1236,22 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::AlertDialogTrigger(index) => {
+                    if let Some(Selectable::AlertDialogTrigger(trigger)) =
+                        self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                alert_dialog_trigger_styled_content(trigger, is_selected),
+                                trigger.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
             }
         }
 
@@ -1315,6 +1437,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::CommandQuery(_)
         | Line::ContextMenuTrigger(_)
         | Line::HoverCardTrigger(_)
+        | Line::AlertDialogTrigger(_)
         | Line::Dimmed(_) => None,
     }
 }
@@ -1807,6 +1930,36 @@ fn context_menu_trigger_styled_content(
     is_selected: bool,
 ) -> StyledContent<String> {
     let marker = if trigger.open { "▾" } else { "▸" };
+    let text = format!("[{marker} {}]", trigger.label);
+
+    if trigger.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// `AlertDialog`'s own trigger row (#672 round 2) — same `[▾ ]`/`[▸ ]`
+/// disclosure-marker shape as [`context_menu_trigger_styled_content`]
+/// (Enter/Esc toggle this one too, same as a `ContextMenu` trigger), with
+/// a `!` instead of a `▾`/`▸` prefix once open: a reminder this is the
+/// one trigger row whose own open content isn't just more browsable
+/// items — it's always asking the user to decide Cancel or Action
+/// before anything else on the page can be reached again (the modal
+/// restriction every backend's own input-handling enforces).
+fn alert_dialog_trigger_styled_content(
+    trigger: &ConsoleAlertDialogTrigger,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let marker = if trigger.open { "!" } else { "▸" };
     let text = format!("[{marker} {}]", trigger.label);
 
     if trigger.disabled {
@@ -2643,6 +2796,139 @@ mod tests {
             app.layout.as_slice(),
             [Line::ContextMenuTrigger(0)]
         ));
+    }
+
+    // #672 round 2: `AlertDialog` console regression tests (finding #1
+    // from the review — the component didn't exist at all).
+
+    #[test]
+    fn enter_opens_an_alert_dialog_and_reveals_its_content_rows() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .title("Are you sure?")
+                .description("This cannot be undone."),
+        );
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::AlertDialogTrigger(0)]
+        ));
+
+        app.handle_enter();
+
+        // Trigger, then title/description `Body` text (each followed by
+        // its own `Spacer`, same mechanism every other `Text` sibling
+        // gets), then Cancel/Action buttons — all ordinary siblings once
+        // unhidden, same "no separate console-side visibility plumbing"
+        // mechanism `Line::ContextMenuTrigger`'s own doc describes.
+        assert_eq!(app.layout.len(), 7);
+        assert!(matches!(app.layout[0], Line::AlertDialogTrigger(0)));
+        assert!(matches!(app.layout[5], Line::Button(_)));
+        assert!(matches!(app.layout[6], Line::Button(_)));
+    }
+
+    #[test]
+    fn down_then_enter_on_an_open_alert_dialog_fires_action_and_closes() {
+        let fired = Rc::new(Cell::new(false));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .on_action(move || fired_in.set(true)),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+        app.move_alert_dialog_highlight(1);
+        app.confirm_alert_dialog();
+
+        assert!(fired.get());
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::AlertDialogTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn enter_on_an_open_alert_dialog_without_moving_confirms_cancel() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::AlertDialog::new("Delete"));
+        app.build_layout();
+
+        app.handle_enter();
+        app.confirm_alert_dialog();
+
+        // Closes even with no caller-supplied `on_cancel` — see
+        // `AlertDialog`'s own doc on why Cancel always carries an
+        // `on_press`.
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::AlertDialogTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn esc_on_an_open_alert_dialog_closes_it_without_firing_anything() {
+        let fired = Rc::new(Cell::new(false));
+        let fired_in = Rc::clone(&fired);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::AlertDialog::new("Delete")
+                .on_action(move || fired_in.set(true)),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+        app.close_selected_alert_dialog();
+
+        assert!(!fired.get());
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::AlertDialogTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn move_alert_dialog_highlight_wraps_between_cancel_and_action() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::AlertDialog::new("Delete"));
+        app.build_layout();
+        app.handle_enter();
+
+        let trigger_node = match app.selectables.first() {
+            Some(Selectable::AlertDialogTrigger(trigger)) => trigger.node,
+            other => panic!("expected an AlertDialogTrigger, got {other:?}"),
+        };
+        let cancel_id =
+            mikui_core::components::alert_dialog::cancel_button_id(app.core.tree(), trigger_node);
+        let action_id =
+            mikui_core::components::alert_dialog::action_button_id(app.core.tree(), trigger_node);
+
+        assert_eq!(
+            mikui_core::components::alert_dialog::highlighted_button_id(
+                app.core.tree(),
+                trigger_node
+            ),
+            cancel_id
+        );
+        app.move_alert_dialog_highlight(1);
+        assert_eq!(
+            mikui_core::components::alert_dialog::highlighted_button_id(
+                app.core.tree(),
+                trigger_node
+            ),
+            action_id
+        );
+        app.move_alert_dialog_highlight(1);
+        assert_eq!(
+            mikui_core::components::alert_dialog::highlighted_button_id(
+                app.core.tree(),
+                trigger_node
+            ),
+            cancel_id,
+            "must wrap back to Cancel"
+        );
     }
 
     #[test]
