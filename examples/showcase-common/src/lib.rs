@@ -634,27 +634,32 @@ pub fn table_section() -> Card {
             "header · body rows · footer total",
         ))
         .child(
-            Table::new().class("w-full").header(
-                TableRow::new()
-                    .cell(header_cell("Name", "w-32"))
-                    .cell(header_cell("Status", "w-24"))
-                    .cell(header_cell("Role", "flex-1")),
-            ).row(
-                TableRow::new()
-                    .cell(body_cell("Ada Lovelace", "w-32"))
-                    .cell(body_cell("Active", "w-24"))
-                    .cell(body_cell("Admin", "flex-1")),
-            ).row(
-                TableRow::new()
-                    .cell(body_cell("Grace Hopper", "w-32"))
-                    .cell(body_cell("Invited", "w-24"))
-                    .cell(body_cell("Member", "flex-1")),
-            ).footer_row(
-                TableRow::new()
-                    .cell(body_cell("Total", "w-32"))
-                    .cell(body_cell("", "w-24"))
-                    .cell(body_cell("2 members", "flex-1")),
-            ),
+            Table::new()
+                .class("w-full")
+                .header(
+                    TableRow::new()
+                        .cell(header_cell("Name", "w-32"))
+                        .cell(header_cell("Status", "w-24"))
+                        .cell(header_cell("Role", "flex-1")),
+                )
+                .row(
+                    TableRow::new()
+                        .cell(body_cell("Ada Lovelace", "w-32"))
+                        .cell(body_cell("Active", "w-24"))
+                        .cell(body_cell("Admin", "flex-1")),
+                )
+                .row(
+                    TableRow::new()
+                        .cell(body_cell("Grace Hopper", "w-32"))
+                        .cell(body_cell("Invited", "w-24"))
+                        .cell(body_cell("Member", "flex-1")),
+                )
+                .footer_row(
+                    TableRow::new()
+                        .cell(body_cell("Total", "w-32"))
+                        .cell(body_cell("", "w-24"))
+                        .cell(body_cell("2 members", "flex-1")),
+                ),
         )
 }
 

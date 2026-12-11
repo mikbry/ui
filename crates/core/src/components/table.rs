@@ -10,7 +10,7 @@ use super::{Component, LowerToTree, LoweringRegistry, Text};
 /// all a cell needs).
 ///
 /// `mkui-layout` (#63) lays out [`NodeKind::Table`](mikui_runtime::NodeKind::Table)
-/// as a plain block container — a [`TableSection`]'s rows stack top to
+/// as a plain block container — a [`TableSection`](mikui_runtime::NodeKind::TableSection)'s rows stack top to
 /// bottom, and each [`TableRow`]'s cells lay out side by side *intrinsically*
 /// (`flex.rs`'s `direction()` treats `TableRow` as row-direction by default,
 /// the same way a real `<tr>` gets `display: table-row` for free — no

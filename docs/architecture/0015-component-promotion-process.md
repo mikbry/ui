@@ -502,15 +502,92 @@ footer below), then sizes the real page from what's left — a flat
 margin alone let sibling content silently steal rows a fixed-size page
 assumed it had, overflowing the terminal by exactly that much.
 
-### Component status (2026-11-30)
+### Table: the seventh completed case (#274)
+
+Four new `NodeKind` variants, not one: `Table` (an empty-props flex
+container, same shape as `Card`/`ScrollArea`), `TableSection` (carries a
+`TableSectionKind { Header, Body, Footer }`, shadcn's `<thead>`/`<tbody>`/
+`<tfoot>` trio), `TableRow`, and `TableCell` (carries `header: bool`,
+distinguishing shadcn's `TableHead`/`<th>` from `TableCell`/`<td>` — set
+explicitly on the cell itself, not derived from which section it sits in,
+since a body row can still want a leading row-label `<th scope="row">`
+cell). Cell content is **arbitrary child nodes** (`TableCell::child`), not
+plain strings — the issue's own framing, distinguishing this from a
+`MenuList` item's `String` label; `TableCell::text`/`header_text` are
+sugar wrapping a single `Text` child for the common case.
+
+The issue's acceptance criterion ("column widths computed via `mkui-
+layout`'s existing system (#63), not a bespoke table-specific layout
+pass") reads as *forbidding* a bespoke pass, not asking for an automatic
+one — and that is exactly what this promotion ships: `Table`/
+`TableSection`/`TableCell` are added to `flex.rs`'s `is_container`/
+`natural_width`/`layout_subtree` match arms exactly like every other
+container (point 2), and `TableRow`'s cells lay out side by side
+*intrinsically* — `flex.rs`'s `direction()` treats `NodeKind::TableRow` as
+row-direction on its own, the same way a real `<tr>` gets `display:
+table-row` for free, so the builder seeds no `flex` class into the row
+(an earlier cut did; review round 2 removed it once it was confirmed to
+also leak into `mkui-web`'s DOM output, turning a real `<tr>`'s native
+row display into an unwanted flex container). `mkui-layout` has no
+cross-row "synchronize these columns" primitive at all — two cells in
+different rows that should share a column width need the same width
+utility (`w-32`, or `flex-1` to share remaining space) applied at
+construction in every row, the same discipline a hand-rolled
+flexbox-as-table layout always needed before a real `display: table`
+algorithm existed. This promotion adds zero new layout code beyond the
+three container match arms above; see `mikui_core::components::Table`'s
+own doc comment for the full column-alignment writeup, and
+`examples/shadcn-parity`'s `table()` fixture / `examples/showcase-
+common`'s `table_section()` for it in practice.
+
+`mkui-console` is the one deliberate exception (point 6's "console has no
+nested-box model" bar, same posture as every prior promotion): `mkui-
+layout`'s px-based box budget never reaches this backend at all, so
+`push_table_lines` (`crates/console/src/components.rs`) does real,
+bespoke cross-row column-width negotiation from scratch against the real
+terminal width — measuring each column's natural `unicode-width`, then
+greedily shrinking the single widest column until the row fits the
+budget, with a final whole-line clamp as a backstop for a terminal too
+narrow even for the separators alone. This is the direct answer to the
+issue's AC #3 ("console degrades sensibly — truncation/wrapping, never
+overflows the terminal") and is the one place in this whole promotion
+where "no bespoke layout pass" does not apply, because there is no
+`mkui-layout` pass to defer to in the first place.
+
+`mkui-wgpu` renders `Table`/`TableSection`/`TableCell` through the
+generic `render_view` pass-through (no chrome of their own, same as a
+plain `View`) and gives `TableRow` one native visual cue: a themed
+bottom-border hairline `Quad`, painted uniformly on every row regardless
+of position. Real shadcn/CSS drops that border on `tbody tr:last-child`/
+`tfoot`'s own last row; point 6's "some backend-native visual cue, not
+pixel parity" bar doesn't ask for the extra last-row bookkeeping a
+section-aware exception would cost here, and `mkui-web` (below) already
+carries the real, pixel-matched version of this rule. `mkui-web` renders
+the real DOM elements shadcn's own pinned `table.tsx` uses —
+`<table>`/`<thead>`/`<tbody>`/`<tfoot>`/`<tr>`/`<th>`/`<td>` — through a
+documented `.table`/`.table-row`/`.table-head`/`.table-cell` CSS recipe
+(never inline styles, per point 6), including the real `tbody
+tr:last-child`/`tfoot` border-dropping `mkui-wgpu` doesn't attempt.
+
+FFI constructors (`mikui-c`/`mikui-py`) are explicitly deferred, same as
+every prior promotion in this table — Card, ScrollArea, and Image (whose
+own FFI didn't land until #320, well after #196 promoted the component
+itself) all shipped their core/wgpu/web/console work first and their FFI
+surface later, in a dedicated follow-up. Table's FFI surface is larger
+than any of those (four new node kinds, not one), making it an even
+better fit for that same established split rather than new scope
+invented for this promotion.
+
+### Component status (2026-12-11)
 
 | Component | `mkui-core`/`mkui-runtime` | `mkui-wgpu` | `mkui-web` | `mkui-console` | Status |
 |---|---|---|---|---|---|
 | Button | `NodeKind::Button` (+`disabled`, #245) | yes | yes | yes | **Done** |
 | Card | `NodeKind::Card` (#270) | yes | yes | yes (border rule) | **Done** (chrome only — see #195 for image/grid/states) |
 | Text field (Input) | `NodeKind::TextField` (+`disabled`/`invalid`, #312) | yes (typing/caret/selection; clipboard/IME wiring deferred — #317) | yes (native `<input>`) | yes (typed input; caret/selection deferred — #317) | **Done** (#185's editing logic unchanged; #317 tracks the deferred platform integrations) |
-| Image | `NodeKind::Image` (#196) | yes (new textured-quad pipeline) | yes (`<img>` + placeholder for the texture source) | yes (`[image WxH]` stub) | **Done** (standalone `Renderer` only — `EmbeddedRenderer`/offscreen live lane, FFI constructors deferred) |
+| Image | `NodeKind::Image` (#196) | yes (new textured-quad pipeline) | yes (`<img>` + placeholder for the texture source) | yes (`[image WxH]` stub) | **Done** (standalone `Renderer` only — `EmbeddedRenderer`/offscreen live lane; FFI constructors shipped in #320) |
 | Scroll area | `NodeKind::ScrollArea` (#328) | yes (scrollbar chrome via `components::scroll_area` + live mouse-wheel input; drag/keyboard/gamepad on the promoted component deferred — #335) | yes (native `overflow-y: auto`) | yes (paginated `[page/total_pages]` window + PageUp/PageDown stepping, #337; independent per-area focus deferred — #345) | **Done** (clip/scissor for non-root-spanning use — #336; FFI constructors shipped in #339) |
+| Table | `NodeKind::Table`/`TableSection`/`TableRow`/`TableCell` (#274) | yes (generic container pass-through + a themed row-border hairline) | yes (real `<table>`/`<thead>`/`<tbody>`/`<tfoot>`/`<tr>`/`<th>`/`<td>`) | yes (bespoke column-width negotiation + truncation against the real terminal width — the one deliberate "no layout to defer to" exception) | **Done** (FFI constructors deferred, same split Card/ScrollArea/Image's own FFI took) |
 | Badge, Dot, Tooltip, Toast | — | `mkui-wgpu`-only (badge/dot/tooltip reachable via `NodeKind::Custom`, wgpu-registered only) | no | no | Not promoted |
 | Dialog, Slider, Toggle, Segmented select, Chip group, Progress bar, Panels | — | `mkui-wgpu`-only | no | no | Not promoted |
 

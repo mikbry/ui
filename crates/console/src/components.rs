@@ -489,7 +489,7 @@ pub enum Line {
     /// others — document the gap explicitly rather than hide it").
     Dimmed(Box<Line>),
     /// One already width-fitted/padded `Table` header row (#274) — see
-    /// [`push_table_lines`] for the column-width negotiation that produces
+    /// `push_table_lines` for the column-width negotiation that produces
     /// it. Carries a fully formatted string so `high_level::render` stays a
     /// dumb printer, same as `Body`/`Muted` above.
     TableHeaderRow(String),
@@ -628,7 +628,7 @@ pub struct ScrollStats {
     /// The real terminal column count [`walk_tree`] was called with (#274)
     /// — threaded through every recursive `walk_children` call via this
     /// already-mutable accumulator rather than as its own parameter, since
-    /// only [`push_table_lines`] needs it. A `Table` node negotiates its
+    /// only `push_table_lines` needs it. A `Table` node negotiates its
     /// column widths against this directly; every other node ignores it.
     pub term_width: usize,
 }
@@ -2586,7 +2586,6 @@ mod tests {
         );
     }
 
-
     /// Regression for a remap-safety concern the review's own "dim every
     /// node type" fix could have introduced: `dimmed` lives on each
     /// `Console*` struct rather than a `Line::Dimmed` wrapper specifically
@@ -2621,7 +2620,13 @@ mod tests {
         for (page, expected_labels) in [(0, ["A", "B"]), (1, ["C", "D"])] {
             let mut layout = Vec::new();
             let mut selectables = Vec::new();
-            walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(page), 80);
+            walk_tree(
+                app.tree(),
+                &mut layout,
+                &mut selectables,
+                scroll_of(page),
+                80,
+            );
 
             let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
             assert_eq!(

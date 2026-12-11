@@ -484,7 +484,10 @@ mod tests {
             access_semantics(tree.get(header).unwrap()).role,
             AccessRole::RowGroup
         );
-        assert_eq!(access_semantics(tree.get(row).unwrap()).role, AccessRole::Row);
+        assert_eq!(
+            access_semantics(tree.get(row).unwrap()).role,
+            AccessRole::Row
+        );
         assert_eq!(
             access_semantics(tree.get(header_cell).unwrap()).role,
             AccessRole::ColumnHeader

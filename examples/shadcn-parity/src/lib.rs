@@ -524,9 +524,18 @@ pub fn table(harness: bool) -> Table {
         .class(harness_class("parity-table mt-6", harness))
         .header(
             TableRow::new()
-                .cell(TableCell::header_text("Name").class(harness_class("parity-table-head", harness)))
-                .cell(TableCell::header_text("Status").class(harness_class("parity-table-head", harness)))
-                .cell(TableCell::header_text("Role").class(harness_class("parity-table-head", harness))),
+                .cell(
+                    TableCell::header_text("Name")
+                        .class(harness_class("parity-table-head", harness)),
+                )
+                .cell(
+                    TableCell::header_text("Status")
+                        .class(harness_class("parity-table-head", harness)),
+                )
+                .cell(
+                    TableCell::header_text("Role")
+                        .class(harness_class("parity-table-head", harness)),
+                ),
         )
         .row(
             TableRow::new()
