@@ -479,14 +479,42 @@
 }
 
 /* #582: the keyboard-only `highlighted` item, toggled by
-   `sync_command_visibility` on `ArrowUp`/`ArrowDown` — DOM mode has no
-   pointer-hover-equivalent mechanism of its own to piggyback on (unlike
-   `mikui-wgpu`/`mikui-console`, which paint it for free through
-   `ButtonColorInput::highlighted`/`is_command_highlighted` reusing the
-   same look a real pointer hover/press gets there), so this styles it
+   `sync_command_visibility`/`sync_context_menu_visibility` on
+   `ArrowUp`/`ArrowDown` — DOM mode has no pointer-hover-equivalent
+   mechanism of its own to piggyback on (unlike `mikui-wgpu`/
+   `mikui-console`, which paint it for free through
+   `ButtonColorInput::highlighted`/`is_item_highlighted` reusing the same
+   look a real pointer hover/press gets there), so this styles it
    directly with shadcn's own `accent`/`accent-foreground` pair — the same
-   one its `hover:bg-accent` convention uses elsewhere in this file. */
+   one its `hover:bg-accent` convention uses elsewhere in this file.
+   Shared verbatim by `Command`'s own item rows and `ContextMenu`'s own
+   (`render_context_menu_trigger`'s doc explains why reusing this one
+   class, rather than a second near-identical rule, is deliberate). */
 .command-item-highlighted {
   background-color: var(--accent);
   color: var(--accent-foreground);
+}
+
+/* `ContextMenu` (#582): same "approximate, not a pixel-matched `TARGETS`
+   entry" exemption `Command`'s own `.parity-command` comment above
+   explains. Closed by default — `.context-menu-trigger`'s own look
+   comes from the ordinary `btn btn-ghost` classes `render_context_menu_
+   trigger` already merges in, so only the open content panel's layout
+   needs a rule of its own here. No floating/anchored position (a
+   deliberate #582 scope decision — see `mikui_core::components::
+   ContextMenu`'s own doc): it simply stacks below the trigger in normal
+   flow, like `Command`'s own item rows. */
+.parity-context-menu {
+  display: flex;
+  flex-direction: column;
+  width: 12rem;
+}
+
+.parity-context-menu > div {
+  display: flex;
+  flex-direction: column;
+  margin-top: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
 }

@@ -283,11 +283,11 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            17,
+            18,
             "canvas_root's own card + button row + input row + scroll area \
              + #580's badge/toggle/slider/toggle-group rows + #582's \
              alert/skeleton/breadcrumb/avatar/collapsible/accordion/\
-             pagination/input-otp/command rows"
+             pagination/input-otp/command/context-menu rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -451,6 +451,33 @@ mod tests {
         assert!(
             matches!(&app.tree().get(command.children[0]).unwrap().kind, NodeKind::Custom { type_name, .. } if type_name == "command_query"),
             "Command's first child is its own command_query Custom leaf"
+        );
+
+        // #582: `ContextMenu` composes its own `View` wrapper too — a
+        // `context_menu_trigger` Custom leaf + a hidden content `View`
+        // holding one `Button` per item — see
+        // `mikui_core::components::ContextMenu::lower_to_tree` for why.
+        let context_menu_row = app.tree().get(wrapper.children[17]).unwrap();
+        assert_eq!(
+            context_menu_row.children.len(),
+            1,
+            "one ContextMenu in the row"
+        );
+        let context_menu = app.tree().get(context_menu_row.children[0]).unwrap();
+        assert_eq!(
+            context_menu.children.len(),
+            2,
+            "trigger leaf + hidden content View"
+        );
+        assert!(
+            matches!(&app.tree().get(context_menu.children[0]).unwrap().kind, NodeKind::Custom { type_name, .. } if type_name == "context_menu_trigger"),
+            "ContextMenu's first child is its own context_menu_trigger Custom leaf"
+        );
+        let content = app.tree().get(context_menu.children[1]).unwrap();
+        assert_eq!(
+            content.children.len(),
+            3,
+            "3 item buttons (Copy/Paste/Delete)"
         );
     }
 }

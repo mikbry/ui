@@ -330,6 +330,11 @@ fn render_node(
         NodeKind::Custom { type_name, props } if type_name == "command_query" => {
             render_command_query(node, id, props, document, owner)?
         }
+        // `"context_menu_trigger"` (#582) is special-cased for the same
+        // `id`/`owner` reason `"command_query"` above is.
+        NodeKind::Custom { type_name, props } if type_name == "context_menu_trigger" => {
+            render_context_menu_trigger(node, id, props, document, owner)?
+        }
         NodeKind::Custom { type_name, props } => {
             // Custom renderers are responsible for their own children; we
             // do not recurse automatically because a Custom may want to
@@ -1733,6 +1738,222 @@ fn render_command_query(
     }
 
     Ok(input.into())
+}
+
+/// Toggles `trigger_element`'s next sibling (the content `View`
+/// `ContextMenu::lower_to_tree` always pushes right after the trigger)
+/// between `display: none` and shown, and toggles `.command-item-
+/// highlighted` on whichever item `Button` the shared `highlighted_
+/// button_id` dispatcher currently names (reusing the exact class
+/// `sync_command_visibility` already defined — the look is identical,
+/// see `mikui.css`'s own doc on that rule). Looked up fresh every call,
+/// never cached: `render_context_menu_trigger`'s own closures hold a
+/// clone of the trigger element, not the content one, for the same
+/// "don't hold a long-lived reference across tree rebuilds" reason
+/// every other `sync_*` helper in this file follows.
+fn sync_context_menu_visibility(tree: &AppTree, trigger_id: NodeId, trigger_element: &Element) {
+    let is_open = mikui_core::components::is_context_menu_open(tree, trigger_id);
+    if let Some(content_element) = trigger_element.next_element_sibling() {
+        if let Ok(content_element) = content_element.dyn_into::<web_sys::HtmlElement>() {
+            let _ = content_element
+                .style()
+                .set_property("display", if is_open { "" } else { "none" });
+
+            let Some(wrapper_id) = tree.get(trigger_id).and_then(|n| n.parent) else {
+                return;
+            };
+            let Some(content_id) = tree
+                .get(wrapper_id)
+                .and_then(|n| n.children.get(1).copied())
+            else {
+                return;
+            };
+            let Some(item_ids) = tree.get(content_id).map(|n| n.children.clone()) else {
+                return;
+            };
+            let highlighted_id = is_open
+                .then(|| mikui_core::components::command::highlighted_button_id(tree, trigger_id))
+                .flatten();
+            let dom_children = content_element.children();
+            for (index, item_id) in item_ids.iter().enumerate() {
+                let Some(dom_child) = dom_children.item(index as u32) else {
+                    continue;
+                };
+                let Ok(dom_child) = dom_child.dyn_into::<web_sys::HtmlElement>() else {
+                    continue;
+                };
+                let class_list = dom_child.class_list();
+                let _ = if highlighted_id == Some(*item_id) {
+                    class_list.add_1("command-item-highlighted")
+                } else {
+                    class_list.remove_1("command-item-highlighted")
+                };
+            }
+        }
+    }
+}
+
+/// Renders a `ContextMenu`'s trigger — the `"context_menu_trigger"`
+/// `NodeKind::Custom` node (#582) — as a plain `<button>`: a native
+/// focusable, keyboard-activatable element, the DOM's own equivalent of
+/// `mikui-wgpu`'s `ContextMenuTriggerRenderer` painting it like a Ghost
+/// `Button` (see that renderer's own doc for the underlying reason — a
+/// label-only trigger, not arbitrary wrapped content).
+///
+/// Opens only on the browser's native `contextmenu` event (right-click,
+/// Shift+F10, or the keyboard `ContextMenu` key — browsers dispatch
+/// `contextmenu` for all three), matching Radix's own `ContextMenu`
+/// convention: a *left* click/`Enter`/`Space` on this `<button>` would
+/// otherwise activate it exactly like an ordinary `Button`, which is
+/// `DropdownMenu`'s own gesture (#580's scope), not this one's — see
+/// `mikui_core::components::ContextMenu`'s own doc for why `mikui-wgpu`
+/// additionally focuses (not opens) on a left click, a parity gap this
+/// backend doesn't need to match: a `<button>`'s native focus-on-click
+/// already covers it for free.
+///
+/// Closing has two parts, both attached once here (this function runs
+/// once per node's lifetime, same as `render_command_query`): a
+/// document-level `click` listener closes on *any* click once the menu
+/// is open — covers both "select an item, then close" (the item's own
+/// `onclick`, wired by the ordinary `render_button` path below this
+/// element in the DOM, fires first in the bubble order since it's closer
+/// to the actual target) and "click elsewhere entirely" in one rule, the
+/// same unification `WgpuApp::close_open_context_menus_elsewhere`'s own
+/// doc describes; `Escape` (via `onkeydown`) closes without needing a
+/// click at all.
+fn render_context_menu_trigger(
+    node: &mikui_runtime::Node,
+    id: NodeId,
+    props: &serde_json::Value,
+    document: &Document,
+    owner: &Rc<RefCell<AppTree>>,
+) -> Result<Element, JsValue> {
+    use mikui_core::components::ContextMenuKey;
+
+    let label = props.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let disabled = props
+        .get("disabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let button = document
+        .create_element("button")?
+        .dyn_into::<web_sys::HtmlButtonElement>()?;
+    button.set_type("button");
+    button.set_text_content(Some(label));
+    button.set_disabled(disabled);
+    // `btn btn-ghost` — same look `mikui-wgpu`'s own
+    // `ContextMenuTriggerRenderer` paints it with (see that renderer's
+    // own doc), merged with the author's class the same way
+    // `render_button` merges its own variant class above.
+    let class = if node.class.raw().is_empty() {
+        "btn btn-ghost context-menu-trigger".to_string()
+    } else {
+        format!("btn btn-ghost context-menu-trigger {}", node.class.raw())
+    };
+    button.set_class_name(&class);
+
+    if !disabled {
+        let node_index = id.index();
+        let node_generation = id.generation();
+
+        let owner_for_contextmenu = Rc::clone(owner);
+        let button_for_contextmenu = button.clone();
+        let oncontextmenu = Closure::wrap(Box::new(move |event: web_sys::MouseEvent| {
+            event.prevent_default();
+            let id = NodeId::from_raw(node_index, node_generation);
+            mikui_core::components::open_context_menu(&mut owner_for_contextmenu.borrow_mut(), id);
+            sync_context_menu_visibility(
+                &owner_for_contextmenu.borrow(),
+                id,
+                &button_for_contextmenu,
+            );
+        }) as Box<dyn FnMut(_)>);
+        button.add_event_listener_with_callback(
+            "contextmenu",
+            oncontextmenu.as_ref().unchecked_ref(),
+        )?;
+        oncontextmenu.forget();
+
+        let owner_for_keydown = Rc::clone(owner);
+        let button_for_keydown = button.clone();
+        let onkeydown = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            let id = NodeId::from_raw(node_index, node_generation);
+            let key = match event.key().as_str() {
+                "ArrowDown" => ContextMenuKey::Open,
+                "ArrowUp" => ContextMenuKey::Up,
+                "Enter" => {
+                    let mut tree = owner_for_keydown.borrow_mut();
+                    if !mikui_core::components::is_context_menu_open(&tree, id) {
+                        mikui_core::components::open_context_menu(&mut tree, id);
+                        drop(tree);
+                        sync_context_menu_visibility(
+                            &owner_for_keydown.borrow(),
+                            id,
+                            &button_for_keydown,
+                        );
+                        event.prevent_default();
+                        return;
+                    }
+                    let outcome =
+                        mikui_core::components::context_menu::confirm_highlighted(&tree, id);
+                    drop(tree);
+                    if let Some(Some(action)) = outcome {
+                        let mut ctx = owner_for_keydown.borrow().actions().fire(action);
+                        if ctx.is_dirty() {
+                            owner_for_keydown.borrow_mut().mark_dirty();
+                        }
+                        ctx.drain_emitted();
+                    }
+                    mikui_core::components::close_context_menu(
+                        &mut owner_for_keydown.borrow_mut(),
+                        id,
+                    );
+                    sync_context_menu_visibility(
+                        &owner_for_keydown.borrow(),
+                        id,
+                        &button_for_keydown,
+                    );
+                    event.prevent_default();
+                    return;
+                }
+                "Escape" => {
+                    mikui_core::components::close_context_menu(
+                        &mut owner_for_keydown.borrow_mut(),
+                        id,
+                    );
+                    sync_context_menu_visibility(
+                        &owner_for_keydown.borrow(),
+                        id,
+                        &button_for_keydown,
+                    );
+                    event.prevent_default();
+                    return;
+                }
+                _ => return,
+            };
+            mikui_core::components::apply_trigger_key(&mut owner_for_keydown.borrow_mut(), id, key);
+            sync_context_menu_visibility(&owner_for_keydown.borrow(), id, &button_for_keydown);
+            event.prevent_default();
+        }) as Box<dyn FnMut(_)>);
+        button.set_onkeydown(Some(onkeydown.as_ref().unchecked_ref()));
+        onkeydown.forget();
+
+        let owner_for_doc_click = Rc::clone(owner);
+        let button_for_doc_click = button.clone();
+        let ondocclick = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            let id = NodeId::from_raw(node_index, node_generation);
+            if !mikui_core::components::is_context_menu_open(&owner_for_doc_click.borrow(), id) {
+                return;
+            }
+            mikui_core::components::close_context_menu(&mut owner_for_doc_click.borrow_mut(), id);
+            sync_context_menu_visibility(&owner_for_doc_click.borrow(), id, &button_for_doc_click);
+        }) as Box<dyn FnMut(_)>);
+        document.add_event_listener_with_callback("click", ondocclick.as_ref().unchecked_ref())?;
+        ondocclick.forget();
+    }
+
+    Ok(button.into())
 }
 
 fn render_input_otp(
