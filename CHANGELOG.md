@@ -213,6 +213,20 @@ breaking changes can land on minor bumps).
   Fixed by routing `Line::Badge` through `simple_line_styled_content` too
   (calling the same `badge_styled_content` that direct call used), so it
   renders — dimmed or not — exactly like `Text`/`Image` already did.
+  **Review follow-up, bug 7 round 3:** wrapping `ScrollIndicator` in
+  `Line::Dimmed` turned out to be the same regression a second time, on a
+  different consumer — `Mikui::has_scroll_area()` detected a `ScrollArea`
+  by scanning the console's flattened layout for a bare
+  `Line::ScrollIndicator`, a shape that never occurs once the indicator is
+  wrapped in `Line::Dimmed`. A text-only `ScrollArea` faded to, say, `0.5`
+  (on itself or an ancestor) made `run()` think there was no scroll area
+  at all, take the "nothing to page through" early return, render only
+  the first page, and exit — every later page became completely
+  unreachable. Fixed by having `has_scroll_area()` read
+  `ScrollStats::scroll_area_count` straight from `walk_tree`'s own return
+  value (now cached on `Mikui` by `build_layout`) instead of pattern-
+  matching a `Line` variant at all — immune to however many layers of
+  wrapping get added on top of `Line::ScrollIndicator` in the future.
   **Disclosed, not fixed (unrelated to any of the seven bugs above,
   pre-existing, out of this round's scope):** a
   default-themed `Card`'s `slug`-feature chrome (#141) pushes its fill and

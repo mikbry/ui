@@ -31,6 +31,12 @@ pub struct Mikui {
     /// `Vec`, so Up/Down/Enter navigate and activate whichever kind of
     /// control the cursor currently lands on (#189 round 3).
     selectables: Vec<Selectable>,
+    /// Whether the last `build_layout()` walked at least one top-level
+    /// `ScrollArea` — see `has_scroll_area()`'s own doc for why this is a
+    /// stored field read directly from `ScrollStats::scroll_area_count`
+    /// (#337 review follow-up) rather than re-derived from `self.layout`'s
+    /// `Line`s on demand.
+    has_scroll_area: bool,
     /// #312: whether the currently-selected row is in typed-input edit
     /// mode. A `TextField` can't just read arrow keys as "type into
     /// me" — Up/Down/Left/Right are this loop's existing navigation
@@ -62,6 +68,7 @@ impl Mikui {
             core: mikui_core::components::Mikui::new(),
             layout: Vec::new(),
             selectables: Vec::new(),
+            has_scroll_area: false,
             editing: false,
         })
     }
@@ -76,6 +83,7 @@ impl Mikui {
             core,
             layout: Vec::new(),
             selectables: Vec::new(),
+            has_scroll_area: false,
             editing: false,
         })
     }
@@ -357,13 +365,21 @@ impl Mikui {
         self.build_layout();
     }
 
-    /// Whether the current layout contains a `ScrollArea` (#337) — detected
-    /// via its `Line::ScrollIndicator`, the only trace a `ScrollArea`
-    /// leaves in the flattened layout once walked.
+    /// Whether the current layout contains a `ScrollArea` (#337). Review
+    /// follow-up: this used to re-derive the answer on demand by scanning
+    /// `self.layout` for a bare `Line::ScrollIndicator` — but `#267` can
+    /// wrap that same indicator in `Line::Dimmed` whenever the `ScrollArea`
+    /// (or an ancestor) has opacity below `1.0`, which that scan never
+    /// matched. A text-only scroll area faded to, say, `0.5` made `run()`
+    /// think there was no scroll area at all, render only the first page,
+    /// and exit — every later page became unreachable. Reading
+    /// [`crate::components::ScrollStats::scroll_area_count`] straight from
+    /// `walk_tree`'s own return value (stored here by `build_layout`,
+    /// below) instead of pattern-matching a `Line` variant is immune to
+    /// however many layers of wrapping a future review might add on top of
+    /// `Line::ScrollIndicator`.
     fn has_scroll_area(&self) -> bool {
-        self.layout
-            .iter()
-            .any(|line| matches!(line, Line::ScrollIndicator { .. }))
+        self.has_scroll_area
     }
 
     fn build_layout(&mut self) {
@@ -374,6 +390,7 @@ impl Mikui {
         self.app.clamp_selected_index(selectables.len());
         self.layout = layout;
         self.selectables = selectables;
+        self.has_scroll_area = stats.scroll_area_count > 0;
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -1884,9 +1901,18 @@ mod tests {
     fn scroll_indicator_total_pages(app: &Mikui) -> usize {
         app.layout
             .iter()
-            .find_map(|l| match l {
-                Line::ScrollIndicator { total_pages, .. } => Some(*total_pages),
-                _ => None,
+            .find_map(|l| {
+                // #267 review follow-up: a faded ScrollArea's indicator
+                // comes back wrapped in `Line::Dimmed` — see through it so
+                // this helper still works for the dimmed tests below.
+                let indicator = match l {
+                    Line::Dimmed(inner) => inner.as_ref(),
+                    other => other,
+                };
+                match indicator {
+                    Line::ScrollIndicator { total_pages, .. } => Some(*total_pages),
+                    _ => None,
+                }
             })
             .expect("a ScrollArea must produce a ScrollIndicator line")
     }
@@ -1960,6 +1986,52 @@ mod tests {
         app = app.child(CoreButton::new("Save"));
         app.build_layout();
         assert!(!app.has_scroll_area());
+    }
+
+    /// #267 review follow-up: `has_scroll_area` used to scan `self.layout`
+    /// for a bare `Line::ScrollIndicator`. `walk_children` wraps that same
+    /// indicator in `Line::Dimmed` whenever the `ScrollArea` (or an
+    /// ancestor) has opacity below `1.0` — a shape that scan never
+    /// matched. The literal repro the review reported: a text-only scroll
+    /// area faded to `0.5` made `run()` think there was no scroll area at
+    /// all, take the "nothing to page through" early return, render only
+    /// the first page, and exit — every later page became completely
+    /// unreachable. `Text` children (not `Button`) deliberately, so this
+    /// can't be confused with a case the selectables-aren't-empty branch
+    /// already covers.
+    #[test]
+    fn a_dimmed_scroll_indicator_is_still_detected_as_a_scroll_area() {
+        let mut app = Mikui::new().expect("init mikui-console");
+        let mut area = mikui_core::components::ScrollArea::new();
+        for i in 0..25 {
+            area = area.child(Text::new(format!("Row {i}")));
+        }
+        app = app.child(area);
+        app.build_layout();
+
+        let root_id = app.core.tree().root();
+        let area_id = app.core.tree().get(root_id).expect("root").children[0];
+        assert!(app.core.tree_mut().set_opacity(area_id, 0.5));
+        app.build_layout();
+
+        assert!(
+            app.layout.iter().any(|l| matches!(
+                l,
+                Line::Dimmed(inner) if matches!(inner.as_ref(), Line::ScrollIndicator { .. })
+            )),
+            "a faded ScrollArea's own indicator must come back wrapped in Line::Dimmed, \
+             or this test isn't exercising the bug at all"
+        );
+        assert!(
+            app.has_scroll_area(),
+            "a faded ScrollArea must still be detected as a scroll area, not silently \
+             dropped — or run() takes the no-scroll-area early return and later pages \
+             become unreachable"
+        );
+        assert!(
+            scroll_indicator_total_pages(&app) > 1,
+            "25 one-line rows must not fit on a single ~20-line page"
+        );
     }
 
     /// Round-2 review regression: `build_layout` used to clamp
