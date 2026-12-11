@@ -1361,6 +1361,13 @@ jobs:
       # `--workspace` check above; verify it on the MSRV toolchain too. The
       # lockfile pins `uuid` (gilrs's transitive dep) to 1.18.1 because
       # uuid >= 1.29 requires Rust 1.89.
+      # `gilrs` -> `libudev-sys` needs the system libudev headers + pkg-config
+      # on the Linux runner; only this step builds it, so only this step
+      # installs them (no default leg gains the dependency).
+      - name: Install libudev headers for gilrs (#347)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
       - name: Check gamepad-scroll --features game on MSRV (#347)
         run: cargo check -p gamepad-scroll --features game --locked
 
