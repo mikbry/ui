@@ -61,6 +61,25 @@ fn main() {
         "NSApplication.windowsMenu must NOT be the unrelated \"File\" submenu"
     );
 
+    // A background thread calling one of the `__debug_*` AppKit-reading
+    // helpers must panic instead of touching the live NSMenu off the
+    // main thread — the same `assert_main_thread` guard `install_menu_bar`/
+    // `install_status_item` already enforce. `#[doc(hidden)]` only hides
+    // documentation; it is not a runtime guard, so this is a real,
+    // separate check, not a restatement of the install-time one.
+    //
+    // The panic itself is expected, so swap in a no-op hook around the
+    // spawn/join to keep its backtrace out of this test's own output.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let off_main_thread_result =
+        std::thread::spawn(mikui_native::__debug_top_level_menu_titles).join();
+    std::panic::set_hook(default_hook);
+    check!(
+        off_main_thread_result.is_err(),
+        "__debug_top_level_menu_titles must panic when called off the main thread"
+    );
+
     // Drain anything stale (there shouldn't be any yet), then prove a
     // real `performActionForItemAtIndex:` dispatch reaches
     // `poll_actions` end to end — this is the actual click-routing path

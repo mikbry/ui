@@ -595,6 +595,7 @@ pub(crate) fn install_status_item(config: &StatusItem) -> StatusItemHandleImpl {
 
 #[doc(hidden)]
 pub fn __debug_top_level_menu_titles() -> Vec<String> {
+    assert_main_thread();
     let app = shared_application();
     let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
     if main_menu.is_null() {
@@ -612,6 +613,7 @@ pub fn __debug_top_level_menu_titles() -> Vec<String> {
 
 #[doc(hidden)]
 pub fn __debug_top_level_menu_delegate_is_shared_target(top_index: isize) -> bool {
+    assert_main_thread();
     let app = shared_application();
     let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
     let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), top_index as NSInteger) };
@@ -622,6 +624,7 @@ pub fn __debug_top_level_menu_delegate_is_shared_target(top_index: isize) -> boo
 
 #[doc(hidden)]
 pub fn __debug_windows_menu_is_top_level_submenu(top_index: isize) -> bool {
+    assert_main_thread();
     let app = shared_application();
     let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
     let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), top_index as NSInteger) };
@@ -632,6 +635,7 @@ pub fn __debug_windows_menu_is_top_level_submenu(top_index: isize) -> bool {
 
 #[doc(hidden)]
 pub fn __debug_trigger_top_level_submenu_item(top_index: isize, item_index: isize) {
+    assert_main_thread();
     let app = shared_application();
     let main_menu: Id = unsafe { send0(app, sel("mainMenu")) };
     let item: Id = unsafe { send1(main_menu, sel("itemAtIndex:"), top_index as NSInteger) };
@@ -647,6 +651,7 @@ pub fn __debug_trigger_top_level_submenu_item(top_index: isize, item_index: isiz
 
 #[doc(hidden)]
 pub fn __debug_status_item_title(handle: &crate::StatusItemHandle) -> Option<String> {
+    assert_main_thread();
     let item = handle.0.item;
     let button: Id = unsafe { send0(item, sel("button")) };
     if button.is_null() {
@@ -663,6 +668,7 @@ pub fn __debug_status_item_title(handle: &crate::StatusItemHandle) -> Option<Str
 
 #[doc(hidden)]
 pub fn __debug_status_item_menu_item_count(handle: &crate::StatusItemHandle) -> isize {
+    assert_main_thread();
     let item = handle.0.item;
     let menu: Id = unsafe { send0(item, sel("menu")) };
     if menu.is_null() {
@@ -674,6 +680,7 @@ pub fn __debug_status_item_menu_item_count(handle: &crate::StatusItemHandle) -> 
 
 #[doc(hidden)]
 pub fn __debug_trigger_status_item_menu(handle: &crate::StatusItemHandle, item_index: isize) {
+    assert_main_thread();
     let item = handle.0.item;
     let menu: Id = unsafe { send0(item, sel("menu")) };
     unsafe {
