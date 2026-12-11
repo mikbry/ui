@@ -31,6 +31,17 @@ const REPORT: &str = include_str!("../../../examples/shadcn-parity/oracle/web-re
 /// quantity, not a raw padding field.
 const INSET_X: &str = "@inset-x";
 const INSET_Y: &str = "@inset-y";
+/// Effective top-left corner radius: the CSS value scaled/clamped to half the
+/// shorter side (CSS Backgrounds 3 corner-overlap; wgpu clamps the same way),
+/// so `rounded-full`'s 3.35544e+07px and a native 11px on a 22px-tall badge
+/// are the same pill. shadcn side clamps to `height / 2` (every row using
+/// this is at least as wide as tall).
+const RADIUS_EFFECTIVE: &str = "@radius-effective";
+
+/// A radius clamped to half the shorter side, as both CSS and wgpu paint it.
+fn effective_radius(radius: f32, shorter_side: f32) -> f32 {
+    radius.min(shorter_side / 2.0)
+}
 
 /// One checked (theme field ↔ shadcn target/property) pair.
 struct Row {
@@ -138,10 +149,12 @@ const MAPPING: &[Row] = &[
     Row {
         id: "badge-default.radius",
         target: "badge-default",
-        prop: "borderTopLeftRadius",
+        prop: RADIUS_EFFECTIVE,
         theme: |t| {
-            t.badge_style(BadgeVariant::Default, BadgeSize::Default)
-                .corner_radius
+            let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
+            let lh = b.label_style.line_height_px;
+            let height = (lh + b.padding.top + b.padding.bottom).ceil();
+            effective_radius(b.corner_radius, height)
         },
     },
     Row {
@@ -195,8 +208,8 @@ const KNOWN_GAPS: &[Gap] = &[
         reason: "InputStyle::corner_radius resolves radius_compact (6px); shadcn's Input is rounded-md (8px = radius_card)." },
     Gap { id: "card.radius", theme_px: 8.0, shadcn_px: 14.0,
         reason: "CardStyle::corner_radius is radius_card (8px); shadcn's Card is rounded-xl (14px = radius_panel)." },
-    Gap { id: "badge-default.radius", theme_px: 6.0, shadcn_px: 33554400.0,
-        reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (a pill, computed as 3.35544e+07px)." },
+    Gap { id: "badge-default.radius", theme_px: 6.0, shadcn_px: 11.0,
+        reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (computed 3.35544e+07px, effective 11px = half the 22px height, a pill); compared by effective radius." },
     Gap { id: "badge-default.inset-x", theme_px: 8.0, shadcn_px: 9.0,
         reason: "shadcn badge has a 1px (transparent) border inside its 8px padding; badge.rs offsets the label by padding.left alone (8px), stroke is not layout space." },
     Gap { id: "badge-default.inset-y", theme_px: 2.0, shadcn_px: 3.0,
@@ -215,6 +228,10 @@ struct Measured {
 const EPS: f32 = 0.01;
 
 fn close(a: f32, b: f32) -> bool {
+    // Infinity/NaN would otherwise satisfy any tolerance (inf - x <= inf).
+    if !a.is_finite() || !b.is_finite() {
+        return false;
+    }
     // Relative for the pill radius (3.35544e+07), absolute otherwise.
     (a - b).abs() <= EPS.max(a.abs().max(b.abs()) * 1e-6)
 }
@@ -254,10 +271,13 @@ fn problems(measured: &[Measured], gaps: &[Gap]) -> Vec<String> {
 }
 
 fn px(v: &str) -> f32 {
-    v.strip_suffix("px")
+    let n: f32 = v
+        .strip_suffix("px")
         .unwrap_or_else(|| panic!("not a px value: {v:?}"))
         .parse()
-        .unwrap_or_else(|_| panic!("unparseable px value: {v:?}"))
+        .unwrap_or_else(|_| panic!("unparseable px value: {v:?}"));
+    assert!(n.is_finite(), "non-finite px value: {v:?}");
+    n
 }
 
 fn shadcn_px(props: &Value, prop: &str, ctx: &str) -> f32 {
@@ -270,6 +290,7 @@ fn shadcn_px(props: &Value, prop: &str, ctx: &str) -> f32 {
     match prop {
         INSET_X => get("paddingLeft") + get("borderLeftWidth"),
         INSET_Y => (get("height") - get("lineHeight")) / 2.0,
+        RADIUS_EFFECTIVE => effective_radius(get("borderTopLeftRadius"), get("height")),
         _ => get(prop),
     }
 }
@@ -370,4 +391,28 @@ fn inset_pseudo_props_use_border_box_arithmetic() {
     assert_eq!(shadcn_px(&props, INSET_X, "t"), 9.0);
     assert_eq!(shadcn_px(&props, INSET_Y, "t"), 10.0);
     assert!(!close(7.0, shadcn_px(&props, INSET_X, "t")));
+}
+
+// Regression: infinity used to satisfy any tolerance (both the difference
+// and the scaled epsilon became infinite), hiding a 36 -> inf regression.
+#[test]
+fn non_finite_values_never_match() {
+    for bad in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        assert!(!close(bad, 36.0) && !close(36.0, bad) && !close(bad, bad));
+        let p = problems(&[m("light", "h", bad, 36.0)], &[]);
+        assert_eq!(p.len(), 1, "{p:?}");
+    }
+}
+
+// Regression: Chrome serializes `rounded-full` as 3.35544e+07px, but CSS
+// (and wgpu) clamp to half the shorter side, so an 11px native radius on a
+// 22px-tall badge is the same pill and must compare equal.
+#[test]
+fn pill_radius_compares_by_effective_value() {
+    let props = serde_json::json!({ "borderTopLeftRadius": "33554400px", "height": "22px" });
+    let want = shadcn_px(&props, RADIUS_EFFECTIVE, "t");
+    assert_eq!(want, 11.0);
+    assert!(close(effective_radius(11.0, 22.0), want));
+    assert!(close(effective_radius(1000.0, 22.0), want));
+    assert!(!close(effective_radius(6.0, 22.0), want));
 }
