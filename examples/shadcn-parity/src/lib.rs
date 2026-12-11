@@ -579,6 +579,50 @@ pub fn avatars(harness: bool) -> View {
         .child(Avatar::new("JD").class(harness_class("parity-avatar", harness)))
 }
 
+/// Collapsible row (#582): one open, one closed trigger.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn collapsibles(harness: bool) -> View {
+    View::new()
+        .class(harness_class(
+            "parity-collapsible-row flex flex-col gap-2 mt-6",
+            harness,
+        ))
+        .child(
+            Collapsible::new("Can I use this in my project?")
+                .open(true)
+                .child(Text::new(
+                    "Yes. Free to use for personal and commercial projects.",
+                ))
+                .class(harness_class("parity-collapsible", harness)),
+        )
+        .child(
+            Collapsible::new("Is it accessible?")
+                .open(false)
+                .child(Text::new("Yes, keyboard and focus semantics follow Radix."))
+                .class(harness_class("parity-collapsible-closed", harness)),
+        )
+}
+
+/// Accordion row (#582): single-mode, three items, the first one open.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn accordions(harness: bool) -> View {
+    View::new()
+        .class(harness_class("parity-accordion-row mt-6", harness))
+        .child(
+            Accordion::new()
+                .item(
+                    AccordionItem::new("Is it styled?")
+                        .open(true)
+                        .child(Text::new("Yes, it comes with default styles.")),
+                )
+                .item(
+                    AccordionItem::new("Is it animated?")
+                        .child(Text::new("Yes, with a subtle expand animation.")),
+                )
+                .class(harness_class("parity-accordion", harness)),
+        )
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -652,6 +696,8 @@ pub fn canvas_root(harness: bool) -> View {
         .child(skeletons(harness))
         .child(breadcrumbs(harness))
         .child(avatars(harness))
+        .child(collapsibles(harness))
+        .child(accordions(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -662,8 +708,8 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        alerts, avatars, badges, breadcrumbs, buttons, card, inputs, scroll_area, skeletons,
-        sliders, toggle_groups, toggles,
+        accordions, alerts, avatars, badges, breadcrumbs, buttons, card, collapsibles, inputs,
+        scroll_area, skeletons, sliders, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -693,6 +739,8 @@ mod web {
             .child(skeletons(true))
             .child(breadcrumbs(true))
             .child(avatars(true))
+            .child(collapsibles(true))
+            .child(accordions(true))
             .run()
     }
 }
@@ -1736,7 +1784,11 @@ mod tests {
             }
         }
         assert_eq!(cards, 1, "exactly one Card node");
-        assert_eq!(button_count, 6, "card footer (2) + button row (4)");
+        assert_eq!(
+            button_count, 10,
+            "card footer (2) + button row (4) + #582's collapsible (2) \
+             and accordion (2) trigger buttons"
+        );
     }
 
     #[test]
@@ -2745,7 +2797,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 12] = [
+        let expectations: [(&str, RowParity); 14] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2761,6 +2813,8 @@ mod tests {
             ("skeleton-row", RowParity::KnownGap(44.0)),
             ("breadcrumb-row", RowParity::KnownGap(20.0)),
             ("avatar-row", RowParity::KnownGap(20.0)),
+            ("collapsible-row", RowParity::KnownGap(100.0)),
+            ("accordion-row", RowParity::KnownGap(92.0)),
         ];
 
         assert_eq!(
@@ -2795,12 +2849,13 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1282.0).abs() < 0.5,
+            (natural_height - 1522.0).abs() < 0.5,
             "natural content height must reflect the post-#525-fix row \
              heights (966, see git history for that figure's own \
-             breakdown) plus #582's four new rows: 4 * mt-6 margins (96) \
+             breakdown) plus #582's six new rows: 6 * mt-6 margins (144) \
              + their own heights (alert 136 + skeleton 44 + breadcrumb \
-             20 + avatar 20 = 220) = 1282, got {natural_height}"
+             20 + avatar 20 + collapsible 100 + accordion 92 = 412) = \
+             1522, got {natural_height}"
         );
     }
 

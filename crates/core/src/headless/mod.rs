@@ -1,3 +1,4 @@
+pub mod accordion;
 pub mod button;
 pub mod menu_list;
 pub mod segmented_select;
@@ -7,6 +8,7 @@ pub mod text_edit;
 pub mod toggle;
 pub mod traits;
 
+pub use accordion::*;
 pub use button::*;
 pub use menu_list::*;
 pub use segmented_select::*;

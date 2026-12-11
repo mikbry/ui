@@ -283,10 +283,10 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            12,
+            14,
             "canvas_root's own card + button row + input row + scroll area \
              + #580's badge/toggle/slider/toggle-group rows + #582's \
-             alert/skeleton/breadcrumb/avatar rows"
+             alert/skeleton/breadcrumb/avatar/collapsible/accordion rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -377,5 +377,31 @@ mod tests {
             let fallback = app.tree().get(avatar.children[0]).unwrap();
             assert!(matches!(fallback.kind, NodeKind::Text(_)));
         }
+
+        // #582: Collapsible is composition over View/Button — one open
+        // trigger (trigger + content = 2 children), one closed trigger
+        // (trigger only = 1 child).
+        let collapsible_row = app.tree().get(wrapper.children[12]).unwrap();
+        assert_eq!(collapsible_row.children.len(), 2, "two collapsibles");
+        let open_collapsible = app.tree().get(collapsible_row.children[0]).unwrap();
+        assert_eq!(
+            open_collapsible.children.len(),
+            2,
+            "open: trigger + content"
+        );
+        let closed_collapsible = app.tree().get(collapsible_row.children[1]).unwrap();
+        assert_eq!(closed_collapsible.children.len(), 1, "closed: trigger only");
+
+        // #582: Accordion, same composition shape — one item open
+        // (trigger + content), one closed (trigger only): 3 children on
+        // the accordion's own View wrapper.
+        let accordion_row = app.tree().get(wrapper.children[13]).unwrap();
+        assert_eq!(accordion_row.children.len(), 1, "one Accordion in the row");
+        let accordion = app.tree().get(accordion_row.children[0]).unwrap();
+        assert_eq!(
+            accordion.children.len(),
+            3,
+            "open item's trigger + content, closed item's trigger"
+        );
     }
 }
