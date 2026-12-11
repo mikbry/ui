@@ -28,13 +28,14 @@ use crate::bridge::WgpuRendererRegistry;
 use crate::components::BlendSpace;
 use crate::theme::WgpuTheme;
 use crate::types::{Scene, Size};
+use mikui_core::theme::ThemeMode;
 
 #[cfg(not(target_arch = "wasm32"))]
 use winit::{
     application::ApplicationHandler,
     event::{MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
-    window::{CursorIcon, Window, WindowAttributes, WindowId},
+    window::{CursorIcon, Theme, Window, WindowAttributes, WindowId},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -95,6 +96,19 @@ pub struct WgpuApp {
     #[cfg(feature = "slug")]
     slug_font_id_medium: Option<FontId>,
     theme: WgpuTheme,
+    /// Which [`ThemeMode`] [`WgpuApp::theme`] is currently tracking (#555).
+    /// `Light`/`Dark` are pinned — nothing but an explicit
+    /// [`WgpuApp::set_theme`]/[`WgpuApp::set_theme_mode`]/
+    /// [`WgpuApp::toggle_theme`] call changes `theme` while one of those
+    /// is active. `System` instead follows the OS: resolved once at
+    /// window creation from the real window's
+    /// [`winit::window::Window::theme`], then kept in sync by
+    /// `WindowEvent::ThemeChanged` for as long as `System` stays active.
+    /// A direct `set_theme`/`toggle_theme` call leaves `System` (mirrors
+    /// `mikui-web`'s `WebApp::set_theme_mode`'s own explicit-choice-wins
+    /// contract), so the next OS change can't silently override a
+    /// user's explicit pick.
+    theme_mode: ThemeMode,
     /// Either a runtime tree (declarative path) or `None` (raw-scene
     /// escape hatch). When `Some`, `Renderer::render` is called against
     /// a tree-derived scene the app rebuilds per frame; when `None`, the
@@ -707,6 +721,10 @@ impl WgpuApp {
             #[cfg(feature = "slug")]
             slug_font_id_medium: None,
             theme: WgpuTheme::default(),
+            // #555: light-first, matching `WgpuTheme::default()`'s own
+            // light preset (#549/#550) — `System` is an explicit opt-in
+            // via `set_theme_mode`, never the un-asked-for starting point.
+            theme_mode: ThemeMode::Light,
             core: None,
             registry: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -940,13 +958,17 @@ impl WgpuApp {
         &self.theme
     }
 
-    /// Swap the active theme. A no-op if `theme` is identical to the
-    /// current one (`WgpuTheme: PartialEq`). Otherwise, when the app owns
-    /// a runtime tree, marks it dirty so the next [`WgpuApp::update_frame`]
-    /// (or the winit `RedrawRequested` dirty check) picks up the new
-    /// theme on its next walk — a theme swap is not itself a tree
-    /// mutation, so without this it would silently not redraw (#177).
-    pub fn set_theme(&mut self, theme: WgpuTheme) {
+    /// Swap the active theme, without touching [`WgpuApp::theme_mode`] —
+    /// the shared core both [`WgpuApp::set_theme`] (an explicit, mode-
+    /// changing pick) and the `System`-only OS-driven resolve path
+    /// (`resumed`'s initial resolve, `WindowEvent::ThemeChanged`) apply
+    /// through. A no-op if `theme` is identical to the current one
+    /// (`WgpuTheme: PartialEq`). Otherwise, when the app owns a runtime
+    /// tree, marks it dirty so the next [`WgpuApp::update_frame`] (or the
+    /// winit `RedrawRequested` dirty check) picks up the new theme on its
+    /// next walk — a theme swap is not itself a tree mutation, so without
+    /// this it would silently not redraw (#177).
+    fn apply_theme(&mut self, theme: WgpuTheme) {
         if self.theme == theme {
             return;
         }
@@ -965,15 +987,84 @@ impl WgpuApp {
         }
     }
 
+    /// [`WgpuApp::apply_theme`] to [`WgpuTheme::dark`] or
+    /// [`WgpuTheme::default`] (#555), per a resolved light/dark boolean —
+    /// the shared landing spot for both `resumed`'s initial `System`
+    /// resolve and `WindowEvent::ThemeChanged`'s per-change resolve, so
+    /// neither duplicates the preset choice.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_theme_preset(&mut self, dark: bool) {
+        let theme = if dark {
+            WgpuTheme::dark()
+        } else {
+            WgpuTheme::default()
+        };
+        self.apply_theme(theme);
+    }
+
+    /// Which [`ThemeMode`] [`WgpuApp::theme`] is currently tracking. See
+    /// [`WgpuApp::set_theme_mode`].
+    pub fn theme_mode(&self) -> ThemeMode {
+        self.theme_mode
+    }
+
+    /// Opt into (or out of) following the OS light/dark preference (#555).
+    /// `Light`/`Dark` apply immediately and pin `theme` there, exactly
+    /// like [`WgpuApp::set_theme`] with the matching preset. `System`
+    /// resolves immediately from the real window's current
+    /// [`winit::window::Window::theme`] (light, if no window exists yet
+    /// or the platform reports no preference — [`ThemeMode::resolve_dark`]'s
+    /// own documented fallback), and — unlike `Light`/`Dark` — keeps
+    /// resolving on every subsequent `WindowEvent::ThemeChanged` for as
+    /// long as `System` stays the active mode.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_theme_mode(&mut self, mode: ThemeMode) {
+        self.theme_mode = mode;
+        let dark = mode.resolve_dark(self.current_system_dark());
+        self.apply_theme_preset(dark);
+    }
+
+    /// The real window's current light/dark report, if a window exists
+    /// yet (`resumed` resolves `System` before `self.state` is set, so
+    /// this is legitimately `None` at that call site too — see
+    /// [`ThemeMode::resolve_dark`]'s own no-signal fallback).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn current_system_dark(&self) -> Option<bool> {
+        self.state
+            .as_ref()
+            .and_then(|state| state.window.theme())
+            .map(|theme| theme == Theme::Dark)
+    }
+
+    /// Swap the active theme. Goes through [`WgpuApp::apply_theme`] for
+    /// the actual swap, then pins [`WgpuApp::theme_mode`] to whichever of
+    /// `Light`/`Dark` the resulting [`WgpuApp::theme`] matches (`Light`
+    /// for any theme that isn't literally [`WgpuTheme::dark`] — `ThemeMode`
+    /// has no "custom palette" variant of its own, so an arbitrary
+    /// non-preset theme is tracked as `Light` the same way `toggle_theme`
+    /// already treats "not currently dark" as the single non-dark case).
+    /// Leaves `System`, matching `mikui-web`'s `WebApp::set_theme_mode`'s
+    /// own explicit-choice-wins contract (#555) — see [`WgpuApp::theme_mode`]'s
+    /// own doc.
+    pub fn set_theme(&mut self, theme: WgpuTheme) {
+        self.apply_theme(theme);
+        self.theme_mode = if self.theme == WgpuTheme::dark() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+    }
+
     /// Swap the active theme between [`WgpuTheme::default`] (light, #549)
     /// and [`WgpuTheme::dark`] — the catalog-sourced pair #552's F6
     /// keybinding toggles between, mirroring `examples/shadcn-parity`'s
     /// own `set_canvas_theme` toggle. Goes through [`WgpuApp::set_theme`],
-    /// so it inherits that method's identical-theme no-op guard and its
-    /// clear-color/tree-dirty side effects. If some *other* custom theme
-    /// is currently active (neither preset), this picks `WgpuTheme::dark()`
-    /// — the same "not currently dark, so go dark" rule applied to every
-    /// other non-dark starting point.
+    /// so it inherits that method's identical-theme no-op guard, its
+    /// clear-color/tree-dirty side effects, and its "leaves `System`"
+    /// contract. If some *other* custom theme is currently active (neither
+    /// preset), this picks `WgpuTheme::dark()` — the same "not currently
+    /// dark, so go dark" rule applied to every other non-dark starting
+    /// point.
     pub fn toggle_theme(&mut self) {
         let next = if self.theme == WgpuTheme::dark() {
             WgpuTheme::default()
@@ -4201,6 +4292,19 @@ impl ApplicationHandler for WgpuApp {
                 return;
             }
         };
+        // #555: resolve `System` from the real window's own initial
+        // light/dark report before the renderer is constructed, so the
+        // `renderer.set_clear_color(self.theme.tokens.surface)` call
+        // below (inside the `Ok(renderer)` arm) already sees the
+        // OS-resolved theme rather than the library default it would
+        // otherwise clear to for one frame. `Light`/`Dark` are no-ops
+        // here (`apply_theme_preset`'s identical-theme guard).
+        if self.theme_mode == ThemeMode::System {
+            let dark = self
+                .theme_mode
+                .resolve_dark(window.theme().map(|theme| theme == Theme::Dark));
+            self.apply_theme_preset(dark);
+        }
         // pollster: deliberate sync init — wgpu adapter/device resolution is a
         // one-shot at window creation, not a per-frame cost, so blocking the
         // resumed-event handler here is cheaper than threading an async runtime
@@ -4278,6 +4382,21 @@ impl ApplicationHandler for WgpuApp {
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            // #555: the OS flipped light/dark (System Settings, or a
+            // scheduled appearance change) — winit surfaces this
+            // regardless of platform; only `ThemeMode::System` acts on
+            // it, matching `set_theme`/`toggle_theme`'s own "an explicit
+            // pick leaves System" contract (`WgpuApp::theme_mode`'s own
+            // doc) by construction: `Light`/`Dark` never read this event
+            // at all.
+            WindowEvent::ThemeChanged(theme) => {
+                if self.theme_mode == ThemeMode::System {
+                    self.apply_theme_preset(theme == Theme::Dark);
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
+                    }
+                }
+            }
             WindowEvent::Resized(size) => {
                 let ui_scale = self.ui_scale;
                 let new_viewport = {
@@ -9175,6 +9294,68 @@ mod tests {
             light_fill, dark_fill,
             "the two presets' button fills must actually differ for this \
              test to prove anything"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn fresh_app_defaults_to_light_theme_mode_not_system() {
+        // #555/#549/#550: a brand-new app must not silently flip to the
+        // OS's dark preference the moment `System` becomes available —
+        // `System` is an explicit opt-in via `set_theme_mode`.
+        let app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert_eq!(app.theme_mode(), ThemeMode::Light);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn set_theme_mode_system_resolves_to_light_with_no_window() {
+        // No real window exists on this path (no `resumed` call), so
+        // `current_system_dark` has no OS signal to read —
+        // `ThemeMode::resolve_dark`'s own documented no-signal fallback
+        // (light) must apply, not a panic or a stale theme.
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        app.set_theme_mode(ThemeMode::System);
+        assert_eq!(app.theme_mode(), ThemeMode::System);
+        assert_eq!(*app.theme(), WgpuTheme::default());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn set_theme_mode_light_and_dark_pin_the_matching_preset() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+
+        app.set_theme_mode(ThemeMode::Dark);
+        assert_eq!(app.theme_mode(), ThemeMode::Dark);
+        assert_eq!(*app.theme(), WgpuTheme::dark());
+
+        app.set_theme_mode(ThemeMode::Light);
+        assert_eq!(app.theme_mode(), ThemeMode::Light);
+        assert_eq!(*app.theme(), WgpuTheme::default());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn explicit_set_theme_and_toggle_theme_leave_system_mode() {
+        // #555: once `System` is active, a direct preset pick (or the F6
+        // toggle, which goes through `set_theme`) must stick — the next
+        // OS appearance change can't silently clobber it.
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        app.set_theme_mode(ThemeMode::System);
+
+        app.set_theme(WgpuTheme::dark());
+        assert_eq!(
+            app.theme_mode(),
+            ThemeMode::Dark,
+            "an explicit set_theme call must leave System"
+        );
+
+        app.set_theme_mode(ThemeMode::System);
+        app.toggle_theme();
+        assert_ne!(
+            app.theme_mode(),
+            ThemeMode::System,
+            "toggle_theme goes through set_theme, so it must leave System too"
         );
     }
 

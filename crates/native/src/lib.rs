@@ -1,0 +1,148 @@
+//! Native OS menu bar + tray icon (#555), macOS first.
+//!
+//! **Zero external dependencies.** No `muda`, no `tray-icon`, no `objc2`,
+//! no `cacao` — the macOS backend ([`macos`]) hand-writes the Objective-C
+//! message-send ABI directly (`objc_msgSend`, manual class/selector
+//! lookup via `objc_getClass`/`sel_registerName`, manual retain/release),
+//! informed by reading `objc2-app-kit`'s and `muda`'s own bindings only
+//! as a *correctness reference* for selector signatures and
+//! memory-management conventions — this crate depends on neither.
+//!
+//! [`model`] (re-exported at the crate root) is the platform-agnostic
+//! menu/tray shape: [`MenuBar`], [`Menu`], [`MenuItem`], [`StatusItem`].
+//! It compiles, and is fully unit-testable, on every target. The three
+//! free functions below ([`install_menu_bar`], [`install_status_item`],
+//! [`poll_actions`]) are the only way to turn that model into real OS
+//! UI; off macOS they compile to documented no-ops ([`stub`]) rather
+//! than being `cfg`-gated out, so calling code never needs a
+//! `#[cfg(target_os = "macos")]` of its own.
+//!
+//! # Installing before (or instead of) replacing a host's own menu
+//!
+//! [`install_menu_bar`] replaces the process's entire `NSApplication`
+//! main menu. If the host already created one — notably, `winit`'s
+//! macOS backend installs its own default menu bar (About/Hide/Quit)
+//! from inside `applicationDidFinishLaunching:`, which runs the moment
+//! its event loop starts — calling [`install_menu_bar`] *before* that
+//! point gets silently overwritten the instant the host's own default
+//! menu installs afterwards. Call it only after that point (e.g. from a
+//! `winit::application::ApplicationHandler::resumed` callback, which
+//! fires after `applicationDidFinishLaunching:`), or disable the host's
+//! own default menu first (`winit`'s
+//! `EventLoopBuilderExtMacOS::with_default_menu(false)`).
+//!
+//! Replacing the menu bar also replaces whatever `Cmd+Q` was wired to.
+//! Add a `MenuItem` with a `q` + `Command` [`KeyEquivalent`] to an app
+//! menu and act on its id from [`poll_actions`] (e.g. by exiting the
+//! event loop) if the app should keep a Quit shortcut.
+//!
+//! # Action delivery
+//!
+//! A menu item's [`MenuItem::id`] (and nothing else — no callback
+//! closures) is reported through [`poll_actions`] when the item is
+//! clicked. Poll it on whatever cadence the host already uses to drain
+//! other pending work (a redraw tick, an idle-loop pass, …); see that
+//! function's own doc for why this crate does not call back into host
+//! code directly.
+//!
+//! # Traffic lights (close/minimize/zoom)
+//!
+//! Out of scope for this crate entirely — any real `NSWindow` already
+//! gets the standard traffic-light buttons for free from AppKit. There
+//! is nothing for this crate to build. (Hidden-titlebar *inset*
+//! repositioning of them is a separate, still-unimplemented concern
+//! upstream in `winit` — see issue #555's own notes.)
+
+mod model;
+pub use model::*;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+
+/// Test-only AppKit introspection seam — not part of this crate's real
+/// public contract (hence `#[doc(hidden)]`). `macos` is a private
+/// module, so without this re-export these would be unreachable from
+/// both `tests/macos_appkit.rs` (an external crate, like any other
+/// integration test) and, per `rustc`'s own dead-code analysis, from
+/// anything else in this crate either. See `macos`'s own doc for why
+/// `tests/macos_appkit.rs` needs a seam like this at all (real AppKit
+/// state `install_menu_bar`/`install_status_item`'s minimal public API
+/// deliberately exposes nothing about).
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use macos::{
+    __debug_status_item_menu_item_count, __debug_status_item_title,
+    __debug_top_level_menu_delegate_is_shared_target, __debug_top_level_menu_titles,
+    __debug_trigger_status_item_menu, __debug_trigger_top_level_submenu_item,
+    __debug_windows_menu_is_top_level_submenu,
+};
+
+#[cfg(not(target_os = "macos"))]
+mod stub;
+#[cfg(not(target_os = "macos"))]
+use stub as platform;
+
+/// Install `menu_bar` as the process's `NSApplication` main menu,
+/// replacing whatever main menu (the host's own, or a previous call's)
+/// was installed before. See the [module docs](self) for the timing
+/// caveat around a host's own default menu, and for `Cmd+Q`.
+///
+/// A top-level [`Menu`] titled exactly `"Window"` additionally becomes
+/// the real `NSApplication`'s "Windows" menu (`setWindowsMenu:`), so
+/// macOS auto-populates it with the live open-window list — see
+/// [`MenuBar::windows_menu`].
+///
+/// A documented no-op on every non-macOS target.
+///
+/// # Panics
+///
+/// On macOS, if this isn't called from the main thread, or if a
+/// required AppKit class can't be found — both of which indicate a
+/// broken process environment (AppKit not linked, or not launched the
+/// normal way), not a normal runtime condition this crate can recover
+/// from.
+pub fn install_menu_bar(menu_bar: &MenuBar) {
+    platform::install_menu_bar(menu_bar);
+}
+
+/// A live tray/menu-bar status item, installed via
+/// [`install_status_item`]. Dropping it removes the status item from the
+/// menu bar (macOS); a no-op `Drop` on every non-macOS target.
+pub struct StatusItemHandle(platform::StatusItemHandleImpl);
+
+/// Install `config` as a new tray/menu-bar status item. See
+/// [`StatusItem`]'s own doc for why there is no icon/image field.
+///
+/// A documented no-op on every non-macOS target — the returned handle's
+/// `Drop` there is a no-op too.
+///
+/// # Panics
+///
+/// Same as [`install_menu_bar`].
+pub fn install_status_item(config: &StatusItem) -> StatusItemHandle {
+    StatusItemHandle(platform::install_status_item(config))
+}
+
+/// Drain every [`MenuItem::id`] whose item was clicked since the last
+/// call (FIFO order), from either [`install_menu_bar`]'s menu or any
+/// [`install_status_item`] status item's menu — both route through the
+/// same queue, since nothing about a click says which installation it
+/// came from and a caller with more than one installed menu already
+/// knows its own ids don't collide.
+///
+/// Delivered as plain ids on a plain queue, not as host callback
+/// invocations: the click itself happens inside an Objective-C method
+/// implementation reached through this crate's own hand-registered
+/// runtime class, on whatever thread/stack AppKit chooses to call it
+/// from (the main thread, inside its own event dispatch) — calling
+/// arbitrary host Rust code back out from there, synchronously, would
+/// make the host's own borrow/panic/unwind discipline AppKit's problem
+/// too. Polling from the host's own already-synchronized main-thread
+/// loop sidesteps that entirely.
+///
+/// Always empty on every non-macOS target.
+pub fn poll_actions() -> Vec<MenuItemId> {
+    platform::poll_actions()
+}

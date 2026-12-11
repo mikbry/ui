@@ -1,0 +1,10 @@
+[package]
+name = "native-menu-tray"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+mikui-native = { path = "../../crates/native" }
+winit = { workspace = true }
