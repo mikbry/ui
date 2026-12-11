@@ -561,6 +561,19 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
+    /// Per-`"hover_card_trigger"` anchor (#582) for `mikui_core::
+    /// components::hover_card::should_be_open`/`pending_deadline`'s own
+    /// `elapsed_since_hover_changed` parameter — `(hovering, since)`,
+    /// where `since` is reset to `Instant::now()` every time `hovering`
+    /// itself flips, *and* by [`WgpuApp::close_all_open_hover_cards`]
+    /// (Escape force-closes a card even while still hovering — without
+    /// also resetting the anchor there, the very next tick would see
+    /// `hovering` unchanged and immediately reopen it, defeating Escape
+    /// entirely). A trigger not yet in this map is treated as
+    /// `(false, now)` the first time `update_hover_cards` sees it — see
+    /// that method's own doc for the full tick.
+    #[cfg(not(target_arch = "wasm32"))]
+    hover_card_anchors: HashMap<NodeId, (bool, std::time::Instant)>,
     /// Shared flag a clipboard cut/paste callback sets once its mutation
     /// actually applies (#459 review follow-up). `PlatformHost::
     /// copy_to_clipboard_then`/`paste_from_clipboard` are callback-based
@@ -699,7 +712,7 @@ const RESIZE_ACTIVE_WINDOW_FRAMES: u32 = 60;
 fn custom_is_focus_targetable(type_name: &str) -> bool {
     matches!(
         type_name,
-        "input_otp" | "command_query" | "context_menu_trigger"
+        "input_otp" | "command_query" | "context_menu_trigger" | "hover_card_trigger"
     )
 }
 
@@ -855,6 +868,8 @@ impl WgpuApp {
             caret_blink_last_visible: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            hover_card_anchors: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_restart_pending: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2487,6 +2502,107 @@ impl WgpuApp {
         true
     }
 
+    /// Drives every `HoverCard`'s own open/close delay state machine
+    /// from the current hover-or-focus state (#582) — `on_about_to_wait_
+    /// tick`'s own per-tick caller, mirroring how that method already
+    /// drives the caret-blink phase from `self.caret_blink_anchor`.
+    ///
+    /// Deliberately does NOT reuse `self.hovered_node`: that field's own
+    /// filter (`update_hovered_node`'s own doc) admits only an enabled
+    /// `Button`, and a hover-card trigger is a `Custom` leaf — this
+    /// reads a fresh, unfiltered `self.pointer.hovered(...)` instead.
+    /// `mikui_core::components::hover_card::trigger_for` resolves
+    /// "pointer is over the trigger or its own open content" to a single
+    /// owning trigger id in one call, the same role `ContextMenu::
+    /// trigger_for` already plays for its own backends. A focused
+    /// trigger counts as hovering too (`self.focused_node`), matching
+    /// Radix's own accessibility convention that a hover card also opens
+    /// on keyboard focus, not only a mouse hover.
+    ///
+    /// Returns `(any_tree_state_changed, next_deadline)`: the caller
+    /// rebuilds+redraws on the former (same "helper reports a bool,
+    /// caller explicitly rebuilds" idiom `handle_mouse_press`/
+    /// `handle_secondary_press`'s own call sites already use) and merges
+    /// the latter into its own `ControlFlow::WaitUntil` arming, the same
+    /// contract `on_about_to_wait_tick`'s existing caret-blink deadline
+    /// already has.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_hover_cards(
+        &mut self,
+        now: std::time::Instant,
+    ) -> (bool, Option<std::time::Instant>) {
+        let Some(core) = self.core.as_ref() else {
+            return (false, None);
+        };
+        let scale = self.cursor_scale_factor();
+        let raw_hovered = self.pointer.hovered(&self.hit_tests, scale);
+        let focused_node = self.focused_node;
+
+        let mut core_mut = core.borrow_mut();
+        let tree = core_mut.tree_mut();
+        let trigger_ids = mikui_core::components::hover_card_trigger_ids(tree);
+
+        let mut any_changed = false;
+        let mut next_deadline: Option<std::time::Instant> = None;
+
+        for trigger_id in trigger_ids {
+            let hovering_pointer = raw_hovered
+                .and_then(|h| mikui_core::components::hover_card::trigger_for(tree, h))
+                == Some(trigger_id);
+            let hovering = hovering_pointer || focused_node == Some(trigger_id);
+
+            let (last_hovering, since) = self
+                .hover_card_anchors
+                .get(&trigger_id)
+                .copied()
+                .unwrap_or((hovering, now));
+            let since = if last_hovering == hovering {
+                since
+            } else {
+                now
+            };
+            self.hover_card_anchors
+                .insert(trigger_id, (hovering, since));
+            let elapsed = now.saturating_duration_since(since);
+
+            let currently_open = mikui_core::components::is_hover_card_open(tree, trigger_id);
+            let (Some(open_delay), Some(close_delay)) = (
+                mikui_core::components::hover_card_open_delay(tree, trigger_id),
+                mikui_core::components::hover_card_close_delay(tree, trigger_id),
+            ) else {
+                continue;
+            };
+
+            let should_open = mikui_core::components::hover_card::should_be_open(
+                currently_open,
+                hovering,
+                elapsed,
+                open_delay,
+                close_delay,
+            );
+            if should_open != currently_open {
+                any_changed |= if should_open {
+                    mikui_core::components::open_hover_card(tree, trigger_id)
+                } else {
+                    mikui_core::components::close_hover_card(tree, trigger_id)
+                };
+            }
+
+            if let Some(remaining) = mikui_core::components::hover_card::pending_deadline(
+                currently_open,
+                hovering,
+                elapsed,
+                open_delay,
+                close_delay,
+            ) {
+                let candidate = now + remaining;
+                next_deadline = Some(next_deadline.map_or(candidate, |d| d.min(candidate)));
+            }
+        }
+
+        (any_changed, next_deadline)
+    }
+
     /// Recompute [`WgpuApp::armed_node`] from [`crate::pointer::PointerState::armed`]
     /// *or* [`WgpuApp::key_pressed_button`] (#588 — a real mouse press and a
     /// held keyboard Enter/Space both arm the same visual, so the renderer
@@ -2715,11 +2831,18 @@ impl WgpuApp {
         // `is_none()` guard a plain field/drag clear would need, since
         // `close_context_menu` already no-ops on an already-closed menu.
         let context_menu_closed = self.close_all_open_context_menus();
+        // #582: and force-closes every open `HoverCard`, same shape as
+        // the `ContextMenu` close just above — see
+        // `close_all_open_hover_cards`'s own doc for why it also resets
+        // each closed trigger's hover anchor, not just the tree's
+        // `open` prop.
+        let hover_card_closed = self.close_all_open_hover_cards();
         self.blur_focused_text_field()
             || drag_ended
             || slider_drag_ended
             || armed_changed
             || context_menu_closed
+            || hover_card_closed
     }
 
     /// Closes every currently-open `ContextMenu`, unconditionally — the
@@ -2737,6 +2860,39 @@ impl WgpuApp {
         let mut changed = false;
         for trigger_id in mikui_core::components::open_trigger_ids(tree) {
             changed |= mikui_core::components::close_context_menu(tree, trigger_id);
+        }
+        changed
+    }
+
+    /// Closes every currently-open `HoverCard`, unconditionally — Escape
+    /// dismisses one even while the pointer/focus is still over it,
+    /// unlike the hover/open-delay path `update_hover_cards` drives.
+    /// Also resets each closed trigger's own `hover_card_anchors` entry
+    /// to `(still hovering?, now)`: without that, the very next tick
+    /// would see `hovering` unchanged from before Escape and — since
+    /// `elapsed_since_hover_changed` would already exceed `open_delay`
+    /// — reopen it immediately, making Escape a no-op in practice. This
+    /// makes the card wait out a fresh `open_delay` before it can reopen,
+    /// which is the whole point of a dismiss gesture.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_all_open_hover_cards(&mut self) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let now = std::time::Instant::now();
+        let mut core_mut = core.borrow_mut();
+        let tree = core_mut.tree_mut();
+        let mut changed = false;
+        for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
+            if mikui_core::components::close_hover_card(tree, trigger_id) {
+                changed = true;
+                let still_hovering = self
+                    .hover_card_anchors
+                    .get(&trigger_id)
+                    .is_some_and(|&(hovering, _)| hovering);
+                self.hover_card_anchors
+                    .insert(trigger_id, (still_hovering, now));
+            }
         }
         changed
     }
@@ -5503,13 +5659,26 @@ impl WgpuApp {
         }
         self.redraw_requested = false;
 
+        // #582: ticked unconditionally, before the caret-blink early
+        // return just below — a `HoverCard`'s own open/close delay has
+        // nothing to do with whether a text field happens to be focused,
+        // so it must never be skipped by that return.
+        let now = std::time::Instant::now();
+        let (hover_card_changed, hover_card_deadline) = self.update_hover_cards(now);
+        if hover_card_changed {
+            self.rebuild_scene_from_tree();
+            if let Some(state) = self.state.as_ref() {
+                state.window.request_redraw();
+            }
+        }
+
         let focused = self
             .core
             .as_ref()
             .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
         if !focused {
             self.caret_blink_last_visible = None;
-            return None;
+            return hover_card_deadline;
         }
 
         let elapsed = self.caret_blink_anchor.elapsed();
@@ -5521,7 +5690,11 @@ impl WgpuApp {
                 state.window.request_redraw();
             }
         }
-        Some(next_caret_blink_deadline(self.caret_blink_anchor, elapsed))
+        let caret_deadline = next_caret_blink_deadline(self.caret_blink_anchor, elapsed);
+        Some(match hover_card_deadline {
+            Some(hover_deadline) => caret_deadline.min(hover_deadline),
+            None => caret_deadline,
+        })
     }
 }
 
@@ -13185,5 +13358,149 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "hi");
+    }
+
+    fn hover_card_trigger_node(app: &WgpuApp) -> NodeId {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let id = core_ref
+            .tree()
+            .nodes()
+            .find(|n| matches!(&n.kind, NodeKind::Custom { type_name, .. } if type_name == "hover_card_trigger"))
+            .expect("fixture must contain the hover_card_trigger node")
+            .id;
+        id
+    }
+
+    fn hover_card_open(app: &WgpuApp, id: NodeId) -> bool {
+        mikui_core::components::is_hover_card_open(app.core.as_ref().unwrap().borrow().tree(), id)
+    }
+
+    fn move_cursor_onto(app: &mut WgpuApp, rect: crate::types::Rect) {
+        let effective = app.cursor_scale_factor();
+        let center = rect.center();
+        app.pointer
+            .update_cursor_raw(center.x as f64 * effective, center.y as f64 * effective);
+    }
+
+    /// #582: hovering the trigger doesn't open the card immediately —
+    /// only once `open_delay` has elapsed while still hovering.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hovering_the_trigger_opens_the_card_only_once_the_open_delay_elapses() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::HoverCard::new("Hover me")
+                .content("Details")
+                .open_delay(std::time::Duration::from_millis(50))
+                .close_delay(std::time::Duration::from_millis(20)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        let t0 = std::time::Instant::now();
+        let (changed, deadline) = app.update_hover_cards(t0);
+        assert!(!changed, "must not open before the delay elapses");
+        assert!(!hover_card_open(&app, id));
+        assert!(deadline.is_some(), "a wakeup must be scheduled");
+
+        let (changed, _) = app.update_hover_cards(t0 + std::time::Duration::from_millis(50));
+        assert!(changed, "must open once the open_delay has elapsed");
+        assert!(hover_card_open(&app, id));
+    }
+
+    /// #582: once open, moving off the trigger (and its content) starts
+    /// the close delay; the card stays open until that delay elapses.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn leaving_the_trigger_closes_the_card_only_once_the_close_delay_elapses() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::HoverCard::new("Hover me")
+                .open_delay(std::time::Duration::from_millis(0))
+                .close_delay(std::time::Duration::from_millis(30)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        let t0 = std::time::Instant::now();
+        let (changed, _) = app.update_hover_cards(t0);
+        assert!(changed);
+        assert!(hover_card_open(&app, id));
+
+        // Move off-trigger: far outside the fixture's own content.
+        app.pointer.update_cursor_raw(-1000.0, -1000.0);
+        let (changed, deadline) = app.update_hover_cards(t0 + std::time::Duration::from_millis(1));
+        assert!(!changed, "must stay open before close_delay elapses");
+        assert!(hover_card_open(&app, id));
+        assert!(deadline.is_some());
+
+        let (changed, _) = app.update_hover_cards(t0 + std::time::Duration::from_millis(1 + 30));
+        assert!(changed, "must close once close_delay has elapsed");
+        assert!(!hover_card_open(&app, id));
+    }
+
+    /// #582: keyboard focus on the trigger counts as hovering too — same
+    /// accessibility convention Radix's own `HoverCard` follows.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn focusing_the_trigger_opens_the_card_the_same_way_hovering_does() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::HoverCard::new("Hover me")
+                .open_delay(std::time::Duration::from_millis(0)),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        app.focused_node = Some(id);
+
+        let (changed, _) = app.update_hover_cards(std::time::Instant::now());
+        assert!(changed);
+        assert!(hover_card_open(&app, id));
+    }
+
+    /// #582: Escape force-closes an open card even while still hovering,
+    /// and resets its hover anchor so the very next tick doesn't
+    /// immediately reopen it (see `close_all_open_hover_cards`'s own
+    /// doc for why that reset is necessary).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn escape_closes_an_open_hover_card_and_it_does_not_reopen_on_the_next_tick() {
+        // Real sleeps, not synthetic `Instant` offsets: `apply_escape_
+        // press`'s own reset (inside `close_all_open_hover_cards`) reads
+        // the real wall clock internally, so this test's own `now`
+        // values must live on that same clock to stay comparable —
+        // unlike the other hover-card tests above, which never call a
+        // function with its own internal clock read in between their
+        // explicit, fully-synthetic timestamps.
+        let open_delay = std::time::Duration::from_millis(30);
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::HoverCard::new("Hover me").open_delay(open_delay));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+        let id = hover_card_trigger_node(&app);
+        let rect = app.hit_tests.iter().find(|h| h.node == id).unwrap().rect;
+        move_cursor_onto(&mut app, rect);
+
+        app.update_hover_cards(std::time::Instant::now());
+        std::thread::sleep(open_delay + std::time::Duration::from_millis(5));
+        app.update_hover_cards(std::time::Instant::now());
+        assert!(hover_card_open(&app, id));
+
+        assert!(app.apply_escape_press());
+        assert!(!hover_card_open(&app, id));
+
+        // Still hovering, but the anchor was just reset by Escape —
+        // must not reopen on the very next tick.
+        let (changed, _) = app.update_hover_cards(std::time::Instant::now());
+        assert!(!changed);
+        assert!(!hover_card_open(&app, id));
     }
 }
