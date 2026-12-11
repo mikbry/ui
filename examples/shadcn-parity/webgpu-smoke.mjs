@@ -1258,6 +1258,34 @@ try {
     console.log('PASS: confirm_dialog centers within the visible window, not the full (taller) canvas, and re-centers there on scroll');
   }
 
+  // 27. Review round 14, #385 PR review: debug_open_confirm_dialog must
+  // move real DOM keyboard focus onto the canvas itself, not just render
+  // the dialog -- every other ?test*=1 scenario calls canvas.focus()
+  // itself before opening a dialog, which would have hidden a missing
+  // focus transfer just as well as a working one. This scenario starts
+  // with an unrelated <input> focused and never calls canvas.focus() at
+  // all, so it can only pass if debug_open_confirm_dialog's own focus
+  // transfer is what moved document.activeElement.
+  {
+    const dom = await dumpDom(chrome, `${base}?testConfirmDialogFocus=1`);
+    if (smokeState(dom) !== 'pass') {
+      throw new Error(`?testConfirmDialogFocus=1 run did not mount cleanly\n${dom}`);
+    }
+    const beforeOpen = dataAttr(dom, 'confirm-dialog-focus-active-before-open-was-elsewhere');
+    if (beforeOpen !== 'true') {
+      throw new Error(`expected the unrelated <input> to genuinely hold focus before the dialog opened, got data-confirm-dialog-focus-active-before-open-was-elsewhere="${beforeOpen}"\n${dom}`);
+    }
+    const afterOpen = dataAttr(dom, 'confirm-dialog-focus-active-after-open-is-canvas');
+    if (afterOpen !== 'true') {
+      throw new Error(`expected debug_open_confirm_dialog to move document.activeElement onto the canvas itself, got data-confirm-dialog-focus-active-after-open-is-canvas="${afterOpen}"\n${dom}`);
+    }
+    const escapeClosed = dataAttr(dom, 'confirm-dialog-focus-escape-closed-is-open');
+    if (escapeClosed !== 'false') {
+      throw new Error(`expected an Escape dispatched on whichever element is actually focused to reach the canvas and close the dialog, got data-confirm-dialog-focus-escape-closed-is-open="${escapeClosed}"\n${dom}`);
+    }
+    console.log('PASS: opening the confirm dialog moves real DOM keyboard focus onto the canvas, even when something else was focused first');
+  }
+
   console.log('\nAll webgpu-smoke checks passed.');
 } finally {
   server.close();

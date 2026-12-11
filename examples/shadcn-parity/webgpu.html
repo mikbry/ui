@@ -1361,6 +1361,46 @@
           document.documentElement.dataset.confirmDialogViewportOkCanvasLocalYAdvanced =
             String(afterScrollRect[1] - beforeScrollRect[1] > 100);
         }
+
+        // `?testConfirmDialogFocus=1` (#385 PR review round 14): every
+        // other `?test*=1` scenario above calls `canvas.focus()` itself
+        // before `debug_open_confirm_dialog`, which is exactly what let
+        // this real bug through review for 13 rounds — `document.
+        // activeElement` was already the canvas by the time any of them
+        // opened a dialog, so none of them could have told a working
+        // focus transfer apart from no transfer at all. This scenario
+        // starts with an ordinary, unrelated `<input>` focused instead —
+        // the realistic starting state for a page that pops a confirm
+        // dialog in response to something other than a click already
+        // landing on this canvas — and never calls `canvas.focus()`
+        // itself at all.
+        if (params.get('testConfirmDialogFocus') === '1') {
+          const elsewhere = document.createElement('input');
+          document.body.appendChild(elsewhere);
+          elsewhere.focus();
+          document.documentElement.dataset.confirmDialogFocusActiveBeforeOpenWasElsewhere =
+            String(document.activeElement === elsewhere);
+
+          debug_open_confirm_dialog('Are you sure?');
+          document.documentElement.dataset.confirmDialogFocusActiveAfterOpenIsCanvas =
+            String(document.activeElement === canvas);
+
+          // Not just `activeElement` bookkeeping — dispatched on
+          // whichever element is *actually* focused right now (the same
+          // target a real OS keypress would reach), exactly like
+          // `bubbles: true` lets it reach `canvas`'s own listener via
+          // `document` if focus had stayed on `elsewhere` instead. Before
+          // this round's fix, `document.activeElement` here was still
+          // `elsewhere`, so this exact dispatch reached nothing of
+          // `CanvasApp`'s at all and the dialog stayed open.
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+            code: 'Escape', bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.confirmDialogFocusEscapeClosedIsOpen =
+            String(debug_confirm_dialog_is_open());
+
+          elsewhere.remove();
+        }
       } catch (error) {
         showFallback(error?.message ?? String(error));
       }

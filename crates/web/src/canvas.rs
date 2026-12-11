@@ -3632,11 +3632,30 @@ impl CanvasHandle {
     /// `shadcn-parity` fixture's `?testConfirmDialog=1` scenario that
     /// calls it, are this PR's own proof that the wiring underneath
     /// actually fires for real DOM events once a dialog is open.
+    ///
+    /// Review round 14, #385: also moves real DOM keyboard focus onto the
+    /// canvas, same as `CanvasApp::handle_text_field_focus_click`'s own
+    /// `.focus()` call. A browser never routes `keydown`/`keyup` to a
+    /// `<canvas>` that isn't the active element — whatever else on the
+    /// page happened to be focused when this opened would otherwise go on
+    /// receiving them instead, with the now-visible modal unable to react
+    /// to Escape/Tab/Enter at all. `.focus()` runs *after* `app`'s own
+    /// borrow is dropped, not inside the block above: it fires the
+    /// canvas's own DOM `focus` event (so `CanvasApp::on_canvas_focus`)
+    /// synchronously, and that listener's own closure re-borrows this same
+    /// `Rc<RefCell<CanvasApp>>` — calling it while still holding `app`
+    /// here would be the exact reentrant-double-borrow hazard
+    /// `handle_text_field_focus_click`'s own doc describes, just with no
+    /// matching guard on this call path to decline it.
     pub fn debug_open_confirm_dialog(&self, message: &str) {
-        let mut app = self.inner.borrow_mut();
-        let viewport = app.visible_viewport();
-        app.confirm_dialog.open(message, viewport);
-        app.rebuild_and_render();
+        let canvas = {
+            let mut app = self.inner.borrow_mut();
+            let viewport = app.visible_viewport();
+            app.confirm_dialog.open(message, viewport);
+            app.rebuild_and_render();
+            app.canvas.clone()
+        };
+        let _ = canvas.focus();
     }
 
     /// Test/debug introspection only — mirrors [`Self::debug_is_armed`]'s
