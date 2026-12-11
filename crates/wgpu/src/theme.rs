@@ -853,13 +853,17 @@ pub enum TextVariant {
 /// does have real shadow-rendering infrastructure already (`Shadow`/
 /// `ShadowStyle`/`render::shadow`, backing `Card`'s own `card_shadow`
 /// elevation via [`WgpuTheme::card_elevated`]) — adding a field here would
-/// be wiring, not new infrastructure. Dropped anyway: no `ButtonStyle`
-/// variant paints a shadow today, and `Outline` being the first one to
-/// gain a barely-visible 1px/5%-alpha shadow — while every sibling variant
-/// stays shadowless — would make the variant set *less* visually uniform,
-/// not more faithful to shadcn overall; the issue this fix closes (#492)
-/// explicitly scopes this as "evaluate ... or whether that's acceptable to
-/// drop," and this is that evaluation's conclusion.
+/// be wiring, not new infrastructure, and genuinely *would* be more
+/// faithful to shadcn (`Outline` really is the one variant that has a
+/// shadow). Dropped anyway, not because it would be wrong to add: the
+/// issue this fix closes (#492) scopes it as "evaluate ... or whether
+/// that's acceptable to drop," explicitly inviting this as a valid
+/// outcome, and no `ButtonStyle` variant paints a shadow today — picking
+/// up a real, barely-visible-at-1px/5%-alpha elevation feature for one
+/// variant, with its own `shadow`-field plumbing through both
+/// `render_button` and `components::button::button_with`, is a
+/// disproportionate scope increase for a fix whose actual bug is a hover-
+/// fill color token, not elevation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ButtonStyle {
     pub idle_fill: Color,
@@ -2274,6 +2278,58 @@ impl WgpuTheme {
     /// `TextVariant::Label` branch) already measured against 14px — the
     /// pre-#506 13px paint size disagreed with that reserved width.
     pub fn button_style(&self, variant: ButtonVariant, size: ButtonSize) -> ButtonStyle {
+        self.button_style_for_blend_space(variant, size, BlendSpace::Linear, self.tokens.card_fill)
+    }
+
+    /// [`Self::button_style`], but resolving `ButtonVariant::Outline`'s two
+    /// translucent `input`-tinted fills (idle `/30`, hover `/50`) for the
+    /// actual `blend_space`/`backdrop` the target composites against,
+    /// instead of always assuming [`BlendSpace::Linear`]/`tokens.card_fill`
+    /// (#492 review). This is the exact #546 lesson [`Self::input_resolve`]
+    /// already applies for `InputStyle`'s own analogous `input`-tinted
+    /// fill: `linear_alpha_for_srgb_blend`'s correction only holds for a
+    /// [`BlendSpace::Linear`] target (every native `WgpuApp` mode) against
+    /// the real backdrop the fill actually composites over — a
+    /// [`BlendSpace::SrgbDirect`] target (`crates/web/src/canvas.rs`'s
+    /// browser-canvas path) blends the already-encoded sRGB value
+    /// directly, with no linear decode/re-encode to counteract, so
+    /// applying that correction there under-corrects the alpha — per
+    /// review, a hardcoded `Linear`/`card_fill` assumption rendered the
+    /// dark-theme hover tint as `rgb(26,26,26)` on an `SrgbDirect` target
+    /// instead of the intended `rgb(40,40,40)`, confirmed by
+    /// `button_style_outline_active_fill_rendered_pixel_matches_the_
+    /// reviews_cited_value_under_srgb_direct_blend_space` below — and a
+    /// hardcoded `card_fill` backdrop is simply wrong over any backdrop
+    /// that isn't actually `card_fill`.
+    /// Every other variant's fill is a flat, non-translucent token with no
+    /// backdrop dependency at all, so this only changes `Outline`'s
+    /// result — and only for a caller that actually has a live
+    /// `blend_space`/`backdrop` to pass. Audited every `button_style`
+    /// call site (#492 review): `walker::resolve_button_colors` is the
+    /// only one that does (it's the real tree-walk paint path, shared by
+    /// both `render_button` and `conformance.rs`'s ancestor-aware
+    /// snapshot builder, and already threads a live `blend_space`/
+    /// `backdrop` through `ButtonColorInput` for `disabled_dim`/
+    /// `composite_over` just below its own `button_style` call) — this
+    /// is the one updated to call this method instead of
+    /// [`Self::button_style`]. Every other call site either has no real
+    /// backdrop/blend_space to offer at all (`components::button`/
+    /// `button_with`'s own doc comment: no renderer to ask,
+    /// `BlendSpace::Linear` is the only pipeline it paints through today
+    /// — same for `chip_group`, and for `UiBuilder::number_row`'s
+    /// stepper buttons, which route through that same context-free
+    /// `components::button`) or resolves a variant whose fill doesn't
+    /// depend on either in the first place (`app.rs`'s own test
+    /// assertion and `number_row`'s steppers both use `Default`/`Ghost`).
+    /// Same "new method, not a changed signature" precedent as
+    /// [`Self::input`] vs. [`Self::input_and_blend_space`].
+    pub fn button_style_for_blend_space(
+        &self,
+        variant: ButtonVariant,
+        size: ButtonSize,
+        blend_space: BlendSpace,
+        backdrop: Color,
+    ) -> ButtonStyle {
         let hairline = self.tokens.spacing.stroke_width_hairline;
         let (corner_radius, stroke_width, label_size) = match size {
             ButtonSize::Default => (
@@ -2388,22 +2444,38 @@ impl WgpuTheme {
             // `tokens.css`'s pinned `--input`/`--border` light values), so
             // this needs no light/dark branch of its own.
             ButtonVariant::Outline => {
+                // #492 review: `linear_alpha_for_srgb_blend`'s correction
+                // only holds for a `BlendSpace::Linear` target — an
+                // `SrgbDirect` target (the browser-canvas path) already
+                // blends in sRGB space with no linear decode/re-encode to
+                // counteract, so applying it there under-corrects the
+                // alpha (see this method's own doc comment for the
+                // measured regression). Mirrors `input_resolve`'s
+                // identical `match blend_space` branch for `InputStyle`'s
+                // own `input`-tinted fill.
                 let idle_fill_css_alpha = self.tokens.input.a * 0.30;
-                let idle_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
-                    self.tokens.input,
-                    self.tokens.card_fill,
-                    idle_fill_css_alpha,
-                ) * self.tokens.input_idle_fill_opacity;
+                let idle_fill_alpha = match blend_space {
+                    BlendSpace::Linear => crate::types::linear_alpha_for_srgb_blend(
+                        self.tokens.input,
+                        backdrop,
+                        idle_fill_css_alpha,
+                    ),
+                    BlendSpace::SrgbDirect => idle_fill_css_alpha,
+                } * self.tokens.input_idle_fill_opacity;
                 // #492: the dark-mode hover recipe (`dark:hover:bg-
                 // input/50`) tints from the same `input` token as
                 // `idle_fill` above, just at a higher CSS alpha (`/50`
-                // vs. `/30`) — same derivation, different modifier.
+                // vs. `/30`) — same derivation, different modifier, same
+                // blend-space/backdrop-aware correction.
                 let active_fill_css_alpha = self.tokens.input.a * 0.50;
-                let active_fill_alpha = crate::types::linear_alpha_for_srgb_blend(
-                    self.tokens.input,
-                    self.tokens.card_fill,
-                    active_fill_css_alpha,
-                );
+                let active_fill_alpha = match blend_space {
+                    BlendSpace::Linear => crate::types::linear_alpha_for_srgb_blend(
+                        self.tokens.input,
+                        backdrop,
+                        active_fill_css_alpha,
+                    ),
+                    BlendSpace::SrgbDirect => active_fill_css_alpha,
+                };
                 let dark_hover_fill = self.tokens.input.with_alpha(active_fill_alpha);
                 ButtonStyle {
                     idle_fill: self.tokens.input.with_alpha(idle_fill_alpha),
@@ -3097,6 +3169,183 @@ mod tests {
                  border — shadcn's hover classes never touch border color"
             );
         }
+    }
+
+    /// #492 review: `button_style_for_blend_space`'s `linear_alpha_for_
+    /// srgb_blend` correction on `active_fill` only reproduces shadcn's
+    /// look on a [`BlendSpace::Linear`] target — a [`BlendSpace::
+    /// SrgbDirect`] target (the browser-canvas path) never linearizes, so
+    /// it must get the *uncorrected* naive `color-mix` alpha instead,
+    /// mirroring `input_idle_fill_alpha_skips_the_linear_correction_
+    /// under_srgb_direct_blend_space`'s own coverage for `InputStyle`'s
+    /// analogous fill. Pins the alpha itself, not just a rendered pixel,
+    /// so a future change that re-applies the linear correction
+    /// unconditionally fails here even if a rendered-pixel tolerance
+    /// papers over the (smaller, but still wrong) drift.
+    #[test]
+    fn button_style_outline_active_fill_alpha_skips_the_linear_correction_under_srgb_direct_blend_space(
+    ) {
+        let theme = WgpuTheme::dark();
+        let backdrop = theme.tokens.card_fill;
+        let linear = theme.button_style_for_blend_space(
+            ButtonVariant::Outline,
+            ButtonSize::Default,
+            BlendSpace::Linear,
+            backdrop,
+        );
+        let srgb_direct = theme.button_style_for_blend_space(
+            ButtonVariant::Outline,
+            ButtonSize::Default,
+            BlendSpace::SrgbDirect,
+            backdrop,
+        );
+
+        let naive_css_alpha = theme.tokens.input.a * 0.50;
+        assert!(
+            (srgb_direct.active_fill.a - naive_css_alpha).abs() < 1e-5,
+            "SrgbDirect's hover fill alpha should be the uncorrected naive \
+             css alpha {naive_css_alpha}, got {}",
+            srgb_direct.active_fill.a
+        );
+        assert!(
+            srgb_direct.active_fill.a > linear.active_fill.a,
+            "SrgbDirect's hover alpha ({}) must be the larger, uncorrected \
+             value — Linear's own correction shrinks the alpha to \
+             counteract a linear-light blend that never happens under \
+             SrgbDirect ({})",
+            srgb_direct.active_fill.a,
+            linear.active_fill.a
+        );
+    }
+
+    /// #492 review: `idle_fill`'s own `linear_alpha_for_srgb_blend`
+    /// correction has the exact same `BlendSpace`-conditional need as
+    /// `active_fill`'s (just above) — it was already hardcoding
+    /// `BlendSpace::Linear` pre-#492-review too, the same bug shape, one
+    /// field over.
+    #[test]
+    fn button_style_outline_idle_fill_alpha_skips_the_linear_correction_under_srgb_direct_blend_space(
+    ) {
+        let theme = WgpuTheme::dark();
+        let backdrop = theme.tokens.card_fill;
+        let linear = theme.button_style_for_blend_space(
+            ButtonVariant::Outline,
+            ButtonSize::Default,
+            BlendSpace::Linear,
+            backdrop,
+        );
+        let srgb_direct = theme.button_style_for_blend_space(
+            ButtonVariant::Outline,
+            ButtonSize::Default,
+            BlendSpace::SrgbDirect,
+            backdrop,
+        );
+
+        let naive_css_alpha = theme.tokens.input.a * 0.30 * theme.tokens.input_idle_fill_opacity;
+        assert!(
+            (srgb_direct.idle_fill.a - naive_css_alpha).abs() < 1e-5,
+            "SrgbDirect's idle fill alpha should be the uncorrected naive \
+             css alpha {naive_css_alpha}, got {}",
+            srgb_direct.idle_fill.a
+        );
+        assert!(
+            srgb_direct.idle_fill.a > linear.idle_fill.a,
+            "SrgbDirect's idle alpha ({}) must be the larger, uncorrected \
+             value, same as active_fill's own check above ({})",
+            srgb_direct.idle_fill.a,
+            linear.idle_fill.a
+        );
+    }
+
+    /// #492 review: `idle_fill`/`active_fill` must resolve against the
+    /// *real* backdrop a caller passes, not a hardcoded `tokens.card_fill`
+    /// guess — mirroring `input_idle_fill_resolves_against_the_real_
+    /// backdrop_not_a_hardcoded_card_fill`-style coverage (see
+    /// `input_resolve`'s own doc comment) for `ButtonStyle`. `tokens.
+    /// surface` (the bare-page backdrop, not a `Card`) is used here as
+    /// the non-`card_fill` comparison point; `button_style`'s own
+    /// context-free default must still match the explicit `card_fill`
+    /// call exactly, so none of this module's many other `button_style`
+    /// call sites silently change behavior.
+    /// #492 review (rendered-pixel check, mirroring `input_idle_fill_
+    /// rendered_pixel_matches_shadcns_measured_value_under_srgb_direct_
+    /// blend_space`'s own coverage): confirms the review's own cited
+    /// regression numbers for real — a pre-fix hardcoded `BlendSpace::
+    /// Linear` correction applied to an actual `SrgbDirect` target
+    /// under-corrected this alpha, rendering ~`rgb(26,26,26)` over a dark
+    /// `card_fill` backdrop instead of the correct, uncorrected
+    /// ~`rgb(40,40,40)`. Computed here (not asserted against a magic
+    /// literal pulled from the review comment verbatim) so a future
+    /// change to `input`/`card_fill`'s own dark-theme values that shifts
+    /// this target can't silently go unnoticed by a stale hardcoded
+    /// expectation either.
+    #[test]
+    fn button_style_outline_active_fill_rendered_pixel_matches_the_reviews_cited_value_under_srgb_direct_blend_space(
+    ) {
+        let theme = WgpuTheme::dark();
+        let bg = theme.tokens.card_fill;
+        let outline = theme.button_style_for_blend_space(
+            ButtonVariant::Outline,
+            ButtonSize::Default,
+            BlendSpace::SrgbDirect,
+            bg,
+        );
+        // No linearization — `BlendSpace::SrgbDirect`'s own direct sRGB
+        // blend, matching `components::button::blend_channel`'s
+        // `SrgbDirect` arm.
+        let rendered_255 = (outline.active_fill.r * outline.active_fill.a
+            + bg.r * (1.0 - outline.active_fill.a))
+            * 255.0;
+        assert!(
+            (rendered_255 - 40.0).abs() < 1.5,
+            "a dark theme's Outline hover fill should render ~rgb(40,40,40) \
+             on an EncodedUnorm/SrgbDirect target over a card_fill backdrop, \
+             matching the #492 review's own cited regression value — got \
+             {rendered_255}"
+        );
+    }
+
+    #[test]
+    fn button_style_outline_fills_resolve_against_the_real_backdrop_not_a_hardcoded_card_fill() {
+        let theme = WgpuTheme::dark();
+        assert_ne!(
+            theme.tokens.card_fill, theme.tokens.surface,
+            "fixture must actually distinguish the two backdrops for this \
+             test to mean anything"
+        );
+        let on_card = theme.button_style_for_blend_space(
+            ButtonVariant::Outline,
+            ButtonSize::Default,
+            BlendSpace::Linear,
+            theme.tokens.card_fill,
+        );
+        let on_bare_page = theme.button_style_for_blend_space(
+            ButtonVariant::Outline,
+            ButtonSize::Default,
+            BlendSpace::Linear,
+            theme.tokens.surface,
+        );
+        assert_ne!(
+            on_card.idle_fill.a, on_bare_page.idle_fill.a,
+            "a Card backdrop and a bare-page backdrop must resolve to \
+             visibly different idle fill alphas — the whole point of \
+             threading a real backdrop through instead of hardcoding one"
+        );
+        assert_ne!(
+            on_card.active_fill.a, on_bare_page.active_fill.a,
+            "a Card backdrop and a bare-page backdrop must resolve to \
+             visibly different hover fill alphas, same reasoning as idle's \
+             own check above"
+        );
+
+        let default_style = theme.button_style(ButtonVariant::Outline, ButtonSize::Default);
+        assert_eq!(
+            default_style, on_card,
+            "button_style's context-free default must still resolve exactly \
+             like an explicit BlendSpace::Linear/tokens.card_fill call, so \
+             every other call site in this module (none of which pass a \
+             real blend_space/backdrop) keeps its pre-#492-review behavior"
+        );
     }
 
     /// #509: `Secondary`'s hover must resolve to its own `secondary`
