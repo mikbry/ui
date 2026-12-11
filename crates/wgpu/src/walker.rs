@@ -266,9 +266,19 @@ pub struct HitTestEntry {
 /// management) can introspect the laid-out geometry without re-running
 /// the walker.
 ///
-/// `Custom`-node renderers may push their own [`NodeLayout`] entries
-/// through [`WalkOutput::layouts`] in a future sprint; v0.6.0 records
-/// only the built-in nodes.
+/// A `NodeKind::Custom` node gets one too (#581 review round 5,
+/// superseding this doc's own earlier "a future sprint" note): pushed
+/// unconditionally at the walker's own `Custom` dispatch site in
+/// `walk_node_dispatch`, not by each individual renderer, so every
+/// extension type gets it for free. This is deliberately independent of
+/// whatever a `Custom` node's own hit-test entry currently holds —
+/// `render_scroll_area`'s hit-filter can drop that entry outright once
+/// fully scrolled out of view (see its own "Drop entirely" comment),
+/// but nothing downstream of this push site ever removes a `layouts`
+/// entry, so `WgpuApp::focus_order`'s `walked` filter and
+/// `WgpuApp::scroll_into_view`'s rect lookup can both rely on a Custom
+/// node's geometry surviving regardless of current scroll clipping,
+/// the same guarantee `Button`/`TextField` already had.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeLayout {
     pub node: NodeId,
@@ -2116,6 +2126,42 @@ fn walk_node_dispatch(
             // (#229 — see the module docs): poison this subtree for caching
             // purposes regardless of what it does with its children below.
             stats.saw_custom = true;
+            // #581 review round 5: push this Custom node's own `NodeLayout`
+            // entry unconditionally, the same way every built-in arm above
+            // already does via its own `render_*` call — this was the one
+            // node kind `NodeLayout`'s own doc comment flagged as deferred
+            // ("`Custom`-node renderers may push their own `NodeLayout`
+            // entries... in a future sprint; v0.6.0 records only the
+            // built-in nodes"). Review found two consequences of that gap:
+            // (1) a `"checkbox"`/`"radio_group"`/`"select"`/`"tabs"`/
+            // `"textarea"` node fully scrolled out of its `ScrollArea`
+            // vanished from `WgpuApp::focus_order` entirely, because that
+            // method's own `NodeKind::Custom` fallback (#581 round 3) reads
+            // "was this node walked this frame" off `self.hit_tests`, and
+            // `render_scroll_area`'s own hit-filter *drops* an entry
+            // outright once no part of its silhouette can be visible (see
+            // that function's own "Drop entirely" comment) — unlike a
+            // `NodeLayout` entry, which nothing downstream of this push
+            // site ever removes, matching `Button`/`TextField`'s own
+            // pre-existing (already correct) behavior in exactly the same
+            // scrolled-out-of-view scenario. (2) even a merely
+            // *partially*-clipped Custom node that did keep a hit-test
+            // entry still couldn't be scrolled into view by
+            // `WgpuApp::scroll_into_view`, which looks the target's rect up
+            // in `self.layouts` alone, not `self.hit_tests` — with no entry
+            // there at all, every Custom node silently failed that lookup
+            // and the method returned early. One `layouts.push` here, fed
+            // the exact same `rect` (already scroll-offset-translated, see
+            // `walk_children`'s own `node_rect` call and
+            // `scroll_into_view`'s doc) every built-in sibling arm already
+            // receives, fixes both: `focus_order`'s `walked` filter and
+            // `scroll_into_view`'s rect lookup now see a real, un-clipped
+            // entry for every Custom node, on every frame, regardless of
+            // what `self.hit_tests` currently holds.
+            layouts.push(NodeLayout {
+                node: node.id,
+                rect: rect.unwrap_or_else(fallback_rect),
+            });
             let outcome = ctx
                 .registry
                 .render_custom_node(type_name, node, props, ctx)?;

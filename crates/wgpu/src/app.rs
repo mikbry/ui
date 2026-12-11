@@ -2466,12 +2466,21 @@ impl WgpuApp {
     /// `self.layouts` plays over `self.hit_tests`: `hit_tests` is the
     /// walker's *pointer*-hit-test list, and `render_scroll_area` (#349)
     /// scissors out whichever of its descendants' hit entries fall outside
-    /// its own clipped viewport, so a control scrolled out of view inside a
-    /// `ScrollArea` would never show up there at all, even though it's
-    /// still a perfectly real, focusable node (`WgpuApp::scroll_into_view`
-    /// can look up its real rect to bring it on screen once Tab lands on
-    /// it). The `walked` filter also still rules out a `Custom` renderer's
-    /// subtree the walker skipped outright via
+    /// its own clipped viewport (dropping one entirely once no part of it
+    /// can be visible — see that function's own "Drop entirely" comment),
+    /// so a control scrolled out of view inside a `ScrollArea` would never
+    /// show up in `self.hit_tests` at all, even though it's still a
+    /// perfectly real, focusable node. `self.layouts`' own entries are
+    /// never filtered that way — walker.rs's `walk_node_dispatch` pushes
+    /// one `NodeLayout` per visited node, `Custom` included (#581 review
+    /// round 5, fixing the review's own repro: a `Textarea` fully scrolled
+    /// out of its `ScrollArea` previously vanished from this method's
+    /// output entirely) — so `walked` alone is enough for every node kind
+    /// now, with no separate hit-test-based fallback needed for `Custom`.
+    /// `WgpuApp::scroll_into_view` reads the very same `self.layouts` entry
+    /// to bring a Tab-focused-but-off-screen control back on screen. The
+    /// `walked` filter also still rules out a `Custom` renderer's subtree
+    /// the walker skipped outright via
     /// [`crate::bridge::WgpuRenderOutcome::ChildrenHandled`] (see
     /// `bridge.rs`'s own doc): nothing under it ever gets a `NodeLayout`
     /// this frame, so nothing under it is ever in `walked` either, however
@@ -2491,25 +2500,6 @@ impl WgpuApp {
         let core_ref = core.borrow();
         let tree = core_ref.tree();
         let walked: HashSet<NodeId> = self.layouts.iter().map(|layout| layout.node).collect();
-        // #581 review round 3: `NodeKind::Custom` records no `self.layouts`
-        // entry of its own (only its renderer's painted primitives/hit
-        // entries — see `walker.rs`'s own test doc, "`NodeKind::Custom`
-        // records no `out.layouts` entry of its own") — `walked` above
-        // would therefore never contain a `"checkbox"`/`"radio_group"`/
-        // `"select"`/`"tabs"`/`"textarea"` node's own id, no matter what
-        // `is_focusable` says, silently dropping all five from the Tab
-        // order regardless of this method's own `NodeKind::Custom` match
-        // arm. Every one of their renderers pushes exactly one
-        // `HitTestEntry` for the node itself unconditionally (see e.g.
-        // `CheckboxRenderer::render`), so `self.hit_tests` is this frame's
-        // equivalent "was this Custom node actually walked" evidence —
-        // consulted only for `NodeKind::Custom` below, not as a general
-        // substitute for `walked`: a `Custom` node whose own subtree the
-        // walker skipped via `ChildrenHandled` still correctly excludes
-        // its *descendants* either way, since this only ever checks a
-        // node's own id, never walks past a skip to re-include anything
-        // beneath it.
-        let hit_this_frame: HashSet<NodeId> = self.hit_tests.iter().map(|h| h.node).collect();
 
         fn is_focusable(node: &mikui_runtime::Node) -> bool {
             match &node.kind {
@@ -2527,24 +2517,21 @@ impl WgpuApp {
             tree: &mikui_runtime::AppTree,
             id: NodeId,
             walked: &HashSet<NodeId>,
-            hit_this_frame: &HashSet<NodeId>,
             out: &mut Vec<NodeId>,
         ) {
             let Some(node) = tree.get(id) else {
                 return;
             };
-            let was_walked = walked.contains(&id)
-                || (matches!(&node.kind, NodeKind::Custom { .. }) && hit_this_frame.contains(&id));
-            if was_walked && is_focusable(node) {
+            if walked.contains(&id) && is_focusable(node) {
                 out.push(id);
             }
             for &child in &node.children {
-                visit(tree, child, walked, hit_this_frame, out);
+                visit(tree, child, walked, out);
             }
         }
 
         let mut order = Vec::new();
-        visit(tree, tree.root(), &walked, &hit_this_frame, &mut order);
+        visit(tree, tree.root(), &walked, &mut order);
         order
     }
 
@@ -7490,6 +7477,107 @@ mod tests {
             hit.rect.origin.y >= scroll_rect.origin.y - 0.01
                 && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
             "the Tab-focused button must land fully inside the ScrollArea's own box: \
+             {:?} vs box {:?}",
+            hit.rect,
+            scroll_rect
+        );
+    }
+
+    /// #581 review round 5 (literal review finding): "New controls lose
+    /// keyboard reachability inside ScrollArea." A `NodeKind::Custom`
+    /// control (`Textarea` here; the fix is kind-agnostic — see
+    /// `walker.rs`'s `NodeLayout` doc) fully scrolled out of its
+    /// `ScrollArea`'s own viewport must still be a real Tab stop (the
+    /// review's own repro: "A reproduction with an offscreen Textarea
+    /// produced only the ScrollArea's Tab stop"), and once Tab reaches
+    /// it, it must actually scroll into view (the review's other half:
+    /// "A partially clipped Textarea received focus but did not scroll
+    /// into view because `scroll_into_view` requires its missing layout
+    /// entry"). Exact mirror of
+    /// `tab_reaches_and_scrolls_into_view_a_button_scrolled_out_of_its_scroll_area`
+    /// above, but for a `Custom` node, which (pre-fix) got no
+    /// `NodeLayout` entry at all — `self.layouts` is what both
+    /// `focus_order`'s `walked` filter and `scroll_into_view`'s rect
+    /// lookup read, and only `walker.rs`'s own `walk_node_dispatch` can
+    /// populate it; nothing in this test (or `app.rs` generally) can
+    /// paper over a missing entry there.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tab_reaches_and_scrolls_into_view_a_textarea_scrolled_out_of_its_scroll_area() {
+        use mikui_core::components::{
+            Mikui as CoreMikui, ScrollArea, Text as CoreText, Textarea, View,
+        };
+
+        // `h-32` (128px), not the button test's own `h-16` (64px): a
+        // 3-row `Textarea` (this component's own default) is itself
+        // taller than 64px, so it could never land "fully inside" a
+        // viewport that short regardless of how far this test scrolls —
+        // tall enough to actually contain the textarea once scrolled all
+        // the way to it, while still starting fully off-screen below
+        // four lines of text.
+        let core = CoreMikui::new().child(
+            ScrollArea::new().class("h-32").child(
+                View::new()
+                    .child(CoreText::new("line one"))
+                    .child(CoreText::new("line two"))
+                    .child(CoreText::new("line three"))
+                    .child(CoreText::new("line four"))
+                    .child(CoreText::new("line five"))
+                    .child(CoreText::new("line six"))
+                    .child(CoreText::new("line seven"))
+                    .child(CoreText::new("line eight"))
+                    .child(Textarea::new("hi")),
+            ),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        assert!(app.update_frame());
+
+        let (scroll_id, scroll_rect) = *app
+            .scroll_areas
+            .first()
+            .expect("the ScrollArea must produce a scroll_areas entry");
+        assert!(
+            app.hit_tests.is_empty(),
+            "fixture precondition: the textarea must start entirely scrolled out of view"
+        );
+
+        let order = app.focus_order();
+        assert_eq!(
+            order.len(),
+            2,
+            "the ScrollArea itself is now a Tab stop too, ahead of its \
+             scrolled-out-of-view textarea in document order: {order:?}"
+        );
+        assert_eq!(
+            order[0], scroll_id,
+            "document order: ScrollArea before its child"
+        );
+        let textarea_id = order[1];
+
+        // First Tab lands on the ScrollArea itself — already fully on
+        // screen, nothing to scroll toward.
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(scroll_id));
+
+        assert!(app.apply_tab_press(false));
+        assert_eq!(app.focused_node, Some(textarea_id));
+        assert!(
+            app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0) > 0.0,
+            "Tab landing on an off-screen textarea must scroll its ScrollArea toward it"
+        );
+
+        app.rebuild_scene_from_tree();
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == textarea_id)
+            .expect("the textarea must be hit-testable once Tab has scrolled it into view")
+            .clone();
+        assert!(
+            hit.rect.origin.y >= scroll_rect.origin.y - 0.01
+                && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
+            "the Tab-focused textarea must land fully inside the ScrollArea's own box: \
              {:?} vs box {:?}",
             hit.rect,
             scroll_rect
