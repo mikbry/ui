@@ -54,6 +54,12 @@ function chromeBinary() {
     : 'google-chrome';
 }
 
+// #411: extra Chrome flags, space-separated, appended to every launch below.
+// CI sets `--no-sandbox` this way (a container/root-less runner's sandbox
+// often rejects Chrome's own default) instead of a hardcoded flag here —
+// tune ci.yml without touching this file.
+const EXTRA_CHROME_ARGS = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -119,6 +125,7 @@ try {
             `--user-data-dir=${userDataDir}`, `--window-size=${width},1200`,
             '--force-device-scale-factor=1', '--hide-scrollbars',
             `--screenshot=${join(outDir, name)}`, '--virtual-time-budget=4000',
+            ...EXTRA_CHROME_ARGS,
             url,
           ], { timeout: 30000 });
           rmSync(userDataDir, { recursive: true, force: true });
@@ -133,6 +140,7 @@ try {
             '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
             `--user-data-dir=${domUserDataDir}`,
             '--dump-dom', '--virtual-time-budget=4000',
+            ...EXTRA_CHROME_ARGS,
             url,
           ], { timeout: 30000 })).stdout;
           rmSync(domUserDataDir, { recursive: true, force: true });

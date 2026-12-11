@@ -168,6 +168,37 @@ export function buildCases(reports, targets, properties) {
   return cases;
 }
 
+/**
+ * #411: splits `diffReports`'s findings against `known-gaps.mjs`'s
+ * `KNOWN_GAPS` map (keyed `${target}/${property}`, no `@ combo` suffix —
+ * see that file's own doc) into `known` (already named, with a reason) and
+ * `unknown` (a new regression, or a gap nobody's named yet) — the former
+ * must not fail CI, the latter must. `staleKeys` is the complement check
+ * `mikui_conformance::KnownGaps` doesn't need to make (every `Report` case
+ * is generated fresh from a live comparison; this allowlist is instead a
+ * second, hand-maintained source that can drift *stale* — a key whose gap
+ * got fixed without the allowlist entry being removed would otherwise keep
+ * silently suppressing a finding that no longer exists, defeating the
+ * "catch a regression" half of this allowlist's whole purpose) — a
+ * `KNOWN_GAPS` key that matched zero actual findings this run.
+ */
+export function partitionFindings(findings, knownGaps) {
+  const known = [];
+  const unknown = [];
+  const seenKeys = new Set();
+  for (const finding of findings) {
+    const key = `${finding.target}/${finding.property}`;
+    if (Object.hasOwn(knownGaps, key)) {
+      seenKeys.add(key);
+      known.push(finding);
+    } else {
+      unknown.push(finding);
+    }
+  }
+  const staleKeys = Object.keys(knownGaps).filter((key) => !seenKeys.has(key));
+  return { known, unknown, staleKeys };
+}
+
 export function formatFindings(findings, notComparable = []) {
   const lines = [];
   if (notComparable.length > 0) {

@@ -22,7 +22,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { TARGETS, PROPERTIES, NOT_COMPARABLE } from './parity-targets.mjs';
-import { diffReports, buildCases, formatFindings } from './compare-lib.mjs';
+import { diffReports, buildCases, formatFindings, partitionFindings } from './compare-lib.mjs';
 import { KNOWN_GAPS } from './known-gaps.mjs';
 
 // #590: the pinned shadcn/ui reference this whole fixture compares
@@ -77,6 +77,12 @@ function chromeBinary() {
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     : 'google-chrome';
 }
+
+// #411: extra Chrome flags, space-separated, appended to every launch below.
+// CI sets `--no-sandbox` (a container/root-less runner's sandbox often
+// rejects Chrome's own, same as capture.mjs/webgpu-smoke.mjs) via this
+// instead of a hardcoded flag here — tune ci.yml without touching this file.
+const EXTRA_CHROME_ARGS = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
 
 const server = createServer(async (req, res) => {
   try {
@@ -138,6 +144,7 @@ try {
             `--user-data-dir=${userDataDir}`, `--window-size=${width},1200`,
             '--force-device-scale-factor=1',
             '--dump-dom', '--virtual-time-budget=4000',
+            ...EXTRA_CHROME_ARGS,
             url,
           ], { timeout: 30000 });
           rmSync(userDataDir, { recursive: true, force: true });
@@ -158,11 +165,39 @@ try {
   console.log('');
   console.log(formatFindings(findings, NOT_COMPARABLE));
 
-  if (findings.length > 0) {
-    console.log(`\n${findings.length} mismatch(es) found across ${Object.keys(reports).length} (theme, width, focus) combinations.`);
+  // #411: gate CI on a *new* regression only — known-gaps.mjs's KNOWN_GAPS
+  // is the baseline/allowlist for the 34 real, pre-existing gaps #406's own
+  // first run already found (see that file's own doc and README.md's
+  // "Computed-style diff workflow"); without this partition, wiring this
+  // script into CI as a required check would be red on arrival.
+  const { known, unknown, staleKeys } = partitionFindings(findings, KNOWN_GAPS);
+  if (known.length > 0) {
+    console.log(`\n${known.length} known (allowlisted) gap(s) found, not failing the build:`);
+    for (const f of known) {
+      console.log(`  - ${f.target} @ ${f.combo}, ${f.property}: ${KNOWN_GAPS[`${f.target}/${f.property}`]}`);
+    }
+  }
+  if (staleKeys.length > 0) {
+    console.log(`\n${staleKeys.length} known-gaps.mjs entry(ies) matched nothing this run (stale — the gap may already be fixed; remove the entry so a regression here is caught again):`);
+    for (const key of staleKeys) {
+      console.log(`  - ${key}`);
+    }
+  }
+
+  if (unknown.length > 0) {
+    console.log(`\n${unknown.length} NEW mismatch(es) (not in known-gaps.mjs) found across ${Object.keys(reports).length} (theme, width, focus) combinations.`);
+  }
+  if (unknown.length > 0 || staleKeys.length > 0) {
+    // A stale entry fails the build too, not just a new mismatch — same
+    // "fail loud, no silent drift" discipline as the repo's cbindgen/
+    // audit.toml trackers: a dead allowlist entry would otherwise let a
+    // *regression* of that exact gap pass silently forever once the fix
+    // that made it stale is reverted or partially undone.
     process.exitCode = 1;
-  } else {
+  } else if (findings.length === 0) {
     console.log('\nNo mismatches found.');
+  } else {
+    console.log('\nNo new mismatches found (only known, allowlisted gaps).');
   }
 
   if (exportPath) {
