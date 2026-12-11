@@ -1,5 +1,7 @@
 use mikui::prelude::*;
-use mikui_core::components::{Button, Card, Image, ImageFit, ScrollArea, Text, TextField, View};
+use mikui_core::components::{
+    Button, Card, Image, ImageFit, ScrollArea, Table, TableCell, TableRow, Text, TextField, View,
+};
 use mikui_core::headless::{ButtonVariant, TextVariant};
 
 /// A 64x64 checkerboard with a distinct color pair per quadrant
@@ -410,7 +412,8 @@ pub fn create_gallery_ui() -> Result<Mikui, MikuiError> {
                     .child(card_section())
                     .child(text_field_section())
                     .child(scroll_area_section())
-                    .child(image_section()),
+                    .child(image_section())
+                    .child(table_section()),
             ),
     ))
 }
@@ -611,6 +614,50 @@ pub fn image_section() -> Card {
         )
 }
 
+/// A header row, two body rows, and a footer total — the gallery's Table
+/// section (#274). `w-32`/`w-24`/`flex-1` on the matching cell at each
+/// column index in every row (header included) is the column-alignment
+/// discipline `mikui_core::components::Table`'s own doc comment describes:
+/// `mkui-layout` has no cross-row "synchronize these columns" primitive, so
+/// two cells sharing a column need the same width utility applied at
+/// construction, same as a hand-rolled flexbox-as-table layout always did
+/// before a real `display: table` algorithm existed.
+pub fn table_section() -> Card {
+    let header_cell = |text: &str, class: &str| {
+        TableCell::header_text(text).class(format!("font-semibold {class}"))
+    };
+    let body_cell = |text: &str, class: &str| TableCell::text(text).class(class.to_string());
+    Card::new()
+        .class("p-6")
+        .child(section_heading(
+            "Table",
+            "header · body rows · footer total",
+        ))
+        .child(
+            Table::new().class("w-full").header(
+                TableRow::new()
+                    .cell(header_cell("Name", "w-32"))
+                    .cell(header_cell("Status", "w-24"))
+                    .cell(header_cell("Role", "flex-1")),
+            ).row(
+                TableRow::new()
+                    .cell(body_cell("Ada Lovelace", "w-32"))
+                    .cell(body_cell("Active", "w-24"))
+                    .cell(body_cell("Admin", "flex-1")),
+            ).row(
+                TableRow::new()
+                    .cell(body_cell("Grace Hopper", "w-32"))
+                    .cell(body_cell("Invited", "w-24"))
+                    .cell(body_cell("Member", "flex-1")),
+            ).footer_row(
+                TableRow::new()
+                    .cell(body_cell("Total", "w-32"))
+                    .cell(body_cell("", "w-24"))
+                    .cell(body_cell("2 members", "flex-1")),
+            ),
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,6 +787,33 @@ mod tests {
             let image = app.tree().get(row.children[0]).unwrap();
             assert!(matches!(image.kind, NodeKind::Image(_)));
         }
+    }
+
+    /// #274 — the Table section must render a header + two body rows + a
+    /// footer total, each a `TableRow` of three `TableCell`s, inside a
+    /// `Table` node (not a plain `View`/`Custom` stand-in).
+    #[test]
+    fn table_section_renders_a_header_two_body_rows_and_a_footer_total() {
+        let app = CoreMikui::new().child(table_section());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let card = app.tree().get(root.children[0]).unwrap();
+        assert!(matches!(card.kind, NodeKind::Card(_)));
+        assert_eq!(card.children.len(), 2, "heading + table");
+
+        let table = app.tree().get(card.children[1]).unwrap();
+        assert!(matches!(table.kind, NodeKind::Table(_)));
+        assert_eq!(table.children.len(), 3, "header + body + footer sections");
+
+        let header_section = app.tree().get(table.children[0]).unwrap();
+        assert_eq!(header_section.children.len(), 1, "one header row");
+        let header_row = app.tree().get(header_section.children[0]).unwrap();
+        assert_eq!(header_row.children.len(), 3, "name/status/role cells");
+
+        let body_section = app.tree().get(table.children[1]).unwrap();
+        assert_eq!(body_section.children.len(), 2, "two body rows");
+
+        let footer_section = app.tree().get(table.children[2]).unwrap();
+        assert_eq!(footer_section.children.len(), 1, "one footer row");
     }
 
     /// #310 acceptance: "note that expectation in the gallery's own doc

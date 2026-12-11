@@ -506,6 +506,54 @@ pub fn toggle_groups(harness: bool) -> View {
         )
 }
 
+/// Table (#274): a header row, three data rows, and a footer total row —
+/// the pinned `table.tsx`'s real markup/classes (`shadcn-ui/ui@0e5b2e6…`,
+/// `apps/v4/registry/new-york-v4/ui/table.tsx`), mirrored in `shadcn.html`.
+/// `mikui-web`'s own `.table`/`.table-row`/`.table-head`/`.table-cell`
+/// recipe (`DEFAULT_COMPONENT_CSS`, applied per `NodeKind` by
+/// `crates/web/src/render.rs`) already reproduces every one of those
+/// classes' rules automatically, so this fixture needs no Tailwind utility
+/// classes of its own on the row/cell nodes — only the `parity-table*`
+/// marker classes `shadcn.html`'s CSS pairs against (same `harness_class`
+/// convention every other row above uses).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn table(harness: bool) -> Table {
+    // `mt-6` = `mikui.css`'s `.parity-table-row { margin-top: 1.5rem }`
+    // (named after the fixture row, not `NodeKind::TableRow` — no relation).
+    Table::new()
+        .class(harness_class("parity-table mt-6", harness))
+        .header(
+            TableRow::new()
+                .cell(TableCell::header_text("Name").class(harness_class("parity-table-head", harness)))
+                .cell(TableCell::header_text("Status").class(harness_class("parity-table-head", harness)))
+                .cell(TableCell::header_text("Role").class(harness_class("parity-table-head", harness))),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Ada Lovelace"))
+                .cell(TableCell::text("Active"))
+                .cell(TableCell::text("Admin")),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Grace Hopper"))
+                .cell(TableCell::text("Invited"))
+                .cell(TableCell::text("Member")),
+        )
+        .row(
+            TableRow::new()
+                .cell(TableCell::text("Alan Turing"))
+                .cell(TableCell::text("Active"))
+                .cell(TableCell::text("Member")),
+        )
+        .footer_row(
+            TableRow::new()
+                .cell(TableCell::text("Total"))
+                .cell(TableCell::text(""))
+                .cell(TableCell::text("3 members")),
+        )
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -573,6 +621,8 @@ pub fn canvas_root(harness: bool) -> View {
         .child(toggles(harness))
         .child(sliders(harness))
         .child(toggle_groups(harness))
+        // #274: same "appended last" convention as #580's four rows above.
+        .child(table(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -582,7 +632,9 @@ pub fn canvas_root(harness: bool) -> View {
 // mount target for it to find (#277).
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
-    use super::{badges, buttons, card, inputs, scroll_area, sliders, toggle_groups, toggles};
+    use super::{
+        badges, buttons, card, inputs, scroll_area, sliders, table, toggle_groups, toggles,
+    };
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(start)]
@@ -607,6 +659,7 @@ mod web {
             .child(toggles(true))
             .child(sliders(true))
             .child(toggle_groups(true))
+            .child(table(true))
             .run()
     }
 }
@@ -2659,7 +2712,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 8] = [
+        let expectations: [(&str, RowParity); 9] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2671,6 +2724,14 @@ mod tests {
             ("toggle-row", RowParity::KnownGap(24.0)),
             ("slider-row", RowParity::KnownGap(64.0)),
             ("toggle-group-row", RowParity::DomMatch(36.0)),
+            // #274: `render_table_row`'s hairline border + `render_view`'s
+            // plain flex-column stacking of 5 rows (header + 3 body + 1
+            // footer) is the walker's own internally-consistent value, not
+            // verified against `mikui-web`'s real `.table-head`/
+            // `.table-cell` (`h-10 px-2` / `p-2`) CSS recipe — same
+            // "walker-only regression guard" posture as `toggle-row`/
+            // `slider-row` above, not a DOM-parity claim.
+            ("table-row", RowParity::KnownGap(100.0)),
         ];
 
         assert_eq!(
@@ -2705,11 +2766,12 @@ mod tests {
         // other amount (which would mean an unrelated row also shifted).
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 966.0).abs() < 0.5,
-            "natural content height must reflect the post-#525-fix row \
-             heights above (card 196 + 7 * mt-6 margins 168 + the 7 other \
-             rows' own heights 36+180+192+22+24+64+36=554 + p-6 top/bottom \
-             48 = 966), got {natural_height}"
+            (natural_height - 1090.0).abs() < 0.5,
+            "natural content height must reflect the row heights above \
+             (card 196 + 8 * mt-6 margins 192 (#274 added table-row's own \
+             margin, now 9 rows / 8 gaps) + the 8 other rows' own heights \
+             36+180+192+22+24+64+36+100=654 + p-6 top/bottom 48 = 1090), \
+             got {natural_height}"
         );
     }
 

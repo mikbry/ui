@@ -2152,9 +2152,10 @@ pub(crate) fn resolve_card_colors(
 }
 
 /// Renders [`mikui_runtime::NodeKind::TableRow`] (#274): the shadcn-
-/// equivalent `<tr>` — a flex-row container (`mikui-core`'s builder seeds
-/// its class string with `flex`) that always paints a themed bottom
-/// border rule, `mikui-wgpu`'s own native cue for row separation. Unlike
+/// equivalent `<tr>` — a flex-row container (`crates/layout/src/flex.rs`'s
+/// `direction()` treats this `NodeKind` as row-direction intrinsically, no
+/// `flex` class needed on the node itself) that always paints a themed
+/// bottom border rule, `mikui-wgpu`'s own native cue for row separation. Unlike
 /// `Card`/`ScrollArea`, `Table` "had no prior `mikui-wgpu`-local existence
 /// at all" (see [`mikui_runtime::NodeKind::Table`]'s doc comment) — there
 /// is no pre-existing `components::table` chrome function to call into, so

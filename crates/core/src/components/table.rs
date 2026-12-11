@@ -20,19 +20,20 @@ use super::{Component, LowerToTree, LoweringRegistry, Text};
 /// criterion ("via F1's layout system, not a bespoke table-specific layout
 /// pass") reads as *forbidding* one, not asking for an automatic one. Two
 /// cells in different rows that should share a column width need the same
-/// width utility applied at construction — `w-[8rem]` on both the header
-/// cell and every body cell at that column index, or `flex-1` on every cell
-/// in a column meant to share the remaining space equally — the same
-/// discipline a hand-rolled flexbox-as-table layout always needed before a
-/// real `display: table` algorithm existed. See the representative table
-/// in `examples/showcase-common`/`examples/shadcn-parity` for the pattern
-/// in practice.
+/// width utility applied at construction — `w-32` (`mikui-layout`'s fixed
+/// spacing-scale tokens only; no arbitrary-bracket `w-[Npx]` syntax exists)
+/// on both the header cell and every body cell at that column index, or
+/// `flex-1` on every cell in a column meant to share the remaining space
+/// equally — the same discipline a hand-rolled flexbox-as-table layout
+/// always needed before a real `display: table` algorithm existed. See the
+/// representative table in `examples/shadcn-parity` for the pattern in
+/// practice.
 ///
 /// `mkui-console` is the one backend that *does* get real cross-row column
 /// negotiation (natural-width measurement across every row, then shrink/
 /// truncate to the terminal's width) — necessarily bespoke there, since
 /// `mkui-layout`'s px-based box budget never reaches `mkui-console` at all
-/// (see that backend's own `components::table` module docs).
+/// (see `mikui_console::components::push_table_lines`'s own doc comment).
 pub struct Table {
     class: String,
     header: Option<TableRow>,

@@ -261,7 +261,7 @@ mod tests {
     /// the exact function `main` calls) must carry `shadcn-parity`'s own
     /// canonical `canvas_root()` fixture (Card, then the Button row, then
     /// the Input row, then the ScrollArea, then the #580 Badge/Toggle/
-    /// Slider/Toggle-Group rows, in that order) inside
+    /// Slider/Toggle-Group rows, then #274's Table, in that order) inside
     /// `showcase_root()`'s `ScrollArea` wrapper, not a separate,
     /// independently maintained component list — the whole point of this
     /// crate's switch away from `showcase-common::create_showcase_ui` (see
@@ -283,9 +283,9 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            8,
+            9,
             "canvas_root's own card + button row + input row + scroll area \
-             + #580's badge/toggle/slider/toggle-group rows"
+             + #580's badge/toggle/slider/toggle-group rows + #274's table"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -355,5 +355,20 @@ mod tests {
         assert_custom_row(5, 3, "toggle", "toggle");
         assert_custom_row(6, 2, "slider", "slider");
         assert_custom_row(7, 2, "segmented_select", "toggle-group");
+
+        // #274: Table lowers through a dedicated NodeKind (not Custom —
+        // see mikui_core::components::Table's own doc comment), so this
+        // ninth row is asserted by kind like Button/TextField/ScrollArea
+        // above, not by type_name like the four #580 rows.
+        let table = app.tree().get(wrapper.children[8]).unwrap();
+        assert!(
+            matches!(table.kind, NodeKind::Table(_)),
+            "ninth section must be the Table"
+        );
+        assert_eq!(
+            table.children.len(),
+            3,
+            "header + body + footer TableSections"
+        );
     }
 }
