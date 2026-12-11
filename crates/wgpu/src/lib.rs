@@ -78,12 +78,25 @@ pub mod app;
 pub mod bridge;
 pub mod builder;
 pub mod components;
+// A real, hand-rolled caller of `input_router::InputRouter`'s modal-stack
+// contract (#385 PR review, expanding scope rather than deferring to a new
+// issue — see that module's own doc comment for why) — unlike every other
+// field in this crate, `InputRouter` itself had no production caller
+// anywhere in the workspace before this. Backend-neutral like
+// `input_router` itself, so `mikui-web`'s wasm32 canvas path can own one
+// directly.
+pub mod confirm_dialog;
 // Headless parity/conformance snapshot builder (#577): attaches computed
 // layout boxes + idle-state theme values to a `mikui_runtime` tree
 // snapshot. See this module's own doc comment for the exact scope.
 pub mod conformance;
 pub mod high_level;
-#[cfg(not(target_arch = "wasm32"))]
+// Backend-neutral on every target as of #385 (the winit-specific half of
+// its own contract — `WindowEvent`, `PhysicalKey`, … — is gated inside the
+// module itself, mirroring `pointer.rs`'s `update_cursor`/`update_cursor_raw`
+// split), so a wasm32 host (`mikui-web`'s webgpu canvas path) can depend on
+// `InputRouter` directly rather than re-deriving its modal-stack/Tab-trap
+// contract from scratch.
 pub mod input_router;
 pub mod pointer;
 pub mod prelude;

@@ -30,14 +30,36 @@
 //!   rebuild_and_render`] writes a taller one whenever the mounted tree's
 //!   natural content height exceeds it, so the element grows to fit its
 //!   content the same way ordinary page-flow content does, needing no
-//!   scroll chrome of its own. It does **not** reuse `InputRouter`
-//!   directly: that type's modal-stack/Tab-focus-trap contract is
-//!   winit-`WindowEvent`-shaped and this path has no dialog/modal surface
-//!   to trap focus inside. Tab-focus traversal (#391) instead ports
-//!   `mikui_wgpu::app::WgpuApp`'s own hand-rolled `focus_order`/
-//!   `apply_tab_press` approach (#388) directly onto [`CanvasApp`]'s
-//!   `layouts`/`focused_node` state — see [`focus_order`]/
-//!   [`next_tab_focus`]/[`CanvasApp::apply_tab_press`]'s own doc comments.
+//!   scroll chrome of its own. Its own main-tree Tab-focus traversal
+//!   (#391) still ports `mikui_wgpu::app::WgpuApp`'s own hand-rolled
+//!   `focus_order`/`apply_tab_press` approach (#388) directly onto
+//!   [`CanvasApp`]'s `layouts`/`focused_node` state, rather than through
+//!   `InputRouter` — see [`focus_order`]/[`next_tab_focus`]/
+//!   [`CanvasApp::apply_tab_press`]'s own doc comments — because that
+//!   traversal has no modal/dialog concept to begin with, not because
+//!   `InputRouter` itself was unusable here.
+//!
+//!   As of #385, `CanvasApp::confirm_dialog` *is* a real
+//!   `mikui_wgpu::input_router::InputRouter` caller: a
+//!   `mikui_wgpu::confirm_dialog::ConfirmDialogController` this module
+//!   feeds every DOM pointer/keyboard press *and* release (from the top of
+//!   [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_pointer_up`]/
+//!   [`CanvasApp::on_pointer_move`]/[`CanvasApp::on_key_down`]/
+//!   `CanvasApp::on_key_up`), the same modal-stack/Escape/Tab-trap
+//!   contract the native `InputRouter` (#176/#188) exercises. This
+//!   module's own body only runs when a dialog was *not* already open
+//!   before the event and the dialog's own outcome doesn't report it
+//!   consumed either (review round 2: a press/release or a held key's OS
+//!   repeat can straddle the dialog's own close, and still be its to
+//!   swallow — see [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_key_down`]'s
+//!   own doc comments for why) — nothing here opens a dialog on its own
+//!   behalf, so this addition is a no-op for every pre-#385 caller.
+//!   `CanvasHandle::debug_open_confirm_dialog` and the `shadcn-parity`
+//!   fixture's `?testConfirmDialog=1` scenario (`webgpu-smoke.mjs`) are
+//!   this PR's own proof that the wiring fires for real, not dead code:
+//!   open → Tab/Shift+Tab cycles OK/Cancel → Enter/Space or a click fires
+//!   the trapped control → a backdrop click or Escape cancels → a held
+//!   key's trailing repeat/release after any of those stays swallowed.
 //! - **The caller** (e.g. `examples/shadcn-parity`'s canvas pane): the
 //!   component tree's content, the `<canvas>` element's existence and its
 //!   own CSS otherwise, and whatever light/dark [`mikui_wgpu::WgpuTheme`]
@@ -129,6 +151,7 @@ use mikui_core::input::Key;
 use mikui_runtime::{AppTree, NodeId, NodeKind};
 use mikui_text::{FontId, TextSystem};
 use mikui_wgpu::components::ScrollAreaViewport;
+use mikui_wgpu::confirm_dialog::ConfirmDialogController;
 use mikui_wgpu::{
     clamped_physical_size, dispatch_custom_click, growth_target, rect_contains,
     text_field_caret_hit, walk_app_tree, ClickHit, EmbeddedColorSpace, EmbeddedRenderer,
@@ -410,6 +433,74 @@ struct CanvasApp {
     /// through all three would touch far more of this module than owning
     /// a weak self-reference does.
     self_weak: Weak<RefCell<CanvasApp>>,
+    /// A real `mikui_wgpu::input_router::InputRouter` caller (#385 PR
+    /// review: expanding this PR's scope to a genuine wiring rather than
+    /// deferring it — see the module doc's "#385" section). Every DOM
+    /// pointer/keyboard press *and* release this type's own
+    /// `on_pointer_*`/`on_key_down`/`on_key_up` handlers see is fed into
+    /// this controller first; each handler's own body below only runs
+    /// when a dialog wasn't already open before that event *and* this
+    /// controller's own outcome doesn't report it consumed either (review
+    /// round 2: a gesture or a held key can straddle the dialog's own
+    /// close and still be its to swallow — see
+    /// [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_key_down`]'s own doc
+    /// comments), so this addition is a provable no-op for every pre-#385
+    /// caller — nothing in this module calls
+    /// [`ConfirmDialogController::open`] on its own behalf.
+    /// `debug_open_confirm_dialog` ([`CanvasHandle`]'s own new method) and
+    /// the `shadcn-parity` fixture's `?testConfirmDialog=1` scenario are
+    /// this PR's own proof of use.
+    confirm_dialog: ConfirmDialogController,
+    /// The `pointer_id` that owns `confirm_dialog`'s current in-flight
+    /// gesture — `Some` from a press it's consumed while the dialog was
+    /// open until the matching release, mirroring
+    /// [`CanvasApp::drag_pointer_id`]'s own shape (review round 6, #385).
+    /// `ConfirmDialogController`'s own private `InputRouter` has no
+    /// pointer-identity concept at all (its `PointerState` tracks one
+    /// armed node, full stop) — with two simultaneous touches, one
+    /// pressing OK and a second then moving onto OK and releasing would
+    /// otherwise fire OK's click for the *second* touch's release, before
+    /// the first touch (the one that actually armed it) has released at
+    /// all. A press from any pointer other than the one already recorded
+    /// here is rejected outright before it ever reaches `confirm_dialog`
+    /// — see [`CanvasApp::on_pointer_down`]'s own doc. Cleared on the
+    /// owning pointer's own release ([`CanvasApp::on_pointer_up`]), on
+    /// the round-3 orphaned-gesture recovery in
+    /// [`CanvasApp::on_pointer_move`], on [`CanvasApp::on_canvas_blur`],
+    /// on a `pointercancel` for the owning pointer (review round 7,
+    /// [`CanvasApp::on_pointer_cancel`]), and — review round 8 — on the
+    /// owning pointer's own return with no buttons held, checked in
+    /// [`CanvasApp::on_pointer_move`] *before* its open-dialog early
+    /// return (a press directly on OK/Cancel, unlike a backdrop press,
+    /// leaves the dialog open rather than closing it immediately, so
+    /// the round-3 recovery just mentioned — which only ever runs once
+    /// already closed — would otherwise never get a chance to run for
+    /// this pointer at all). A `pointerleave` from some *other* pointer
+    /// must not touch it at all (review round 7, see
+    /// [`CanvasApp::on_pointer_leave`]'s own doc).
+    ///
+    /// Review round 9: this pointer is also now captured
+    /// (`set_pointer_capture`/`release_pointer_capture` in
+    /// [`CanvasApp::on_pointer_down`]/[`CanvasApp::on_pointer_up`]) —
+    /// the actual root fix for the whole class of bug rounds 3, 7, and
+    /// 8 each found a different trigger for ("the release/cancel ends
+    /// up somewhere this canvas never hears about at all"). Every
+    /// clearing site above stays in place as defense in depth regardless
+    /// (capture can silently fail, same as
+    /// [`CanvasApp::drag_pointer_id`]'s own).
+    ///
+    /// Review round 10: also cleared, for the owning pointer, on
+    /// [`CanvasApp::on_lost_pointer_capture`] — a chorded-button release
+    /// (press left, press middle, release left then middle) ends the
+    /// pointer via the *middle* button per the Pointer Events spec, and
+    /// `wire_listeners`' own `pointerup` listener filters out anything
+    /// but the primary button before `on_pointer_up` ever runs, so
+    /// `lostpointercapture` is the only reliable signal left for that
+    /// case. The round-3 recovery's own `pointer_owns_the_drag` gate
+    /// (see that branch's own doc) was also tightened this round — it
+    /// previously cleared this for *any* pointer's own buttons-released
+    /// move, not just the owning one.
+    confirm_dialog_pointer_id: Option<i32>,
 }
 
 /// A focused `TextField`'s `(value, caret, anchor)` at some prior point in
@@ -884,7 +975,17 @@ impl CanvasApp {
                 .set_property("height", &format!("{target_height}px"));
         }
 
-        self.draw(&output.scene);
+        // #385: drawn after the main tree's own scene content (never
+        // before it), so a dialog's backdrop/panel composite on top — the
+        // same stacking contract `mikui_wgpu::components::titled_dialog`'s
+        // own doc documents. A no-op when `confirm_dialog` is closed,
+        // which — absent any real caller of `ConfirmDialogController::
+        // open` other than `CanvasHandle::debug_open_confirm_dialog` and
+        // the `shadcn-parity` fixture's own `?testConfirmDialog=1`
+        // scenario — is every pre-#385 frame.
+        let mut scene = output.scene;
+        self.confirm_dialog.render(&mut scene, &self.theme);
+        self.draw(&scene);
     }
 
     /// Writes the CSS `cursor` [`mikui_wgpu::PointerState::cursor_icon`]
@@ -993,6 +1094,20 @@ impl CanvasApp {
     fn resize(&mut self, css_width: f64, css_height: f64, device_pixel_ratio: f64) {
         self.device_pixel_ratio = device_pixel_ratio.max(0.0001);
         self.logical_size = (css_width.max(0.0) as f32, css_height.max(0.0) as f32);
+        // #385 review round 5: `confirm_dialog`'s own geometry is computed
+        // once, at `open` time, against whatever `logical_size` was then —
+        // nothing revisited it on a later resize, so a shrinking canvas
+        // could leave `panel_rect`/`ok_rect`/`cancel_rect` sitting off the
+        // now-smaller viewport entirely. A no-op while closed; see
+        // `ConfirmDialogController::resize`'s own doc.
+        //
+        // Review round 11, #385: passes `self.visible_viewport()`, not
+        // the full `logical_size` — see that method's own doc for why
+        // (a canvas taller than the browser window centering the dialog
+        // against its full height can place it below the fold, with no
+        // way to scroll down to it since the open modal itself blocks
+        // wheel/keyboard scrolling).
+        self.confirm_dialog.resize(self.visible_viewport());
         let max_dim = self.device.limits().max_texture_dimension_2d;
         let (physical_width, physical_height) =
             clamped_physical_size(css_width, css_height, self.device_pixel_ratio, max_dim);
@@ -1002,6 +1117,54 @@ impl CanvasApp {
         self.config.height = physical_height;
         self.surface.configure(&self.device, &self.config);
         self.rebuild_and_render();
+    }
+
+    /// Review round 11, #385: the portion of this canvas's own
+    /// coordinate space that's actually visible within the browser
+    /// window right now — distinct from `self.logical_size`, which is
+    /// the canvas element's own full layout-box size and can be far
+    /// taller/wider than the window (`rebuild_and_render`'s own
+    /// content-driven growth, review round 5's own doc, is exactly how:
+    /// an 800x3000 canvas on a 600px-tall window). `confirm_dialog`
+    /// centers itself within whatever `Rect` it's given
+    /// ([`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`]/
+    /// `resize`'s own doc) — against the full `logical_size` that can
+    /// land it below the fold, and since the open modal itself blocks
+    /// wheel/keyboard scrolling (review round 5's own `on_wheel` gate;
+    /// [`CanvasApp::on_key_down`]'s own modal-first dispatch), there
+    /// would be no way to scroll down and reach it at all.
+    ///
+    /// Intersects the canvas's own on-screen box
+    /// (`get_bounding_client_rect`) against the window's own
+    /// `inner_width`/`inner_height`, then translates back into
+    /// canvas-local coordinates — the same relationship
+    /// [`canvas_origin`]'s own callers already use for a single point
+    /// (pointer events' `clientX`/`clientY`), applied here to a region
+    /// instead. Falls back to the full `logical_size` at `(0, 0)` if no
+    /// `window` is reachable (never expected in a real browser; see
+    /// [`now_ms`]'s own doc for the same fallback shape elsewhere in
+    /// this module).
+    fn visible_viewport(&self) -> Rect {
+        let rect = self.canvas.get_bounding_client_rect();
+        let (window_w, window_h) = web_sys::window()
+            .map(|window| {
+                let w = window.inner_width().ok().and_then(|v| v.as_f64());
+                let h = window.inner_height().ok().and_then(|v| v.as_f64());
+                (w.unwrap_or(f64::MAX), h.unwrap_or(f64::MAX))
+            })
+            .unwrap_or((f64::MAX, f64::MAX));
+
+        let max_x = self.logical_size.0 as f64;
+        let max_y = self.logical_size.1 as f64;
+        let left = (-rect.left()).clamp(0.0, max_x);
+        let top = (-rect.top()).clamp(0.0, max_y);
+        let right = (window_w - rect.left()).max(left).min(max_x);
+        let bottom = (window_h - rect.top()).max(top).min(max_y);
+
+        Rect::new(
+            Point::new(left as f32, top as f32),
+            Size::new((right - left) as f32, (bottom - top) as f32),
+        )
     }
 
     /// #446: besides the ordinary hover-rebuild, extends whichever
@@ -1022,6 +1185,77 @@ impl CanvasApp {
     /// failure there is exactly this shape), so the drag is settled right
     /// here instead of left dangling.
     fn on_pointer_move(&mut self, x: f64, y: f64, pointer_id: i32, buttons: u16) {
+        // #385: fed unconditionally so its own latched cursor position is
+        // never stale the instant a dialog opens. The gate below also
+        // honors the outcome itself, not just `is_open()` (review round 2)
+        // — see [`CanvasApp::on_pointer_down`]'s own doc for why.
+        let dialog_outcome = self.confirm_dialog.route_cursor_moved(x, y);
+        // Review round 8, #385: recover the *owning* pointer's own
+        // abandoned press before the open-dialog early return just below
+        // ever sees it. Pressing directly on OK/Cancel (unlike a
+        // backdrop press, which pops the modal synchronously) only arms
+        // it — the actual decision waits for a matching release. Press
+        // OK with the mouse, drag outside the canvas, and release
+        // outside: the press was never captured (`confirm_dialog`'s own
+        // press doesn't call `set_pointer_capture`, same reason
+        // `on_pointer_cancel` exists), so no `pointerup` ever reaches
+        // this canvas, and the dialog is still `is_open()` the whole
+        // time. The round-3 recovery below never gets a chance to run —
+        // it only ever fires once already closed — so without this, the
+        // mouse coming back with no buttons held left
+        // `confirm_dialog_pointer_id` wedged on the abandoned mouse
+        // forever, rejecting every subsequent touch/pen press (a
+        // different `pointer_id`) outright.
+        if buttons == 0 && pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            self.confirm_dialog.route_focus_lost();
+            self.confirm_dialog_pointer_id = None;
+        }
+        if self.confirm_dialog.is_open() {
+            self.rebuild_and_render();
+            return;
+        }
+        if dialog_outcome.routed.is_consumed() {
+            if buttons != 0 {
+                self.rebuild_and_render();
+                return;
+            }
+            // #385 review round 3: a backdrop press that dismissed the
+            // dialog right inside `route_pointer_input` itself (see
+            // `InputRouter::route_pointer_input`'s own "nothing behind an
+            // open modal may react" branch) leaves `gesture_owned` set so
+            // the eventual release still reports `Consumed` — but
+            // `CanvasApp::on_pointer_down`'s own dialog branch returns
+            // before ever reaching its `set_pointer_capture` call, so if
+            // that release lands outside the canvas, no `pointerup` ever
+            // arrives here to clear it, and every move after would stay
+            // swallowed forever (blocking ordinary hover updates). This
+            // move reporting no buttons held is the same "a release
+            // happened that we never saw" signal
+            // `pointer_owns_the_drag`/`settle_interrupted_drag` below
+            // already uses for an interrupted text-field drag — settle
+            // `confirm_dialog`'s own stale gesture the same way, via
+            // `route_focus_lost` (clears `gesture_owned` without touching
+            // anything else), and let this move fall through normally
+            // rather than swallowing it too. Settling it here is the
+            // same "a release happened that we never saw" signal for
+            // `confirm_dialog_pointer_id` too (review round 6) — nothing
+            // else will ever clear it for this orphaned gesture
+            // otherwise.
+            //
+            // Review round 10, #385: gated to the *owning* pointer, same
+            // check as the round-8 recovery just above — this branch
+            // predates that one and was never updated to match. Without
+            // the gate, an unrelated pointer's own ordinary hover (e.g.
+            // an idle mouse moving while a touch's own backdrop press is
+            // still settling) incorrectly cleared the touch's own
+            // ownership before its real release ever arrived, letting
+            // that release fall through to whatever is underneath the
+            // dialog instead of being swallowed.
+            if pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+                self.confirm_dialog.route_focus_lost();
+                self.confirm_dialog_pointer_id = None;
+            }
+        }
         self.pointer.update_cursor_raw(x, y);
         if pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             if buttons == 0 {
@@ -1053,6 +1287,71 @@ impl CanvasApp {
         // concurrent gestures, so the simplest correct behavior is to
         // ignore this press outright while that's the case, leaving the
         // existing drag completely undisturbed.
+        // #385: `confirm_dialog` must see every press unconditionally —
+        // `ConfirmDialogController::route_pointer_input`'s own doc covers
+        // why that's safe even while it's closed (empty hit targets, not
+        // stale ones). This module's own existing body below yields to it
+        // either when a dialog was already open *before* this press, or
+        // when the outcome itself reports consumed (review round 2): a
+        // press/release pair can straddle a dialog's close — e.g. press on
+        // OK, Escape while still held, then release — and
+        // `InputRouter::pop_modal`'s own doc says a gesture it already
+        // owns at press time stays `Consumed` on release regardless, so
+        // that release must still be swallowed here even though
+        // `dialog_was_open` is already `false` by then.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog.route_cursor_moved(x, y);
+        // #385 review round 6: a press from a pointer other than the one
+        // that already owns `confirm_dialog`'s in-flight gesture must
+        // never reach it at all — forwarding it would re-arm/re-decide
+        // the dialog's own single-pointer state machine against the
+        // *wrong* touch's position, corrupting whatever the owning
+        // pointer already armed (e.g. a second touch pressing OK while a
+        // first touch's own press against OK is still held). Swallowed
+        // the same as any other dialog-owned event — a modal still
+        // blocks everything underneath — just without ever calling
+        // `route_pointer_input` for it. See
+        // [`CanvasApp::confirm_dialog_pointer_id`]'s own doc.
+        if !pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            if dialog_was_open {
+                self.rebuild_and_render();
+            }
+            return;
+        }
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_pointer_input(true, self.device_pixel_ratio);
+        if dialog_was_open {
+            self.confirm_dialog_pointer_id = Some(pointer_id);
+            // Review round 9, #385: the actual root cause behind three
+            // separate review rounds (3, 7, 8) of "the release/cancel
+            // ends up somewhere this canvas never hears about" is that
+            // `confirm_dialog`'s own press was never captured at all —
+            // unlike a text-field drag (see that branch's own
+            // `set_pointer_capture` call below), nothing told the
+            // browser this pointer's *entire* remaining gesture belongs
+            // to this canvas. Capturing it here is the standard fix for
+            // this whole class of bug: the browser now guarantees
+            // `on_pointer_up`/`on_pointer_cancel` fire on this element
+            // for this `pointer_id` no matter where it ends up on
+            // screen — dragged outside, released outside with no
+            // `pointerleave`/blur ever following, cancelled by a
+            // right-click or OS gesture — rather than this app having
+            // to reconstruct that fact after it already happened from
+            // whatever indirect signal (a stray move, a blur) happens to
+            // arrive next, if one ever does. The round-3/7/8 recovery
+            // paths stay in place regardless, same as
+            // [`CanvasApp::drag_pointer_id`]'s own `buttons == 0`
+            // fallback stays alongside *its* capture call — capture can
+            // silently fail (`set_pointer_capture`'s `Result` is
+            // discarded, same as that one), so they're defense in depth,
+            // not dead code.
+            let _ = self.canvas.set_pointer_capture(pointer_id);
+        }
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
+            self.rebuild_and_render();
+            return;
+        }
         if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }
@@ -1107,6 +1406,43 @@ impl CanvasApp {
     /// the drag-owning pointer armed and could blur its field — the
     /// exact failure this guard prevents.
     fn on_pointer_up(&mut self, x: f64, y: f64, pointer_id: i32) {
+        // #385: same gate as `on_pointer_down`'s own — see that call
+        // site's comment.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog.route_cursor_moved(x, y);
+        // #385 review round 6: same reasoning as `on_pointer_down`'s own
+        // — a release from a pointer other than the one that owns
+        // `confirm_dialog`'s in-flight gesture must never reach it
+        // either, or a second touch releasing over OK/Cancel could fire
+        // its click before the pointer that actually pressed it has
+        // released at all.
+        if !pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            if dialog_was_open {
+                self.rebuild_and_render();
+            }
+            return;
+        }
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_pointer_input(false, self.device_pixel_ratio);
+        // A release always ends this pointer's ownership of the
+        // gesture, win or lose — same as `InputRouter::route_pointer_
+        // input`'s own release branch terminates `gesture_owned`
+        // unconditionally.
+        self.confirm_dialog_pointer_id = None;
+        // Review round 9, #385: release the capture `on_pointer_down`'s
+        // own dialog branch set, for the same reason
+        // [`CanvasApp::on_pointer_up`]'s text-field-drag branch below
+        // already releases its own — the browser already does this
+        // automatically once the pointer itself ends, but releasing
+        // explicitly ties its lifetime obviously to
+        // `confirm_dialog_pointer_id`'s own rather than relying on that
+        // implicit behavior.
+        let _ = self.canvas.release_pointer_capture(pointer_id);
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
+            self.rebuild_and_render();
+            return;
+        }
         if !pointer_may_drive_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }
@@ -1479,6 +1815,54 @@ impl CanvasApp {
     /// `self.core` can happen from inside this `&mut self` call without
     /// first returning from it. Every other path returns `false`.
     fn on_key_down(&mut self, event: &web_sys::KeyboardEvent) -> bool {
+        // #385: fed unconditionally — `shift_held`/`key_ownership` must
+        // already be current the instant a dialog opens, not just once
+        // one already has — see `route_confirm_dialog_pointer`'s doc
+        // comment (above `on_pointer_down`) for why this split (feed
+        // always, act only when already open) is the right one.
+        //
+        // The swallow gate below is deliberately `dialog_was_open ||
+        // dialog_outcome...is_consumed()`, not `dialog_was_open` alone
+        // (review round 2, #385): an OS key-repeat for a still-held key
+        // can arrive *after* the very press that closed the dialog (e.g.
+        // holding Escape, or holding Space through a button activation),
+        // at which point `dialog_was_open` is already `false` even though
+        // this repeat is still that same physical press's to own —
+        // `ConfirmDialogController::route_keyboard` reports it `Consumed`
+        // regardless of whether its own modal is still open (see that
+        // method's own doc), so checking its outcome here, not just
+        // `dialog_was_open`, is what stops that repeat from leaking
+        // through to whatever the dialog had been covering (e.g.
+        // re-blurring a field Escape already blurred, or inserting a
+        // stray space into a now-exposed `TextField`). `on_key_up`
+        // (`wire_listeners`'s `keyup` closure) feeds the matching release
+        // through the same controller for the same reason.
+        let dialog_was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog
+            .route_modifiers_changed(event.shift_key());
+        let dialog_outcome =
+            self.confirm_dialog
+                .route_keyboard(&event.code(), true, event.repeat());
+        if dialog_was_open || dialog_outcome.routed.is_consumed() {
+            // #385 review round 5: `prevent_default` must fire whenever
+            // this branch is taken at all, not only when `routed.
+            // is_consumed()` says so — a key already held *before* the
+            // dialog opened has a stale `Ignored` verdict latched into
+            // `InputRouter::key_ownership` from before any modal existed
+            // (see `ConfirmDialogController::route_keyboard`'s own repeat
+            // handling; it has nothing of its own to correct this, since
+            // the key's fresh press was never its to see), so its OS
+            // repeat while the modal is open replays that stale verdict
+            // and reports `Ignored` — correctly skipping this handler's
+            // own key logic (`dialog_was_open` alone already does that),
+            // but leaving the browser's native default (e.g. Tab
+            // navigating focus out of the page entirely) unprevented,
+            // which is exactly the leak a modal is supposed to close off.
+            event.prevent_default();
+            self.rebuild_and_render();
+            return false;
+        }
+
         let key = key_from_dom_key_string(&event.key());
 
         if key == Key::Escape {
@@ -1612,6 +1996,44 @@ impl CanvasApp {
         false
     }
 
+    /// DOM `keyup` entry point (review round 2, #385) — `confirm_dialog`
+    /// alone; `CanvasApp`'s own key handling has no release-side logic of
+    /// its own to run here (text entry, Tab, Escape, and the clipboard
+    /// shortcuts in [`Self::on_key_down`] all act on the press). Without
+    /// this, `confirm_dialog` would never see the matching release for an
+    /// Enter/Space activation, which is exactly what
+    /// `ConfirmDialogController::route_keyboard`'s own `activated_keys`
+    /// doc warns a stale `InputRouter::key_ownership` entry would
+    /// otherwise replay wrong on a release that never arrives.
+    fn on_key_up(&mut self, event: &web_sys::KeyboardEvent) {
+        // Review round 13, #385: only redraws when the release actually
+        // changed something visible — `is_open()` toggling is the only
+        // way one could (`route_modifiers_changed` just latches
+        // `shift_held`, a field `render()` never reads; neither of
+        // `route_keyboard`'s own two reachable release branches —
+        // `swallowed_keys.remove`'s own bookkeeping, or `InputRouter`'s
+        // release-side `outcome` — ever returns a `click`, since every
+        // `click`-producing branch in that function requires `pressed`).
+        // Every mounted `CanvasApp` runs this on every `keyup` the
+        // canvas receives, including releasing a modifier key mid-type
+        // — unconditionally rebuilding and submitting a GPU frame here
+        // cost ordinary typing an extra full render per keystroke
+        // release, same waste class as review round 12's own scroll
+        // listener.
+        let was_open = self.confirm_dialog.is_open();
+        self.confirm_dialog
+            .route_modifiers_changed(event.shift_key());
+        let dialog_outcome = self
+            .confirm_dialog
+            .route_keyboard(&event.code(), false, false);
+        if dialog_outcome.routed.is_consumed() {
+            event.prevent_default();
+        }
+        if self.confirm_dialog.is_open() != was_open {
+            self.rebuild_and_render();
+        }
+    }
+
     /// DOM `blur` entry point (#372): the canvas itself losing real DOM
     /// keyboard focus — Tab away, or a click landing on some other real DOM
     /// element outside the canvas — must blur whichever `TextField` is
@@ -1632,6 +2054,15 @@ impl CanvasApp {
     /// Tab action move DOM focus off the canvas) must not leave that
     /// `Button`'s ring stuck on screen.
     fn on_canvas_blur(&mut self) {
+        // #385: mirrors `InputRouter::route`'s own `WindowEvent::Focused(false)`
+        // arm — cancels any gesture `confirm_dialog` has armed against its
+        // own OK/Cancel, same reasoning `route_focus_lost`'s own doc gives
+        // (a still-held mouse button's eventual release may never reach
+        // this host once focus is gone).
+        self.confirm_dialog.route_focus_lost();
+        // Review round 6, #385: same reasoning — whichever pointer (if
+        // any) owned the gesture this just cancelled no longer does.
+        self.confirm_dialog_pointer_id = None;
         if clear_focus_on_canvas_blur(self.core.tree_mut(), &mut self.focused_node) {
             // #457: no fade to animate into idle chrome on a canvas blur.
             self.focus_ring_fade_anchor_ms = None;
@@ -1710,7 +2141,33 @@ impl CanvasApp {
         self.rebuild_and_render();
     }
 
-    fn on_pointer_leave(&mut self) {
+    /// `pointer_id` gates the `confirm_dialog` half below (review round
+    /// 7, #385) — see that call site's own comment. The rest of this
+    /// method (`self.pointer`, `pointer_press_active`) stays
+    /// pointer-agnostic, same as it was before this review round; this
+    /// is pre-existing canvas-path behavior outside the dialog's own
+    /// scope, not something this round touches.
+    fn on_pointer_leave(&mut self, pointer_id: i32) {
+        // #385: mirrors `InputRouter::route`'s own `WindowEvent::CursorLeft`
+        // arm on `self.pointer` just below — stops a dialog-armed click
+        // from firing on a stray re-entry/release, without disturbing
+        // `gesture_owned` (the physical button may still be held; see
+        // `InputRouter::route_cursor_left`'s own doc).
+        //
+        // Review round 7, #385: per the Pointer Events spec, a
+        // `pointerleave` fires after a non-hovering pointer's own
+        // release too — with two simultaneous touches, A held on OK and
+        // B pressing/releasing elsewhere, B's own `pointerleave` must
+        // not clear A's still-armed OK just because *some* pointer left
+        // the canvas. `pointer_may_drive_the_drag` (not
+        // `pointer_owns_the_drag`) is the right gate here, not just
+        // `on_pointer_down`/`on_pointer_up`'s exact-match one — an
+        // ordinary mouse leave with no dialog gesture in flight at all
+        // (`confirm_dialog_pointer_id` is `None`) must still clear
+        // `confirm_dialog`'s own hover/cursor-absent state normally.
+        if pointer_may_drive_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            self.confirm_dialog.route_cursor_left();
+        }
         self.pointer_press_active = false;
         // #446 follow-up (codex review): deliberately does NOT clear
         // `text_field_drag` — a real text-selection drag (as in a
@@ -1778,11 +2235,63 @@ impl CanvasApp {
     /// (same multi-pointer isolation as `on_pointer_up`) — a second
     /// pointer losing capture must not disturb a drag some other pointer
     /// owns.
+    ///
+    /// Review round 10, #385: this also clears `confirm_dialog_pointer_
+    /// id` now, for the pointer that actually owns it — round 9's own
+    /// doc here claimed `on_pointer_up`'s explicit release or
+    /// `on_pointer_cancel` always already clear it before this runs,
+    /// but that assumed every release actually *reaches*
+    /// `on_pointer_up` at all. A chorded-button release doesn't: press
+    /// left on OK (arms it, captures the pointer), press middle while
+    /// still holding left, release left then middle — per the Pointer
+    /// Events spec the final `pointerup` (the one that actually ends
+    /// the pointer and releases capture) belongs to the *middle*
+    /// button, and `wire_listeners`' own `pointerup` listener filters
+    /// out anything but the primary button before ever calling
+    /// `on_pointer_up` at all. `lostpointercapture` is the one event
+    /// that still fires unconditionally once capture is genuinely lost,
+    /// regardless of which button's release triggered it — the
+    /// authoritative backstop for exactly this gap, same role
+    /// `on_pointer_cancel` already plays for cancellation.
     fn on_lost_pointer_capture(&mut self, pointer_id: i32) {
+        if pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            self.confirm_dialog.route_focus_lost();
+            self.confirm_dialog_pointer_id = None;
+            self.rebuild_and_render();
+        }
         if !pointer_owns_the_drag(self.drag_pointer_id, pointer_id) {
             return;
         }
         self.settle_interrupted_drag();
+    }
+
+    /// `pointercancel` entry point (review round 7, #385). Fires
+    /// regardless of whether the cancelled pointer ever held capture, so
+    /// it fires reliably even for the ordinary (non-captured)
+    /// case this handler was originally written for (review round 7);
+    /// since review round 9 it also fires *before*
+    /// [`CanvasApp::on_lost_pointer_capture`]'s own implicit capture
+    /// loss for the exact same event, making this the authoritative
+    /// handler either way. Signals that `confirm_dialog`'s own owning
+    /// pointer (a right-click/context-menu mid-press, a
+    /// gesture-recognition takeover, an OS-level interruption) is gone
+    /// for good with no `pointerup` ever coming. Without this, a
+    /// cancelled touch left `confirm_dialog_pointer_id` permanently set
+    /// to a pointer that will never release, rejecting every subsequent
+    /// touch's own press against the dialog forever (review round 7's
+    /// own repro).
+    ///
+    /// `pointer_id` gates this to the pointer that actually owns
+    /// `confirm_dialog`'s in-flight gesture (exact match, same as
+    /// `on_pointer_down`/`on_pointer_up`) — a second pointer's own
+    /// cancellation must not disturb a gesture some other pointer owns.
+    fn on_pointer_cancel(&mut self, pointer_id: i32) {
+        if !pointer_owns_the_drag(self.confirm_dialog_pointer_id, pointer_id) {
+            return;
+        }
+        self.confirm_dialog.route_focus_lost();
+        self.confirm_dialog_pointer_id = None;
+        self.rebuild_and_render();
     }
 
     /// `delta_mode` is `WheelEvent.deltaMode` (`DOM_DELTA_PIXEL` = 0,
@@ -1809,6 +2318,19 @@ impl CanvasApp {
     /// that's what can legitimately stay pinned at an already-reached
     /// limit even though the raw wheel delta was nonzero.
     fn on_wheel(&mut self, cursor_x: f64, cursor_y: f64, delta_y: f64, delta_mode: u32) -> bool {
+        // #385 review round 5: a dialog has no scroll concept of its own
+        // to feed this through (unlike pointer/keyboard, which always
+        // route through `confirm_dialog` first) — nothing stops this from
+        // reaching whatever `ScrollArea` the dialog is covering, or
+        // falling through to the browser's own native page scroll,
+        // unless it's gated here explicitly. `true` (rather than `false`)
+        // keeps the wheel event fully inert while open: the caller only
+        // calls `WheelEvent::prevent_default` when this returns `true`,
+        // and letting it fall through to a native page scroll would be
+        // just as much a modal leak as moving a covered `ScrollArea`.
+        if self.confirm_dialog.is_open() {
+            return true;
+        }
         self.pointer.update_cursor_raw(cursor_x, cursor_y);
         let Some(cursor) = self.pointer.cursor_logical(self.device_pixel_ratio) else {
             return false;
@@ -2440,7 +2962,12 @@ fn text_field_release_focus_target(
 /// pointer (multi-touch, pen+touch) trying to interact with a drag some
 /// other pointer owns — split out, same rationale as
 /// [`text_field_release_focus_target`], so this decision is testable
-/// without a `CanvasApp`.
+/// without a `CanvasApp`. Generic in its own two plain arguments despite
+/// the name — [`CanvasApp::on_pointer_down`] reuses it unchanged for
+/// [`CanvasApp::confirm_dialog_pointer_id`]'s own single-owner gating
+/// too (review round 6, #385): "may this pointer drive the thing this
+/// `Option<i32>` already tracks ownership of" is the same question
+/// either way.
 fn pointer_may_drive_the_drag(drag_pointer_id: Option<i32>, pointer_id: i32) -> bool {
     drag_pointer_id.is_none_or(|owner| owner == pointer_id)
 }
@@ -3093,6 +3620,100 @@ impl CanvasHandle {
         let c = self.inner.borrow().theme.tokens.surface;
         format!("{},{},{},{}", c.r, c.g, c.b, c.a)
     }
+
+    /// Test/debug + fixture trigger (#385) — opens
+    /// `CanvasApp::confirm_dialog` with `message`, centered in this
+    /// canvas's currently *visible* region (review round 11: not the
+    /// full logical size — see `CanvasApp::visible_viewport`'s own
+    /// doc for why). Not part of this module's own production input
+    /// contract (nothing else in this crate ever calls
+    /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::open`] on
+    /// its own behalf — see that field's own doc) — this, and the
+    /// `shadcn-parity` fixture's `?testConfirmDialog=1` scenario that
+    /// calls it, are this PR's own proof that the wiring underneath
+    /// actually fires for real DOM events once a dialog is open.
+    ///
+    /// Review round 14, #385: also moves real DOM keyboard focus onto the
+    /// canvas, same as `CanvasApp::handle_text_field_focus_click`'s own
+    /// `.focus()` call. A browser never routes `keydown`/`keyup` to a
+    /// `<canvas>` that isn't the active element — whatever else on the
+    /// page happened to be focused when this opened would otherwise go on
+    /// receiving them instead, with the now-visible modal unable to react
+    /// to Escape/Tab/Enter at all. `.focus()` runs *after* `app`'s own
+    /// borrow is dropped, not inside the block above: it fires the
+    /// canvas's own DOM `focus` event (so `CanvasApp::on_canvas_focus`)
+    /// synchronously, and that listener's own closure re-borrows this same
+    /// `Rc<RefCell<CanvasApp>>` — calling it while still holding `app`
+    /// here would be the exact reentrant-double-borrow hazard
+    /// `handle_text_field_focus_click`'s own doc describes, just with no
+    /// matching guard on this call path to decline it.
+    pub fn debug_open_confirm_dialog(&self, message: &str) {
+        let canvas = {
+            let mut app = self.inner.borrow_mut();
+            let viewport = app.visible_viewport();
+            app.confirm_dialog.open(message, viewport);
+            app.rebuild_and_render();
+            app.canvas.clone()
+        };
+        let _ = canvas.focus();
+    }
+
+    /// Test/debug introspection only — mirrors [`Self::debug_is_armed`]'s
+    /// own rationale: whether `CanvasApp::confirm_dialog` is currently
+    /// open, readable synchronously instead of off a WebGPU canvas's own
+    /// unreliable pixels.
+    pub fn debug_confirm_dialog_is_open(&self) -> bool {
+        self.inner.borrow().confirm_dialog.is_open()
+    }
+
+    /// Test/debug introspection only — `"ok"`/`"cancel"`/`""` for
+    /// whichever control `CanvasApp::confirm_dialog`'s own Tab-focus
+    /// trap currently sits on (or no dialog open / nothing focused yet).
+    /// A JSON/boolean-only return would need a second call to tell
+    /// "closed" apart from "open but unfocused" — a single sentinel
+    /// string keeps a smoke test's `webgpu-smoke.mjs` assertion to one
+    /// read.
+    pub fn debug_confirm_dialog_trapped_focus(&self) -> String {
+        self.inner
+            .borrow()
+            .confirm_dialog
+            .debug_trapped_focus_label()
+    }
+
+    /// Test/debug introspection only — `"ok"`/`"cancel"`/`""` for
+    /// `CanvasApp::confirm_dialog`'s own
+    /// [`mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_result_label`]; see that method's own doc for why this
+    /// reads rather than drains.
+    pub fn debug_confirm_dialog_result(&self) -> String {
+        self.inner.borrow().confirm_dialog.debug_result_label()
+    }
+
+    /// Test/debug introspection only (#385 review round 3) — whether
+    /// `confirm_dialog` is stuck believing it still owns an in-flight
+    /// pointer gesture even though it's already closed; see
+    /// `mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_gesture_owned_after_close`'s own doc. `on_pointer_move`'s own
+    /// recovery (a move reporting no buttons held) is what's supposed to
+    /// clear this back to `false` without this method's help — it exists
+    /// purely so a test can observe the stuck state directly rather than
+    /// inferring it indirectly from whether some *other* input got
+    /// swallowed.
+    pub fn debug_confirm_dialog_gesture_owned_after_close(&self) -> bool {
+        self.inner
+            .borrow()
+            .confirm_dialog
+            .debug_gesture_owned_after_close()
+    }
+
+    /// Test/debug introspection only (#385 review round 6) — see
+    /// `mikui_wgpu::confirm_dialog::ConfirmDialogController::
+    /// debug_ok_rect_csv`'s own doc. Empty string (rather than a panic)
+    /// before `canvas_start` has mounted, same convention as
+    /// `debug_is_armed`.
+    pub fn debug_confirm_dialog_ok_rect(&self) -> String {
+        self.inner.borrow().confirm_dialog.debug_ok_rect_csv()
+    }
 }
 
 /// Mount a WebGPU canvas app (#277): negotiate a WebGPU adapter/device
@@ -3297,6 +3918,8 @@ pub async fn mount(
         // anywhere it's read — real below, once this `CanvasApp` actually
         // has an `Rc<RefCell<_>>` of its own to point back to.
         self_weak: Weak::new(),
+        confirm_dialog: ConfirmDialogController::new(),
+        confirm_dialog_pointer_id: None,
     };
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().self_weak = Rc::downgrade(&app);
@@ -3454,8 +4077,8 @@ fn wire_listeners(
 
     {
         let app = Rc::clone(app);
-        let closure = Closure::wrap(Box::new(move |_event: web_sys::PointerEvent| {
-            app.borrow_mut().on_pointer_leave();
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            app.borrow_mut().on_pointer_leave(event.pointer_id());
         }) as Box<dyn FnMut(web_sys::PointerEvent)>);
         let _ = canvas
             .add_event_listener_with_callback("pointerleave", closure.as_ref().unchecked_ref());
@@ -3476,6 +4099,21 @@ fn wire_listeners(
             "lostpointercapture",
             closure.as_ref().unchecked_ref(),
         );
+        closure.forget();
+    }
+
+    // Review round 7, #385: `pointercancel` fires regardless of capture
+    // — `confirm_dialog`'s own press never captures its pointer at all
+    // (unlike a text-field drag), so `lostpointercapture` above never
+    // observes its cancellation; see `CanvasApp::on_pointer_cancel`'s
+    // own doc.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::PointerEvent| {
+            app.borrow_mut().on_pointer_cancel(event.pointer_id());
+        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
+        let _ = canvas
+            .add_event_listener_with_callback("pointercancel", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -3514,6 +4152,17 @@ fn wire_listeners(
         }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
         let _ =
             canvas.add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // Review round 2, #385: `confirm_dialog`'s own Enter/Space activation
+    // needs the matching release — see `CanvasApp::on_key_up`'s own doc.
+    {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |event: web_sys::KeyboardEvent| {
+            app.borrow_mut().on_key_up(&event);
+        }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+        let _ = canvas.add_event_listener_with_callback("keyup", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -3586,6 +4235,25 @@ fn wire_listeners(
             resize_from_current_layout(&app);
         }) as Box<dyn FnMut(web_sys::Event)>);
         let _ = window.add_event_listener_with_callback("resize", closure.as_ref().unchecked_ref());
+        closure.forget();
+    }
+
+    // Review round 11, #385: the page scrolling moves which part of this
+    // canvas's own coordinate space is actually visible without the
+    // canvas's own layout box changing size at all — `window`'s own
+    // `resize` event above (and the `ResizeObserver` below) wouldn't
+    // fire for this. Deliberately *not* routed through
+    // `resize_from_current_layout`: that also reconfigures the WebGPU
+    // surface and clamps/re-sets the canvas's own physical pixel
+    // dimensions, none of which changed here and none of which this
+    // crate wants redone on every scroll tick — only
+    // `confirm_dialog`'s own visible-region tracking needs revisiting.
+    if let Some(window) = web_sys::window() {
+        let app = Rc::clone(app);
+        let closure = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            recenter_confirm_dialog_on_scroll(&app);
+        }) as Box<dyn FnMut(web_sys::Event)>);
+        let _ = window.add_event_listener_with_callback("scroll", closure.as_ref().unchecked_ref());
         closure.forget();
     }
 
@@ -3703,6 +4371,34 @@ fn resize_from_current_layout(app: &Rc<RefCell<CanvasApp>>) {
         .max(0.0001);
     app.borrow_mut()
         .resize(rect.width().max(1.0), rect.height().max(1.0), dpr);
+}
+
+/// `window`'s own `scroll` listener (review round 11, #385) — revisits
+/// `confirm_dialog`'s own geometry against [`CanvasApp::visible_viewport`]'s
+/// current value without touching anything else `resize_from_current_layout`
+/// above also does (surface reconfigure, canvas pixel dimensions); see that
+/// listener's own doc for why this stays a separate, lighter path.
+///
+/// Review round 12, #385: returns immediately while the dialog is
+/// closed, *before* calling `rebuild_and_render` at all — every mounted
+/// `CanvasApp` installs this listener (one per canvas on the page), and
+/// `window`'s own `scroll` event fires for *any* page scroll, not just
+/// one that happens to matter to this particular canvas. Without this
+/// guard, ordinary page scrolling re-walked and re-rendered every
+/// mounted canvas on every scroll tick regardless of whether any of
+/// them had a dialog open at all — including canvases scrolled
+/// off-screen, wasted layout/GPU work with no observable effect
+/// (`ConfirmDialogController::resize`'s own no-op-while-closed doc only
+/// covers the geometry math, not this function's own unconditional
+/// re-render that used to follow it).
+fn recenter_confirm_dialog_on_scroll(app: &Rc<RefCell<CanvasApp>>) {
+    let mut app = app.borrow_mut();
+    if !app.confirm_dialog.is_open() {
+        return;
+    }
+    let viewport = app.visible_viewport();
+    app.confirm_dialog.resize(viewport);
+    app.rebuild_and_render();
 }
 
 /// Current time in milliseconds from the browser's monotonic clock (#425)

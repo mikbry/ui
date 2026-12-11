@@ -289,7 +289,7 @@
       showFallback(simulateUnsupported ? 'navigator.gpu disabled via ?simulateUnsupportedWebgpu=1' : 'navigator.gpu is undefined');
     } else {
       try {
-        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme } = await import('./pkg-canvas/shadcn_parity.js');
+        const { default: init, canvas_start, debug_is_armed, debug_scroll_offset_sum, debug_has_slug_font, debug_last_frame_slug_bytes, debug_focused_node_is_some, debug_background_color, set_canvas_theme, debug_open_confirm_dialog, debug_confirm_dialog_is_open, debug_confirm_dialog_trapped_focus, debug_confirm_dialog_result, debug_confirm_dialog_gesture_owned_after_close, debug_confirm_dialog_ok_rect } = await import('./pkg-canvas/shadcn_parity.js');
         await init();
 
         // `?testThemeDuringLoad=<theme>` (webgpu-smoke.mjs only, #484 review
@@ -900,6 +900,506 @@
           if (windowErrors.length > 0) {
             document.documentElement.dataset.clickThenFocusInFirstError = windowErrors[0];
           }
+        }
+
+        // `?testConfirmDialog=1` (webgpu-smoke.mjs only, #385 PR review):
+        // the proof that `CanvasApp::confirm_dialog` is a real,
+        // DOM-event-driven `InputRouter` caller, not unconsumed dead
+        // code — same `debug_open_confirm_dialog`/`canvas.dispatchEvent`
+        // technique every other `?test*=1` scenario above already uses,
+        // just driving a dialog instead of the main tree. Covers the
+        // full modal-stack/Tab-trap/Escape contract end to end: open ->
+        // Tab lands on OK -> Tab again lands on Cancel -> Shift+Tab
+        // returns to OK -> Enter activates it (fires an "ok" result and
+        // closes) -> reopening and pressing Escape instead closes with a
+        // "cancel" result. Also covers review round 2's own regression:
+        // a still-held key's trailing OS repeat/key-up after the very
+        // press that closed the dialog must stay swallowed by
+        // `CanvasApp::on_key_down`/`on_key_up`, not leak through to
+        // whatever the dialog had been covering (see those methods' own
+        // doc comments) — `dispatchEvent`'s boolean return is the
+        // real, DOM-level proof `preventDefault()` actually ran.
+        // Backdrop-click dismiss and a literal pointer click on OK/Cancel
+        // are *not* re-driven here — they need exact on-screen button
+        // coordinates (device-pixel-ratio-scaled, same conversion
+        // `wire_listeners` itself applies) this fixture has no simple way
+        // to recompute; `mikui-wgpu`'s own native test suite
+        // (`crates/wgpu/src/confirm_dialog.rs`) already covers that
+        // pointer-geometry math (and the equivalent press/Escape/release
+        // straddle for a pointer gesture) directly against the same
+        // `ConfirmDialogController` this canvas path owns, and this check
+        // only needs to prove the *DOM wiring* fires for real, which the
+        // keyboard path already does end to end.
+        if (params.get('testConfirmDialog') === '1') {
+          canvas.focus();
+          const key = (code, extra = {}) => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+            code, bubbles: true, cancelable: true, ...extra,
+          }));
+          const keyUp = (code, extra = {}) => canvas.dispatchEvent(new KeyboardEvent('keyup', {
+            code, bubbles: true, cancelable: true, ...extra,
+          }));
+
+          debug_open_confirm_dialog('Are you sure?');
+          document.documentElement.dataset.confirmDialogOpenedIsOpen =
+            String(debug_confirm_dialog_is_open());
+
+          key('Tab');
+          document.documentElement.dataset.confirmDialogFirstTabFocus =
+            debug_confirm_dialog_trapped_focus();
+          key('Tab');
+          document.documentElement.dataset.confirmDialogSecondTabFocus =
+            debug_confirm_dialog_trapped_focus();
+          key('Tab', { shiftKey: true });
+          document.documentElement.dataset.confirmDialogShiftTabFocus =
+            debug_confirm_dialog_trapped_focus();
+
+          key('Enter');
+          document.documentElement.dataset.confirmDialogEnterClosedIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogEnterResult =
+            debug_confirm_dialog_result();
+
+          debug_open_confirm_dialog('Are you sure?');
+          key('Escape');
+          document.documentElement.dataset.confirmDialogEscapeClosedIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogEscapeResult =
+            debug_confirm_dialog_result();
+
+          // Review round 2 (#385 PR review): a held key's trailing OS
+          // repeat, or its eventual key-up, must stay swallowed even
+          // after the very press it belongs to already closed the
+          // dialog out from under it -- `dispatchEvent`'s own return
+          // value is `false` exactly when `preventDefault()` ran (every
+          // dispatch here is `cancelable: true`), which is what
+          // `CanvasApp::on_key_down`/`on_key_up`'s own `prevent_default`
+          // calls are the real, DOM-level evidence of.
+          document.documentElement.dataset.confirmDialogEscapeRepeatAfterCloseDispatchReturn =
+            String(key('Escape', { repeat: true }));
+
+          debug_open_confirm_dialog('Are you sure?');
+          key('Tab');
+          document.documentElement.dataset.confirmDialogSpaceActivationDispatchReturn =
+            String(key('Space'));
+          document.documentElement.dataset.confirmDialogSpaceRepeatAfterActivationDispatchReturn =
+            String(key('Space', { repeat: true }));
+          document.documentElement.dataset.confirmDialogSpaceKeyupAfterActivationDispatchReturn =
+            String(keyUp('Space'));
+
+          // Review round 3 (#385 PR review): a backdrop press dismisses
+          // the dialog from *inside* `CanvasApp::on_pointer_down` itself
+          // (its own dialog branch returns before ever calling
+          // `set_pointer_capture`), so if the matching release lands
+          // outside the canvas, no `pointerup` ever reaches this
+          // listener at all -- simulated here by simply never
+          // dispatching one. `debug_confirm_dialog_gesture_owned_after_
+          // close` is the only way to observe the resulting stuck state
+          // directly; the real-world symptom (every hover update
+          // swallowed until another click or blur) has no DOM-visible
+          // trace of its own to assert on instead.
+          debug_open_confirm_dialog('Are you sure?');
+          const rect = canvas.getBoundingClientRect();
+          // The panel is centered with margin on every side, so this
+          // corner is outside it regardless of viewport size.
+          const bx = rect.left + 4, by = rect.top + 4;
+          canvas.dispatchEvent(new PointerEvent('pointerdown', {
+            clientX: bx, clientY: by, button: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogBackdropDismissedIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogGestureStuckBeforeMove =
+            String(debug_confirm_dialog_gesture_owned_after_close());
+          canvas.dispatchEvent(new PointerEvent('pointermove', {
+            clientX: bx, clientY: by, buttons: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogGestureStuckAfterMove =
+            String(debug_confirm_dialog_gesture_owned_after_close());
+
+          // Review round 5 (#385 PR review): a key already held *before*
+          // the dialog opens still has its browser default (e.g. Tab's
+          // own native focus navigation) left unprevented by a repeat
+          // delivered once the dialog is open, because that repeat
+          // replays a stale, pre-dialog `Ignored` verdict latched into
+          // `InputRouter::key_ownership` from before any modal existed --
+          // `ConfirmDialogController::route_keyboard` has nothing of its
+          // own to correct a *repeat* (only a fresh press or a release),
+          // so `CanvasApp::on_key_down` must prevent the default itself
+          // whenever a modal is already open, not only when the routed
+          // outcome says `Consumed`. The dialog is already closed at
+          // this point (the previous check's backdrop dismiss), so this
+          // plants that exact stale cache: a fresh, non-repeat Tab press
+          // while closed.
+          key('Tab');
+          debug_open_confirm_dialog('Are you sure?');
+          document.documentElement.dataset.confirmDialogTabRepeatAfterOpenDispatchReturn =
+            String(key('Tab', { repeat: true }));
+
+          // Review round 5 (#385 PR review): wheel input had no dialog
+          // gate of its own at all -- a covered `ScrollArea` could still
+          // move, or (with nothing under the cursor) the event could
+          // fall through to the browser's own native page scroll, either
+          // way leaking past an open modal the same way an ungated
+          // pointer/keyboard path already closed off. Same point the
+          // `?testWheelConsumption=1` scenario above already established
+          // sits over the fixture's own `ScrollArea`.
+          const offsetBeforeWheel = debug_scroll_offset_sum();
+          const wheelNotPrevented = canvas.dispatchEvent(new WheelEvent('wheel', {
+            clientX: rect.left + 100, clientY: rect.top + 550, deltaY: 100,
+            deltaMode: 0, bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.confirmDialogWheelPrevented =
+            String(!wheelNotPrevented);
+          document.documentElement.dataset.confirmDialogWheelOffsetUnchanged =
+            String(debug_scroll_offset_sum() === offsetBeforeWheel);
+
+          // Review round 6 (#385 PR review): two simultaneous touches --
+          // one presses OK, a different one later moves onto OK and
+          // releases there -- must not let the *second* touch's release
+          // confirm the dialog before the pointer that actually pressed
+          // OK has released. `debug_confirm_dialog_ok_rect` (test-only)
+          // exposes OK's own logical rect so this can click it for real,
+          // rather than through Tab+Enter/Space, which never exercises
+          // pointer identity at all. Reopening replaces whatever round
+          // 5 left open (review round 4's own fix) with a known-clean
+          // state.
+          debug_open_confirm_dialog('Are you sure?');
+          const [okX, okY, okW, okH] = debug_confirm_dialog_ok_rect().split(',').map(Number);
+          const okClientX = rect.left + okX + okW / 2;
+          const okClientY = rect.top + okY + okH / 2;
+          const PRESSING_TOUCH = 101, OTHER_TOUCH = 202;
+          const touchEvent = (type, pointerId, extra = {}) => canvas.dispatchEvent(
+            new PointerEvent(type, {
+              pointerId, clientX: okClientX, clientY: okClientY,
+              button: 0, bubbles: true, ...extra,
+            }),
+          );
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          // A second, unrelated touch moves onto OK and releases there --
+          // before the fix, this alone fired OK's click.
+          touchEvent('pointermove', OTHER_TOUCH, { buttons: 1 });
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogForeignReleaseIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogForeignReleaseResult =
+            debug_confirm_dialog_result();
+          // Only the pointer that actually pressed OK releasing fires
+          // the click.
+          touchEvent('pointerup', PRESSING_TOUCH);
+          document.documentElement.dataset.confirmDialogOwningReleaseResult =
+            debug_confirm_dialog_result();
+
+          // Review round 7 (#385 PR review): `pointerleave` was forwarded
+          // to the dialog unconditionally, with no pointer-identity check
+          // at all -- per the Pointer Events spec, browsers emit it after
+          // a *non-hovering* pointer's own release too, so an unrelated
+          // touch's ordinary press/release/leave sequence elsewhere could
+          // clear a different, still-armed touch's own OK press.
+          debug_open_confirm_dialog('Are you sure?');
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          const backdropX = rect.left + 4, backdropY = rect.top + 4;
+          const backdropEvent = (type) => canvas.dispatchEvent(new PointerEvent(type, {
+            pointerId: OTHER_TOUCH, clientX: backdropX, clientY: backdropY,
+            button: 0, bubbles: true,
+          }));
+          backdropEvent('pointerdown');
+          backdropEvent('pointerup');
+          canvas.dispatchEvent(
+            new PointerEvent('pointerleave', { pointerId: OTHER_TOUCH, bubbles: true }),
+          );
+          document.documentElement.dataset.confirmDialogForeignLeaveIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogForeignLeaveResult =
+            debug_confirm_dialog_result();
+          touchEvent('pointerup', PRESSING_TOUCH);
+          document.documentElement.dataset.confirmDialogAfterForeignLeaveResult =
+            debug_confirm_dialog_result();
+
+          // Review round 7 (#385 PR review): a cancelled touch left
+          // `confirm_dialog_pointer_id` set forever -- neither a
+          // `pointercancel` handler nor `on_lost_pointer_capture` (which
+          // never observes it, since the dialog's own press is never
+          // captured) ever cleared it, so every later touch's own press
+          // against the dialog was rejected outright as belonging to a
+          // pointer that will never release.
+          debug_open_confirm_dialog('Are you sure?');
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          canvas.dispatchEvent(
+            new PointerEvent('pointercancel', { pointerId: PRESSING_TOUCH, bubbles: true }),
+          );
+          // Browsers fire `pointerleave` right after a `pointercancel`
+          // too -- the leave gate above must tolerate ownership already
+          // having been cleared by the cancel.
+          canvas.dispatchEvent(
+            new PointerEvent('pointerleave', { pointerId: PRESSING_TOUCH, bubbles: true }),
+          );
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogAfterCancelResult =
+            debug_confirm_dialog_result();
+
+          // Review round 8 (#385 PR review): press OK with the mouse,
+          // drag outside the canvas, and release outside -- the press
+          // was never captured, so no pointerup ever reaches this
+          // canvas, and (unlike a backdrop press, which closes the
+          // dialog immediately) the dialog stays open the whole time.
+          // The mouse then returns with no buttons held; this must
+          // recover the abandoned gesture WITHOUT closing or confirming
+          // the dialog, so a different pointer can still press it fresh
+          // afterward.
+          debug_open_confirm_dialog('Are you sure?');
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          canvas.dispatchEvent(
+            new PointerEvent('pointerleave', { pointerId: PRESSING_TOUCH, bubbles: true }),
+          );
+          canvas.dispatchEvent(new PointerEvent('pointermove', {
+            pointerId: PRESSING_TOUCH, clientX: backdropX, clientY: backdropY,
+            buttons: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogAbandonedMouseIsOpen =
+            String(debug_confirm_dialog_is_open());
+          document.documentElement.dataset.confirmDialogAbandonedMouseResult =
+            debug_confirm_dialog_result();
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogAfterAbandonedMouseResult =
+            debug_confirm_dialog_result();
+
+          // Review round 9 (#385 PR review): the actual root cause
+          // behind rounds 3, 7, and 8's own separate trigger-specific
+          // patches is real pointer capture, now wired in via
+          // `set_pointer_capture`/`release_pointer_capture` in
+          // `on_pointer_down`/`on_pointer_up`. That DOM-level mechanism
+          // itself can't be exercised from here: `setPointerCapture`
+          // requires a genuinely *active* pointer from real input
+          // processing, and a synthetic `dispatchEvent`'s pointer id
+          // never qualifies -- confirmed directly in this environment,
+          // calling it from a plain `pointerdown` listener on a
+          // `dispatchEvent`-originated id throws "No active pointer
+          // with the given id is found", the same way for every pointer
+          // type, capture call or no. These checks are therefore
+          // regression coverage of `on_pointer_up`/`on_pointer_cancel`'s
+          // own ownership-clearing logic for the three sequences named
+          // in review round 9's own report, not a verification that
+          // capture retargeting itself works end to end -- see the test
+          // plan for how this was confirmed by other means instead.
+          //
+          // Mouse drag-release-outside: a plain release far outside the
+          // canvas, with no intervening move or blur at all (unlike
+          // round 8's own repro, which needed the mouse to come back,
+          // or round 3's, which needed a backdrop press to begin with)
+          // must still clear ownership. Releasing away from the armed
+          // button correctly fires no result at all (same as a native
+          // `<button>` -- see `route_pointer_input_release_away_from_
+          // the_armed_node_fires_nothing`), so that's what the mouse's
+          // own release is expected to do; the fresh touch afterward is
+          // what actually proves recovery happened.
+          debug_open_confirm_dialog('Are you sure?');
+          touchEvent('pointerdown', PRESSING_TOUCH);
+          canvas.dispatchEvent(new PointerEvent('pointerup', {
+            pointerId: PRESSING_TOUCH, clientX: -500, clientY: -500,
+            button: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogMouseDragReleaseOutsideResult =
+            debug_confirm_dialog_result();
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogAfterMouseDragReleaseOutsideResult =
+            debug_confirm_dialog_result();
+
+          // Touch-cancel and pen-cancel: `on_pointer_cancel`'s own
+          // ownership-clearing must hold for every pointer type, not
+          // just plain touch (round 7's own coverage already used
+          // touch ids without tagging `pointerType` at all).
+          for (const pointerType of ['touch', 'pen']) {
+            debug_open_confirm_dialog('Are you sure?');
+            canvas.dispatchEvent(new PointerEvent('pointerdown', {
+              pointerId: PRESSING_TOUCH, pointerType, clientX: okClientX, clientY: okClientY,
+              button: 0, bubbles: true,
+            }));
+            canvas.dispatchEvent(new PointerEvent('pointercancel', {
+              pointerId: PRESSING_TOUCH, pointerType, bubbles: true,
+            }));
+            touchEvent('pointerdown', OTHER_TOUCH);
+            touchEvent('pointerup', OTHER_TOUCH);
+            const key = pointerType === 'touch' ? 'Touch' : 'Pen';
+            document.documentElement.dataset[`confirmDialog${key}CancelResult`] =
+              debug_confirm_dialog_result();
+          }
+
+          // Review round 10 (#385 PR review): two more edge cases in
+          // the same area as rounds 3/7/8/9's own.
+          //
+          // (1) The round-3 recovery branch (the one just below this
+          // scenario's own `?testConfirmDialog=1` backdrop-dismiss
+          // check near the top) cleared ownership for *any* pointer's
+          // own buttons-released move, not just the owning one -- an
+          // idle pointer (B) hovering while a different pointer (A)'s
+          // own backdrop-dismiss press is still pending its real
+          // release incorrectly cleared A's own ownership early.
+          // `debug_confirm_dialog_gesture_owned_after_close` (round 3's
+          // own introspection) proves it stays latched through B's
+          // move and only clears on A's own.
+          debug_open_confirm_dialog('Are you sure?');
+          canvas.dispatchEvent(new PointerEvent('pointerdown', {
+            pointerId: PRESSING_TOUCH, clientX: backdropX, clientY: backdropY,
+            button: 0, bubbles: true,
+          }));
+          canvas.dispatchEvent(new PointerEvent('pointermove', {
+            pointerId: OTHER_TOUCH, clientX: backdropX, clientY: backdropY,
+            buttons: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogForeignMoveGestureStillOwned =
+            String(debug_confirm_dialog_gesture_owned_after_close());
+          canvas.dispatchEvent(new PointerEvent('pointermove', {
+            pointerId: PRESSING_TOUCH, clientX: backdropX, clientY: backdropY,
+            buttons: 0, bubbles: true,
+          }));
+          document.documentElement.dataset.confirmDialogOwningMoveGestureCleared =
+            String(!debug_confirm_dialog_gesture_owned_after_close());
+
+          // (2) A chorded-button release: press left on OK (arms and
+          // captures it), press middle while still holding left,
+          // release left then middle. Per the Pointer Events spec the
+          // final `pointerup` -- the one that actually ends the
+          // pointer -- belongs to the *middle* button, and
+          // `wire_listeners`' own `pointerup` listener filters out
+          // anything but the primary button before `on_pointer_up`
+          // ever runs, so ownership stays set until
+          // `lostpointercapture` (the one event that still fires
+          // unconditionally once capture is genuinely lost) clears it.
+          debug_open_confirm_dialog('Are you sure?');
+          canvas.dispatchEvent(new PointerEvent('pointerdown', {
+            pointerId: PRESSING_TOUCH, button: 0, clientX: okClientX, clientY: okClientY,
+            bubbles: true,
+          }));
+          // The middle button's own release -- `button() != 0`, so the
+          // listener filters it out before `on_pointer_up` runs at all.
+          canvas.dispatchEvent(new PointerEvent('pointerup', {
+            pointerId: PRESSING_TOUCH, button: 1, clientX: okClientX, clientY: okClientY,
+            bubbles: true,
+          }));
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogChordedReleaseBeforeLostCaptureResult =
+            debug_confirm_dialog_result();
+          // The browser releases capture once the pointer truly ends,
+          // regardless of which button's own release triggered it --
+          // `lostpointercapture` fires unconditionally for that.
+          canvas.dispatchEvent(
+            new PointerEvent('lostpointercapture', { pointerId: PRESSING_TOUCH, bubbles: true }),
+          );
+          touchEvent('pointerdown', OTHER_TOUCH);
+          touchEvent('pointerup', OTHER_TOUCH);
+          document.documentElement.dataset.confirmDialogChordedReleaseAfterLostCaptureResult =
+            debug_confirm_dialog_result();
+        }
+
+        // `?testConfirmDialogViewport=1` (webgpu-smoke.mjs only, #385 PR
+        // review round 11): run against a short `--window-size` so this
+        // fixture's own mounted content (always taller than that) grows
+        // the canvas past the window's own height — `CanvasApp::
+        // visible_viewport`'s actual repro shape, not a hypothetical.
+        // Proves `debug_open_confirm_dialog` centers OK within the
+        // currently *visible* window, not the full (taller) canvas, and
+        // that scrolling re-centers it there too (`window`'s own
+        // `scroll` listener in `mount`, driving
+        // `recenter_confirm_dialog_on_scroll`) rather than leaving it
+        // wherever it first opened. (Review round 12's own rebase
+        // uncovered that this harness's `--virtual-time-budget` headless
+        // mode never fires a real `"scroll"` event for `window.scrollTo`
+        // at all — see the synthetic `dispatchEvent` below.)
+        if (params.get('testConfirmDialogViewport') === '1') {
+          const okRectOf = () => debug_confirm_dialog_ok_rect().split(',').map(Number);
+          const okClientYOf = (okRect) => {
+            const [, okY, , okH] = okRect;
+            return canvas.getBoundingClientRect().top + okY + okH / 2;
+          };
+
+          document.documentElement.dataset.confirmDialogViewportCanvasTallerThanWindow =
+            String(canvas.getBoundingClientRect().height > window.innerHeight);
+
+          debug_open_confirm_dialog('Are you sure?');
+          const beforeScrollRect = okRectOf();
+          const beforeScrollY = okClientYOf(beforeScrollRect);
+          document.documentElement.dataset.confirmDialogViewportOkWithinWindowBeforeScroll =
+            String(beforeScrollY >= 0 && beforeScrollY <= window.innerHeight);
+
+          window.scrollTo(0, 200);
+          // Confirmed directly in this environment: headless Chrome's
+          // `--virtual-time-budget` mode (every `dumpDom` call in this
+          // suite) never actually fires `window`'s own real `"scroll"`
+          // event for a `window.scrollTo` call -- checked with a plain
+          // `window.addEventListener('scroll', ...)` with no Rust/wasm
+          // involved at all, which never ran either. A synthetic
+          // dispatch exercises the exact same listener
+          // (`recenter_confirm_dialog_on_scroll` doesn't read anything
+          // off the `Event` it's handed, just uses it as a trigger) and
+          // is honest about doing so: this proves that listener's own
+          // recompute-against-the-new-layout logic is correct, not that
+          // a real browser's own `"scroll"` dispatch reaches it (which
+          // is a one-line `add_event_listener_with_callback` call with
+          // no edge cases of its own to verify, unlike review round 9's
+          // pointer-capture mechanism).
+          window.dispatchEvent(new Event('scroll'));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          document.documentElement.dataset.confirmDialogViewportScrolledBy =
+            String(window.scrollY);
+          const afterScrollRect = okRectOf();
+          const afterScrollY = okClientYOf(afterScrollRect);
+          // Still on screen after scrolling — this is the actual bug:
+          // without `recenter_confirm_dialog_on_scroll` re-running,
+          // `ok_rect`'s own canvas-local position stays exactly where
+          // it was, and scrolling the page away from that fixed point
+          // carries the dialog off the top of the window with it.
+          document.documentElement.dataset.confirmDialogViewportOkWithinWindowAfterScroll =
+            String(afterScrollY >= 0 && afterScrollY <= window.innerHeight);
+          // `ok_rect`'s own *canvas-local* y actually moved with the
+          // scroll (not just "happened to still read as visible") —
+          // the direct proof `resize()` really re-ran against the new
+          // visible region, not that the before/after windows merely
+          // overlapped by coincidence.
+          document.documentElement.dataset.confirmDialogViewportOkCanvasLocalYAdvanced =
+            String(afterScrollRect[1] - beforeScrollRect[1] > 100);
+        }
+
+        // `?testConfirmDialogFocus=1` (#385 PR review round 14): every
+        // other `?test*=1` scenario above calls `canvas.focus()` itself
+        // before `debug_open_confirm_dialog`, which is exactly what let
+        // this real bug through review for 13 rounds — `document.
+        // activeElement` was already the canvas by the time any of them
+        // opened a dialog, so none of them could have told a working
+        // focus transfer apart from no transfer at all. This scenario
+        // starts with an ordinary, unrelated `<input>` focused instead —
+        // the realistic starting state for a page that pops a confirm
+        // dialog in response to something other than a click already
+        // landing on this canvas — and never calls `canvas.focus()`
+        // itself at all.
+        if (params.get('testConfirmDialogFocus') === '1') {
+          const elsewhere = document.createElement('input');
+          document.body.appendChild(elsewhere);
+          elsewhere.focus();
+          document.documentElement.dataset.confirmDialogFocusActiveBeforeOpenWasElsewhere =
+            String(document.activeElement === elsewhere);
+
+          debug_open_confirm_dialog('Are you sure?');
+          document.documentElement.dataset.confirmDialogFocusActiveAfterOpenIsCanvas =
+            String(document.activeElement === canvas);
+
+          // Not just `activeElement` bookkeeping — dispatched on
+          // whichever element is *actually* focused right now (the same
+          // target a real OS keypress would reach), exactly like
+          // `bubbles: true` lets it reach `canvas`'s own listener via
+          // `document` if focus had stayed on `elsewhere` instead. Before
+          // this round's fix, `document.activeElement` here was still
+          // `elsewhere`, so this exact dispatch reached nothing of
+          // `CanvasApp`'s at all and the dialog stayed open.
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+            code: 'Escape', bubbles: true, cancelable: true,
+          }));
+          document.documentElement.dataset.confirmDialogFocusEscapeClosedIsOpen =
+            String(debug_confirm_dialog_is_open());
+
+          elsewhere.remove();
         }
       } catch (error) {
         showFallback(error?.message ?? String(error));
