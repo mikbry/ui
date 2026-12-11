@@ -320,10 +320,13 @@ pub struct InputRouter {
     /// (review P2#1). `CursorMoved`/`CursorLeft`/the eventual release all
     /// consult this flag instead of `armed()`.
     gesture_owned: bool,
-    /// The nodes and triggers popped by *internal* dismissals this event
-    /// and not yet claimed — Escape, an outside press, or a non-modal
-    /// entry's Tab boundary (#271's "focus returns to the trigger"). These
-    /// paths only report a [`RouteOutcome`] to their caller, unlike
+    /// The nodes popped by *internal* dismissals this event and not yet
+    /// claimed, each paired with its own *final* focus destination —
+    /// not necessarily the trigger it was popped with, see this type's
+    /// own private `canonicalize_cascade_dismissal_triggers` method — for
+    /// Escape, an outside press, or a non-modal entry's Tab boundary
+    /// (#271's "focus returns to the trigger"). These paths only
+    /// report a [`RouteOutcome`] to their caller, unlike
     /// [`InputRouter::pop_overlay_with_trigger`], which a caller already
     /// gets this from directly on an explicit pop — so `route` stashes it
     /// here instead, for [`InputRouter::take_dismissed`]/
@@ -556,54 +559,70 @@ impl InputRouter {
     /// focus state would depend on binding sync order, not on anything
     /// the router itself decided.
     ///
-    /// The one entry dismissed *last* in the cascade — pushed onto
-    /// `last_dismissed` last — is the outermost of the ones that closed:
-    /// its trigger lives either on the page or inside whatever survived
-    /// underneath, never inside anything this same cascade also closed,
-    /// so it's the one answer every closed entry can safely agree on.
+    /// Review, this round: a Tab press can also dismiss an entry *and*,
+    /// in that very same `decide_tab_press` call, go on to land the
+    /// trap on a real focusable control further along (a dialog's own
+    /// control B, once the popover opened from its control A is
+    /// dismissed and that same press keeps cycling the now-topmost
+    /// dialog forward) — `trapped_focus_node()` already reports B by
+    /// the time this runs. That later landing is the cascade's actual,
+    /// completed destination for this event, not any one entry's own
+    /// naive trigger (A) captured at the moment it was popped — so
+    /// `trapped_focus_node()` wins whenever it's `Some(_)`, same as
+    /// every dismissed entry's own trigger otherwise converging on the
+    /// *last*-dismissed (outermost) one: its trigger lives either on
+    /// the page or inside whatever survived underneath, never inside
+    /// anything this same cascade also closed, so it's the one answer
+    /// every closed entry can safely agree on absent a later landing.
     /// Every entry dismissed this event is overwritten to that single
-    /// destination, so a host's `sync_after_route` calls converge
-    /// regardless of which one it happens to call first. A no-op for a
-    /// single dismissal (the "last" entry is its own only entry).
+    /// destination, so `take_dismissed`/`take_dismissed_for`/
+    /// `sync_after_route` all agree regardless of which one a caller
+    /// happens to call, or in what order. A no-op only when there's a
+    /// single dismissal *and* nothing landed afterward (the "last"
+    /// entry is its own only entry, and `trapped_focus_node()` is
+    /// `None`) — not a safe assumption to make from "only one entry was
+    /// dismissed" alone, since that later landing can happen on a
+    /// single-entry dismissal too.
     ///
     /// Unconditional, including when the cascade stopped partway with
-    /// something now focusable underneath (`trapped_focus_node()` is
-    /// `Some(_)`): a dialog with nothing *yet* hit-testably focusable can
-    /// still end that call with the trap reset to `None` (the
-    /// `focusable.is_empty()` branch above), leaving the stack non-empty
-    /// but every dismissed entry's own trigger just as order-dependent as
-    /// the empties-the-stack case — "the stack is non-empty" is *not* a
-    /// safe stand-in for "nothing here needs resolving". Harmless to call
-    /// when `trapped_focus_node()` *is* `Some(_)`: `sync_after_route`
-    /// prefers that over the trigger it rewrites here, so the rewrite is
-    /// simply never observed.
+    /// something now focusable underneath: a dialog with nothing *yet*
+    /// hit-testably focusable can still end that call with the trap
+    /// reset to `None` (the `focusable.is_empty()` branch above),
+    /// leaving the stack non-empty but every dismissed entry's own
+    /// trigger just as order-dependent as the empties-the-stack case —
+    /// "the stack is non-empty" is *not* a safe stand-in for "nothing
+    /// here needs resolving".
     fn canonicalize_cascade_dismissal_triggers(&mut self) {
-        if let Some(&(_, final_trigger)) = self.last_dismissed.last() {
+        if let Some(&(_, last_trigger)) = self.last_dismissed.last() {
+            let final_trigger = self.trap_focus.or(last_trigger);
             for (_, trigger) in &mut self.last_dismissed {
                 *trigger = final_trigger;
             }
         }
     }
 
-    /// Takes (clearing) the node and its trigger from the oldest not-yet-
-    /// claimed internal dismissal — see `last_dismissed`'s doc. `None` when
-    /// nothing was dismissed since the last call, or the dismissed entry
-    /// never tracked a trigger ([`InputRouter::push_overlay_with_trigger`]
-    /// is the only way to set one). A host calls this right after `route`
-    /// reports an Escape/outside-press/Tab key as `Consumed`, to restore
-    /// focus or cursor to the trigger (#271's cross-backend conformance
-    /// fixture's "focus return to the trigger"). A single Tab press can
+    /// Takes (clearing) the node and its *final* focus destination from
+    /// the oldest not-yet-claimed internal dismissal — see
+    /// `last_dismissed`'s doc. `None` when nothing was dismissed since
+    /// the last call. A host calls this right after `route` reports an
+    /// Escape/outside-press/Tab key as `Consumed`, to restore focus or
+    /// cursor there (#271's cross-backend conformance fixture's "focus
+    /// return to the trigger"). "Final" because it's already been
+    /// rewritten, by this type's own private
+    /// `canonicalize_cascade_dismissal_triggers` method,
+    /// away from whatever this one entry's own trigger happened to be
+    /// before it was dismissed — to wherever a Tab cascade actually,
+    /// completed landed (if it landed anywhere: `None` there too, same
+    /// as the entry never having tracked a trigger in the first place
+    /// — [`InputRouter::push_overlay_with_trigger`] is the only way to
+    /// set one — now means "dismissed, but nothing valid to refocus",
+    /// not "ask `trapped_focus_node()` instead", so every caller of
+    /// this reads the same considered answer. A single Tab press can
     /// queue more than one dismissal (a cascade through empty non-modal
     /// entries); this drains them oldest-first, one call at a time — a
     /// caller juggling several overlay nodes by identity wants
     /// [`InputRouter::take_dismissed_for`] instead, so draining one
-    /// binding's entry doesn't also consume another's. Either way, when
-    /// a cascade queued more than one, every entry's own trigger here has
-    /// already been rewritten to the one destination the whole cascade
-    /// actually resolved to
-    /// (`InputRouter::canonicalize_cascade_dismissal_triggers`), not
-    /// whatever each entry's own trigger happened to be before it was
-    /// dismissed.
+    /// binding's entry doesn't also consume another's.
     pub fn take_dismissed(&mut self) -> Option<(NodeId, Option<NodeId>)> {
         if self.last_dismissed.is_empty() {
             None
@@ -4004,6 +4023,50 @@ mod tests {
             router.take_dismissed(),
             None,
             "take_dismissed clears what it returns"
+        );
+    }
+
+    #[test]
+    fn a_tab_cascades_own_further_landing_surfaces_through_take_dismissed_directly_not_just_sync_after_route(
+    ) {
+        // Review, this round: a dialog with Tab-focusable controls A
+        // and B, and a popover opened from A. Tab dismisses the
+        // popover (nothing of its own to cycle through) *and*, in the
+        // very same `decide_tab_press` call, continues cycling the
+        // now-topmost dialog forward onto B —
+        // `router.trapped_focus_node()` already reports B right after
+        // the press. Before this round, only
+        // `components::OverlayBinding::sync_after_route` knew to
+        // prefer that over the dismissal's own queued trigger (A); a
+        // caller using `take_dismissed`/`take_dismissed_for` directly
+        // — the lower-level API `sync_after_route` itself is built on
+        // — saw the stale A instead. Both must now agree, with no
+        // `OverlayBinding` involved at all.
+        let mut router = InputRouter::new();
+        let a = NodeId::from_raw(10, 0);
+        let b = NodeId::from_raw(12, 0);
+        let popover = NodeId::from_raw(2, 0);
+        router.push_modal(NodeId::from_raw(1, 0), popover_rect(), vec![a, b]);
+        router.push_overlay_with_trigger(popover, popover_rect(), vec![], DismissOn::popover(), a);
+
+        let entries = [
+            button_at(10, Rect::new(Point::new(10.0, 10.0), Size::new(20.0, 20.0))),
+            button_at(12, Rect::new(Point::new(70.0, 10.0), Size::new(20.0, 20.0))),
+        ];
+        router.route_keyboard(RouterKey::Tab, true, false, &entries);
+
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(b),
+            "the same Tab press must land the dialog's own trap on B, \
+             one step past the restored trigger A"
+        );
+        assert_eq!(
+            router.take_dismissed_for(popover),
+            Some(Some(b)),
+            "take_dismissed_for must report the Tab cascade's own \
+             completed landing (B), not the stale trigger (A) the \
+             popover was opened from"
         );
     }
 

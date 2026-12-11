@@ -263,8 +263,31 @@ impl OverlayStack {
 
     /// Open an overlay. Escape/backdrop-click/focus-loss now target this
     /// entry before anything else observes them.
+    ///
+    /// At most one entry per [`OverlayEntry::node`]: a node already
+    /// somewhere in the stack has its own existing entry *replaced* in
+    /// place (same position, fresh `rect`/`owned`/`dismiss`/`modal`/
+    /// `trigger`) rather than a second, duplicate entry appended on top
+    /// of it. Review (#271): `OverlayBinding::open` pushes
+    /// unconditionally on every call — a caller mistakenly calling it
+    /// twice before the first life is ever dismissed used to leave that
+    /// stale duplicate stuck on the stack once the one real dismissal
+    /// (Escape, typically) only popped the newer of the two: the menu it
+    /// belonged to had already closed, but the stack still reported this
+    /// node as topmost and open, consuming the very next key meant for
+    /// whatever was really underneath. Every caller that pushes —
+    /// [`OverlayBinding::open`] and `mikui-wgpu`'s own
+    /// `InputRouter::push_overlay_entry` alike (its `modal_stack` is
+    /// this same type) — goes
+    /// through this one method, so the invariant holds everywhere a node
+    /// can be pushed, not just the specific call site the bug was first
+    /// reported against.
     pub fn push(&mut self, entry: OverlayEntry) {
-        self.entries.push(entry);
+        if let Some(existing) = self.entries.iter_mut().find(|e| e.node == entry.node) {
+            *existing = entry;
+        } else {
+            self.entries.push(entry);
+        }
     }
 
     /// Close whichever overlay is topmost (by any means — a button, a
@@ -1087,6 +1110,32 @@ mod tests {
         assert!(menu.is_open());
         assert_eq!(stack.top_node(), Some(node(1)));
         assert_eq!(stack.top().unwrap().trigger, Some(node(5)));
+    }
+
+    #[test]
+    fn opening_an_already_open_binding_again_does_not_leave_a_duplicate_entry_behind() {
+        // Review (#271): a caller mistakenly calling `open` twice before
+        // the first life is ever dismissed used to push two entries
+        // sharing the same node — one dismissal (Escape here) only
+        // popped the newer one, leaving the older duplicate stuck on
+        // top, still reporting itself open even though the menu it
+        // belonged to had already closed.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+        assert_eq!(stack.len(), 1, "reopening must not duplicate the entry");
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Escape);
+        assert!(outcome.consumed);
+        assert!(stack.is_empty(), "one Escape must fully close it");
+
+        let after = binding.handle_key(&mut stack, &mut menu, Key::Down);
+        assert!(
+            !after.consumed,
+            "nothing is open — a stale duplicate must not still claim this key"
+        );
     }
 
     #[test]

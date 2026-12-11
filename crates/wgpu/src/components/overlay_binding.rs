@@ -121,28 +121,19 @@ impl OverlayBinding {
     /// event a caller doesn't claim from), so a skipped sync still can't
     /// resurface several events later.
     pub fn sync_after_route(&self, router: &mut InputRouter) -> Option<RouteDismissal> {
-        let trigger = router.take_dismissed_for(self.node)?;
-        // A Tab press that dismisses this entry can, in the very same
-        // event, go on to land the router's own Tab-trap on a real
-        // focusable control further along — e.g. a dialog's own control
-        // B, once the popover opened from its control A is dismissed
-        // and that same Tab press continues cycling the now-topmost
-        // dialog forward (`InputRouter::decide_tab_press`'s own cascade
-        // loop keeps going, it doesn't stop at the pop). That later
-        // landing is Tab's actual, completed destination for this
-        // event; `trigger` — already canonicalized to the whole
-        // cascade's own shared answer, not just this entry's naive one
-        // — is only the right answer when nothing further got focused
-        // at all: Escape, an outside press, or a Tab cascade that
-        // empties the whole stack, every one of which leaves
-        // `trapped_focus_node()` at `None`. Deliberately no fallback to
-        // `self.trigger` beyond that: a `None` from the router at this
-        // point is its own considered answer ("nothing valid survived
-        // the cascade"), not a gap to paper over with whatever this one
-        // binding happened to be constructed with.
-        Some(RouteDismissal {
-            refocus: router.trapped_focus_node().or(trigger),
-        })
+        // `take_dismissed_for` already returns the *final* destination,
+        // not this entry's own naive trigger — review, this round:
+        // that used to only be true here, via a second check this
+        // method ran on top of the router's own answer
+        // (`trapped_focus_node().or(trigger)`), so a caller using
+        // `InputRouter::take_dismissed`/`take_dismissed_for` directly
+        // instead of this method saw the stale, pre-cascade trigger.
+        // `InputRouter::canonicalize_cascade_dismissal_triggers` now
+        // does that same preference once, at the source, so every
+        // caller agrees without each needing its own copy of this
+        // logic.
+        let refocus = router.take_dismissed_for(self.node)?;
+        Some(RouteDismissal { refocus })
     }
 
     /// Call after forwarding a key into the headless state closed it on
@@ -232,6 +223,41 @@ mod tests {
         let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
         binding.open(&mut router, rect(), vec![]);
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
+    }
+
+    #[test]
+    fn opening_an_already_open_binding_again_does_not_leave_a_duplicate_entry_behind() {
+        // Review (#271): same hazard as `mikui_core::overlay`'s own
+        // `OverlayBinding::open` — `InputRouter::push_overlay_entry`
+        // pushes into the same `OverlayStack` type, so a caller calling
+        // `open` twice before any dismissal used to leave a stale
+        // duplicate entry behind here too, popped only once by the one
+        // real Escape.
+        let mut router = InputRouter::new();
+        let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        binding.open(&mut router, rect(), vec![]);
+        binding.open(&mut router, rect(), vec![]);
+
+        router.route_key(
+            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+            winit::event::ElementState::Pressed,
+            false,
+        );
+        assert_eq!(
+            router.top_modal(),
+            None,
+            "one Escape must fully close it, not just pop a duplicate"
+        );
+
+        let after = router.route_key(
+            winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::ArrowDown),
+            winit::event::ElementState::Pressed,
+            false,
+        );
+        assert!(
+            !after.routed.is_consumed(),
+            "nothing is open — a stale duplicate must not still claim this key"
+        );
     }
 
     #[test]

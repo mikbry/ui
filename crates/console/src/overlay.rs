@@ -311,6 +311,30 @@ mod tests {
         }
     }
 
+    /// Review (#271, this round): destructures a
+    /// `crossterm::event::Event` the same way `Mikui::run()`'s own event
+    /// loop does (`high_level.rs`'s `Event::Key(KeyEvent { code, .. })
+    /// => match code { ... }`), rather than `ConsoleMenuHarness` calling
+    /// [`to_core_key`] on a bare `KeyCode` it already has lying around.
+    /// `console` has no production integration of this #271 contract
+    /// into that loop yet — pending #601, `Dropdown`/`Select`/
+    /// `Combobox` aren't a `NodeKind` it dispatches to — so this is
+    /// test-only glue, same as [`to_crossterm`] above, but it is the one
+    /// piece of "drive it through a real event, not a value the test
+    /// picked by hand" console *can* exercise without that integration:
+    /// unlike `mikui-web`'s own browser fixture (this round's other
+    /// finding), there is no further "real" destination — no OS-level
+    /// per-widget focus a terminal could report back — once the event
+    /// itself has round-tripped.
+    fn dispatch_console_event(event: crossterm::event::Event) -> Option<Key> {
+        match event {
+            crossterm::event::Event::Key(crossterm::event::KeyEvent { code, .. }) => {
+                to_core_key(code)
+            }
+            _ => None,
+        }
+    }
+
     /// Console's analog of `mikui-wgpu`'s `DropdownHarness` test — the
     /// real `OverlayStack` + `OverlayBinding` + a composed menu's wiring,
     /// driven through a `Key` -> `KeyCode` -> [`to_core_key`] round trip,
@@ -336,7 +360,11 @@ mod tests {
 
     impl<M: OverlayMenu> MenuHarness for ConsoleMenuHarness<M> {
         fn press(&mut self, key: Key) {
-            let key = to_core_key(to_crossterm(&key))
+            let event = crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
+                to_crossterm(&key),
+                crossterm::event::KeyModifiers::NONE,
+            ));
+            let key = dispatch_console_event(event)
                 .expect("to_core_key must round-trip every key this harness receives");
 
             if !self.menu.is_open() {

@@ -530,8 +530,24 @@ pub fn toggle_groups(harness: bool) -> View {
 /// PR. Giving `Dropdown`/`Select`/`Combobox` that same full treatment is
 /// therefore the natural next increment *after* #271 lands, not inside
 /// it, matching #580's own call on the identical component family rather
-/// than second-guessing it. Whether to build it in a follow-up PR is an
-/// open question for review, not decided here.
+/// than second-guessing it.
+///
+/// Decided, review (#271, this round): not buildable *inside* this PR
+/// regardless, confirmed rather than assumed from the earlier
+/// uncertainty above — `mikui::Mikui::new()...run()` (`crates/mikui/src/
+/// lib.rs`) is a terminal call with no callback/closure parameter of any
+/// kind, and grepping the runtime/renderer registry
+/// (`crates/runtime/src`, `crates/web/src/render.rs`,
+/// `crates/web/src/renderer.rs`) for anything key-handling-shaped
+/// (`on_key`/`KeyHandler`/`handle_key`) returns nothing: there is no
+/// hook anywhere in this showcase's own rendering path for a specific
+/// `NodeKind::Custom` instance to react to an arbitrary key (Escape,
+/// closing only *while its own* popover is open) the way
+/// `OverlayBinding`/`InputRouter` need. That hook is exactly what #601
+/// (promoting `Dropdown`/`Select`/`Combobox` to a `NodeKind` the walker
+/// produces) would add. Real interaction stays out of this showcase
+/// until #601 lands, not as an open question but as a verified
+/// architectural blocker.
 ///
 /// The real *interactive* versions (keyboard nav, open/close, no DOM
 /// re-render loop required) live in `examples/host-embed-wgpu` instead —
