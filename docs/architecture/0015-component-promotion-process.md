@@ -412,15 +412,17 @@ other. #345 replaces the single cursor with one page per top-level
 `focused_scroll_area: Option<NodeId>` PageUp/PageDown route to
 exclusively. Review follow-up: an interim cut keyed both by the area's
 *ordinal* tree-walk position instead — a plain `Vec<usize>`/`usize` —
-which broke the moment a sibling `ScrollArea` was added or removed:
-every area after it shifted position, so a stored page or focus index
-silently started answering for a *different* area than the one that
-actually owned it (reproduced directly: focus area B, advance its own
-page, remove an unrelated earlier sibling — B's page silently reset
-while a later sibling inherited B's advanced page *and* its focus,
-purely because both now occupied B's old ordinal slot). Keying by each
-area's own `NodeId` means adding or removing an unrelated sibling never
-touches another area's own tracked state at all — the identical fix
+which broke the moment a sibling `ScrollArea`'s position among its
+siblings changed, whether by removing an earlier one or reordering
+them directly (`AppTree::reorder_children`): every area after the
+shift point silently started answering for a *different* area than
+the one that actually owned it (reproduced directly both ways: focus
+area B, advance its own page, then either remove an unrelated earlier
+sibling or reorder the siblings outright — B's page silently reset
+while whichever area now occupied B's old ordinal slot inherited B's
+advanced page *and* its focus). Keying by each area's own `NodeId`
+means removing or reordering an unrelated sibling never touches
+another area's own tracked state at all — the identical fix
 `SelectableId` (below) applies on the selection side. Rather than a
 separate hit-testing model the way `mkui-wgpu`'s own mouse-wheel
 routing works, scroll focus extends the console's existing unified

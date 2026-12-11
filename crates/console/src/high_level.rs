@@ -2946,6 +2946,77 @@ mod tests {
         );
     }
 
+    /// Review follow-up to #345, round 3, covering the same NodeId-keyed
+    /// fix as the removal test above, but for a sibling *reordering*
+    /// (`AppTree::reorder_children`) rather than a removal — the clearer
+    /// way to show state survives any ordinal shift, not just the
+    /// shrinking-count case removal exercises. Three sibling
+    /// `ScrollArea`s A/B/C, focus B and advance it to its own page 2,
+    /// then reorder root's children from `[A, B, C]` to `[C, A, B]` —
+    /// B's own ordinal position moves from 1 to 2, with neither its
+    /// content nor its `NodeId` touched at all. Under the ordinal-indexed
+    /// bug this would have reassigned B's tracked page/focus to whichever
+    /// area now occupies slot 1 (A); keying by `NodeId` means a pure
+    /// position change carries no state with it.
+    #[test]
+    fn reordering_sibling_scroll_areas_preserves_each_areas_own_page_and_focus() {
+        let mut app = three_sibling_scroll_areas_with_10_buttons_each();
+        app.build_layout();
+
+        let area_a_id = find_scroll_area_node_id(app.core.tree(), "A0");
+        let area_b_id = find_scroll_area_node_id(app.core.tree(), "B0");
+        let area_c_id = find_scroll_area_node_id(app.core.tree(), "C0");
+
+        app.app.set_focused_scroll_area(area_b_id);
+        app.app.scroll_page_down();
+        app.build_layout();
+        assert_eq!(
+            app.app
+                .scroll_pages()
+                .iter()
+                .find(|(id, _)| *id == area_b_id),
+            Some(&(area_b_id, 1)),
+            "area B must have advanced to its own page 2 (0-indexed page 1)"
+        );
+
+        let root = app.core.tree().root();
+        let reordered = app
+            .core
+            .tree_mut()
+            .reorder_children(root, &[area_c_id, area_a_id, area_b_id]);
+        assert!(
+            reordered,
+            "reorder_children must accept a permutation of root's own children"
+        );
+        app.build_layout();
+
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_b_id),
+            "scroll focus must stay on area B across a pure reorder — its \
+             NodeId never changed, only its position among its siblings"
+        );
+        assert_eq!(
+            app.app
+                .scroll_pages()
+                .iter()
+                .find(|(id, _)| *id == area_b_id),
+            Some(&(area_b_id, 1)),
+            "area B must still show its own advanced page after the reorder"
+        );
+        assert_eq!(
+            app.app
+                .scroll_pages()
+                .iter()
+                .find(|(id, _)| *id == area_a_id)
+                .map(|(_, page)| *page),
+            None,
+            "area A was never focused or paged and must have no tracked \
+             page at all — it must not have inherited B's advanced page \
+             just because B moved into its old ordinal slot"
+        );
+    }
+
     /// Depth-first search of `tree` for a `Button` node with this exact
     /// `label`, returning its `NodeId` — a test-only way to reach a node
     /// the test never captured an id for at construction time (the
