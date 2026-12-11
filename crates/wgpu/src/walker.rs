@@ -5996,6 +5996,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let hovered_out =
@@ -6068,6 +6069,7 @@ mod tests {
             armed_node: None,
             focused_node: None,
             root_backdrop: None,
+            supports_disabled_layers: false,
             blend_space: BlendSpace::Linear,
         };
         let hovered_out =
