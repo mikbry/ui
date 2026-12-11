@@ -333,6 +333,7 @@ impl ConfirmDialogController {
                 disabled: false,
                 corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
+                rounded_clip: None,
                 value_rect: None,
             },
             HitTestEntry {
@@ -342,6 +343,7 @@ impl ConfirmDialogController {
                 disabled: false,
                 corner_radii: CornerRadii::all(0.0),
                 clip_rect: None,
+                rounded_clip: None,
                 value_rect: None,
             },
         ]

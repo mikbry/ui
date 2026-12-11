@@ -43,11 +43,22 @@
 use mikui_text::TextSystem;
 
 use super::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
-use super::image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
+use super::image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 use super::offscreen::{OffscreenError, OffscreenRenderer};
+use super::{
+    apply_clip_mask_primitive, build_clip_mask_bind_group, build_clip_mask_bind_group_layout,
+    empty_clip_mask, ClipMask,
+};
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::types::linear_to_srgb;
 #[cfg(test)]
+// Only reachable from `tests::gpu`'s own `use super::super::*;` glob (its
+// bare `Rect::new(...)` calls resolve through this module's own
+// namespace, not a direct import of their own) — unused, and warned as
+// such, whenever `gpu-tests` is off and nothing else in `tests` (not
+// `tests::gpu`) names `Rect` directly, same reasoning as this file's own
+// `build_ui_pipeline`-style `#[cfg_attr(not(feature = "gpu-tests"), allow(dead_code))]` functions.
+#[cfg_attr(not(feature = "gpu-tests"), allow(unused_imports))]
 use crate::Rect;
 use crate::{Primitive, Scene};
 
@@ -210,7 +221,14 @@ fn draw_images(
     }
 
     let mut image_textures = ImageTextures::new(device);
-    let pipeline = build_image_pipeline(device, format, 1, image_textures.bind_group_layout());
+    let clip_mask_layout = build_clip_mask_bind_group_layout(device);
+    let pipeline = build_image_pipeline_clip_masked(
+        device,
+        format,
+        1,
+        image_textures.bind_group_layout(),
+        &clip_mask_layout,
+    );
     let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
     // The clip scissor's own y-axis ratio (#374 review follow-up round 3)
     // — see `super::scissor_box_from_edges`'s doc comment for why reusing
@@ -226,6 +244,10 @@ fn draw_images(
     let commands = build_render_commands(&scene.primitives, classify_primitive);
     let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
     let mut clip_logical_stack: Vec<super::LogicalEdges> = Vec::new();
+    // #511: the rounded-clip-mask counterpart to `clip_stack` above — see
+    // `super::Renderer::render`'s own `mask_stack` for the split
+    // rationale (rectangle containment vs. rounding tracked separately).
+    let mut mask_stack: Vec<ClipMask> = Vec::new();
     // #267: mirrors `Renderer::render`'s own `transform_stack` — this pass
     // derives it independently from the same deterministic primitive
     // stream the triangle lane's own (already transform-aware)
@@ -263,6 +285,7 @@ fn draw_images(
                         target_height,
                         transform_stack.last(),
                     );
+                    apply_clip_mask_primitive(primitive, &mut mask_stack, transform_stack.last());
                 }
             }
             RenderCommand::Transform(_) => {
@@ -293,9 +316,18 @@ fn draw_images(
                         scene.viewport.height,
                         transform_stack.last(),
                     );
+                    let mask = mask_stack.last().cloned().unwrap_or_else(empty_clip_mask);
+                    let mask_bind_group = build_clip_mask_bind_group(
+                        device,
+                        &clip_mask_layout,
+                        &mask,
+                        device_pixel_ratio,
+                        device_pixel_ratio_y,
+                    );
                     pass.set_scissor_rect(x, y, w, h);
                     pass.set_pipeline(&pipeline);
                     pass.set_bind_group(0, bind_group, &[]);
+                    pass.set_bind_group(1, &mask_bind_group, &[]);
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(0..6, 0..1);
                 }
@@ -491,6 +523,385 @@ mod tests {
                 background[0]
             );
             assert_eq!(background[3], 255, "clear color is fully opaque");
+        }
+
+        /// #511 regression: a `ScrollArea`'s content clip is a real
+        /// rounded mask now (`Scene::push_clip_rounded`), not a plain
+        /// rectangular scissor — a child quad filling the clip's own box
+        /// must not paint past the rounded corner into the bounding
+        /// rect's own square corner, even though a hard scissor would let
+        /// it (this is the exact bug #511 reports). `cargo test -p
+        /// mikui-wgpu --features gpu-tests --locked capture::tests::gpu`.
+        ///
+        /// The clip is a 64×64 box (fits inside this module's 96×64
+        /// canvas) with every corner radius 24 — radius chosen well
+        /// short of half the box (32) so the two per-axis AA ramps on
+        /// opposite edges of one corner's arc never overlap. The sample
+        /// at (4, 4) sits 28.28px from the top-left arc's own center at
+        /// (24, 24) — 4.28px outside the 24px radius, several pixels past
+        /// the ~1px analytic AA ramp `ui_triangles.wgsl`'s
+        /// `clip_mask_coverage` draws around the boundary — so it reads
+        /// deterministically as excluded.
+        #[test]
+        fn capture_scene_rgba_clips_a_scroll_areas_content_to_its_rounded_corners() {
+            let clip_rect = Rect::new(Point::new(0.0, 0.0), Size::new(H as f32, H as f32));
+            let radius = 24.0;
+
+            let mut scene = Scene::new(Size::new(W as f32, H as f32));
+            scene.push_clip_rounded(clip_rect, CornerRadii::all(radius));
+            scene.quad(Quad {
+                rect: clip_rect,
+                fill: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+            scene.pop_clip();
+
+            let offscreen = harness();
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+
+            assert_eq!(
+                texel(&pixels, 4, 4),
+                [255, 0, 0, 255],
+                "a pixel in the bounding box's own top-left corner, outside \
+                 the rounded clip's quarter-circle, must still show the \
+                 clear color through — a plain rectangular scissor (the \
+                 #511 bug) would have let the child quad's fill paint over \
+                 it instead"
+            );
+            assert_eq!(
+                texel(&pixels, H / 2, H / 2),
+                [0, 0, 255, 255],
+                "a pixel well inside the rounded clip's own body must still \
+                 show the child quad's fill"
+            );
+        }
+
+        /// A tiny solid-green PNG — the `Image`-lane counterpart of
+        /// `encode_solid_blue_png` above, used only by the regression
+        /// below so its own fill color is visually distinct from the
+        /// Quad test's blue.
+        fn encode_solid_green_png() -> Vec<u8> {
+            let pixels: Vec<u8> = [0u8, 255, 0, 255]
+                .iter()
+                .copied()
+                .cycle()
+                .take(16)
+                .collect();
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().expect("png header must write");
+                writer
+                    .write_image_data(&pixels)
+                    .expect("png frame must write");
+            }
+            bytes
+        }
+
+        /// #511 regression, `Image`-lane counterpart to the `Quad` test
+        /// above: `render::image`'s own clip-masked pipeline
+        /// (`build_image_pipeline_clip_masked`, `fs_image_clip_masked`,
+        /// bound at `@group(1)`) must exclude a pixel outside the
+        /// rounded mask the same way the triangle lane's does — this is
+        /// the one other primitive kind the issue names explicitly.
+        ///
+        /// The clip is a 64px-wide box spanning x:[32, 96] (clear of the
+        /// `Quad` test's own x:[0, 64] clip, were the two ever combined
+        /// in one scene) with every corner radius 24, same AA-clearance
+        /// reasoning as the `Quad` test. The sample at (92, 4) sits
+        /// 28.28px from the top-right arc's own center at (72, 24);
+        /// (80, 32) sits 11.3px from it, well inside.
+        #[test]
+        fn capture_scene_rgba_clips_an_images_content_to_its_rounded_corners() {
+            let clip_rect = Rect::new(Point::new(32.0, 0.0), Size::new(H as f32, H as f32));
+            let radius = 24.0;
+
+            let mut scene = Scene::new(Size::new(W as f32, H as f32));
+            scene.push_clip_rounded(clip_rect, CornerRadii::all(radius));
+            scene.image(crate::types::PlacedImage {
+                rect: clip_rect,
+                uv_min: [0.0, 0.0],
+                uv_max: [1.0, 1.0],
+                corner_radii: CornerRadii::all(0.0),
+                source: ImageSource::Encoded {
+                    encoding: ImageEncoding::Png,
+                    bytes: Arc::from(encode_solid_green_png().into_boxed_slice()),
+                    cache_key: 3,
+                },
+            });
+            scene.pop_clip();
+
+            let offscreen = harness();
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+
+            assert_eq!(
+                texel(&pixels, 92, 4),
+                [255, 0, 0, 255],
+                "a pixel in the bounding box's own top-right corner, outside \
+                 the rounded clip's quarter-circle, must still show the \
+                 clear color through — a plain rectangular scissor (the \
+                 #511 bug) would have let the image's fill paint over it \
+                 instead"
+            );
+            assert_eq!(
+                texel(&pixels, 80, 32),
+                [0, 255, 0, 255],
+                "a pixel well inside the rounded clip's own body must still \
+                 show the image's fill"
+            );
+        }
+
+        /// #511 second review round, bug 1: a third nested rounded clip
+        /// must not drop the outermost active constraint. Reproduced with
+        /// two side-by-side regions, each its own independent clip nest,
+        /// so one capture compares the "2 scopes active" control against
+        /// the "3 scopes active" regression in one shot. Both regions
+        /// share the same 100x100 rect/radius-30 outermost clip; only the
+        /// *nesting depth* above the sampled corner differs between them
+        /// — every scope past the first reuses the identical rect with
+        /// radius 0 (no rounding of its own), isolating exactly one
+        /// thing: whether the outermost radius-30 constraint stays
+        /// enforced once more scopes nest inside it, not whether nested
+        /// rounding composes correctly (that's #519's own, already-
+        /// covered case).
+        #[test]
+        fn capture_scene_rgba_a_third_nested_rounded_clip_does_not_drop_the_outermost_constraint() {
+            let offscreen = OffscreenRenderer::new(220, 110).expect(
+                "offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner",
+            );
+            let outer_radius = 30.0;
+            let build_region = |scene: &mut Scene, origin_x: f32, depth: u32| {
+                let rect = Rect::new(Point::new(origin_x, 0.0), Size::new(100.0, 100.0));
+                scene.push_clip_rounded(rect, CornerRadii::all(outer_radius));
+                for _ in 1..depth {
+                    scene.push_clip_rounded(rect, CornerRadii::all(0.0));
+                }
+                scene.quad(Quad {
+                    rect,
+                    fill: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                    corner_radii: CornerRadii::all(0.0),
+                    stroke: None,
+                });
+                for _ in 0..depth {
+                    scene.pop_clip();
+                }
+            };
+
+            let mut scene = Scene::new(Size::new(220.0, 110.0));
+            build_region(&mut scene, 0.0, 2); // control: 2 scopes active
+            build_region(&mut scene, 110.0, 3); // regression: 3 scopes active
+
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+            let texel_220 = |x: u32, y: u32| -> [u8; 4] {
+                let idx = ((y * 220 + x) * 4) as usize;
+                [
+                    pixels[idx],
+                    pixels[idx + 1],
+                    pixels[idx + 2],
+                    pixels[idx + 3],
+                ]
+            };
+
+            // (4, 4) sits 36.77px from each region's own top-left arc
+            // center (30, 30) — outside the radius-30 boundary, so the
+            // outermost clip's own corner must exclude it in BOTH
+            // regions if ancestor constraints are never dropped.
+            assert_eq!(
+                texel_220(4, 4),
+                [255, 0, 0, 255],
+                "2 scopes active: the outermost radius-30 corner must \
+                 exclude this point (sanity control)"
+            );
+            assert_eq!(
+                texel_220(114, 4),
+                [255, 0, 0, 255],
+                "3 scopes active: the SAME outermost radius-30 constraint \
+                 must still exclude this point — a capacity limit that \
+                 silently drops the oldest (outermost) active clip, \
+                 letting the two radius-0 inner scopes alone decide, \
+                 would wrongly show the quad's fill here instead"
+            );
+            // Deep-interior sanity points — must show the quad's fill in
+            // both regions, ruling out a degenerate all-background render
+            // passing by luck.
+            assert_eq!(texel_220(50, 50), [0, 0, 255, 255]);
+            assert_eq!(texel_220(160, 50), [0, 0, 255, 255]);
+        }
+
+        /// #511 second review round, bug 2: a rounded clip's radius must
+        /// not collapse to `dpr_x.min(dpr_y)` under anisotropic scaling.
+        /// Physical canvas 128x64 over a 64x64 logical scene: dpr_x =
+        /// 2.0, dpr_y = 1.0 — scaling a radius by the smaller of the two
+        /// instead of each axis independently collapses what should be
+        /// an elliptical physical corner into a smaller circular one,
+        /// wrongly admitting a point just outside the true (elliptical)
+        /// corner.
+        #[test]
+        fn capture_scene_rgba_rounded_clip_radius_does_not_collapse_under_anisotropic_dpr() {
+            let offscreen = OffscreenRenderer::new(128, 64).expect(
+                "offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner",
+            );
+
+            let clip_rect = Rect::new(Point::new(0.0, 0.0), Size::new(64.0, 64.0));
+            let radius = 24.0;
+            let mut scene = Scene::new(Size::new(64.0, 64.0));
+            scene.push_clip_rounded(clip_rect, CornerRadii::all(radius));
+            scene.quad(Quad {
+                rect: clip_rect,
+                fill: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+            scene.pop_clip();
+
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+            let texel_128 = |x: u32, y: u32| -> [u8; 4] {
+                let idx = ((y * 128 + x) * 4) as usize;
+                [
+                    pixels[idx],
+                    pixels[idx + 1],
+                    pixels[idx + 2],
+                    pixels[idx + 3],
+                ]
+            };
+
+            // Physical (16, 4): logical (8, 4) — 22.5px from the logical
+            // corner's own (24, 24) center, well outside radius 24, so
+            // the true elliptical physical corner (radius_x = 48,
+            // radius_y = 24) must still exclude it: physical-space
+            // distance test against an ellipse of semi-axes (48, 24)
+            // centered at physical (48, 24) — point (16, 4) sits outside
+            // that ellipse (((16-48)/48)^2 + ((4-24)/24)^2 = 0.444 +
+            // 0.694 = 1.138 > 1).
+            assert_eq!(
+                texel_128(16, 4),
+                [255, 0, 0, 255],
+                "a point outside the true elliptical physical corner must \
+                 show the clear color — collapsing the radius to \
+                 dpr_x.min(dpr_y) instead of scaling each axis \
+                 independently would wrongly shrink the corner's physical \
+                 footprint and let this point read as inside instead"
+            );
+            // Deep-interior sanity point, physical (96, 32) i.e. logical
+            // (48, 32): must always show the quad's fill.
+            assert_eq!(texel_128(96, 32), [0, 0, 255, 255]);
+        }
+
+        /// #511 second review round, bug 2: `shadow.wgsl`'s `sd_round_box`
+        /// doesn't clamp `radii` to the box's own half-size the way every
+        /// other clip-mask SDF helper does — a `ClipMaskEntry` whose
+        /// radius exceeds the clip rect's own half-dimensions (never
+        /// clamped CPU-side the way `shadow_vertices` clamps a `Shadow`
+        /// primitive's own `corner_radii` before upload) makes the SDF
+        /// reject even the clip's dead center. A 10x10 clip (half-size
+        /// 5,5) with radius 24 reproduces this: unclamped, `r=24` pushes
+        /// `d = abs(p) - 5 + 24`, always positive, so even `p = (0,0)`
+        /// (the clip's exact center) reads as outside.
+        #[test]
+        fn capture_scene_rgba_shadow_clip_mask_radius_does_not_reject_the_clips_own_center() {
+            const CANVAS: u32 = 20;
+            let offscreen = OffscreenRenderer::new(CANVAS, CANVAS).expect(
+                "offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner",
+            );
+
+            let clip_rect = Rect::new(Point::new(5.0, 5.0), Size::new(10.0, 10.0));
+            let mut scene = Scene::new(Size::new(CANVAS as f32, CANVAS as f32));
+            scene.push_clip_rounded(clip_rect, CornerRadii::all(24.0));
+            // Covers the whole canvas (well past the clip rect on every
+            // side), zero blur/spread, so the clip's own dead center sits
+            // deep inside the shadow's silhouette — only `clip_mask_
+            // coverage`'s own radius handling decides whether it shows.
+            scene.shadow(crate::types::Shadow {
+                rect: Rect::new(
+                    Point::new(0.0, 0.0),
+                    Size::new(CANVAS as f32, CANVAS as f32),
+                ),
+                blur_radius: 0.0,
+                spread: 0.0,
+                color: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                offset_x: 0.0,
+                offset_y: 0.0,
+            });
+            scene.pop_clip();
+
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+            let texel_20 = |x: u32, y: u32| -> [u8; 4] {
+                let idx = ((y * CANVAS + x) * 4) as usize;
+                [
+                    pixels[idx],
+                    pixels[idx + 1],
+                    pixels[idx + 2],
+                    pixels[idx + 3],
+                ]
+            };
+
+            // The clip's exact center (10, 10): an unclamped radius-24 SDF
+            // rejects it outright (alpha stays 0, leaving the pure-red
+            // clear color with zero blue); a correctly clamped radius
+            // (min(5, 5) = 5) reads it as deep interior, letting the blue
+            // shadow blend through.
+            let center = texel_20(10, 10);
+            assert!(
+                center[2] > 64,
+                "clip rect (10x10, radius 24) must not reject its own \
+                 dead center — unclamped radii collapse the SDF to \
+                 `always outside`, leaving the shadow's blue fully \
+                 clipped away (got {center:?})"
+            );
         }
 
         /// #504 sixth follow-up review (advisor-caught): `text_field_

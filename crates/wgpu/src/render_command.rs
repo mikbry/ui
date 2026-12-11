@@ -191,9 +191,10 @@ pub fn classify_primitive(primitive: &Primitive) -> RenderLane {
         // differs only in how its box is computed, which
         // `render::apply_clip_primitive` resolves downstream of this lane
         // assignment — it must land in the same `Clip` lane as `PushClip`.
-        Primitive::PushClip(_) | Primitive::PushSelectionPass(_, _) | Primitive::PopClip => {
-            RenderLane::Clip
-        }
+        Primitive::PushClip(_)
+        | Primitive::PushSelectionPass(_, _)
+        | Primitive::PushClipRounded(_, _)
+        | Primitive::PopClip => RenderLane::Clip,
         // Transform markers (#267) get their own lane for the same reason
         // Clip markers do: they carry no geometry of their own, and giving
         // them a dedicated lane forces a run boundary at every transform

@@ -147,6 +147,74 @@ fn fs_shadow(input: VertexOutput) -> @location(0) vec4<f32> {
     return shadow_color(input);
 }
 
+// #511: a `ScrollArea`'s rounded content clip, applied to a shadow cast by
+// content inside it — same `ClipMask`/`ClipMaskEntry` shape and
+// `max`-over-entries analytic coverage ramp as `ui_triangles.wgsl`'s own
+// `clip_mask_coverage` (duplicated per-shader-file, no WGSL cross-module
+// include). A ramp, not a hard discard: `shadow_color`'s own falloff is
+// already a soft edge, blended (`BlendState::ALPHA_BLENDING`, unlike
+// `backdrop.wgsl`'s composite pass) — see that file's own doc for why a
+// hard cut only belongs in a blend-disabled pass. Only the two
+// `_clip_masked` entry points below read this binding — `fs_shadow`/
+// `fs_shadow_encode_srgb` above are untouched, so the pipeline every
+// standalone GPU acceptance test in this crate builds via
+// `build_shadow_pipeline` keeps its original single-bind-group (in this
+// case zero-bind-group) layout, unchanged.
+struct ClipMaskEntry {
+    center: vec2<f32>,
+    half_size: vec2<f32>,
+    radii: vec4<f32>,
+};
+
+// #511 second review round: see `ui_triangles.wgsl`'s matching `ClipMask`
+// for why this is a storage buffer with a `len`/`dpr_x`/`dpr_y` header
+// ahead of a runtime-sized `entries` tail (no fixed cap), rather than a
+// fixed-capacity uniform buffer.
+struct ClipMask {
+    len: u32,
+    dpr_x: f32,
+    dpr_y: f32,
+    pad0: u32,
+    entries: array<ClipMaskEntry>,
+};
+
+@group(0) @binding(0) var<storage, read> clip_mask: ClipMask;
+
+fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
+    if (clip_mask.len == 0u) {
+        return 1.0;
+    }
+    let dpr = vec2<f32>(clip_mask.dpr_x, clip_mask.dpr_y);
+    let p = frag_pos / dpr;
+    var max_d = -1e9;
+    for (var i = 0u; i < clip_mask.len; i = i + 1u) {
+        let e = clip_mask.entries[i];
+        // #511 second review round 2: `sd_round_box` doesn't clamp `radii`
+        // itself (unlike every other clip-mask SDF helper's own
+        // `clip_mask_*_for`) because its only pre-existing caller
+        // (`shadow_color`, below) already gets pre-clamped radii from
+        // `shadow_vertices`'s own `clamp_corner_radii` call, CPU-side.
+        // `ClipMaskEntry.radii` never passes through that — clamp here,
+        // at this one new call site, rather than inside `sd_round_box`
+        // itself, so the primary shadow path's existing CPU-clamped
+        // radii (which may be CSS-proportionally scaled per corner, not
+        // just `min`-clamped) are never reprocessed by a second, looser
+        // clamp.
+        let clamped_radii = clamp(e.radii, vec4<f32>(0.0), vec4<f32>(min(e.half_size.x, e.half_size.y)));
+        let d = sd_round_box(p - e.center, e.half_size, clamped_radii);
+        max_d = max(max_d, d);
+    }
+    let px = 0.5 * (1.0 / dpr.x + 1.0 / dpr.y);
+    return clamp(0.5 - max_d / px, 0.0, 1.0);
+}
+
+@fragment
+fn fs_shadow_clip_masked(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = shadow_color(input);
+    let mask_coverage = clip_mask_coverage(input.clip_position.xy);
+    return vec4<f32>(color.rgb, color.a * mask_coverage);
+}
+
 // linear -> sRGB OETF, matching `ui_triangles.wgsl`'s own `linear_to_srgb`
 // (duplicated here rather than shared — each `.wgsl` file in this crate is
 // its own self-contained `include_str!` unit).
@@ -166,4 +234,11 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 fn fs_shadow_encode_srgb(input: VertexOutput) -> @location(0) vec4<f32> {
     let color = shadow_color(input);
     return vec4<f32>(linear_to_srgb(color.rgb), color.a);
+}
+
+@fragment
+fn fs_shadow_encode_srgb_clip_masked(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = shadow_color(input);
+    let mask_coverage = clip_mask_coverage(input.clip_position.xy);
+    return vec4<f32>(linear_to_srgb(color.rgb), color.a * mask_coverage);
 }

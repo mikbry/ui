@@ -236,6 +236,30 @@ pub(crate) fn tessellate_primitives_with_scale(
         // deliberate, and disclosed consequence of the two paths having
         // fundamentally different precision — not a drifting duplicate
         // implementation of Rule 2 to keep in lock-step with it.
+        // #511: `PushClipRounded` narrows `clip_stack` exactly like
+        // `PushClip` above — same rect-intersection rule, radii ignored.
+        // This low-level direct-entry-point path clips triangle geometry
+        // exactly against a rectangle; it has no rounded-triangle-clip
+        // routine, and adding one here would duplicate the real GPU
+        // dispatch's own per-fragment mask (`render::apply_clip_primitive`'s
+        // mask-stack sibling) for a path the real render pipeline never
+        // actually exercises (see this function's own opening doc comment:
+        // `render::mod.rs` consumes `Clip`-lane markers itself and never
+        // hands a clip-marker-bearing slice here). Falling back to the
+        // rect is a disclosed, conservative over-approximation — still a
+        // strict superset-clip, never admitting geometry the real rounded
+        // mask would discard, just not rounding the four corners on this
+        // one low-level path — the same bounded precision gap this
+        // function's `PushSelectionPass` doc above already accepts for a
+        // different reason.
+        if let Primitive::PushClipRounded(rect, _radii) = primitive {
+            let screen_rect = transform_stack
+                .last()
+                .map_or(*rect, |t| t.affine.transform_rect_bounds(*rect));
+            let ancestor = clip_stack.last().copied().unwrap_or(ClipEdges::UNBOUNDED);
+            clip_stack.push(ancestor.intersect(ClipEdges::from_rect(screen_rect)));
+            continue;
+        }
         if let Primitive::PushSelectionPass(highlight, pass) = primitive {
             let highlight = transform_stack
                 .last()
@@ -366,12 +390,13 @@ pub(crate) fn tessellate_primitives_with_scale(
             // there always fires first.
             Primitive::PushClip(_)
             | Primitive::PushSelectionPass(_, _)
+            | Primitive::PushClipRounded(_, _)
             | Primitive::PopClip
             | Primitive::PushTransform(_)
             | Primitive::PopTransform => {
                 unreachable!(
-                    "PushClip/PushSelectionPass/PopClip/PushTransform/PopTransform are matched \
-                     and `continue`d before this match is reached"
+                    "PushClip/PushSelectionPass/PushClipRounded/PopClip/PushTransform/\
+                     PopTransform are matched and `continue`d before this match is reached"
                 )
             }
         }

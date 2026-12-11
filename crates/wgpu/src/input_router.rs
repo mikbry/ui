@@ -386,8 +386,8 @@ impl InputRouter {
         Some(
             hit_entries
                 .iter()
-                .copied()
                 .filter(|entry| owned.contains(&entry.node))
+                .cloned()
                 .collect(),
         )
     }
@@ -832,6 +832,7 @@ mod tests {
             action: None,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }
     }
@@ -846,6 +847,7 @@ mod tests {
             action: None,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }
     }
@@ -885,7 +887,7 @@ mod tests {
         let bottom = hud_button(1);
         let mut top = hud_button(2);
         top.disabled = true;
-        let entries = [bottom, top];
+        let entries = [bottom, top.clone()];
         let mut router = InputRouter::new();
         router.route(&cursor_moved(50.0, 20.0), &entries, 1.0);
         assert_eq!(router.hovered_node(&entries, 1.0), None);
@@ -2079,6 +2081,7 @@ mod neutral_tests {
             action: None,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }
     }
@@ -2139,7 +2142,7 @@ mod neutral_tests {
     #[test]
     fn route_pointer_input_arms_on_press_and_fires_on_matching_release() {
         let entry = hud_button(1);
-        let entries = [entry];
+        let entries = [entry.clone()];
         let mut router = InputRouter::new();
         router.route_cursor_moved(50.0, 20.0);
         let press = router.route_pointer_input(true, &entries, 1.0);

@@ -5612,6 +5612,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
@@ -5658,6 +5659,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
@@ -5815,6 +5817,7 @@ mod tests {
             disabled: false,
             corner_radii: mikui_wgpu::CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();

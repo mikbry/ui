@@ -263,8 +263,28 @@ pub enum Primitive {
     /// the three-rule model ([`Primitive::PushClip`]'s own containment
     /// rule stays unchanged) that replaces it.
     PushSelectionPass(Rect, SelectionPass),
+    /// Begin a *rounded* clip scope (#511), popped by the same
+    /// [`Primitive::PopClip`] as [`Primitive::PushClip`] — the
+    /// `ScrollArea` content-clip counterpart to that plain-rectangle
+    /// variant. Containment narrows exactly like `PushClip` (same
+    /// [`Rect`]-intersection rule, so nesting inside an ancestor's own
+    /// clip — rounded or not — still only ever narrows); `radii` is the
+    /// *additional* per-pixel rounded-corner mask the ordered render path
+    /// (`render::apply_clip_primitive`'s mask-stack sibling) applies on
+    /// top of that rectangular scissor, via a hard per-fragment
+    /// signed-distance discard in every pipeline a `ScrollArea`'s content
+    /// can paint through — not an anti-aliased coverage ramp: the clip
+    /// boundary stays exactly as hard as the plain rectangular scissor
+    /// it replaces, so this adds no new blending behavior, just a
+    /// rounded *shape* to the existing hard cut. `radii` is already
+    /// reduced for the container's own border inset (same
+    /// `ScrollAreaViewport::new` computation `rect` itself comes from),
+    /// so the mask's corners meet the border's painted inner edge
+    /// exactly.
+    PushClipRounded(Rect, CornerRadii),
     /// End the most recently opened [`Primitive::PushClip`]/
-    /// [`Primitive::PushSelectionPass`] scope.
+    /// [`Primitive::PushSelectionPass`]/[`Primitive::PushClipRounded`]
+    /// scope.
     PopClip,
     /// Open a per-node transform scope (#267): every primitive pushed after
     /// this one, up to the matching [`Primitive::PopTransform`], is rotated
@@ -1236,8 +1256,13 @@ impl Scene {
         self.push(Primitive::PushSelectionPass(highlight, pass));
     }
 
+    /// Open a rounded clip scope (#511): see [`Primitive::PushClipRounded`].
+    pub fn push_clip_rounded(&mut self, rect: Rect, radii: CornerRadii) {
+        self.push(Primitive::PushClipRounded(rect, radii));
+    }
+
     /// Close the most recently opened [`Scene::push_clip`]/
-    /// [`Scene::push_selection_pass`] scope.
+    /// [`Scene::push_selection_pass`]/[`Scene::push_clip_rounded`] scope.
     pub fn pop_clip(&mut self) {
         self.push(Primitive::PopClip);
     }

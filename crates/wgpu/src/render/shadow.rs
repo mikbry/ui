@@ -275,6 +275,13 @@ pub(crate) fn shadow_vertices_for_range(
 /// `fs_shadow_encode_srgb` (the manual OETF
 /// [`super::embedded::EmbeddedColorSpace::EncodedUnorm`] needs) — see
 /// `ui_triangles.wgsl`'s own two entry points for the precedent.
+///
+/// Every real dispatch path now builds [`build_shadow_pipeline_clip_masked`]
+/// instead (#511) — this plain variant is kept only for the standalone
+/// GPU acceptance tests that build a pipeline directly, all gated behind
+/// `gpu-tests`, hence the `cfg_attr` below (same pattern
+/// `render::image::build_image_pipeline` uses).
+#[cfg_attr(not(feature = "gpu-tests"), allow(dead_code))]
 pub(crate) fn build_shadow_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
@@ -322,6 +329,65 @@ pub(crate) fn build_shadow_pipeline(
     })
 }
 
+/// The #511 clip-masked counterpart to [`build_shadow_pipeline`] — same
+/// shader module and vertex stage, but through
+/// `clip_masked_fragment_entry_point` (`"fs_shadow_clip_masked"` or
+/// `"fs_shadow_encode_srgb_clip_masked"`) and a pipeline layout that adds
+/// `clip_mask_layout`'s bind group at `@group(0)` (this lane has no other
+/// bind group to displace, unlike `build_ui_pipeline_clip_masked`'s
+/// `@group(1)`). A separate function, not `build_shadow_pipeline` with an
+/// extra parameter — see that function's own sibling
+/// `build_ui_pipeline_clip_masked`'s doc for why: every existing caller of
+/// `build_shadow_pipeline` keeps building the exact zero-bind-group
+/// pipeline it always has.
+pub(crate) fn build_shadow_pipeline_clip_masked(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+    clip_masked_fragment_entry_point: &str,
+    clip_mask_layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("mikui-wgpu Shadow Clip-Masked Shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shadow.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("mikui-wgpu Shadow Clip-Masked Pipeline Layout"),
+        bind_group_layouts: &[Some(clip_mask_layout)],
+        immediate_size: 0,
+    });
+    let targets = [Some(wgpu::ColorTargetState {
+        format,
+        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("mikui-wgpu Shadow Clip-Masked Pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_shadow"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(ShadowVertex::layout())],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some(clip_masked_fragment_entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// Build a GPU vertex buffer from already-computed `vertices` — same
 /// per-frame-buffer-per-lane shape `render::image::image_vertex_buffer`
 /// and the triangle lane's own `make_triangles` closure use. `None` for an
@@ -348,6 +414,26 @@ pub(crate) fn shadow_vertex_buffer(
 mod tests {
     use super::*;
     use crate::types::{Color, CornerRadii, Point, Rect, Size};
+
+    #[test]
+    fn shadow_wgsl_parses_and_validates() {
+        // #511: static naga validation for the clip-mask coverage math
+        // added to `shadow.wgsl` — the same safety net
+        // `super::super::ui_triangles_wgsl_parses_and_validates`/
+        // `present_wgsl_parses_and_validates` already give their own
+        // shaders, catching a typo in the default `test` job rather than
+        // only on a GPU-gated path.
+        use wgpu::naga;
+        let module = naga::front::wgsl::parse_str(include_str!("shadow.wgsl"))
+            .expect("shadow WGSL must parse");
+        let mut validator = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("shadow WGSL must pass naga validation");
+    }
 
     fn shadow(rect: Rect, spread: f32, blur_radius: f32, radii: CornerRadii) -> Shadow {
         Shadow {

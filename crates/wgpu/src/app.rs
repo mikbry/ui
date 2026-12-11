@@ -5484,10 +5484,11 @@ mod tests {
         app.set_ui_scale(2.0);
         assert!(app.update_frame());
 
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the button must produce a hit-test entry");
+            .expect("the button must produce a hit-test entry")
+            .clone();
         let logical_center = Point::new(
             hit.rect.origin.x + hit.rect.size.width / 2.0,
             hit.rect.origin.y + hit.rect.size.height / 2.0,
@@ -5551,10 +5552,11 @@ mod tests {
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the button must produce a hit-test entry");
+            .expect("the button must produce a hit-test entry")
+            .clone();
 
         // Off the button: no hover, nothing changes.
         assert_eq!(app.hovered_node, None);
@@ -5604,7 +5606,7 @@ mod tests {
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
-        let hit = *app.hit_tests.first().unwrap();
+        let hit = app.hit_tests.first().unwrap().clone();
         let idle_fill = app
             .scene()
             .primitives
@@ -5654,10 +5656,11 @@ mod tests {
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the button must produce a hit-test entry");
+            .expect("the button must produce a hit-test entry")
+            .clone();
 
         assert_eq!(app.armed_node, None);
         assert!(!app.update_armed_node());
@@ -5730,10 +5733,11 @@ mod tests {
                 .find(|n| pred(&n.kind))
                 .expect("fixture must contain this node")
                 .id;
-            *app.hit_tests
+            app.hit_tests
                 .iter()
                 .find(|h| h.node == node_id)
                 .expect("the node must produce a hit-test entry")
+                .clone()
         };
         let button_hit = hit_for(
             &app,
@@ -6347,11 +6351,12 @@ mod tests {
         // Mirrors the wheel-scroll test's own rebuild step immediately
         // after a successful scroll.
         app.rebuild_scene_from_tree();
-        let hit = *app
+        let hit = app
             .hit_tests
             .iter()
             .find(|h| h.node == button_id)
-            .expect("the button must be hit-testable once Tab has scrolled it into view");
+            .expect("the button must be hit-testable once Tab has scrolled it into view")
+            .clone();
         assert!(
             hit.rect.origin.y >= scroll_rect.origin.y - 0.01
                 && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
@@ -6452,11 +6457,12 @@ mod tests {
         );
 
         app.rebuild_scene_from_tree();
-        let hit = *app
+        let hit = app
             .hit_tests
             .iter()
             .find(|h| h.node == button_id)
-            .expect("the button must be hit-testable again once re-scrolled into view");
+            .expect("the button must be hit-testable again once re-scrolled into view")
+            .clone();
         assert!(
             hit.rect.origin.y >= scroll_rect.origin.y - 0.01
                 && hit.rect.height_end() <= scroll_rect.height_end() + 0.01,
@@ -6559,10 +6565,15 @@ mod tests {
         );
 
         app.rebuild_scene_from_tree();
-        let hit = *app.hit_tests.iter().find(|h| h.node == button_id).expect(
-            "the doubly-nested button must be hit-testable once Tab \
+        let hit = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == button_id)
+            .expect(
+                "the doubly-nested button must be hit-testable once Tab \
                  has scrolled both ancestors into view",
-        );
+            )
+            .clone();
         assert!(
             hit.rect.origin.y >= outer_rect.origin.y - 0.01
                 && hit.rect.height_end() <= outer_rect.height_end() + 0.01,
@@ -6655,7 +6666,7 @@ mod tests {
         let registry = WgpuRendererRegistry::with_defaults();
         let mut app = WgpuApp::with_app_tree(core, registry);
         assert!(app.update_frame());
-        let hit = *app.hit_tests.first().unwrap();
+        let hit = app.hit_tests.first().unwrap().clone();
         let idle_fill = app
             .scene()
             .primitives
@@ -6739,7 +6750,7 @@ mod tests {
                 _props: &serde_json::Value,
                 ctx: &mut WgpuRenderCtx<'_>,
             ) -> Result<WgpuRenderOutcome, MikuiError> {
-                if let Some(anchor) = ctx.hits.last().copied() {
+                if let Some(anchor) = ctx.hits.last().cloned() {
                     if ctx.hovered_node == Some(anchor.node) {
                         ctx.hits.push(HitTestEntry {
                             node: node.id,
@@ -6748,6 +6759,7 @@ mod tests {
                             disabled: false,
                             corner_radii: anchor.corner_radii,
                             clip_rect: anchor.clip_rect,
+                            rounded_clip: anchor.rounded_clip.clone(),
                             value_rect: anchor.value_rect,
                         });
                     }
@@ -6780,11 +6792,12 @@ mod tests {
             anchor
         };
         assert!(app.update_frame());
-        let anchor_hit = *app
+        let anchor_hit = app
             .hit_tests
             .iter()
             .find(|h| h.node == anchor)
-            .expect("the anchor button must be hit-testable");
+            .expect("the anchor button must be hit-testable")
+            .clone();
 
         let effective = app.cursor_scale_factor();
         app.pointer.update_cursor_raw(
@@ -6872,10 +6885,11 @@ mod tests {
         // itself, so a dirty check alone would skip this rebuild), so
         // `hit_tests` reflects the new offset.
         app.rebuild_scene_from_tree();
-        let hit_after = *app
+        let hit_after = app
             .hit_tests
             .first()
-            .expect("the button must produce a hit-test entry once scrolled into view");
+            .expect("the button must produce a hit-test entry once scrolled into view")
+            .clone();
         assert!(
             hit_after.rect.origin.y >= scroll_rect.origin.y - 0.01
                 && hit_after.rect.height_end() <= scroll_rect.height_end() + 0.01,
@@ -7128,18 +7142,20 @@ mod tests {
         // of overflow, so the real max_offset is far smaller than this.
         assert!(app.apply_wheel_to_scroll_area(MouseScrollDelta::LineDelta(0.0, -1000.0)));
         app.rebuild_scene_from_tree();
-        let hit_at_max = *app
+        let hit_at_max = app
             .hit_tests
             .first()
-            .expect("the button must still produce a hit-test entry");
+            .expect("the button must still produce a hit-test entry")
+            .clone();
 
         // Scroll back up by one small notch.
         assert!(app.apply_wheel_to_scroll_area(MouseScrollDelta::LineDelta(0.0, 1.0)));
         app.rebuild_scene_from_tree();
-        let hit_after_scrolling_back = *app
+        let hit_after_scrolling_back = app
             .hit_tests
             .first()
-            .expect("the button must still produce a hit-test entry");
+            .expect("the button must still produce a hit-test entry")
+            .clone();
 
         assert!(
             hit_after_scrolling_back.rect.origin.y > hit_at_max.rect.origin.y,
@@ -8811,10 +8827,11 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
 
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the toggle must produce a hit-test entry");
+            .expect("the toggle must produce a hit-test entry")
+            .clone();
         let press = crate::types::Point::new(
             hit.rect.origin.x + hit.rect.size.width / 2.0,
             hit.rect.origin.y + hit.rect.size.height / 2.0,
@@ -8866,10 +8883,11 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
 
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the slider must produce a hit-test entry");
+            .expect("the slider must produce a hit-test entry")
+            .clone();
         let left_edge = crate::types::Point::new(
             hit.rect.origin.x + 1.0,
             hit.rect.origin.y + hit.rect.size.height / 2.0,
@@ -8926,10 +8944,11 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
 
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the slider must produce a hit-test entry");
+            .expect("the slider must produce a hit-test entry")
+            .clone();
         let press = crate::types::Point::new(
             hit.rect.origin.x,
             hit.rect.origin.y + hit.rect.size.height / 2.0,
@@ -8963,10 +8982,11 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
 
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the slider must still produce a (disabled) hit-test entry");
+            .expect("the slider must still produce a (disabled) hit-test entry")
+            .clone();
         let press = crate::types::Point::new(
             hit.rect.origin.x + hit.rect.size.width / 2.0,
             hit.rect.origin.y + hit.rect.size.height / 2.0,
@@ -9012,10 +9032,11 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
 
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the slider must produce a hit-test entry");
+            .expect("the slider must produce a hit-test entry")
+            .clone();
         let track_rect = hit
             .value_rect
             .expect("SliderRenderer always sets value_rect to its own unwidened track rect");
@@ -9064,10 +9085,11 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
 
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the slider must produce a hit-test entry");
+            .expect("the slider must produce a hit-test entry")
+            .clone();
         let press = crate::types::Point::new(
             hit.rect.origin.x + hit.rect.size.width / 2.0,
             hit.rect.origin.y + hit.rect.size.height / 2.0,
@@ -9118,11 +9140,12 @@ mod tests {
         app.focused_node = Some(field);
         app.rebuild_scene_from_tree();
 
-        let slider_hit = *app
+        let slider_hit = app
             .hit_tests
             .iter()
             .find(|h| h.node != field)
-            .expect("the slider must also produce a hit-test entry");
+            .expect("the slider must also produce a hit-test entry")
+            .clone();
         let press = crate::types::Point::new(
             slider_hit.rect.origin.x + slider_hit.rect.size.width / 2.0,
             slider_hit.rect.origin.y + slider_hit.rect.size.height / 2.0,
@@ -9169,10 +9192,11 @@ mod tests {
         let mut app = WgpuApp::with_app_tree(core, registry);
         app.rebuild_scene_from_tree();
 
-        let hit = *app
+        let hit = app
             .hit_tests
             .first()
-            .expect("the toggle must produce a hit-test entry");
+            .expect("the toggle must produce a hit-test entry")
+            .clone();
         let press = crate::types::Point::new(
             hit.rect.origin.x + hit.rect.size.width / 2.0,
             hit.rect.origin.y + hit.rect.size.height / 2.0,
