@@ -283,10 +283,10 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            13,
+            15,
             "canvas_root's own card + button row + input row + scroll area \
              + #580's badge/toggle/slider/toggle-group rows + #581's \
-             checkbox/radio-group/separator/label/textarea rows"
+             checkbox/radio-group/separator/label/textarea/tabs/select rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -382,5 +382,29 @@ mod tests {
         }
 
         assert_custom_row(12, 3, "textarea", "textarea");
+
+        // #581: `Tabs` lowers to a `View` wrapper (containing a Custom
+        // "tabs" bar as its first child, then one panel `View` per tab)
+        // rather than a bare `Custom` node directly (see
+        // `mikui_core::components::Tabs`' own doc) — so unlike every
+        // row above, this one can't go through `assert_custom_row`;
+        // each of its own two children is itself a wrapper `View` whose
+        // first child is the real "tabs" bar.
+        let tabs_row = app.tree().get(wrapper.children[13]).unwrap();
+        assert_eq!(tabs_row.children.len(), 2, "tabs row length");
+        for &id in &tabs_row.children {
+            let tabs_wrapper = app.tree().get(id).unwrap();
+            assert!(
+                matches!(tabs_wrapper.kind, NodeKind::View(_)),
+                "every tabs-row child must be Tabs' own View wrapper"
+            );
+            let bar = app.tree().get(tabs_wrapper.children[0]).unwrap();
+            let NodeKind::Custom { type_name, .. } = &bar.kind else {
+                panic!("the wrapper's first child must be the \"tabs\" bar")
+            };
+            assert_eq!(type_name, "tabs");
+        }
+
+        assert_custom_row(14, 2, "select", "select");
     }
 }

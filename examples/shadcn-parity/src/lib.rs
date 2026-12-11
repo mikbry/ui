@@ -640,6 +640,67 @@ pub fn textareas(harness: bool) -> View {
         )
 }
 
+/// Tabs row (#581): one default bar with its first panel visible, and a
+/// disabled bar — the pinned `tabs.tsx`'s `role="tablist"`/`role="tab"`
+/// pair, matching `mikui_core::components::Tabs`' own "`View` wrapper
+/// plus one panel per tab, toggled by the bare `hidden` utility class"
+/// shape (see that component's own doc).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn tabs(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-tabs-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-tabs-row flex flex-col gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            Tabs::new()
+                .tab("Account", Text::new("Make changes to your account here."))
+                .tab("Password", Text::new("Change your password here."))
+                .class(harness_class("parity-tabs", harness)),
+        )
+        .child(
+            Tabs::new()
+                .tab("Account", Text::new("Make changes to your account here."))
+                .tab("Password", Text::new("Change your password here."))
+                .disabled(true)
+                .class(harness_class("parity-tabs-disabled", harness)),
+        )
+}
+
+/// Select row (#581): one default-selected trigger, and a disabled
+/// trigger — the pinned `select.tsx`'s `role="combobox"` trigger,
+/// matching `mikui_core::components::Select`'s own single `Custom` leaf
+/// shape. Neither trigger is ever shown open in this static fixture —
+/// see that component's own doc for the #271/#619 coordination note on
+/// why opening it is an in-flow expansion, not a floating popover.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn selects(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-select-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-select-row flex flex-wrap gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System")
+                .selected(0)
+                .class(harness_class("parity-select", harness)),
+        )
+        .child(
+            Select::new()
+                .option("Light")
+                .option("Dark")
+                .option("System")
+                .selected(1)
+                .disabled(true)
+                .class(harness_class("parity-select-disabled", harness)),
+        )
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -715,6 +776,8 @@ pub fn canvas_root(harness: bool) -> View {
         .child(separators(harness))
         .child(labels(harness))
         .child(textareas(harness))
+        .child(tabs(harness))
+        .child(selects(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -725,8 +788,8 @@ pub fn canvas_root(harness: bool) -> View {
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
     use super::{
-        badges, buttons, card, checkboxes, inputs, labels, radio_groups, scroll_area, separators,
-        sliders, textareas, toggle_groups, toggles,
+        badges, buttons, card, checkboxes, inputs, labels, radio_groups, scroll_area, selects,
+        separators, sliders, tabs, textareas, toggle_groups, toggles,
     };
     use wasm_bindgen::prelude::*;
 
@@ -757,6 +820,8 @@ mod web {
             .child(separators(true))
             .child(labels(true))
             .child(textareas(true))
+            .child(tabs(true))
+            .child(selects(true))
             .run()
     }
 }
@@ -2806,7 +2871,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 13] = [
+        let expectations: [(&str, RowParity); 15] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2818,15 +2883,17 @@ mod tests {
             ("toggle-row", RowParity::KnownGap(24.0)),
             ("slider-row", RowParity::KnownGap(64.0)),
             ("toggle-group-row", RowParity::DomMatch(36.0)),
-            // #581: these five new rows are pinned as `KnownGap` (the
-            // walker's own current value, a regression guard only) rather
-            // than `DomMatch` — unlike the #580 batch above, no one has
-            // run `compare-computed-styles.mjs` against `shadcn.html`'s
-            // real `checkbox.tsx`/`radio-group.tsx`/`separator.tsx`/
-            // `label.tsx`/`textarea.tsx` markup yet to confirm these
-            // numbers actually equal that CSS recipe — see `mikui.css`'s
-            // own `.parity-checkbox-row` etc. doc comment for why this is
-            // a plain row-layout recipe, not a proven pixel-parity claim.
+            // #581: these seven new rows (checkbox/radio-group/label/
+            // textarea/tabs/select — separator excepted, see below) are
+            // pinned as `KnownGap` (the walker's own current value, a
+            // regression guard only) rather than `DomMatch` — unlike the
+            // #580 batch above, no one has run `compare-computed-
+            // styles.mjs` against `shadcn.html`'s real `checkbox.tsx`/
+            // `radio-group.tsx`/`separator.tsx`/`label.tsx`/`textarea.tsx`/
+            // `tabs.tsx`/`select.tsx` markup yet to confirm these numbers
+            // actually equal that CSS recipe — see `mikui.css`'s own
+            // `.parity-checkbox-row` etc. doc comment for why this is a
+            // plain row-layout recipe, not a proven pixel-parity claim.
             ("checkbox-row", RowParity::KnownGap(18.0)),
             ("radio-group-row", RowParity::KnownGap(72.0)),
             // shadcn's own `separator.tsx` is `h-px` (1px) for a
@@ -2835,6 +2902,12 @@ mod tests {
             ("separator-row", RowParity::DomMatch(1.0)),
             ("label-row", RowParity::KnownGap(50.0)),
             ("textarea-row", RowParity::KnownGap(260.0)),
+            // #581: same "no one has run compare-computed-styles.mjs
+            // against shadcn.html's real tabs.tsx/select.tsx markup yet"
+            // reasoning as the checkbox/radio-group/label/textarea rows
+            // above — pinned as a regression guard only.
+            ("tabs-row", RowParity::KnownGap(128.0)),
+            ("select-row", RowParity::KnownGap(36.0)),
         ];
 
         assert_eq!(
@@ -2864,14 +2937,16 @@ mod tests {
         }
 
         // `toggle-group-row`'s own fix closed #525's one real, CSS-
-        // governed gap (confirmed at 966.0 before #581's five new rows
-        // below were appended). #581 appended 5 more rows, each with its
-        // own `mt-6` (24px) margin on top — 401 (18+72+1+50+260, the five
-        // new rows' own heights) + 5*24 (their own margins) = 521, so the
-        // new total is 966 + 521 = 1487.
+        // governed gap (confirmed at 966.0 before #581's seven new rows
+        // below were appended). The first 5 of those 7 (checkbox/
+        // radio-group/separator/label/textarea), each with its own
+        // `mt-6` (24px) margin on top, brought the total to 966 + 521
+        // (401 own heights + 5*24 margins) = 1487. Tabs/Select (128 + 36
+        // own heights, + 2*24 margins = 212) bring the total to 1487 +
+        // 212 = 1699.
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 1487.0).abs() < 0.5,
+            (natural_height - 1699.0).abs() < 0.5,
             "natural content height must reflect every pinned row height \
              above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
              page margin — got {natural_height}"
