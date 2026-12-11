@@ -4101,23 +4101,47 @@ impl WgpuApp {
     /// `from_parts`-on-the-node's-current-value shape as
     /// [`Self::apply_focused_text_field_key`]. Never mutates `self.core`
     /// — Ctrl+C never needs to, and Ctrl+X's destructive half is the
-    /// separate [`delete_focused_text_field_selection_if_unchanged`],
+    /// separate [`delete_focused_editable_selection_if_unchanged`],
     /// kept apart so [`Self::try_clipboard_shortcut`] can order the real
     /// clipboard write between the two. Returns `None` in the same cases
     /// [`Self::apply_focused_text_field_key`] returns `false` in (nothing
     /// focused, the focused node disabled/stale) — plus when there's no
     /// selection, same as a real OS text field's Ctrl+C/X with nothing
     /// selected.
+    ///
+    /// #581: extended to a focused `Textarea` (a `"textarea"` `Custom`
+    /// node) via `TextareaEditState::copy`, same shape — `focused_text_
+    /// field()` itself doesn't check kind (its own doc), so the match
+    /// still falls through to `None` for anything else it might someday
+    /// be made to focus.
     #[cfg(not(target_arch = "wasm32"))]
-    fn copy_focused_text_field_selection(&self) -> Option<String> {
+    fn copy_focused_editable_selection(&self) -> Option<String> {
         let core = self.core.as_ref()?;
         let core_ref = core.borrow();
         let id = core_ref.tree().focused_text_field()?;
-        let (value, caret, anchor) = match core_ref.tree().get(id).map(|n| &n.kind) {
-            Some(NodeKind::TextField(f)) if !f.disabled => (f.value.clone(), f.caret, f.anchor),
-            _ => return None,
-        };
-        crate::text_edit::TextEditState::from_parts(value, caret, anchor).copy()
+        match core_ref.tree().get(id).map(|n| &n.kind) {
+            Some(NodeKind::TextField(f)) if !f.disabled => {
+                crate::text_edit::TextEditState::from_parts(f.value.clone(), f.caret, f.anchor)
+                    .copy()
+            }
+            Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+                let disabled = props
+                    .get("disabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if disabled {
+                    return None;
+                }
+                let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+                let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let anchor = props
+                    .get("anchor")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize);
+                mikui_core::headless::TextareaEditState::from_parts(value, caret, anchor).copy()
+            }
+            _ => None,
+        }
     }
 
     /// Ctrl/Cmd+C's/+X's/+V's full interception (#447): checked *before*
@@ -4148,7 +4172,7 @@ impl WgpuApp {
     /// whether to redraw.
     ///
     /// Ctrl/Cmd+X's `platform_host.copy_to_clipboard_then` call happens
-    /// before [`delete_focused_text_field_selection_if_unchanged`] (#447
+    /// before [`delete_focused_editable_selection_if_unchanged`] (#447
     /// review follow-up), and that delete only runs once the callback
     /// reports the write actually *succeeded* — `copy_to_clipboard`'s
     /// plain `Ok` only means the write was dispatched, not that it was
@@ -4202,22 +4226,22 @@ impl WgpuApp {
         core.borrow().tree().focused_text_field()?;
         let platform_host = self.platform_host.clone()?;
         if ch.eq_ignore_ascii_case("c") {
-            if let Some(text) = self.copy_focused_text_field_selection() {
+            if let Some(text) = self.copy_focused_editable_selection() {
                 let _ = platform_host.copy_to_clipboard(&text);
             }
             Some(false)
         } else if ch.eq_ignore_ascii_case("x") {
-            let Some(text) = self.copy_focused_text_field_selection() else {
+            let Some(text) = self.copy_focused_editable_selection() else {
                 return Some(false);
             };
             // #447 review regression: `copy_to_clipboard`'s `Ok` only
             // means the write was *dispatched*, not that it actually
             // succeeded — see `copy_to_clipboard_then`'s own doc. The
             // snapshot here is what
-            // `delete_focused_text_field_selection_if_unchanged`
+            // `delete_focused_editable_selection_if_unchanged`
             // re-checks once that callback actually resolves, same
             // reason the Ctrl/Cmd+V arm above needs one.
-            let Some(snapshot) = focused_text_field_snapshot(core) else {
+            let Some(snapshot) = focused_editable_snapshot(core) else {
                 return Some(false);
             };
             let core = Rc::clone(core);
@@ -4234,7 +4258,7 @@ impl WgpuApp {
                 &text,
                 Box::new(move |result| {
                     if result.is_ok()
-                        && delete_focused_text_field_selection_if_unchanged(&core, &snapshot)
+                        && delete_focused_editable_selection_if_unchanged(&core, &snapshot)
                     {
                         dirty_flag.set(true);
                         blink_pending.set(true);
@@ -4257,7 +4281,7 @@ impl WgpuApp {
             // callback below may fire later — see
             // `apply_clipboard_paste_to_core`'s own doc for why it
             // must still match once that callback actually runs.
-            let Some(snapshot) = focused_text_field_snapshot(core) else {
+            let Some(snapshot) = focused_editable_snapshot(core) else {
                 return Some(false);
             };
             let core = Rc::clone(core);
@@ -4284,7 +4308,7 @@ impl WgpuApp {
     }
 }
 
-/// Snapshots the focused `TextField`'s `(id, value, caret, anchor)`
+/// Snapshots the focused editable node's `(id, value, caret, anchor)`
 /// (#447 review follow-up), mirroring `mikui-web`'s
 /// `FocusedTextFieldSnapshot`/`focused_text_field_snapshot` — the seam
 /// that lets [`apply_clipboard_paste_to_core`] tell whether the field
@@ -4299,48 +4323,91 @@ impl WgpuApp {
 /// identical risk is real today, so this guards the same contract on
 /// both backends rather than leaving native looking safe only by
 /// accident of every host it currently ships being synchronous.
+///
+/// #581: a plain struct before this issue (`FocusedTextFieldSnapshot`),
+/// now an enum so the same snapshot/compare/apply contract covers a
+/// focused `Textarea` (a `"textarea"` `Custom` node) too — the two
+/// variants carry the same four fields because `TextEditState` and
+/// `TextareaEditState`'s own `copy`/`cut`/`paste` share that shape; only
+/// which `EditState` type and which tree write-back
+/// (`set_text_field_value` vs. `components::textarea::edit`) applies
+/// them differs, which is why [`apply_clipboard_paste_to_core`] and
+/// [`delete_focused_editable_selection_if_unchanged`] below each match
+/// on the variant.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, PartialEq, Debug)]
-struct FocusedTextFieldSnapshot {
-    field: NodeId,
-    value: String,
-    caret: usize,
-    anchor: Option<usize>,
+enum FocusedEditableSnapshot {
+    TextField {
+        field: NodeId,
+        value: String,
+        caret: usize,
+        anchor: Option<usize>,
+    },
+    Textarea {
+        field: NodeId,
+        value: String,
+        caret: usize,
+        anchor: Option<usize>,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn focused_text_field_snapshot(
+fn focused_editable_snapshot(
     core: &Rc<RefCell<mikui_core::components::Mikui>>,
-) -> Option<FocusedTextFieldSnapshot> {
+) -> Option<FocusedEditableSnapshot> {
     let core_ref = core.borrow();
     let field = core_ref.tree().focused_text_field()?;
     match core_ref.tree().get(field).map(|n| &n.kind) {
-        Some(NodeKind::TextField(f)) if !f.disabled => Some(FocusedTextFieldSnapshot {
+        Some(NodeKind::TextField(f)) if !f.disabled => Some(FocusedEditableSnapshot::TextField {
             field,
             value: f.value.clone(),
             caret: f.caret,
             anchor: f.anchor,
         }),
+        Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
+            let disabled = props
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if disabled {
+                return None;
+            }
+            Some(FocusedEditableSnapshot::Textarea {
+                field,
+                value: props
+                    .get("value")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                caret: props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                anchor: props
+                    .get("anchor")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize),
+            })
+        }
         _ => None,
     }
 }
 
 /// Ctrl/Cmd+V's post-callback half (#447): apply clipboard `text` at the
-/// focused `TextField`'s caret via `TextEditState::paste`, same
-/// `from_parts`/`set_text_field_value` shape as
-/// [`WgpuApp::apply_focused_text_field_key`]. A free function (not a
-/// `WgpuApp` method) because [`WgpuApp::try_clipboard_shortcut`]'s
-/// `platform_host.paste_from_clipboard` callback can only close over a
-/// cloned `Rc<RefCell<mikui_core::components::Mikui>>`, never `&mut
-/// WgpuApp` itself — see that method's own doc for why. Returns whether
-/// anything was applied, same cases as
-/// [`delete_focused_text_field_selection_if_unchanged`].
+/// focused editable node's caret via `TextEditState::paste` (`TextField`)
+/// or `TextareaEditState::paste` (`Textarea`, #581), same
+/// `from_parts`/write-back shape as
+/// [`WgpuApp::apply_focused_text_field_key`]/[`WgpuApp::apply_focused_textarea_key`].
+/// A free function (not a `WgpuApp` method) because
+/// [`WgpuApp::try_clipboard_shortcut`]'s `platform_host.paste_from_clipboard`
+/// callback can only close over a cloned
+/// `Rc<RefCell<mikui_core::components::Mikui>>`, never `&mut WgpuApp`
+/// itself — see that method's own doc for why. Returns whether anything
+/// was applied, same cases as
+/// [`delete_focused_editable_selection_if_unchanged`].
 ///
-/// Only applies when the focused field's current `(id, value, caret,
+/// Only applies when the focused node's current `(id, value, caret,
 /// anchor)` still matches `snapshot` *exactly* (review follow-up on
 /// #447) — without this, a callback that fires after the user has
 /// blurred, refocused a different field, or retyped would apply
-/// `text` to whichever field happens to be focused *now*, not the one
+/// `text` to whichever node happens to be focused *now*, not the one
 /// Ctrl/Cmd+V was actually pressed in. Also a no-op for an empty `text`
 /// (same review follow-up, mirroring `mikui-web`'s
 /// `paste_into_focused_text_field`): a real paste with nothing selected
@@ -4353,27 +4420,38 @@ fn focused_text_field_snapshot(
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_clipboard_paste_to_core(
     core: &Rc<RefCell<mikui_core::components::Mikui>>,
-    snapshot: &FocusedTextFieldSnapshot,
+    snapshot: &FocusedEditableSnapshot,
     text: &str,
 ) -> bool {
     if text.is_empty() {
         return false;
     }
-    if focused_text_field_snapshot(core).as_ref() != Some(snapshot) {
+    if focused_editable_snapshot(core).as_ref() != Some(snapshot) {
         return false;
     }
-    let mut state = crate::text_edit::TextEditState::from_parts(
-        snapshot.value.clone(),
-        snapshot.caret,
-        snapshot.anchor,
-    );
-    state.paste(text);
-    core.borrow_mut().tree_mut().set_text_field_value(
-        snapshot.field,
-        state.text(),
-        state.caret(),
-        state.anchor(),
-    );
+    match snapshot {
+        FocusedEditableSnapshot::TextField {
+            field,
+            value,
+            caret,
+            anchor,
+        } => {
+            let mut state =
+                crate::text_edit::TextEditState::from_parts(value.clone(), *caret, *anchor);
+            state.paste(text);
+            core.borrow_mut().tree_mut().set_text_field_value(
+                *field,
+                state.text(),
+                state.caret(),
+                state.anchor(),
+            );
+        }
+        FocusedEditableSnapshot::Textarea { field, .. } => {
+            mikui_core::components::textarea::edit(core.borrow_mut().tree_mut(), *field, |s| {
+                s.paste(text);
+            });
+        }
+    }
     true
 }
 
@@ -4389,36 +4467,64 @@ fn apply_clipboard_paste_to_core(
 /// can only close over a cloned
 /// `Rc<RefCell<mikui_core::components::Mikui>>`, never `&mut WgpuApp`.
 ///
-/// Only deletes when the focused field's current `(id, value, caret,
+/// Only deletes when the focused node's current `(id, value, caret,
 /// anchor)` still matches `snapshot` *exactly* — by the time the
 /// callback fires, the user may have blurred, retyped, or re-selected,
 /// and deleting "whatever is currently selected" at that point could
 /// delete text the clipboard write was never actually about. Returns
 /// `false` in that case, and in the same cases
-/// [`WgpuApp::copy_focused_text_field_selection`] returns `None` in.
+/// [`WgpuApp::copy_focused_editable_selection`] returns `None` in.
+///
+/// #581: the `Textarea` arm builds its own `TextareaEditState` from the
+/// snapshot (rather than re-reading the tree, which `focused_editable_
+/// snapshot`'s own equality check above already confirmed matches) and
+/// writes it back wholesale via `components::textarea::edit`, the same
+/// `*s = state` replace shape [`WgpuApp::place_textarea_caret`] uses.
 #[cfg(not(target_arch = "wasm32"))]
-fn delete_focused_text_field_selection_if_unchanged(
+fn delete_focused_editable_selection_if_unchanged(
     core: &Rc<RefCell<mikui_core::components::Mikui>>,
-    snapshot: &FocusedTextFieldSnapshot,
+    snapshot: &FocusedEditableSnapshot,
 ) -> bool {
-    if focused_text_field_snapshot(core).as_ref() != Some(snapshot) {
+    if focused_editable_snapshot(core).as_ref() != Some(snapshot) {
         return false;
     }
-    let mut state = crate::text_edit::TextEditState::from_parts(
-        snapshot.value.clone(),
-        snapshot.caret,
-        snapshot.anchor,
-    );
-    if state.cut().is_none() {
-        return false;
+    match snapshot {
+        FocusedEditableSnapshot::TextField {
+            field,
+            value,
+            caret,
+            anchor,
+        } => {
+            let mut state =
+                crate::text_edit::TextEditState::from_parts(value.clone(), *caret, *anchor);
+            if state.cut().is_none() {
+                return false;
+            }
+            core.borrow_mut().tree_mut().set_text_field_value(
+                *field,
+                state.text(),
+                state.caret(),
+                state.anchor(),
+            );
+            true
+        }
+        FocusedEditableSnapshot::Textarea {
+            field,
+            value,
+            caret,
+            anchor,
+        } => {
+            let mut state =
+                mikui_core::headless::TextareaEditState::from_parts(value.clone(), *caret, *anchor);
+            if state.cut().is_none() {
+                return false;
+            }
+            mikui_core::components::textarea::edit(core.borrow_mut().tree_mut(), *field, |s| {
+                *s = state;
+            });
+            true
+        }
     }
-    core.borrow_mut().tree_mut().set_text_field_value(
-        snapshot.field,
-        state.text(),
-        state.caret(),
-        state.anchor(),
-    );
-    true
 }
 
 impl std::fmt::Debug for WgpuApp {
@@ -10377,6 +10483,45 @@ mod tests {
         assert_eq!(core_ref.tree().focused_text_field(), None);
     }
 
+    /// #581 review: `clicking_an_enabled_textarea_focuses_it_like_a_
+    /// text_field` above calls `handle_text_field_focus_click` directly —
+    /// this exercises the real release path instead
+    /// (`handle_mouse_press` -> `handle_mouse_release`, same shape
+    /// `a_toggle_with_no_on_change_still_flips_visually_on_click` above
+    /// uses), confirming a `"textarea"` `Custom` node (`action: None`)
+    /// actually reaches `handle_text_field_focus_click` through that
+    /// real pointer-gesture path rather than being filtered out earlier
+    /// by whatever decides a hit is "just" an inert `action: None`
+    /// control.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pressing_and_releasing_on_an_enabled_textarea_focuses_it_via_the_real_release_path() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let field = textarea_node(&app);
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the textarea is hit-testable once rebuilt")
+            .rect;
+        let press = crate::types::Point::new(field_rect.origin.x + 5.0, field_rect.origin.y + 5.0);
+        let now = std::time::Instant::now();
+
+        app.handle_mouse_press(press, now);
+        assert!(
+            app.handle_mouse_release(press),
+            "a release that focuses a textarea must report a change, so \
+             the caller rebuilds + redraws to reflect it"
+        );
+
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        assert_eq!(core_ref.tree().focused_text_field(), Some(field));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn pressing_a_textarea_positions_the_caret_under_the_click() {
@@ -11569,6 +11714,85 @@ mod tests {
         assert_eq!(f.value, "hi");
     }
 
+    // ---- #581: the same Ctrl/Cmd+C/X/V interception, for a focused
+    // `Textarea` instead of a `TextField` — `try_clipboard_shortcut`'s
+    // own #329 Ctrl-held guard otherwise swallows these as an
+    // unassigned Ctrl-held key, per `apply_focused_textarea_key`'s own
+    // early-return on that case. ----
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn select_all_textarea_via_ctrl_a(app: &mut WgpuApp) {
+        app.ctrl_held = true;
+        assert!(app.apply_focused_textarea_key(PhysicalKey::Code(KeyCode::KeyA), Some("a")));
+        app.ctrl_held = false;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_c_copies_a_focused_textareas_selection_without_mutating() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = textarea_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_textarea_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("c".into())),
+            Some(false)
+        );
+        assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
+        assert_eq!(textarea_value(&app, field), "hi");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_cuts_a_focused_textareas_selection_once_the_host_accepts_the_copy() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = textarea_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_textarea_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(true)
+        );
+        assert_eq!(*host.copied.borrow(), vec!["hi".to_string()]);
+        assert_eq!(textarea_value(&app, field), "");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_pastes_the_hosts_clipboard_text_into_a_focused_textarea() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::Textarea::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = textarea_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_textarea_via_ctrl_a(&mut app);
+        let host = Rc::new(RecordingPlatformHost::default());
+        *host.paste_result.borrow_mut() = Some(Ok("bye".to_string()));
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(true)
+        );
+        assert_eq!(textarea_value(&app, field), "bye");
+    }
+
     // ---- #459: caret blink restarts once a clipboard cut/paste mutation
     // actually succeeds ----
 
@@ -11590,7 +11814,7 @@ mod tests {
     fn ctrl_x_restarts_the_caret_blink_once_the_delete_actually_applies() {
         // The regression this issue exists for: neither
         // `apply_clipboard_paste_to_core` nor
-        // `delete_focused_text_field_selection_if_unchanged` ever touched
+        // `delete_focused_editable_selection_if_unchanged` ever touched
         // the blink anchor — they're free functions closing only over a
         // cloned `Rc<RefCell<Mikui>>`, never `&mut WgpuApp` — so a
         // successful cut used to leave a stale blink phase behind even
@@ -12013,7 +12237,7 @@ mod tests {
         };
         app.handle_text_field_focus_click(Some(field_a));
         let core = Rc::clone(app.core.as_ref().unwrap());
-        let snapshot_a = focused_text_field_snapshot(&core).expect("field A is focused");
+        let snapshot_a = focused_editable_snapshot(&core).expect("field A is focused");
 
         // The user clicks into field B before the callback fires.
         app.handle_text_field_focus_click(Some(field_b));

@@ -283,9 +283,10 @@ mod tests {
         let wrapper = app.tree().get(scroll_wrapper.children[0]).unwrap();
         assert_eq!(
             wrapper.children.len(),
-            8,
+            13,
             "canvas_root's own card + button row + input row + scroll area \
-             + #580's badge/toggle/slider/toggle-group rows"
+             + #580's badge/toggle/slider/toggle-group rows + #581's \
+             checkbox/radio-group/separator/label/textarea rows"
         );
 
         let card = app.tree().get(wrapper.children[0]).unwrap();
@@ -355,5 +356,31 @@ mod tests {
         assert_custom_row(5, 3, "toggle", "toggle");
         assert_custom_row(6, 2, "slider", "slider");
         assert_custom_row(7, 2, "segmented_select", "toggle-group");
+
+        // #581: Checkbox/RadioGroup/Separator/Textarea each lower through
+        // `NodeKind::Custom` the same way; `Label` does not (see
+        // `mikui_core::components::Label`'s own doc) — it reuses
+        // `NodeKind::Text` with `TextVariant::Label` instead, so it gets
+        // its own assertion below rather than going through
+        // `assert_custom_row`.
+        assert_custom_row(8, 4, "checkbox", "checkbox");
+        assert_custom_row(9, 2, "radio_group", "radio-group");
+        assert_custom_row(10, 1, "separator", "separator");
+
+        let label_row = app.tree().get(wrapper.children[11]).unwrap();
+        assert_eq!(label_row.children.len(), 2, "label row length");
+        for &id in &label_row.children {
+            let node = app.tree().get(id).unwrap();
+            let NodeKind::Text(text) = &node.kind else {
+                panic!("every label-row child must be a NodeKind::Text node")
+            };
+            assert_eq!(
+                text.variant,
+                mikui_runtime::TextVariant::Label,
+                "every label-row child must use TextVariant::Label"
+            );
+        }
+
+        assert_custom_row(12, 3, "textarea", "textarea");
     }
 }

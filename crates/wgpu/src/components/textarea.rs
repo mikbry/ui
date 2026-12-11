@@ -61,7 +61,7 @@ fn line_and_column(value: &str, caret: usize) -> (usize, usize) {
     (line_index, column)
 }
 
-/// The inverse of [`line_and_column`]: the byte offset of `column` chars
+/// The inverse of `line_and_column` (private to this module): the byte offset of `column` chars
 /// into `line_index` of `value` (clamped to that line's own length) —
 /// shared by [`crate::pointer::textarea_caret_hit`] so a click resolves
 /// through the exact same line/column model this module paints with.

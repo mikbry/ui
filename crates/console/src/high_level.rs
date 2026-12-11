@@ -168,19 +168,8 @@ impl Mikui {
                     ..
                 }) => continue,
                 // #581: a `Textarea` row in edit mode needs a different
-                // key vocabulary from a `TextField`'s — Enter inserts a
-                // newline instead of ending the edit session (see
-                // `TextareaEditState::insert_newline`'s own doc: Enter is
-                // not reserved for host submit/confirm the way it is on
-                // `TextField`), and Up/Down drive the field's own
-                // sticky-column vertical movement rather than meaning
-                // anything navigational, since edit mode already
-                // exclusively owns every arrow key here regardless of
-                // widget kind — there is no competing "move the
-                // selection cursor" meaning for Up/Down to fall back to
-                // mid-edit the way there could be on an always-live-
-                // keyboard-focus backend (wgpu/web); only Esc ends a
-                // `Textarea`'s edit session.
+                // key vocabulary from a `TextField`'s — see
+                // `apply_textarea_editing_key`'s own doc comment.
                 Event::Key(KeyEvent { code, .. })
                     if self.editing
                         && matches!(
@@ -188,34 +177,7 @@ impl Mikui {
                             Some(Selectable::Textarea(_))
                         ) =>
                 {
-                    match code {
-                        KeyCode::Esc => self.editing = false,
-                        KeyCode::Enter => {
-                            self.edit_selected_textarea(|state| state.insert_newline())
-                        }
-                        KeyCode::Backspace => {
-                            self.edit_selected_textarea(|state| state.backspace())
-                        }
-                        KeyCode::Delete => self.edit_selected_textarea(|state| state.delete()),
-                        KeyCode::Left => {
-                            self.edit_selected_textarea(|state| state.move_left(false))
-                        }
-                        KeyCode::Right => {
-                            self.edit_selected_textarea(|state| state.move_right(false))
-                        }
-                        KeyCode::Up => self.edit_selected_textarea(|state| state.move_up(false)),
-                        KeyCode::Down => {
-                            self.edit_selected_textarea(|state| state.move_down(false))
-                        }
-                        KeyCode::Home => {
-                            self.edit_selected_textarea(|state| state.move_home(false))
-                        }
-                        KeyCode::End => self.edit_selected_textarea(|state| state.move_end(false)),
-                        KeyCode::Char(c) => {
-                            self.edit_selected_textarea(|state| state.insert_char(c))
-                        }
-                        _ => {}
-                    }
+                    self.apply_textarea_editing_key(code);
                 }
                 Event::Key(KeyEvent { code, .. }) if self.editing => match code {
                     KeyCode::Enter | KeyCode::Esc => self.editing = false,
@@ -432,6 +394,19 @@ impl Mikui {
             .is_some_and(Selectable::is_adjustable)
     }
 
+    /// Whether the currently-selected row is a `Textarea` (#581) — its
+    /// edit-mode key vocabulary differs from `TextField`'s, since Enter
+    /// inserts a newline there instead of ending the edit session (see
+    /// `run`'s own matching `if self.editing && matches!(...,
+    /// Some(Selectable::Textarea(_)))` guard), so `footer_instructions`
+    /// needs to know which "Enter" hint to show while editing.
+    fn selected_is_textarea(&self) -> bool {
+        matches!(
+            self.selectables.get(self.app.selected_index()),
+            Some(Selectable::Textarea(_))
+        )
+    }
+
     /// Step the currently-selected `Slider`/`SegmentedSelect` row
     /// (`forward = true` for Right, `false` for Left) and unconditionally
     /// mark the tree dirty + rebuild — mirrors `activate_selected`'s own
@@ -560,6 +535,40 @@ impl Mikui {
         let node = field.node;
         mikui_core::components::textarea::edit(self.core.tree_mut(), node, edit);
         self.build_layout();
+    }
+
+    /// `run`'s own key dispatch while editing a selected `Textarea` row
+    /// (#581) — split out so it is directly testable (not just through
+    /// the blocking `crossterm::event::read()` loop `run` drives), the
+    /// same reason every other `run`-match-arm behavior in this file is
+    /// tested through a dedicated method instead of the loop itself.
+    ///
+    /// Needs a different key vocabulary from `TextField`'s own `if self.
+    /// editing` arm: Enter inserts a newline instead of ending the edit
+    /// session (`TextareaEditState::insert_newline`'s own doc: Enter is
+    /// not reserved for host submit/confirm the way it is on
+    /// `TextField`), and Up/Down drive the field's own sticky-column
+    /// vertical movement rather than meaning anything navigational,
+    /// since edit mode already exclusively owns every arrow key here
+    /// regardless of widget kind — there is no competing "move the
+    /// selection cursor" meaning for Up/Down to fall back to mid-edit
+    /// the way there could be on an always-live-keyboard-focus backend
+    /// (wgpu/web). Only Esc ends a `Textarea`'s edit session.
+    fn apply_textarea_editing_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc => self.editing = false,
+            KeyCode::Enter => self.edit_selected_textarea(|state| state.insert_newline()),
+            KeyCode::Backspace => self.edit_selected_textarea(|state| state.backspace()),
+            KeyCode::Delete => self.edit_selected_textarea(|state| state.delete()),
+            KeyCode::Left => self.edit_selected_textarea(|state| state.move_left(false)),
+            KeyCode::Right => self.edit_selected_textarea(|state| state.move_right(false)),
+            KeyCode::Up => self.edit_selected_textarea(|state| state.move_up(false)),
+            KeyCode::Down => self.edit_selected_textarea(|state| state.move_down(false)),
+            KeyCode::Home => self.edit_selected_textarea(|state| state.move_home(false)),
+            KeyCode::End => self.edit_selected_textarea(|state| state.move_end(false)),
+            KeyCode::Char(c) => self.edit_selected_textarea(|state| state.insert_char(c)),
+            _ => {}
+        }
     }
 
     /// Whether the current layout contains a `ScrollArea` (#337). Review
@@ -907,6 +916,7 @@ impl Mikui {
         if interactive {
             let instructions = footer_instructions(
                 editing,
+                self.selected_is_textarea(),
                 !self.selectables.is_empty(),
                 self.selected_is_adjustable(),
                 self.has_scroll_area(),
@@ -1147,6 +1157,7 @@ fn scroll_indicator_styled_content(
 /// terminals.
 fn footer_instructions(
     editing: bool,
+    selected_is_textarea: bool,
     has_selectables: bool,
     selected_is_adjustable: bool,
     has_scroll_area: bool,
@@ -1154,7 +1165,15 @@ fn footer_instructions(
     width: usize,
 ) -> String {
     if editing {
-        return "Type to edit | Enter/Esc: Done editing".to_string();
+        // #581 review: see `selected_is_textarea`'s own doc for why this
+        // hint differs for a `Textarea` row — only Esc actually exits
+        // while one is selected, so the hint must say so rather than
+        // naming a key (Enter) that does something else entirely there.
+        return if selected_is_textarea {
+            "Type to edit | Enter: Newline | Esc: Done editing".to_string()
+        } else {
+            "Type to edit | Enter/Esc: Done editing".to_string()
+        };
     }
     let mut parts: Vec<&str> = Vec::new();
     if has_selectables {
@@ -1607,19 +1626,34 @@ fn textarea_styled_content(
     is_editing: bool,
 ) -> StyledContent<String> {
     const CURSOR: &str = "\u{2588}";
-    let lines: Vec<&str> = field.value.split('\n').collect();
-    let content = lines.get(row as usize).copied().unwrap_or("");
-    let shown = if is_editing {
-        let (caret_line, caret_column) = line_and_column(&field.value, field.caret);
-        if caret_line as u32 == row {
-            let caret_byte = byte_at_column(content, caret_column);
-            let (before, after) = content.split_at(caret_byte);
-            format!("{before}{CURSOR}{after}")
+    // #581 review: an empty value shows the placeholder on row 0 — same
+    // "shows the placeholder only while empty" contract
+    // `text_field_styled_content`'s own doc gives, including its own
+    // cursor-before-placeholder-text ordering while editing an empty
+    // field. Every other row of an empty box has nothing to show either
+    // way (`"".split('\n')` is `[""]`, so `lines.get(row > 0)` is already
+    // `None` there), so only row 0 needs this branch.
+    let shown = if field.value.is_empty() && !field.placeholder.is_empty() && row == 0 {
+        if is_editing {
+            format!("{CURSOR}{}", field.placeholder)
+        } else {
+            field.placeholder.clone()
+        }
+    } else {
+        let lines: Vec<&str> = field.value.split('\n').collect();
+        let content = lines.get(row as usize).copied().unwrap_or("");
+        if is_editing {
+            let (caret_line, caret_column) = line_and_column(&field.value, field.caret);
+            if caret_line as u32 == row {
+                let caret_byte = byte_at_column(content, caret_column);
+                let (before, after) = content.split_at(caret_byte);
+                format!("{before}{CURSOR}{after}")
+            } else {
+                content.to_string()
+            }
         } else {
             content.to_string()
         }
-    } else {
-        content.to_string()
     };
     let text = format!("| {shown}");
 
@@ -2259,12 +2293,10 @@ mod tests {
     #[test]
     fn edit_selected_textarea_enter_inserts_a_newline_rather_than_ending_the_edit_session() {
         // #581: unlike a `TextField`, Enter on a `Textarea` is content,
-        // not a mode toggle — `run`'s own match on `code` must dispatch
-        // `KeyCode::Enter` to `edit_selected_textarea`'s `insert_newline`
-        // arm while a Textarea is selected, never to the generic
-        // `editing = false` arm `TextField` uses. This exercises the
-        // write-back `insert_newline` drives, independent of `run`'s key
-        // dispatch itself (covered separately below).
+        // not a mode toggle. This exercises the write-back
+        // `insert_newline` drives directly; `apply_textarea_editing_key_
+        // dispatches_enter_to_insert_newline_not_to_ending_edit_mode`
+        // below exercises the actual key-dispatch method `run` calls.
         let app = Mikui::new().expect("init mikui-console");
         let mut app = app.child(mikui_core::components::Textarea::new("ab"));
         app.build_layout();
@@ -2339,6 +2371,67 @@ mod tests {
             panic!("expected a Textarea selectable")
         };
         assert_eq!(field.value, "ab");
+    }
+
+    /// #581 review: exercises the actual key-dispatch method `run`'s own
+    /// `Event::Key` match arm calls while editing a selected `Textarea` —
+    /// `KeyCode::Enter` must insert a newline and leave `self.editing`
+    /// set, never fall through to the generic `editing = false` a
+    /// `TextField` row gets for the same key.
+    #[test]
+    fn apply_textarea_editing_key_dispatches_enter_to_insert_newline_not_to_ending_edit_mode() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new("ab"));
+        app.build_layout();
+        app.editing = true;
+
+        app.apply_textarea_editing_key(KeyCode::Enter);
+
+        assert!(app.editing, "Enter must not end a Textarea's edit session");
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        assert_eq!(field.value, "ab\n");
+
+        app.apply_textarea_editing_key(KeyCode::Esc);
+        assert!(!app.editing, "Esc must end a Textarea's edit session");
+    }
+
+    /// #581 review: an empty `Textarea`'s row 0 shows its placeholder —
+    /// same "shows the placeholder only while empty" contract
+    /// `text_field_styled_content`'s own doc gives for `TextField` — and
+    /// a non-empty one must not show it at all.
+    #[test]
+    fn textarea_styled_content_shows_its_placeholder_only_when_the_value_is_empty() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(mikui_core::components::Textarea::new(""));
+        app.build_layout();
+        let Selectable::Textarea(field) = &app.selectables[0] else {
+            panic!("expected a Textarea selectable")
+        };
+        let node = field.node;
+
+        let empty = crate::components::ConsoleTextarea {
+            node,
+            value: String::new(),
+            caret: 0,
+            rows: 2,
+            placeholder: "Type here".to_string(),
+            disabled: false,
+            dimmed: false,
+            scroll_area: None,
+        };
+        let styled = textarea_styled_content(&empty, 0, false, false);
+        assert!(styled.content().contains("Type here"));
+        let styled_row_1 = textarea_styled_content(&empty, 1, false, false);
+        assert!(!styled_row_1.content().contains("Type here"));
+
+        let filled = crate::components::ConsoleTextarea {
+            value: "hi".to_string(),
+            ..empty
+        };
+        let styled = textarea_styled_content(&filled, 0, false, false);
+        assert!(!styled.content().contains("Type here"));
     }
 
     #[test]
@@ -3809,9 +3902,10 @@ mod tests {
     /// time. The fixed line must never exceed the terminal's width.
     #[test]
     fn footer_instructions_at_80_columns_with_the_switch_area_hint_present_never_overflows() {
-        // editing=false, has_selectables=true, selected_is_adjustable=false,
-        // has_scroll_area=true, scroll_area_count=2, width=80.
-        let instructions = footer_instructions(false, true, false, true, 2, 80);
+        // editing=false, selected_is_textarea=false, has_selectables=true,
+        // selected_is_adjustable=false, has_scroll_area=true,
+        // scroll_area_count=2, width=80.
+        let instructions = footer_instructions(false, false, true, false, true, 2, 80);
         assert!(
             instructions.chars().count() < 80,
             "footer line {:?} ({} columns) must fit an 80-column terminal, \
@@ -3826,7 +3920,7 @@ mod tests {
     /// the screen real estate for it isn't silently denied the feature.
     #[test]
     fn footer_instructions_includes_the_switch_area_hint_when_it_fits() {
-        let instructions = footer_instructions(false, true, false, true, 2, 120);
+        let instructions = footer_instructions(false, false, true, false, true, 2, 120);
         assert!(
             instructions.contains("Tab: Switch area"),
             "a 120-column terminal has ample room for the hint: {instructions:?}"
@@ -3840,10 +3934,10 @@ mod tests {
     /// must stay absent regardless of how wide the terminal is.
     #[test]
     fn footer_instructions_omits_the_switch_area_hint_with_at_most_one_scroll_area() {
-        let instructions = footer_instructions(false, true, false, true, 1, 200);
+        let instructions = footer_instructions(false, false, true, false, true, 1, 200);
         assert!(!instructions.contains("Tab: Switch area"));
 
-        let instructions_none = footer_instructions(false, true, false, false, 0, 200);
+        let instructions_none = footer_instructions(false, false, true, false, false, 0, 200);
         assert!(!instructions_none.contains("Tab: Switch area"));
     }
 
@@ -3854,7 +3948,7 @@ mod tests {
     /// bug trusted `"Tab: Switch area"` always fitting.
     #[test]
     fn footer_instructions_hard_truncates_rather_than_ever_exceeding_width() {
-        let instructions = footer_instructions(false, true, true, true, 2, 10);
+        let instructions = footer_instructions(false, false, true, true, true, 2, 10);
         assert!(
             instructions.chars().count() <= 9,
             "{instructions:?} must fit within width 10, one column of margin included"
@@ -3867,8 +3961,20 @@ mod tests {
     #[test]
     fn footer_instructions_editing_hint_is_unaffected_by_width() {
         assert_eq!(
-            footer_instructions(true, true, false, true, 2, 80),
+            footer_instructions(true, false, true, false, true, 2, 80),
             "Type to edit | Enter/Esc: Done editing"
+        );
+    }
+
+    /// #581 review: a selected `Textarea` row's own edit-mode hint says
+    /// "Enter: Newline" rather than folding Enter into the same "done
+    /// editing" key as every other editable row — see
+    /// `selected_is_textarea`'s own doc for why.
+    #[test]
+    fn footer_instructions_editing_hint_names_newline_for_a_selected_textarea() {
+        assert_eq!(
+            footer_instructions(true, true, true, false, true, 2, 80),
+            "Type to edit | Enter: Newline | Esc: Done editing"
         );
     }
 

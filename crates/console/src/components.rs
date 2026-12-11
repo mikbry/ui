@@ -220,7 +220,7 @@ pub struct ConsoleSegmentedSelect {
 /// independent of the widget's own visual orientation), with the two
 /// differences `mikui_core::headless::RadioGroup`'s own doc gives:
 /// `selected` is optional, and the adjustment wraps instead of clamping
-/// — see [`crate::high_level::Mikui::adjust_selected`]'s own radio-group
+/// — see `crate::high_level::Mikui::adjust_selected`'s own radio-group
 /// arm.
 #[derive(Clone, Debug)]
 pub struct ConsoleRadioGroup {
@@ -256,6 +256,7 @@ pub struct ConsoleTextarea {
     pub value: String,
     pub caret: usize,
     pub rows: u32,
+    pub placeholder: String,
     pub disabled: bool,
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
@@ -1116,6 +1117,11 @@ fn walk_children(
                         .to_string(),
                     caret: props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                     rows,
+                    placeholder: props
+                        .get("placeholder")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
                     disabled: props
                         .get("disabled")
                         .and_then(|v| v.as_bool())
@@ -2892,7 +2898,7 @@ mod tests {
     fn walk_children_builds_one_textarea_selectable_with_one_line_per_row() {
         use mikui_core::components::Textarea;
 
-        let app = Mikui::new().child(Textarea::new("abc").rows(3));
+        let app = Mikui::new().child(Textarea::new("abc").rows(3).placeholder("Type here"));
 
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
@@ -2914,6 +2920,7 @@ mod tests {
         assert_eq!(field.value, "abc");
         assert_eq!(field.caret, "abc".len());
         assert_eq!(field.rows, 3);
+        assert_eq!(field.placeholder, "Type here");
         assert!(!field.disabled);
 
         let rows: Vec<(usize, u32)> = layout

@@ -531,7 +531,8 @@ pub mod builtins {
     ///   walker's current `(content_x, cursor_y)`
     /// - `width`, `height` (number, optional) — defaults to a full-width
     ///   1px line for `"horizontal"`, a full-height 1px line for
-    ///   `"vertical"` (see [`crate::walker::WgpuLeafMeasure::measure_custom`]'s
+    ///   `"vertical"` (see `crate::walker::WgpuLeafMeasure`'s
+    ///   [`LeafMeasure::measure_custom`](mikui_layout::measure::LeafMeasure::measure_custom)
     ///   `"separator"` arm, which resolves the "full" dimension against
     ///   `ctx.viewport_width`/the walker's layout-resolved size)
     pub struct SeparatorRenderer;
@@ -1175,6 +1176,10 @@ pub mod builtins {
             ctx: &mut WgpuRenderCtx<'_>,
         ) -> Result<WgpuRenderOutcome, MikuiError> {
             let value = props.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            let placeholder = props
+                .get("placeholder")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let disabled = props
                 .get("disabled")
                 .and_then(|v| v.as_bool())
@@ -1219,7 +1224,31 @@ pub mod builtins {
                 base_style
             };
             let painted_caret = focused.then_some(caret);
-            crate::components::textarea(ctx.scene, rect, value, painted_caret, line_height, &style);
+            // #581: an empty value shows the placeholder instead, in the
+            // theme's muted placeholder color — same split `render_text_
+            // field`'s own `field.value.is_empty() && !field.placeholder.
+            // is_empty()` branch makes, reusing its own promoted color
+            // resolver rather than duplicating that disabled-dimming
+            // logic a third time.
+            let (display_value, style) = if value.is_empty() && !placeholder.is_empty() {
+                let placeholder_style = InputStyle {
+                    text_color: crate::walker::resolve_text_field_placeholder_color(
+                        ctx.theme, disabled,
+                    ),
+                    ..style
+                };
+                (placeholder, placeholder_style)
+            } else {
+                (value, style)
+            };
+            crate::components::textarea(
+                ctx.scene,
+                rect,
+                display_value,
+                painted_caret,
+                line_height,
+                &style,
+            );
 
             ctx.hits.push(HitTestEntry {
                 rect,
@@ -2446,6 +2475,67 @@ mod tests {
                 .iter()
                 .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "hello")),
             "the value must be painted"
+        );
+    }
+
+    /// #581 review: an empty `Textarea` must paint its placeholder,
+    /// mirroring `text_field_shows_placeholder_only_when_the_value_is_
+    /// empty`'s own coverage for `TextField` — and a non-empty one must
+    /// not show it at all.
+    #[test]
+    fn textarea_renderer_shows_its_placeholder_only_when_the_value_is_empty() {
+        let registry = WgpuRendererRegistry::with_defaults();
+        let theme = WgpuTheme::default();
+        let text_system = BitmapTextSystem::new();
+
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "value": "", "placeholder": "Type here" });
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+        assert!(
+            scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Type here")),
+            "an empty textarea must paint its placeholder"
+        );
+
+        let mut tree = AppTree::new();
+        let node_id = dummy_custom_node(&mut tree, "textarea");
+        let node = tree.get(node_id).expect("node").clone();
+        let mut scene = Scene::new(Size::new(400.0, 300.0));
+        let mut hits: Vec<HitTestEntry> = Vec::new();
+        let props = serde_json::json!({ "value": "hi", "placeholder": "Type here" });
+        let mut ctx = render_ctx(
+            &tree,
+            &registry,
+            &mut scene,
+            &theme,
+            &mut hits,
+            &text_system,
+        );
+        registry
+            .render_custom_node("textarea", &node, &props, &mut ctx)
+            .expect("textarea dispatch ok");
+        assert!(
+            !scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Text(t) if t.content == "Type here")),
+            "a non-empty textarea must not show its placeholder"
         );
     }
 

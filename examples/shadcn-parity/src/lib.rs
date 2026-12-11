@@ -506,6 +506,140 @@ pub fn toggle_groups(harness: bool) -> View {
         )
 }
 
+/// Checkbox row (#581): unchecked, checked, indeterminate, and disabled —
+/// the pinned `checkbox.tsx`'s `data-state="unchecked"|"checked"` pair
+/// plus the tri-state `indeterminate` visual (`[~]` on the console
+/// backend) `mikui_core::components::Checkbox` adds on top of what
+/// `checkbox.tsx` itself exposes.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn checkboxes(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-checkbox-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-checkbox-row flex flex-wrap items-center gap-4 mt-6",
+            harness,
+        ))
+        .child(
+            Checkbox::new()
+                .checked(false)
+                .class(harness_class("parity-checkbox", harness)),
+        )
+        .child(
+            Checkbox::new()
+                .checked(true)
+                .class(harness_class("parity-checkbox", harness)),
+        )
+        .child(
+            Checkbox::new()
+                .indeterminate(true)
+                .class(harness_class("parity-checkbox", harness)),
+        )
+        .child(
+            Checkbox::new()
+                .checked(false)
+                .disabled(true)
+                .class(harness_class("parity-checkbox-disabled", harness)),
+        )
+}
+
+/// RadioGroup row (#581): one group with a selection, and the same group
+/// disabled — the pinned `radio-group.tsx`'s `role="radiogroup"` wrapper
+/// with `role="radio"`/`data-state="checked"|"unchecked"` items, matching
+/// `mikui_core::components::RadioGroup`'s own `Option<usize>` selection
+/// (no option selected at all is also representable, unlike
+/// `SegmentedSelect`'s always-clamped-to-0 shape — not exercised in this
+/// row since shadcn's own demo always starts with one option picked).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn radio_groups(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-radio-group-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-radio-group-row flex flex-wrap gap-8 mt-6",
+            harness,
+        ))
+        .child(
+            RadioGroup::new()
+                .option("Default")
+                .option("Comfortable")
+                .option("Compact")
+                .selected(0)
+                .class(harness_class("parity-radio-group", harness)),
+        )
+        .child(
+            RadioGroup::new()
+                .option("Default")
+                .option("Comfortable")
+                .option("Compact")
+                .selected(1)
+                .disabled(true)
+                .class(harness_class("parity-radio-group-disabled", harness)),
+        )
+}
+
+/// Separator row (#581): a single horizontal rule — the pinned
+/// `separator.tsx`'s `role="none"` (decorative) `<div>`. Orientation has
+/// no second pinned reference pane to diff a vertical rule against here
+/// (same "console may only meaningfully support a subset" gap
+/// `mikui-console`'s own `Line::Separator` doc documents), so only the
+/// default horizontal orientation is exercised.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn separators(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-separator-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class("parity-separator-row mt-6", harness))
+        .child(Separator::new().class(harness_class("parity-separator", harness)))
+}
+
+/// Label row (#581): two plain caption labels — the pinned `label.tsx`'s
+/// `<label>` element, reused here via `mikui_core::components::Label`'s
+/// thin wrap over the existing `TextVariant::Label` primitive rather than
+/// a new node schema (see that component's own doc). No `for`/`id`
+/// association is wired to a sibling control yet — a documented gap, not
+/// an oversight (see `Label`'s own doc comment).
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn labels(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-label-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-label-row flex flex-col gap-2 mt-6",
+            harness,
+        ))
+        .child(Label::new("Email").class(harness_class("parity-label", harness)))
+        .child(Label::new("Username").class(harness_class("parity-label", harness)))
+}
+
+/// Textarea row (#581): a filled multi-line value, a placeholder-only
+/// empty field, and a disabled field — the pinned `textarea.tsx`'s
+/// `data-slot="textarea"` element. `rows(3)` matches that element's own
+/// unset-`rows` browser default of 2 closely enough for this comparison
+/// (`mikui_core::components::Textarea`'s own default is 3, shadcn's own
+/// demo markup sets no explicit `rows` at all) — see
+/// `mikui_core::components::Textarea`'s own doc for why `rows` exists as
+/// a fixed box-height hint every backend reads instead of auto-growing.
+#[cfg(any(test, target_arch = "wasm32", feature = "native-screenshot"))]
+pub fn textareas(harness: bool) -> View {
+    // `mt-6` = `mikui.css`'s `.parity-textarea-row { margin-top: 1.5rem }`.
+    View::new()
+        .class(harness_class(
+            "parity-textarea-row flex flex-col gap-4 mt-6 max-w-80",
+            harness,
+        ))
+        .child(
+            Textarea::new("Type your message here.")
+                .class(harness_class("parity-textarea", harness)),
+        )
+        .child(
+            Textarea::new("")
+                .placeholder("Type your message here.")
+                .class(harness_class("parity-textarea", harness)),
+        )
+        .child(
+            Textarea::new("Disabled")
+                .disabled(true)
+                .class(harness_class("parity-textarea-disabled", harness)),
+        )
+}
+
 /// #483: the DOM pane (`mikui.html`/`shadcn.html`) gets its uniform page
 /// margin for free from `body { padding: 24px }` in each page's own CSS —
 /// it applies identically to the Card and to every sibling below it since
@@ -573,6 +707,14 @@ pub fn canvas_root(harness: bool) -> View {
         .child(toggles(harness))
         .child(sliders(harness))
         .child(toggle_groups(harness))
+        // #581: same "appended after every pre-existing row" rule as the
+        // #580 batch above — every rect a pre-#581 test already pins
+        // stays exactly where it was.
+        .child(checkboxes(harness))
+        .child(radio_groups(harness))
+        .child(separators(harness))
+        .child(labels(harness))
+        .child(textareas(harness))
 }
 
 // Mutually exclusive with `canvas_demo`'s own `canvas_start` entry point
@@ -582,7 +724,10 @@ pub fn canvas_root(harness: bool) -> View {
 // mount target for it to find (#277).
 #[cfg(all(target_arch = "wasm32", not(feature = "webgpu-canvas")))]
 mod web {
-    use super::{badges, buttons, card, inputs, scroll_area, sliders, toggle_groups, toggles};
+    use super::{
+        badges, buttons, card, checkboxes, inputs, labels, radio_groups, scroll_area, separators,
+        sliders, textareas, toggle_groups, toggles,
+    };
     use wasm_bindgen::prelude::*;
 
     #[wasm_bindgen(start)]
@@ -607,6 +752,11 @@ mod web {
             .child(toggles(true))
             .child(sliders(true))
             .child(toggle_groups(true))
+            .child(checkboxes(true))
+            .child(radio_groups(true))
+            .child(separators(true))
+            .child(labels(true))
+            .child(textareas(true))
             .run()
     }
 }
@@ -2656,7 +2806,7 @@ mod tests {
             DomMatch(f32),
             KnownGap(f32),
         }
-        let expectations: [(&str, RowParity); 8] = [
+        let expectations: [(&str, RowParity); 13] = [
             // #525 review: *not* DOM parity — see this test's own doc
             // comment on `card`'s real, unresolved `.card { border: 1px
             // solid }` (`crates/web/styles.css:18`) gap.
@@ -2668,6 +2818,23 @@ mod tests {
             ("toggle-row", RowParity::KnownGap(24.0)),
             ("slider-row", RowParity::KnownGap(64.0)),
             ("toggle-group-row", RowParity::DomMatch(36.0)),
+            // #581: these five new rows are pinned as `KnownGap` (the
+            // walker's own current value, a regression guard only) rather
+            // than `DomMatch` — unlike the #580 batch above, no one has
+            // run `compare-computed-styles.mjs` against `shadcn.html`'s
+            // real `checkbox.tsx`/`radio-group.tsx`/`separator.tsx`/
+            // `label.tsx`/`textarea.tsx` markup yet to confirm these
+            // numbers actually equal that CSS recipe — see `mikui.css`'s
+            // own `.parity-checkbox-row` etc. doc comment for why this is
+            // a plain row-layout recipe, not a proven pixel-parity claim.
+            ("checkbox-row", RowParity::KnownGap(18.0)),
+            ("radio-group-row", RowParity::KnownGap(72.0)),
+            // shadcn's own `separator.tsx` is `h-px` (1px) for a
+            // horizontal rule — this one genuinely does match that CSS
+            // recipe, not just the walker's own current value.
+            ("separator-row", RowParity::DomMatch(1.0)),
+            ("label-row", RowParity::KnownGap(50.0)),
+            ("textarea-row", RowParity::KnownGap(260.0)),
         ];
 
         assert_eq!(
@@ -2696,17 +2863,18 @@ mod tests {
             );
         }
 
-        // `toggle-group-row`'s own fix closes #525's one real, CSS-
-        // governed gap — confirm the fixture's overall natural content
-        // height moved by exactly that row's own +4px (36 - 32), not some
-        // other amount (which would mean an unrelated row also shifted).
+        // `toggle-group-row`'s own fix closed #525's one real, CSS-
+        // governed gap (confirmed at 966.0 before #581's five new rows
+        // below were appended). #581 appended 5 more rows, each with its
+        // own `mt-6` (24px) margin on top — 401 (18+72+1+50+260, the five
+        // new rows' own heights) + 5*24 (their own margins) = 521, so the
+        // new total is 966 + 521 = 1487.
         let natural_height = mikui_wgpu::natural_content_height(app.tree(), &output.layouts);
         assert!(
-            (natural_height - 966.0).abs() < 0.5,
-            "natural content height must reflect the post-#525-fix row \
-             heights above (card 196 + 7 * mt-6 margins 168 + the 7 other \
-             rows' own heights 36+180+192+22+24+64+36=554 + p-6 top/bottom \
-             48 = 966), got {natural_height}"
+            (natural_height - 1487.0).abs() < 0.5,
+            "natural content height must reflect every pinned row height \
+             above plus its own mt-6 margin, plus the #483 p-6 top/bottom \
+             page margin — got {natural_height}"
         );
     }
 

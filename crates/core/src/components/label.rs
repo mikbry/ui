@@ -9,7 +9,7 @@ use super::{Component, LowerToTree, LoweringRegistry};
 /// schema: it always lowers with [`TextVariant::Label`], which every
 /// backend already resolves to a distinct look —
 /// `mikui-wgpu`'s `text_font_size_px`/`text_variant_theme_style` map it to
-/// a 14px muted style, `mikui-console` renders it as [`Line::Muted`] (see
+/// a 14px muted style, `mikui-console` renders it as `Line::Muted` (see
 /// `mikui_console::components::walk_children`'s `NodeKind::Text` arm) —
 /// so both backends already supported this variant correctly before this
 /// component existed; only [`super::Text::variant`] had no builder that
