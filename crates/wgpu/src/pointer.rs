@@ -442,19 +442,36 @@ pub fn hit_test(hit_entries: &[HitTestEntry], cursor: Point) -> Option<ClickHit>
 ///
 /// `clip_rect` (#349 review round 3) is a separate, always-hard
 /// rectangular bound a `ScrollArea` ancestor may set — tested with a
-/// plain [`rect_contains`], never [`rect_contains_rounded`], since a clip
-/// edge is never meant to look rounded regardless of how the silhouette
-/// itself is shaped. `entry.rect`/`entry.corner_radii` are always the
-/// entry's true, full-size painted silhouette, tested at their real
-/// values independent of how much of it a clip bound actually covers —
-/// see [`HitTestEntry::clip_rect`]'s own doc comment for why shrinking
-/// either to fit a clip rect is the wrong shape.
+/// plain [`rect_contains`], never [`rect_contains_rounded`], as a cheap
+/// fast-reject ahead of `rounded_clip`'s own, shape-exact test below.
+/// `entry.rect`/`entry.corner_radii` are always the entry's true,
+/// full-size painted silhouette, tested at their real values independent
+/// of how much of it a clip bound actually covers — see
+/// [`HitTestEntry::clip_rect`]'s own doc comment for why shrinking either
+/// to fit a clip rect is the wrong shape.
+///
+/// `rounded_clip` (#511 second review round 3) is where a `ScrollArea`
+/// ancestor's *real* shape is enforced: `render_scroll_area` clips
+/// descendants' paint to a genuinely rounded mask (not a hard rectangular
+/// scissor), so a point just outside one of those ancestors' own rounded
+/// corners — while still inside `clip_rect`'s plain rectangular bound —
+/// must still miss (reproduced: a button scrolled upward inside a
+/// `rounded-md` `ScrollArea` still received a click at a corner pixel the
+/// render pass's own rounded mask excludes). Every entry in the chain
+/// must independently admit `cursor` — see [`HitTestEntry::rounded_clip`]'s
+/// own doc comment for why a list of shapes, not one collapsed
+/// intersection.
 pub(crate) fn hit_entry(hit_entries: &[HitTestEntry], cursor: Point) -> Option<&HitTestEntry> {
     hit_entries.iter().rev().find(|entry| {
         entry
             .clip_rect
             .is_none_or(|clip| rect_contains(clip, cursor))
             && rect_contains_rounded(entry.rect, entry.corner_radii, cursor)
+            && entry.rounded_clip.as_deref().is_none_or(|chain| {
+                chain
+                    .iter()
+                    .all(|(rect, radii)| rect_contains_rounded(*rect, *radii, cursor))
+            })
     })
 }
 
@@ -570,6 +587,7 @@ mod tests {
             action,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }
     }
@@ -716,6 +734,76 @@ mod tests {
             "a click just outside the real (unshrunk) top-left corner's \
              circle must miss, not fall through a radius clamped to the \
              clip's short remaining band"
+        );
+    }
+
+    /// #511 second review round 3, bug 1: every entry in `rounded_clip`'s
+    /// own chain must independently admit the cursor — a point can clear
+    /// one ancestor's own rounded corner while still failing another's. A
+    /// collapsed single-shape intersection (the render-side `ClipMask`'s
+    /// own pre-fix mistake, this round's first bug) can't represent that:
+    /// two differently-rounded boxes don't compose into one rounded box
+    /// under intersection the way two plain rects do.
+    ///
+    /// Outer box: 100×100, radius 0 (a plain rect — trivially admits
+    /// anything inside its bounds, no rounding to speak of). Inner box:
+    /// 20×20, radius 10 (maximal: the box's own inscribed circle) — (1, 1)
+    /// sits right in its literal corner, `sqrt(9^2 + 9^2) ≈ 12.73` from
+    /// the arc center (10, 10), well outside the 10px radius — the
+    /// inner entry alone must reject it even though the outer one, with
+    /// no rounding at all, admits it unconditionally.
+    #[test]
+    fn hit_test_rejects_a_point_outside_any_one_entrys_own_rounded_clip_in_the_chain() {
+        use std::sync::Arc;
+
+        let outer = (
+            Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 100.0)),
+            CornerRadii::all(0.0),
+        );
+        let inner = (
+            Rect::new(Point::new(0.0, 0.0), Size::new(20.0, 20.0)),
+            CornerRadii::all(10.0),
+        );
+        let entries = vec![HitTestEntry {
+            rounded_clip: Some(Arc::new(vec![outer, inner])),
+            ..entry(0.0, 0.0, 100.0, 100.0, 1)
+        }];
+
+        assert!(
+            hit_test(&entries, Point::new(1.0, 1.0)).is_none(),
+            "a point outside the inner entry's own rounded corner must \
+             miss even though the outer entry, unrounded, admits it \
+             unconditionally"
+        );
+        // Sanity: the inner box's own center — inside both entries'
+        // shapes (the inner one via its arc, trivially at distance 0) —
+        // must still hit.
+        assert!(
+            hit_test(&entries, Point::new(10.0, 10.0)).is_some(),
+            "a point inside every entry in the chain must still hit"
+        );
+
+        // Symmetric case: swap which entry carries the restrictive
+        // rounding, so a buggy implementation that only ever tests one
+        // fixed position in the chain (e.g. always the first, or always
+        // the last) fails on at least one of the two arrangements.
+        let rounded_outer = (
+            Rect::new(Point::new(0.0, 0.0), Size::new(20.0, 20.0)),
+            CornerRadii::all(10.0),
+        );
+        let plain_inner = (
+            Rect::new(Point::new(0.0, 0.0), Size::new(100.0, 100.0)),
+            CornerRadii::all(0.0),
+        );
+        let swapped = vec![HitTestEntry {
+            rounded_clip: Some(Arc::new(vec![rounded_outer, plain_inner])),
+            ..entry(0.0, 0.0, 100.0, 100.0, 1)
+        }];
+        assert!(
+            hit_test(&swapped, Point::new(1.0, 1.0)).is_none(),
+            "a point outside the first entry's own rounded corner must \
+             still miss when the restrictive entry leads the chain, not \
+             just when it trails it"
         );
     }
 
@@ -934,6 +1022,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
@@ -995,6 +1084,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
@@ -1045,6 +1135,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         let text_system = mikui_text::BitmapTextSystem::new();
@@ -1079,6 +1170,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         assert!(text_field_caret_hit(
@@ -1121,6 +1213,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         assert_eq!(
@@ -1149,6 +1242,7 @@ mod tests {
             disabled: true,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         assert_eq!(
@@ -1174,6 +1268,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         assert_eq!(
@@ -1194,6 +1289,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
         assert_eq!(
@@ -1219,6 +1315,7 @@ mod tests {
             disabled: false,
             corner_radii: CornerRadii::all(0.0),
             clip_rect: None,
+            rounded_clip: None,
             value_rect: None,
         }];
 

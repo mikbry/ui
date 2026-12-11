@@ -52,6 +52,13 @@ use super::{
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::types::linear_to_srgb;
 #[cfg(test)]
+// Only reachable from `tests::gpu`'s own `use super::super::*;` glob (its
+// bare `Rect::new(...)` calls resolve through this module's own
+// namespace, not a direct import of their own) — unused, and warned as
+// such, whenever `gpu-tests` is off and nothing else in `tests` (not
+// `tests::gpu`) names `Rect` directly, same reasoning as this file's own
+// `build_ui_pipeline`-style `#[cfg_attr(not(feature = "gpu-tests"), allow(dead_code))]` functions.
+#[cfg_attr(not(feature = "gpu-tests"), allow(unused_imports))]
 use crate::Rect;
 use crate::{Primitive, Scene};
 
@@ -821,6 +828,80 @@ mod tests {
             // Deep-interior sanity point, physical (96, 32) i.e. logical
             // (48, 32): must always show the quad's fill.
             assert_eq!(texel_128(96, 32), [0, 0, 255, 255]);
+        }
+
+        /// #511 second review round, bug 2: `shadow.wgsl`'s `sd_round_box`
+        /// doesn't clamp `radii` to the box's own half-size the way every
+        /// other clip-mask SDF helper does — a `ClipMaskEntry` whose
+        /// radius exceeds the clip rect's own half-dimensions (never
+        /// clamped CPU-side the way `shadow_vertices` clamps a `Shadow`
+        /// primitive's own `corner_radii` before upload) makes the SDF
+        /// reject even the clip's dead center. A 10x10 clip (half-size
+        /// 5,5) with radius 24 reproduces this: unclamped, `r=24` pushes
+        /// `d = abs(p) - 5 + 24`, always positive, so even `p = (0,0)`
+        /// (the clip's exact center) reads as outside.
+        #[test]
+        fn capture_scene_rgba_shadow_clip_mask_radius_does_not_reject_the_clips_own_center() {
+            const CANVAS: u32 = 20;
+            let offscreen = OffscreenRenderer::new(CANVAS, CANVAS).expect(
+                "offscreen adapter/device must be available on the CI Vulkan/Lavapipe runner",
+            );
+
+            let clip_rect = Rect::new(Point::new(5.0, 5.0), Size::new(10.0, 10.0));
+            let mut scene = Scene::new(Size::new(CANVAS as f32, CANVAS as f32));
+            scene.push_clip_rounded(clip_rect, CornerRadii::all(24.0));
+            // Covers the whole canvas (well past the clip rect on every
+            // side), zero blur/spread, so the clip's own dead center sits
+            // deep inside the shadow's silhouette — only `clip_mask_
+            // coverage`'s own radius handling decides whether it shows.
+            scene.shadow(crate::types::Shadow {
+                rect: Rect::new(
+                    Point::new(0.0, 0.0),
+                    Size::new(CANVAS as f32, CANVAS as f32),
+                ),
+                blur_radius: 0.0,
+                spread: 0.0,
+                color: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                offset_x: 0.0,
+                offset_y: 0.0,
+            });
+            scene.pop_clip();
+
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+            let texel_20 = |x: u32, y: u32| -> [u8; 4] {
+                let idx = ((y * CANVAS + x) * 4) as usize;
+                [
+                    pixels[idx],
+                    pixels[idx + 1],
+                    pixels[idx + 2],
+                    pixels[idx + 3],
+                ]
+            };
+
+            // The clip's exact center (10, 10): an unclamped radius-24 SDF
+            // rejects it outright (alpha stays 0, leaving the pure-red
+            // clear color with zero blue); a correctly clamped radius
+            // (min(5, 5) = 5) reads it as deep interior, letting the blue
+            // shadow blend through.
+            let center = texel_20(10, 10);
+            assert!(
+                center[2] > 64,
+                "clip rect (10x10, radius 24) must not reject its own \
+                 dead center — unclamped radii collapse the SDF to \
+                 `always outside`, leaving the shadow's blue fully \
+                 clipped away (got {center:?})"
+            );
         }
 
         /// #504 sixth follow-up review (advisor-caught): `text_field_

@@ -189,7 +189,19 @@ fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
     var max_d = -1e9;
     for (var i = 0u; i < clip_mask.len; i = i + 1u) {
         let e = clip_mask.entries[i];
-        let d = sd_round_box(p - e.center, e.half_size, e.radii);
+        // #511 second review round 2: `sd_round_box` doesn't clamp `radii`
+        // itself (unlike every other clip-mask SDF helper's own
+        // `clip_mask_*_for`) because its only pre-existing caller
+        // (`shadow_color`, below) already gets pre-clamped radii from
+        // `shadow_vertices`'s own `clamp_corner_radii` call, CPU-side.
+        // `ClipMaskEntry.radii` never passes through that — clamp here,
+        // at this one new call site, rather than inside `sd_round_box`
+        // itself, so the primary shadow path's existing CPU-clamped
+        // radii (which may be CSS-proportionally scaled per corner, not
+        // just `min`-clamped) are never reprocessed by a second, looser
+        // clamp.
+        let clamped_radii = clamp(e.radii, vec4<f32>(0.0), vec4<f32>(min(e.half_size.x, e.half_size.y)));
+        let d = sd_round_box(p - e.center, e.half_size, clamped_radii);
         max_d = max(max_d, d);
     }
     let px = 0.5 * (1.0 / dpr.x + 1.0 / dpr.y);
