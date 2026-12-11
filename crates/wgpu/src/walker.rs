@@ -475,7 +475,7 @@ pub struct WalkOptions<'a> {
     /// with none of this capability). It is `true` for exactly one caller
     /// today: `WgpuApp`'s own real windowed [`crate::render::Renderer`],
     /// which alone owns the offscreen-texture machinery
-    /// [`crate::render::disabled_layer::DisabledLayerCompositor`] needs.
+    /// `render::disabled_layer::DisabledLayerCompositor` needs.
     /// Every other caller — the embedded/web `CanvasApp`, the headless
     /// `capture_scene_rgba` path, and anything else built on
     /// `EmbeddedRenderer` — leaves this `false` and keeps emitting

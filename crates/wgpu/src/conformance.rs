@@ -112,7 +112,7 @@
 //! A disabled `Button` on `WgpuApp`'s own real windowed
 //! [`crate::render::Renderer`] (`WalkOptions::supports_disabled_layers ==
 //! true`) paints its chrome into an offscreen layer, then
-//! [`crate::render::disabled_layer::DisabledLayerCompositor`] composites
+//! `render::disabled_layer::DisabledLayerCompositor` composites
 //! that whole layer over whatever the real target *already holds* — a
 //! fresh snapshot of actually-rendered pixels, taken at composite time, not
 //! `WgpuRenderCtx::current_background`. This builder, with no GPU pass to
