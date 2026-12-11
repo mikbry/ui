@@ -1374,8 +1374,10 @@ jobs:
       - run: cargo check --workspace --exclude console-showcase --exclude web-showcase --exclude native-showcase --locked
       # #347: the opt-in `game` feature (gilrs) is not part of the default
       # `--workspace` check above; verify it on the MSRV toolchain too. The
-      # lockfile pins `uuid` (gilrs's transitive dep) to 1.18.1 because
-      # uuid >= 1.29 requires Rust 1.89.
+      # lockfile pins `uuid` to 1.26.1 (the newest release that builds on
+      # 1.87; uuid >= 1.27 requires Rust 1.89). It was 1.18.1 until #665:
+      # Bevy's `bevy_asset` requires uuid >= 1.21.0, so 1.26.1 is the pin
+      # that satisfies both.
       # `gilrs` -> `libudev-sys` needs the system libudev headers + pkg-config
       # on the Linux runner; only this step builds it, so only this step
       # installs them (no default leg gains the dependency).
