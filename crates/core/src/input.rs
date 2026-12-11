@@ -31,8 +31,19 @@ pub enum Key {
 
 impl Key {
     /// Whether this key triggers activation (Enter or Space).
+    ///
+    /// `Key::Char(' ')` counts too, not only the dedicated `Key::Space`
+    /// variant (review, this round): [`Key::as_str`]/[`Key::as_str_in`]
+    /// already map both to the identical `" "` a headless component's
+    /// own `handle_key_down` keys its activation check off of — a
+    /// caller that happens to produce `Char(' ')` for a literal
+    /// spacebar press (rather than the named variant) already
+    /// activates the menu exactly like `Space` does from the
+    /// component's own point of view; `is_activation` disagreeing with
+    /// that is what let a caller relying on it (not the headless
+    /// state's own callback) silently miss the selection.
     pub fn is_activation(&self) -> bool {
-        matches!(self, Key::Enter | Key::Space)
+        matches!(self, Key::Enter | Key::Space | Key::Char(' '))
     }
 
     /// Logical string identifier used by headless components that already
@@ -174,6 +185,17 @@ mod tests {
         assert!(Key::Space.is_activation());
         assert!(!Key::Tab.is_activation());
         assert!(!Key::Char('a').is_activation());
+    }
+
+    #[test]
+    fn a_literal_space_character_is_an_activation_key_too() {
+        // Review, this round: `Key::Char(' ')` maps to the exact same
+        // `" "` string `Key::Space` does — a headless component's own
+        // `handle_key_down` can't tell them apart — so a caller relying
+        // on `is_activation()` to decide whether a key counts as a
+        // confirm must not disagree with that just because it arrived
+        // as a typed character instead of the dedicated named key.
+        assert!(Key::Char(' ').is_activation());
     }
 
     #[test]

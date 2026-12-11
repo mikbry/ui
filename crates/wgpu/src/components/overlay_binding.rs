@@ -138,18 +138,28 @@ impl OverlayBinding {
 
     /// Call after forwarding a key into the headless state closed it on
     /// its own (`confirm()`, typically, rather than a router-decided
-    /// dismissal) — pops the now-stale router entry and returns the
-    /// trigger to restore focus to. `None` when the router's topmost
-    /// entry isn't this binding's own node (it wasn't pushed, something
-    /// else is now on top, or `sync_after_route` already popped it this
-    /// same event) — nothing of this binding's is left to pop.
+    /// dismissal) — removes the now-stale router entry and returns the
+    /// trigger to restore focus to. `None` when this binding's own node
+    /// isn't on the stack at all (it wasn't pushed, or `sync_after_route`/
+    /// an earlier call here already removed it this same event) —
+    /// nothing of this binding's is left to remove.
+    ///
+    /// Removes this binding's own entry by identity
+    /// ([`InputRouter::remove_overlay_with_trigger`]), not only when
+    /// it's topmost (review, this round): a caller closing *this*
+    /// binding's headless state while a *different* overlay — opened
+    /// from a control inside it, say — is stacked above and still open
+    /// used to find this entry isn't topmost and give up, leaving it
+    /// stranded underneath. Once that other overlay later closed too,
+    /// this now-topmost-but-already-closed entry would claim every key
+    /// and pointer input with nothing visibly open to show for it. The
+    /// still-open overlay above keeps its own Tab-cycle state untouched
+    /// either way — only removing the genuinely topmost entry ever
+    /// resets that.
     pub fn sync_after_close(&self, router: &mut InputRouter) -> Option<NodeId> {
-        if router.top_modal() != Some(self.node) {
-            return None;
-        }
         router
-            .pop_overlay_with_trigger()
-            .map(|(_, trigger)| trigger.unwrap_or(self.trigger))
+            .remove_overlay_with_trigger(self.node)
+            .map(|trigger| trigger.unwrap_or(self.trigger))
     }
 
     /// Forwards `key` into an already-open `menu`, then syncs a
@@ -631,6 +641,59 @@ mod tests {
         let mut router = InputRouter::new();
         let binding = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
         assert_eq!(binding.sync_after_close(&mut router), None);
+    }
+
+    #[test]
+    fn sync_after_close_removes_a_covered_entry_without_disturbing_the_one_still_open_above_it() {
+        // Review, this round: menu B opened on top of menu A (from a
+        // control inside it, say). The host closes A's own headless
+        // state directly (not shown here — this test only covers the
+        // router side) and calls `A.sync_after_close()` — before this
+        // round, that found A wasn't the router's topmost entry (B is)
+        // and gave up, leaving A's entry stranded underneath B. Once B
+        // later closed too, A — already closed from the host's own
+        // perspective — would become topmost again and silently claim
+        // every key/pointer input with nothing visibly open to show
+        // for it.
+        let item = NodeId::from_raw(20, 0);
+        let mut router = InputRouter::new();
+        let a = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
+        let b = OverlayBinding::new(NodeId::from_raw(2, 0), NodeId::from_raw(6, 0));
+        a.open(&mut router, rect(), vec![]);
+        b.open(&mut router, rect(), vec![item]);
+        router.route_keyboard(RouterKey::Tab, true, false, &[button(20, rect())]);
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(item),
+            "B's own Tab cycle enters its one control"
+        );
+
+        assert_eq!(
+            a.sync_after_close(&mut router),
+            Some(NodeId::from_raw(5, 0)),
+            "A's own entry is removed by identity even though it isn't topmost"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(2, 0)),
+            "B must still be open and still topmost — untouched by A's own removal"
+        );
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(item),
+            "B's own Tab-cycle position must survive A's removal, since A \
+             was never the topmost entry it belongs to"
+        );
+
+        // B now closes on its own too — nothing stale from A resurfaces.
+        assert_eq!(
+            b.sync_after_close(&mut router),
+            Some(NodeId::from_raw(6, 0))
+        );
+        assert!(
+            router.top_modal().is_none(),
+            "nothing left open — A's removal didn't just hide behind B"
+        );
     }
 
     #[test]

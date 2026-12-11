@@ -297,6 +297,24 @@ impl OverlayStack {
         self.entries.pop()
     }
 
+    /// Remove the entry identified by `node`, wherever it sits in the
+    /// stack — not only when it's topmost, unlike [`OverlayStack::pop`].
+    /// `None` when no entry with this identity is on the stack at all.
+    ///
+    /// Review (#271, this round): a caller that owns its own headless
+    /// overlay state directly (not through whatever currently sits on
+    /// top) can close it on its own terms — a menu closing itself after
+    /// a selection, say — while a *different* overlay is stacked above
+    /// it. `pop` alone can never reach that entry (only the top can ever
+    /// be popped), so a caller with nothing but `pop` available was
+    /// stuck leaving a now-stale entry on the stack, underneath whatever
+    /// else was open, until that one *also* closed and exposed it —
+    /// consuming input for a headless state the host had already closed.
+    pub fn remove(&mut self, node: NodeId) -> Option<OverlayEntry> {
+        let index = self.entries.iter().position(|entry| entry.node == node)?;
+        Some(self.entries.remove(index))
+    }
+
     pub fn top(&self) -> Option<&OverlayEntry> {
         self.entries.last()
     }
@@ -1410,6 +1428,40 @@ mod tests {
         assert_eq!(
             outcome.confirmed, None,
             "Tab is not an activation key, even though it closed the menu"
+        );
+        assert_eq!(outcome.refocus, Some(node(5)));
+    }
+
+    #[test]
+    fn handle_key_reports_confirmed_for_a_literal_space_character_not_just_the_named_key() {
+        // Review, this round: `Key::Char(' ')` reaches the menu as the
+        // exact same `" "` that `Key::Space` does — `Dropdown`/`Select`'s
+        // own menu confirms on it either way — but `confirm_key`'s own
+        // `confirmed` field used to stay `None` for `Char(' ')` because
+        // `Key::is_activation()` only recognized the dedicated `Space`
+        // variant, not a typed character that happens to be one. A
+        // caller relying on the returned outcome (not the menu's own
+        // callback) to decide a selection happened silently missed it.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        menu.confirms_on = " ";
+        menu.selected = Some(2);
+        let binding = OverlayBinding::new(node(1), node(5));
+        binding.open(&mut stack, &mut menu, rect(0.0, 0.0, 10.0, 10.0), vec![]);
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Char(' '));
+        assert!(outcome.consumed);
+        assert_eq!(
+            menu.last_key.as_deref(),
+            Some(" "),
+            "the menu's own callback must still see the space"
+        );
+        assert!(!menu.is_open(), "the menu confirmed and closed on its own");
+        assert_eq!(
+            outcome.confirmed,
+            Some(2),
+            "the binding's own returned outcome must agree with the \
+             menu's callback, not silently report no selection"
         );
         assert_eq!(outcome.refocus, Some(node(5)));
     }

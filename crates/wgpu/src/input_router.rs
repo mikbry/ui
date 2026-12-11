@@ -557,6 +557,48 @@ impl InputRouter {
         Some((popped.node, popped.trigger))
     }
 
+    /// Removes the overlay entry identified by `node`, wherever it sits
+    /// in the stack — not only when it's topmost, unlike
+    /// [`InputRouter::pop_overlay_with_trigger`]. Returns its own
+    /// recorded trigger (`None` if it never tracked one, e.g. a modal).
+    /// `None` overall when no entry with this identity is on the stack.
+    ///
+    /// Review, this round: a caller closing its own headless overlay
+    /// state programmatically (`confirm()`/`close()`, not a router-
+    /// decided dismissal) needs to remove *that* entry specifically,
+    /// even when something else — a different overlay opened on top of
+    /// it — is the one that's actually topmost right now. Only touches
+    /// `trap_focus`/`boundary_crossed`/the armed pointer/`text_focus`
+    /// the same way `pop_overlay_with_trigger` does when the removed
+    /// entry was actually topmost: removing a *covered* entry must not
+    /// disturb whatever state belongs to the genuinely topmost one —
+    /// the caller's own menu closing underneath a still-open one must
+    /// not reset that one's Tab-cycle position.
+    pub fn remove_overlay_with_trigger(&mut self, node: NodeId) -> Option<Option<NodeId>> {
+        let was_top = self.modal_stack.top_node() == Some(node);
+        let removed = self.modal_stack.remove(node)?;
+        if was_top {
+            self.trap_focus = removed
+                .trigger
+                .filter(|trigger| self.modal_stack.top_owned().contains(trigger));
+            self.boundary_crossed = false;
+            if self
+                .pointer
+                .armed()
+                .is_some_and(|armed| removed.owned.contains(&armed))
+            {
+                self.pointer.cancel();
+            }
+            if self
+                .text_focus
+                .is_some_and(|focus| removed.owned.contains(&focus))
+            {
+                self.text_focus = None;
+            }
+        }
+        Some(removed.trigger)
+    }
+
     /// Pops the topmost overlay the same way [`InputRouter::pop_overlay`]
     /// does, but also queues the result onto `last_dismissed` for
     /// [`InputRouter::take_dismissed`]/[`InputRouter::take_dismissed_for`]
@@ -715,7 +757,25 @@ impl InputRouter {
     /// afterward").
     pub fn notify_focus_moved(&mut self, node: Option<NodeId>) -> Option<NodeId> {
         if self.modal_stack.focus_loss_dismisses(node) {
-            return self.dismiss_top();
+            let dismissed = self.dismiss_top();
+            // Review, this round: `dismiss_top` -> `pop_overlay_with_trigger`
+            // always restores the dismissed entry's own *trigger* onto
+            // `trap_focus` — the generically correct answer for Escape or
+            // an outside press, where nothing else says where focus
+            // actually is. A focus-loss dismissal already knows exactly
+            // where focus went — `node`, the very reason this dismissed
+            // in the first place — and when that lands on one of the
+            // now-topmost (surviving) entry's own controls, that is the
+            // real destination, not wherever the dismissed entry's own
+            // trigger happened to be. Without this, reporting focus on
+            // dialog button B dismisses a popover opened from button A,
+            // restores A as the Tab position, and the very next Tab
+            // revisits B — focus the host already told this router about.
+            if node.is_some_and(|n| self.modal_stack.top_owned().contains(&n)) {
+                self.trap_focus = node;
+                self.boundary_crossed = false;
+            }
+            return dismissed;
         }
         let top = self.modal_stack.top()?;
         if top.modal {
@@ -2894,6 +2954,40 @@ mod tests {
             Some(c),
             "must advance from B, where focus actually moved to, onto C — \
              not resume from the stale A and land back on B"
+        );
+    }
+
+    #[test]
+    fn notify_focus_moved_dismissing_a_popover_lands_on_the_real_focus_destination_not_the_triggers_old_position(
+    ) {
+        // Review, this round: a dialog with controls A and B, and a
+        // popover opened from A. Reporting that focus moved to B
+        // (`notify_focus_moved(Some(b))`) dismisses the popover (B is
+        // outside its own owned set, so this is a real focus-loss) —
+        // but `dismiss_top` -> `pop_overlay_with_trigger` always
+        // restores the dismissed entry's own *trigger* (A) onto
+        // `trap_focus`, even though focus is actually on B right now,
+        // the very reason this dismissed in the first place. The next
+        // Tab would then revisit B (advancing from the stale A) instead
+        // of moving past it.
+        let a = NodeId::from_raw(10, 0);
+        let b = NodeId::from_raw(11, 0);
+        let popover = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_modal(NodeId::from_raw(1, 0), dialog_panel_rect(), vec![a, b]);
+        router.push_overlay_with_trigger(popover, popover_rect(), vec![], DismissOn::popover(), a);
+
+        assert_eq!(
+            router.notify_focus_moved(Some(b)),
+            Some(popover),
+            "focus moving to B, outside the popover's own owned set, \
+             dismisses it"
+        );
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(b),
+            "must land on B, where focus actually went, not A — the \
+             dismissed popover's own trigger"
         );
     }
 
