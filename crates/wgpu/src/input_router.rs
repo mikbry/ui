@@ -280,6 +280,20 @@ pub struct InputRouter {
     /// always starts its own cycle from scratch rather than resuming
     /// wherever a now-closed or now-covered dialog left off.
     trap_focus: Option<NodeId>,
+    /// Whether Tab has already carried focus out past the topmost
+    /// non-modal entry's own boundary (crossed past the first/last
+    /// control, or found nothing focusable at all) since that entry last
+    /// (re)gained focus. Distinct from `trap_focus == None`, which means
+    /// "never entered yet" — without this, the very next Tab press reads
+    /// that same `None` and re-enters from scratch (there being nothing
+    /// else to tell "about to enter for the first time" apart from "just
+    /// left, and the host's own native traversal should keep going"),
+    /// ping-ponging in and out of an entry that never asked to trap
+    /// anything. Only ever set for a non-modal entry — `decide_tab_press`
+    /// only reaches the branches that set it when `!modal` — and reset
+    /// everywhere `trap_focus` itself resets, so a fresh (re)topmost
+    /// entry always starts assuming neither.
+    boundary_crossed: bool,
     /// Latched from the most recent `WindowEvent::ModifiersChanged`.
     /// Decides Tab's direction: forward when `false`, backward
     /// (Shift+Tab) when `true`.
@@ -415,6 +429,7 @@ impl InputRouter {
             trigger,
         });
         self.trap_focus = None;
+        self.boundary_crossed = false;
     }
 
     /// Update the topmost open modal's own `panel_rect` in place — e.g. a
@@ -478,6 +493,7 @@ impl InputRouter {
         self.trap_focus = popped
             .trigger
             .filter(|trigger| self.modal_stack.top_owned().contains(trigger));
+        self.boundary_crossed = false;
         if self
             .pointer
             .armed()
@@ -1126,6 +1142,17 @@ impl InputRouter {
     fn decide_tab_press(&mut self, hit_entries: &[HitTestEntry]) -> Option<bool> {
         loop {
             let modal = self.modal_stack.top()?.modal;
+            if !modal && self.boundary_crossed {
+                // Already left this entry's own Tab cycle on an earlier
+                // press — the host's native traversal owns every Tab
+                // from here until a push or a pop resets this, not
+                // another trip through the entering logic below, which
+                // would otherwise read `trap_focus == None` as "never
+                // entered" and jump straight back in (review P2#1: a
+                // persistent, non-modal, opted-out entry re-capturing
+                // focus the moment Tab leaves it).
+                return Some(self.modal_stack.has_modal());
+            }
             // A non-modal entry that opted *out* of focus-loss dismissal
             // (`DismissOn::none()` — currently no production caller, but
             // part of the contract `decide_tab_press`'s own doc above
@@ -1159,6 +1186,7 @@ impl InputRouter {
                 }
                 if !focus_loss_dismisses {
                     self.trap_focus = None;
+                    self.boundary_crossed = true;
                     if self.modal_stack.has_modal() {
                         // A modal is stacked somewhere beneath this
                         // entry — letting Tab leak past *this* entry
@@ -1229,6 +1257,7 @@ impl InputRouter {
                         // (including respecting a modal stacked
                         // beneath).
                         self.trap_focus = None;
+                        self.boundary_crossed = true;
                         if self.modal_stack.has_modal() {
                             return Some(true);
                         }
@@ -3278,6 +3307,74 @@ mod tests {
         );
         assert_eq!(router.top_modal(), Some(NodeId::from_raw(1, 0)));
         assert_eq!(router.take_dismissed(), None);
+    }
+
+    #[test]
+    fn tab_does_not_recapture_focus_on_a_persistent_opted_out_overlay_once_it_has_left() {
+        // Review P2#1: with `trap_focus` alone resetting to `None` on
+        // exit, the *next* Tab couldn't tell "crossed the boundary and
+        // left" apart from "never entered yet" — both read as `None` —
+        // so it re-entered from scratch instead of letting focus keep
+        // moving outward. Three presses, one owned control: enter,
+        // leave, and a third that must not re-enter.
+        let entries = [button_at(
+            10,
+            Rect::new(Point::new(220.0, 220.0), Size::new(40.0, 20.0)),
+        )];
+        let mut router = InputRouter::new();
+        router.push_overlay(
+            NodeId::from_raw(1, 0),
+            popover_rect(),
+            vec![NodeId::from_raw(10, 0)],
+            DismissOn::none(),
+        );
+
+        router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert_eq!(
+            router.trapped_focus_node(),
+            Some(NodeId::from_raw(10, 0)),
+            "first Tab enters the only control"
+        );
+
+        let leaving = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert!(
+            !leaving.routed.is_consumed(),
+            "second Tab crosses the boundary and leaves"
+        );
+        assert_eq!(router.trapped_focus_node(), None);
+
+        let after_leaving = router.route_key_with_hits(
+            PhysicalKey::Code(KeyCode::Tab),
+            ElementState::Pressed,
+            false,
+            &entries,
+        );
+        assert!(
+            !after_leaving.routed.is_consumed(),
+            "third Tab must keep letting focus move outward, not jump back \
+             into the control it just left"
+        );
+        assert_eq!(
+            router.trapped_focus_node(),
+            None,
+            "must not have silently re-entered the overlay"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(NodeId::from_raw(1, 0)),
+            "still open — it only ever opted out of dismissal, not of \
+             staying on the stack"
+        );
     }
 
     #[test]

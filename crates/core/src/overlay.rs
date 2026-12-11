@@ -588,7 +588,18 @@ impl OverlayBinding {
             // window focus loss, not a targeted dismissal of one
             // specific entry, so it's this entry's own `focus_loss` flag
             // that decides, same predicate `route_focus_lost` uses.
-            if stack.focus_loss_dismisses(None) {
+            // Gated on `!modal` first, though (review P2#2):
+            // [`OverlayEntry::modal`] and `dismiss.focus_loss` are
+            // independent fields — a modal that also opted into
+            // focus-loss dismissal is a real, documented combination
+            // ("a modal may dismiss on actual window blur while still
+            // trapping Tab"), and *actual* window blur is not what Tab
+            // moving focus internally is. A modal's own Tab trap must
+            // win regardless of its focus-loss flag; only a non-modal
+            // entry ever reads that flag to decide whether this Tab
+            // dismisses it.
+            let modal = stack.top().is_some_and(|entry| entry.modal);
+            if !modal && stack.focus_loss_dismisses(None) {
                 let refocus = stack.pop().and_then(|entry| entry.trigger);
                 menu.close();
                 // Deliberately NOT consumed, unlike every other key this
@@ -1119,6 +1130,46 @@ mod tests {
         );
         assert!(menu.is_open(), "the entry itself still doesn't dismiss");
         assert_eq!(stack.len(), 2, "nothing was popped");
+    }
+
+    #[test]
+    fn handle_key_tab_does_not_dismiss_a_modal_that_also_opted_into_focus_loss_dismissal() {
+        // Review P2#2: `modal` and `dismiss.focus_loss` are independent
+        // fields on `OverlayEntry` (see
+        // `modal_flag_is_independent_of_dismiss_on` above) — a modal
+        // that also opted into focus-loss dismissal is a real,
+        // documented combination (its own Tab trap still wins; only an
+        // *actual* window-blur focus loss, outside this method
+        // entirely, is what that flag is for). `focus_loss_dismisses`
+        // alone can't tell Tab-moving-focus-internally apart from
+        // that, so `handle_key`'s Tab branch must check `modal` first
+        // rather than trusting the flag on its own.
+        let mut stack = OverlayStack::new();
+        let mut menu = fake_menu();
+        menu.open();
+        stack.push(OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 10.0, 10.0),
+            owned: vec![],
+            dismiss: DismissOn {
+                escape: true,
+                outside_press: true,
+                focus_loss: true,
+            },
+            modal: true,
+            trigger: Some(node(5)),
+        });
+        let binding = OverlayBinding::new(node(1), node(5));
+
+        let outcome = binding.handle_key(&mut stack, &mut menu, Key::Tab);
+        assert!(
+            outcome.consumed,
+            "modal traps Tab regardless of its own focus-loss flag — that \
+             flag is for actual window blur, not Tab moving focus internally"
+        );
+        assert_eq!(outcome.refocus, None);
+        assert!(menu.is_open(), "must not have dismissed");
+        assert_eq!(stack.len(), 1, "nothing was popped");
     }
 
     #[test]
