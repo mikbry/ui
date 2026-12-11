@@ -568,12 +568,24 @@ impl InputRouter {
     /// decided dismissal) needs to remove *that* entry specifically,
     /// even when something else — a different overlay opened on top of
     /// it — is the one that's actually topmost right now. Only touches
-    /// `trap_focus`/`boundary_crossed`/the armed pointer/`text_focus`
-    /// the same way `pop_overlay_with_trigger` does when the removed
-    /// entry was actually topmost: removing a *covered* entry must not
-    /// disturb whatever state belongs to the genuinely topmost one —
+    /// `trap_focus`/`boundary_crossed` the same way
+    /// `pop_overlay_with_trigger` does when the removed entry was
+    /// actually topmost: removing a *covered* entry must not disturb
+    /// whatever Tab-cycle state belongs to the genuinely topmost one —
     /// the caller's own menu closing underneath a still-open one must
-    /// not reset that one's Tab-cycle position.
+    /// not reset that one's Tab position.
+    ///
+    /// The armed pointer and `text_focus` are checked unconditionally,
+    /// though (review, this round): either can still belong to a now-
+    /// *covered* entry's own control — whichever was topmost when the
+    /// press/focus happened, before something else was pushed on top of
+    /// it — not only to whatever's topmost right now. Gating those the
+    /// same way `trap_focus` is above left a text field removed along
+    /// with its own (covered) entry still claiming every key, since
+    /// neither its own removal (not topmost, so skipped) nor whatever
+    /// was covering it closing later (checks only *its own* `owned` set)
+    /// ever noticed the claim belonged to a container that was already
+    /// gone.
     pub fn remove_overlay_with_trigger(&mut self, node: NodeId) -> Option<Option<NodeId>> {
         let was_top = self.modal_stack.top_node() == Some(node);
         let removed = self.modal_stack.remove(node)?;
@@ -582,19 +594,19 @@ impl InputRouter {
                 .trigger
                 .filter(|trigger| self.modal_stack.top_owned().contains(trigger));
             self.boundary_crossed = false;
-            if self
-                .pointer
-                .armed()
-                .is_some_and(|armed| removed.owned.contains(&armed))
-            {
-                self.pointer.cancel();
-            }
-            if self
-                .text_focus
-                .is_some_and(|focus| removed.owned.contains(&focus))
-            {
-                self.text_focus = None;
-            }
+        }
+        if self
+            .pointer
+            .armed()
+            .is_some_and(|armed| removed.owned.contains(&armed))
+        {
+            self.pointer.cancel();
+        }
+        if self
+            .text_focus
+            .is_some_and(|focus| removed.owned.contains(&focus))
+        {
+            self.text_focus = None;
         }
         Some(removed.trigger)
     }
@@ -775,6 +787,20 @@ impl InputRouter {
                 self.trap_focus = node;
                 self.boundary_crossed = false;
             }
+            // Review, this round: `trap_focus` above is only this
+            // router's own internal Tab-cycle bookkeeping — the entry
+            // `dismiss_top` just popped is already queued onto
+            // `last_dismissed` carrying *its own* naive trigger (A), so
+            // a bound `OverlayBinding::sync_after_route` would still
+            // tell the host to refocus A even though focus is already
+            // on B. `canonicalize_cascade_dismissal_triggers` already
+            // knows how to reconcile every queued entry against
+            // `trap_focus` once it's settled (`route_focus_lost` calls
+            // it the same way, once, after its own dismissal loop) —
+            // reusing it here keeps every caller of `take_dismissed`/
+            // `take_dismissed_for`/`sync_after_route` in agreement with
+            // what `trapped_focus_node()` itself would now report.
+            self.canonicalize_cascade_dismissal_triggers();
             return dismissed;
         }
         let top = self.modal_stack.top()?;
@@ -2989,6 +3015,21 @@ mod tests {
             "must land on B, where focus actually went, not A — the \
              dismissed popover's own trigger"
         );
+        // Review, this round: `trapped_focus_node` agreeing with B is
+        // only half the contract — a bound `OverlayBinding::
+        // sync_after_route` reads `take_dismissed_for`, not
+        // `trapped_focus_node`, to decide where to refocus the host.
+        // That queue entry was pushed by `dismiss_top` carrying the
+        // popover's own naive trigger (A) before `trap_focus` above was
+        // ever corrected, so without `canonicalize_cascade_dismissal_
+        // triggers` reconciling it too, the binding would still tell
+        // the host to refocus A.
+        assert_eq!(
+            router.take_dismissed_for(popover),
+            Some(Some(b)),
+            "a bound OverlayBinding::sync_after_route must also \
+             refocus B, not resurrect the popover's own stale trigger A"
+        );
     }
 
     // ---- focus-loss dismissal must actually be wired to a real focus
@@ -3509,6 +3550,55 @@ mod tests {
             !second.routed.is_consumed(),
             "a stale text-focus claim on a now-gone control must not swallow \
              the Tab that should fall through to native traversal"
+        );
+    }
+
+    #[test]
+    fn remove_overlay_with_trigger_releases_a_covered_entrys_own_text_focus_claim() {
+        // Review, this round: a text field inside a *parent* overlay
+        // holds `text_focus` (a combobox's own filter input, say), then
+        // a *child* overlay opens on top of it, covering it. Removing
+        // the parent directly by identity (`OverlayBinding::
+        // sync_after_close`, closing it programmatically while the
+        // child stays open) used to only release `text_focus`/the armed
+        // pointer when the removed entry was topmost — gating that the
+        // same way `trap_focus` is correctly gated left the parent's
+        // own text field still claiming every key even once the child
+        // covering it later closed too: the parent's own removal
+        // skipped the check (not topmost), and the child's own removal
+        // only ever checks *its own* `owned` set, never the parent's.
+        let text_field = NodeId::from_raw(10, 0);
+        let parent = NodeId::from_raw(1, 0);
+        let child = NodeId::from_raw(2, 0);
+        let mut router = InputRouter::new();
+        router.push_overlay_with_trigger(
+            parent,
+            popover_rect(),
+            vec![text_field],
+            DismissOn::popover(),
+            NodeId::from_raw(99, 0),
+        );
+        router.focus_text(text_field);
+        router.push_overlay_with_trigger(
+            child,
+            popover_rect(),
+            vec![],
+            DismissOn::popover(),
+            NodeId::from_raw(98, 0),
+        );
+        assert_eq!(router.top_modal(), Some(child), "child covers parent");
+
+        router.remove_overlay_with_trigger(parent);
+
+        assert!(
+            !router.is_text_focused(),
+            "the parent's own text-focus claim must be released even \
+             though it wasn't the topmost entry when it was removed"
+        );
+        assert_eq!(
+            router.top_modal(),
+            Some(child),
+            "the still-open child above it must be untouched"
         );
     }
 

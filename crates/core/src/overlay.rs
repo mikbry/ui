@@ -312,7 +312,28 @@ impl OverlayStack {
     /// consuming input for a headless state the host had already closed.
     pub fn remove(&mut self, node: NodeId) -> Option<OverlayEntry> {
         let index = self.entries.iter().position(|entry| entry.node == node)?;
-        Some(self.entries.remove(index))
+        let removed = self.entries.remove(index);
+        // Review, this round: a surviving entry can have been opened
+        // from a control that belonged to the one just removed — a
+        // submenu opened from a parent menu's own item, say, with the
+        // parent then closed directly (by identity, not by popping)
+        // while the submenu is still open on top of it. That item is
+        // gone along with its own container; leaving the submenu's
+        // `trigger` pointing at it would return a vanished control as
+        // the focus destination whenever the submenu itself later
+        // dismisses. `None` here means the same thing it already does
+        // everywhere else a trigger can't be trusted (`RouteDismissal::
+        // refocus`, `canonicalize_cascade_dismissal_triggers`): nowhere
+        // valid to land focus, not "ask something else instead".
+        for entry in &mut self.entries {
+            if entry
+                .trigger
+                .is_some_and(|trigger| removed.owned.contains(&trigger))
+            {
+                entry.trigger = None;
+            }
+        }
+        Some(removed)
     }
 
     pub fn top(&self) -> Option<&OverlayEntry> {
@@ -1046,6 +1067,46 @@ mod tests {
         });
         let popped = stack.pop().expect("entry was pushed");
         assert_eq!(popped.trigger, Some(node(42)));
+    }
+
+    #[test]
+    fn remove_clears_a_surviving_entrys_trigger_when_it_pointed_into_the_removed_one() {
+        // Review, this round: a submenu (node 2) opened from its own
+        // parent menu's item (node 20), which belongs to the parent
+        // (node 1). Removing the parent directly, by identity, while
+        // the submenu is still open above it used to leave the
+        // submenu's own `trigger` pointing at node 20 — gone along with
+        // its own container. Dismissing the submenu afterward would
+        // then hand the host a vanished control to refocus. `trigger`
+        // must fall back to `None`, the same "nowhere valid to land
+        // focus" answer used everywhere else a trigger can't be
+        // trusted, not a dangling reference.
+        let item = node(20);
+        let mut stack = OverlayStack::new();
+        stack.push(OverlayEntry {
+            node: node(1),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![item],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: None,
+        });
+        stack.push(OverlayEntry {
+            node: node(2),
+            rect: rect(0.0, 0.0, 80.0, 40.0),
+            owned: vec![],
+            dismiss: DismissOn::popover(),
+            modal: false,
+            trigger: Some(item),
+        });
+
+        let removed = stack.remove(node(1)).expect("parent was on the stack");
+        assert_eq!(removed.node, node(1));
+        assert_eq!(
+            stack.top().map(|entry| entry.trigger),
+            Some(None),
+            "the submenu's own trigger must not survive its container's removal"
+        );
     }
 
     #[test]
