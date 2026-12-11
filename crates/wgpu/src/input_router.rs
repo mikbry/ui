@@ -504,6 +504,51 @@ impl InputRouter {
         popped.map(|(node, _trigger)| node)
     }
 
+    /// Call once a cascade of `dismiss_top()` calls (`decide_tab_press`'s
+    /// own loop, or `route_focus_lost`'s) has run its course within a
+    /// single event — every exit path, not only the one where the whole
+    /// stack ends up empty (see below for why). Each entry this cascade
+    /// just queued onto `last_dismissed` still carries *its own* trigger
+    /// — but an inner entry's trigger can itself be a control that only
+    /// existed inside an *outer* entry dismissed in the very same cascade
+    /// (a submenu opened from a menu item, when the whole menu chain
+    /// closes on one Tab press). That inner trigger is gone along with
+    /// its own container, so whichever
+    /// [`crate::components::OverlayBinding`]'s `sync_after_route` call
+    /// happens to claim it would tell its own host to refocus a vanished
+    /// control — and *which* binding's call "wins" as the host's final
+    /// focus state would depend on binding sync order, not on anything
+    /// the router itself decided.
+    ///
+    /// The one entry dismissed *last* in the cascade — pushed onto
+    /// `last_dismissed` last — is the outermost of the ones that closed:
+    /// its trigger lives either on the page or inside whatever survived
+    /// underneath, never inside anything this same cascade also closed,
+    /// so it's the one answer every closed entry can safely agree on.
+    /// Every entry dismissed this event is overwritten to that single
+    /// destination, so a host's `sync_after_route` calls converge
+    /// regardless of which one it happens to call first. A no-op for a
+    /// single dismissal (the "last" entry is its own only entry).
+    ///
+    /// Unconditional, including when the cascade stopped partway with
+    /// something now focusable underneath (`trapped_focus_node()` is
+    /// `Some(_)`): a dialog with nothing *yet* hit-testably focusable can
+    /// still end that call with the trap reset to `None` (the
+    /// `focusable.is_empty()` branch above), leaving the stack non-empty
+    /// but every dismissed entry's own trigger just as order-dependent as
+    /// the empties-the-stack case — "the stack is non-empty" is *not* a
+    /// safe stand-in for "nothing here needs resolving". Harmless to call
+    /// when `trapped_focus_node()` *is* `Some(_)`: `sync_after_route`
+    /// prefers that over the trigger it rewrites here, so the rewrite is
+    /// simply never observed.
+    fn canonicalize_cascade_dismissal_triggers(&mut self) {
+        if let Some(&(_, final_trigger)) = self.last_dismissed.last() {
+            for (_, trigger) in &mut self.last_dismissed {
+                *trigger = final_trigger;
+            }
+        }
+    }
+
     /// Takes (clearing) the node and its trigger from the oldest not-yet-
     /// claimed internal dismissal — see `last_dismissed`'s doc. `None` when
     /// nothing was dismissed since the last call, or the dismissed entry
@@ -516,7 +561,13 @@ impl InputRouter {
     /// entries); this drains them oldest-first, one call at a time — a
     /// caller juggling several overlay nodes by identity wants
     /// [`InputRouter::take_dismissed_for`] instead, so draining one
-    /// binding's entry doesn't also consume another's.
+    /// binding's entry doesn't also consume another's. Either way, when
+    /// a cascade queued more than one, every entry's own trigger here has
+    /// already been rewritten to the one destination the whole cascade
+    /// actually resolved to
+    /// (`InputRouter::canonicalize_cascade_dismissal_triggers`), not
+    /// whatever each entry's own trigger happened to be before it was
+    /// dismissed.
     pub fn take_dismissed(&mut self) -> Option<(NodeId, Option<NodeId>)> {
         if self.last_dismissed.is_empty() {
             None
@@ -768,6 +819,7 @@ impl InputRouter {
         self.pointer.cancel();
         self.gesture_owned = false;
         while self.notify_focus_moved(None).is_some() {}
+        self.canonicalize_cascade_dismissal_triggers();
         RouteOutcome::ignored()
     }
 
@@ -979,7 +1031,16 @@ impl InputRouter {
         }
 
         if *key == RouterKey::Tab {
-            if let Some(consumed) = self.decide_tab_press(hit_entries) {
+            let result = self.decide_tab_press(hit_entries);
+            // Every exit path through `decide_tab_press` — stack emptied,
+            // or stopped partway with nothing (yet) focusable at the
+            // entry it stopped on — can have dismissed more than one
+            // entry in this single call; see
+            // `canonicalize_cascade_dismissal_triggers`'s own doc for why
+            // every exit needs this, not just the one that empties the
+            // stack outright.
+            self.canonicalize_cascade_dismissal_triggers();
+            if let Some(consumed) = result {
                 return Routed::from_consumed(consumed);
             }
         }
@@ -2776,7 +2837,10 @@ mod tests {
                 shift: false,
                 expect_top: None,
                 expect_trap: None,
-                expect_refocus: vec![Some(a), Some(t)],
+                // Both converge on `lower`'s own trigger (a) — the one
+                // dismissed last in the cascade — not each its own; see
+                // `canonicalize_cascade_dismissal_triggers`'s own doc.
+                expect_refocus: vec![Some(a), Some(a)],
                 expect_consumed: Some(false),
             },
             Case {
@@ -2785,7 +2849,7 @@ mod tests {
                 shift: true,
                 expect_top: None,
                 expect_trap: None,
-                expect_refocus: vec![Some(a), Some(t)],
+                expect_refocus: vec![Some(a), Some(a)],
                 expect_consumed: Some(false),
             },
             Case {

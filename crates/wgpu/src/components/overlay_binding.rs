@@ -76,9 +76,18 @@ impl OverlayBinding {
     /// *different* `OverlayBinding`; this must not drain or answer for
     /// some other binding's own queued entry, or that binding's own later
     /// call here would wrongly see nothing even though its own entry
-    /// really was dismissed. [`InputRouter`]'s own queue still bounds
-    /// staleness (cleared every event a caller doesn't claim from), so a
-    /// skipped sync still can't resurface several events later.
+    /// really was dismissed. When a cascade like that dismisses more than
+    /// one entry, every one of them reports the *same* returned node
+    /// regardless of which binding's own call claims it first — the
+    /// router already resolved this to one shared destination before any
+    /// binding gets to ask
+    /// (`InputRouter::canonicalize_cascade_dismissal_triggers`), since an
+    /// inner entry's own naive trigger can itself be a control that only
+    /// existed inside an outer entry dismissed in the very same cascade,
+    /// and so is just as gone.
+    /// [`InputRouter`]'s own queue still bounds staleness (cleared every
+    /// event a caller doesn't claim from), so a skipped sync still can't
+    /// resurface several events later.
     pub fn sync_after_route(&self, router: &mut InputRouter) -> Option<NodeId> {
         let trigger = router.take_dismissed_for(self.node)?;
         // A Tab press that dismisses this entry can, in the very same
@@ -271,6 +280,17 @@ mod tests {
         // both in `decide_tab_press`'s own cascade loop; the old
         // single-slot `last_dismissed` kept only the last hop, so
         // `lower`'s own menu would never learn it was dismissed.
+        //
+        // Both report `lower`'s own trigger (5), not each its own: for
+        // `upper` to have been stacked on `lower` at all without an
+        // intervening dismissal, its trigger must have been reached
+        // through `lower`'s own open content — the only way to activate
+        // it without first closing `lower` — so once this one Tab press
+        // closes both, `upper`'s own trigger (6) is gone right along with
+        // it. `canonicalize_cascade_dismissal_triggers` is what makes
+        // both bindings converge on the one surviving destination
+        // (`lower`'s, since it's dismissed last) regardless of which one
+        // a host happens to sync first — see its own doc.
         let mut router = InputRouter::new();
         let lower = OverlayBinding::new(NodeId::from_raw(1, 0), NodeId::from_raw(5, 0));
         let upper = OverlayBinding::new(NodeId::from_raw(2, 0), NodeId::from_raw(6, 0));
@@ -285,8 +305,9 @@ mod tests {
 
         assert_eq!(
             upper.sync_after_route(&mut router),
-            Some(NodeId::from_raw(6, 0)),
-            "upper was dismissed first in the cascade"
+            Some(NodeId::from_raw(5, 0)),
+            "upper was dismissed first in the cascade, but lower's trigger \
+             survives the whole thing closing, not upper's own"
         );
         assert_eq!(
             lower.sync_after_route(&mut router),
@@ -335,6 +356,150 @@ mod tests {
              completed landing (B), not the stale trigger (T) the \
              popover was opened from"
         );
+    }
+
+    #[test]
+    fn sync_after_route_converges_on_the_outermost_trigger_when_a_tab_cascade_empties_nested_popovers_regardless_of_sync_order(
+    ) {
+        // A page-level trigger `a` opens popover `parent`; a control `b`
+        // *inside* `parent`'s own content opens popover `child`, nested on
+        // top of it. Neither has anything Tab-focusable of its own, so one
+        // Tab press cascades through both and empties the whole stack —
+        // `child` first (it's topmost), then `parent`. `b` itself no
+        // longer exists once `parent` is also gone, so `child`'s own
+        // naive answer (refocus `b`) is stale the instant `parent` closes
+        // too; the only destination that's still alive is `a`, the one
+        // trigger that predates the whole chain.
+        //
+        // A host doesn't control which binding's `sync_after_route` it
+        // calls first — it owns both bindings and iterates them however
+        // its own tree happens to order them — so both orders must agree
+        // on `a`.
+        let a = NodeId::from_raw(10, 0);
+        let b = NodeId::from_raw(11, 0);
+
+        for parent_synced_first in [true, false] {
+            let mut router = InputRouter::new();
+            let parent = OverlayBinding::new(NodeId::from_raw(1, 0), a);
+            parent.open(&mut router, rect(), vec![]);
+            let child = OverlayBinding::new(NodeId::from_raw(2, 0), b);
+            child.open(&mut router, rect(), vec![]);
+
+            router.route_keyboard(RouterKey::Tab, true, false, &[]);
+            assert!(router.top_modal().is_none(), "the whole stack must empty");
+
+            let (first, second) = if parent_synced_first {
+                (&parent, &child)
+            } else {
+                (&child, &parent)
+            };
+            assert_eq!(
+                first.sync_after_route(&mut router),
+                Some(a),
+                "parent_synced_first={parent_synced_first}: first sync_after_route call"
+            );
+            assert_eq!(
+                second.sync_after_route(&mut router),
+                Some(a),
+                "parent_synced_first={parent_synced_first}: second sync_after_route call \
+                 must agree with the first, not fall back to its own now-dead trigger"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_after_route_converges_on_the_outermost_trigger_when_focus_loss_empties_nested_popovers_regardless_of_sync_order(
+    ) {
+        // Same scenario as the Tab-cascade version above, but the whole
+        // window losing focus is the other path that can dismiss more
+        // than one stacked entry in a single event
+        // (`InputRouter::route_focus_lost`'s own cascading loop).
+        let a = NodeId::from_raw(10, 0);
+        let b = NodeId::from_raw(11, 0);
+
+        for parent_synced_first in [true, false] {
+            let mut router = InputRouter::new();
+            let parent = OverlayBinding::new(NodeId::from_raw(1, 0), a);
+            parent.open(&mut router, rect(), vec![]);
+            let child = OverlayBinding::new(NodeId::from_raw(2, 0), b);
+            child.open(&mut router, rect(), vec![]);
+
+            router.route_focus_lost();
+            assert!(router.top_modal().is_none(), "the whole stack must empty");
+
+            let (first, second) = if parent_synced_first {
+                (&parent, &child)
+            } else {
+                (&child, &parent)
+            };
+            assert_eq!(
+                first.sync_after_route(&mut router),
+                Some(a),
+                "parent_synced_first={parent_synced_first}: first sync_after_route call"
+            );
+            assert_eq!(
+                second.sync_after_route(&mut router),
+                Some(a),
+                "parent_synced_first={parent_synced_first}: second sync_after_route call \
+                 must agree with the first, not fall back to its own now-dead trigger"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_after_route_converges_on_the_surviving_trigger_when_a_tab_cascade_stops_at_a_dialog_with_nothing_yet_focusable(
+    ) {
+        // Same hazard as the two tests above, but the cascade doesn't
+        // empty the whole stack this time — it stops at a dialog `m`
+        // (owning `x`) once `p1`'s own trigger (`x`) is restored onto
+        // it. With no real hit-testable entries this press, `m`'s own
+        // "nothing focusable yet" branch resets `trapped_focus_node()`
+        // back to `None` anyway (`decide_tab_press`'s
+        // `focusable.is_empty() && modal` arm) — so the stack ends up
+        // non-empty, but `p1`/`p2`'s own naive triggers are just as
+        // order-dependent as the whole-stack-empties case:
+        // `canonicalize_cascade_dismissal_triggers` must run on *every*
+        // exit from `decide_tab_press`, not only the one where the stack
+        // ends up empty.
+        let x = NodeId::from_raw(10, 0);
+        let b = NodeId::from_raw(11, 0);
+
+        for p1_synced_first in [true, false] {
+            let mut router = InputRouter::new();
+            router.push_modal(NodeId::from_raw(1, 0), rect(), vec![x]);
+            let p1 = OverlayBinding::new(NodeId::from_raw(2, 0), x);
+            p1.open(&mut router, rect(), vec![]);
+            let p2 = OverlayBinding::new(NodeId::from_raw(3, 0), b);
+            p2.open(&mut router, rect(), vec![]);
+
+            router.route_keyboard(RouterKey::Tab, true, false, &[]);
+            assert_eq!(
+                router.top_modal(),
+                Some(NodeId::from_raw(1, 0)),
+                "the dialog must survive"
+            );
+            assert_eq!(
+                router.trapped_focus_node(),
+                None,
+                "nothing hit-testable this press"
+            );
+
+            let (first, second) = if p1_synced_first {
+                (&p1, &p2)
+            } else {
+                (&p2, &p1)
+            };
+            assert_eq!(
+                first.sync_after_route(&mut router),
+                Some(x),
+                "p1_synced_first={p1_synced_first}: first sync_after_route call"
+            );
+            assert_eq!(
+                second.sync_after_route(&mut router),
+                Some(x),
+                "p1_synced_first={p1_synced_first}: second sync_after_route call must agree"
+            );
+        }
     }
 
     #[test]
