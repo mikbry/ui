@@ -8,7 +8,9 @@
 
 use mikui_core::components::AlertDialog;
 use mikui_core::components::Button;
+use mikui_core::components::ContextMenu;
 use mikui_core::components::Mikui as CoreMikui;
+use mikui_core::components::TextField;
 use mikui_runtime::{AppTree, NodeId};
 use mikui_web::render::{render_tree, WebRendererRegistry};
 use mikui_web::utils::document;
@@ -95,6 +97,114 @@ fn mount_alert_dialog_with_sibling_button(
         .expect("sibling is an HtmlButtonElement");
 
     (trigger, sibling_button, tree_rc)
+}
+
+/// Same as [`mount_alert_dialog`], plus a sibling `TextField` mounted
+/// right after it — review (PR #672 round 3): a real `<input>` grabs
+/// DOM focus on `mousedown` itself, as part of the browser's own
+/// default action for that event, before the matching `click` ever
+/// fires. [`mount_alert_dialog_with_sibling_button`]'s own `Button`
+/// sibling can't exercise that: a `<button>`'s own focus-on-press
+/// timing varies by browser, but an `<input>`'s doesn't — every
+/// browser focuses it on `mousedown`, which is exactly the gap the
+/// capture-phase `click` swallow alone couldn't close.
+fn mount_alert_dialog_with_sibling_text_field(
+    dialog: AlertDialog,
+    sibling: TextField,
+) -> (
+    web_sys::HtmlButtonElement,
+    web_sys::HtmlInputElement,
+    Rc<RefCell<AppTree>>,
+) {
+    let core = CoreMikui::new().child(dialog).child(sibling);
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let trigger = wrapper
+        .query_selector("button.alert-dialog-trigger")
+        .expect("query_selector")
+        .expect("a trigger button")
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .expect("trigger is an HtmlButtonElement");
+    let sibling_input = wrapper
+        .query_selector("input")
+        .expect("query_selector")
+        .expect("the sibling TextField's own <input>")
+        .dyn_into::<web_sys::HtmlInputElement>()
+        .expect("sibling is an HtmlInputElement");
+
+    (trigger, sibling_input, tree_rc)
+}
+
+/// Same as [`mount_alert_dialog`], plus a sibling `ContextMenu` mounted
+/// right after it — review (PR #672 round 3 adversarial self-review):
+/// a right-click opens a `ContextMenu` via its own `"contextmenu"`
+/// listener, a *separate* event from `mousedown`/`click` that neither
+/// of this module's other two capture-phase swallows ever sees.
+fn mount_alert_dialog_with_sibling_context_menu(
+    dialog: AlertDialog,
+    sibling: ContextMenu,
+) -> (
+    web_sys::HtmlButtonElement,
+    web_sys::HtmlButtonElement,
+    NodeId,
+    Rc<RefCell<AppTree>>,
+) {
+    let core = CoreMikui::new().child(dialog).child(sibling);
+    let (tree, _unused_registry) = core.into_parts();
+    let tree_rc = Rc::new(RefCell::new(tree));
+
+    let doc = document();
+    let registry = WebRendererRegistry::with_defaults();
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+    doc.body()
+        .expect("document body")
+        .append_child(&wrapper)
+        .expect("append wrapper");
+
+    let trigger = wrapper
+        .query_selector("button.alert-dialog-trigger")
+        .expect("query_selector")
+        .expect("a trigger button")
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .expect("trigger is an HtmlButtonElement");
+    let context_menu_trigger = wrapper
+        .query_selector("button.context-menu-trigger")
+        .expect("query_selector")
+        .expect("the sibling ContextMenu's own trigger button")
+        .dyn_into::<web_sys::HtmlButtonElement>()
+        .expect("sibling is an HtmlButtonElement");
+    let context_menu_trigger_id = {
+        let tree_ref = tree_rc.borrow();
+        let root = tree_ref.root();
+        // Mirrors `trigger_node_id`'s own doc: the sibling `ContextMenu`
+        // (root's second child) wraps itself in an outer `View` the
+        // same way `AlertDialog` does — its trigger is that wrapper's
+        // own first child, not the wrapper itself.
+        let context_menu_wrapper_id = tree_ref.get(root).unwrap().children[1];
+        tree_ref.get(context_menu_wrapper_id).unwrap().children[0]
+    };
+
+    (
+        trigger,
+        context_menu_trigger,
+        context_menu_trigger_id,
+        tree_rc,
+    )
 }
 
 /// The trigger's own `NodeId` — `tree`'s root's only child is the
@@ -282,6 +392,11 @@ fn clicking_action_fires_on_action_and_closes_it() {
         &tree.borrow(),
         trigger_id
     ));
+    assert!(
+        trigger.is_same_node(document().active_element().as_deref()),
+        "review (PR #672 round 3): closing via Action must restore focus \
+         to the trigger, same as Escape's own keydown handler already does"
+    );
 }
 
 #[wasm_bindgen_test]
@@ -297,6 +412,11 @@ fn clicking_cancel_closes_it_even_with_no_caller_supplied_handler() {
         &tree.borrow(),
         trigger_id
     ));
+    assert!(
+        trigger.is_same_node(document().active_element().as_deref()),
+        "review (PR #672 round 3): closing via Cancel must restore focus \
+         to the trigger too, same as Action's own equivalent test"
+    );
 }
 
 #[wasm_bindgen_test]
@@ -361,4 +481,117 @@ fn a_detached_triggers_document_listeners_stop_touching_tree_state() {
         "a disconnected trigger's document listener must not keep acting \
          on tree state — it should have detached itself instead"
     );
+}
+
+// ---- #672 round 3 review: the capture-phase `click` swallow alone ran
+// too late — a real `mousedown` moves DOM focus to a background
+// `<input>` as part of the browser's own default action for that
+// event, before the matching `click` ever fires. The fix adds a
+// capture-phase `mousedown` listener that calls `prevent_default()` to
+// cancel that default focus-shift. Empirically, a synthetic
+// `dispatchEvent(new MouseEvent('mousedown'))` never actually triggers
+// a real browser's default focus-shift action in the first place
+// (confirmed directly against headless Chrome while writing this test
+// — untrusted events don't drive it), so these tests can't observe
+// focus actually failing to move the way a real press would prove it.
+// What they *can* observe, and what the fix's own mechanism actually
+// is, is whether the listener calls `prevent_default()` at all —
+// exactly the one thing a real trusted `mousedown` needs cancelled to
+// stop the browser's own default action from running.
+
+#[wasm_bindgen_test]
+fn a_mousedown_outside_the_open_dialog_has_its_default_action_prevented() {
+    let (trigger, sibling, tree) = mount_alert_dialog_with_sibling_text_field(
+        AlertDialog::new("Delete"),
+        TextField::new("background"),
+    );
+    let trigger_id = trigger_node_id(&tree);
+    dispatch_click(&trigger);
+    assert!(mikui_core::components::alert_dialog::is_alert_dialog_open(
+        &tree.borrow(),
+        trigger_id
+    ));
+
+    // `cancelable: true` matches a real `mousedown`'s own default —
+    // `MouseEventInit`'s own default is `false`, which would make
+    // `prevent_default()` a silent no-op and this assertion vacuous.
+    let init = web_sys::MouseEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let event = web_sys::MouseEvent::new_with_mouse_event_init_dict("mousedown", &init)
+        .expect("MouseEvent::new_with_mouse_event_init_dict");
+    sibling
+        .dispatch_event(&event)
+        .expect("dispatch_event should succeed");
+
+    assert!(
+        event.default_prevented(),
+        "a mousedown outside the open dialog's own trigger-plus-content \
+         subtree must have its default action prevented — the actual \
+         mechanism a real browser needs cancelled to stop it shifting \
+         focus onto this background <input> before the matching click \
+         ever fires"
+    );
+    assert!(
+        mikui_core::components::alert_dialog::is_alert_dialog_open(&tree.borrow(), trigger_id),
+        "swallowing the press must not itself close the dialog"
+    );
+
+    let (cancel, _action) = buttons_of(&trigger);
+    dispatch_keydown(&cancel, "Escape");
+}
+
+#[wasm_bindgen_test]
+fn a_mousedown_on_the_dialogs_own_cancel_button_is_left_alone() {
+    let (trigger, _tree) = mount_alert_dialog(AlertDialog::new("Delete"));
+    dispatch_click(&trigger);
+    let (cancel, _action) = buttons_of(&trigger);
+
+    let init = web_sys::MouseEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let event = web_sys::MouseEvent::new_with_mouse_event_init_dict("mousedown", &init)
+        .expect("MouseEvent::new_with_mouse_event_init_dict");
+    cancel
+        .dispatch_event(&event)
+        .expect("dispatch_event should succeed");
+
+    assert!(
+        !event.default_prevented(),
+        "a mousedown landing on the dialog's own Cancel button is inside \
+         the modal subtree and must be left alone, same as the click \
+         capture listener's own equivalent case"
+    );
+
+    dispatch_keydown(&cancel, "Escape");
+}
+
+#[wasm_bindgen_test]
+fn a_right_click_on_a_background_context_menu_trigger_does_not_open_it() {
+    let (trigger, context_menu_trigger, context_menu_trigger_id, tree) =
+        mount_alert_dialog_with_sibling_context_menu(
+            AlertDialog::new("Delete"),
+            ContextMenu::new("Options").item("Copy"),
+        );
+    dispatch_click(&trigger);
+
+    let init = web_sys::MouseEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let event = web_sys::MouseEvent::new_with_mouse_event_init_dict("contextmenu", &init)
+        .expect("MouseEvent::new_with_mouse_event_init_dict");
+    context_menu_trigger
+        .dispatch_event(&event)
+        .expect("dispatch_event should succeed");
+
+    assert!(
+        !mikui_core::components::is_context_menu_open(&tree.borrow(), context_menu_trigger_id),
+        "a right-click on a background ContextMenu trigger must not open \
+         it while the AlertDialog is modally open — contextmenu is a \
+         separate event from mousedown/click that neither of this \
+         function's other two capture-phase swallows ever sees"
+    );
+
+    let (cancel, _action) = buttons_of(&trigger);
+    dispatch_keydown(&cancel, "Escape");
 }

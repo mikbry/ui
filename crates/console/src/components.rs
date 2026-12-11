@@ -214,6 +214,10 @@ pub struct ConsoleInputOtp {
     pub disabled: bool,
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely, so an `InputOtp` inside a `ScrollArea`
+    /// could be selected but paging never followed it).
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of a `Command`'s query box — the
@@ -241,6 +245,9 @@ pub struct ConsoleCommandQuery {
     pub disabled: bool,
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of a `ContextMenu`'s trigger — the
@@ -265,6 +272,9 @@ pub struct ConsoleContextMenuTrigger {
     pub disabled: bool,
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of one `"hover_card_trigger"` `NodeKind::Custom`
@@ -282,6 +292,9 @@ pub struct ConsoleHoverCardTrigger {
     pub disabled: bool,
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of an `AlertDialog`'s trigger — the
@@ -302,6 +315,9 @@ pub struct ConsoleAlertDialogTrigger {
     pub disabled: bool,
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
+    /// See [`ConsoleButton::scroll_area`]'s own doc (review: this field
+    /// was missing entirely).
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
@@ -466,20 +482,11 @@ impl Selectable {
             Selectable::Toggle(toggle) => toggle.scroll_area,
             Selectable::Slider(slider) => slider.scroll_area,
             Selectable::SegmentedSelect(select) => select.scroll_area,
-            // `ConsoleInputOtp` has no `scroll_area` field of its own
-            // (#582 predates #345's per-area scroll focus by the time it
-            // landed on `main`): not yet wired into per-area scroll focus,
-            // same pre-existing gap as every other row type never had this
-            // field until #345 added it.
-            Selectable::InputOtp(_) => None,
-            // `ConsoleCommandQuery` has no `scroll_area` field either,
-            // same pre-existing gap as `InputOtp` above.
-            Selectable::CommandQuery(_) => None,
-            // Neither does `ConsoleContextMenuTrigger`/`ConsoleHoverCardTrigger`/
-            // `ConsoleAlertDialogTrigger`.
-            Selectable::ContextMenuTrigger(_)
-            | Selectable::HoverCardTrigger(_)
-            | Selectable::AlertDialogTrigger(_) => None,
+            Selectable::InputOtp(otp) => otp.scroll_area,
+            Selectable::CommandQuery(query) => query.scroll_area,
+            Selectable::ContextMenuTrigger(trigger) => trigger.scroll_area,
+            Selectable::HoverCardTrigger(trigger) => trigger.scroll_area,
+            Selectable::AlertDialogTrigger(trigger) => trigger.scroll_area,
         }
     }
 
@@ -1146,6 +1153,7 @@ fn walk_children(
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::InputOtp(index));
             }
@@ -1168,6 +1176,7 @@ fn walk_children(
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::CommandQuery(index));
             }
@@ -1186,6 +1195,7 @@ fn walk_children(
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::ContextMenuTrigger(index));
             }
@@ -1204,6 +1214,7 @@ fn walk_children(
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::HoverCardTrigger(index));
             }
@@ -1226,6 +1237,7 @@ fn walk_children(
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::AlertDialogTrigger(index));
             }
@@ -1342,6 +1354,38 @@ fn push_scroll_area_lines(
             Line::SegmentedSelect(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::SegmentedSelect)
             }
+            // Review: these five were falling into the `other` catch-all
+            // below, unchanged — the local (`scoped_selectables`) index
+            // they carried stayed baked into the `Line` even though
+            // nothing of theirs was ever copied into the caller's real
+            // `selectables`. A control on a page that's actually shown
+            // would render with a `Line::*(i)` pointing at whatever
+            // unrelated entry happened to sit at index `i` in the real
+            // list (or past its end), and the control itself was never
+            // reachable by Up/Down at all, same root cause
+            // `remap_selectable`'s own doc already fixes for every
+            // other interactive row type.
+            Line::InputOtp(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::InputOtp)
+            }
+            Line::CommandQuery(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::CommandQuery)
+            }
+            Line::ContextMenuTrigger(i) => remap_selectable(
+                *i,
+                &scoped_selectables,
+                selectables,
+                Line::ContextMenuTrigger,
+            ),
+            Line::HoverCardTrigger(i) => {
+                remap_selectable(*i, &scoped_selectables, selectables, Line::HoverCardTrigger)
+            }
+            Line::AlertDialogTrigger(i) => remap_selectable(
+                *i,
+                &scoped_selectables,
+                selectables,
+                Line::AlertDialogTrigger,
+            ),
             other => other.clone(),
         };
         layout.push(remapped);

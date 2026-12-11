@@ -3893,6 +3893,100 @@ mod tests {
         );
     }
 
+    /// Review (PR #672 round 3): `push_scroll_area_lines`'s own remap
+    /// `match` fell through to the catch-all `other.clone()` for these
+    /// five `Line` variants — each kept the *local* `scoped_selectables`
+    /// index it was built with, and nothing of theirs was ever copied
+    /// into the caller's real `selectables` (the only place `Mikui`'s
+    /// unified cursor, and `remap_selectable`'s own global-index
+    /// bookkeeping, ever look). An `InputOtp`/`Command`/`ContextMenu`/
+    /// `HoverCard`/`AlertDialog` trigger inside a `ScrollArea` was
+    /// therefore both unreachable by Up/Down and a landmine: the
+    /// `Line::*(i)` kept in `layout` still carried that stale local
+    /// index, which `render()` would read straight back out of the
+    /// *real* `selectables` — pointing at whatever unrelated entry
+    /// happened to sit at `i`, or past the list's end. A plain anchor
+    /// `Button` is included purely so `find_scroll_area_node_id` has a
+    /// label to search for, same convention every other scroll-area
+    /// test in this file already uses.
+    #[test]
+    fn input_otp_command_context_menu_hover_card_and_alert_dialog_remain_selectable_inside_a_scroll_area(
+    ) {
+        let mut app = Mikui::new().expect("init mikui-console").child(
+            mikui_core::components::ScrollArea::new()
+                .child(CoreButton::new("Anchor"))
+                .child(mikui_core::components::InputOtp::new(4))
+                .child(mikui_core::components::Command::new())
+                .child(mikui_core::components::ContextMenu::new("Open menu").item("Copy"))
+                .child(mikui_core::components::HoverCard::new("Hover me").content("Details"))
+                .child(mikui_core::components::AlertDialog::new("Delete")),
+        );
+        app.build_layout();
+
+        let area_id = find_scroll_area_node_id(app.core.tree(), "Anchor");
+
+        let kinds: Vec<&str> = app
+            .selectables
+            .iter()
+            .map(|s| match s {
+                Selectable::Button(_) => "button",
+                Selectable::InputOtp(_) => "input_otp",
+                Selectable::CommandQuery(_) => "command_query",
+                Selectable::ContextMenuTrigger(_) => "context_menu_trigger",
+                Selectable::HoverCardTrigger(_) => "hover_card_trigger",
+                Selectable::AlertDialogTrigger(_) => "alert_dialog_trigger",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "button",
+                "input_otp",
+                "command_query",
+                "context_menu_trigger",
+                "hover_card_trigger",
+                "alert_dialog_trigger",
+            ],
+            "all six controls must be real, ordered entries in the global \
+             selection list — not silently dropped by push_scroll_area_\
+             lines's own remap"
+        );
+
+        for selectable in &app.selectables {
+            assert_eq!(
+                selectable.scroll_area(),
+                Some(area_id),
+                "every control here is inside the one ScrollArea and must \
+                 be tagged with it, so Page Up/Down follows whichever one \
+                 is selected (review: these five Console* structs had no \
+                 scroll_area field of their own at all until now)"
+            );
+        }
+
+        // Every selected index must actually resolve — the layout's own
+        // `Line::*(i)` indices must agree with `selectables`'s real
+        // length, not just happen to not panic in this particular test's
+        // own control count.
+        for line in &app.layout {
+            let referenced_index = match line {
+                Line::Button(i)
+                | Line::InputOtp(i)
+                | Line::CommandQuery(i)
+                | Line::ContextMenuTrigger(i)
+                | Line::HoverCardTrigger(i)
+                | Line::AlertDialogTrigger(i) => Some(*i),
+                _ => None,
+            };
+            if let Some(i) = referenced_index {
+                assert!(
+                    i < app.selectables.len(),
+                    "Line index {i} must be in bounds of the real selectables list"
+                );
+            }
+        }
+    }
+
     /// Review follow-up to #345: the exact bug report, reproduced
     /// directly. 10 buttons in area A (the first, earlier `ScrollArea`),
     /// 25 in area B (the second) — at the common 80x24 fallback terminal

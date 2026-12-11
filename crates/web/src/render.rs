@@ -2151,16 +2151,57 @@ fn alert_dialog_buttons(
     Some((cancel, action))
 }
 
+/// Whether `target` falls outside `trigger`'s own trigger-plus-content
+/// subtree — the one containment check both of [`render_alert_dialog_
+/// trigger`]'s capture-phase listeners need (review, PR #672 round 3:
+/// previously duplicated inline in the `click` one alone). Shared here
+/// rather than reimplemented per event, so the `mousedown` listener this
+/// round adds can't silently drift from the `click` one's own notion of
+/// "inside."
+fn is_outside_alert_dialog_subtree(
+    trigger: &web_sys::HtmlButtonElement,
+    target: &web_sys::Node,
+) -> bool {
+    let trigger_node: &web_sys::Node = trigger;
+    if trigger_node.is_same_node(Some(target)) {
+        return false;
+    }
+    if let Some(content) = trigger.next_element_sibling() {
+        let content_node: &web_sys::Node = &content;
+        if content_node.contains(Some(target)) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Renders an `AlertDialog`'s trigger — the `"alert_dialog_trigger"`
 /// `NodeKind::Custom` node (#672 round 2, review finding #1: the
 /// component didn't exist on any backend). A plain `<button>` opened by
 /// an ordinary `click` (unlike [`render_context_menu_trigger`]'s
 /// right-click-only `contextmenu` affordance — an alert dialog trigger
 /// is a normal button, not a context menu), with its own modality
-/// enforced by four document-level listeners, all self-detaching the
+/// enforced by six document-level listeners, all self-detaching the
 /// same way [`render_context_menu_trigger`]'s own document listeners
 /// are:
 ///
+/// - a **capture**-phase `mousedown`
+///   ([`add_self_detaching_capturing_document_listener`]): review (PR
+///   #672 round 3) — a real `<input>`/other focusable element behind
+///   the dialog grabs DOM focus on `mousedown` itself, as part of the
+///   browser's own default action for that event, well before the
+///   matching `click` ever fires. The capture-phase `click` swallow
+///   below runs too late to stop that: by the time it sees the event,
+///   focus has already moved, and the user could then type into that
+///   background field while the dialog still reads as open. Calling
+///   `prevent_default()` here cancels the browser's default
+///   focus-shift action for `mousedown` specifically (the standard
+///   fix for this whole class of bug — the same reason native dialog
+///   primitives swallow pointer-down, not click, to stay truly modal),
+///   so the background element never gains focus at all. Shares
+///   [`is_outside_alert_dialog_subtree`]'s containment check with the
+///   `click` listener below — same notion of "inside," just triggered
+///   a step earlier in the gesture.
 /// - a **capture**-phase `click`
 ///   ([`add_self_detaching_capturing_document_listener`]): while open,
 ///   any click whose target lands outside the trigger-plus-content
@@ -2171,12 +2212,28 @@ fn alert_dialog_buttons(
 ///   `ContextMenu` (a dismissible popup, correctly closed by any
 ///   outside click), an alert dialog is *interruptive*: the user must
 ///   choose Cancel or Action, so background content must stay
-///   unreachable while it's open, same as every other backend.
+///   unreachable while it's open, same as every other backend. Kept
+///   alongside the `mousedown` listener above, not replaced by it: a
+///   `mousedown` swallow alone stops focus-stealing but not an outside
+///   target's own `click` handler (a background `<button>`'s
+///   `on_press`, say), since `click` still fires independently of
+///   whatever `mousedown`'s `prevent_default()` already cancelled.
+/// - a **capture**-phase `contextmenu` (review, same round's
+///   adversarial self-review): a background [`render_context_menu_
+///   trigger`]'s own right-click open is a *separate* event from
+///   `mousedown`/`click` — right-clicking it fires `mousedown` (which
+///   the listener above already swallows) and `contextmenu`, but never
+///   `click`, so without this listener a background `ContextMenu`
+///   still opened via right-click while this dialog was modally open.
 /// - a bubble-phase `click` that closes **only** when the target is
 ///   Cancel or Action (found fresh via [`alert_dialog_buttons`]) —
 ///   narrower than [`render_context_menu_trigger`]'s own "any click
 ///   closes" document listener for the reason just above: nothing else
-///   should ever close this dialog by being clicked.
+///   should ever close this dialog by being clicked. Refocuses the
+///   trigger afterward (review: this round's own finding — it closed
+///   the dialog but left focus wherever Cancel/Action's own click had
+///   left it, instead of restoring it to the trigger the way Escape's
+///   own `keydown` handler below already does).
 /// - `keydown` `Escape`: closes without firing anything, refocuses the
 ///   trigger — same shape the Context Menu/Hover Card review round 2
 ///   fixes already use.
@@ -2238,6 +2295,78 @@ fn render_alert_dialog_trigger(
         button.set_onclick(Some(onclick.as_ref().unchecked_ref()));
         onclick.forget();
 
+        // Swallows an outside press before the browser's own default
+        // mousedown action (shifting DOM focus to the target) ever
+        // runs — see this fn's own doc for why this has to be
+        // `mousedown`, not the `click` capture below, to actually stop
+        // a background `<input>` from gaining focus.
+        let owner_for_mousedown_capture = Rc::clone(owner);
+        let button_for_mousedown_capture = button.clone();
+        add_self_detaching_capturing_document_listener::<web_sys::MouseEvent, _>(
+            document,
+            "mousedown",
+            button.clone().into(),
+            move |event| {
+                let id = NodeId::from_raw(node_index, node_generation);
+                if !mikui_core::components::alert_dialog::is_alert_dialog_open(
+                    &owner_for_mousedown_capture.borrow(),
+                    id,
+                ) {
+                    return;
+                }
+                let Some(target_node) = event
+                    .target()
+                    .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
+                else {
+                    return;
+                };
+                if !is_outside_alert_dialog_subtree(&button_for_mousedown_capture, &target_node) {
+                    return;
+                }
+                event.stop_propagation();
+                event.prevent_default();
+            },
+        )?;
+
+        // Review (PR #672 round 3 adversarial self-review, same class
+        // as finding #3): a background `ContextMenu` trigger's own
+        // `"contextmenu"` listener (see `render_context_menu_trigger`)
+        // is a *separate* event from `mousedown`/`click` — right-
+        // clicking it fires `mousedown` (which the listener above
+        // already swallows) and `contextmenu`, but never `click` at
+        // all, so neither of this function's other two listeners ever
+        // sees it. Without this, a right-click on a background
+        // `ContextMenu` trigger still opened that menu while this
+        // dialog was modally open, the exact same "background stays
+        // interactive" class of bug finding #3 named for a left click.
+        let owner_for_contextmenu_capture = Rc::clone(owner);
+        let button_for_contextmenu_capture = button.clone();
+        add_self_detaching_capturing_document_listener::<web_sys::MouseEvent, _>(
+            document,
+            "contextmenu",
+            button.clone().into(),
+            move |event| {
+                let id = NodeId::from_raw(node_index, node_generation);
+                if !mikui_core::components::alert_dialog::is_alert_dialog_open(
+                    &owner_for_contextmenu_capture.borrow(),
+                    id,
+                ) {
+                    return;
+                }
+                let Some(target_node) = event
+                    .target()
+                    .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
+                else {
+                    return;
+                };
+                if !is_outside_alert_dialog_subtree(&button_for_contextmenu_capture, &target_node) {
+                    return;
+                }
+                event.stop_propagation();
+                event.prevent_default();
+            },
+        )?;
+
         // Swallows an outside click before it ever reaches its real
         // target — see this fn's own doc for why a capture-phase
         // listener, not the bubble-phase one below, is what makes this
@@ -2263,15 +2392,8 @@ fn render_alert_dialog_trigger(
                 else {
                     return;
                 };
-                let trigger_node: &web_sys::Node = &button_for_capture;
-                if trigger_node.is_same_node(Some(&target_node)) {
+                if !is_outside_alert_dialog_subtree(&button_for_capture, &target_node) {
                     return;
-                }
-                if let Some(content) = button_for_capture.next_element_sibling() {
-                    let content_node: &web_sys::Node = &content;
-                    if content_node.contains(Some(&target_node)) {
-                        return;
-                    }
                 }
                 event.stop_propagation();
                 event.prevent_default();
@@ -2320,6 +2442,12 @@ fn render_alert_dialog_trigger(
                     id,
                     &button_for_doc_click,
                 );
+                // Review (PR #672 round 3): restores focus to the
+                // trigger, same as Escape's own `keydown` handler
+                // below already does — without this, focus was left
+                // wherever Cancel/Action's own click left it (the
+                // button itself, about to be hidden again).
+                let _ = button_for_doc_click.focus();
             },
         )?;
 

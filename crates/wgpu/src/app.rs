@@ -4347,6 +4347,21 @@ impl WgpuApp {
     /// whether the caller should rebuild the scene and request a redraw.
     #[cfg(not(target_arch = "wasm32"))]
     fn handle_mouse_release(&mut self, cursor: crate::types::Point) -> bool {
+        // #672 round 3 review (adversarial self-review, same class as
+        // finding #3): mirrors `handle_mouse_press`'s own gate exactly
+        // — a release matching a press this same gate already
+        // swallowed must stay just as inert, or it falls through to
+        // the ordinary click-miss path below and wipes `focused_node`
+        // off Cancel/Action via `sync_focused_node_on_click(None)`
+        // (which treats "nothing armed" exactly like any other miss).
+        // No `AlertDialog` content ever contains a `TextField` (see its
+        // own "no nested interactive surfaces" scope decision), so
+        // gating before the text-field-drag captures just below can
+        // never cut off a legitimate drag-release-outside-the-dialog
+        // completion.
+        if !self.mouse_input_allowed_given_open_alert_dialog(cursor) {
+            return false;
+        }
         // #446 regression: a release that ends a text-field drag can
         // land outside the field's own rect (dragging past its edge) —
         // capture which field (if any) was mid-drag BEFORE clearing, so
@@ -13998,6 +14013,61 @@ mod tests {
             app.core.as_ref().unwrap().borrow().tree(),
             trigger_id
         ));
+    }
+
+    /// Review (PR #672 round 3 adversarial self-review, same class as
+    /// finding #3's DOM focus-stealing bug): `handle_mouse_press`'s own
+    /// modal gate (`mouse_input_allowed_given_open_alert_dialog`) stops
+    /// an outside press from arming anything, but `handle_mouse_release`
+    /// had no matching gate at all — the release still reached
+    /// `sync_focused_node_on_click(None)` (a plain click-miss, since
+    /// nothing was armed), which unconditionally clears `focused_node`
+    /// whenever it disagrees with the miss's own `None`. A swallowed
+    /// press's harmless-looking release silently knocked the Tab focus
+    /// ring off Cancel/Action even though nothing else about the
+    /// dialog's own state changed — confirmed by reverting the fix
+    /// below locally and watching this exact test fail with
+    /// `left: None, right: Some(cancel_id)`.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn an_outside_click_release_does_not_wipe_focus_off_cancel() {
+        use mikui_core::components::{Button as CoreButton, Mikui as CoreMikui};
+
+        let core = CoreMikui::new()
+            .child(CoreButton::new("Elsewhere").on_press(|| {}))
+            .child(mikui_core::components::AlertDialog::new("Delete"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+        let trigger_id = alert_dialog_trigger_node(&app);
+        let press = center_of(&app, trigger_id);
+        let now = std::time::Instant::now();
+        app.handle_mouse_press(press, now);
+        app.handle_mouse_release(press);
+        let cancel_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            mikui_core::components::alert_dialog::cancel_button_id(core_ref.tree(), trigger_id)
+        };
+        assert_eq!(
+            app.focused_node, cancel_id,
+            "sanity: opening via a real click must focus Cancel"
+        );
+
+        let elsewhere_id = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node != trigger_id && Some(h.node) != cancel_id)
+            .expect("the other Button must be hit-testable")
+            .node;
+        let elsewhere_press = center_of(&app, elsewhere_id);
+        app.handle_mouse_press(elsewhere_press, now);
+        app.handle_mouse_release(elsewhere_press);
+
+        assert_eq!(
+            app.focused_node, cancel_id,
+            "focus must still be on Cancel after a swallowed outside click \
+             — its release must be just as inert as its press was"
+        );
     }
 
     #[test]
