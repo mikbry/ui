@@ -1777,6 +1777,63 @@ mod tests {
         );
     }
 
+    /// `MAX_COMPOSITE_DEPTH` bounds nesting depth but not fan-out — many
+    /// sibling components at one level via repeated `MORE_COMPONENTS`
+    /// never nest at all, so depth alone would let this through.
+    /// `MAX_COMPOSITE_COMPONENTS` is the budget that actually catches it:
+    /// one component short of the limit decodes cleanly (pinning the
+    /// boundary, not just "some large number eventually errors"), and one
+    /// component over it is the typed rejection.
+    fn composite_with_n_sibling_components(n: u16) -> Vec<u8> {
+        let mut composite = Vec::new();
+        push16(&mut composite, (-1i16) as u16); // numberOfContours: composite
+        push16(&mut composite, 0);
+        push16(&mut composite, 0);
+        push16(&mut composite, 50);
+        push16(&mut composite, 50);
+        for i in 0..n {
+            let more = if i + 1 < n { 0x0020 } else { 0 }; // MORE_COMPONENTS
+            push16(&mut composite, 0x0001 | 0x0002 | more);
+            push16(&mut composite, 1); // component glyphIndex: gid 1, the triangle
+            push16(&mut composite, i); // dx (distinct per sibling)
+            push16(&mut composite, 0); // dy
+        }
+        composite
+    }
+
+    #[test]
+    fn composite_glyph_at_the_component_budget_decodes_every_sibling() {
+        let composite = composite_with_n_sibling_components(MAX_COMPOSITE_COMPONENTS as u16);
+        let face = SfntFace::parse(
+            synth_font_with_glyphs(&[Vec::new(), triangle_glyf(), composite]),
+            0,
+        )
+        .unwrap();
+        let outline = face.glyph_outline(2).unwrap();
+        let move_tos = outline
+            .commands
+            .iter()
+            .filter(|c| matches!(c, OutlineCommand::MoveTo { .. }))
+            .count();
+        assert_eq!(move_tos as u32, MAX_COMPOSITE_COMPONENTS);
+    }
+
+    #[test]
+    fn composite_glyph_one_sibling_past_the_component_budget_is_a_typed_error() {
+        let composite = composite_with_n_sibling_components(MAX_COMPOSITE_COMPONENTS as u16 + 1);
+        let face = SfntFace::parse(
+            synth_font_with_glyphs(&[Vec::new(), triangle_glyf(), composite]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            face.glyph_outline(2),
+            Err(SfntError::Malformed(
+                "composite glyph has too many components"
+            ))
+        );
+    }
+
     #[test]
     fn glyph_out_of_range_is_typed_rejection() {
         let face = SfntFace::parse(synth_font(&triangle_glyf()), 0).unwrap();
