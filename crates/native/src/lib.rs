@@ -170,17 +170,24 @@ pub fn poll_actions() -> Vec<MenuItemId> {
 }
 
 /// Apply macOS window vibrancy (#558): install a real `NSVisualEffectView`
-/// as `ns_view`'s window's content-view backing, with that window's
-/// existing content view re-added as the vibrancy view's own subview so
-/// real UI keeps rendering on top of the blur. Hand-written AppKit FFI,
-/// no external crates — informed by reading the `window-vibrancy`
-/// crate's own macOS source as a correctness reference, without
-/// depending on it. See this crate's private `macos` module doc (the
-/// real implementation behind this function) for the exact recipe and
-/// for a pointer to the (deliberately unimplemented) `NSGlassEffectView`
-/// Liquid Glass material.
+/// as a new sibling of `ns_view`, in `ns_view`'s own `superview`, ordered
+/// directly behind it — never as a replacement for `ns_view` or for
+/// whatever its window's `contentView` happens to be. Hand-written
+/// AppKit FFI, no external crates — informed by reading the
+/// `window-vibrancy` crate's own macOS source for the general shape of
+/// the recipe (not depended on), but deliberately diverging from its
+/// exact mechanism (replacing `window.contentView` outright): see this
+/// crate's private `macos` module doc (the real implementation behind
+/// this function) for why that's unsafe specifically for a winit-owned
+/// `ns_view` (unchecked `WinitView` casts inside winit's own IME/
+/// focus-loss handling), and for a pointer to the (deliberately
+/// unimplemented) `NSGlassEffectView` Liquid Glass material.
 ///
-/// `ns_view` is a raw platform window handle — e.g. a winit window's
+/// `ns_view` itself is left completely untouched by this call — never
+/// read beyond its own `frame`/`superview`, never reparented, retained,
+/// or released — so whatever identity/invariants its owner (e.g.
+/// winit) depends on survive unchanged. `ns_view` is a raw platform
+/// window handle — e.g. a winit window's
 /// `raw_window_handle::RawWindowHandle::AppKit(handle).ns_view` on
 /// macOS. A documented no-op on every non-macOS target (the pointer is
 /// simply ignored there), same "caller stays cfg-free" shape as
@@ -191,16 +198,18 @@ pub fn poll_actions() -> Vec<MenuItemId> {
 /// # Safety
 ///
 /// On macOS, `ns_view` must be a valid, non-null pointer to a live
-/// `NSView`, already installed as some window's content view, for the
-/// duration of this call — this crate has no way to verify that from a
-/// bare pointer. Must also be called from the main thread (same
+/// `NSView`, already installed in some window's view hierarchy (so it
+/// has a real `superview` to install the vibrancy view alongside), for
+/// the duration of this call — this crate has no way to verify that
+/// from a bare pointer. Must also be called from the main thread (same
 /// requirement as [`install_menu_bar`]).
 ///
 /// # Panics
 ///
 /// On macOS: if not called from the main thread, if `ns_view` is null,
-/// or if it isn't installed in a real window yet. Never panics on any
-/// other target (the pointer is unused there).
+/// if it isn't installed in a real window yet, or if it has no
+/// `superview`. Never panics on any other target (the pointer is
+/// unused there).
 pub unsafe fn install_vibrancy(
     ns_view: *mut std::ffi::c_void,
     material: VibrancyMaterial,

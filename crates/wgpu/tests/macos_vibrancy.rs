@@ -1,5 +1,5 @@
-//! Real-AppKit structural verification for #558's macOS window vibrancy,
-//! macOS only.
+//! Real-AppKit structural + regression verification for #558's macOS
+//! window vibrancy, macOS only.
 //!
 //! `harness = false` (see `Cargo.toml`) — same reasoning as
 //! `tests/macos_embedded_titlebar.rs` (#557) and `mikui-native`'s own
@@ -16,24 +16,48 @@
 //! `sel_registerName` approach `mikui-native` itself uses, duplicated
 //! here in miniature rather than depended on, since that crate's own
 //! FFI helpers are private — same reasoning
-//! `tests/macos_embedded_titlebar.rs` documents for its own copy):
+//! `tests/macos_embedded_titlebar.rs` documents for its own copy).
 //!
-//! - the window's `contentView` is really replaced by an
-//!   `NSVisualEffectView` (real class name, not just "didn't crash");
-//! - the original content view — the one winit itself created, and the
-//!   one `wgpu` later attaches its `CAMetalLayer` to — survives as the
-//!   vibrancy view's one subview, so real rendering still lands on top
-//!   of the blur instead of being replaced by it.
+//! Review round 2 (PR #657) found a real bug in the first version of
+//! this feature: `install_vibrancy` used to call `[window
+//! setContentView: effectView]`, replacing the window's own content
+//! view. That is exactly what `winit` 0.30.13's own macOS backend does
+//! NOT expect — `WindowDelegate::view()`
+//! (`platform_impl::macos::window_delegate.rs:806`) does `unsafe {
+//! Retained::cast(self.window().contentView().unwrap()) }`, documented
+//! there as "SAFETY: The view inside WinitWindow is always `WinitView`".
+//! That accessor backs `windowDidResignKey:`'s own focus-loss handling
+//! (`:225`, `self.view().reset_modifiers()`), IME
+//! (`set_ime_cursor_area`/`set_ime_allowed`, `:1561`/`:1566`), and the
+//! `raw_window_handle` `ns_view` pointer itself (`:1632`/`:1641`/
+//! `:1655`). Replacing `contentView` with the vibrancy view would make
+//! every one of those treat an `NSVisualEffectView*` as a `WinitView*` —
+//! memory corruption, not a clean failure. So this test checks, beyond
+//! the structural "is the blur view really there" questions a bare-
+//! AppKit test (`mikui-native/tests/macos_vibrancy.rs`) already covers:
 //!
-//! Gated to `aarch64` specifically (not just `target_os = "macos"`) —
-//! same reasoning as `tests/macos_embedded_titlebar.rs`'s own doc: a
-//! real `NSRect` return (`contentView.frame`, used indirectly here via
-//! `bounds` inside `install_vibrancy` itself, and directly below to
-//! confirm the vibrancy view was actually sized) is a 4-`f64`
-//! Homogeneous Floating-point Aggregate under AAPCS64, true on arm64
-//! only.
+//! - `contentView` is the **exact same object** after `apply_vibrancy`
+//!   as before it, and so is the `raw_window_handle` `ns_view` pointer —
+//!   neither was ever replaced;
+//! - the vibrancy view is a *sibling*, found in `contentView.superview`
+//!   rather than nested inside a replacement;
+//! - **the real regression exercise**: calling `windowDidResignKey:`
+//!   directly on the window's own real winit `NSWindowDelegate` — the
+//!   exact unchecked-cast call path quoted above — does not crash and
+//!   leaves `contentView` untouched. This is deterministic (no real
+//!   focus change needed) and would have reliably caught the old bug:
+//!   under the old `setContentView:` recipe, `self.view()` there would
+//!   have cast an `NSVisualEffectView*` as a `WinitView*`.
+//! - ordinary winit-level window operations (`set_inner_size`) still
+//!   work afterward without disturbing `contentView`'s identity.
+//!
+//! No `#[cfg(target_arch = "aarch64")]` restriction: unlike
+//! `tests/macos_embedded_titlebar.rs`, nothing here reads an `NSRect`
+//! *return value* (the one case needing architecture-aware
+//! `objc_msgSend`/`objc_msgSend_stret` dispatch) — every AppKit call
+//! below returns an `id`/`NSInteger`/`NSUInteger`/`void`.
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_os = "macos")]
 fn main() {
     use std::ffi::{c_char, c_void, CStr, CString};
 
@@ -91,6 +115,16 @@ fn main() {
         unsafe { sel_registerName(c.as_ptr()) }
     }
 
+    fn class_name_of(object: Id) -> String {
+        let class_obj: Id = unsafe { send0(object, sel("class")) };
+        let class_name_nsstring: Id = unsafe { NSStringFromClass(class_obj) };
+        let class_name_ptr: *const c_char =
+            unsafe { send0(class_name_nsstring, sel("UTF8String")) };
+        unsafe { CStr::from_ptr(class_name_ptr) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
     struct Handler {
         failures: Vec<String>,
         ran: bool,
@@ -115,7 +149,7 @@ fn main() {
                 .create_window(WindowAttributes::default())
                 .expect("event_loop.create_window must succeed on a real macOS run loop");
 
-            let original_content_view: Id = {
+            let raw_ns_view = |window: &winit::window::Window| -> Id {
                 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 let handle = window.window_handle().expect("window_handle");
                 match handle.as_raw() {
@@ -123,6 +157,8 @@ fn main() {
                     other => panic!("unexpected raw window handle on macOS: {other:?}"),
                 }
             };
+
+            let original_content_view = raw_ns_view(&window);
             let ns_window: Id = unsafe { send0(original_content_view, sel("window")) };
             self.check(
                 !ns_window.is_null(),
@@ -132,58 +168,115 @@ fn main() {
             // --- the real production call under test ---------------
             mikui_wgpu::__debug_apply_vibrancy(&window);
 
-            let new_content_view: Id = unsafe { send0(ns_window, sel("contentView")) };
+            // --- Finding 1 regression: nothing winit owns was touched ---
             self.check(
-                !new_content_view.is_null(),
-                "the window must still have a contentView after vibrancy is applied",
+                raw_ns_view(&window) == original_content_view,
+                "window.window_handle()'s ns_view pointer must be unchanged after \
+                 apply_vibrancy — winit's own raw handle must never end up pointing at \
+                 the vibrancy view",
             );
+            let content_view_after: Id = unsafe { send0(ns_window, sel("contentView")) };
             self.check(
-                new_content_view != original_content_view,
-                "contentView must be replaced by a new vibrancy view, not mutated in place",
-            );
-
-            let class_obj: Id = unsafe { send0(new_content_view, sel("class")) };
-            let class_name_nsstring: Id = unsafe { NSStringFromClass(class_obj) };
-            let class_name_ptr: *const c_char =
-                unsafe { send0(class_name_nsstring, sel("UTF8String")) };
-            let class_name = unsafe { CStr::from_ptr(class_name_ptr) }
-                .to_string_lossy()
-                .into_owned();
-            self.check(
-                class_name == "NSVisualEffectView",
-                format!("contentView's real class must be NSVisualEffectView, got {class_name:?}"),
+                content_view_after == original_content_view,
+                "install_vibrancy must NEVER replace window.contentView — winit's own \
+                 WindowDelegate::view() casts it back to WinitView unchecked in several \
+                 places (focus-loss handling, IME) and would corrupt memory if it became \
+                 something else",
             );
 
-            // `VibrancyMaterial::default()`/`VibrancyState::default()` —
-            // `UnderWindowBackground` (raw 21) / `FollowsWindowActiveState`
-            // (raw 0), matching `apply_vibrancy`'s own production call —
-            // see `mikui_native::macos`'s own `material_raw_value`/
-            // `state_raw_value`.
-            let material: NSInteger = unsafe { send0(new_content_view, sel("material")) };
+            // --- the vibrancy view must exist as a sibling, behind it ---
+            let superview: Id = unsafe { send0(original_content_view, sel("superview")) };
             self.check(
-                material == 21,
-                "the production default VibrancyMaterial::UnderWindowBackground (raw 21) \
-                 must round-trip onto the real NSVisualEffectView",
+                !superview.is_null(),
+                "the content view must have a superview to search for the installed \
+                 vibrancy view",
             );
-            let state: NSInteger = unsafe { send0(new_content_view, sel("state")) };
+            let siblings: Id = unsafe { send0(superview, sel("subviews")) };
+            let sibling_count: NSUInteger = unsafe { send0(siblings, sel("count")) };
+            let mut effect_view: Id = std::ptr::null_mut();
+            let mut effect_view_index: Option<usize> = None;
+            let mut content_view_index: Option<usize> = None;
+            for i in 0..sibling_count {
+                let candidate: Id = unsafe { send1(siblings, sel("objectAtIndex:"), i) };
+                if candidate == original_content_view {
+                    content_view_index = Some(i);
+                    continue;
+                }
+                if class_name_of(candidate) == "NSVisualEffectView" {
+                    effect_view = candidate;
+                    effect_view_index = Some(i);
+                }
+            }
             self.check(
-                state == 0,
-                "the production default VibrancyState::FollowsWindowActiveState (raw 0) \
-                 must round-trip onto the real NSVisualEffectView",
+                !effect_view.is_null(),
+                "a new NSVisualEffectView sibling must be installed alongside the content \
+                 view",
+            );
+            if let (Some(ev_idx), Some(cv_idx)) = (effect_view_index, content_view_index) {
+                self.check(
+                    ev_idx < cv_idx,
+                    "the vibrancy view must be ordered BEHIND the content view (lower \
+                     subview index) — real rendering must keep landing on top of the blur",
+                );
+            }
+
+            if !effect_view.is_null() {
+                // `VibrancyMaterial::default()`/`VibrancyState::default()` —
+                // `UnderWindowBackground` (raw 21) / `FollowsWindowActiveState`
+                // (raw 0), matching `apply_vibrancy`'s own production call —
+                // see `mikui_native::macos`'s own `material_raw_value`/
+                // `state_raw_value`.
+                let material: NSInteger = unsafe { send0(effect_view, sel("material")) };
+                self.check(
+                    material == 21,
+                    "the production default VibrancyMaterial::UnderWindowBackground (raw \
+                     21) must round-trip onto the real NSVisualEffectView",
+                );
+                let state: NSInteger = unsafe { send0(effect_view, sel("state")) };
+                self.check(
+                    state == 0,
+                    "the production default VibrancyState::FollowsWindowActiveState (raw \
+                     0) must round-trip onto the real NSVisualEffectView",
+                );
+            }
+
+            // --- the real regression exercise -----------------------
+            // `[[window delegate] windowDidResignKey:nil]` is exactly
+            // winit's own focus-loss handler
+            // (`window_delegate.rs:225`), which calls `self.view()`
+            // (`:806`) — the unchecked `Retained::cast` this whole fix
+            // exists to protect. `nil` is a valid argument: that
+            // handler never dereferences its `NSNotification` parameter
+            // (confirmed by reading the real source, not assumed).
+            // Deterministic — no real focus change needed — and would
+            // have caught the old `setContentView:`-replacing bug: under
+            // that recipe, this call would have cast an
+            // `NSVisualEffectView*` as a `WinitView*` and read ivars
+            // that don't exist on it.
+            let delegate: Id = unsafe { send0(ns_window, sel("delegate")) };
+            self.check(
+                !delegate.is_null(),
+                "a winit-created NSWindow must have its own NSWindowDelegate installed",
+            );
+            if !delegate.is_null() {
+                unsafe {
+                    send1::<Id, ()>(delegate, sel("windowDidResignKey:"), std::ptr::null_mut());
+                }
+            }
+            let content_view_after_resign_key: Id = unsafe { send0(ns_window, sel("contentView")) };
+            self.check(
+                content_view_after_resign_key == original_content_view,
+                "contentView identity must survive windowDidResignKey: dispatch — the \
+                 exact call path a corrupted contentView would have broken",
             );
 
-            let subviews: Id = unsafe { send0(new_content_view, sel("subviews")) };
-            let subview_count: NSUInteger = unsafe { send0(subviews, sel("count")) };
+            // --- ordinary winit-level operations must still work -----
+            let _ = window.request_inner_size(winit::dpi::LogicalSize::new(640.0, 480.0));
+            let content_view_after_resize: Id = unsafe { send0(ns_window, sel("contentView")) };
             self.check(
-                subview_count == 1,
-                "the vibrancy view must carry exactly the original content view as its \
-                 one subview",
-            );
-            let first_subview: Id = unsafe { send1(subviews, sel("objectAtIndex:"), 0usize) };
-            self.check(
-                first_subview == original_content_view,
-                "the original content view must survive, re-added as the vibrancy \
-                 view's subview — this is what keeps real rendering on top of the blur",
+                content_view_after_resize == original_content_view,
+                "resizing the window via winit's own API after vibrancy install must not \
+                 disturb contentView identity",
             );
 
             event_loop.exit();
@@ -224,11 +317,10 @@ fn main() {
     }
 }
 
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(not(target_os = "macos"))]
 fn main() {
-    // #558 is macOS/aarch64-only (see this file's module doc for why) —
-    // nothing to exercise on this target, but the test binary still
-    // needs to build and exit 0 so `cargo test --workspace` (run on
-    // Linux/Windows CI legs too) stays green without special-casing
-    // this crate.
+    // #558 is macOS-only (see this file's module doc for why) — nothing
+    // to exercise on this target, but the test binary still needs to
+    // build and exit 0 so `cargo test --workspace` (run on Linux/Windows
+    // CI legs too) stays green without special-casing this crate.
 }

@@ -17,24 +17,32 @@
 //! and inspects the window's resulting real AppKit state — never just
 //! "the call didn't crash":
 //!
-//! - the window's `contentView` is actually replaced (a different
-//!   object, not the original content view mutated in place);
-//! - its class is really `NSVisualEffectView` (not just "some NSView");
-//! - `material`/`state` round-trip the exact values passed in;
-//! - the original content view survives as the vibrancy view's one
-//!   subview — the step that keeps real UI rendering on top of the
-//!   blur instead of being replaced by it.
+//! - `window.contentView` is the exact same object after the call as
+//!   before it — **not** replaced. `install_vibrancy` deliberately
+//!   never touches `contentView` at all (see `mikui_native::macos`'s
+//!   own module doc for why: a host that keeps an unchecked-cast
+//!   reference to `contentView`'s concrete type, such as winit's own
+//!   `WinitView`, would otherwise see memory corruption the moment
+//!   that cast ran against the wrong object);
+//! - a new sibling view is installed instead, in the content view's own
+//!   `superview`, ordered directly behind it;
+//! - that sibling's real class is genuinely `NSVisualEffectView` (not
+//!   just "some NSView"), and its `material`/`state` round-trip the
+//!   exact values passed in;
+//! - the window keeps responding to ordinary operations afterward
+//!   (becoming key, resizing) without crashing — the category of
+//!   "normal window operation" a broken `contentView` identity would
+//!   put at risk.
 //!
-//! Gated to `aarch64` specifically (not just `target_os = "macos"`):
-//! this file passes a real `NSRect` by value, which on arm64 is a
-//! Homogeneous Floating-point Aggregate that passes/returns entirely in
-//! `V0`-`V3` under AAPCS64 — true on arm64, not on x86_64 (which needs
-//! the separate `objc_msgSend_stret` entry point for a struct return
-//! that size). Every macOS target mikui actually ships for today is
-//! arm64 — see `mikui_native::macos`'s own `ObjcBool`/send-helper docs
-//! for the same split.
+//! No `#[cfg(target_arch = "aarch64")]` restriction here: unlike
+//! `crates/wgpu/tests/macos_embedded_titlebar.rs`, nothing in this file
+//! reads an `NSRect` *return value* (the one case needing architecture-
+//! aware `objc_msgSend`/`objc_msgSend_stret` dispatch — see
+//! `mikui_native::macos`'s own `send0_rect` doc) — `NSRect` only ever
+//! appears here as a plain *parameter*, which needs no such split on
+//! any architecture.
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_os = "macos")]
 fn main() {
     use std::ffi::{c_char, c_void, CStr, CString};
 
@@ -46,8 +54,22 @@ fn main() {
     type NSUInteger = usize;
     #[allow(non_camel_case_types)]
     type CGFloat = f64;
-    // `BOOL` is a real C `bool` on arm64 — see this file's module doc.
+    // `BOOL`'s representation differs by architecture — real C `bool`
+    // on arm64, `signed char` on x86_64 — same split
+    // `mikui_native::macos`'s own `ObjcBool` documents.
+    #[cfg(target_arch = "aarch64")]
     type ObjcBool = bool;
+    #[cfg(not(target_arch = "aarch64"))]
+    type ObjcBool = i8;
+
+    #[cfg(target_arch = "aarch64")]
+    fn to_objc_bool(value: bool) -> ObjcBool {
+        value
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    fn to_objc_bool(value: bool) -> ObjcBool {
+        value as i8
+    }
 
     extern "C" {
         fn objc_getClass(name: *const c_char) -> Id;
@@ -79,6 +101,13 @@ fn main() {
             objc_msgSend as *const (),
         );
         imp(receiver, selector, a1)
+    }
+
+    unsafe fn send2<A1, A2, R>(receiver: Id, selector: Sel, a1: A1, a2: A2) -> R {
+        let imp = std::mem::transmute::<*const (), unsafe extern "C" fn(Id, Sel, A1, A2) -> R>(
+            objc_msgSend as *const (),
+        );
+        imp(receiver, selector, a1, a2)
     }
 
     unsafe fn send4<A1, A2, A3, A4, R>(
@@ -172,54 +201,106 @@ fn main() {
         );
     }
 
-    let new_content_view: Id = unsafe { send0(window, sel("contentView")) };
+    // --- Finding 1 regression: contentView identity must be untouched ---
+    let content_view_after: Id = unsafe { send0(window, sel("contentView")) };
     check!(
-        !new_content_view.is_null(),
-        "the window must still have a contentView after install_vibrancy"
-    );
-    check!(
-        new_content_view != original_content_view,
-        "contentView must be replaced by a new vibrancy view, not mutated in place"
+        content_view_after == original_content_view,
+        "install_vibrancy must NEVER replace window.contentView — a host (e.g. winit) \
+         may hold an unchecked-cast reference to its concrete type"
     );
 
-    let class_obj: Id = unsafe { send0(new_content_view, sel("class")) };
-    let class_name_nsstring: Id = unsafe { NSStringFromClass(class_obj) };
-    let class_name_ptr: *const c_char = unsafe { send0(class_name_nsstring, sel("UTF8String")) };
-    let class_name = unsafe { CStr::from_ptr(class_name_ptr) }
-        .to_string_lossy()
-        .into_owned();
+    // --- the vibrancy view must exist as a sibling, ordered behind it ---
+    let superview: Id = unsafe { send0(original_content_view, sel("superview")) };
     check!(
-        class_name == "NSVisualEffectView",
-        format!("contentView's real class must be NSVisualEffectView, got {class_name:?}")
+        !superview.is_null(),
+        "the content view must still have a superview to search for the installed \
+         vibrancy view"
     );
 
-    let material: NSInteger = unsafe { send0(new_content_view, sel("material")) };
+    fn class_name_of(candidate: Id) -> String {
+        let class_obj: Id = unsafe { send0(candidate, sel("class")) };
+        let class_name_nsstring: Id = unsafe { NSStringFromClass(class_obj) };
+        let class_name_ptr: *const c_char =
+            unsafe { send0(class_name_nsstring, sel("UTF8String")) };
+        unsafe { CStr::from_ptr(class_name_ptr) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    let siblings: Id = unsafe { send0(superview, sel("subviews")) };
+    let sibling_count: NSUInteger = unsafe { send0(siblings, sel("count")) };
+    let mut effect_view: Id = std::ptr::null_mut();
+    let mut effect_view_index: Option<usize> = None;
+    let mut content_view_index: Option<usize> = None;
+    for i in 0..sibling_count {
+        let candidate: Id = unsafe { send1(siblings, sel("objectAtIndex:"), i) };
+        if candidate == original_content_view {
+            content_view_index = Some(i);
+            continue;
+        }
+        if class_name_of(candidate) == "NSVisualEffectView" {
+            effect_view = candidate;
+            effect_view_index = Some(i);
+        }
+    }
+
+    check!(
+        !effect_view.is_null(),
+        "a new NSVisualEffectView sibling must be installed alongside the content view"
+    );
+    check!(
+        content_view_index.is_some(),
+        "the original content view must still be among its superview's subviews"
+    );
+    if let (Some(ev_idx), Some(cv_idx)) = (effect_view_index, content_view_index) {
+        check!(
+            ev_idx < cv_idx,
+            "the vibrancy view must be ordered BEHIND the content view (lower subview \
+             index) — real UI must keep rendering on top of the blur"
+        );
+    }
+
+    let material: NSInteger = unsafe { send0(effect_view, sel("material")) };
     check!(
         material == 7,
         "VibrancyMaterial::Sidebar (raw 7) must round-trip onto the real NSVisualEffectView"
     );
 
-    let state: NSInteger = unsafe { send0(new_content_view, sel("state")) };
+    let state: NSInteger = unsafe { send0(effect_view, sel("state")) };
     check!(
         state == 1,
         "VibrancyState::Active (raw 1) must round-trip onto the real NSVisualEffectView"
     );
 
-    let subviews: Id = unsafe { send0(new_content_view, sel("subviews")) };
-    let subview_count: NSUInteger = unsafe { send0(subviews, sel("count")) };
-    check!(
-        subview_count == 1,
-        "the vibrancy view must carry exactly the original content view as its one subview"
-    );
-    let first_subview: Id = unsafe { send1(subviews, sel("objectAtIndex:"), 0usize) };
-    check!(
-        first_subview == original_content_view,
-        "the original content view must survive, re-added as the vibrancy view's subview"
-    );
-
-    fn to_objc_bool(value: bool) -> ObjcBool {
-        value
+    // --- normal window operations must keep working after install ------
+    // `makeKeyAndOrderFront:`/`isKeyWindow` is deliberately not asserted
+    // on here — a CLI test process may never be frontmost/activated on a
+    // CI runner, so `isKeyWindow` can legitimately read false there even
+    // though nothing is broken. Still called (not just skipped) so a
+    // real crash from a broken contentView identity would still surface.
+    unsafe {
+        send1::<Id, ()>(window, sel("makeKeyAndOrderFront:"), std::ptr::null_mut());
     }
+
+    let resized_frame = NSRect {
+        x: 0.0,
+        y: 0.0,
+        width: 500.0,
+        height: 400.0,
+    };
+    unsafe {
+        send2::<NSRect, ObjcBool, ()>(
+            window,
+            sel("setFrame:display:"),
+            resized_frame,
+            to_objc_bool(false),
+        );
+    }
+    let content_view_still_there: Id = unsafe { send0(window, sel("contentView")) };
+    check!(
+        content_view_still_there == original_content_view,
+        "resizing the window after vibrancy install must not disturb contentView identity"
+    );
 
     if failures.is_empty() {
         println!("macos_vibrancy: all checks passed");
@@ -232,10 +313,8 @@ fn main() {
     }
 }
 
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(not(target_os = "macos"))]
 fn main() {
-    // Non-aarch64 (or non-macOS) legs: nothing to exercise — keeps
-    // `cargo test --workspace` green everywhere without special-casing
-    // this crate. See this file's own module doc for why aarch64
-    // specifically.
+    // Non-macOS legs: nothing to exercise — keeps `cargo test --workspace`
+    // green everywhere without special-casing this crate.
 }

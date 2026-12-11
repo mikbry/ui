@@ -780,6 +780,17 @@ pub struct Renderer {
     /// window always clears to a color that actually matches whatever its
     /// app's theme paints. See [`Self::set_clear_color`].
     clear_color: wgpu::Color,
+    /// Whether this renderer's surface/clear were configured for real
+    /// alpha transparency (#558 vibrancy review Finding 2) — set once at
+    /// construction from [`Self::new`]'s own `transparent` parameter,
+    /// never changed afterward. When `true`, [`Self::set_clear_color`]
+    /// keeps `color`'s own alpha instead of forcing it to `1.0`, and
+    /// [`Self::new`] picked a non-`Opaque` `wgpu::CompositeAlphaMode` so
+    /// that alpha actually reaches the compositor (e.g. so a macOS
+    /// `NSVisualEffectView` installed behind this window, via
+    /// [`crate::app::apply_vibrancy`], shows through wherever a frame's
+    /// alpha is less than `1.0`).
+    transparent: bool,
     /// Multisampled color attachment the UI pass renders into when
     /// `sample_count > 1`. Resolves into the **linear intermediate** target at
     /// end-of-pass. `None` on the 1× fallback, where the UI pass writes the
@@ -850,7 +861,19 @@ pub struct Renderer {
 impl Renderer {
     /// Async constructor — requests an adapter, creates the device + queue,
     /// configures the surface, builds the UI pipeline.
-    pub async fn new(window: Arc<Window>) -> Result<Self, MikuiError> {
+    ///
+    /// `transparent` (#558 vibrancy review Finding 2): when `true`, the
+    /// surface is configured with `wgpu::CompositeAlphaMode::PostMultiplied`
+    /// when the adapter/surface combination advertises it (falls back to
+    /// opaque, with a warning, if it doesn't — see this constructor's own
+    /// `PostMultiplied`-specific reasoning inline), and
+    /// [`Self::set_clear_color`] stops forcing the clear alpha to `1.0` —
+    /// so a frame's own alpha actually reaches the window compositor
+    /// instead of being discarded. Pass `false` for the ordinary opaque
+    /// window every caller got before this parameter existed. **Breaking
+    /// (pre-1.0):** this constructor gained a parameter; every caller must
+    /// pass a value (`false` reproduces the old behavior exactly).
+    pub async fn new(window: Arc<Window>, transparent: bool) -> Result<Self, MikuiError> {
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
@@ -893,11 +916,16 @@ impl Renderer {
             .find(|mode| *mode == wgpu::PresentMode::Fifo)
             .or_else(|| capabilities.present_modes.first().copied())
             .ok_or_else(|| MikuiError::initialization("surface advertised no present modes"))?;
-        let alpha_mode = capabilities
-            .alpha_modes
-            .first()
-            .copied()
+        let alpha_mode = pick_alpha_mode(&capabilities.alpha_modes, transparent)
             .ok_or_else(|| MikuiError::initialization("surface advertised no alpha modes"))?;
+        if transparent && alpha_mode != wgpu::CompositeAlphaMode::PostMultiplied {
+            eprintln!(
+                "mikui-wgpu: transparent renderer requested, but this surface advertised no \
+                 PostMultiplied alpha_mode (only {:?}) — falling back to opaque, so \
+                 transparency (e.g. macOS vibrancy) won't be visible through rendered frames",
+                capabilities.alpha_modes
+            );
+        }
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -1023,6 +1051,7 @@ impl Renderer {
             present_flags_buffer,
             present_bind_group,
             clear_color: default_theme_clear_color(),
+            transparent,
             msaa_color_view,
             backdrop_blur,
             image_pipeline,
@@ -1169,21 +1198,31 @@ impl Renderer {
     }
 
     /// Override the color this renderer clears to every frame (#549
-    /// review — see this struct's own `clear_color` field doc). `color`'s alpha is
-    /// ignored (forced opaque): a window's clear is never translucent,
-    /// same as `native_clear_color`'s own authored literal. Public (not
+    /// review — see this struct's own `clear_color` field doc). `color`'s
+    /// alpha is ignored (forced opaque) **unless** this renderer was
+    /// constructed with `transparent: true` ([`Self::new`], #558
+    /// vibrancy review Finding 2) — in which case `color`'s own alpha is
+    /// kept as given, so a caller that wants the vibrancy blur to show
+    /// through an otherwise-themed clear can pass a `color` with
+    /// `a < 1.0` (e.g. fully transparent, `a: 0.0`). An ordinary
+    /// (non-transparent) window's clear is still never translucent, same
+    /// as `native_clear_color`'s own authored literal. Public (not
     /// crate-private) because any direct consumer of this type — not just
     /// [`WgpuApp`](crate::app::WgpuApp)'s own windowed path — legitimately
     /// needs to keep this in sync with whatever theme it actually renders,
     /// the same way `WgpuApp` does on every
-    /// [`set_theme`](crate::app::WgpuApp::set_theme) call.
+    /// [`set_theme`](crate::app::WgpuApp::set_theme) call — including
+    /// after a theme change, this renderer's own `transparent` flag (not
+    /// anything the caller has to re-pass here) is what keeps the clear
+    /// alpha honest on every subsequent call, not just the first one.
     pub fn set_clear_color(&mut self, color: crate::types::Color) {
-        let [r, g, b, _] = crate::types::Color { a: 1.0, ..color }.to_linear_rgba();
+        let [r, g, b, a] = color.to_linear_rgba();
+        let a = if self.transparent { a } else { 1.0 };
         self.clear_color = wgpu::Color {
             r: r as f64,
             g: g as f64,
             b: b as f64,
-            a: 1.0,
+            a: a as f64,
         };
     }
 
@@ -2660,6 +2699,59 @@ fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u3
     }
 }
 
+/// Picks this surface's `wgpu::CompositeAlphaMode` (#558 vibrancy review
+/// Finding 2). `alpha_modes` is whatever `wgpu::SurfaceCapabilities::
+/// alpha_modes` the real adapter/surface combination advertised — a pure
+/// function over that slice (rather than taking the capabilities struct
+/// itself) so this selection is unit-testable without a real GPU.
+///
+/// `transparent = false` just takes `alpha_modes[0]` (`None` only if the
+/// slice is empty, which [`Renderer::new`]'s own caller turns into an
+/// initialization error — a real adapter always advertises at least one).
+///
+/// `transparent = true` specifically looks for
+/// `wgpu::CompositeAlphaMode::PostMultiplied`, never `PreMultiplied`: the
+/// present pass (`present.wgsl`'s `fs_present`) writes straight (non-
+/// premultiplied) alpha to the surface — `return c;` / `vec4(
+/// linear_to_srgb(c.rgb), c.a)`, RGB never scaled by `c.a` — which is
+/// exactly what `PostMultiplied` means (the compositor multiplies RGB by
+/// alpha itself). Requesting `PreMultiplied` against that same straight-
+/// alpha output would have the compositor treat already-unmultiplied RGB
+/// as if it were pre-multiplied, which is a real color-correctness bug
+/// (visible darkening/halos wherever alpha < 1), not just "transparency
+/// doesn't work" — so unlike the plain `false` case, there is no "prefer
+/// X, else fall back to whatever's first" here: only `PostMultiplied`
+/// matches this renderer's own shader, so a surface that doesn't
+/// advertise it falls back to `wgpu::CompositeAlphaMode::Opaque`
+/// specifically — **never** `alpha_modes[0]` blindly, because `[0]` could
+/// just as easily be the one mode (`PreMultiplied`) this function must
+/// never pick for a transparent request; only if even `Opaque` isn't
+/// advertised (degenerate — would mean every real alpha mode is
+/// something this surface declined to offer) does this fall all the way
+/// back to whatever's first. The caller ([`Renderer::new`]) is
+/// responsible for warning when the `PostMultiplied` fallback actually
+/// fires.
+fn pick_alpha_mode(
+    alpha_modes: &[wgpu::CompositeAlphaMode],
+    transparent: bool,
+) -> Option<wgpu::CompositeAlphaMode> {
+    let first = alpha_modes.first().copied();
+    if !transparent {
+        return first;
+    }
+    alpha_modes
+        .iter()
+        .copied()
+        .find(|mode| *mode == wgpu::CompositeAlphaMode::PostMultiplied)
+        .or_else(|| {
+            alpha_modes
+                .iter()
+                .copied()
+                .find(|mode| *mode == wgpu::CompositeAlphaMode::Opaque)
+        })
+        .or(first)
+}
+
 /// Build the UI triangle pipeline against `format`, drawing through
 /// `fragment_entry_point` — `"fs_ui_triangles"` (pass-through linear) for the
 /// standalone path's linear intermediate, or
@@ -3340,6 +3432,57 @@ fn render_input_counts(
 mod tests {
     use super::*;
     use mikui_text::BitmapTextSystem;
+
+    // #558 vibrancy review Finding 2: pure, no-GPU coverage of the
+    // alpha-mode selection `Renderer::new` can't be unit-tested through
+    // directly (it needs a real adapter) — see `pick_alpha_mode`'s own
+    // doc for the reasoning behind preferring `PostMultiplied`
+    // specifically.
+    #[test]
+    fn pick_alpha_mode_opaque_request_takes_first_advertised() {
+        let modes = [
+            wgpu::CompositeAlphaMode::PostMultiplied,
+            wgpu::CompositeAlphaMode::Opaque,
+        ];
+        assert_eq!(
+            pick_alpha_mode(&modes, false),
+            Some(wgpu::CompositeAlphaMode::PostMultiplied)
+        );
+    }
+
+    #[test]
+    fn pick_alpha_mode_transparent_request_prefers_post_multiplied() {
+        let modes = [
+            wgpu::CompositeAlphaMode::Opaque,
+            wgpu::CompositeAlphaMode::PostMultiplied,
+        ];
+        assert_eq!(
+            pick_alpha_mode(&modes, true),
+            Some(wgpu::CompositeAlphaMode::PostMultiplied)
+        );
+    }
+
+    #[test]
+    fn pick_alpha_mode_transparent_request_never_picks_pre_multiplied() {
+        // `PreMultiplied` would be a real color-correctness bug against
+        // this renderer's straight-alpha present pass — see
+        // `pick_alpha_mode`'s own doc. Only `Opaque` (no transparency,
+        // but also no wrong colors) is an acceptable fallback here.
+        let modes = [
+            wgpu::CompositeAlphaMode::PreMultiplied,
+            wgpu::CompositeAlphaMode::Opaque,
+        ];
+        assert_eq!(
+            pick_alpha_mode(&modes, true),
+            Some(wgpu::CompositeAlphaMode::Opaque)
+        );
+    }
+
+    #[test]
+    fn pick_alpha_mode_empty_capabilities_is_none() {
+        assert_eq!(pick_alpha_mode(&[], false), None);
+        assert_eq!(pick_alpha_mode(&[], true), None);
+    }
 
     #[cfg(feature = "slug")]
     #[test]

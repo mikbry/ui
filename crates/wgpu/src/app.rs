@@ -264,14 +264,22 @@ pub struct WgpuApp {
     /// Opt-in macOS window vibrancy (#558) — `false` by default, same
     /// "the host decides" shape as `embedded_titlebar` just above. When
     /// enabled, `resumed` (private — the winit window-creation path)
-    /// installs a real `NSVisualEffectView` as the just-created window's
-    /// content-view backing via `mikui_native::install_vibrancy`, once,
-    /// right after `event_loop.create_window` succeeds — unlike
+    /// installs a real `NSVisualEffectView` *behind* the just-created
+    /// window's own content view via `mikui_native::install_vibrancy`,
+    /// once, right after `event_loop.create_window` succeeds — unlike
     /// `embedded_titlebar`, this can't be expressed as a `WindowAttributes`
     /// flag at all; it's a post-creation AppKit call, which is also why
     /// it needs the live `Window` (via `apply_vibrancy`, not
-    /// `window_attributes`). A no-op on every other target (same reason
-    /// as `embedded_titlebar`: no non-macOS implementation exists).
+    /// `window_attributes`). The window's content view itself is never
+    /// touched (see `mikui_native::macos`'s own module doc for why that
+    /// matters for a winit-owned view specifically) — the window and its
+    /// `Renderer`/surface are separately made transparent instead (see
+    /// `window_attributes`'s own `with_transparent` block and this
+    /// struct's own `wants_transparent_surface`/`clear_color_for_theme`
+    /// helpers), so the blur actually shows through wherever a rendered
+    /// frame's own alpha is less than `1.0`. A no-op on every other
+    /// target (same reason as `embedded_titlebar`: no non-macOS
+    /// implementation exists).
     #[cfg(not(target_arch = "wasm32"))]
     vibrancy: bool,
     /// Most recent `(physical_width, physical_height, os_scale_factor)` an
@@ -1011,8 +1019,11 @@ impl WgpuApp {
         // actually active now, not whichever theme was active when the
         // window/`Renderer` was first constructed.
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(state) = self.state.as_mut() {
-            state.renderer.set_clear_color(self.theme.tokens.surface);
+        {
+            let clear_color = self.clear_color_for_theme();
+            if let Some(state) = self.state.as_mut() {
+                state.renderer.set_clear_color(clear_color);
+            }
         }
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
@@ -1271,8 +1282,9 @@ impl WgpuApp {
     /// `resumed` event — `false` by default on every `mikui-wgpu`
     /// consumer until it opts in, matching [`WgpuApp::set_embedded_titlebar`]'s
     /// own "the host decides" shape. On macOS this installs a real
-    /// `NSVisualEffectView` as the window's content-view backing right
-    /// after it's created, so the window's background becomes a
+    /// `NSVisualEffectView` behind the window's own content view right
+    /// after it's created (and makes the window/renderer transparent so
+    /// it actually shows through), so the window's background becomes a
     /// translucent, frosted-glass layer that samples and blurs whatever
     /// is behind it; a no-op on every other target (no non-macOS
     /// implementation exists — `mikui_native::install_vibrancy`'s own
@@ -1280,6 +1292,43 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_vibrancy(&mut self, enabled: bool) {
         self.vibrancy = enabled;
+    }
+
+    /// Whether this window's `Renderer`/surface should actually be
+    /// configured for alpha transparency (#558 vibrancy review Finding
+    /// 2) — `self.vibrancy`, but only on macOS: elsewhere
+    /// `mikui_native::install_vibrancy` is a no-op, so there would be
+    /// nothing behind an otherwise-transparent window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wants_transparent_surface(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.vibrancy
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// The color [`Renderer::set_clear_color`]/[`EmbeddedRenderer`]'s
+    /// equivalent should clear to for the current theme — `self.theme`'s
+    /// own `tokens.surface`, except its alpha is forced fully transparent
+    /// (`0.0`) whenever [`Self::wants_transparent_surface`] is true. A
+    /// theme's `surface` token is authored opaque (`a: 1.0`) with no
+    /// vibrancy in mind, so without this override every call site that
+    /// re-applies the current theme's clear color (both the initial one
+    /// in `resumed` and every later one in [`Self::apply_theme`]) would
+    /// silently paint over the installed `NSVisualEffectView` again the
+    /// moment a theme changes, even though `Renderer::new` was told this
+    /// surface is transparent.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clear_color_for_theme(&self) -> crate::types::Color {
+        if self.wants_transparent_surface() {
+            self.theme.tokens.surface.with_alpha(0.0)
+        } else {
+            self.theme.tokens.surface
+        }
     }
 
     /// Run the event loop in headless mode — build the scene once, then
@@ -2038,6 +2087,20 @@ impl WgpuApp {
         #[cfg(target_os = "macos")]
         let attrs = if self.embedded_titlebar {
             apply_embedded_titlebar(attrs)
+        } else {
+            attrs
+        };
+        // #558 vibrancy review Finding 2: `install_vibrancy` only installs
+        // the `NSVisualEffectView` behind the window's content — nothing
+        // shows through it unless the window itself (and, separately, the
+        // renderer's surface/clear — see `resumed`'s own `Renderer::new`
+        // call) is actually configured for transparency. Gated to macOS
+        // (not just `self.vibrancy`): elsewhere `install_vibrancy` is a
+        // documented no-op, so an always-transparent window there would
+        // just be see-through with no blur behind it.
+        #[cfg(target_os = "macos")]
+        let attrs = if self.vibrancy {
+            attrs.with_transparent(true)
         } else {
             attrs
         };
@@ -4407,11 +4470,18 @@ pub fn __debug_embedded_titlebar_window_attributes() -> WindowAttributes {
 }
 
 /// Applies macOS window vibrancy (#558) to a just-created, live `window`:
-/// a real `NSVisualEffectView` installed as its content-view backing via
-/// `mikui_native::install_vibrancy` — see that function's own doc for the
-/// exact AppKit recipe (informed by the `window-vibrancy` crate's own
-/// source, not depended on) and for a pointer to the deliberately
-/// unimplemented `NSGlassEffectView` Liquid Glass material.
+/// a real `NSVisualEffectView` installed *behind* its own content view
+/// (never replacing it) via `mikui_native::install_vibrancy` — see that
+/// function's own doc for the exact AppKit recipe and for why it
+/// deliberately diverges from the `window-vibrancy` crate's own
+/// content-view-replacing recipe (informed by its source, not depended
+/// on) specifically because this `window` is winit-owned, plus a pointer
+/// to the deliberately unimplemented `NSGlassEffectView` Liquid Glass
+/// material. This function alone only installs the blur layer — making
+/// the window/renderer's surface actually transparent so it shows
+/// through is handled separately, by `window_attributes`'s
+/// `with_transparent` block and `WgpuApp::wants_transparent_surface`/
+/// `clear_color_for_theme`.
 ///
 /// Unlike [`apply_embedded_titlebar`], this can't be expressed as a
 /// `WindowAttributes` flag at all — vibrancy has no `WindowAttributesExtMacOS`
@@ -4521,7 +4591,10 @@ impl ApplicationHandler for WgpuApp {
         // one-shot at window creation, not a per-frame cost, so blocking the
         // resumed-event handler here is cheaper than threading an async runtime
         // through the winit `ApplicationHandler` (ADR 0004).
-        match pollster::block_on(Renderer::new(window.clone())) {
+        match pollster::block_on(Renderer::new(
+            window.clone(),
+            self.wants_transparent_surface(),
+        )) {
             Ok(renderer) => {
                 // #311: thread the declarative bridge's selected Slug font
                 // (if any — `None` keeps the bitmap lane, the pre-#311
@@ -4553,7 +4626,7 @@ impl ApplicationHandler for WgpuApp {
                 // theme before its first window — see `Renderer::
                 // clear_color`'s own doc comment.
                 let mut renderer = renderer;
-                renderer.set_clear_color(self.theme.tokens.surface);
+                renderer.set_clear_color(self.clear_color_for_theme());
                 self.state = Some(WgpuAppState { window, renderer });
                 if self.core.is_some() {
                     // Re-derive the viewport from the window's real
@@ -8601,6 +8674,61 @@ mod tests {
         let _ = app.window_attributes();
         app.set_embedded_titlebar(true);
         let _ = app.window_attributes();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn vibrancy_round_trips() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert!(!app.vibrancy());
+        app.set_vibrancy(true);
+        assert!(app.vibrancy());
+        app.set_vibrancy(false);
+        assert!(!app.vibrancy());
+    }
+
+    // #558 vibrancy review Finding 2: `with_vibrancy(true)` must actually
+    // flip winit's own `WindowAttributes::transparent` on macOS — the
+    // field is public on every platform (confirmed against winit
+    // 0.30.13's `src/window.rs`), so this is checkable here without a
+    // real window, unlike the AppKit-side structural checks that live in
+    // `crates/wgpu/tests/macos_vibrancy.rs` instead.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn window_attributes_requests_transparent_window_when_vibrancy_armed() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert!(!app.window_attributes().transparent);
+        app.set_vibrancy(true);
+        assert!(app.window_attributes().transparent);
+    }
+
+    // Off macOS, vibrancy is a documented no-op (`mikui_native::
+    // install_vibrancy`'s own stub) — the window must stay ordinarily
+    // opaque even with `vibrancy` armed, so a caller building for every
+    // target never gets an unexpectedly see-through window with no blur
+    // behind it.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn window_attributes_stays_opaque_when_vibrancy_armed_off_macos() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        app.set_vibrancy(true);
+        assert!(!app.window_attributes().transparent);
+    }
+
+    // #558 vibrancy review Finding 2: a theme's `surface` token is
+    // authored opaque — `clear_color_for_theme` must override its alpha
+    // to fully transparent when vibrancy wants a transparent surface, on
+    // every call (not just the first one, which is why this asserts
+    // after `set_vibrancy` is flipped on an already-constructed `app`,
+    // the same order a live theme change after `with_vibrancy(true)`
+    // would hit).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn clear_color_for_theme_is_transparent_when_vibrancy_armed() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(800.0, 600.0)));
+        assert_eq!(app.clear_color_for_theme().a, app.theme.tokens.surface.a);
+        app.set_vibrancy(true);
+        assert_eq!(app.clear_color_for_theme().a, 0.0);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
