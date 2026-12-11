@@ -2629,7 +2629,16 @@ pub(crate) fn resolve_button_colors(
     size: ButtonSize,
     input: ButtonColorInput<'_>,
 ) -> (ButtonStyle, Color, Color, Color) {
-    let style = theme.button_style(variant, size);
+    // #492 review: resolve for the real `blend_space`/`backdrop` this
+    // frame actually composites against, not a hardcoded
+    // `BlendSpace::Linear`/`tokens.card_fill` guess — `ButtonVariant::
+    // Outline`'s translucent idle/hover fills need the right correction
+    // for the real target (see `WgpuTheme::button_style_for_blend_space`'s
+    // own doc comment), the same reason this function already threads
+    // `input.blend_space`/`input.backdrop` through `disabled_dim`/
+    // `composite_over` below rather than assuming one.
+    let style =
+        theme.button_style_for_blend_space(variant, size, input.blend_space, input.backdrop);
 
     // #245: a disabled button dims fill/stroke/label by the exact same
     // sRGB-correct `disabled_dim` helper `components::button::button_with`
@@ -9722,6 +9731,103 @@ mod tests {
             "fill {painted_fill:?} must NOT match the `tokens.surface` fallback target \
              ({fallback_target:?}) — `root_backdrop: Some(_)` must actually be used, not \
              silently ignored"
+        );
+    }
+
+    /// #492 review: `resolve_button_colors` must thread its real
+    /// `ButtonColorInput::blend_space`/`backdrop` all the way into
+    /// `WgpuTheme::button_style_for_blend_space`, not resolve `Outline`'s
+    /// translucent fills through the context-free `button_style`
+    /// default — a regression guard directly on the wiring the #492
+    /// review actually found broken (`theme.rs`'s own
+    /// `button_style_for_blend_space` unit tests only prove the
+    /// resolver's *math* is correct; they call it directly and would all
+    /// still pass even if this call site silently reverted to
+    /// `theme.button_style(variant, size)`). Uses `tokens.surface` (not
+    /// `card_fill`) as the backdrop and `BlendSpace::SrgbDirect` (not
+    /// `Linear`) specifically because both are the *non-default* choice
+    /// `button_style`'s own fallback would get wrong.
+    #[test]
+    fn resolve_button_colors_outline_resolves_against_the_real_blend_space_and_backdrop() {
+        let theme = WgpuTheme::dark();
+        let backdrop = theme.tokens.surface;
+        assert_ne!(
+            backdrop, theme.tokens.card_fill,
+            "sanity: fixture must actually distinguish the two backdrops \
+             for this test to mean anything"
+        );
+        let resolved = ResolvedStyle::default();
+
+        let (_, hovered_fill, ..) = resolve_button_colors(
+            &theme,
+            ThemeButtonVariant::Outline,
+            ButtonSize::Default,
+            ButtonColorInput {
+                resolved: &resolved,
+                disabled: false,
+                hovered: true,
+                armed: false,
+                backdrop,
+                blend_space: BlendSpace::SrgbDirect,
+            },
+        );
+        let expected_hover = theme
+            .button_style_for_blend_space(
+                ThemeButtonVariant::Outline,
+                ButtonSize::Default,
+                BlendSpace::SrgbDirect,
+                backdrop,
+            )
+            .active_fill;
+        assert_eq!(
+            hovered_fill, expected_hover,
+            "resolve_button_colors's hovered fill must match the real \
+             blend_space/backdrop resolution exactly"
+        );
+        let wrong_default_hover = theme
+            .button_style(ThemeButtonVariant::Outline, ButtonSize::Default)
+            .active_fill;
+        assert_ne!(
+            hovered_fill, wrong_default_hover,
+            "regression guard: if this call site reverts to the context-\
+             free button_style default, this must fail — proves the real \
+             blend_space/backdrop actually reaches the paint path"
+        );
+
+        let (_, idle_fill, ..) = resolve_button_colors(
+            &theme,
+            ThemeButtonVariant::Outline,
+            ButtonSize::Default,
+            ButtonColorInput {
+                resolved: &resolved,
+                disabled: false,
+                hovered: false,
+                armed: false,
+                backdrop,
+                blend_space: BlendSpace::SrgbDirect,
+            },
+        );
+        let expected_idle = theme
+            .button_style_for_blend_space(
+                ThemeButtonVariant::Outline,
+                ButtonSize::Default,
+                BlendSpace::SrgbDirect,
+                backdrop,
+            )
+            .idle_fill;
+        assert_eq!(
+            idle_fill, expected_idle,
+            "resolve_button_colors's idle fill must match the real \
+             blend_space/backdrop resolution exactly, same as hover's own \
+             check above"
+        );
+        let wrong_default_idle = theme
+            .button_style(ThemeButtonVariant::Outline, ButtonSize::Default)
+            .idle_fill;
+        assert_ne!(
+            idle_fill, wrong_default_idle,
+            "regression guard for idle, same reasoning as hover's own \
+             check above"
         );
     }
 
