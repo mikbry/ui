@@ -138,6 +138,33 @@ inventing a new one for semantics:
     `ScrollArea` never has one today, an unnamed `ScrollView` maps to the
     non-landmark `group` role instead, promoting to `region` only once a
     name is actually present (e.g. via a `Custom` node's `a11y` hint).
+  - **Review follow-up: reconciliation, not just addition, for an
+    opted-in `Custom` node.** `mikui-web`'s `apply_aria_attributes` used
+    to only ever *set* an attribute the derived `AriaAttributes` carried
+    a value for — never clear one a `CustomWebRenderable` had already
+    set on its own element that the node's `"a11y"` hint now
+    contradicts. Two concrete symptoms: `AriaAttributes::disabled` is
+    `None` (not `Some(false)`) whenever a node isn't disabled, so a hint
+    saying `disabled: false` produced no `aria-disabled` pair to set at
+    all, leaving a renderer's own pre-existing `aria-disabled="true"` in
+    place — an opted-in node that should read as enabled still read as
+    disabled. And the "no name on `generic`" rule above only ever
+    applied to what this crate itself computed; a renderer's own
+    pre-existing `aria-label` (or `aria-labelledby`, the attribute
+    `AriaAttributes` never emits at all) survived a role change to
+    `generic` untouched, which is exactly the prohibited state ARIA 1.2
+    says that role change should produce. Fixed by having
+    `apply_aria_attributes` fully reconcile all five attributes it
+    owns — `role`/`aria-label`/`aria-labelledby`/`aria-disabled`/
+    `tabindex` — removing each one the derived value doesn't carry, not
+    just skipping it. Deliberately *not* reconciled: a renderer's own
+    native `disabled` attribute (as opposed to `aria-disabled`), since
+    flipping it changes real interactive behavior, not just what
+    assistive tech announces — out of scope for an accessibility-
+    attributes pass. An unhinted `Custom` node never calls this function
+    at all (gated on `custom_has_explicit_access_hint`), so it was, and
+    remains, fully untouched either way.
+    name is actually present (e.g. via a `Custom` node's `a11y` hint).
 
 ## Consequences
 

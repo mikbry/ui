@@ -17,6 +17,14 @@
 //! right for free (see `apply_aria_attributes`'s doc comment in
 //! `crates/web/src/render.rs`).
 //!
+//! **Reconciliation for opted-in `Custom` nodes.** `apply_aria_attributes`
+//! fully reconciles `role`/`aria-label`/`aria-labelledby`/`aria-disabled`/
+//! `tabindex` for a `NodeKind::Custom` node that opts into the generated
+//! semantics via an explicit `"a11y"` props hint — clearing one of these a
+//! `CustomWebRenderable` already set that the hint now contradicts, not
+//! just adding what the hint supplies. An unhinted `Custom` node never
+//! calls this function at all and stays fully untouched either way.
+//!
 //! Runs against the DOM, so it needs a real browser:
 //! `wasm-pack test --headless --chrome crates/web` (or `--firefox`).
 
@@ -717,5 +725,201 @@ fn text_field_aria_label_absent_even_after_a_label_for_is_added_post_render() {
         None,
         "aria-label must stay absent even after a matching <label for> is \
          added to the document well after render and mount"
+    );
+}
+
+struct ConflictingAttributesRenderer;
+
+impl CustomWebRenderable for ConflictingAttributesRenderer {
+    fn type_name(&self) -> &str {
+        "conflicting_attrs_stub"
+    }
+
+    fn render_custom(
+        &self,
+        document: &web_sys::Document,
+        _props: &serde_json::Value,
+        _registry: &WebRendererRegistry,
+        _tree: &AppTree,
+    ) -> Result<web_sys::Element, JsValue> {
+        // Simulates a `CustomWebRenderable` that manages its own ARIA
+        // state directly, exactly like `DialogRenderer` — except it also
+        // sets `aria-disabled`/`aria-label`/`aria-labelledby` itself,
+        // which `DialogRenderer` never does. These are the three
+        // attributes the generic apply-attributes pass must actively
+        // *clear*, not just skip, whenever an explicit `"a11y"` hint
+        // contradicts them (#605 review, reconciliation round).
+        let el = document.create_element("div")?;
+        el.set_attribute("role", "dialog")?;
+        el.set_attribute("aria-disabled", "true")?;
+        el.set_attribute("aria-label", "Stale custom label")?;
+        el.set_attribute("aria-labelledby", "stale-labelledby-id")?;
+        Ok(el)
+    }
+}
+
+#[wasm_bindgen_test]
+fn opted_in_custom_nodes_pre_existing_aria_disabled_is_cleared_when_the_hint_contradicts_it() {
+    // Regression (#605 review, reconciliation round): the generic
+    // apply-attributes pass only ever *set* the attributes the derived
+    // `AriaAttributes` carried a value for — it never cleared one a
+    // `CustomWebRenderable` had already set that the hint now
+    // contradicts. `AriaAttributes::disabled` is `None` (not
+    // `Some(false)`) whenever the node isn't disabled, so a hint saying
+    // `disabled: false` produced *no* `aria-disabled` pair at all, and
+    // the renderer's own pre-existing `aria-disabled="true"` survived
+    // untouched — an opted-in node that should read as enabled still
+    // read as disabled to assistive tech.
+    //
+    // `focusable: true` (and the `tabindex == "0"` assertion below) is
+    // load-bearing, not incidental: `CustomAccessHint::default()` is
+    // also `disabled: false`, so a malformed/misspelled hint object
+    // would silently fall back to that same default and make this test
+    // pass for the wrong reason (the hint never actually parsing). A
+    // default hint is also non-focusable (`tabindex == "-1"`), so
+    // asserting `"0"` here only holds if `{"disabled": false,
+    // "focusable": true}` genuinely round-tripped through
+    // `CustomAccessHint`'s `serde` shape.
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    tree.push_custom(
+        root,
+        "conflicting_attrs_stub",
+        serde_json::json!({ "a11y": { "disabled": false, "focusable": true } }),
+        "",
+    )
+    .expect("push_custom");
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let mut registry = WebRendererRegistry::with_defaults();
+    registry.register(ConflictingAttributesRenderer);
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+
+    let dialog = wrapper
+        .query_selector("div")
+        .expect("query_selector")
+        .expect("a div element");
+    assert_eq!(
+        dialog.get_attribute("tabindex"),
+        Some("0".to_string()),
+        "the hint must have actually parsed as focusable: true, not fallen \
+         back to CustomAccessHint::default()'s non-focusable value"
+    );
+    assert_eq!(
+        dialog.get_attribute("aria-disabled"),
+        None,
+        "a hint saying disabled: false must clear a pre-existing \
+         aria-disabled=\"true\" the renderer set itself, not just skip it"
+    );
+}
+
+#[wasm_bindgen_test]
+fn opted_in_custom_nodes_pre_existing_name_is_cleared_when_the_resolved_role_is_generic() {
+    // Regression (#605 review, reconciliation round): WAI-ARIA 1.2
+    // prohibits naming the `generic` role
+    // (<https://www.w3.org/TR/wai-aria-1.2/#generic>) — "Setting the
+    // accessible name on an element with the generic role negatively
+    // impacts users". `aria_attributes_for_semantics` already honors
+    // this on the *derived* side (`AriaAttributes::label` is `None`
+    // whenever the resolved role is `generic`), but the generic
+    // apply-attributes pass only ever set what that derivation added —
+    // it never cleared a `CustomWebRenderable`'s own pre-existing
+    // `aria-label`/`aria-labelledby` when the hint's role resolved to
+    // `generic` (the default `AccessRole` whenever a hint doesn't name
+    // one explicitly), so a previously-named custom element kept
+    // announcing its old name even after the role change was supposed
+    // to make that announcement itself invalid per ARIA 1.2.
+    //
+    // `focusable: true` again proves the hint parsed rather than
+    // silently falling back to `CustomAccessHint::default()` (see the
+    // sibling test above for why that matters).
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    tree.push_custom(
+        root,
+        "conflicting_attrs_stub",
+        serde_json::json!({ "a11y": { "focusable": true } }),
+        "",
+    )
+    .expect("push_custom");
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let mut registry = WebRendererRegistry::with_defaults();
+    registry.register(ConflictingAttributesRenderer);
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+
+    let dialog = wrapper
+        .query_selector("div")
+        .expect("query_selector")
+        .expect("a div element");
+    assert_eq!(dialog.get_attribute("tabindex"), Some("0".to_string()));
+    assert_eq!(
+        dialog.get_attribute("role"),
+        Some("generic".to_string()),
+        "the unnamed hint's role must resolve to generic, same as every \
+         other unhinted-role case"
+    );
+    assert_eq!(
+        dialog.get_attribute("aria-label"),
+        None,
+        "role=generic prohibits a name; a pre-existing aria-label the \
+         renderer set itself must be cleared, not left in place"
+    );
+    assert_eq!(
+        dialog.get_attribute("aria-labelledby"),
+        None,
+        "role=generic prohibits a name via aria-labelledby too, and \
+         AriaAttributes never emits one at all, so it must always be \
+         cleared on an opted-in node"
+    );
+}
+
+#[wasm_bindgen_test]
+fn unhinted_custom_nodes_pre_existing_aria_disabled_and_aria_label_stay_untouched() {
+    // Sibling to `custom_renderer_role_survives_when_no_explicit_a11y_
+    // hint_is_given`, which only checks `role`: an unhinted `Custom`
+    // node never calls `apply_aria_attributes` at all (gated on
+    // `custom_has_explicit_access_hint`), so the reconciliation fix
+    // above must not reach it — `aria-disabled`/`aria-label` the
+    // renderer set itself stay exactly as it left them, same as `role`
+    // already did.
+    let mut tree = AppTree::new();
+    let root = tree.root();
+    tree.push_custom(root, "conflicting_attrs_stub", serde_json::json!({}), "")
+        .expect("push_custom");
+    let tree_rc = Rc::new(RefCell::new(tree));
+    let doc = document();
+    let mut registry = WebRendererRegistry::with_defaults();
+    registry.register(ConflictingAttributesRenderer);
+    let wrapper = {
+        let tree_ref = tree_rc.borrow();
+        render_tree(&tree_ref, &doc, &registry, "", &tree_rc).expect("render_tree")
+    };
+
+    let dialog = wrapper
+        .query_selector("div")
+        .expect("query_selector")
+        .expect("a div element");
+    assert_eq!(dialog.get_attribute("role"), Some("dialog".to_string()));
+    assert_eq!(
+        dialog.get_attribute("aria-disabled"),
+        Some("true".to_string()),
+        "an unhinted Custom node's own aria-disabled must not be touched"
+    );
+    assert_eq!(
+        dialog.get_attribute("aria-label"),
+        Some("Stale custom label".to_string()),
+        "an unhinted Custom node's own aria-label must not be touched"
+    );
+    assert_eq!(
+        dialog.get_attribute("aria-labelledby"),
+        Some("stale-labelledby-id".to_string()),
+        "an unhinted Custom node's own aria-labelledby must not be touched"
     );
 }

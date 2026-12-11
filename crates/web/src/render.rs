@@ -352,10 +352,43 @@ fn render_node(
 /// `mikui-web` half of issue #68's web adapter (the `mikui-wgpu`/native
 /// `AccessKit` half stays separately tracked, blocked on #56).
 ///
-/// This only ever adds attributes; it never reads or clears one a node's
-/// own render path set (`aria-invalid` on `TextField`, `disabled`/`src`
-/// et al.), since none of those overlap with
-/// `role`/`aria-label`/`aria-disabled`/`tabindex`.
+/// It never reads or clears an attribute a node's own render path set
+/// that isn't one of the five this function owns (`aria-invalid` on
+/// `TextField`, the native `disabled`/`src` et al.), since none of those
+/// overlap with `role`/`aria-label`/`aria-labelledby`/`aria-disabled`/
+/// `tabindex`. Those five it *fully reconciles* — set when the derived
+/// [`mikui_a11y::AriaAttributes`] carries a value, removed when it
+/// doesn't — rather than only ever adding (#605 review): a
+/// `NodeKind::Custom` renderer that opted into the generated semantics
+/// (`apply_generic_aria` above, gated on
+/// [`mikui_runtime::custom_has_explicit_access_hint`]) may have already
+/// set one of these itself, e.g. `aria-disabled="true"` on its own
+/// element before this function ever sees it. A hint saying
+/// `disabled: false` resolves to `AriaAttributes::disabled == None`
+/// (`attribute_pairs()` omits a `false` value as redundant-with-absence
+/// noise — see that field's own doc comment), which previously meant
+/// *no attribute pair to set*, not *clear the stale one* — the fully
+/// opted-in node still read as disabled. Same bug, same fix, for `role`
+/// turning `generic` (`AriaAttributes::label` is `None` there — ARIA 1.2
+/// prohibits naming the `generic` role,
+/// <https://www.w3.org/TR/wai-aria-1.2/#generic>): a previously-named
+/// custom element's old `aria-label` — or `aria-labelledby`, the other
+/// name source that same prohibition covers and that `AriaAttributes`
+/// never emits at all, so it is always cleared on an opted-in node —
+/// used to survive the role change untouched, which is exactly the
+/// prohibited state the role change was supposed to produce. Note what
+/// this deliberately does *not* reconcile: a renderer's own native
+/// `disabled` attribute (as opposed to `aria-disabled`) is left alone
+/// even when a hint contradicts it, since flipping it would change real
+/// interactive behavior (click/focus suppression), not just what
+/// assistive tech announces — out of scope for an *accessibility*
+/// attributes pass. A node this module creates fresh every render
+/// (every built-in `NodeKind`) never has a stale value of its own to
+/// clear, so this is a no-op difference for every caller except an
+/// opted-in `Custom` — which is also the only case
+/// [`mikui_runtime::custom_has_explicit_access_hint`] lets reach this
+/// function with pre-existing attributes at all; an unhinted `Custom`
+/// never calls this function and stays untouched exactly as before.
 ///
 /// **Deliberately skips `aria-label` for `NodeKind::TextField`** (#605
 /// review, fourth round, replacing three earlier rounds' worth of
@@ -385,11 +418,23 @@ fn apply_aria_attributes(element: &Element, node: &mikui_runtime::Node) -> Resul
     let semantics = mikui_runtime::access_semantics(node);
     let aria = mikui_a11y::aria_attributes_for_semantics(&semantics);
     let is_text_field = matches!(node.kind, NodeKind::TextField(_));
-    for (name, value) in aria.attribute_pairs() {
-        if name == "aria-label" && is_text_field {
-            continue;
+    let pairs: Vec<(&str, String)> = aria
+        .attribute_pairs()
+        .into_iter()
+        .filter(|(name, _)| *name != "aria-label" || !is_text_field)
+        .collect();
+    for name in [
+        "role",
+        "aria-label",
+        "aria-labelledby",
+        "aria-disabled",
+        "tabindex",
+    ] {
+        match pairs.iter().find(|(n, _)| *n == name) {
+            Some((_, value)) => element.set_attribute(name, value)?,
+            None if element.has_attribute(name) => element.remove_attribute(name)?,
+            None => {}
         }
-        element.set_attribute(name, &value)?;
     }
     Ok(())
 }
