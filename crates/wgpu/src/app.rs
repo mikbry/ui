@@ -317,6 +317,27 @@ pub struct WgpuApp {
     /// the real `set_ime_allowed(true)` call the new window still needs.
     #[cfg(not(target_arch = "wasm32"))]
     ime_allowed: bool,
+    /// Set by [`WgpuApp::cancel_ime_composition_and_reset_native_session`]
+    /// right after it forces the OS to drop a composition proactively —
+    /// a same-field click mid-composition, the only caller today (#317
+    /// review round 3, P2) — and cleared again on the next `Ime::Enabled`
+    /// or `Ime::Disabled`, whichever the OS sends to acknowledge that
+    /// reset. While set, [`WgpuApp::apply_focused_text_field_ime`] drops
+    /// any `Ime::Preedit`/`Ime::Commit` outright instead of applying it.
+    ///
+    /// Without this, a session the OS hadn't fully torn down yet by the
+    /// time this app moved on could still deliver one more event from
+    /// it — a `Preedit` that would start an unwanted new composition at
+    /// the just-moved caret, or a `Commit` that would insert stale text
+    /// there — before the OS's own acknowledgement of the reset ever
+    /// arrives. winit's own contract is that `Ime::Disabled` always
+    /// precedes the next `Ime::Preedit`/`Ime::Commit` until a following
+    /// `Ime::Enabled`, so the forced `set_ime_allowed(false)` this flag
+    /// accompanies queues that `Disabled` ahead of any such stale event
+    /// — this flag is the belt-and-suspenders backstop for a platform
+    /// where that ordering guarantee doesn't hold, not the primary fix.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_drop_stale_until_ack: bool,
     /// The focused `TextField` an in-progress `winit::event::Ime`
     /// composition is actually being applied to, plus the exact
     /// [`crate::text_edit::TextEditState`] (composing range included)
@@ -887,6 +908,8 @@ impl WgpuApp {
             cmd_held: false,
             #[cfg(not(target_arch = "wasm32"))]
             ime_allowed: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_drop_stale_until_ack: false,
             #[cfg(not(target_arch = "wasm32"))]
             ime_composing: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -3532,12 +3555,19 @@ impl WgpuApp {
         // baked into the field with no way to remove it (a real
         // `Ime::Disabled` arriving afterward found nothing reusable to
         // cancel).
+        // #317 review round 3 (P2): also forces the real OS/native IME
+        // session to drop, not just this app's own bookkeeping — see
+        // `WgpuApp::cancel_ime_composition_and_reset_native_session`'s
+        // own doc for why `apply_focused_text_field_ime(Ime::Disabled)`
+        // alone isn't enough here (unlike every other place that calls
+        // it reactively, in response to a *real* `Ime::Disabled` the OS
+        // already decided to send).
         if self
             .ime_composing
             .as_ref()
             .is_some_and(|(composing_node, _)| Some(*composing_node) == armed)
         {
-            self.apply_focused_text_field_ime(Ime::Disabled);
+            self.cancel_ime_composition_and_reset_native_session();
         }
         let core = self.core.as_ref()?;
         let font_id = self.text_field_font_id();
@@ -4179,8 +4209,16 @@ impl WgpuApp {
         };
 
         match ime {
-            Ime::Enabled => false,
+            Ime::Enabled => {
+                // The OS's acknowledgement that it tore down whatever
+                // session `cancel_ime_composition_and_reset_native_session`
+                // told it to drop — see `ime_drop_stale_until_ack`'s own
+                // doc.
+                self.ime_drop_stale_until_ack = false;
+                false
+            }
             Ime::Disabled => {
+                self.ime_drop_stale_until_ack = false;
                 let Some(mut state) = reused else {
                     return false;
                 };
@@ -4198,16 +4236,56 @@ impl WgpuApp {
                 true
             }
             Ime::Preedit(text, cursor_range) => {
+                // #317 review round 3 (P2) — see `ime_drop_stale_until_ack`'s
+                // own doc: a `Preedit` still in flight from a session
+                // this app already proactively cancelled must not start
+                // a new composition at wherever the caret is now.
+                if self.ime_drop_stale_until_ack {
+                    return false;
+                }
                 let Some(mut state) = reused.or_else(fresh_state) else {
                     return false;
                 };
-                // Winit always sends an empty `Preedit` immediately before
-                // the matching `Commit` (clearing the preedit ahead of the
-                // final insert) — with nothing actually composing, that's
-                // a true no-op, not a (no-op) edit worth a redraw/blink
-                // restart over.
-                if text.is_empty() && !state.is_composing() {
-                    return false;
+                if text.is_empty() {
+                    // With nothing actually composing, this is a true
+                    // no-op — not a (no-op) edit worth a redraw/blink
+                    // restart over.
+                    if !state.is_composing() {
+                        return false;
+                    }
+                    // #317 review round 3 (P2): an empty `Preedit` clears
+                    // a composition two different ways depending on what
+                    // comes next — winit always sends one immediately
+                    // before the matching `Commit` (clearing the preedit
+                    // ahead of the final insert), but on at least some
+                    // platforms it's also the *entire* signal for a
+                    // user-cancelled composition (e.g. Escape), with no
+                    // `Ime::Disabled`/`Ime::Commit` ever following.
+                    // Treating this the same as a later, non-empty
+                    // `set_composing` call — as this arm used to —
+                    // reduced `composing` to a zero-width range without
+                    // ever consulting `composing_snapshot`, so a genuine
+                    // cancel-via-empty-preedit still lost whatever
+                    // selection the composition had replaced (the same
+                    // bug `Ime::Disabled` fixes below, just reachable
+                    // through a path that never sends `Disabled` at
+                    // all). Routing it through `cancel_composing`
+                    // instead — exactly what the `Ime::Disabled` arm
+                    // does — handles both cases correctly: fully
+                    // restored if this really was a cancel, or restored
+                    // to exactly the selection a following `Commit`'s
+                    // own `insert_str` then replaces, reproducing the
+                    // same result as if the preedit phase had never
+                    // happened.
+                    state.cancel_composing();
+                    core.borrow_mut().tree_mut().set_text_field_value(
+                        id,
+                        state.text(),
+                        state.caret(),
+                        state.anchor(),
+                    );
+                    self.restart_caret_blink();
+                    return true;
                 }
                 state.set_composing(&text, cursor_range.map(|(_, end)| end));
                 core.borrow_mut().tree_mut().set_text_field_value(
@@ -4221,6 +4299,13 @@ impl WgpuApp {
                 true
             }
             Ime::Commit(text) => {
+                // #317 review round 3 (P2) — see `ime_drop_stale_until_ack`'s
+                // own doc: a `Commit` still in flight from a session this
+                // app already proactively cancelled must not insert
+                // stale text at wherever the caret is now.
+                if self.ime_drop_stale_until_ack {
+                    return false;
+                }
                 let Some(mut state) = reused.or_else(fresh_state) else {
                     return false;
                 };
@@ -4691,6 +4776,7 @@ impl ApplicationHandler for WgpuApp {
         // the real `set_ime_allowed(true)` call this new window still
         // needs the first time a `TextField` is focused.
         self.ime_allowed = false;
+        self.ime_drop_stale_until_ack = false;
         self.ime_composing = None;
         self.ime_focused_node = None;
         self.ime_cursor_area = None;
@@ -5323,6 +5409,18 @@ impl WgpuApp {
     /// off outright, the same as before this method existed.
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_ime_on_focus_change(&mut self, new_focused: Option<NodeId>) {
+        // #317 review round 3 (P2): a focus change always forces a fresh
+        // IME reset below regardless, and moving away from (or to) a
+        // different field entirely makes whatever the old field's own
+        // pending stale-event guard was still waiting to hear back from
+        // moot — without this, a click mid-composition (setting
+        // `ime_drop_stale_until_ack`) followed immediately by a focus
+        // change elsewhere, before the OS ever got around to
+        // acknowledging that reset with a real `Ime::Enabled`/
+        // `Ime::Disabled`, would leave the flag stuck `true` and start
+        // silently dropping every legitimate `Preedit`/`Commit` the new
+        // field receives too.
+        self.ime_drop_stale_until_ack = false;
         if let Some((composing_node, _)) = self.ime_composing {
             if Some(composing_node) != new_focused {
                 self.apply_focused_text_field_ime(Ime::Disabled);
@@ -5338,6 +5436,44 @@ impl WgpuApp {
                 self.ime_cursor_area = None;
             }
         }
+    }
+
+    /// Cancel this app's own in-progress IME composition *and* force the
+    /// real OS/native IME session to drop along with it (#317 review
+    /// round 3, P2) — needed anywhere a composition is cancelled
+    /// *proactively*, from inside this app, rather than reactively in
+    /// response to a real `Ime::Disabled` the OS already decided to
+    /// send on its own.
+    ///
+    /// `apply_focused_text_field_ime(Ime::Disabled)` alone only resets
+    /// this app's own `ime_composing` bookkeeping and the tree's value —
+    /// it has no way to reach into the OS's side of the IME session at
+    /// all. Left alone, that native session can still be "live" from the
+    /// OS's point of view and later deliver a late `Ime::Commit` for the
+    /// exact composition this app already cancelled. With `ime_composing`
+    /// now `None` and focus never having moved off the field (this is
+    /// the same-field case, e.g. a click mid-composition —
+    /// [`WgpuApp::resolve_ime_on_focus_change`]'s own focus-changing case
+    /// forces the same cycle unconditionally, for the same underlying
+    /// reason), that late commit would fall through
+    /// `apply_focused_text_field_ime`'s own "no stored node → whatever's
+    /// currently focused" default and land at wherever the caret is
+    /// *now* — the newly-clicked position — not where composing
+    /// actually happened. Cycling `sync_ime_allowed` off then back on is
+    /// the same trick [`WgpuApp::resolve_ime_on_focus_change`] already
+    /// uses to make winit drop stale marked-text state on a field-to-
+    /// field focus change; here it's forced explicitly, since staying on
+    /// the same field never flips the allowed/disallowed bool on its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cancel_ime_composition_and_reset_native_session(&mut self) {
+        self.apply_focused_text_field_ime(Ime::Disabled);
+        self.sync_ime_allowed(false);
+        self.sync_ime_allowed(true);
+        // Belt-and-suspenders backstop — see `ime_drop_stale_until_ack`'s
+        // own doc — for a stale `Preedit`/`Commit` the OS still manages
+        // to deliver from the very session the two calls above just
+        // told it to tear down.
+        self.ime_drop_stale_until_ack = true;
     }
 
     /// Position the OS IME candidate window over the focused `TextField`'s
@@ -12310,6 +12446,94 @@ mod tests {
         );
     }
 
+    /// #317 review round 3 (P2): cancelling a composition that replaced
+    /// an active selection must restore that selection in the tree, not
+    /// just leave the preedit removed with the selection it replaced
+    /// gone. `crate::text_edit::TextEditState` itself already covers
+    /// this (`cancelling_a_composition_that_replaced_a_selection_
+    /// restores_it` in `mikui-core`); this covers the same case through
+    /// the actual `Ime::Preedit`/`Ime::Disabled` handler, proving the
+    /// snapshot survives the "still matches" reuse check between the
+    /// two events and that the restored anchor actually gets written
+    /// back to the tree, not just kept in the local `TextEditState`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ime_disabled_mid_composition_restores_the_selection_it_replaced() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        // Select "ell" (byte range [1, 4)) before composing starts.
+        {
+            let core = app.core.as_ref().unwrap();
+            let mut core_mut = core.borrow_mut();
+            core_mut
+                .tree_mut()
+                .set_text_field_value(field, "hello", 4, Some(1));
+        }
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("hello".to_string(), 4, Some(1))
+        );
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), None)));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "hxo");
+
+        assert!(app.apply_focused_text_field_ime(Ime::Disabled));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("hello".to_string(), 4, Some(1)),
+            "cancelling must restore both the text the selection deleted \
+             and the selection itself, in the tree"
+        );
+    }
+
+    /// #317 review round 3 (P2): on at least some platforms, a
+    /// user-cancelled composition (Escape) arrives as nothing but an
+    /// empty `Ime::Preedit` — no `Ime::Disabled`/`Ime::Commit` ever
+    /// follows. The `Ime::Preedit` arm used to treat an empty preedit
+    /// the same as any other `set_composing` call, which only ever
+    /// reduced the composing range to zero width and never consulted
+    /// `composing_snapshot` — so this exact sequence still lost the
+    /// selection the composition had replaced, the same bug
+    /// `ime_disabled_mid_composition_restores_the_selection_it_replaced`
+    /// covers for the `Ime::Disabled` path.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn empty_preedit_alone_cancels_the_composition_and_restores_the_selection() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        {
+            let core = app.core.as_ref().unwrap();
+            let mut core_mut = core.borrow_mut();
+            core_mut
+                .tree_mut()
+                .set_text_field_value(field, "hello", 4, Some(1));
+        }
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), None)));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "hxo");
+
+        // No `Ime::Disabled` ever arrives — just the empty `Preedit` a
+        // real Escape-cancel sends on some platforms.
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit(String::new(), None)));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("hello".to_string(), 4, Some(1)),
+            "an empty preedit with nothing following it must restore the \
+             selection the composition replaced, same as a real Disabled"
+        );
+        assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
+    }
+
     /// #317 review follow-up: a mouse click away from the composing field
     /// blurs it (an ordinary `WindowEvent::MouseInput`, never suppressed
     /// during preedit) *before* the OS gets around to sending the
@@ -12538,6 +12762,66 @@ mod tests {
         // must be a harmless no-op now that nothing is composing.
         assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
         assert_eq!(text_field_value_caret_anchor(&app, field).0, "ab");
+    }
+
+    /// #317 review round 3 (P2) — sibling to the test above, which only
+    /// covered a late `Ime::Disabled` arriving after the click. A late
+    /// `Ime::Commit` from the stale session the click just cancelled
+    /// must not land either, even though nothing is tracked in
+    /// `ime_composing` to resolve it against (`apply_focused_text_field_ime`
+    /// would otherwise fall back to whatever's currently focused — the
+    /// same field, at its new, post-click caret). Also proves the
+    /// `ime_drop_stale_until_ack` guard this relies on doesn't wedge the
+    /// field: once the OS actually acknowledges the reset with a real
+    /// `Ime::Enabled`, a genuinely new commit goes through normally.
+    #[test]
+    fn clicking_mid_composition_drops_a_late_commit_from_the_cancelled_session() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abn");
+
+        app.rebuild_scene_from_tree();
+        let field_rect = app
+            .hit_tests
+            .iter()
+            .find(|h| h.node == field)
+            .expect("the field is hit-testable once rebuilt")
+            .rect;
+        let text_rect = field_rect.inset(app.theme.input(true).padding);
+        app.begin_text_field_drag(Some(field), text_rect.origin.x);
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("ab".to_string(), 0, None)
+        );
+
+        // A late commit from the session the click above just cancelled
+        // must be dropped outright — not inserted at the new caret.
+        assert!(!app.apply_focused_text_field_ime(Ime::Commit("zz".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("ab".to_string(), 0, None),
+            "a stale commit from the cancelled session must not reach the field"
+        );
+
+        // The OS eventually acknowledges the reset for real — first the
+        // `Disabled` half of the cycle `cancel_ime_composition_and_
+        // reset_native_session` forced, then `Enabled` once IME is
+        // allowed again. A genuinely new commit afterward must go
+        // through normally: the guard must not stay stuck.
+        assert!(!app.apply_focused_text_field_ime(Ime::Disabled));
+        assert!(!app.apply_focused_text_field_ime(Ime::Enabled));
+        assert!(app.apply_focused_text_field_ime(Ime::Commit("y".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("yab".to_string(), 1, None),
+            "a real commit after the OS's own re-enable must not be dropped"
+        );
     }
 
     /// #317 review round 2 (P2): `render_text_field` must not keep

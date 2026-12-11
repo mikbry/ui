@@ -78,6 +78,22 @@ pub struct TextEditState {
     /// Byte range `[start, end)` of IME preedit text currently inlined into
     /// `text`, while a composition is in progress.
     composing: Option<(usize, usize)>,
+    /// `(text, caret, anchor)` exactly as they were the instant the
+    /// current composition began — `Some` whenever `composing` is,
+    /// `None` otherwise (review follow-up). [`Self::set_composing`]
+    /// takes this snapshot only on a *fresh* composition (not on a later
+    /// `set_composing` call within the same session, which only ever
+    /// replaces the preedit itself) — specifically so
+    /// [`Self::cancel_composing`] can restore the field to exactly what
+    /// it looked like before composing started, selection included,
+    /// instead of merely deleting the current preedit range and leaving
+    /// behind whatever that first `set_composing` call had already
+    /// destroyed via `delete_selection`. Before this field existed,
+    /// starting a composition with an active selection (`"hello"` with
+    /// `"ell"` selected), then cancelling, permanently lost the deleted
+    /// selection — `cancel_composing` only ever knew how to remove the
+    /// preedit text itself, with no memory of what came before it.
+    composing_snapshot: Option<(String, usize, Option<usize>)>,
     /// Whether this field currently has keyboard focus — [`Focusable`]'s
     /// backing store (#449). Purely additive: no inherent method below
     /// reads or depends on it, so a caller that builds a fresh
@@ -126,6 +142,7 @@ impl TextEditState {
             caret,
             anchor: None,
             composing: None,
+            composing_snapshot: None,
             focused: false,
         }
     }
@@ -149,6 +166,7 @@ impl TextEditState {
             caret,
             anchor,
             composing: None,
+            composing_snapshot: None,
             focused: false,
         }
     }
@@ -368,6 +386,12 @@ impl TextEditState {
             self.text.replace_range(start..end, "");
             start
         } else {
+            // A fresh composition — snapshot the field exactly as it is
+            // right now, selection included, before `delete_selection`
+            // destroys it, so `cancel_composing` has something to
+            // restore (review follow-up — see `composing_snapshot`'s
+            // own doc).
+            self.composing_snapshot = Some((self.text.clone(), self.caret, self.anchor));
             self.delete_selection();
             self.caret
         };
@@ -387,19 +411,28 @@ impl TextEditState {
             let commit_text = strip_line_breaks(commit_text);
             self.text.replace_range(start..end, &commit_text);
             self.caret = start + commit_text.len();
+            // Nothing left to cancel back to — see `composing_snapshot`'s
+            // own doc on the "`Some` iff `composing` is" invariant.
+            self.composing_snapshot = None;
         } else {
             self.insert_str(commit_text);
         }
         self.normalize();
     }
 
-    /// Cancel an in-progress composition, removing the preedit text
-    /// entirely and restoring the caret to where composition started.
-    /// No-op if no composition is in progress.
+    /// Cancel an in-progress composition, restoring the field to exactly
+    /// how it looked right before this composition began (review
+    /// follow-up) — not merely removing the preedit text, which would
+    /// leave behind whatever selection `set_composing` had already
+    /// deleted to make room for it. No-op if no composition is in
+    /// progress.
     pub fn cancel_composing(&mut self) {
-        if let Some((start, end)) = self.composing.take() {
-            self.text.replace_range(start..end, "");
-            self.caret = start;
+        if self.composing.take().is_some() {
+            if let Some((text, caret, anchor)) = self.composing_snapshot.take() {
+                self.text = text;
+                self.caret = caret;
+                self.anchor = anchor;
+            }
         }
         self.normalize();
     }
@@ -421,6 +454,13 @@ impl TextEditState {
     /// composing is active.)
     fn resolve_composing_before_edit(&mut self) {
         self.composing = None;
+        // The preedit text is being folded into ordinary committed text
+        // by the caller right after this (same as `commit_composing`),
+        // so there's nothing left to cancel back to — keeps the
+        // "`composing_snapshot` is `Some` iff `composing` is" invariant
+        // true from every path that clears `composing`, not just
+        // `commit_composing`/`cancel_composing` themselves.
+        self.composing_snapshot = None;
     }
 
     /// Enforce the invariants every mutating method must leave true — see
@@ -915,6 +955,68 @@ mod tests {
         state.set_composing("n", None);
         assert_eq!(state.text(), "n");
         assert_eq!(state.composing(), Some((0, 1)));
+    }
+
+    /// #317 review round 3 (P2) — cancelling a composition that replaced
+    /// an active selection must restore the selection, not merely remove
+    /// the preedit and leave the deletion it caused behind. Before
+    /// `composing_snapshot` existed, `"hello"` with `"ell"` selected,
+    /// then a preedit, then cancel landed on `"ho"` — the first
+    /// `set_composing` call's own `delete_selection()` destroyed `"ell"`
+    /// with nothing remembering it, so `cancel_composing` could only
+    /// remove the preedit it did know about.
+    #[test]
+    fn cancelling_a_composition_that_replaced_a_selection_restores_it() {
+        let mut state = TextEditState::new("hello");
+        // Select "ell" (byte range [1, 4)).
+        state.move_home(false);
+        state.move_right(false);
+        for _ in 0..3 {
+            state.move_right(true);
+        }
+        assert_eq!(state.selection(), Some((1, 4)));
+
+        state.set_composing("x", None);
+        assert_eq!(state.text(), "hxo");
+
+        state.cancel_composing();
+        assert_eq!(
+            state.text(),
+            "hello",
+            "cancelling must restore the text the selection deleted, not \
+             just remove the preedit"
+        );
+        assert_eq!(
+            state.selection(),
+            Some((1, 4)),
+            "the original selection must be restored too"
+        );
+        assert!(!state.is_composing());
+    }
+
+    /// #317 review round 3 (P2): committing (not cancelling) a
+    /// composition that replaced a selection must keep the committed
+    /// text — `composing_snapshot` existing at all must never leak into
+    /// a later, unrelated cancel.
+    #[test]
+    fn committing_a_composition_that_replaced_a_selection_keeps_the_commit() {
+        let mut state = TextEditState::new("hello");
+        state.move_home(false);
+        state.move_right(false);
+        for _ in 0..3 {
+            state.move_right(true);
+        }
+        assert_eq!(state.selection(), Some((1, 4)));
+
+        state.set_composing("x", None);
+        state.commit_composing("x");
+        assert_eq!(state.text(), "hxo");
+
+        // A later cancel with nothing composing must be a no-op — not
+        // reach back into the snapshot the already-committed session
+        // left behind.
+        state.cancel_composing();
+        assert_eq!(state.text(), "hxo");
     }
 
     #[test]
