@@ -151,6 +151,50 @@ fn buttons_of(
     (cancel, action)
 }
 
+fn computed_display(element: &web_sys::Element) -> String {
+    web_sys::window()
+        .unwrap()
+        .get_computed_style(element)
+        .unwrap()
+        .unwrap()
+        .get_property_value("display")
+        .unwrap()
+}
+
+#[wasm_bindgen_test]
+fn opening_and_closing_actually_changes_the_contents_computed_display() {
+    let (trigger, tree) = mount_alert_dialog(AlertDialog::new("Delete"));
+    let trigger_id = trigger_node_id(&tree);
+    let content = trigger.next_element_sibling().expect("content sibling");
+
+    assert_eq!(
+        computed_display(&content),
+        "none",
+        "closed by default — inline `display: none` must actually win, \
+         not just be set and overridden by some other rule"
+    );
+
+    dispatch_click(&trigger);
+    assert_ne!(
+        computed_display(&content),
+        "none",
+        "open must make the content's computed display something other \
+         than `none` — a class name matching `hidden` without a real \
+         `display: none` rule behind it would make `sync_alert_dialog_\
+         visibility`'s own inline override silently win for nothing"
+    );
+
+    let (cancel, _action) = buttons_of(&trigger);
+    dispatch_keydown(&cancel, "Escape");
+    assert_eq!(
+        computed_display(&content),
+        "none",
+        "closed again after Escape"
+    );
+
+    let _ = trigger_id;
+}
+
 #[wasm_bindgen_test]
 fn clicking_the_trigger_opens_it_and_focuses_cancel() {
     let (trigger, tree) = mount_alert_dialog(AlertDialog::new("Delete"));

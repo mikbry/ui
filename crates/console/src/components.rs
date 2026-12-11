@@ -284,7 +284,7 @@ pub struct ConsoleHoverCardTrigger {
     pub dimmed: bool,
 }
 
-/// Console-side projection of a `ContextMenu`'s trigger — the
+/// Console-side projection of an `AlertDialog`'s trigger — the
 /// `"alert_dialog_trigger"` `NodeKind::Custom` node (#672 round 2).
 /// Same shape as [`ConsoleContextMenuTrigger`] — `open`/`highlighted`
 /// are read-time snapshots of live tree state, with the run loop's own
