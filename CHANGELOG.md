@@ -3855,6 +3855,49 @@ breaking changes can land on minor bumps).
   lint-clean one. Documentation-only; no behavioral impact, no code change.
 
 ### Tooling
+- **Label-gate the macOS `fmt`/`clippy`/`test` legs #608 added for #23
+  (#609).** #608 extended `fmt`, `clippy`, and the 18-leg `test` matrix to
+  `macos-latest` as well as `ubuntu-latest`, as #23's acceptance criteria
+  required — but those three jobs are not path-gated by the `changes` job
+  (only `build-release`, `msrv`, and the other expensive jobs are), so every
+  PR, including docs-only ones, started also running ~20 new macOS jobs on
+  top of the existing ~20 Linux ones. macOS runner-minutes bill at a higher
+  multiplier than Linux, and the new macOS `target/` caches compete with the
+  existing Linux caches for the repo's 10 GB cache limit. The repo's
+  `ci:full-matrix` label ("Run full OS matrix (macOS + Windows)") already
+  existed — `.agent-instructions.md` already has every agent-opened PR carry
+  it — but nothing in `ci.yml` read it; it was inert.
+  - `.github/workflows/ci.yml`'s `changes` job gains a second output,
+    `full-matrix`, computed the same fail-closed way as its existing `code`
+    path filter: `push` (main) always reports `true` (the post-merge
+    push-to-main full run is the backstop and must never be gate-skipped);
+    for `pull_request`, it mirrors whether `ci:full-matrix` is applied.
+  - `fmt`, `clippy`, and `test` each compute their `strategy.matrix.os` list
+    from that output — `["ubuntu-latest"]` when the gate is off, `
+    ["ubuntu-latest","macos-latest"]` when it's on — the dynamic-matrix
+    pattern, not a per-instance `if:`. GitHub Actions does not expose the
+    `matrix` context to a job-level `if:` at all (confirmed via
+    `actionlint`, which rejects it outright), so the gate has to live in
+    which values the matrix is given, not in a condition evaluated after
+    the fact. When the gate is off, the `macos-latest` job instance is
+    never created — it does not run and get skipped, it does not exist.
+  - `on.pull_request.types` gains `labeled`/`unlabeled` alongside the
+    implicit default (`opened`/`synchronize`/`reopened`): applying the
+    label on an already-open PR, per the `.agent-instructions.md`
+    convention of opening the PR first and then running
+    `gh pr edit --add-label ci:full-matrix`, now itself triggers a run that
+    picks the label up immediately instead of waiting for the next push.
+  - Linux legs are unaffected either way: the `ubuntu-latest` matrix entry
+    is present in both branches of the computed list.
+  - **Before/after (per PR):** a docs-only PR without `ci:full-matrix`
+    applied: 45 → 25 jobs (the 20 macOS `fmt`/`clippy`/`test` legs no longer
+    run). A code PR without the label: 55 → 35 jobs, same 20-job saving. Any
+    PR that carries `ci:full-matrix` — every agent-opened PR, per
+    `.agent-instructions.md` — is unchanged at 45 or 55 jobs: full
+    cross-platform coverage is preserved exactly as #608 landed it. No
+    change to required-status-check names (`fmt (macos-latest)` etc. are
+    unchanged strings — see #608's mapping table — they simply don't appear
+    on an unlabeled PR's check list rather than appearing and being skipped).
 - **`cargo doc -D warnings` CI gate closes the rustdoc-link drift gap (#127).**
   The existing `test-doc` job runs `cargo test --workspace --doc --locked` but
   never builds docs with `-D warnings`, so broken intra-doc links (links to
