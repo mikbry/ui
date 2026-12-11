@@ -535,6 +535,17 @@ pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> Packe
 pub struct SlugAdapter {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
+    /// The #511 (`mikui-wgpu`) rounded-clip-mask-aware pipeline, present
+    /// only when this adapter was built via
+    /// [`Self::with_fragment_entry_point_clip_masked`] — `None` for every
+    /// adapter built via [`Self::new`]/[`Self::with_fragment_entry_point`]
+    /// (every standalone GPU acceptance test in `mikui-wgpu`, none of
+    /// which exercise `ScrollArea` clipping). [`Self::draw_clipped`]
+    /// panics if called on one of those; real dispatch
+    /// (`mikui_wgpu::render::Renderer` /
+    /// `mikui_wgpu::render::embedded::EmbeddedRenderer`) always builds
+    /// via the clip-masked constructor, so it never hits that panic.
+    clip_masked_pipeline: Option<wgpu::RenderPipeline>,
 }
 
 impl SlugAdapter {
@@ -626,6 +637,82 @@ impl SlugAdapter {
         Self {
             pipeline,
             bind_group_layout,
+            clip_masked_pipeline: None,
+        }
+    }
+
+    /// The #511 (`mikui-wgpu`) clip-masked counterpart to
+    /// [`Self::with_fragment_entry_point`] — builds the *same* base
+    /// pipeline that function does, plus a second one through
+    /// `clip_masked_fragment_entry_point` (`"fs_slug_clip_masked"` or
+    /// `"fs_slug_encode_srgb_clip_masked"` — see `slug.wgsl`) whose
+    /// pipeline layout adds `clip_mask_layout`'s bind group at
+    /// `@group(1)`. [`Self::draw_clipped`] uses the second pipeline;
+    /// [`Self::draw`] keeps using the first, unaffected by this
+    /// constructor's extra work. A separate function, not an added
+    /// parameter on `with_fragment_entry_point` — see
+    /// `mikui_wgpu::render::build_ui_pipeline_clip_masked`'s own doc for
+    /// why: every existing caller of `new`/`with_fragment_entry_point`
+    /// (every standalone GPU acceptance test in `mikui-wgpu`) keeps
+    /// building the exact adapter it always has.
+    pub fn with_fragment_entry_point_clip_masked(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        fragment_entry_point: &str,
+        clip_masked_fragment_entry_point: &str,
+        sample_count: u32,
+        clip_mask_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let base = Self::with_fragment_entry_point(
+            device,
+            target_format,
+            fragment_entry_point,
+            sample_count,
+        );
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mikui-vector2d-wgpu Slug Clip-Masked Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("slug.wgsl").into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mikui-vector2d-wgpu Slug Clip-Masked Pipeline Layout"),
+            bind_group_layouts: &[Some(&base.bind_group_layout), Some(clip_mask_layout)],
+            immediate_size: 0,
+        });
+        let targets = [Some(wgpu::ColorTargetState {
+            format: target_format,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        let clip_masked_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mikui-vector2d-wgpu Slug Clip-Masked Pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_slug"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: sample_count,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(clip_masked_fragment_entry_point),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        Self {
+            clip_masked_pipeline: Some(clip_masked_pipeline),
+            ..base
         }
     }
 
@@ -803,6 +890,26 @@ impl SlugAdapter {
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, prepared: &PreparedSlug) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &prepared.bind_group, &[]);
+        pass.draw(0..6, 0..prepared.instance_count);
+    }
+
+    /// The #511 (`mikui-wgpu`) clip-masked counterpart to [`Self::draw`]:
+    /// binds `clip_mask_bind_group` at `@group(1)` in addition to
+    /// `prepared`'s own curve data at `@group(0)`. Panics if this adapter
+    /// was not built via [`Self::with_fragment_entry_point_clip_masked`]
+    /// — see that constructor's own doc for which callers that is.
+    pub fn draw_clipped(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        prepared: &PreparedSlug,
+        clip_mask_bind_group: &wgpu::BindGroup,
+    ) {
+        let pipeline = self.clip_masked_pipeline.as_ref().expect(
+            "draw_clipped requires an adapter built via with_fragment_entry_point_clip_masked",
+        );
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &prepared.bind_group, &[]);
+        pass.set_bind_group(1, clip_mask_bind_group, &[]);
         pass.draw(0..6, 0..prepared.instance_count);
     }
 }

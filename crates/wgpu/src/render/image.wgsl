@@ -106,3 +106,77 @@ fn fs_image(input: VertexOutput) -> @location(0) vec4<f32> {
 
     return vec4<f32>(color.rgb, color.a * coverage * bounds_mask * input.alpha);
 }
+
+// #511: a `ScrollArea`'s rounded content clip — same `ClipMask`/
+// `ClipMaskEntry` shape and `clip_mask_coverage` analytic ramp as
+// `ui_triangles.wgsl` (see that file's own doc for why it's a coverage
+// ramp, not a hard discard, and why it's duplicated per-shader-file
+// rather than shared). Only `fs_image_clip_masked` below reads this
+// binding — `fs_image` above is untouched, so a pipeline still selecting
+// it keeps its original single-bind-group (`@group(0)`: texture +
+// sampler) layout, unchanged.
+struct ClipMaskEntry {
+    center: vec2<f32>,
+    half_size: vec2<f32>,
+    radii: vec4<f32>,
+};
+
+struct ClipMask {
+    entries: array<ClipMaskEntry, 2>,
+    len: u32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+};
+
+@group(1) @binding(0) var<uniform> clip_mask: ClipMask;
+
+// `rounded_box_sdf` above takes one scalar radius (an `Image`'s own
+// corner rounding is always uniform — see that function's own doc), but
+// an external `ClipMask` entry carries one radius per corner like every
+// other #511 clip-aware shader's mask. Resolve the active corner's own
+// radius first, the same quadrant test `ui_triangles.wgsl`'s
+// `corner_radius_for` uses, then feed it to `rounded_box_sdf` as that
+// one evaluation's uniform radius — equivalent to a dedicated per-corner
+// SDF, since a per-fragment evaluation already picks exactly one
+// quadrant's radius before the formula runs.
+fn clip_mask_radius_for(p: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let top = select(radii.x, radii.y, p.x > 0.0);
+    let bottom = select(radii.w, radii.z, p.x > 0.0);
+    return select(top, bottom, p.y > 0.0);
+}
+
+fn clip_mask_coverage(frag_pos: vec2<f32>) -> f32 {
+    if (clip_mask.len == 0u) {
+        return 1.0;
+    }
+    var max_d = -1e9;
+    for (var i = 0u; i < clip_mask.len; i = i + 1u) {
+        let e = clip_mask.entries[i];
+        let p = frag_pos - e.center;
+        let d = rounded_box_sdf(p, e.half_size, clip_mask_radius_for(p, e.radii));
+        max_d = max(max_d, d);
+    }
+    return clamp(0.5 - max_d, 0.0, 1.0);
+}
+
+@fragment
+fn fs_image_clip_masked(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = textureSample(image_texture, image_sampler, input.uv);
+    let in_bounds =
+        input.uv.x >= 0.0 && input.uv.x <= 1.0 && input.uv.y >= 0.0 && input.uv.y <= 1.0;
+    let bounds_mask = select(0.0, 1.0, in_bounds);
+
+    let centered = input.local_pos - input.rect_size * 0.5;
+    let half_size = input.rect_size * 0.5;
+    let sdf = rounded_box_sdf(centered, half_size, input.corner_radius);
+    let fw = fwidth(input.local_pos);
+    let px = max(0.5 * (fw.x + fw.y), 1e-4);
+    let coverage = clamp(0.5 - sdf / px, 0.0, 1.0);
+    let mask_coverage = clip_mask_coverage(input.clip_position.xy);
+
+    return vec4<f32>(
+        color.rgb,
+        color.a * coverage * bounds_mask * input.alpha * mask_coverage,
+    );
+}

@@ -43,8 +43,12 @@
 use mikui_text::TextSystem;
 
 use super::embedded::{EmbeddedColorSpace, EmbeddedRenderer};
-use super::image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
+use super::image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 use super::offscreen::{OffscreenError, OffscreenRenderer};
+use super::{
+    apply_clip_mask_primitive, build_clip_mask_bind_group, build_clip_mask_bind_group_layout,
+    ClipMask,
+};
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
 use crate::types::linear_to_srgb;
 #[cfg(test)]
@@ -210,7 +214,14 @@ fn draw_images(
     }
 
     let mut image_textures = ImageTextures::new(device);
-    let pipeline = build_image_pipeline(device, format, 1, image_textures.bind_group_layout());
+    let clip_mask_layout = build_clip_mask_bind_group_layout(device);
+    let pipeline = build_image_pipeline_clip_masked(
+        device,
+        format,
+        1,
+        image_textures.bind_group_layout(),
+        &clip_mask_layout,
+    );
     let device_pixel_ratio = target_width as f32 / scene.viewport.width.max(1.0);
     // The clip scissor's own y-axis ratio (#374 review follow-up round 3)
     // — see `super::scissor_box_from_edges`'s doc comment for why reusing
@@ -226,6 +237,10 @@ fn draw_images(
     let commands = build_render_commands(&scene.primitives, classify_primitive);
     let mut clip_stack: Vec<super::PhysEdges> = Vec::new();
     let mut clip_logical_stack: Vec<super::LogicalEdges> = Vec::new();
+    // #511: the rounded-clip-mask counterpart to `clip_stack` above — see
+    // `super::Renderer::render`'s own `mask_stack` for the split
+    // rationale (rectangle containment vs. rounding tracked separately).
+    let mut mask_stack: Vec<ClipMask> = Vec::new();
     // #267: mirrors `Renderer::render`'s own `transform_stack` — this pass
     // derives it independently from the same deterministic primitive
     // stream the triangle lane's own (already transform-aware)
@@ -263,6 +278,13 @@ fn draw_images(
                         target_height,
                         transform_stack.last(),
                     );
+                    apply_clip_mask_primitive(
+                        primitive,
+                        &mut mask_stack,
+                        device_pixel_ratio,
+                        device_pixel_ratio_y,
+                        transform_stack.last(),
+                    );
                 }
             }
             RenderCommand::Transform(_) => {
@@ -293,9 +315,13 @@ fn draw_images(
                         scene.viewport.height,
                         transform_stack.last(),
                     );
+                    let mask = mask_stack.last().copied().unwrap_or(ClipMask::NONE);
+                    let mask_bind_group =
+                        build_clip_mask_bind_group(device, &clip_mask_layout, mask);
                     pass.set_scissor_rect(x, y, w, h);
                     pass.set_pipeline(&pipeline);
                     pass.set_bind_group(0, bind_group, &[]);
+                    pass.set_bind_group(1, &mask_bind_group, &[]);
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(0..6, 0..1);
                 }
@@ -491,6 +517,68 @@ mod tests {
                 background[0]
             );
             assert_eq!(background[3], 255, "clear color is fully opaque");
+        }
+
+        /// #511 regression: a `ScrollArea`'s content clip is a real
+        /// rounded mask now (`Scene::push_clip_rounded`), not a plain
+        /// rectangular scissor — a child quad filling the clip's own box
+        /// must not paint past the rounded corner into the bounding
+        /// rect's own square corner, even though a hard scissor would let
+        /// it (this is the exact bug #511 reports). `cargo test -p
+        /// mikui-wgpu --features gpu-tests --locked capture::tests::gpu`.
+        ///
+        /// The clip is a 64×64 box (fits inside this module's 96×64
+        /// canvas) with every corner radius 24 — radius chosen well
+        /// short of half the box (32) so the two per-axis AA ramps on
+        /// opposite edges of one corner's arc never overlap. The sample
+        /// at (4, 4) sits 28.28px from the top-left arc's own center at
+        /// (24, 24) — 4.28px outside the 24px radius, several pixels past
+        /// the ~1px analytic AA ramp `ui_triangles.wgsl`'s
+        /// `clip_mask_coverage` draws around the boundary — so it reads
+        /// deterministically as excluded.
+        #[test]
+        fn capture_scene_rgba_clips_a_scroll_areas_content_to_its_rounded_corners() {
+            let clip_rect = Rect::new(Point::new(0.0, 0.0), Size::new(H as f32, H as f32));
+            let radius = 24.0;
+
+            let mut scene = Scene::new(Size::new(W as f32, H as f32));
+            scene.push_clip_rounded(clip_rect, CornerRadii::all(radius));
+            scene.quad(Quad {
+                rect: clip_rect,
+                fill: Color::rgba(0.0, 0.0, 1.0, 1.0),
+                corner_radii: CornerRadii::all(0.0),
+                stroke: None,
+            });
+            scene.pop_clip();
+
+            let offscreen = harness();
+            let text_system = BitmapTextSystem::new();
+            let pixels = capture_scene_rgba_with_slug_weights(
+                &offscreen,
+                &scene,
+                &text_system,
+                None,
+                None,
+                None,
+                Some(Color::rgba(1.0, 0.0, 0.0, 1.0)),
+            )
+            .expect("capture must succeed");
+
+            assert_eq!(
+                texel(&pixels, 4, 4),
+                [255, 0, 0, 255],
+                "a pixel in the bounding box's own top-left corner, outside \
+                 the rounded clip's quarter-circle, must still show the \
+                 clear color through — a plain rectangular scissor (the \
+                 #511 bug) would have let the child quad's fill paint over \
+                 it instead"
+            );
+            assert_eq!(
+                texel(&pixels, H / 2, H / 2),
+                [0, 0, 255, 255],
+                "a pixel well inside the rounded clip's own body must still \
+                 show the child quad's fill"
+            );
         }
 
         /// #504 sixth follow-up review (advisor-caught): `text_field_

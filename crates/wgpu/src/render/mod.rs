@@ -69,9 +69,9 @@ use winit::window::Window;
 #[cfg(not(target_arch = "wasm32"))]
 use backdrop::{BackdropBlur, BackdropCompositeTarget};
 #[cfg(not(target_arch = "wasm32"))]
-use image::{build_image_pipeline, image_vertex_buffer, ImageTextures};
+use image::{build_image_pipeline_clip_masked, image_vertex_buffer, ImageTextures};
 #[cfg(not(target_arch = "wasm32"))]
-use shadow::{build_shadow_pipeline, shadow_vertex_buffer, shadow_vertices_for_range};
+use shadow::{build_shadow_pipeline_clip_masked, shadow_vertex_buffer, shadow_vertices_for_range};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render_command::{build_render_commands, classify_primitive, RenderCommand};
@@ -275,6 +275,228 @@ impl LogicalEdges {
 /// their own, separately-defined `LaneDraw` draw resources.
 pub(crate) type ActiveClip = Option<PhysEdges>;
 
+/// How many independently-active [`Primitive::PushClipRounded`] (#511)
+/// scopes [`ClipMask`] tracks at once — a `ScrollArea` nested inside
+/// another `ScrollArea` is the real, tested case (#519's nested-scrollarea
+/// coverage), so `2` covers it exactly. A third rounded clip nested inside
+/// two already-active ones drops the *outermost* entry (see
+/// [`ClipMask::push`]) rather than the innermost: the rectangular
+/// containment [`PhysEdges`]/[`LogicalEdges`] stacks above never lose a
+/// level regardless of this cap, so a clip that falls off this mask's own
+/// end still clips to its rectangle exactly — it just stops rounding that
+/// one ancestor's corners, a disclosed, narrow degradation rather than a
+/// silent one.
+pub(crate) const CLIP_MASK_CAP: usize = 2;
+
+/// One active [`Primitive::PushClipRounded`] scope's own rounded-rect
+/// parameters, already in **physical pixels** (device-pixel-ratio-scaled,
+/// same space [`PhysEdges`] and `@builtin(position)` share) — so the
+/// fragment shader needs no further per-fragment scaling, just a
+/// signed-distance test against `center`/`half_size`/`radii` directly.
+/// `#[repr(C)]` + [`bytemuck::Pod`]: this is the exact byte layout
+/// `ClipMask`'s GPU uniform buffer upload copies verbatim (see
+/// `ui_triangles.wgsl`'s matching `ClipMaskEntry` — field order and size
+/// must stay in lockstep with that WGSL struct, not just this one).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub(crate) struct ClipMaskEntry {
+    pub(crate) center: [f32; 2],
+    pub(crate) half_size: [f32; 2],
+    /// `(top_left, top_right, bottom_right, bottom_left)` — the same
+    /// field order [`CornerRadii`] uses CPU-side.
+    pub(crate) radii: [f32; 4],
+}
+
+impl ClipMaskEntry {
+    const ZERO: Self = Self {
+        center: [0.0, 0.0],
+        half_size: [0.0, 0.0],
+        radii: [0.0, 0.0, 0.0, 0.0],
+    };
+}
+
+/// The rounded-clip mask active for a draw (#511): up to [`CLIP_MASK_CAP`]
+/// independently-active [`ClipMaskEntry`] scopes, each a per-fragment
+/// signed-distance test a clip-aware pipeline's fragment shader runs — a
+/// fragment outside *any* active entry is outside the intersection of
+/// every nested rounded `ScrollArea` it sits inside, since a rounded
+/// rect's own SDF is negative only strictly inside that one shape
+/// (`max` over each entry's own distance is the standard SDF
+/// intersection approximation, exact at determining inside-vs-outside,
+/// slightly non-exact only in how smoothly two different shapes'
+/// boundaries blend right at a corner where both are simultaneously
+/// binding — immaterial here since every consuming shader anti-aliases
+/// against this exactly the way it already anti-aliases its own border,
+/// see `ui_triangles.wgsl`'s `clip_mask_coverage`).
+///
+/// `#[repr(C)]` + [`bytemuck::Pod`]: uploaded to the GPU verbatim as a
+/// uniform buffer. The trailing `len`/pad fields are four separate `u32`s,
+/// not `len: u32` plus a `[u32; 3]`/`vec3<u32>` pad — WGSL's uniform
+/// address space aligns a `vec3<u32>` to 16 bytes (like `vec4`), which
+/// would push it (and this struct's own size) to a 96-byte stride instead
+/// of the 80 bytes four flat `u32`s after the two 32-byte entry arrays
+/// actually need; see `ui_triangles.wgsl`'s matching `ClipMask` struct for
+/// the WGSL side of this same layout. [`clip_mask_size_matches_wgsl_
+/// layout`] pins the byte count so the two can never silently drift apart.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub(crate) struct ClipMask {
+    pub(crate) entries: [ClipMaskEntry; CLIP_MASK_CAP],
+    pub(crate) len: u32,
+    pub(crate) _pad0: u32,
+    pub(crate) _pad1: u32,
+    pub(crate) _pad2: u32,
+}
+
+impl ClipMask {
+    /// No active rounded clip — every clip-aware fragment shader's mask
+    /// test is a no-op against this value (`len == 0`).
+    pub(crate) const NONE: Self = Self {
+        entries: [ClipMaskEntry::ZERO; CLIP_MASK_CAP],
+        len: 0,
+        _pad0: 0,
+        _pad1: 0,
+        _pad2: 0,
+    };
+
+    /// Push one more active entry, physical-pixel `center`/`half_size`
+    /// with `radii` already scaled to match (see
+    /// [`apply_clip_mask_primitive`]'s own scaling). Past [`CLIP_MASK_CAP`]
+    /// entries, shifts the *oldest* (outermost) one out — see
+    /// [`CLIP_MASK_CAP`]'s own doc for why the outermost, not the
+    /// innermost, is the one this cap drops.
+    fn push(self, entry: ClipMaskEntry) -> Self {
+        let mut entries = self.entries;
+        let len = (self.len as usize).min(CLIP_MASK_CAP);
+        if len < CLIP_MASK_CAP {
+            entries[len] = entry;
+            Self {
+                entries,
+                len: (len + 1) as u32,
+                ..self
+            }
+        } else {
+            // Full: drop the oldest (index 0), shift the rest down, append
+            // the new entry at the end.
+            for i in 1..CLIP_MASK_CAP {
+                entries[i - 1] = entries[i];
+            }
+            entries[CLIP_MASK_CAP - 1] = entry;
+            Self { entries, ..self }
+        }
+    }
+}
+
+#[cfg(test)]
+mod clip_mask_tests {
+    use super::*;
+
+    #[test]
+    fn clip_mask_size_matches_wgsl_layout() {
+        // Two 32-byte entry arrays + four trailing `u32`s = 80 bytes — see
+        // `ClipMask`'s own doc for why the trailing fields must stay four
+        // flat `u32`s rather than an array/vector, and
+        // `ui_triangles.wgsl`'s matching struct for the WGSL side this
+        // pins against.
+        assert_eq!(std::mem::size_of::<ClipMaskEntry>(), 32);
+        assert_eq!(std::mem::size_of::<ClipMask>(), 80);
+    }
+
+    #[test]
+    fn clip_mask_none_has_zero_len() {
+        assert_eq!(ClipMask::NONE.len, 0);
+    }
+
+    #[test]
+    fn push_past_cap_drops_the_oldest_entry_not_the_newest() {
+        let a = ClipMaskEntry {
+            center: [1.0, 1.0],
+            ..ClipMaskEntry::ZERO
+        };
+        let b = ClipMaskEntry {
+            center: [2.0, 2.0],
+            ..ClipMaskEntry::ZERO
+        };
+        let c = ClipMaskEntry {
+            center: [3.0, 3.0],
+            ..ClipMaskEntry::ZERO
+        };
+        let mask = ClipMask::NONE.push(a).push(b);
+        assert_eq!(mask.len, 2);
+        assert_eq!(mask.entries[0], a);
+        assert_eq!(mask.entries[1], b);
+
+        let mask = mask.push(c);
+        assert_eq!(mask.len, 2, "len stays capped at CLIP_MASK_CAP");
+        assert_eq!(mask.entries[0], b, "the outermost (a) was dropped");
+        assert_eq!(mask.entries[1], c);
+    }
+}
+
+/// Update `mask_stack` from one `Clip`-lane primitive (#511) — the
+/// rounded-mask counterpart to [`apply_clip_primitive`], maintained as a
+/// *separate* stack by design (see that function's own doc for why):
+/// `PushClip`/`PushSelectionPass` inherit whatever mask is already active
+/// with no new entry (a plain or selection-pass clip adds no rounding of
+/// its own); `PushClipRounded` appends one more active [`ClipMaskEntry`],
+/// physical-pixel `rect`/`radii` scaled by `device_pixel_ratio_{x,y}` (or,
+/// under an active rotation, the same axis-aligned-bounding-box fallback
+/// [`Affine2::transform_rect_bounds`] already gives the plain rectangular
+/// scissor — `radii` scaled by the transform's own uniform scale factor,
+/// `node_scale`, which is exact under a pure scale and merely
+/// approximate, like the AABB itself, under rotation); `PopClip` pops
+/// back to whatever was active before the matching push, mirroring
+/// `clip_stack`'s own balance.
+pub(crate) fn apply_clip_mask_primitive(
+    primitive: &crate::types::Primitive,
+    mask_stack: &mut Vec<ClipMask>,
+    device_pixel_ratio_x: f32,
+    device_pixel_ratio_y: f32,
+    transform: Option<&crate::types::ActiveTransform>,
+) {
+    let ancestor_mask = || mask_stack.last().copied().unwrap_or(ClipMask::NONE);
+    match primitive {
+        crate::types::Primitive::PushClipRounded(rect, radii) => {
+            let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
+            let screen_rect = match transform {
+                Some(t) => t.affine.transform_rect_bounds(*rect),
+                None => *rect,
+            };
+            let center = [
+                (screen_rect.origin.x + screen_rect.width_end()) * 0.5 * device_pixel_ratio_x,
+                (screen_rect.origin.y + screen_rect.height_end()) * 0.5 * device_pixel_ratio_y,
+            ];
+            let half_size = [
+                screen_rect.size.width * 0.5 * device_pixel_ratio_x,
+                screen_rect.size.height * 0.5 * device_pixel_ratio_y,
+            ];
+            let scaled_radius =
+                |r: f32| r * node_scale * device_pixel_ratio_x.min(device_pixel_ratio_y);
+            let entry = ClipMaskEntry {
+                center,
+                half_size,
+                radii: [
+                    scaled_radius(radii.top_left),
+                    scaled_radius(radii.top_right),
+                    scaled_radius(radii.bottom_right),
+                    scaled_radius(radii.bottom_left),
+                ],
+            };
+            mask_stack.push(ancestor_mask().push(entry));
+        }
+        crate::types::Primitive::PushClip(_) | crate::types::Primitive::PushSelectionPass(_, _) => {
+            mask_stack.push(ancestor_mask());
+        }
+        crate::types::Primitive::PopClip => {
+            mask_stack.pop();
+        }
+        _ => unreachable!(
+            "classify_primitive routes only PushClip/PushSelectionPass/PushClipRounded/PopClip \
+             to RenderLane::Clip"
+        ),
+    }
+}
+
 /// One frame's per-command GPU draw resource, built before the render pass so
 /// it outlives the borrow. The renderer walks these in `Scene::primitives`
 /// order so UI/bitmap triangles and Slug glyphs composite in scene paint order
@@ -295,10 +517,15 @@ enum LaneDraw {
         /// or `None` for an unclipped run — scissored at draw time in
         /// `draw_pass_segment`.
         clip: ActiveClip,
+        /// The #511 rounded-clip mask bind group active when this run's
+        /// primitives were pushed — [`Renderer::noop_clip_mask_bind_group`]'s
+        /// clone for the common no-active-mask case, bound at
+        /// `draw_pass_segment` time alongside `clip`'s own scissor.
+        mask_bind_group: wgpu::BindGroup,
     },
-    Backdrop(Backdrop, ActiveClip),
+    Backdrop(Backdrop, ActiveClip, ClipMask),
     #[cfg(feature = "slug")]
-    Slug(PreparedSlug, ActiveClip),
+    Slug(PreparedSlug, ActiveClip, wgpu::BindGroup),
     /// One `Image` primitive's draw resources (#196): a 6-vertex quad plus
     /// the bind group [`ImageTextures::resolve`] resolved its source to.
     /// Unlike `Backdrop`, this needs no deferred GPU work at draw time —
@@ -308,15 +535,21 @@ enum LaneDraw {
         buffer: wgpu::Buffer,
         bind_group: wgpu::BindGroup,
         clip: ActiveClip,
+        /// Same #511 rounded-clip mask role as `Triangles::mask_bind_group`,
+        /// bound at `draw_pass_segment` time at a separate `@group` index
+        /// from `bind_group`'s own texture/sampler (see `image.wgsl`).
+        mask_bind_group: wgpu::BindGroup,
     },
     /// One `RenderCommand::Shadow` run's draw resources (#481 round 8): a
     /// batched vertex buffer covering every `Primitive::Shadow` in that
     /// run (see `shadow::shadow_vertices_for_range`), drawn through
-    /// [`Renderer::shadow_pipeline`] — no bind group, unlike `Image`.
+    /// [`Renderer::shadow_pipeline`].
     Shadow {
         buffer: wgpu::Buffer,
         vertex_count: u32,
         clip: ActiveClip,
+        /// Same #511 rounded-clip mask role as `Triangles::mask_bind_group`.
+        mask_bind_group: wgpu::BindGroup,
     },
 }
 
@@ -332,8 +565,8 @@ impl LaneDraw {
             | LaneDraw::Image { clip, .. }
             | LaneDraw::Shadow { clip, .. } => *clip,
             #[cfg(feature = "slug")]
-            LaneDraw::Slug(_, clip) => *clip,
-            LaneDraw::Backdrop(_, _) => {
+            LaneDraw::Slug(_, clip, _) => *clip,
+            LaneDraw::Backdrop(_, _, _) => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
         }
@@ -545,6 +778,20 @@ pub struct Renderer {
     /// don't support 4× MSAA on the chosen swapchain color format.
     sample_count: u32,
     ui_pipeline: wgpu::RenderPipeline,
+    /// Shared layout for every #511 clip-masked pipeline's bind group
+    /// (one fragment-visible uniform buffer — see
+    /// [`build_clip_mask_bind_group_layout`]). Held so a per-draw mask
+    /// bind group can be built against it without rebuilding the layout
+    /// every frame.
+    clip_mask_bind_group_layout: wgpu::BindGroupLayout,
+    /// A [`ClipMask::NONE`] bind group, built once and cheaply cloned
+    /// (`wgpu::BindGroup` clones are a handle, not a GPU resource copy)
+    /// for every draw with no active rounded clip — the overwhelming
+    /// majority. Avoids allocating a fresh tiny uniform buffer per draw
+    /// for the common unclipped case; a draw under a real
+    /// `Primitive::PushClipRounded` builds its own via
+    /// [`build_clip_mask_bind_group`] instead.
+    noop_clip_mask_bind_group: wgpu::BindGroup,
     /// Linear-space intermediate color target ([`INTERMEDIATE_FORMAT`]) every
     /// lane composites into. Recreated on resize. The present pass samples it
     /// and encodes to the surface.
@@ -732,26 +979,53 @@ impl Renderer {
         // `embedded::fragment_entry_point_for` for the one other caller of
         // `build_ui_pipeline`, which picks between the two entry points based
         // on the *host's* target format.
-        let ui_pipeline = build_ui_pipeline(
+        // #511: the windowed path always draws the clip-masked entry point
+        // — a `ScrollArea`'s rounded content clip (and every other active
+        // clip) needs this pipeline regardless of whether any given scene
+        // actually nests one; `clip_mask_bind_group`'s `ClipMask::NONE`
+        // default makes an unclipped draw's mask test a no-op. See
+        // `build_ui_pipeline_clip_masked`'s own doc for why this is a
+        // separate pipeline-building function rather than a parameter on
+        // `build_ui_pipeline` (the ~15 standalone pipeline/shader unit
+        // tests elsewhere in this crate still call that one directly and
+        // must keep building the exact, bind-group-less pipeline they
+        // always have).
+        let clip_mask_bind_group_layout = build_clip_mask_bind_group_layout(&device);
+        let noop_clip_mask_bind_group =
+            build_clip_mask_bind_group(&device, &clip_mask_bind_group_layout, ClipMask::NONE);
+        let ui_pipeline = build_ui_pipeline_clip_masked(
             &device,
             INTERMEDIATE_FORMAT,
             sample_count,
-            "fs_ui_triangles",
+            "fs_ui_triangles_clip_masked",
+            &clip_mask_bind_group_layout,
         );
         let intermediate_view = create_intermediate_view(&device, width, height);
         let msaa_color_view = create_msaa_color_view(&device, width, height, sample_count);
-        let backdrop_blur =
-            BackdropBlur::new(&device, INTERMEDIATE_FORMAT, width, height, sample_count);
+        let backdrop_blur = BackdropBlur::new(
+            &device,
+            INTERMEDIATE_FORMAT,
+            width,
+            height,
+            sample_count,
+            &clip_mask_bind_group_layout,
+        );
 
         let image_textures = ImageTextures::new(&device);
-        let image_pipeline = build_image_pipeline(
+        let image_pipeline = build_image_pipeline_clip_masked(
             &device,
             INTERMEDIATE_FORMAT,
             sample_count,
             image_textures.bind_group_layout(),
+            &clip_mask_bind_group_layout,
         );
-        let shadow_pipeline =
-            build_shadow_pipeline(&device, INTERMEDIATE_FORMAT, sample_count, "fs_shadow");
+        let shadow_pipeline = build_shadow_pipeline_clip_masked(
+            &device,
+            INTERMEDIATE_FORMAT,
+            sample_count,
+            "fs_shadow_clip_masked",
+            &clip_mask_bind_group_layout,
+        );
 
         let (present_pipeline, present_bind_group_layout) = build_present_pipeline(&device, format);
         let present_sampler = create_present_sampler(&device);
@@ -765,7 +1039,14 @@ impl Renderer {
         );
 
         #[cfg(feature = "slug")]
-        let slug_adapter = SlugAdapter::new(&device, INTERMEDIATE_FORMAT, sample_count);
+        let slug_adapter = SlugAdapter::with_fragment_entry_point_clip_masked(
+            &device,
+            INTERMEDIATE_FORMAT,
+            "fs_slug",
+            "fs_slug_clip_masked",
+            sample_count,
+            &clip_mask_bind_group_layout,
+        );
 
         Ok(Self {
             _window: window,
@@ -775,6 +1056,8 @@ impl Renderer {
             config,
             sample_count,
             ui_pipeline,
+            clip_mask_bind_group_layout,
+            noop_clip_mask_bind_group,
             intermediate_view,
             present_pipeline,
             present_bind_group_layout,
@@ -935,6 +1218,19 @@ impl Renderer {
         };
     }
 
+    /// The bind group a draw with `mask` active should bind at the #511
+    /// clip-masked pipelines' `@group(0)` — the shared cached
+    /// [`Self::noop_clip_mask_bind_group`] for the common `mask.len == 0`
+    /// case, or a freshly-built one (one small uniform buffer upload)
+    /// when a real rounded clip is active.
+    fn clip_mask_bind_group(&self, mask: ClipMask) -> wgpu::BindGroup {
+        if mask.len == 0 {
+            self.noop_clip_mask_bind_group.clone()
+        } else {
+            build_clip_mask_bind_group(&self.device, &self.clip_mask_bind_group_layout, mask)
+        }
+    }
+
     /// Tessellate `scene` against the supplied text system, upload the
     /// resulting triangles, issue the UI draw call and present.
     pub fn render(
@@ -1063,6 +1359,7 @@ impl Renderer {
         // needs to know it too, not just the position transform below.
         let make_triangles = |range: Range<usize>,
                               clip: ActiveClip,
+                              mask: ClipMask,
                               transform: Option<crate::types::ActiveTransform>|
          -> Option<LaneDraw> {
             let node_scale = transform.map_or(1.0, |t| t.affine.a.hypot(t.affine.b));
@@ -1088,10 +1385,21 @@ impl Renderer {
                     contents: bytemuck::cast_slice(&vertices),
                     usage: wgpu::BufferUsages::VERTEX,
                 });
+            // Inlined, not `self.clip_mask_bind_group(mask)`: a method
+            // call inside this closure would capture all of `self`
+            // (Rust's disjoint closure capture only applies to direct
+            // field projections), conflicting with this same scope's
+            // later `&mut self.image_textures` borrow.
+            let mask_bind_group = if mask.len == 0 {
+                self.noop_clip_mask_bind_group.clone()
+            } else {
+                build_clip_mask_bind_group(&self.device, &self.clip_mask_bind_group_layout, mask)
+            };
             Some(LaneDraw::Triangles {
                 buffer,
                 vertex_count: vertices.len() as u32,
                 clip,
+                mask_bind_group,
             })
         };
 
@@ -1110,6 +1418,12 @@ impl Renderer {
         // value.
         let mut clip_stack: Vec<PhysEdges> = Vec::new();
         let mut clip_logical_stack: Vec<LogicalEdges> = Vec::new();
+        // #511: the active rounded-clip mask stack, maintained alongside
+        // `clip_stack` by `apply_clip_mask_primitive` as the `Clip` lane's
+        // markers are visited below — see that function's own doc for why
+        // this is a separate stack from `clip_stack` rather than folded
+        // into `PhysEdges` itself.
+        let mut mask_stack: Vec<ClipMask> = Vec::new();
         // #267: the active transform stack, each entry the fully-composed
         // `ActiveTransform` in effect after a `Primitive::PushTransform`
         // (see `apply_transform_primitive`/`ActiveTransform::compose_local`),
@@ -1135,6 +1449,7 @@ impl Renderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -1149,6 +1464,13 @@ impl Renderer {
                             self.config.height,
                             transform_stack.last(),
                         );
+                        apply_clip_mask_primitive(
+                            primitive,
+                            &mut mask_stack,
+                            device_pixel_ratio,
+                            device_pixel_ratio_y,
+                            transform_stack.last(),
+                        );
                     }
                 }
                 RenderCommand::Transform(_) => {
@@ -1156,6 +1478,7 @@ impl Renderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -1170,6 +1493,7 @@ impl Renderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -1192,7 +1516,13 @@ impl Renderer {
                             device_pixel_ratio,
                             &glyphs,
                         ) {
-                            lane_draws.push(LaneDraw::Slug(prepared, clip_stack.last().copied()));
+                            lane_draws.push(LaneDraw::Slug(
+                                prepared,
+                                clip_stack.last().copied(),
+                                self.clip_mask_bind_group(
+                                    mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                                ),
+                            ));
                         }
                     }
                 }
@@ -1204,6 +1534,7 @@ impl Renderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -1220,7 +1551,13 @@ impl Renderer {
                             device_pixel_ratio,
                             &paints,
                         ) {
-                            lane_draws.push(LaneDraw::Slug(prepared, clip_stack.last().copied()));
+                            lane_draws.push(LaneDraw::Slug(
+                                prepared,
+                                clip_stack.last().copied(),
+                                self.clip_mask_bind_group(
+                                    mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                                ),
+                            ));
                         }
                     }
                 }
@@ -1232,13 +1569,17 @@ impl Renderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
                             transform_stack.last().copied(),
                         ));
                     }
                     for primitive in &primitives[range] {
                         if let crate::types::Primitive::Backdrop(backdrop) = primitive {
-                            lane_draws
-                                .push(LaneDraw::Backdrop(*backdrop, clip_stack.last().copied()));
+                            lane_draws.push(LaneDraw::Backdrop(
+                                *backdrop,
+                                clip_stack.last().copied(),
+                                mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            ));
                         }
                     }
                 }
@@ -1250,6 +1591,7 @@ impl Renderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -1277,6 +1619,9 @@ impl Renderer {
                             buffer,
                             bind_group: bind_group.clone(),
                             clip: clip_stack.last().copied(),
+                            mask_bind_group: self.clip_mask_bind_group(
+                                mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            ),
                         });
                     }
                 }
@@ -1288,6 +1633,7 @@ impl Renderer {
                         lane_draws.extend(make_triangles(
                             open,
                             clip_stack.last().copied(),
+                            mask_stack.last().copied().unwrap_or(ClipMask::NONE),
                             transform_stack.last().copied(),
                         ));
                     }
@@ -1303,6 +1649,9 @@ impl Renderer {
                             buffer,
                             vertex_count: vertices.len() as u32,
                             clip: clip_stack.last().copied(),
+                            mask_bind_group: self.clip_mask_bind_group(
+                                mask_stack.last().copied().unwrap_or(ClipMask::NONE),
+                            ),
                         });
                     }
                 }
@@ -1312,6 +1661,7 @@ impl Renderer {
             lane_draws.extend(make_triangles(
                 open,
                 clip_stack.last().copied(),
+                mask_stack.last().copied().unwrap_or(ClipMask::NONE),
                 transform_stack.last().copied(),
             ));
         }
@@ -1345,7 +1695,7 @@ impl Renderer {
             let mut segment_start = 0usize;
             let mut cleared = false;
             for (i, draw) in lane_draws.iter().enumerate() {
-                if !matches!(draw, LaneDraw::Backdrop(_, _)) {
+                if !matches!(draw, LaneDraw::Backdrop(_, _, _)) {
                     continue;
                 }
                 draw_pass_segment(
@@ -1361,7 +1711,7 @@ impl Renderer {
                     self.config.width,
                     self.config.height,
                 );
-                let LaneDraw::Backdrop(backdrop, clip) = draw else {
+                let LaneDraw::Backdrop(backdrop, clip, mask) = draw else {
                     unreachable!("matches! above guarantees this arm")
                 };
                 // Pass 2 must draw into the same attachment the surrounding
@@ -1392,6 +1742,7 @@ impl Renderer {
                         backdrop,
                         device_pixel_ratio,
                         scissor,
+                        &self.clip_mask_bind_group(*mask),
                     );
                 }
                 segment_start = i + 1;
@@ -1535,33 +1886,41 @@ fn draw_pass_segment(
             LaneDraw::Triangles {
                 buffer,
                 vertex_count,
+                mask_bind_group,
                 ..
             } => {
                 pass.set_pipeline(ui_pipeline);
+                pass.set_bind_group(0, mask_bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..*vertex_count, 0..1);
             }
             #[cfg(feature = "slug")]
-            LaneDraw::Slug(prepared, _) => {
-                slug_adapter.draw(&mut pass, prepared);
+            LaneDraw::Slug(prepared, _, mask_bind_group) => {
+                slug_adapter.draw_clipped(&mut pass, prepared, mask_bind_group);
             }
-            LaneDraw::Backdrop(_, _) => {
+            LaneDraw::Backdrop(_, _, _) => {
                 unreachable!("callers split `lane_draws` at every Backdrop boundary")
             }
             LaneDraw::Image {
-                buffer, bind_group, ..
+                buffer,
+                bind_group,
+                mask_bind_group,
+                ..
             } => {
                 pass.set_pipeline(image_pipeline);
                 pass.set_bind_group(0, bind_group, &[]);
+                pass.set_bind_group(1, mask_bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..6, 0..1);
             }
             LaneDraw::Shadow {
                 buffer,
                 vertex_count,
+                mask_bind_group,
                 ..
             } => {
                 pass.set_pipeline(shadow_pipeline);
+                pass.set_bind_group(0, mask_bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..*vertex_count, 0..1);
             }
@@ -1737,6 +2096,16 @@ pub(crate) fn scissor_rect_px(
 /// rules below can only be wrong in one place, not silently diverge
 /// between dispatch paths.
 ///
+/// #511: `Primitive::PushClipRounded` shares `PushClip`'s own rule
+/// (Rule 1) exactly, its `CornerRadii` payload ignored by this function —
+/// that payload instead feeds a *separate* mask stack
+/// ([`apply_clip_mask_primitive`]) real dispatch call sites maintain
+/// alongside this one. Splitting the two means every existing `PushClip`/
+/// `PushSelectionPass`/`PopClip` test and call site here (and the many
+/// direct, `apply_clip_primitive`-only unit tests below) stays exactly as
+/// it was — this function's own contract (a plain rectangular scissor
+/// stack) is unchanged by #511, not extended in place.
+///
 /// #504 sixth follow-up review, fourth round: replaces the previous two
 /// rounds' single shared tie-breaking rule (an ancestor-vs-child edge
 /// comparison applied uniformly to *every* pair of clips) with three
@@ -1830,7 +2199,15 @@ pub(crate) fn apply_clip_primitive(
         None => rect,
     };
     match primitive {
-        crate::types::Primitive::PushClip(rect) => {
+        // #511: `PushClipRounded`'s rectangular containment narrows
+        // `clip_stack`/`clip_logical_stack` exactly like `PushClip` —
+        // same `Rect`-intersection rule, `radii` ignored here (the
+        // rounded mask those carry is a *separate* stack
+        // [`apply_clip_mask_primitive`] maintains alongside this one; see
+        // its own doc for why the two are split rather than folded into
+        // one function).
+        crate::types::Primitive::PushClip(rect)
+        | crate::types::Primitive::PushClipRounded(rect, _) => {
             let rect = transform_rect(*rect);
             let narrowed_logical = ancestor_logical().intersect(LogicalEdges::from_rect(rect));
             let physical = if narrowed_logical.is_empty() {
@@ -1853,7 +2230,8 @@ pub(crate) fn apply_clip_primitive(
             clip_logical_stack.pop();
         }
         _ => unreachable!(
-            "classify_primitive routes only PushClip/PushSelectionPass/PopClip to RenderLane::Clip"
+            "classify_primitive routes only PushClip/PushSelectionPass/PushClipRounded/PopClip \
+             to RenderLane::Clip"
         ),
     }
 }
@@ -2288,6 +2666,14 @@ fn pick_sample_count(color_flags: wgpu::TextureFormatFeatureFlags, preferred: u3
 /// `"fs_ui_triangles_encode_srgb"` for [`embedded::EmbeddedRenderer`] drawing
 /// directly into a host target format with no automatic sRGB encode on
 /// write. See `ui_triangles.wgsl` for both entry points.
+///
+/// Every real dispatch path now builds [`build_ui_pipeline_clip_masked`]
+/// instead (#511) — this plain variant is kept only for the standalone
+/// GPU acceptance tests (`*_vector_gpu.rs`, `backdrop.rs`'s own `gpu`
+/// test module) that build a pipeline directly, all gated behind
+/// `gpu-tests`, hence the `cfg_attr` below (same pattern
+/// `build_image_pipeline` uses).
+#[cfg_attr(not(feature = "gpu-tests"), allow(dead_code))]
 pub(crate) fn build_ui_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
@@ -2310,6 +2696,114 @@ pub(crate) fn build_ui_pipeline(
     })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("mikui-wgpu UI Pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_ui_triangles"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(Vertex::layout())],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some(fragment_entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The bind group layout every #511 clip-masked pipeline adds, at a single
+/// `@binding(0)` fragment-visible uniform buffer — see `ui_triangles.wgsl`'s
+/// `ClipMask`/`ClipMaskEntry` for the byte layout this must stay compatible
+/// with, and [`ClipMask`]'s own doc for why that layout is four flat
+/// trailing `u32`s, not a `vec3<u32>` pad. Shared by every clip-masked
+/// pipeline (`fs_ui_triangles_clip_masked[_encode_srgb]`, the image/
+/// backdrop/shadow/Slug counterparts) — the uniform's shape is identical
+/// everywhere, so one layout, built once per owning adapter, covers all
+/// of them.
+pub(crate) fn build_clip_mask_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("mikui-wgpu Clip Mask Bind Group Layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    })
+}
+
+/// Upload `mask` as a fresh uniform buffer and wrap it in a bind group
+/// against `layout` (built once via [`build_clip_mask_bind_group_layout`]).
+/// Called once per draw that needs a *non-default* mask — see
+/// `Renderer::render`'s own `noop_clip_mask_bind_group`, reused instead of
+/// calling this, for the overwhelming common case where no rounded clip
+/// is active at all.
+pub(crate) fn build_clip_mask_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    mask: ClipMask,
+) -> wgpu::BindGroup {
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("mikui-wgpu Clip Mask Uniform"),
+        contents: bytemuck::bytes_of(&mask),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("mikui-wgpu Clip Mask Bind Group"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    })
+}
+
+/// The #511 clip-masked counterpart to [`build_ui_pipeline`] — same shader
+/// module, same vertex stage, but through `"fs_ui_triangles_clip_masked"`/
+/// `"fs_ui_triangles_clip_masked_encode_srgb"` and a pipeline layout that
+/// adds [`build_clip_mask_bind_group_layout`]'s bind group at `@group(0)`.
+/// A genuinely separate function (not `build_ui_pipeline` with an extra
+/// parameter) so every existing caller of that one — the ~15 standalone
+/// pipeline/shader unit tests elsewhere in this crate, none of which
+/// exercise `ScrollArea` clipping — keeps building the exact pipeline it
+/// always has, with no new bind group to satisfy at draw time.
+pub(crate) fn build_ui_pipeline_clip_masked(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+    fragment_entry_point: &str,
+    clip_mask_layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("mikui-wgpu UI Shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("ui_triangles.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("mikui-wgpu UI Clip-Masked Pipeline Layout"),
+        bind_group_layouts: &[Some(clip_mask_layout)],
+        immediate_size: 0,
+    });
+    let targets = [Some(wgpu::ColorTargetState {
+        format,
+        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("mikui-wgpu UI Clip-Masked Pipeline"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,

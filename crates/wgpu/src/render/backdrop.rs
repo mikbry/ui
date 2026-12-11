@@ -161,12 +161,18 @@ impl BackdropBlur {
     /// MSAA color attachment when MSAA is active, or `1` for the resolved
     /// single-sample intermediate (and every GPU test's offscreen target,
     /// which has no MSAA attachment of its own).
+    /// `clip_mask_layout` (#511) is the shared bind group layout
+    /// [`crate::render::build_clip_mask_bind_group_layout`] built — only
+    /// `composite_pipeline` (pass 2) adds it, at `@group(1)`; `blur_pipeline`
+    /// (pass 1, which blurs the *unclipped* frame — see `backdrop.wgsl`'s
+    /// own doc on `clip_mask`) keeps its original single-bind-group layout.
     pub fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         width: u32,
         height: u32,
         sample_count: u32,
+        clip_mask_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mikui-wgpu Backdrop Shader"),
@@ -208,6 +214,14 @@ impl BackdropBlur {
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
+        // #511: `composite_pipeline` alone gets a second bind group, for
+        // the rounded-clip mask `fs_composite` reads — `blur_pipeline`
+        // above keeps using `layout`, unchanged.
+        let composite_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mikui-wgpu Backdrop Composite Pipeline Layout"),
+            bind_group_layouts: &[Some(&bind_group_layout), Some(clip_mask_layout)],
+            immediate_size: 0,
+        });
 
         let targets = [Some(wgpu::ColorTargetState {
             format,
@@ -243,7 +257,7 @@ impl BackdropBlur {
 
         let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("mikui-wgpu Backdrop Composite Pipeline"),
-            layout: Some(&layout),
+            layout: Some(&composite_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_composite"),
@@ -336,7 +350,14 @@ impl BackdropBlur {
     /// empty-after-clamping cases themselves (the latter by skipping this
     /// call entirely — `wgpu` rejects a zero-size scissor rect) and always
     /// pass a real, non-empty box here.
-    #[allow(clippy::too_many_arguments)] // `scissor` (#336) joins the existing load-bearing composite inputs; same escape hatch as `draw_pass_segment`.
+    /// `clip_mask_bind_group` (#511) is bound at pass 2's `@group(1)` —
+    /// the caller's own [`crate::render::Renderer::clip_mask_bind_group`]
+    /// result for whatever `Primitive::PushClipRounded` scope (if any)
+    /// was active when this `Backdrop` was recorded; a
+    /// [`crate::render::ClipMask::NONE`] bind group for the unclipped
+    /// case makes `fs_composite`'s own mask test a no-op, same as every
+    /// other #511 clip-masked pipeline.
+    #[allow(clippy::too_many_arguments)] // `scissor` (#336) + `clip_mask_bind_group` (#511) join the existing load-bearing composite inputs; same escape hatch as `draw_pass_segment`.
     pub fn composite(
         &self,
         device: &wgpu::Device,
@@ -345,6 +366,7 @@ impl BackdropBlur {
         backdrop: &Backdrop,
         device_pixel_ratio: f32,
         scissor: (u32, u32, u32, u32),
+        clip_mask_bind_group: &wgpu::BindGroup,
     ) {
         let BackdropCompositeTarget {
             source,
@@ -474,6 +496,7 @@ impl BackdropBlur {
             });
             pass.set_pipeline(&self.composite_pipeline);
             pass.set_bind_group(0, &composite_bind_group, &[]);
+            pass.set_bind_group(1, clip_mask_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex_buffer.slice(..));
             let (x, y, width, height) = scissor;
             pass.set_scissor_rect(x, y, width, height);
@@ -695,6 +718,21 @@ mod tests {
             )
         }
 
+        /// #511: every GPU acceptance test below composites a `Backdrop`
+        /// with no `ScrollArea` clip in play — the layout `BackdropBlur::new`
+        /// now requires, plus an unclipped (`ClipMask::NONE`) bind group for
+        /// `composite`, matching the no-op `Renderer` itself binds for the
+        /// common unclipped case (see `Renderer::noop_clip_mask_bind_group`).
+        fn noop_clip_mask(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+            let layout = crate::render::build_clip_mask_bind_group_layout(device);
+            let bind_group = crate::render::build_clip_mask_bind_group(
+                device,
+                &layout,
+                crate::render::ClipMask::NONE,
+            );
+            (layout, bind_group)
+        }
+
         fn pixel_at(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
             let idx = ((y * width + x) * 4) as usize;
             [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
@@ -717,7 +755,15 @@ mod tests {
         fn interior_tracks_the_live_backdrop_not_a_static_texture() {
             let size = 64u32;
             let host = host(size, size);
-            let blur = BackdropBlur::new(host.device(), host.format(), size, size, 1);
+            let (clip_mask_layout, clip_mask_bind_group) = noop_clip_mask(host.device());
+            let blur = BackdropBlur::new(
+                host.device(),
+                host.format(),
+                size,
+                size,
+                1,
+                &clip_mask_layout,
+            );
             let backdrop = panel(size);
             let center = size / 2;
 
@@ -744,6 +790,7 @@ mod tests {
                     &backdrop,
                     1.0,
                     (0, 0, size, size),
+                    &clip_mask_bind_group,
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -777,6 +824,7 @@ mod tests {
                     &backdrop,
                     1.0,
                     (0, 0, size, size),
+                    &clip_mask_bind_group,
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -803,7 +851,15 @@ mod tests {
         fn a_sharp_edge_behind_the_panel_blurs_into_a_gradient() {
             let size = 64u32;
             let host = host(size, size);
-            let blur = BackdropBlur::new(host.device(), host.format(), size, size, 1);
+            let (clip_mask_layout, clip_mask_bind_group) = noop_clip_mask(host.device());
+            let blur = BackdropBlur::new(
+                host.device(),
+                host.format(),
+                size,
+                size,
+                1,
+                &clip_mask_layout,
+            );
             let backdrop = panel(size);
 
             // Clear red, then overwrite the right half with blue via a raw
@@ -895,6 +951,7 @@ mod tests {
                     &backdrop,
                     1.0,
                     (0, 0, size, size),
+                    &clip_mask_bind_group,
                 );
                 host.queue().submit(Some(encoder.finish()));
             }
@@ -920,7 +977,15 @@ mod tests {
         fn pixels_outside_the_rounded_rect_are_left_untouched() {
             let size = 64u32;
             let host = host(size, size);
-            let blur = BackdropBlur::new(host.device(), host.format(), size, size, 1);
+            let (clip_mask_layout, clip_mask_bind_group) = noop_clip_mask(host.device());
+            let blur = BackdropBlur::new(
+                host.device(),
+                host.format(),
+                size,
+                size,
+                1,
+                &clip_mask_layout,
+            );
             // A fully rounded panel (radius = half the shorter side) so its
             // extreme corner pixel sits well outside the rounded polygon
             // while still inside the bounding rect.
@@ -966,6 +1031,7 @@ mod tests {
                 &backdrop,
                 1.0,
                 (0, 0, size, size),
+                &clip_mask_bind_group,
             );
             host.queue().submit(Some(encoder.finish()));
 
@@ -1037,7 +1103,9 @@ mod tests {
             });
             let msaa_view = msaa.create_view(&wgpu::TextureViewDescriptor::default());
 
-            let blur = BackdropBlur::new(device, format, size, size, sample_count);
+            let (clip_mask_layout, clip_mask_bind_group) = noop_clip_mask(device);
+            let blur =
+                BackdropBlur::new(device, format, size, size, sample_count, &clip_mask_layout);
             let backdrop = Backdrop {
                 rect: Rect::new(
                     Point::new(size as f32 * 0.25, size as f32 * 0.25),
@@ -1096,6 +1164,7 @@ mod tests {
                 &backdrop,
                 1.0,
                 (0, 0, size, size),
+                &clip_mask_bind_group,
             );
 
             // The always-opened trailing segment after the last `Backdrop`

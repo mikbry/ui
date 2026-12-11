@@ -2180,7 +2180,13 @@ fn render_scroll_area(
     // on the box's straight edges, same as a CSS `overflow: hidden` box
     // would clip to its own padding box (inside the border), never its
     // border box.
-    ctx.scene.push_clip(viewport.rect);
+    // #511: rounded, not a plain rectangular scissor — `viewport.corner_
+    // radius` is already the border-inset inner radius (`ScrollAreaViewport
+    // ::new`'s own `(outer_corner_radius - border_width).max(0.0)`), so the
+    // mask's corners meet this box's own painted border exactly, the same
+    // way `viewport.rect` already meets it on the straight edges.
+    ctx.scene
+        .push_clip_rounded(viewport.rect, CornerRadii::all(viewport.corner_radius));
     let hits_start = ctx.hits.len();
     let primitives_start = ctx.scene.primitives.len();
     // #513 review round 9: `viewport.rect.origin.x` (border-inset), not
@@ -5317,8 +5323,8 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::PushClip(_)))
-            .expect("a ScrollArea must open a PushClip scope");
+            .position(|p| matches!(p, Primitive::PushClipRounded(_, _)))
+            .expect("a ScrollArea must open a PushClipRounded scope (#511)");
         let expected_radius = WgpuTheme::default().scroll_area_container().corner_radius;
         assert!(
             expected_radius > 0.0,
@@ -7653,8 +7659,8 @@ mod tests {
     /// content over that sibling. Checked at the `Scene::primitives` level
     /// (the same level every other render-output test in this module
     /// works at) rather than with a GPU pixel readback: `render_scroll_area`
-    /// must bracket its whole subtree in a `PushClip(own_rect_inset_by_the_
-    /// border)` / `PopClip` pair, which is what the renderer's ordered
+    /// must bracket its whole subtree in a `PushClipRounded(own_rect_inset_by_the_
+    /// border, ...)` / `PopClip` pair, which is what the renderer's ordered
     /// command path (`render_command::RenderLane::Clip`) turns into an
     /// actual GPU scissor rect at draw time (see `render::mod`'s
     /// `apply_clip_primitive`/`resolved_scissor`). Inset by the border's
@@ -7698,10 +7704,10 @@ mod tests {
             .scene
             .primitives
             .iter()
-            .position(|p| matches!(p, Primitive::PushClip(r) if *r == expected_clip_rect))
+            .position(|p| matches!(p, Primitive::PushClipRounded(r, _) if *r == expected_clip_rect))
             .expect(
-                "render_scroll_area must open a clip scope bounded to its own box, inset by \
-                 the border's own hairline width",
+                "render_scroll_area must open a rounded clip scope (#511) bounded to its own \
+                 box, inset by the border's own hairline width",
             );
         let pop_idx = out.scene.primitives[push_idx..]
             .iter()
@@ -9816,7 +9822,10 @@ mod tests {
         let mut active_clip_at_ring = None;
         for primitive in &out.scene.primitives {
             match primitive {
-                Primitive::PushClip(rect) => {
+                // #511: a `ScrollArea`'s own clip is now `PushClipRounded`,
+                // not `PushClip` — same rectangular narrowing either way
+                // (this test only tracks the plain rect, not the mask).
+                Primitive::PushClip(rect) | Primitive::PushClipRounded(rect, _) => {
                     let narrowed = clip_stack.last().map_or(*rect, |c| c.intersect(*rect));
                     clip_stack.push(narrowed);
                 }
