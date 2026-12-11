@@ -1148,7 +1148,7 @@ pub mod builtins {
     /// `mikui_core::components::tabs::activate_with` writes — nothing
     /// this renderer needs to touch. Reuses `crate::components::
     /// segmented_select`'s exact paint pass (same track-plus-sliding-
-    /// highlight shape, see [`WgpuTheme::tabs_list`]'s own doc for the
+    /// highlight shape, see [`crate::theme::WgpuTheme::tabs_list`]'s own doc for the
     /// palette split) and, like [`SegmentedSelectRenderer`], pushes one
     /// whole-bar `HitTestEntry` with `action: None` — which tab was
     /// clicked is resolved from the release position at click time (see
@@ -1256,8 +1256,9 @@ pub mod builtins {
     /// `RadioGroupRenderer`'s own docs give: which action applies
     /// depends on *where* the click landed within that rect, resolved at
     /// click time by `crate::pointer::dispatch_custom_click`'s own
-    /// `"select"` arm — [`is_dynamically_activated_custom`] carries
-    /// `"select"` for that reason.
+    /// `"select"` arm — that module's private
+    /// `is_dynamically_activated_custom` predicate carries `"select"`
+    /// for that reason.
     ///
     /// Reuses `ctx.theme.input(focused)`/[`InputStyle`] for the trigger
     /// box directly — the exact same chrome `TextareaRenderer` below

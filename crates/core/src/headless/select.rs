@@ -163,9 +163,10 @@ impl Select {
     }
 
     /// Moves the highlight to the next option, **wrapping** past the
-    /// last back to the first — matching [`MenuList::move_down`](super::
-    /// menu_list::MenuList::move_down)'s own wrap, not `SegmentedSelect`'s
-    /// clamp. No-op while closed, disabled, or empty.
+    /// last back to the first — matching
+    /// [`MenuList::move_down`](super::menu_list::MenuList::move_down)'s
+    /// own wrap, not `SegmentedSelect`'s clamp. No-op while closed,
+    /// disabled, or empty.
     pub fn highlight_next(&mut self) {
         if self.state.disabled || !self.state.open || self.state.option_count == 0 {
             return;

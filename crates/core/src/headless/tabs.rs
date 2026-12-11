@@ -2,8 +2,9 @@
 //! one visible at a time. #581's last "small enum choice" component,
 //! structurally close to
 //! [`SegmentedSelect`](super::segmented_select::SegmentedSelect) (always
-//! has something selected, unlike [`RadioGroup`](super::radio_group::
-//! RadioGroup)'s `Option<usize>`) but differing in one way, matching the
+//! has something selected, unlike
+//! [`RadioGroup`](super::radio_group::RadioGroup)'s `Option<usize>`)
+//! but differing in one way, matching the
 //! W3C APG "Tabs" pattern: **arrow-key navigation wraps**, the same as
 //! `RadioGroup`'s own departure from `SegmentedSelect`'s deliberate
 //! clamp-at-the-ends — the APG pattern explicitly describes focus wrapping

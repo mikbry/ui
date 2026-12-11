@@ -21,14 +21,18 @@ breaking changes can land on minor bumps).
 - **`examples/shadcn-parity` gains `measure-input-text.mjs`, a dark-theme-safe re-measurement of item 532's Input text fixes, and closes the ~2px run-width delta item 532's own report had left open (#534).** Item 532 verified its box-model/half-leading fixes only in light theme (via an absolute luma text/background threshold that doesn't work against a near-black background) and never touched glyph-advance/run-width math. The new script instead separates ink from background by diffing each screenshot against its own sampled interior background — correct in either theme by construction — and confirms dark theme reproduces the identical, already-understood ~2px vertical residual item 532's commit documented, not a new regression. Re-measured against `main` today, the 142-vs-140px run-width delta item 532's original report flagged is **not reproducible** (both panes land on an identical 142px ink bounding box in both themes) — most likely an artifact of the box-model/baseline bugs item 532 itself fixed, though the pre-fix pane is no longer available to confirm that mechanism directly. Chasing it did turn up one real, independently-confirmed gap: `crates/text/tests/sfnt_lato_kerning.rs` pins that `SfntFace::kerning` never parses `GPOS` (only the legacy `kern` table, which the shipped Lato fixture doesn't have), so this crate never kerns Lato text at all — but a real browser's own `GPOS`-driven kerning only closes "disabled@example.com" up by 0.22px, two orders of magnitude too small to be item 532's reported delta, and small enough to round away once text lands on whole device pixels. Named here as a real font-shaping gap, not a fix for this issue — a full OpenType `GPOS` parser is out of scope.
 - **`mikui-wgpu`'s `EmbeddedRenderer::render_into` now wires up `Primitive::Image` (#321).** Closes the one host-embedded gap #196's own CHANGELOG entry called out as an explicit out-of-scope follow-up: `EmbeddedRenderer` previously silently skipped every `Image` primitive, the same no-op `Primitive::Backdrop` still gets there today. `EmbeddedRenderer` gains its own `ImageTextures` instance (decode/upload/cache for the decoded-bytes path, plus the host-texture registry) and `register_texture`/`unregister_texture` passthrough methods mirroring `Renderer`'s, and `render_into` drives the same per-primitive resolve-or-skip draw `Renderer::render`'s own `RenderCommand::Image` arm already does. `image.wgsl` gains `fs_image_encode_srgb`/`fs_image_clip_masked_encode_srgb` fragment entry points — the same dual-entry-point shape `fs_ui_triangles`/`fs_ui_triangles_encode_srgb` already use — so a host whose target has no automatic sRGB encode on write (`EmbeddedColorSpace::EncodedUnorm`) gets a manual linear-to-sRGB OETF applied before the direct, no-present-pass write; `EmbeddedColorSpace::Linear` keeps sampling through the existing pass-through entry points. `render::image`'s module (previously `#[cfg(not(target_arch = "wasm32"))]`, native-`Renderer`-only) is now cross-platform like `render::shadow` was promoted to in #481 round 8, since `EmbeddedRenderer` itself compiles for wasm32 (the `mikui-web` `webgpu-canvas` host) too.
 - **shadcn/ui foundational components: Checkbox, Radio Group, Select,
-  Textarea, Label, Separator, Tabs (#581).** All seven, headless-first
-  (`mikui_core::headless::{Checkbox, RadioGroup, Select, Textarea, Tabs}`
-  — logic-only state machines implementing `HeadlessComponent` plus
-  `Focusable`/`KeyboardInteractable`), promoted into cross-platform
-  `mikui_core::components` builders, wired into all three backends
-  (`mikui-web`, `mikui-wgpu`, `mikui-console`) from day one. `Label`
-  reuses the existing `TextVariant::Label` primitive rather than a new
-  node schema; `Separator` is a thin horizontal/vertical rule. `Tabs`
+  Textarea, Label, Separator, Tabs (#581).** All seven promoted into
+  cross-platform `mikui_core::components` builders and wired into all
+  three backends (`mikui-web`, `mikui-wgpu`, `mikui-console`) from day
+  one. Checkbox, Radio Group, Select and Tabs are headless-first
+  (`mikui_core::headless::{Checkbox, RadioGroup, Select, Tabs}` —
+  logic-only state machines implementing `HeadlessComponent` plus
+  `Focusable`/`KeyboardInteractable`); Textarea reuses the existing
+  `mikui_core::headless::text_edit` caret/selection machinery
+  (`TextareaEditState`) rather than a new headless type of its own;
+  `Label` reuses the existing `TextVariant::Label` primitive rather than
+  a new node schema, and `Separator` is a thin horizontal/vertical rule
+  — neither has a headless layer at all. `Tabs`
   lowers to a `View` wrapper (a `Custom` "tabs" bar, then one panel
   `View` per tab, toggled by the bare `hidden` utility class) rather
   than owning real children directly — `mikui-layout` always treats a

@@ -2883,15 +2883,17 @@ mod tests {
             ("toggle-row", RowParity::KnownGap(24.0)),
             ("slider-row", RowParity::KnownGap(64.0)),
             ("toggle-group-row", RowParity::DomMatch(36.0)),
-            // #581: these seven new rows (checkbox/radio-group/label/
-            // textarea/tabs/select — separator excepted, see below) are
-            // pinned as `KnownGap` (the walker's own current value, a
-            // regression guard only) rather than `DomMatch` — unlike the
-            // #580 batch above, no one has run `compare-computed-
-            // styles.mjs` against `shadcn.html`'s real `checkbox.tsx`/
-            // `radio-group.tsx`/`separator.tsx`/`label.tsx`/`textarea.tsx`/
-            // `tabs.tsx`/`select.tsx` markup yet to confirm these numbers
-            // actually equal that CSS recipe — see `mikui.css`'s own
+            // #581 added seven new rows total (checkbox/radio-group/
+            // separator/label/textarea/tabs/select). Six of those seven
+            // (every one except separator, which gets its own `DomMatch`
+            // entry a few lines below) are pinned here as `KnownGap` (the
+            // walker's own current value, a regression guard only)
+            // rather than `DomMatch` — unlike the #580 batch above, no
+            // one has run `compare-computed-styles.mjs` against
+            // `shadcn.html`'s real `checkbox.tsx`/`radio-group.tsx`/
+            // `separator.tsx`/`label.tsx`/`textarea.tsx`/`tabs.tsx`/
+            // `select.tsx` markup yet to confirm these numbers actually
+            // equal that CSS recipe — see `mikui.css`'s own
             // `.parity-checkbox-row` etc. doc comment for why this is a
             // plain row-layout recipe, not a proven pixel-parity claim.
             ("checkbox-row", RowParity::KnownGap(18.0)),
