@@ -243,6 +243,30 @@ pub struct ConsoleCommandQuery {
     pub dimmed: bool,
 }
 
+/// Console-side projection of a `ContextMenu`'s trigger — the
+/// `"context_menu_trigger"` `NodeKind::Custom` node (#582). Carries
+/// `node` for write-back (`open_context_menu`/`close_context_menu`/
+/// `move_highlight`), same reason [`ConsoleCommandQuery`] does. `open`
+/// is a read-time snapshot, not live state of its own: `crate::
+/// high_level::Mikui::run`'s dedicated "selected row is an open trigger"
+/// match arm reads it straight from this struct (via `self.selectables`,
+/// rebuilt after every state-changing key) rather than re-querying the
+/// tree, the same convention every other `Console*` struct's own fields
+/// follow. Unlike `CommandQuery`, there's no separate `self.editing`
+/// flag to gate on: `open` *is* the gate, already live tree state with
+/// nothing console-side to duplicate it — see `crate::high_level::
+/// Mikui::is_item_highlighted`'s own doc for the one place that
+/// distinction actually matters.
+#[derive(Clone, Debug)]
+pub struct ConsoleContextMenuTrigger {
+    pub node: NodeId,
+    pub label: String,
+    pub open: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -317,6 +341,7 @@ pub enum Selectable {
     SegmentedSelect(ConsoleSegmentedSelect),
     InputOtp(ConsoleInputOtp),
     CommandQuery(ConsoleCommandQuery),
+    ContextMenuTrigger(ConsoleContextMenuTrigger),
 }
 
 impl Selectable {
@@ -342,6 +367,11 @@ impl Selectable {
             Selectable::SegmentedSelect(_) => None,
             Selectable::InputOtp(_) => None,
             Selectable::CommandQuery(_) => None,
+            // Enter's meaning (open/confirm) depends on `open`, which
+            // `crate::high_level::Mikui::handle_enter`'s own dedicated
+            // match arm already branches on before ever reaching
+            // `activate_selected` — see that method's own doc.
+            Selectable::ContextMenuTrigger(_) => None,
         }
     }
 
@@ -359,6 +389,7 @@ impl Selectable {
                 .unwrap_or(""),
             Selectable::InputOtp(otp) => &otp.value,
             Selectable::CommandQuery(query) => &query.query,
+            Selectable::ContextMenuTrigger(trigger) => &trigger.label,
         }
     }
 
@@ -463,6 +494,16 @@ pub enum Line {
     /// than any other row (move the highlighted item, not the global
     /// cursor) while editing.
     CommandQuery(usize),
+    /// A `ContextMenu`'s trigger row (#582), referencing its
+    /// [`Selectable::ContextMenuTrigger`] in the same unified cursor
+    /// space — see that variant's own doc for why Up/Down/Enter/Esc work
+    /// differently here than any other row while `open`. Its item
+    /// `Button` rows are ordinary sibling `Line::Button`s elsewhere in
+    /// this same flattened layout, pushed by this same `walk_children`
+    /// pass recursing into the content `View` once it's no longer
+    /// `hidden` — same "no separate console-side visibility plumbing
+    /// needed" mechanism [`Line::CommandQuery`]'s own doc describes.
+    ContextMenuTrigger(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -1053,6 +1094,24 @@ fn walk_children(
                     dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::CommandQuery(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "context_menu_trigger" => {
+                let index = selectables.len();
+                selectables.push(Selectable::ContextMenuTrigger(ConsoleContextMenuTrigger {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                }));
+                layout.push(Line::ContextMenuTrigger(index));
             }
             NodeKind::Custom { type_name, props } if type_name == "alert" => {
                 push_alert_lines(props, layout, opacity);
@@ -2266,6 +2325,7 @@ mod tests {
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::InputOtp(_) => panic!("expected only menu items"),
                 Selectable::CommandQuery(_) => panic!("expected only menu items"),
+                Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -2304,6 +2364,7 @@ mod tests {
                 Selectable::SegmentedSelect(_) => panic!("expected only menu items"),
                 Selectable::InputOtp(_) => panic!("expected only menu items"),
                 Selectable::CommandQuery(_) => panic!("expected only menu items"),
+                Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

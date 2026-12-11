@@ -17,8 +17,9 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 
 use crate::app::ConsoleApp;
 use crate::components::{
-    walk_tree, ConsoleBadgeVariant, ConsoleCommandQuery, ConsoleInputOtp, ConsoleSegmentedSelect,
-    ConsoleSlider, ConsoleToggle, Line, ScrollWindow, Selectable,
+    walk_tree, ConsoleBadgeVariant, ConsoleCommandQuery, ConsoleContextMenuTrigger,
+    ConsoleInputOtp, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line, ScrollWindow,
+    Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -195,6 +196,27 @@ impl Mikui {
                         _ => {}
                     }
                 }
+                // #582: an open `ContextMenu` trigger row takes its own
+                // Up/Down/Enter/Esc — same reasoning as the `CommandQuery`
+                // arm just above (not gated on `self.editing`: `open` is
+                // already the live gate, see [`ConsoleContextMenuTrigger`]'s
+                // own doc), checked first so `Esc` closes the menu here
+                // instead of falling into the generic arm's `KeyCode::Char('q')
+                // | KeyCode::Esc => break` (quit).
+                Event::Key(KeyEvent { code, .. })
+                    if matches!(
+                        self.selectables.get(self.app.selected_index()),
+                        Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open
+                    ) =>
+                {
+                    match code {
+                        KeyCode::Esc => self.close_selected_context_menu(),
+                        KeyCode::Enter => self.confirm_context_menu(),
+                        KeyCode::Up => self.move_context_menu_highlight(-1),
+                        KeyCode::Down => self.move_context_menu_highlight(1),
+                        _ => {}
+                    }
+                }
                 // #582: an `InputOtp` row in edit mode takes its own,
                 // narrower key set (just Backspace/Char — no mid-string
                 // caret, no Delete/Home/End, see `mikui_core::components::
@@ -311,6 +333,17 @@ impl Mikui {
             }
             Some(Selectable::CommandQuery(query)) if !query.disabled => {
                 self.editing = true;
+            }
+            // #582: opens the menu — no `self.editing` flag to set
+            // (unlike `TextField`/`InputOtp`/`CommandQuery`): `open` is
+            // already live tree state, read straight back by `run`'s own
+            // dedicated "selected row is an open trigger" match arm (see
+            // [`ConsoleContextMenuTrigger`]'s own doc for why there's no
+            // console-side duplicate of it).
+            Some(Selectable::ContextMenuTrigger(trigger)) if !trigger.disabled => {
+                let node = trigger.node;
+                mikui_core::components::open_context_menu(self.core.tree_mut(), node);
+                self.build_layout();
             }
             _ => self.activate_selected(),
         }
@@ -598,25 +631,105 @@ impl Mikui {
         self.build_layout();
     }
 
-    /// Whether `node` is the `Button` a `Command`'s own `highlighted`
-    /// index currently names, while that `Command`'s query row is the one
-    /// actually being edited — `Line::Button`'s own render arm folds this
-    /// into `is_selected` (reusing the existing white-on-blue "selected"
-    /// look rather than a new color state), since the console's own row
-    /// cursor stays parked on the `CommandQuery` row itself the whole
-    /// time (Up/Down are intercepted for the item highlight instead, see
-    /// [`ConsoleCommandQuery`]'s own doc) — without this, there would be
-    /// no visible cue at all for which item Enter is about to confirm.
-    fn is_command_highlighted(&self, node: mikui_runtime::NodeId) -> bool {
-        let Some(Selectable::CommandQuery(query)) = self.selectables.get(self.app.selected_index())
-        else {
-            return false;
-        };
-        if !self.editing {
-            return false;
+    /// Whether `node` is the `Button` a `Command`'s or an open
+    /// `ContextMenu`'s own `highlighted` index currently names, while
+    /// that component's own row is the one currently selected —
+    /// `Line::Button`'s own render arm folds this into `is_selected`
+    /// (reusing the existing white-on-blue "selected" look rather than a
+    /// new color state), since the console's own row cursor stays
+    /// parked on the `CommandQuery`/`ContextMenuTrigger` row itself the
+    /// whole time (Up/Down are intercepted for the item highlight
+    /// instead, see [`ConsoleCommandQuery`]'s own doc) — without this,
+    /// there would be no visible cue at all for which item Enter is
+    /// about to confirm. One method dispatching on which `Selectable` is
+    /// actually selected, not two near-identical copies — mirrors
+    /// `mikui_core::components::command::highlighted_button_id`'s own
+    /// "one call site per backend, not one per component" reasoning.
+    /// `CommandQuery` additionally gates on `self.editing` (it shares
+    /// the same row cursor as every other control, "selected" alone
+    /// doesn't mean "currently being navigated"); `ContextMenuTrigger`
+    /// doesn't need to — `trigger.open` already is that gate, live tree
+    /// state with nothing console-side to duplicate (see
+    /// [`crate::components::ConsoleContextMenuTrigger`]'s own doc).
+    fn is_item_highlighted(&self, node: mikui_runtime::NodeId) -> bool {
+        match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::CommandQuery(query)) if self.editing => {
+                mikui_core::components::command::highlighted_button_id(
+                    self.core.tree(),
+                    query.node,
+                ) == Some(node)
+            }
+            Some(Selectable::ContextMenuTrigger(trigger)) if trigger.open => {
+                mikui_core::components::command::highlighted_button_id(
+                    self.core.tree(),
+                    trigger.node,
+                ) == Some(node)
+            }
+            _ => false,
         }
-        mikui_core::components::command::highlighted_button_id(self.core.tree(), query.node)
-            == Some(node)
+    }
+
+    /// Move an open `ContextMenu`'s highlighted item — `run`'s own
+    /// "selected row is an open trigger" match arm's `Up`/`Down` (see
+    /// [`ConsoleContextMenuTrigger`]'s own doc for why there's no
+    /// `self.editing`-style flag gating this, unlike
+    /// [`Self::move_command_highlight`]'s `CommandQuery` case).
+    fn move_context_menu_highlight(&mut self, delta: i32) {
+        let Some(Selectable::ContextMenuTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if !trigger.open {
+            return;
+        }
+        let node = trigger.node;
+        mikui_core::components::context_menu::move_highlight(self.core.tree_mut(), node, delta);
+        self.build_layout();
+    }
+
+    /// `Enter` on an open `ContextMenu` trigger — confirms the
+    /// highlighted item, fires its action, and closes (see
+    /// [`mikui_core::components::ContextMenu`]'s own doc for why closing
+    /// can't happen inside the item's own `on_press`).
+    fn confirm_context_menu(&mut self) {
+        let Some(Selectable::ContextMenuTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        if !trigger.open {
+            return;
+        }
+        let node = trigger.node;
+        let outcome = mikui_core::components::context_menu::confirm_highlighted(
+            self.core.tree(),
+            node,
+        );
+        if let Some(Some(action_id)) = outcome {
+            let mut ctx = self.core.tree().actions().fire(action_id);
+            if ctx.is_dirty() {
+                self.core.tree_mut().mark_dirty();
+            }
+            ctx.drain_emitted();
+        }
+        mikui_core::components::close_context_menu(self.core.tree_mut(), node);
+        self.build_layout();
+    }
+
+    /// `Esc` on an open `ContextMenu` trigger — closes without
+    /// confirming anything. Checked before `run`'s own generic
+    /// `KeyCode::Esc => break` (quit) arm, the same way `CommandQuery`'s
+    /// own editing-mode `Esc` arm takes priority over it.
+    fn close_selected_context_menu(&mut self) {
+        let Some(Selectable::ContextMenuTrigger(trigger)) =
+            self.selectables.get(self.app.selected_index())
+        else {
+            return;
+        };
+        let node = trigger.node;
+        mikui_core::components::close_context_menu(self.core.tree_mut(), node);
+        self.build_layout();
     }
 
     /// Whether the current layout contains a `ScrollArea` (#337). Review
@@ -826,7 +939,7 @@ impl Mikui {
                 Line::Button(index) => {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index
-                            || self.is_command_highlighted(button.node);
+                            || self.is_item_highlighted(button.node);
                         renderer.print_styled(
                             4,
                             current_row,
@@ -943,6 +1056,22 @@ impl Mikui {
                             dim_if(
                                 command_query_styled_content(query, is_selected, is_editing),
                                 query.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
+                Line::ContextMenuTrigger(index) => {
+                    if let Some(Selectable::ContextMenuTrigger(trigger)) =
+                        self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                context_menu_trigger_styled_content(trigger, is_selected),
+                                trigger.dimmed,
                             ),
                         )?;
                         current_row += 1;
@@ -1131,6 +1260,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::ScrollIndicator { .. }
         | Line::InputOtp(_)
         | Line::CommandQuery(_)
+        | Line::ContextMenuTrigger(_)
         | Line::Dimmed(_) => None,
     }
 }
@@ -1603,6 +1733,34 @@ fn command_query_styled_content(
 
     if is_editing {
         return text.black().on_white().bold();
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// Mirrors [`command_query_styled_content`]'s own bracketing/color
+/// shape, swapping its editing-cursor glyph for an open/closed disclosure
+/// marker (`▾`/`▸`, the same pair `mikui-web`'s chevron-rotation idiom
+/// and `mikui-wgpu`'s accordion caret both already use elsewhere in this
+/// codebase for "this expands") — a trigger has no text content of its
+/// own to show a caret inside, only a label and a binary open state.
+fn context_menu_trigger_styled_content(
+    trigger: &ConsoleContextMenuTrigger,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let marker = if trigger.open { "▾" } else { "▸" };
+    let text = format!("[{marker} {}]", trigger.label);
+
+    if trigger.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
     }
 
     if is_selected {
@@ -2319,18 +2477,86 @@ mod tests {
 
         // Not editing yet: neither item's Button row claims the highlight,
         // even though `highlighted` always defaults to index 0 internally.
-        assert!(!app.is_command_highlighted(apple));
+        assert!(!app.is_item_highlighted(apple));
 
         app.handle_enter();
-        assert!(app.is_command_highlighted(apple));
-        assert!(!app.is_command_highlighted(banana));
+        assert!(app.is_item_highlighted(apple));
+        assert!(!app.is_item_highlighted(banana));
 
         app.move_command_highlight(1);
-        assert!(!app.is_command_highlighted(apple));
-        assert!(app.is_command_highlighted(banana));
+        assert!(!app.is_item_highlighted(apple));
+        assert!(app.is_item_highlighted(banana));
 
         app.stop_editing();
-        assert!(!app.is_command_highlighted(banana));
+        assert!(!app.is_item_highlighted(banana));
+    }
+
+    #[test]
+    fn enter_opens_a_context_menu_and_reveals_its_item_rows() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .item("Paste"),
+        );
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::ContextMenuTrigger(0)]
+        ));
+
+        app.handle_enter();
+
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::ContextMenuTrigger(0), Line::Button(1), Line::Button(2)]
+        ));
+    }
+
+    #[test]
+    fn down_then_enter_on_an_open_context_menu_fires_on_select_and_closes() {
+        let picked = Rc::new(RefCell::new(None));
+        let picked_in = Rc::clone(&picked);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .item("Paste")
+                .on_select(move |index| *picked_in.borrow_mut() = Some(index)),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+        app.move_context_menu_highlight(1);
+        app.confirm_context_menu();
+
+        assert_eq!(*picked.borrow(), Some(1));
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::ContextMenuTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn esc_on_an_open_context_menu_closes_it_without_firing_anything() {
+        let picked = Rc::new(Cell::new(false));
+        let picked_in = Rc::clone(&picked);
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::ContextMenu::new("Open menu")
+                .item("Copy")
+                .on_select(move |_| picked_in.set(true)),
+        );
+        app.build_layout();
+
+        app.handle_enter();
+        app.close_selected_context_menu();
+
+        assert!(!picked.get());
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::ContextMenuTrigger(0)]
+        ));
     }
 
     #[test]
