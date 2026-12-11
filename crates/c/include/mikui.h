@@ -297,7 +297,7 @@ struct MikuiResult mikui_app_resolve_checked(const struct MikuiApp *app,
  * action (see its own `PressOutcome` doc) — every button an FFI binding
  * builds registers through [`mikui_app_register_callback`] instead, a
  * remote slot `interact::press` alone cannot reach. This finishes that
- * dispatch through the same [`invoke_foreign_callback`] path
+ * dispatch through the same `invoke_foreign_callback` path
  * `mikui_app_fire_action` uses.
  */
 struct MikuiResult mikui_app_press(struct MikuiApp *app, struct MikuiSelector selector);

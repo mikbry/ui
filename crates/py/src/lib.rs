@@ -434,8 +434,8 @@ impl App {
     /// action (see its own `PressOutcome` doc) — every button this
     /// binding builds registers through `register_callback` instead, a
     /// remote slot `interact::press` alone cannot reach. This finishes
-    /// that dispatch through the same [`Self::invoke_callback`] path
-    /// `fire_action` uses.
+    /// that dispatch through the same `invoke_callback` path `fire_action`
+    /// uses.
     pub fn press(&self, py: Python<'_>, selector: &PySelector) -> PyResult<()> {
         let action = {
             // Scoped so the `tree` borrow is dropped before the Python

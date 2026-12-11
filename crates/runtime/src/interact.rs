@@ -4,7 +4,7 @@
 //! component's resulting state requires either OS-level input simulation
 //! (blocked by sandboxed Accessibility permissions in CI, per #567/#552's
 //! own investigation) or a real display. [`ActionRegistry`][crate::actions::ActionRegistry]
-//! already supports firing a registered action by [`ActionId`][crate::actions::ActionId],
+//! already supports firing a registered action by [`ActionId`],
 //! and every FFI binding already exposes `fire_action`/`register_callback` —
 //! what's missing is a way to find "the button labeled X" or "the field
 //! with this placeholder" from outside the code that built the tree.
