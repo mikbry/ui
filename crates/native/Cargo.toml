@@ -14,3 +14,8 @@ description = "Native OS menu bar + tray icon (#555). macOS first: NSMenu/NSStat
 name = "macos_appkit"
 harness = false
 path = "tests/macos_appkit.rs"
+
+[[test]]
+name = "macos_status_item_only"
+harness = false
+path = "tests/macos_status_item_only.rs"

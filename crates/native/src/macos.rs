@@ -545,6 +545,15 @@ pub(crate) fn install_status_item(config: &StatusItem) -> StatusItemHandleImpl {
     let _pool = AutoreleasePool::new();
     let target = shared_target();
 
+    // `NSStatusBar.systemStatusBar` needs the process's window-server
+    // connection already established, which only happens as a side
+    // effect of `NSApplication.sharedApplication` — calling it here
+    // (not just relying on `install_menu_bar` to have run first) is
+    // what keeps a status-item-only caller (no menu bar at all) from
+    // crashing deep inside CoreGraphics the first time it touches the
+    // status bar.
+    let _app = shared_application();
+
     let status_bar: Id = unsafe { send0(class("NSStatusBar"), sel("systemStatusBar")) };
     let item: Id = unsafe {
         send1(
