@@ -1435,6 +1435,21 @@ fn sync_segmented_select(
 /// Each option is wrapped in its own `<label>` so clicking the option
 /// text also selects it, same "lean on a native primitive" choice
 /// [`render_toggle`]/[`render_checkbox`] make.
+///
+/// Review follow-up: the generated `name` used to be keyed only on this
+/// node's own tree-local `NodeId` (`index`/`generation`) — two
+/// independent `Mikui`/`WebApp` mounts on the same page (each with its
+/// own separate `AppTree`) can and do allocate the same `NodeId` for
+/// their own first radio group, since node-id allocation is scoped to
+/// one tree. The browser's own radio-grouping is purely `name`-based and
+/// document-wide, not scoped to either mount's own DOM subtree, so two
+/// unrelated groups sharing a generated name collided: checking an
+/// option in one mount silently unchecked the other mount's own
+/// selection without ever touching its tree. `owner`'s own heap address
+/// (`Rc::as_ptr`) is distinct for every currently-mounted `AppTree` —
+/// stable for this mount's whole lifetime and never shared with another
+/// live mount — so folding it into the name makes it unique per mount,
+/// not just per node.
 fn render_radio_group(
     node: &mikui_runtime::Node,
     id: NodeId,
@@ -1464,7 +1479,13 @@ fn render_radio_group(
     group.set_class_name(&class);
     group.set_attribute("role", "radiogroup")?;
 
-    let group_name = format!("radio-group-{}-{}", id.index(), id.generation());
+    let mount_id = Rc::as_ptr(owner) as usize;
+    let group_name = format!(
+        "radio-group-{}-{}-{}",
+        mount_id,
+        id.index(),
+        id.generation()
+    );
     for (option_index, option) in options.iter().enumerate() {
         let label = document.create_element("label")?;
         label.set_class_name("radio-group-option");
@@ -1593,6 +1614,16 @@ fn render_tabs(
                 "false"
             },
         )?;
+        // Review follow-up: roving `tabindex` (W3C APG "Tabs" pattern)
+        // — only the active trigger is reachable via a plain Tab
+        // keystroke (`"0"`); every other trigger is `"-1"`, still
+        // focusable programmatically (`onkeydown`'s own `.focus()` call
+        // below relies on that) but skipped by the browser's normal tab
+        // sequence. Without this, every trigger stayed in the Tab
+        // sequence, so tabbing from a selected A onto B and pressing
+        // Right re-selected B (B was never actually focused by Tab in
+        // the first place) instead of advancing to C.
+        button.set_attribute("tabindex", if tab_index == selected { "0" } else { "-1" })?;
         button.set_disabled(disabled);
         group.append_child(&button)?;
         buttons.push(button);
@@ -1729,6 +1760,10 @@ fn apply_tabs_selection(
         let active = index == new_selected;
         button.set_class_name(tabs_trigger_class(active));
         let _ = button.set_attribute("aria-selected", if active { "true" } else { "false" });
+        // Keep roving `tabindex` (see `render_tabs`'s own doc) in sync
+        // with the new selection — the active trigger alone stays in
+        // the Tab sequence.
+        let _ = button.set_attribute("tabindex", if active { "0" } else { "-1" });
     }
     let Some(wrapper) = group.parent_element() else {
         return;

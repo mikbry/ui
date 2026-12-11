@@ -61,6 +61,30 @@ fn line_and_column(value: &str, caret: usize) -> (usize, usize) {
     (line_index, column)
 }
 
+/// Pixels [`textarea`]'s paint pass — and [`crate::pointer::
+/// textarea_caret_hit`]'s inverse y → line/column resolution, which must
+/// agree with whatever line this function says is actually on screen —
+/// shift every line up by, so a caret whose own line has scrolled past
+/// `visible_rows` stays in view (see [`textarea`]'s own doc for the
+/// "typing stays visible" behavior this computes). `caret` mirrors
+/// [`textarea`]'s own `caret: Option<usize>` parameter: `None`
+/// (unfocused) never scrolls, same as that function's own contract.
+pub fn scroll_offset_y(
+    value: &str,
+    caret: Option<usize>,
+    visible_rows: f32,
+    line_height: f32,
+) -> f32 {
+    let caret_line = caret.map(|caret| line_and_column(value, caret).0);
+    let scroll_lines = match caret_line {
+        Some(line_index) if line_index as f32 >= visible_rows => {
+            line_index as f32 - visible_rows + 1.0
+        }
+        _ => 0.0,
+    };
+    scroll_lines * line_height
+}
+
 /// The inverse of `line_and_column` (private to this module): the byte offset of `column` chars
 /// into `line_index` of `value` (clamped to that line's own length) —
 /// shared by [`crate::pointer::textarea_caret_hit`] so a click resolves
@@ -83,6 +107,17 @@ pub fn byte_offset_for_line_and_column(value: &str, line_index: usize, column: u
 /// inside `rect`, plus a caret bar at `caret`'s resolved line/column when
 /// `caret` is `Some` — `None` paints no caret, matching
 /// `text_field_editable`'s own focused-only caret contract.
+///
+/// Review follow-up: content taller than `rect` used to paint every line
+/// unclipped, overlapping whatever a later sibling painted below. Lines
+/// and the caret are now clipped to `text_rect` (`Scene::push_clip`/
+/// `pop_clip`, the same plain rectangular clip `ScrollArea` content
+/// opens), and — unlike a `ScrollArea`, which the caller scrolls
+/// explicitly — a focused caret whose own line has scrolled past the
+/// last visible row pulls every line up by just enough to keep that row
+/// in view, mirroring a real `<textarea>`'s own "typing stays visible"
+/// behavior. An unfocused (`caret: None`) box never auto-scrolls: it
+/// always shows from the top, same as before this fix.
 pub fn textarea(
     scene: &mut Scene,
     rect: Rect,
@@ -99,6 +134,12 @@ pub fn textarea(
         ..style.text_style
     };
 
+    let caret_line_and_column = caret.map(|caret| line_and_column(value, caret));
+    let visible_rows = (text_rect.size.height / line_height).floor().max(1.0);
+    let scroll_offset_y = scroll_offset_y(value, caret, visible_rows, line_height);
+
+    scene.push_clip(text_rect);
+
     for (line_index, line) in value.split('\n').enumerate() {
         if line.is_empty() {
             continue;
@@ -106,21 +147,20 @@ pub fn textarea(
         let line_rect = Rect::new(
             Point::new(
                 text_rect.origin.x,
-                text_rect.origin.y + line_index as f32 * line_height,
+                text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y,
             ),
             Size::new(text_rect.size.width, line_height),
         );
         label(scene, line_rect, line.to_string(), text_style);
     }
 
-    if let Some(caret) = caret {
-        let (line_index, column) = line_and_column(value, caret);
+    if let Some((line_index, column)) = caret_line_and_column {
         // Flat per-char advance approximation (see this module's own
         // doc) — real glyph measurement would need a per-provider
         // `glyph_offsets` equivalent this v1 doesn't build.
         let avg_advance = style.text_style.font_size_px * 0.5;
         let caret_x = text_rect.origin.x + column as f32 * avg_advance;
-        let caret_y = text_rect.origin.y + line_index as f32 * line_height;
+        let caret_y = text_rect.origin.y + line_index as f32 * line_height - scroll_offset_y;
         scene.quad(Quad {
             rect: Rect::new(Point::new(caret_x, caret_y), Size::new(1.5, line_height)),
             fill: style.caret_color,
@@ -128,6 +168,8 @@ pub fn textarea(
             stroke: None,
         });
     }
+
+    scene.pop_clip();
 }
 
 #[cfg(test)]
@@ -178,6 +220,103 @@ mod tests {
             .filter(|p| matches!(p, Primitive::Quad(_)))
             .collect();
         assert_eq!(quads.len(), 2, "box + caret");
+    }
+
+    /// Review finding: content taller than `rect` used to paint every
+    /// line without clipping, overlapping whatever a sibling painted
+    /// below. Every line and the caret must now sit inside a
+    /// `PushClip(text_rect)`/`PopClip` pair, so the renderer scissors
+    /// away anything that would otherwise paint past the box.
+    #[test]
+    fn textarea_clips_its_content_to_the_inset_text_rect() {
+        let mut scene = Scene::new(Size::new(300.0, 200.0));
+        // A one-row-tall box (`.rows(1)`-equivalent) holding a five-line
+        // value — every line past the first used to paint outside it.
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 36.0));
+        let text_rect = rect.inset(style().padding);
+        textarea(
+            &mut scene,
+            rect,
+            "one\ntwo\nthree\nfour\nfive",
+            None,
+            20.0,
+            &style(),
+        );
+
+        let push_index = scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PushClip(r) if *r == text_rect))
+            .expect("must open a clip scope at the inset text rect");
+        let pop_index = scene
+            .primitives
+            .iter()
+            .position(|p| matches!(p, Primitive::PopClip))
+            .expect("must close the clip scope");
+        assert!(
+            pop_index > push_index,
+            "PopClip must come after PushClip, not before"
+        );
+        // The box background itself (`input_box`) paints *before* the
+        // clip opens — it's the box, not content that could overflow it
+        // — so only every `Text` line needs to sit inside the scope.
+        for (index, primitive) in scene.primitives.iter().enumerate() {
+            if matches!(primitive, Primitive::Text(_)) {
+                assert!(
+                    index > push_index && index < pop_index,
+                    "every painted line must sit inside the clip scope, \
+                     not outside it"
+                );
+            }
+        }
+    }
+
+    /// Review finding: a caret below the last visible row had nothing
+    /// keeping it in view — typing past the box's own height just
+    /// scrolled the caret out from under the clip with no way back.
+    /// Every line (and the caret) must shift up by just enough to keep
+    /// the caret's own line inside the visible window.
+    #[test]
+    fn textarea_scrolls_so_a_focused_caret_past_the_last_visible_row_stays_in_view() {
+        let mut scene = Scene::new(Size::new(300.0, 200.0));
+        let line_height = 20.0;
+        // A one-row-tall box: only one line fits without scrolling.
+        let rect = Rect::new(Point::new(0.0, 0.0), Size::new(200.0, 36.0));
+        let text_rect = rect.inset(style().padding);
+        let value = "one\ntwo\nthree\nfour\nfive";
+        // Caret at the start of "five" (line index 4, the last line).
+        let caret = value.len() - "five".len();
+
+        textarea(&mut scene, rect, value, Some(caret), line_height, &style());
+
+        let caret_quad = scene
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::Quad(q) if q.fill == style().caret_color => Some(q),
+                _ => None,
+            })
+            .next_back()
+            .expect("a focused textarea must paint a caret quad");
+        assert_eq!(
+            caret_quad.rect.origin.y, text_rect.origin.y,
+            "with only one visible row, the caret's own line must scroll \
+             to land exactly at the top of the visible text rect"
+        );
+
+        let five_text = scene
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Text(t) if t.content == "five" => Some(t),
+                _ => None,
+            })
+            .expect("the caret's own line must still be painted");
+        assert_eq!(
+            five_text.rect.origin.y, text_rect.origin.y,
+            "the caret's own line (\"five\") must scroll to the same y as \
+             the caret quad above it"
+        );
     }
 
     #[test]

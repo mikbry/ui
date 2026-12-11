@@ -10470,6 +10470,41 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn a_width_class_on_a_textarea_is_honored_by_both_render_and_hit_testing() {
+        // Review follow-up, same bug class `a_width_class_on_a_slider_
+        // is_honored_by_both_render_and_hit_testing` fixed: `TextareaRenderer::
+        // render` read `width`/`height` from `props`/the hardcoded
+        // `TEXTAREA_WIDTH_PX` default, ignoring `ctx.resolved_size` (the
+        // real `mikui_layout`-allocated size, which already honors a
+        // `w-*` class) entirely — `class("w-96")` never touches `props`,
+        // so the real post-layout rect stayed 240px wide even though the
+        // class asked for 384px.
+        //
+        // `TextareaRenderer::render` computes `rect` once and reuses it
+        // for both the `components::textarea` paint call and this same
+        // `HitTestEntry.rect` below — so asserting the hit-test rect's
+        // width here *is* asserting the painted box width too, not an
+        // independently-derived value that could happen to agree.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::Textarea::new("hi").class("w-96"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        app.rebuild_scene_from_tree();
+
+        let hit_rect = app
+            .hit_tests
+            .first()
+            .expect("the textarea must produce a hit-test entry")
+            .rect;
+        assert_eq!(
+            hit_rect.size.width, 384.0,
+            "a `w-96` class must resolve to the real 384px-wide allocated \
+             box, not the hardcoded 240px TEXTAREA_WIDTH_PX default"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn clicking_a_disabled_textarea_does_not_focus_it() {
         let core = mikui_core::components::Mikui::new()
             .child(mikui_core::components::Textarea::new("hi").disabled(true));

@@ -651,6 +651,18 @@ pub fn text_field_word_click_hit(
 /// byte_offset_for_line_and_column`'s `line_index`); `x` picks the column
 /// within it. `None` on a miss, a disabled field, or a stale/missing
 /// hit-test rect — same contract as `text_field_caret_hit`.
+///
+/// Review follow-up: `textarea`'s own paint pass now scrolls its lines up
+/// (`components::textarea_scroll_offset_y`) once a focused caret's own
+/// line has moved past the last visible row — a click resolving `y`
+/// straight against `line_index * line_height` with no offset would
+/// disagree with what is actually on screen the instant a box has
+/// scrolled: clicking the visibly top-most row would resolve to line 0,
+/// not whatever line really scrolled up to occupy that row. This now
+/// computes the exact same offset the paint pass did (same `value`,
+/// same already-committed `caret`/focus state, same `visible_rows`) and
+/// subtracts it back out before inverting `y`, so a click always
+/// resolves against whatever line the box is *actually showing*.
 pub fn textarea_caret_hit(
     tree: &AppTree,
     hit_entries: &[HitTestEntry],
@@ -660,7 +672,7 @@ pub fn textarea_caret_hit(
     y: f32,
 ) -> Option<(NodeId, usize)> {
     let node_id = target?;
-    let value = match tree.get(node_id).map(|node| &node.kind) {
+    let (value, caret) = match tree.get(node_id).map(|node| &node.kind) {
         Some(NodeKind::Custom { type_name, props }) if type_name == "textarea" => {
             let disabled = props
                 .get("disabled")
@@ -669,7 +681,9 @@ pub fn textarea_caret_hit(
             if disabled {
                 return None;
             }
-            props.get("value").and_then(|v| v.as_str())?.to_string()
+            let value = props.get("value").and_then(|v| v.as_str())?.to_string();
+            let caret = props.get("caret").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            (value, caret)
         }
         _ => return None,
     };
@@ -685,9 +699,24 @@ pub fn textarea_caret_hit(
         .max(style.text_style.font_size_px);
     let avg_advance = style.text_style.font_size_px * 0.5;
 
+    // Same focused-only contract `TextareaRenderer::render`'s own
+    // `painted_caret = focused.then_some(caret)` paints with — an
+    // unfocused box never auto-scrolled in the first place, so `y`
+    // already resolves against line 0 with no offset needed.
+    let focused = tree.focused_text_field() == Some(node_id);
+    let visible_rows = (text_rect.size.height / line_height).floor().max(1.0);
+    let scroll_offset_y = crate::components::textarea_scroll_offset_y(
+        &value,
+        focused.then_some(caret),
+        visible_rows,
+        line_height,
+    );
+
     let line_count = value.split('\n').count();
     let line_index = if line_height > 0.0 {
-        (((y - text_rect.origin.y) / line_height).floor().max(0.0)) as usize
+        (((y - text_rect.origin.y + scroll_offset_y) / line_height)
+            .floor()
+            .max(0.0)) as usize
     } else {
         0
     };
@@ -1827,6 +1856,73 @@ mod tests {
         )
         .expect("click on an enabled textarea resolves");
         assert_eq!(caret, "abcd\nxy\nefgh".len());
+    }
+
+    /// Review follow-up: once a focused caret's own line has scrolled a
+    /// box past its last visible row (`textarea`'s own auto-scroll fix),
+    /// a click must resolve against whatever line is *actually on
+    /// screen*, not against `y` as if the box were still showing line 0
+    /// — the disagreement a caret-visibility scroll with no matching
+    /// hit-test offset would otherwise introduce.
+    #[test]
+    fn textarea_caret_hit_accounts_for_the_caret_visibility_auto_scroll() {
+        let value = "one\ntwo\nthree\nfour\nfive";
+        let (mut app, field) = textarea_app(value);
+        assert!(app.tree_mut().focus_text_field(field));
+        // Caret at the start of "five" (the last, 5th line).
+        let caret_byte = value.len() - "five".len();
+        {
+            let tree = app.tree_mut();
+            let NodeKind::Custom { props, .. } = &mut tree.get_mut(field).unwrap().kind else {
+                panic!("expected a Custom textarea node")
+            };
+            props["caret"] = serde_json::json!(caret_byte);
+        }
+
+        let theme = crate::theme::WgpuTheme::default();
+        let style = theme.input(true);
+        let line_height = style
+            .text_style
+            .line_height_px
+            .max(style.text_style.font_size_px);
+        // Tall enough for exactly one visible row.
+        let rect = Rect::new(
+            Point::new(10.0, 10.0),
+            Size::new(
+                200.0,
+                style.padding.top + style.padding.bottom + line_height + 1.0,
+            ),
+        );
+        let text_rect = rect.inset(style.padding);
+        let hit_tests = vec![HitTestEntry {
+            rect,
+            node: field,
+            action: None,
+            disabled: false,
+            corner_radii: CornerRadii::all(0.0),
+            clip_rect: None,
+            rounded_clip: None,
+            value_rect: None,
+        }];
+
+        // A click at the very top of the (one-row) visible box must
+        // resolve to "five" — the line that scrolled up to occupy that
+        // row — not "one", which the unscrolled box would have shown
+        // there before this fix.
+        let (_, resolved_caret) = textarea_caret_hit(
+            app.tree(),
+            &hit_tests,
+            &theme,
+            Some(field),
+            text_rect.origin.x,
+            text_rect.origin.y,
+        )
+        .expect("click on a focused, scrolled textarea resolves");
+        assert_eq!(
+            resolved_caret, caret_byte,
+            "a click on the one visible row must resolve to \"five\" \
+             (the line that scrolled into view), not \"one\""
+        );
     }
 
     #[test]

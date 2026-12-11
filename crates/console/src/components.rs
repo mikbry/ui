@@ -1375,6 +1375,8 @@ fn push_scroll_area_lines(
             Line::RadioGroup(i) => {
                 remap_selectable(*i, &scoped_selectables, selectables, Line::RadioGroup)
             }
+            Line::Tabs(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Tabs),
+            Line::Select(i) => remap_selectable(*i, &scoped_selectables, selectables, Line::Select),
             Line::Textarea(i, row) => {
                 let global_index = *textarea_remap.entry(*i).or_insert_with(|| {
                     let global_index = selectables.len();
@@ -3202,5 +3204,104 @@ mod tests {
         };
         assert_eq!(outside.value, "outside");
         assert_eq!(inside.value, "inside");
+    }
+
+    /// Same collision `scroll_area_checkbox_does_not_collide_with_an_
+    /// outside_controls_index` guards against, for `Tabs` and `Select`
+    /// (review follow-up: `push_scroll_area_lines`'s remap `match` was
+    /// missing both arms, so either variant inside a `ScrollArea` fell
+    /// through to `other => other.clone()`, kept its scoped-local index
+    /// as if already global, and either resolved to the wrong
+    /// `Selectable` or panicked once that index ran past `selectables`'s
+    /// real length).
+    #[test]
+    fn scroll_area_tabs_and_select_do_not_collide_with_an_outside_controls_index() {
+        use mikui_core::components::{Select, Tabs};
+        use mikui_core::prelude::{Text, View};
+
+        let app = Mikui::new()
+            .child(
+                Tabs::new()
+                    .tab("Account", View::new().child(Text::new("account")))
+                    .tab("Password", View::new().child(Text::new("password"))),
+            )
+            .child(
+                mikui_core::components::ScrollArea::new()
+                    .child(
+                        Tabs::new()
+                            .tab("General", View::new().child(Text::new("general")))
+                            .tab("Advanced", View::new().child(Text::new("advanced")))
+                            .selected(1),
+                    )
+                    .child(
+                        Select::new()
+                            .option("Light")
+                            .option("Dark")
+                            .option("System")
+                            .selected(2),
+                    ),
+            );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+        );
+
+        assert_eq!(
+            selectables.len(),
+            3,
+            "the outside tabs bar plus both inside controls must each get \
+             their own real, global selectable"
+        );
+        let tabs_lines: Vec<usize> = layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::Tabs(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            tabs_lines.len(),
+            2,
+            "both tabs bars must have a Line::Tabs row"
+        );
+        assert_ne!(
+            tabs_lines[0], tabs_lines[1],
+            "the inside tabs bar must not collide with the outside one's index"
+        );
+        let Selectable::Tabs(outside) = &selectables[tabs_lines[0]] else {
+            panic!("expected the outside row to be a Tabs selectable")
+        };
+        let Selectable::Tabs(inside) = &selectables[tabs_lines[1]] else {
+            panic!("expected the inside row to be a Tabs selectable")
+        };
+        assert_eq!(outside.labels, vec!["Account", "Password"]);
+        assert_eq!(outside.selected, 0);
+        assert_eq!(inside.labels, vec!["General", "Advanced"]);
+        assert_eq!(
+            inside.selected, 1,
+            "the inside tabs bar's own selection, independent of the outside one"
+        );
+
+        let select_line = layout
+            .iter()
+            .find_map(|l| match l {
+                Line::Select(i) => Some(*i),
+                _ => None,
+            })
+            .expect("the inside Select must have a Line::Select row");
+        assert!(
+            selectables.get(select_line).is_some(),
+            "a remapped Select's global index must resolve in selectables"
+        );
+        let Selectable::Select(select) = &selectables[select_line] else {
+            panic!("expected a Select selectable")
+        };
+        assert_eq!(select.options, vec!["Light", "Dark", "System"]);
+        assert_eq!(select.selected, 2);
     }
 }

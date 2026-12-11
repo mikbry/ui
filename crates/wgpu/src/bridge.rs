@@ -1421,15 +1421,33 @@ pub mod builtins {
             let default_height =
                 rows * line_height + base_style.padding.top + base_style.padding.bottom;
 
-            let width = props
-                .get("width")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            // Review follow-up: `ctx.resolved_size` — this node's own
+            // `mikui_layout`-computed size, which already reflects
+            // whatever `WgpuLeafMeasure::measure_custom`'s own
+            // `"textarea"` arm resolved a `w-*`/`h-*` class to — takes
+            // priority over the `width`/`height` props below, same
+            // reasoning and pattern as `SliderRenderer`'s own fix. Before
+            // this fix, a `Textarea::new(..).class("w-96")` painted and
+            // hit-tested at `TEXTAREA_WIDTH_PX` regardless of the class.
+            let width = ctx
+                .resolved_size
+                .map(|s| s.width)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(TEXTAREA_WIDTH_PX);
-            let height = props
-                .get("height")
-                .and_then(|v| v.as_f64())
-                .map(|v| v as f32)
+            let height = ctx
+                .resolved_size
+                .map(|s| s.height)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
                 .unwrap_or(default_height);
             let x = props
                 .get("x")

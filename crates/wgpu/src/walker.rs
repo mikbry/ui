@@ -1133,6 +1133,51 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 .unwrap_or(default_height);
             return Measured::new(width, height);
         }
+        if type_name == "textarea" {
+            // Review follow-up, same bug class the `"slider"` arm above
+            // was fixed for: `explicit_width_px`/`explicit_height_px`
+            // must win over `props`/the hardcoded default below, or a
+            // `class("w-96")` on a `Textarea` silently does nothing —
+            // the renderer paints/hit-tests via `ctx.resolved_size`
+            // (`TextareaRenderer::render`'s own fix), but that size is
+            // only ever as wide as what this function returns, since
+            // `mikui_layout`'s leaf-size arm takes `Measured` as final
+            // with no separate class override layered on top the way
+            // `layout_container`-based nodes get.
+            //
+            // #581: `rows` reserves `rows * line_height` of text, plus
+            // the same `InputStyle::padding` top/bottom
+            // `components::textarea`'s own paint pass insets its text
+            // rect by — `self.theme.input(true)` (not `(false)`) for
+            // the same reason `caret_for_x`'s own doc gives: active
+            // vs. idle only ever differ in color, never in the
+            // padding/text_style geometry this measurement reads.
+            let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
+            let textarea_style = self.theme.input(true);
+            let line_height = textarea_style
+                .text_style
+                .line_height_px
+                .max(textarea_style.text_style.font_size_px);
+            let default_height =
+                rows * line_height + textarea_style.padding.top + textarea_style.padding.bottom;
+            let width = mikui_layout::explicit_width_px(style)
+                .or_else(|| {
+                    props
+                        .get("width")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(crate::components::TEXTAREA_WIDTH_PX);
+            let height = mikui_layout::explicit_height_px(style)
+                .or_else(|| {
+                    props
+                        .get("height")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v as f32)
+                })
+                .unwrap_or(default_height);
+            return Measured::new(width, height);
+        }
         let (default_width, default_height) = match type_name {
             "checkbox" => (18.0, 18.0),
             "segmented_select" => {
@@ -1195,25 +1240,6 @@ impl LeafMeasure for WgpuLeafMeasure<'_> {
                 (
                     crate::components::SELECT_WIDTH_PX,
                     crate::components::SELECT_TRIGGER_HEIGHT_PX + list_height,
-                )
-            }
-            "textarea" => {
-                // #581: `rows` reserves `rows * line_height` of text, plus
-                // the same `InputStyle::padding` top/bottom
-                // `components::textarea`'s own paint pass insets its text
-                // rect by — `self.theme.input(true)` (not `(false)`) for
-                // the same reason `caret_for_x`'s own doc gives: active
-                // vs. idle only ever differ in color, never in the
-                // padding/text_style geometry this measurement reads.
-                let rows = props.get("rows").and_then(|v| v.as_u64()).unwrap_or(3) as f32;
-                let style = self.theme.input(true);
-                let line_height = style
-                    .text_style
-                    .line_height_px
-                    .max(style.text_style.font_size_px);
-                (
-                    crate::components::TEXTAREA_WIDTH_PX,
-                    rows * line_height + style.padding.top + style.padding.bottom,
                 )
             }
             _ => return Measured::default(),
