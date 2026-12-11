@@ -20,7 +20,9 @@
 //! until its entry is removed (same anti-rot discipline as
 //! `conformance_known_gaps.rs`).
 
+use mikui_runtime::style::ResolvedStyle;
 use mikui_wgpu::theme::{BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, WgpuTheme};
+use mikui_wgpu::walker::WgpuLeafMeasure;
 use serde_json::Value;
 
 const REPORT: &str = include_str!("../../../examples/shadcn-parity/oracle/web-report.json");
@@ -61,10 +63,37 @@ struct Row {
     theme: fn(&WgpuTheme) -> f32,
 }
 
-/// The badge's laid-out height (`walker.rs`'s default-height formula).
+/// The default badge's laid-out height, measured through the real layout
+/// path (`WgpuLeafMeasure::measure_custom`, what `walk_app_tree` sizes a
+/// `Badge` node with) rather than re-deriving walker.rs's formula here.
 fn badge_layout_height(t: &WgpuTheme) -> f32 {
-    let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
-    (b.label_style.line_height_px + b.padding.top + b.padding.bottom).ceil()
+    use mikui_layout::LeafMeasure;
+    let text_system = mikui_text::BitmapTextSystem::new();
+    let measure = WgpuLeafMeasure {
+        theme: t,
+        text_system: &text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        viewport_width: 1280.0,
+    };
+    measure
+        .measure_custom(
+            "badge",
+            &serde_json::json!({ "label": "New" }),
+            &ResolvedStyle::default(),
+            None,
+        )
+        .size
+        .height
+}
+
+/// Effective corner radius of `variant`'s badge at the measured height.
+fn badge_radius(t: &WgpuTheme, variant: BadgeVariant) -> f32 {
+    effective_radius(
+        t.badge_style(variant, BadgeSize::Default).corner_radius,
+        badge_layout_height(t),
+    )
 }
 
 const MAPPING: &[Row] = &[
@@ -162,10 +191,37 @@ const MAPPING: &[Row] = &[
         id: "badge-default.radius",
         target: "badge-default",
         prop: RADIUS_EFFECTIVE,
-        theme: |t| {
-            let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
-            effective_radius(b.corner_radius, badge_layout_height(t))
-        },
+        theme: |t| badge_radius(t, BadgeVariant::Default),
+    },
+    Row {
+        id: "badge-secondary.radius",
+        target: "badge-secondary",
+        prop: RADIUS_EFFECTIVE,
+        theme: |t| badge_radius(t, BadgeVariant::Secondary),
+    },
+    Row {
+        id: "badge-destructive.radius",
+        target: "badge-destructive",
+        prop: RADIUS_EFFECTIVE,
+        theme: |t| badge_radius(t, BadgeVariant::Destructive),
+    },
+    Row {
+        id: "badge-outline.radius",
+        target: "badge-outline",
+        prop: RADIUS_EFFECTIVE,
+        theme: |t| badge_radius(t, BadgeVariant::Outline),
+    },
+    Row {
+        id: "badge-ghost.radius",
+        target: "badge-ghost",
+        prop: RADIUS_EFFECTIVE,
+        theme: |t| badge_radius(t, BadgeVariant::Ghost),
+    },
+    Row {
+        id: "badge-link.radius",
+        target: "badge-link",
+        prop: RADIUS_EFFECTIVE,
+        theme: |t| badge_radius(t, BadgeVariant::Link),
     },
     Row {
         id: "badge-default.height",
@@ -192,11 +248,11 @@ const MAPPING: &[Row] = &[
         target: "badge-default",
         prop: INSET_Y,
         theme: |t| {
-            let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
-            // walker.rs lays a badge out at ceil(line_height + padding.top +
-            // padding.bottom); badge.rs centers the label in that rect.
-            let lh = b.label_style.line_height_px;
-            ((lh + b.padding.top + b.padding.bottom).ceil() - lh) / 2.0
+            let lh = t
+                .badge_style(BadgeVariant::Default, BadgeSize::Default)
+                .label_style
+                .line_height_px;
+            (badge_layout_height(t) - lh) / 2.0
         },
     },
     Row {
@@ -221,6 +277,16 @@ struct Gap {
 }
 
 const KNOWN_GAPS: &[Gap] = &[
+    Gap { id: "badge-secondary.radius", theme_px: 6.0, shadcn_px: 11.0,
+        reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (effective 11px on the 22px badge)." },
+    Gap { id: "badge-destructive.radius", theme_px: 6.0, shadcn_px: 11.0,
+        reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (effective 11px on the 22px badge)." },
+    Gap { id: "badge-outline.radius", theme_px: 6.0, shadcn_px: 11.0,
+        reason: "BadgeStyle uses radius_compact (6px); the outline border therefore draws a rounded rect, not a pill; shadcn's Badge is rounded-full (effective 11px on the 22px badge)." },
+    Gap { id: "badge-ghost.radius", theme_px: 6.0, shadcn_px: 11.0,
+        reason: "BadgeStyle uses radius_compact (6px); shadcn's Badge is rounded-full (effective 11px on the 22px badge)." },
+    Gap { id: "badge-link.radius", theme_px: 0.0, shadcn_px: 11.0,
+        reason: "BadgeVariant::Link resolves a square 0px corner; shadcn's Badge is rounded-full (effective 11px on the 22px badge)." },
     Gap { id: "button-outline.radius", theme_px: 10.0, shadcn_px: 8.0,
         reason: "button_style's Outline arm floors the radius at radius_relaxed (10px) via `.max(..)`; shadcn's outline button is rounded-md (8px)." },
     Gap { id: "input-default.radius", theme_px: 6.0, shadcn_px: 8.0,
@@ -447,17 +513,42 @@ fn invalid_radius_never_becomes_a_pill() {
     assert_eq!(effective_radius(1000.0, 22.0), 11.0);
 }
 
-// Regression: a taller label line grows the badge by the same amount, leaving
-// the centered inset and effective radius unchanged — only a direct height
-// comparison catches it.
+// Regression: the height row measures through `WgpuLeafMeasure` (the real
+// layout path), not a copy of walker.rs's formula, so a pixel added anywhere
+// in that path moves the parity row. Here: the measurer's own `height` prop
+// override is the one input the helper must not hand it, and the label text
+// must not change the height.
 #[test]
-fn badge_height_growth_is_caught_directly() {
-    let p = problems(&[m("light", "badge-default.height", 23.0, 22.0)], &[]);
-    assert_eq!(p.len(), 1, "{p:?}");
+fn badge_height_comes_from_the_layout_measurer() {
+    use mikui_layout::LeafMeasure;
     let t = WgpuTheme::light();
-    let b = t.badge_style(BadgeVariant::Default, BadgeSize::Default);
+    let text_system = mikui_text::BitmapTextSystem::new();
+    let measure = WgpuLeafMeasure {
+        theme: &t,
+        text_system: &text_system,
+        slug_font_id: None,
+        slug_font_id_bold: None,
+        slug_font_id_medium: None,
+        viewport_width: 1280.0,
+    };
+    let h = |props: serde_json::Value| {
+        measure
+            .measure_custom("badge", &props, &ResolvedStyle::default(), None)
+            .size
+            .height
+    };
     assert_eq!(
         badge_layout_height(&t),
-        (b.label_style.line_height_px + b.padding.top + b.padding.bottom).ceil()
+        h(serde_json::json!({"label": "New"}))
     );
+    assert_eq!(
+        h(serde_json::json!({"label": "New"})),
+        h(serde_json::json!({"label": "Destructive"}))
+    );
+    assert_ne!(
+        badge_layout_height(&t),
+        h(serde_json::json!({"label": "New", "height": 99.0}))
+    );
+    let p = problems(&[m("light", "badge-default.height", 23.0, 22.0)], &[]);
+    assert_eq!(p.len(), 1, "{p:?}");
 }
