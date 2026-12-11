@@ -398,31 +398,90 @@ reaches this backend at all, so there is no other size signal to use),
 each followed by a `[page/total_pages]` `Line::ScrollIndicator`, with
 PageUp/PageDown stepping between pages.
 
-Scroll position (`ConsoleApp::scroll_page`) is host-side view state,
+Scroll position (`ConsoleApp::scroll_pages`) is host-side view state,
 never tree data — same `NodeKind::ScrollArea` doc-comment rule
-`mkui-wgpu`'s own `HashMap<NodeId, f32>` offsets already follow — but
-unlike `mkui-wgpu`'s per-`NodeId` map, it is a single global page index
-every `ScrollArea` in the tree pages through in lockstep. The console
-has no focus/hit-testing model to route PageUp/PageDown to one
-`ScrollArea` among several the way a mouse-wheel event's hit test
-does for `mkui-wgpu`, and designing one is meaningfully bigger than
-this issue (`mkui-wgpu`'s own equivalent per-area routing design is
-still only partially done — drag/keyboard/gamepad on the promoted
-component is #335). A single global cursor is exactly right for the
-common case this issue and #328 both ship against — the whole page
-wrapped in one root-spanning `ScrollArea` — and a defensible default
-otherwise; independent per-area console scroll focus is deferred,
-tracked as #345.
+`mkui-wgpu`'s own `HashMap<NodeId, f32>` offsets already follow.
+#337 shipped it as a single global page index every `ScrollArea` in
+the tree paged through in lockstep — exactly right for the common case
+this issue and #328 both ship against, the whole page wrapped in one
+root-spanning `ScrollArea`, and a defensible default otherwise, but
+wrong once a tree has more than one: two siblings advanced together,
+with no way to reach a later page of one without also paging every
+other. #345 replaces the single cursor with one page per top-level
+`ScrollArea`, keyed by that area's own runtime tree `NodeId`, plus a
+`focused_scroll_area: Option<NodeId>` PageUp/PageDown route to
+exclusively. Review follow-up: an interim cut keyed both by the area's
+*ordinal* tree-walk position instead — a plain `Vec<usize>`/`usize` —
+which broke the moment a sibling `ScrollArea`'s position among its
+siblings changed, whether by removing an earlier one or reordering
+them directly (`AppTree::reorder_children`): every area after the
+shift point silently started answering for a *different* area than
+the one that actually owned it (reproduced directly both ways: focus
+area B, advance its own page, then either remove an unrelated earlier
+sibling or reorder the siblings outright — B's page silently reset
+while whichever area now occupied B's old ordinal slot inherited B's
+advanced page *and* its focus). Keying by each area's own `NodeId`
+means removing or reordering an unrelated sibling never touches
+another area's own tracked state at all — the identical fix
+`SelectableId` (below) applies on the selection side. Rather than a
+separate hit-testing model the way `mkui-wgpu`'s own mouse-wheel
+routing works, scroll focus extends the console's existing unified
+selection cursor: every `Selectable` carries the `NodeId` of the
+top-level `ScrollArea` it lives inside (`None` outside every one), and
+moving the cursor onto one via Up/Down/Left/Right moves scroll focus
+there too, so navigation and PageUp/PageDown never disagree about
+which area is "current." Tab/Shift-Tab cycle focus explicitly,
+independent of the cursor — the only way to reach a `ScrollArea` with
+no interactive controls of its own (`mkui-wgpu`'s own equivalent
+per-area routing design is still only partially done — drag/keyboard/
+gamepad on the promoted component is the separately-tracked #335).
 
 A `Button`/`MenuList` item/`TextField` on a page that isn't currently
 shown is excluded from the console's unified keyboard-selection cursor
 entirely (`crate::components::push_scroll_area_lines` only copies a
 window's own controls into the real `selectables` list, remapping
 their indices) — a hidden control must not be reachable by Up/Down any
-more than a hidden `Line` is visible. `Mkui::build_layout` clamps both
-`ConsoleApp::scroll_page` and `selected_index` back into range against
-the just-rebuilt content every time, since paging can shrink either
-bound out from under an already-advanced cursor.
+more than a hidden `Line` is visible. `Mkui::build_layout` clamps
+every tracked `ScrollArea`'s own page (`ConsoleApp::
+clamp_all_scroll_pages`, not just the focused one) and the focus index
+itself back into range every time, since paging — or the tree's own
+`ScrollArea` count changing — can shrink either bound out from under
+an already-advanced cursor. `selected_index` gets a stronger guarantee
+than a plain clamp: every `Selectable` carries a persistent
+`SelectableId` (`Selectable::id`) — a `Button`/`TextField`/`Toggle`/
+`Slider`/`SegmentedSelect`'s own runtime tree `NodeId`, or for a
+`MenuList` item (which has no `NodeId` of its own, only a slot in its
+owning menu's packed JSON props) that menu's `NodeId` paired with the
+item's index — and `build_layout` re-finds the previously-selected
+control by that identity, snapping `selected_index` onto its new
+position rather than trusting the old raw index to still point at it.
+A raw clamp alone broke this: paging one `ScrollArea` changes how many
+lines/controls it contributes to the flattened list, which shifts the
+position of every control that follows it in tree-walk order even when
+*their own* area never paged at all — selecting a control in a later
+area, then paging an earlier one, could silently move the selection
+onto a different, unrelated control several rows away. An interim fix
+tried a recomputed traversal ordinal instead of a raw index, which
+traded one recomputed-identity bug for another: removing *any* control
+anywhere in the tree — even one on a hidden page of a completely
+different area — reassigned every later control's ordinal the same
+way paging did, so the same kind of silent wrong-selection could still
+happen, just via a different trigger. Deriving identity from the
+node itself rather than recomputing it from the current tree/layout
+shape is immune to both: neither an unrelated area's pagination nor an
+unrelated tree mutation elsewhere changes a control's own `NodeId`.
+Round 3: when the exact control genuinely isn't in the rebuilt list at
+all because it paged *itself* out of view, falling straight through to
+the plain clamp had no notion of *which* area that old index pointed
+into, and could (reproduced directly, selecting a control near the end
+of one area's page and then paging that same area) land the selection
+in a completely different, unrelated area even though the original
+area still had a perfectly good visible control to land on. The fix
+tries a replacement still inside that *same* `ScrollArea` first (any
+control there whose `scroll_area()` still matches), only falling
+through to the plain clamp once that area has nothing selectable
+either — it has no interactive controls at all, or the area itself is
+gone.
 
 A `ScrollArea` nested inside another one's window renders its full
 flattened content transparently — exactly the plain-`View` pass-
