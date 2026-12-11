@@ -1,21 +1,23 @@
 //! Native OS menu bar + tray icon (#555), macOS first.
 //!
 //! **Zero external dependencies.** No `muda`, no `tray-icon`, no `objc2`,
-//! no `cacao` — the macOS backend ([`macos`]) hand-writes the Objective-C
-//! message-send ABI directly (`objc_msgSend`, manual class/selector
-//! lookup via `objc_getClass`/`sel_registerName`, manual retain/release),
-//! informed by reading `objc2-app-kit`'s and `muda`'s own bindings only
-//! as a *correctness reference* for selector signatures and
+//! no `cacao` — the macOS backend (a private `macos` module, cfg-gated
+//! in) hand-writes the Objective-C message-send ABI directly
+//! (`objc_msgSend`, manual class/selector lookup via
+//! `objc_getClass`/`sel_registerName`, manual retain/release), informed
+//! by reading `objc2-app-kit`'s and `muda`'s own bindings only as a
+//! *correctness reference* for selector signatures and
 //! memory-management conventions — this crate depends on neither.
 //!
-//! [`model`] (re-exported at the crate root) is the platform-agnostic
-//! menu/tray shape: [`MenuBar`], [`Menu`], [`MenuItem`], [`StatusItem`].
-//! It compiles, and is fully unit-testable, on every target. The three
-//! free functions below ([`install_menu_bar`], [`install_status_item`],
-//! [`poll_actions`]) are the only way to turn that model into real OS
-//! UI; off macOS they compile to documented no-ops ([`stub`]) rather
-//! than being `cfg`-gated out, so calling code never needs a
-//! `#[cfg(target_os = "macos")]` of its own.
+//! A private `model` module (re-exported at the crate root) is the
+//! platform-agnostic menu/tray shape: [`MenuBar`], [`Menu`], [`MenuItem`],
+//! [`StatusItem`]. It compiles, and is fully unit-testable, on every
+//! target. The three free functions below ([`install_menu_bar`],
+//! [`install_status_item`], [`poll_actions`]) are the only way to turn
+//! that model into real OS UI; off macOS they compile to documented
+//! no-ops (a private `stub` module) rather than being `cfg`-gated out,
+//! so calling code never needs a `#[cfg(target_os = "macos")]` of its
+//! own.
 //!
 //! # Installing before (or instead of) replacing a host's own menu
 //!

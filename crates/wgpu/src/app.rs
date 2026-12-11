@@ -987,7 +987,7 @@ impl WgpuApp {
         }
     }
 
-    /// [`WgpuApp::apply_theme`] to [`WgpuTheme::dark`] or
+    /// `WgpuApp::apply_theme` to [`WgpuTheme::dark`] or
     /// [`WgpuTheme::default`] (#555), per a resolved light/dark boolean —
     /// the shared landing spot for both `resumed`'s initial `System`
     /// resolve and `WindowEvent::ThemeChanged`'s per-change resolve, so
@@ -1036,7 +1036,7 @@ impl WgpuApp {
             .map(|theme| theme == Theme::Dark)
     }
 
-    /// Swap the active theme. Goes through [`WgpuApp::apply_theme`] for
+    /// Swap the active theme. Goes through `WgpuApp::apply_theme` for
     /// the actual swap, then pins [`WgpuApp::theme_mode`] to whichever of
     /// `Light`/`Dark` the resulting [`WgpuApp::theme`] matches (`Light`
     /// for any theme that isn't literally [`WgpuTheme::dark`] — `ThemeMode`

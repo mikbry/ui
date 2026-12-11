@@ -1,10 +1,10 @@
 //! Platform-agnostic menu/tray model. Every type here compiles and is
-//! fully testable on every target — the macOS backend ([`crate::macos`])
-//! reads these values to build real `NSMenu`/`NSStatusItem` objects; the
-//! non-macOS stub ([`crate::stub`]) reads nothing (its functions are
-//! no-ops) but still takes the same types, so caller code never needs a
-//! `#[cfg(target_os = "macos")]` of its own just to build a menu it may
-//! or may not get to install.
+//! fully testable on every target — the macOS backend (a private `macos`
+//! module) reads these values to build real `NSMenu`/`NSStatusItem`
+//! objects; the non-macOS stub (a private `stub` module) reads nothing
+//! (its functions are no-ops) but still takes the same types, so caller
+//! code never needs a `#[cfg(target_os = "macos")]` of its own just to
+//! build a menu it may or may not get to install.
 
 /// Caller-assigned identity for a [`MenuItem`]. Deliberately not
 /// allocated by this crate (no global counter, no builder-side id
@@ -16,8 +16,8 @@
 pub type MenuItemId = u64;
 
 /// The top-level native menu bar: an ordered list of top-level [`Menu`]s,
-/// each rendered as one `NSMenu`-backed [`crate::macos`] submenu attached
-/// to the real menu bar via [`crate::install_menu_bar`].
+/// each rendered as one `NSMenu`-backed submenu (on macOS) attached to
+/// the real menu bar via [`crate::install_menu_bar`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MenuBar {
     pub menus: Vec<Menu>,
@@ -35,7 +35,7 @@ impl MenuBar {
     }
 
     /// The top-level menu titled exactly `"Window"`, if any — the one
-    /// [`crate::macos::install_menu_bar`] additionally wires via
+    /// [`crate::install_menu_bar`] additionally wires (on macOS) via
     /// `NSApplication::setWindowsMenu:` so macOS auto-populates the
     /// standard open-window list into it.
     pub fn windows_menu(&self) -> Option<&Menu> {
@@ -158,7 +158,7 @@ impl KeyEquivalent {
 }
 
 /// Modifier keys held alongside a [`KeyEquivalent`]'s `key`. Plain
-/// booleans, not a bitflag type — [`crate::macos`] is the only place
+/// booleans, not a bitflag type — the macOS backend is the only place
 /// that needs to turn these into AppKit's `NSEventModifierFlags` bits,
 /// and doing that conversion there keeps this platform-agnostic model
 /// free of any AppKit-specific constant.
