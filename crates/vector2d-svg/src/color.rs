@@ -1,7 +1,7 @@
 //! Hand-written color value parser for the sanitized subset (#201, #326).
 //!
 //! Three syntaxes are accepted: hex (`#rgb`, `#rrggbb`), functional
-//! `rgb()`/`rgba()`, and a named-color keyword ([`named_color`]). #201
+//! `rgb()`/`rgba()`, and a named-color keyword. #201
 //! deferred the named-color table ("far more surface than the subset
 //! needs"), but it turned out cheap to add later exactly as that issue's
 //! own scoping note anticipated — one more match arm, no new dependency —
@@ -40,7 +40,8 @@ impl Color {
 }
 
 /// Parse a CSS/SVG color value: `#rgb`, `#rrggbb`, `rgb(r, g, b)`,
-/// `rgba(r, g, b, a)`, or a named-color keyword (see [`named_color`]).
+/// `rgba(r, g, b, a)`, or a named-color keyword (see the private
+/// `named_color` helper below).
 /// Channel components may be `0-255` integers or `0-100%` percentages
 /// (per-call, components may mix either convention — SVG allows it); alpha
 /// may be `0-1` or `0-100%`. Returns `None` on any syntax outside this
@@ -85,7 +86,7 @@ fn named_color(s: &str) -> Option<Color> {
 
 /// The complete standard CSS Color Module / SVG 1.1 named-color keyword
 /// table (the 147 classic X11-derived names plus `rebeccapurple`;
-/// `transparent` is handled separately in [`named_color`] since it carries
+/// `transparent` is handled separately in `named_color` since it carries
 /// alpha, not just RGB). `name` must already be lowercase.
 fn named_color_hex(name: &str) -> Option<u32> {
     Some(match name {
