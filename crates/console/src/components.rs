@@ -267,6 +267,23 @@ pub struct ConsoleContextMenuTrigger {
     pub dimmed: bool,
 }
 
+/// Console-side projection of one `"hover_card_trigger"` `NodeKind::Custom`
+/// node (written by `mikui_core::components::HoverCard::lower_to_tree`).
+/// Unlike [`ConsoleContextMenuTrigger`], `open` is never written by a key
+/// handler here — `crate::high_level::Mikui::sync_hover_cards` derives it
+/// every `build_layout` purely from whether this row is the one currently
+/// selected (see that method's own doc for why: a terminal has no
+/// "hovering" to delay against).
+#[derive(Clone, Debug)]
+pub struct ConsoleHoverCardTrigger {
+    pub node: NodeId,
+    pub label: String,
+    pub open: bool,
+    pub disabled: bool,
+    /// See [`ConsoleButton::dimmed`]'s own doc.
+    pub dimmed: bool,
+}
+
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
 /// node (written by `mikui_core::components::MenuList::lower_to_tree`).
 #[derive(Clone, Debug)]
@@ -342,6 +359,7 @@ pub enum Selectable {
     InputOtp(ConsoleInputOtp),
     CommandQuery(ConsoleCommandQuery),
     ContextMenuTrigger(ConsoleContextMenuTrigger),
+    HoverCardTrigger(ConsoleHoverCardTrigger),
 }
 
 impl Selectable {
@@ -372,6 +390,10 @@ impl Selectable {
             // match arm already branches on before ever reaching
             // `activate_selected` — see that method's own doc.
             Selectable::ContextMenuTrigger(_) => None,
+            // Non-interactive: a hover card's own open/closed state is
+            // derived purely from selection (`sync_hover_cards`'s own
+            // doc), not fired on Enter.
+            Selectable::HoverCardTrigger(_) => None,
         }
     }
 
@@ -390,6 +412,7 @@ impl Selectable {
             Selectable::InputOtp(otp) => &otp.value,
             Selectable::CommandQuery(query) => &query.query,
             Selectable::ContextMenuTrigger(trigger) => &trigger.label,
+            Selectable::HoverCardTrigger(trigger) => &trigger.label,
         }
     }
 
@@ -504,6 +527,17 @@ pub enum Line {
     /// `hidden` — same "no separate console-side visibility plumbing
     /// needed" mechanism [`Line::CommandQuery`]'s own doc describes.
     ContextMenuTrigger(usize),
+    /// A `HoverCard`'s trigger row (#582), referencing its
+    /// [`Selectable::HoverCardTrigger`] in the same unified cursor
+    /// space. Its own content `Text` row is an ordinary sibling line
+    /// elsewhere in this same flattened layout, pushed by this same
+    /// `walk_children` pass recursing into the content `View` once
+    /// `crate::high_level::Mikui::sync_hover_cards` has cleared its
+    /// `hidden` class — same mechanism [`Line::ContextMenuTrigger`]'s
+    /// own doc describes, minus any key handling of its own: no
+    /// Up/Down/Enter/Esc branch needed, since `open` is derived purely
+    /// from selection, never toggled by a keystroke on this row.
+    HoverCardTrigger(usize),
     /// Top border of a `Card` node's bordered box (#270) — the console's
     /// own native primitive for the card chrome every other backend paints
     /// as a filled/stroked rect. Everything between a `CardTop` and its
@@ -1112,6 +1146,24 @@ fn walk_children(
                     dimmed: opacity < 1.0,
                 }));
                 layout.push(Line::ContextMenuTrigger(index));
+            }
+            NodeKind::Custom { type_name, props } if type_name == "hover_card_trigger" => {
+                let index = selectables.len();
+                selectables.push(Selectable::HoverCardTrigger(ConsoleHoverCardTrigger {
+                    node: *child_id,
+                    label: props
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    open: props.get("open").and_then(|v| v.as_bool()).unwrap_or(false),
+                    disabled: props
+                        .get("disabled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    dimmed: opacity < 1.0,
+                }));
+                layout.push(Line::HoverCardTrigger(index));
             }
             NodeKind::Custom { type_name, props } if type_name == "alert" => {
                 push_alert_lines(props, layout, opacity);
@@ -2326,6 +2378,7 @@ mod tests {
                 Selectable::InputOtp(_) => panic!("expected only menu items"),
                 Selectable::CommandQuery(_) => panic!("expected only menu items"),
                 Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
+                Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(menu_items[0].label, "New Game");
@@ -2365,6 +2418,7 @@ mod tests {
                 Selectable::InputOtp(_) => panic!("expected only menu items"),
                 Selectable::CommandQuery(_) => panic!("expected only menu items"),
                 Selectable::ContextMenuTrigger(_) => panic!("expected only menu items"),
+                Selectable::HoverCardTrigger(_) => panic!("expected only menu items"),
             })
             .collect();
         assert_eq!(initial_flags, vec![true, false, false]);

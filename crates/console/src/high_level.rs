@@ -18,8 +18,8 @@ use mikui_runtime::{ButtonVariant, ColorRole};
 use crate::app::ConsoleApp;
 use crate::components::{
     walk_tree, ConsoleBadgeVariant, ConsoleCommandQuery, ConsoleContextMenuTrigger,
-    ConsoleInputOtp, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle, Line, ScrollWindow,
-    Selectable,
+    ConsoleHoverCardTrigger, ConsoleInputOtp, ConsoleSegmentedSelect, ConsoleSlider, ConsoleToggle,
+    Line, ScrollWindow, Selectable,
 };
 use crate::renderer::ConsoleRenderer;
 
@@ -746,6 +746,23 @@ impl Mikui {
     }
 
     fn build_layout(&mut self) {
+        self.build_layout_pass();
+        // #582: every `HoverCard` trigger's own `open` is derived purely
+        // from selection, so it must be re-synced after *every*
+        // `build_layout` call, not just a specific key handler — see
+        // `sync_hover_cards`'s own doc. A second pass only runs when
+        // something actually changed, picking up the newly shown/hidden
+        // content row; one extra pass is always enough here, since this
+        // fixture's own hover-card content never sits *before* its own
+        // trigger in document order, so toggling it can't shift which
+        // selectable index the trigger itself (or anything above it)
+        // occupies.
+        if self.sync_hover_cards() {
+            self.build_layout_pass();
+        }
+    }
+
+    fn build_layout_pass(&mut self) {
         let (_, height) = self.app.renderer().size();
         // Review follow-up to #345: capture which control is actually
         // selected, by persistent identity, before `self.selectables` is
@@ -813,6 +830,30 @@ impl Mikui {
         self.has_scroll_area = stats.scroll_area_count > 0;
         self.scroll_area_count = stats.scroll_area_count;
         self.scroll_area_ids = area_ids;
+    }
+
+    /// Opens whichever `HoverCard` trigger is the currently selected row
+    /// and closes every other one — no open/close delay at all here (a
+    /// terminal has no continuous "hovering" to delay against; moving
+    /// the selection cursor is already a discrete, deliberate gesture).
+    /// Returns whether any trigger's state actually changed, so
+    /// `build_layout` knows whether a second pass is needed to pick up
+    /// the newly shown/hidden content row.
+    fn sync_hover_cards(&mut self) -> bool {
+        let selected_trigger = match self.selectables.get(self.app.selected_index()) {
+            Some(Selectable::HoverCardTrigger(trigger)) => Some(trigger.node),
+            _ => None,
+        };
+        let tree = self.core.tree_mut();
+        let mut changed = false;
+        for trigger_id in mikui_core::components::hover_card_trigger_ids(tree) {
+            changed |= if Some(trigger_id) == selected_trigger {
+                mikui_core::components::open_hover_card(tree, trigger_id)
+            } else {
+                mikui_core::components::close_hover_card(tree, trigger_id)
+            };
+        }
+        changed
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -1073,6 +1114,22 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::HoverCardTrigger(index) => {
+                    if let Some(Selectable::HoverCardTrigger(trigger)) =
+                        self.selectables.get(*index)
+                    {
+                        let is_selected = self.app.selected_index() == *index;
+                        renderer.print_styled(
+                            4,
+                            current_row,
+                            dim_if(
+                                hover_card_trigger_styled_content(trigger, is_selected),
+                                trigger.dimmed,
+                            ),
+                        )?;
+                        current_row += 1;
+                    }
+                }
             }
         }
 
@@ -1257,6 +1314,7 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         | Line::InputOtp(_)
         | Line::CommandQuery(_)
         | Line::ContextMenuTrigger(_)
+        | Line::HoverCardTrigger(_)
         | Line::Dimmed(_) => None,
     }
 }
@@ -1750,6 +1808,34 @@ fn context_menu_trigger_styled_content(
 ) -> StyledContent<String> {
     let marker = if trigger.open { "▾" } else { "▸" };
     let text = format!("[{marker} {}]", trigger.label);
+
+    if trigger.disabled {
+        return if is_selected {
+            text.dark_grey().underlined()
+        } else {
+            text.dark_grey()
+        };
+    }
+
+    if is_selected {
+        text.white().on_blue()
+    } else {
+        text.white()
+    }
+}
+
+/// `HoverCard`'s own trigger row (#582) — parens rather than
+/// `context_menu_trigger_styled_content`'s `[▾ ]`/`[▸ ]` brackets,
+/// deliberately with no open/closed disclosure marker of its own: unlike
+/// a `ContextMenu` trigger, this row's `open` is never toggled by a
+/// keystroke on it (`crate::high_level::Mikui::sync_hover_cards`'s own
+/// doc) — the content row showing or not, directly below this one the
+/// instant it's selected, is the only cue needed.
+fn hover_card_trigger_styled_content(
+    trigger: &ConsoleHoverCardTrigger,
+    is_selected: bool,
+) -> StyledContent<String> {
+    let text = format!("({})", trigger.label);
 
     if trigger.disabled {
         return if is_selected {
@@ -2556,6 +2642,71 @@ mod tests {
         assert!(matches!(
             app.layout.as_slice(),
             [Line::ContextMenuTrigger(0)]
+        ));
+    }
+
+    #[test]
+    fn selecting_a_hover_card_trigger_opens_it_and_reveals_its_content_row() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app
+            .child(mikui_core::components::Button::new("Elsewhere"))
+            .child(
+                mikui_core::components::HoverCard::new("Hover me").content("Here are the details"),
+            );
+        app.build_layout();
+        // Selection seeds to the first row (the `Button`): the card
+        // starts closed, so there's nothing yet to separate it from
+        // with a `Spacer`.
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::Button(0), Line::HoverCardTrigger(1)]
+        ));
+
+        app.app.set_selected_index(1);
+        app.build_layout();
+
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::Button(0),
+                Line::HoverCardTrigger(1),
+                Line::Body(_),
+                Line::Spacer
+            ]
+        ));
+    }
+
+    #[test]
+    fn moving_selection_away_from_a_hover_card_trigger_closes_it_immediately() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app
+            .child(
+                mikui_core::components::HoverCard::new("Hover me").content("Here are the details"),
+            )
+            .child(mikui_core::components::Button::new("Elsewhere"));
+        app.build_layout();
+        // Selection seeds to the trigger (row 0): already open. A
+        // `Spacer` separates each top-level child, same as every other
+        // row in this flattened layout.
+        assert!(matches!(
+            app.layout.as_slice(),
+            [
+                Line::HoverCardTrigger(0),
+                Line::Body(_),
+                Line::Spacer,
+                Line::Button(1)
+            ]
+        ));
+
+        // No delay on console (sync_hover_cards' own doc): moving away
+        // closes it on this very `build_layout` call, not after a tick.
+        // Index 2 — the `Button`'s own position while the card is still
+        // open (trigger=0, its content Body=1, Button=2).
+        app.app.set_selected_index(2);
+        app.build_layout();
+        assert!(matches!(
+            app.layout.as_slice(),
+            [Line::HoverCardTrigger(0), Line::Button(1)]
         ));
     }
 
