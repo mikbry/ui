@@ -2492,6 +2492,7 @@ mod tests {
             color,
             cap_height_px: f32::INFINITY,
             snap_pen_x: false,
+            snap_baseline: false,
         };
         let g0 = make([1.0, 0.0, 0.0, 1.0]);
         let g1 = make([0.0, 1.0, 0.0, 1.0]);

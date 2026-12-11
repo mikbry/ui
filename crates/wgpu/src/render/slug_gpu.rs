@@ -111,6 +111,7 @@ fn placed_square(color: [f32; 4]) -> PlacedSlugGlyph {
         // small-text baseline snap.
         cap_height_px: f32::INFINITY,
         snap_pen_x: false,
+        snap_baseline: false,
     }
 }
 
@@ -551,6 +552,7 @@ fn render_small_text_at(
         color: [0.0, 1.0, 0.0, 1.0],
         cap_height_px: 12.0,
         snap_pen_x: false,
+        snap_baseline: false,
     };
     let prepared = adapter.prepare(
         renderer.device(),

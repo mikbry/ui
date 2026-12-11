@@ -166,6 +166,18 @@ pub struct PlacedSlugGlyph {
     /// `cap_height_px`'s own `oy` snap above already applies to y. Every
     /// producer that isn't a `Full`-hinted glyph passes `false`.
     pub snap_pen_x: bool,
+    /// #261 review follow-up (P2): set by `place_slug_run` whenever this
+    /// glyph's run requested any hinting mode other than
+    /// `mikui_text::HintingMode::None`. The `cap_height_px`-gated `oy` snap
+    /// above exists for small *unhinted* UI text, and was never meant to be
+    /// the only way a hinted run's baseline reaches the physical pixel
+    /// grid — a hinted glyph's grid-fitted edges are only meaningful
+    /// relative to a baseline that itself lands on a device pixel,
+    /// regardless of the run's font size (grid-fitting a 16px-and-above
+    /// stem against a fractional baseline defeats the hint exactly as much
+    /// as leaving the stem itself unsnapped would). Every producer that
+    /// isn't a hinted text glyph passes `false`.
+    pub snap_baseline: bool,
 }
 
 /// An arbitrary [`VectorPath`] fill placed on screen.
@@ -251,6 +263,7 @@ fn encode_fill(placed: &PlacedVectorPath) -> Option<PlacedSlugGlyph> {
         // Phase 3 small-text baseline snap.
         cap_height_px: f32::INFINITY,
         snap_pen_x: false,
+        snap_baseline: false,
     })
 }
 
@@ -267,6 +280,7 @@ fn encode_stroke(placed: &PlacedStroke) -> Option<PlacedSlugGlyph> {
         // Stroked outlines have no cap-height concept either; opt out.
         cap_height_px: f32::INFINITY,
         snap_pen_x: false,
+        snap_baseline: false,
     })
 }
 
@@ -431,7 +445,11 @@ pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> Packe
         // fresh here (not cached from scene-construction time) so a DPI
         // change is reflected on the very next frame with no separate
         // invalidation path. `placed.origin_px` itself is never mutated.
-        let oy = if placed.cap_height_px < SMALL_TEXT_CAP_HEIGHT_PX {
+        // #261 review follow-up (P2): a hinted run snaps unconditionally
+        // too, via its own `snap_baseline` — not gated on size at all, since
+        // hinting applies at every size now — see
+        // `PlacedSlugGlyph::snap_baseline`'s own doc.
+        let oy = if placed.cap_height_px < SMALL_TEXT_CAP_HEIGHT_PX || placed.snap_baseline {
             snap_to_physical_pixel(oy, device_pixel_ratio)
         } else {
             oy
@@ -865,6 +883,7 @@ mod tests {
             // tests assert exact, unsnapped geometry.
             cap_height_px: f32::INFINITY,
             snap_pen_x: false,
+            snap_baseline: false,
         }
     }
 
@@ -1052,6 +1071,7 @@ mod tests {
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px,
             snap_pen_x: false,
+            snap_baseline: false,
         }
     }
 
@@ -1113,6 +1133,7 @@ mod tests {
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px: f32::INFINITY,
             snap_pen_x: true,
+            snap_baseline: false,
         };
         let packed = pack(std::slice::from_ref(&p), 2.0);
         let scale = p.scale_px_per_unit;
@@ -1146,6 +1167,7 @@ mod tests {
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px: f32::INFINITY,
             snap_pen_x: false,
+            snap_baseline: false,
         };
         let packed = pack(std::slice::from_ref(&p), 2.0);
         let scale = p.scale_px_per_unit;
@@ -1153,6 +1175,42 @@ mod tests {
         let g = packed.glyphs[0];
         let ox = g.quad_min[0] + dilation_px;
         assert_eq!(ox, 10.3, "snap_pen_x: false must leave pen x unsnapped");
+    }
+
+    /// #261 review follow-up (P2): `snap_baseline` must snap the baseline
+    /// at a cap height *at or above* `SMALL_TEXT_CAP_HEIGHT_PX` too — the
+    /// whole point of the flag is that a hinted run's own baseline snap no
+    /// longer depends on `cap_height_px`/text size at all, mirroring
+    /// `snap_pen_x` never depending on it either. Also exercised at 2x DPR,
+    /// the same way `pack_snaps_pen_x_when_snap_pen_x_is_set` is, so the
+    /// fresh-every-call derivation this whole mechanism relies on is
+    /// checked for `oy` too, not just `ox`.
+    #[test]
+    fn pack_snaps_baseline_at_or_above_cap_height_threshold_when_snap_baseline_is_set() {
+        let blob = triangle_blob();
+        let p = PlacedSlugGlyph {
+            blob,
+            origin_px: [10.0, 200.3],
+            scale_px_per_unit: 0.5,
+            color: [1.0, 1.0, 1.0, 1.0],
+            cap_height_px: 16.0,
+            snap_pen_x: false,
+            snap_baseline: true,
+        };
+        for dpr in [1.0, 2.0] {
+            let packed = pack(std::slice::from_ref(&p), dpr);
+            let scale = p.scale_px_per_unit;
+            let dilation_px = half_pixel_dilation_units(scale, dpr) * scale;
+            let g = packed.glyphs[0];
+            let snapped_oy = g.quad_max[1] - dilation_px;
+            let physical = snapped_oy * dpr;
+            assert!(
+                (physical - physical.round()).abs() < 1e-4,
+                "snap_baseline must land exactly on the {dpr}x physical pixel \
+                 grid even at cap_height_px 16.0 (>= SMALL_TEXT_CAP_HEIGHT_PX), \
+                 got {physical}"
+            );
+        }
     }
 
     #[test]

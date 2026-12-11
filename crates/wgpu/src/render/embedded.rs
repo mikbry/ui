@@ -1368,6 +1368,7 @@ mod tests {
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
                     snap_pen_x: false,
+                    snap_baseline: false,
                 });
 
                 let mut embedded = EmbeddedRenderer::new(
@@ -1434,6 +1435,7 @@ mod tests {
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
                     snap_pen_x: false,
+                    snap_baseline: false,
                 });
 
                 let mut embedded = EmbeddedRenderer::new(
@@ -1482,6 +1484,7 @@ mod tests {
                     color: [0.5, 0.5, 0.5, 1.0],
                     cap_height_px: f32::INFINITY,
                     snap_pen_x: false,
+                    snap_baseline: false,
                 });
 
                 let mut embedded = EmbeddedRenderer::new(

@@ -100,7 +100,9 @@ pub struct SlugRunResult {
 /// Each placed glyph's `cap_height_px` is set from `run.font_size_px` (this
 /// codebase doesn't parse the SFNT `OS/2.sCapHeight` table, so nominal font
 /// size is the documented proxy metric) and `origin_px` is left **unsnapped**
-/// — #157 Phase 3's small-text baseline snap is applied downstream in
+/// — #157 Phase 3's small-text baseline snap, and (#261 review follow-up)
+/// any hinted run's own unconditional baseline snap via `snap_baseline` —
+/// see that field's own doc — are both applied downstream in
 /// `mikui-vector2d-wgpu`'s `pack`, where the frame's fresh `device_pixel_ratio`
 /// is available every render (Codex round 1 of the Phase 3 PR review
 /// correctly rejected an earlier revision that baked a caller-supplied DPR in
@@ -201,6 +203,11 @@ pub fn place_slug_run(
                     // on a device pixel — see `PlacedSlugGlyph::snap_pen_x`'s
                     // own doc.
                     snap_pen_x: run.hinting == HintingMode::Full,
+                    // #261 review follow-up (P2): every hinted mode, not
+                    // just `Full`, needs its baseline on the device-pixel
+                    // grid regardless of this run's font size — see
+                    // `PlacedSlugGlyph::snap_baseline`'s own doc.
+                    snap_baseline: run.hinting != HintingMode::None,
                 });
             }
             // `sfnt_face` was `Some` but extraction failed with a typed
@@ -817,6 +824,30 @@ mod tests {
             assert_eq!(
                 placed.snap_pen_x, expected,
                 "{hinting:?} must set snap_pen_x = {expected}"
+            );
+        }
+    }
+
+    /// #261 review follow-up (P2): `place_slug_run` must set
+    /// `PlacedSlugGlyph::snap_baseline` for every hinted mode, not just
+    /// `Full` the way `snap_pen_x` does — a hinted run's grid-fitted y
+    /// edges need the baseline they're relative to on the device-pixel
+    /// grid regardless of which hinting mode produced them.
+    #[test]
+    fn place_slug_run_sets_snap_baseline_for_every_hinted_mode() {
+        for (hinting, expected) in [
+            (HintingMode::None, false),
+            (HintingMode::Light, true),
+            (HintingMode::Normal, true),
+            (HintingMode::Full, true),
+            (HintingMode::Autohint, true),
+        ] {
+            let (sys, run) = registered_run_with_hinting(13.0, hinting);
+            let mut cache = SlugBlobCache::new(SlugConfig::new(16, 16, 1));
+            let placed = place(&sys, &mut cache, &run, 0.0);
+            assert_eq!(
+                placed.snap_baseline, expected,
+                "{hinting:?} must set snap_baseline = {expected}"
             );
         }
     }
