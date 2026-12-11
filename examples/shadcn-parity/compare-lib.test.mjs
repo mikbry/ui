@@ -6,7 +6,7 @@
 // the normalizer is caught here before a real run ever has to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitTopLevel, normalizeBoxShadow, valuesMatch, isComparable, diffReports, buildCases } from './compare-lib.mjs';
+import { splitTopLevel, normalizeBoxShadow, valuesMatch, isComparable, diffReports, buildCases, partitionFindings } from './compare-lib.mjs';
 
 test('splitTopLevel ignores commas inside a color function', () => {
   assert.deepEqual(
@@ -146,6 +146,48 @@ test('buildCases shares one case_id across every combo a gap appears in', () => 
   assert.equal(cases.length, 2);
   assert.deepEqual(cases.map((c) => c.case_id), ['input-default/height', 'input-default/height']);
   assert.ok(cases.every((c) => c.outcome === 'fail'));
+});
+
+// #411: partitionFindings is the allowlist gate compare-computed-styles.mjs
+// uses against known-gaps.mjs's KNOWN_GAPS so the CI job #411 wires in can
+// gate on a *new* regression without failing on the 34 pre-existing gaps
+// that run already finds (see known-gaps.mjs's own doc).
+
+test('partitionFindings sorts a finding matching a known-gaps key into known', () => {
+  const findings = [{ target: 'card', property: 'borderTopLeftRadius', combo: 'light-desktop-button', mikui: '10px', shadcn: '14px' }];
+  const knownGaps = { 'card/borderTopLeftRadius': 'reason' };
+  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps);
+  assert.deepEqual(known, findings);
+  assert.deepEqual(unknown, []);
+  assert.deepEqual(staleKeys, []);
+});
+
+test('partitionFindings sorts a finding with no known-gaps key into unknown', () => {
+  const findings = [{ target: 'card', property: 'height', combo: 'light-desktop-button', mikui: '198px', shadcn: '197px' }];
+  const { known, unknown } = partitionFindings(findings, {});
+  assert.deepEqual(known, []);
+  assert.deepEqual(unknown, findings);
+});
+
+test('partitionFindings reports a known-gaps key that matched nothing this run as stale', () => {
+  const findings = [];
+  const knownGaps = { 'card/height': 'a gap that no longer reproduces' };
+  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps);
+  assert.deepEqual(known, []);
+  assert.deepEqual(unknown, []);
+  assert.deepEqual(staleKeys, ['card/height']);
+});
+
+test('partitionFindings keys on target/property only, matching every combo a gap appears in', () => {
+  const findings = [
+    { target: 'card', property: 'height', combo: 'light-desktop-button', mikui: '198px', shadcn: '197px' },
+    { target: 'card', property: 'height', combo: 'dark-narrow-input', mikui: '198px', shadcn: '197px' },
+  ];
+  const knownGaps = { 'card/height': 'reason' };
+  const { known, unknown, staleKeys } = partitionFindings(findings, knownGaps);
+  assert.equal(known.length, 2);
+  assert.deepEqual(unknown, []);
+  assert.deepEqual(staleKeys, []);
 });
 
 test('buildCases skips a non-comparable border-color pair the same way diffReports does', () => {

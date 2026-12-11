@@ -15,26 +15,12 @@
 //   node webgpu-smoke.mjs
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-
-// Async, not `spawnSync` — this process's in-flight HTTP server (below) must
-// keep answering requests while a subprocess runs; see capture.mjs's own
-// note on this exact deadlock.
-function run(command, args, { timeout }) {
-  return new Promise((done) => {
-    const child = spawn(command, args, { timeout });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('close', (status) => done({ status, stdout, stderr }));
-  });
-}
 
 const here = resolve(fileURLToPath(import.meta.url), '..');
 
@@ -56,6 +42,17 @@ function chromeBinary() {
     : 'google-chrome';
 }
 
+// #411: extra Chrome flags, space-separated, appended to every launch below.
+// CI needs two things this way rather than hardcoded here: `--no-sandbox`
+// (a container/root-less runner's sandbox often rejects Chrome's own
+// default — same rationale as capture.mjs/compare-computed-styles.mjs), and
+// a software-Vulkan WebGPU path on a runner with no real GPU (`--use-angle=
+// vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-
+// webgpu`, Chrome's own documented headless-WebGPU recipe — falls back to
+// its bundled SwiftShader Vulkan implementation when no hardware adapter is
+// present). Tune ci.yml without touching this file.
+const EXTRA_CHROME_ARGS = (process.env.CHROME_EXTRA_ARGS ?? '').split(/\s+/).filter(Boolean);
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -75,55 +72,220 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const port = server.address().port;
 
-// `--dump-dom` against `url`, returning its stdout. Deliberately no
-// `--disable-gpu` and no `--virtual-time-budget` shorter than 10s: a real
-// WebGPU adapter/device negotiation is cross-process IPC to the GPU process,
-// slower than this fixture's other (pure-DOM/CSS) smoke tests' few seconds.
-async function dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBudget }) {
-  const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-webgpu-smoke-'));
-  try {
-    const result = await run(chrome, [
-      '--headless=new', '--no-first-run', '--no-default-browser-check',
-      `--user-data-dir=${userDataDir}`,
-      // Fixed across every call (not just the HiDPI pair) so the CSS
-      // viewport — and therefore the canvas's initial logical size, since
-      // it's `min-height: 100vh; width: 100%` (#374 review round 5: the
-      // canvas can grow taller than this floor on its own once mounted) —
-      // never varies for a reason other than the thing each check is
-      // actually isolating.
-      `--window-size=${windowSize}`,
-      `--force-device-scale-factor=${scaleFactor}`,
-      '--dump-dom', `--virtual-time-budget=${virtualTimeBudget}`,
-      url,
-    ], { timeout: 45000 });
-    if (result.status !== 0) {
-      throw new Error(`chrome exited ${result.status}\n${result.stderr}`);
-    }
-    return result.stdout;
-  } finally {
-    rmSync(userDataDir, { recursive: true, force: true });
+// Loads `url` in headless Chrome and returns `document.documentElement.
+// outerHTML` (wrapped with a `<!DOCTYPE html>` line, matching `--dump-dom`'s
+// own output shape) once the page reaches a terminal `data-smoke` state —
+// polled over a real CDP (Chrome DevTools Protocol) WebSocket connection on
+// a real `setTimeout` interval, not via `--virtual-time-budget`/`--timeout`.
+//
+// #411 PR review caught a real bug in an earlier revision that used those
+// two flags instead: per Chrome's own docs (developer.chrome.com/docs/
+// automation-and-testing/headless-cli), `--virtual-time-budget` is a timer
+// *fast-forward* ("make the page believe that the time actually goes by"
+// while running "as fast as possible") — it speeds through `setTimeout`/
+// `setInterval`-bound code, it does not make Chrome block in real
+// wall-clock time for anything, including a pending native async op like a
+// cross-process GPU adapter request. `--timeout` looked like the real-time
+// alternative ("the maximum wait time... after which the page's content is
+// captured... even if the page is still loading") but is only a ceiling on
+// the *initial navigation*, not a floor that extends a wait for arbitrary
+// post-load async JS — pairing it with `--virtual-time-budget` still did
+// not give the GPU adapter request any more real time than before (both
+// retries exhausted in ~1.5 *real* seconds either way). Neither flag can
+// do what this needs; only driving the page over CDP, from outside the
+// page's own virtual-time-governed event loop, actually can.
+function readDevToolsPort(userDataDir) {
+  const file = join(userDataDir, 'DevToolsActivePort');
+  if (!existsSync(file)) return null;
+  const port = Number(readFileSync(file, 'utf8').split('\n', 1)[0]);
+  return Number.isFinite(port) && port > 0 ? port : null;
+}
+
+function raceTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function waitForDevToolsPort(userDataDir, deadline) {
+  while (Date.now() < deadline) {
+    const port = readDevToolsPort(userDataDir);
+    if (port !== null) return port;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('Chrome never wrote DevToolsActivePort — did it start at all?');
+}
+
+// Minimal CDP client: one WebSocket, JSON-RPC-shaped `{id, method, params}`
+// requests correlated to `{id, result|error}` responses. Node 22's global
+// `WebSocket` needs no dependency for this.
+class CdpClient {
+  #ws; #nextId = 1; #pending = new Map();
+  constructor(ws) {
+    this.#ws = ws;
+    ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(event.data);
+      const pending = this.#pending.get(msg.id);
+      if (!pending) return;
+      this.#pending.delete(msg.id);
+      if (msg.error) pending.reject(new Error(msg.error.message));
+      else pending.resolve(msg.result);
+    });
+  }
+  send(method, params = {}) {
+    const id = this.#nextId++;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject });
+      this.#ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  close() {
+    this.#ws.close();
   }
 }
 
-// WebGPU adapter/device negotiation is real cross-process IPC to the GPU
-// process; under load (several headless Chrome instances launched back to
-// back, each spinning up its own GPU process) it can occasionally take
-// longer than one `--virtual-time-budget` window, leaving the page's own
-// `data-smoke` unset (`#result` still reads "RUNNING") even though nothing
-// is actually wrong — confirmed empirically: a run that hits this and a
-// plain re-run of the same check both pass given more time. Retry with a
-// larger budget rather than either flaking or papering over it with one
-// large fixed budget that slows every *normal* run down.
-async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' } = {}) {
-  const budgets = [10000, 20000, 30000];
-  let last;
-  for (const virtualTimeBudget of budgets) {
-    last = await dumpDomOnce(chrome, url, { scaleFactor, windowSize, virtualTimeBudget });
-    if (smokeState(last) !== null) {
-      return last;
+async function connectCdp(port) {
+  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const page = list.find((target) => target.type === 'page');
+  if (!page) throw new Error(`no page target in Chrome's /json/list: ${JSON.stringify(list)}`);
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', () => reject(new Error('CDP WebSocket error')), { once: true });
+  });
+  return new CdpClient(ws);
+}
+
+async function evaluate(cdp, expression) {
+  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
+  if (exceptionDetails) {
+    // `exceptionDetails.text` alone is often just the generic "Uncaught"
+    // — the real detail (if any) is on the exception's own RemoteObject.
+    const detail = exceptionDetails.exception?.description ?? exceptionDetails.exception?.value;
+    throw new Error(detail ? `${exceptionDetails.text}: ${detail}` : exceptionDetails.text);
+  }
+  return result.value;
+}
+
+// Real wall-clock deadline for the page to reach a terminal `data-smoke`
+// state. Overridable for a slower CI runner without touching this file.
+const REAL_WAIT_MS = Number(process.env.WEBGPU_SMOKE_REAL_WAIT_MS ?? 30000);
+// Once `data-smoke` goes terminal, every `?test*=1` scenario's own dataset
+// write happens strictly after it in the same top-level script (confirmed
+// against webgpu.html: its only async waits past that point are plain
+// `setTimeout(resolve, 0)` microtask yields, no real I/O or animation-
+// frame/settle polling) — this margin is generous cover for those, not a
+// guess at a slow operation.
+const SETTLE_MS = 500;
+
+async function dumpDomOnce(chrome, url, { scaleFactor, windowSize }) {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'mikui-webgpu-smoke-'));
+  let stderr = '';
+  const child = spawn(chrome, [
+    '--headless=new', '--no-first-run', '--no-default-browser-check',
+    `--user-data-dir=${userDataDir}`,
+    // Fixed across every call (not just the HiDPI pair) so the CSS
+    // viewport — and therefore the canvas's initial logical size, since
+    // it's `min-height: 100vh; width: 100%` (#374 review round 5: the
+    // canvas can grow taller than this floor on its own once mounted) —
+    // never varies for a reason other than the thing each check is
+    // actually isolating.
+    `--window-size=${windowSize}`,
+    `--force-device-scale-factor=${scaleFactor}`,
+    '--remote-debugging-port=0', '--remote-allow-origins=*',
+    ...EXTRA_CHROME_ARGS,
+    url,
+  ]);
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const started = Date.now();
+  const deadline = started + REAL_WAIT_MS;
+  let cdp;
+  try {
+    const port = await raceTimeout(
+      waitForDevToolsPort(userDataDir, deadline), 10000,
+      'Chrome never wrote DevToolsActivePort within 10s',
+    );
+    cdp = await raceTimeout(connectCdp(port), 10000, 'could not open a CDP WebSocket to Chrome within 10s');
+    let state = null;
+    let lastPollError = null;
+    while (Date.now() < deadline) {
+      try {
+        state = await raceTimeout(
+          evaluate(cdp, "document.documentElement.getAttribute('data-smoke')"), 5000,
+          'Runtime.evaluate (data-smoke poll) timed out',
+        );
+        lastPollError = null;
+      } catch (err) {
+        // A poll landing mid-navigation (Chrome tearing down the initial
+        // `about:blank` execution context to replace it with the real
+        // page's) throws here — confirmed on CI, within ~250ms of Chrome
+        // starting, far too early for the real page to have loaded yet.
+        // Transient, not fatal: the real deadline below still bounds how
+        // long this can go on, same as an ordinary `state === null` tick.
+        lastPollError = err;
+        state = null;
+      }
+      if (state !== null) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (state === null && lastPollError) {
+      stderr += `\n(last data-smoke poll attempt threw: ${lastPollError.message})`;
+    }
+    if (state !== null) {
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
+    }
+    const outerHTML = await raceTimeout(
+      evaluate(cdp, 'document.documentElement.outerHTML'), 5000,
+      'Runtime.evaluate (outerHTML) timed out',
+    );
+    return { dom: `<!DOCTYPE html>\n${outerHTML}`, elapsedMs: Date.now() - started, state, stderr };
+  } finally {
+    cdp?.close();
+    // `child.kill()` only sends the signal to the main Chrome process —
+    // its own renderer/GPU subprocesses are *separate* OS processes
+    // (Chrome's multi-process model) that can still be tearing down and
+    // writing into `userDataDir` briefly even after the main process's
+    // own `exit` event fires, confirmed on CI (Linux): `ENOTEMPTY` on
+    // `Default/` right after waiting for that event. Wait for it anyway
+    // (bounded, with a SIGKILL escalation) since it's necessary, just not
+    // sufficient — the retry loop below covers the rest.
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await new Promise((resolveExit) => {
+        const forceKill = setTimeout(() => child.kill('SIGKILL'), 3000);
+        child.once('exit', () => { clearTimeout(forceKill); resolveExit(); });
+      });
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        rmSync(userDataDir, { recursive: true, force: true });
+        break;
+      } catch (err) {
+        if ((err.code !== 'ENOTEMPTY' && err.code !== 'EBUSY') || attempt >= 10) throw err;
+        await new Promise((r) => setTimeout(r, 200));
+      }
     }
   }
-  return last;
+}
+
+async function dumpDom(chrome, url, { scaleFactor = 1, windowSize = '1280,800' } = {}) {
+  const { dom, elapsedMs, state, stderr } = await dumpDomOnce(chrome, url, { scaleFactor, windowSize });
+  // Printed on every call, not just a failure — the whole point of the
+  // real-time CDP wait this replaced `--virtual-time-budget`/`--timeout`
+  // with (see this function's own history) is that the page gets real
+  // wall-clock time for GPU/adapter negotiation; a real elapsed-ms number
+  // here is the proof that happened, not just a green checkmark.
+  console.log(`  (real wait: ${elapsedMs}ms, data-smoke=${state ?? '(none)'})`);
+  if (state === null) {
+    // A genuine GPU-process/Vulkan-adapter problem shows its own
+    // diagnostic (and the real elapsed time above, proving this was
+    // actually waited out rather than raced past) instead of just
+    // "(none)" from the DOM's missing attribute.
+    console.error(`--- real wait exhausted after ${elapsedMs}ms, data-smoke never set ---\nurl: ${url}${stderr ? `\nchrome stderr:\n${stderr}` : ''}`);
+  }
+  return dom;
 }
 
 function smokeState(dom) {
@@ -132,8 +294,18 @@ function smokeState(dom) {
 }
 
 function canvasSize(dom) {
-  const match = dom.match(/<canvas id="mikui-canvas"[^>]*\bwidth="(\d+)"[^>]*\bheight="(\d+)"/);
-  return match ? { width: Number(match[1]), height: Number(match[2]) } : null;
+  // Anchored on `\s` before each attribute name, not `\b` — `\bheight="`
+  // also matches the tail of `data-content-height="…"` (a `-`→`h`
+  // transition is a word boundary too), which is also on this element
+  // (#518) and can appear after the real `height=` in attribute order,
+  // so a greedy `[^>]*\bheight="` here can pick up its CSS-px value
+  // instead of the real, dpr-scaled HTML attribute. Confirmed by raw
+  // `outerHTML` inspection: `width="2560" height="1932" … data-content-
+  // height="966"` — the real attribute was always correct.
+  const tag = dom.match(/<canvas id="mikui-canvas"[^>]*>/)?.[0];
+  const width = tag?.match(/\swidth="(\d+)"/);
+  const height = tag?.match(/\sheight="(\d+)"/);
+  return width && height ? { width: Number(width[1]), height: Number(height[1]) } : null;
 }
 
 // The pixel value of an inline `style="height: …px"` CanvasApp::

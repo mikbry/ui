@@ -967,6 +967,173 @@ jobs:
       - name: Build shadcn-parity canvas pane (webgpu-canvas feature, wasm32-unknown-unknown)
         run: cargo build -p shadcn-parity --features webgpu-canvas --target wasm32-unknown-unknown --locked
 
+  shadcn-parity-browser:
+    # #411: wires `examples/shadcn-parity`'s three browser-driven `.mjs`
+    # workflows into CI — `capture.mjs` (#278), `compare-computed-
+    # styles.mjs` (#406), and `webgpu-smoke.mjs` (#277) — none of which ran
+    # in CI before this job (see that example's README.md "Deferred"
+    # sections). Separate from `wasm32` above: this is the only job that
+    # needs `wasm-pack` (not just `cargo build --target wasm32-unknown-
+    # unknown`), Node + the locked Tailwind 4 CLI, and a real headless
+    # Chrome — none of which the other wasm32 job's steps need.
+    #
+    # `capture.mjs` is wired in as a non-gating smoke, not a pixel-diff
+    # gate: it only asserts each page's own in-browser self-check reports
+    # `data-smoke="pass"` (see its own module doc) — it never diffs the
+    # screenshots it writes against the committed `screenshots/` baseline,
+    # so there is no "decide how to handle a CI-runner-specific pixel diff"
+    # question to resolve here (the issue's own item 4) — the PNGs it
+    # writes are a side effect, discarded with the runner, never committed.
+    #
+    # `compare-computed-styles.mjs` *is* a real gate (findings fail the
+    # build), but partitioned through `known-gaps.mjs`'s allowlist (#411's
+    # baseline/allowlist requirement) via `compare-lib.mjs`'s
+    # `partitionFindings` — see that script's own comment on why: without
+    # it, this job would be red on arrival over the 34 real, pre-existing
+    # gaps #406's own first run already found (tracked in #647, not fixed
+    # here — this issue is CI infrastructure only, same "out of scope" the
+    # issue body itself states).
+    #
+    # `webgpu-smoke.mjs` is a real gate, same as `compare-computed-
+    # styles.mjs` above — see that step's own comment for why an earlier
+    # revision of this job wrongly treated it as unfixably flaky before
+    # PR review caught it, and for the real fix.
+    #
+    # Issue item 2 (verify the `changes` job's path filter actually covers
+    # this example): already satisfied — that job's regex
+    # (`^(crates/|examples/|bindings/|...)`) matches both `examples/` (this
+    # whole directory) and `crates/` (e.g. `crates/web/styles.css`) as a
+    # path prefix, no change needed.
+    name: shadcn-parity-browser
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-shadcn-parity-browser-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-shadcn-parity-browser-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: examples/web-showcase/package-lock.json
+      - name: Install examples/web-showcase dependencies (locked Tailwind 4 CLI)
+        run: npm ci --prefix examples/web-showcase
+      # Pure-logic unit tests for compare-lib.mjs's normalize/diff/partition
+      # functions — no browser needed, so run before the slow wasm build +
+      # Chrome steps below to fail fast on a logic regression.
+      - name: Run compare-lib.mjs unit tests
+        run: node --test examples/shadcn-parity/compare-lib.test.mjs
+      # webgpu-smoke.mjs needs a real WebGPU adapter, and Chrome's ANGLE
+      # Vulkan backend needs a system Vulkan loader + ICD to reach even its
+      # own bundled SwiftShader software implementation through — a bare
+      # ubuntu-latest runner has neither (confirmed empirically: without
+      # this, Chrome's own `navigator.gpu.requestAdapter()` returns null,
+      # "webgpu found no adapters"). `gpu-offscreen` above already solves
+      # this exact gap for native (non-browser) wgpu tests the same way;
+      # mirror it here rather than inventing a second mechanism.
+      - name: Install Mesa/Lavapipe Vulkan ICD (for webgpu-smoke.mjs's WebGPU adapter)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1)"
+          if [ -z "$icd" ]; then
+            echo "::error::Lavapipe ICD JSON not found after installing mesa-vulkan-drivers"
+            exit 1
+          fi
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+      # ubuntu-latest is expected to ship Google Chrome by default — verify
+      # rather than assume (same "fail loud, not silently" discipline as
+      # the gpu-offscreen job's ICD/layer checks above), and resolve
+      # whichever binary name is actually present into CHROME_BIN, which
+      # every script here already supports overriding (see each one's own
+      # `chromeBinary()`).
+      - name: Resolve and verify the headless Chrome binary
+        run: |
+          set -euo pipefail
+          if command -v google-chrome >/dev/null; then
+            bin="$(command -v google-chrome)"
+          elif command -v google-chrome-stable >/dev/null; then
+            bin="$(command -v google-chrome-stable)"
+          else
+            echo "::error::Neither google-chrome nor google-chrome-stable found on PATH — ubuntu-latest is expected to ship Google Chrome by default (#411)"
+            exit 1
+          fi
+          "$bin" --version
+          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+      # `--no-sandbox`: this runner has no real user-namespace sandbox setup
+      # for Chrome's own (the issue's own anticipated need). The WebGPU
+      # flags are Chrome's documented headless-WebGPU-without-a-real-GPU
+      # recipe (developer.chrome.com "Supercharge Web AI model testing"):
+      # ANGLE's Vulkan backend, routed through the Lavapipe ICD installed
+      # above (`VK_ICD_FILENAMES`, inherited from `$GITHUB_ENV`) since this
+      # runner has no hardware adapter — only webgpu-smoke.mjs's own module
+      # doc says it needs a real adapter negotiation;
+      # capture.mjs/compare-computed-styles.mjs already pass their own
+      # `--disable-gpu` and don't need any of this.
+      - name: Build the shadcn-parity wasm pkgs + compiled reference CSS
+        run: examples/shadcn-parity/build.sh
+      - name: Screenshot capture self-check (capture.mjs, #278) — non-gating smoke, no pixel diff
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox
+        run: node examples/shadcn-parity/capture.mjs
+      - name: Computed-style diff, gated on the known-gaps.mjs allowlist (compare-computed-styles.mjs, #406)
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox
+        run: node examples/shadcn-parity/compare-computed-styles.mjs
+      # An earlier revision of this job made this step `continue-on-error`
+      # after it kept failing across four CI runs even with the Lavapipe
+      # ICD installed. That diagnosis was wrong, caught in PR review on two
+      # counts: (1) blanket `continue-on-error` suppresses genuine
+      # regressions too, not just an environment gap; (2) the "it's an
+      # unfixable hang" evidence itself was invalid — per Chrome's own docs
+      # (developer.chrome.com/docs/automation-and-testing/headless-cli),
+      # `--virtual-time-budget` is a timer *fast-forward* ("as fast as
+      # possible"), not a real-time wait, so the retry loop's escalating
+      # 10s/20s/30s budgets all exhausting in ~2 real seconds proved
+      # nothing about a hang, and `--timeout` (tried next) turned out to
+      # only ever be a real-time *ceiling* on initial navigation, never a
+      # floor that extends waiting for later async JS.
+      #
+      # The actual fix: `webgpu-smoke.mjs`'s `dumpDomOnce` now drives the
+      # page over a real Chrome DevTools Protocol WebSocket connection from
+      # Node (`--remote-debugging-port=0`, the `DevToolsActivePort` file,
+      # `Runtime.evaluate` polling), bypassing Chrome's virtual-time
+      # machinery entirely and polling `data-smoke` against a real
+      # `setTimeout`-driven wall-clock deadline (`WEBGPU_SMOKE_REAL_WAIT_MS`
+      # below) — see that function's own doc comment. `dumpDom` logs the
+      # real elapsed ms on every call (visible in this step's own log) as
+      # proof the wait was real, not raced past. Once that gave the
+      # adapter negotiation genuine time, a second, unrelated bug surfaced
+      # and was fixed in the same commit: `canvasSize()`'s regex matched
+      # `data-content-height`'s value instead of the real `height=`
+      # attribute on about half of comparisons (see that function's own
+      # comment) — a test-helper bug, not a Rust/rendering one. This step
+      # is a real gate again, same as `compare-computed-styles.mjs` above,
+      # not tolerant of any failure, environment or otherwise. 60s (vs the
+      # script's own 30s default) gives Lavapipe's software Vulkan path
+      # extra real headroom on a shared CI runner.
+      - name: WebGPU canvas pane browser smoke (webgpu-smoke.mjs, #277)
+        env:
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu
+          WEBGPU_SMOKE_REAL_WAIT_MS: '60000'
+        run: node examples/shadcn-parity/webgpu-smoke.mjs
+
   test-doc:
     name: test-doc
     runs-on: ubuntu-latest
