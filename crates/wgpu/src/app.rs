@@ -307,10 +307,9 @@ pub struct WgpuApp {
     /// [`WalkOptions::scroll_offsets`] every rebuild. `WindowEvent::MouseWheel`
     /// (#328), a scrollbar-thumb drag (`WindowEvent::MouseInput` +
     /// `CursorMoved`), and arrow/Page Up/Down/Home/End keys
-    /// (`WindowEvent::KeyboardInput`) all write here now (#335); gamepad
-    /// stick/d-pad input remains a follow-up — `apply_stick` has no
-    /// device-polling abstraction to read from yet (`ScrollState` itself
-    /// already implements all four, #194).
+    /// (`WindowEvent::KeyboardInput`) all write here now (#335), as do
+    /// gamepad stick/d-pad input polled each tick (#347,
+    /// [`crate::gamepad`])).
     #[cfg(not(target_arch = "wasm32"))]
     scroll_offsets: HashMap<NodeId, f32>,
     /// `(node, rect)` for every `ScrollArea` the last rebuild walked,
@@ -357,6 +356,15 @@ pub struct WgpuApp {
     /// dragged id no longer appears in `scroll_areas`.
     #[cfg(not(target_arch = "wasm32"))]
     scroll_drag: Option<(NodeId, crate::scroll::ScrollState)>,
+    /// Gamepad stick/d-pad source polled each `about_to_wait` tick (#347),
+    /// routed to [`Self::scroll_area_for_key`]'s target. `None` until
+    /// [`WgpuApp::with_gamepad_source`] installs one or (with the
+    /// `gamepad` feature) `resumed` creates the default `gilrs` source.
+    #[cfg(not(target_arch = "wasm32"))]
+    gamepad: Option<Box<dyn crate::gamepad::GamepadSource>>,
+    /// Instant of the previous gamepad poll — `dt` for the stick ramp.
+    #[cfg(not(target_arch = "wasm32"))]
+    gamepad_last_poll: Option<std::time::Instant>,
     /// In-progress `Slider` press-and-hold drag (#580/#598), mirroring
     /// `scroll_drag`'s own lifecycle exactly: set by
     /// [`WgpuApp::begin_slider_drag`] on a press landing on an enabled
@@ -792,6 +800,10 @@ impl WgpuApp {
             scroll_viewports: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             scroll_drag: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            gamepad: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            gamepad_last_poll: None,
             #[cfg(not(target_arch = "wasm32"))]
             slider_drag: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1252,6 +1264,14 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_headless(mut self, headless: bool) -> Self {
         self.headless = headless;
+        self
+    }
+
+    /// Install a custom gamepad source (#347); replaces the default `gilrs`
+    /// one `resumed` would otherwise create.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_gamepad_source(mut self, source: Box<dyn crate::gamepad::GamepadSource>) -> Self {
+        self.gamepad = Some(source);
         self
     }
 
@@ -3254,6 +3274,61 @@ impl WgpuApp {
         true
     }
 
+    /// Poll the gamepad (#347) and apply its stick/d-pad input to
+    /// [`Self::scroll_area_for_key`]'s target, clamped against the real
+    /// content length like [`Self::apply_key_to_scroll_area`]. Returns
+    /// `(changed, keep_polling)`: whether a stored offset changed, and
+    /// whether the stick is still held (so the caller must tick again —
+    /// a held stick emits no further events).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_gamepad_scroll(&mut self) -> (bool, bool) {
+        let Some(source) = self.gamepad.as_mut() else {
+            return (false, false);
+        };
+        let input = source.poll();
+        let now = std::time::Instant::now();
+        let dt = self
+            .gamepad_last_poll
+            .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.1));
+        self.gamepad_last_poll = input.stick_active().then_some(now);
+        if input.is_idle() {
+            return (false, false);
+        }
+        let keep_polling = input.stick_active();
+        let Some((scroll_id, rect)) = self.scroll_area_for_key() else {
+            return (false, keep_polling);
+        };
+        let viewport_height = self
+            .scroll_viewports
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or_else(|| {
+                crate::components::ScrollAreaViewport::new(
+                    rect,
+                    self.theme.scroll_area_container().corner_radius,
+                    self.theme.tokens.spacing.stroke_width_hairline,
+                )
+            })
+            .rect
+            .size
+            .height;
+        let content_len = self
+            .scroll_content_lens
+            .get(&scroll_id)
+            .copied()
+            .unwrap_or(viewport_height);
+        let current = self.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        let mut state = crate::scroll::ScrollState::new(content_len, viewport_height);
+        state.scroll_to(current);
+        crate::gamepad::apply_to_scroll_state(&mut state, input, dt, WHEEL_LINE_HEIGHT_PX);
+        let new_offset = state.offset();
+        if (new_offset - current).abs() < f32::EPSILON {
+            return (false, keep_polling);
+        }
+        self.scroll_offsets.insert(scroll_id, new_offset);
+        (true, keep_polling)
+    }
+
     /// Restarts the caret blink phase (#351/#459): resets
     /// [`WgpuApp::caret_blink_anchor`] to "now" and clears
     /// [`WgpuApp::caret_blink_last_visible`] so the next
@@ -4395,6 +4470,11 @@ impl ApplicationHandler for WgpuApp {
         if self.state.is_some() {
             return;
         }
+        #[cfg(feature = "gamepad")]
+        if self.gamepad.is_none() {
+            self.gamepad = crate::gamepad::GilrsSource::new()
+                .map(|source| Box::new(source) as Box<dyn crate::gamepad::GamepadSource>);
+        }
         let window = match event_loop.create_window(self.window_attributes()) {
             Ok(window) => Arc::new(window),
             Err(error) => {
@@ -4906,6 +4986,13 @@ impl WgpuApp {
         // delayed an extra tick purely because `resize_redraw_pump_armed`
         // or `redraw_requested` already short-circuited past it.
         let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
+        // #347: gamepad scroll. A held stick must keep the loop ticking.
+        let (gamepad_scrolled, gamepad_held) = self.poll_gamepad_scroll();
+        if gamepad_scrolled {
+            self.redraw_requested = true;
+        }
+        let gamepad_wake =
+            gamepad_held.then(|| std::time::Instant::now() + std::time::Duration::from_millis(16));
         if self.resize_redraw_pump_armed()
             || self.redraw_requested
             || self.focus_ring_fade_in_progress()
@@ -4923,7 +5010,7 @@ impl WgpuApp {
             .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
         if !focused {
             self.caret_blink_last_visible = None;
-            return None;
+            return gamepad_wake;
         }
 
         let elapsed = self.caret_blink_anchor.elapsed();
@@ -4935,7 +5022,8 @@ impl WgpuApp {
                 state.window.request_redraw();
             }
         }
-        Some(next_caret_blink_deadline(self.caret_blink_anchor, elapsed))
+        let blink = next_caret_blink_deadline(self.caret_blink_anchor, elapsed);
+        Some(gamepad_wake.map_or(blink, |wake| wake.min(blink)))
     }
 }
 
@@ -8002,6 +8090,61 @@ mod tests {
         assert!(app.apply_key_to_scroll_area(PhysicalKey::Code(KeyCode::ArrowUp)));
         let offset_back = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
         assert_eq!(offset_back, 0.0, "ArrowUp must scroll back up by one line");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    struct FakeGamepad(std::collections::VecDeque<crate::gamepad::GamepadScrollInput>);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl crate::gamepad::GamepadSource for FakeGamepad {
+        fn poll(&mut self) -> crate::gamepad::GamepadScrollInput {
+            self.0.pop_front().unwrap_or_default()
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn gamepad_dpad_and_stick_scroll_the_hovered_scroll_area() {
+        use crate::gamepad::GamepadScrollInput;
+        use crate::types::Point;
+
+        let mut app = tall_scroll_area_app(12);
+        let (scroll_id, scroll_rect) = *app.scroll_areas.first().unwrap();
+        let cursor_point = Point::new(
+            scroll_rect.origin.x + scroll_rect.size.width / 2.0,
+            scroll_rect.origin.y + scroll_rect.size.height / 2.0,
+        );
+        app.pointer
+            .update_cursor_raw(cursor_point.x as f64, cursor_point.y as f64);
+        app.gamepad = Some(Box::new(FakeGamepad(
+            [
+                GamepadScrollInput {
+                    stick_axis: 0.0,
+                    dpad_steps: 1,
+                },
+                GamepadScrollInput {
+                    stick_axis: 1.0,
+                    dpad_steps: 0,
+                },
+                GamepadScrollInput::default(),
+            ]
+            .into(),
+        )));
+
+        let (changed, held) = app.poll_gamepad_scroll();
+        assert!(changed && !held);
+        let offset = app.scroll_offsets.get(&scroll_id).copied().unwrap_or(0.0);
+        assert!((offset - WHEEL_LINE_HEIGHT_PX).abs() < 0.01);
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.gamepad_last_poll =
+            Some(std::time::Instant::now() - std::time::Duration::from_millis(50));
+        let (changed, held) = app.poll_gamepad_scroll();
+        assert!(changed && held, "a held stick scrolls and keeps ticking");
+        assert!(app.scroll_offsets[&scroll_id] > offset);
+
+        let (changed, held) = app.poll_gamepad_scroll();
+        assert!(!changed && !held, "idle input is a no-op");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

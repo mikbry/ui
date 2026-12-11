@@ -13,9 +13,11 @@ license.workspace = true
 # --release` renders Button/Card text through the Slug lane with no extra
 # flags. `--no-default-features --features wgpu` is the new, real
 # bitmap-fallback opt-out path.
-default = ["wgpu", "slug"]
+default = ["wgpu", "slug", "gamepad"]
 wgpu = ["mikui/wgpu"]
 slug = ["mikui/slug"]
+# #347: gamepad stick/d-pad scrolls the showcase's ScrollArea.
+gamepad = ["mikui/gamepad"]
 
 [dependencies]
 # `default-features = false`: mikui defaults to `slug`-on (#311). Pinning it

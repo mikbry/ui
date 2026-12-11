@@ -46,7 +46,12 @@ gpu-tests = ["offscreen"]
 # `slug_text::place_slug_run` glue can turn an SFNT outline run into placed GPU
 # glyphs.
 slug = ["dep:mikui-vector2d-wgpu", "dep:mikui-vector2d"]
-default = ["slug"]
+# Real gamepad polling (#347) via `gilrs`, native targets only. `WgpuApp`
+# polls it each tick and routes stick/d-pad input into the scroll target.
+# Without it, `WgpuApp::with_gamepad_source` still accepts any custom
+# `gamepad::GamepadSource`.
+gamepad = ["dep:gilrs"]
+default = ["slug", "gamepad"]
 
 [dependencies]
 mikui-core = { path = "../core" }
@@ -98,6 +103,7 @@ optional = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 winit = { workspace = true }
 pollster = { workspace = true }
+gilrs = { version = "0.11.2", optional = true }
 
 # `mikui-vector2d` is no longer a dev-dependency: since #67 it is an optional
 # normal dependency enabled by the `slug` feature (above), which already covers

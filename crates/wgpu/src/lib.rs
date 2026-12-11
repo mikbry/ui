@@ -90,6 +90,7 @@ pub mod confirm_dialog;
 // layout boxes + idle-state theme values to a `mikui_runtime` tree
 // snapshot. See this module's own doc comment for the exact scope.
 pub mod conformance;
+pub mod gamepad;
 pub mod high_level;
 // Backend-neutral on every target as of #385 (the winit-specific half of
 // its own contract — `WindowEvent`, `PhysicalKey`, … — is gated inside the
@@ -129,10 +130,10 @@ pub mod slug_text;
 
 mod tessellation;
 
+pub use app::WgpuApp;
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub use app::__debug_embedded_titlebar_window_attributes;
-pub use app::WgpuApp;
 pub use bridge::{WgpuRenderCtx, WgpuRenderOutcome, WgpuRenderable, WgpuRendererRegistry};
 pub use high_level::Mikui;
 pub use pointer::{

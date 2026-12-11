@@ -23,6 +23,9 @@
 //! a dedicated bold/medium face, while the browser canvas pane already
 //! registered all three).
 //!
+//! With the default-on `gamepad` feature (#347), a connected controller's
+//! stick / d-pad Up/Down scrolls the ScrollArea under the cursor.
+//!
 //! `HEADLESS=1 cargo run -p native-showcase --release` exits
 //! after a single walker pass — useful for CI smoke validation when
 //! there is no display server.
