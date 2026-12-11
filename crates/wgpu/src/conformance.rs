@@ -137,6 +137,10 @@ pub struct ConformanceInteractionState {
     /// [`crate::pointer::PointerState::armed`] currently names, or `None`
     /// for no live host.
     pub armed_node: Option<NodeId>,
+    /// Mirrors [`crate::walker::WalkOptions::highlighted_node`] (#582) —
+    /// the `NodeId` a `Command`'s own keyboard `highlighted` index
+    /// currently names, or `None` for no live host.
+    pub highlighted_node: Option<NodeId>,
     /// Mirrors [`crate::walker::WalkOptions::root_backdrop`] — the real
     /// color behind the whole tree, if the caller knows it, or `None` to
     /// fall back to a guessed opaque `tokens.surface` (see that field's own
@@ -155,6 +159,7 @@ impl Default for ConformanceInteractionState {
         Self {
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
         }
@@ -285,6 +290,7 @@ fn visit_node(node: &mut NodeSnapshot, ctx: &VisitCtx<'_>, ambient: &mut Ambient
                     disabled: *disabled,
                     hovered: ctx.interaction.hovered_node == Some(node.id),
                     armed: ctx.interaction.armed_node == Some(node.id),
+                    highlighted: ctx.interaction.highlighted_node == Some(node.id),
                     backdrop: saved_background,
                     blend_space: ctx.interaction.blend_space,
                 },

@@ -598,6 +598,27 @@ impl Mikui {
         self.build_layout();
     }
 
+    /// Whether `node` is the `Button` a `Command`'s own `highlighted`
+    /// index currently names, while that `Command`'s query row is the one
+    /// actually being edited — `Line::Button`'s own render arm folds this
+    /// into `is_selected` (reusing the existing white-on-blue "selected"
+    /// look rather than a new color state), since the console's own row
+    /// cursor stays parked on the `CommandQuery` row itself the whole
+    /// time (Up/Down are intercepted for the item highlight instead, see
+    /// [`ConsoleCommandQuery`]'s own doc) — without this, there would be
+    /// no visible cue at all for which item Enter is about to confirm.
+    fn is_command_highlighted(&self, node: mikui_runtime::NodeId) -> bool {
+        let Some(Selectable::CommandQuery(query)) = self.selectables.get(self.app.selected_index())
+        else {
+            return false;
+        };
+        if !self.editing {
+            return false;
+        }
+        mikui_core::components::command::highlighted_button_id(self.core.tree(), query.node)
+            == Some(node)
+    }
+
     /// Whether the current layout contains a `ScrollArea` (#337). Review
     /// follow-up: this used to re-derive the answer on demand by scanning
     /// `self.layout` for a bare `Line::ScrollIndicator` — but `#267` can
@@ -804,7 +825,8 @@ impl Mikui {
                 Line::Spacer => current_row += 1,
                 Line::Button(index) => {
                     if let Some(Selectable::Button(button)) = self.selectables.get(*index) {
-                        let is_selected = self.app.selected_index() == *index;
+                        let is_selected = self.app.selected_index() == *index
+                            || self.is_command_highlighted(button.node);
                         renderer.print_styled(
                             4,
                             current_row,
@@ -2271,6 +2293,44 @@ mod tests {
         app.confirm_command();
 
         assert_eq!(*picked.borrow(), Some(1));
+    }
+
+    #[test]
+    fn is_command_highlighted_follows_the_highlight_only_while_editing() {
+        let app = Mikui::new().expect("init mikui-console");
+        let mut app = app.child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        app.build_layout();
+
+        let button_node = |app: &Mikui, label: &str| -> mikui_runtime::NodeId {
+            app.selectables
+                .iter()
+                .find_map(|s| match s {
+                    Selectable::Button(b) if b.label == label => Some(b.node),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let apple = button_node(&app, "Apple");
+        let banana = button_node(&app, "Banana");
+
+        // Not editing yet: neither item's Button row claims the highlight,
+        // even though `highlighted` always defaults to index 0 internally.
+        assert!(!app.is_command_highlighted(apple));
+
+        app.handle_enter();
+        assert!(app.is_command_highlighted(apple));
+        assert!(!app.is_command_highlighted(banana));
+
+        app.move_command_highlight(1);
+        assert!(!app.is_command_highlighted(apple));
+        assert!(app.is_command_highlighted(banana));
+
+        app.stop_editing();
+        assert!(!app.is_command_highlighted(banana));
     }
 
     #[test]

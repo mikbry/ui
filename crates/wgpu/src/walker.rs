@@ -383,6 +383,18 @@ pub struct WalkOptions<'a> {
     /// a class-declared `hover:` color override — see `render_button`'s
     /// own fill-selection doc for the exact precedence).
     pub armed_node: Option<NodeId>,
+    /// The `NodeId` a `Command`'s own `highlighted` index currently names,
+    /// if any (#582) — keyboard-driven, unlike `hovered_node`/`armed_node`
+    /// above, but threaded through and epoch-flushed the same way: a real
+    /// host (`WgpuApp`) derives it fresh each walk from whichever
+    /// `command_query` node is Tab-focused (via
+    /// `mikui_core::components::command::highlighted_button_id`) rather
+    /// than tracking it as separate mutable state of its own, and calls
+    /// `mark_dirty` whenever a keystroke changes it. `render_button` reads
+    /// this to paint the same `active_*` look hover/armed already use —
+    /// see [`ButtonColorInput::highlighted`]'s own doc for why there's no
+    /// fourth distinct look.
+    pub highlighted_node: Option<NodeId>,
     /// The `NodeId` the keyboard Tab-focus cycle currently sits on, if any
     /// (#388) — host-side view state threaded through the same way
     /// `hovered_node`/`armed_node` above are, and subject to the same
@@ -1616,6 +1628,7 @@ fn walk_app_tree_inner(
             scroll_viewports: &scroll_viewports,
             hovered_node: options.hovered_node,
             armed_node: options.armed_node,
+            highlighted_node: options.highlighted_node,
             focused_node: options.focused_node,
             slug_font_id: options.slug_font_id,
             caret_visible: options.caret_visible,
@@ -3173,6 +3186,14 @@ pub(crate) struct ButtonColorInput<'a> {
     pub disabled: bool,
     pub hovered: bool,
     pub armed: bool,
+    /// #582: `true` while a `Command`'s own `highlighted` index names
+    /// this exact `Button` (`ctx.highlighted_node == Some(node.id)`) —
+    /// keyboard-driven, not a pointer state like `hovered`/`armed`, but
+    /// painted with the same fallback look (no class-declared override
+    /// channel of its own) since there's no real need for a fourth
+    /// distinct visual: see [`resolve_button_colors`]'s own doc for
+    /// where it slots into the precedence order.
+    pub highlighted: bool,
     pub backdrop: Color,
     pub blend_space: BlendSpace,
 }
@@ -3299,7 +3320,7 @@ pub(crate) fn resolve_button_colors(
             fallback_stroke,
             fg_role.map_or(fallback_label, |role| color_role_foreground(role, theme)),
         )
-    } else if armed_here || hovered_here {
+    } else if armed_here || hovered_here || input.highlighted {
         // #366: no class-declared `active:`/`hover:` override applies at
         // all — paint the variant's own `active_*` tokens for either
         // state: pressed (`PointerState::armed`, threaded through
@@ -3308,6 +3329,12 @@ pub(crate) fn resolve_button_colors(
         // look; every button variant gets real hover/press feedback by
         // default, matching shadcn's own `hover:bg-primary/90`-style
         // behavior that applies regardless of author-declared classes.
+        //
+        // #582: `Command`'s own keyboard `highlighted` state (no pointer
+        // involved at all) folds into this exact same branch — it's not
+        // hover or press, but it needs to be visually distinct from idle
+        // the same way they are, and there's no good reason to invent a
+        // fourth look just for it.
         (style.active_fill, style.active_stroke, style.active_label)
     } else {
         (style.idle_fill, style.idle_stroke, style.idle_label)
@@ -3336,6 +3363,7 @@ fn render_button(
             disabled: button.disabled,
             hovered: ctx.hovered_node == Some(node.id),
             armed: ctx.armed_node == Some(node.id),
+            highlighted: ctx.highlighted_node == Some(node.id),
             backdrop: ctx.current_background,
             blend_space: ctx.blend_space,
         },
@@ -4076,6 +4104,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -4313,6 +4342,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -4581,6 +4611,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -4659,6 +4690,7 @@ mod tests {
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
+                highlighted_node: None,
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
@@ -4766,6 +4798,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -4870,6 +4903,7 @@ mod tests {
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
+                highlighted_node: None,
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
@@ -5051,6 +5085,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -5071,6 +5106,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -5465,6 +5501,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -5949,6 +5986,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(card_id),
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -6021,6 +6059,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(card_id),
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -7224,6 +7263,7 @@ mod tests {
             scroll_offsets,
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -8743,6 +8783,7 @@ mod tests {
             scroll_offsets: &HashMap::from([(scroll_id, 0.0)]),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -8764,6 +8805,7 @@ mod tests {
             scroll_offsets: &offsets_5,
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -8827,6 +8869,7 @@ mod tests {
             scroll_offsets: &scroll_offsets,
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -8880,6 +8923,7 @@ mod tests {
             scroll_offsets: &scroll_offsets,
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -8937,6 +8981,7 @@ mod tests {
             scroll_offsets: &scroll_offsets,
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -9268,6 +9313,7 @@ mod tests {
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
+                highlighted_node: None,
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
@@ -9493,6 +9539,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -9638,6 +9685,7 @@ mod tests {
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
+                highlighted_node: None,
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
@@ -9707,6 +9755,7 @@ mod tests {
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
+                highlighted_node: None,
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
@@ -9767,6 +9816,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -9832,6 +9882,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -9914,6 +9965,7 @@ mod tests {
                 scroll_offsets: &HashMap::new(),
                 hovered_node: None,
                 armed_node: None,
+                highlighted_node: None,
                 focused_node: None,
                 root_backdrop: None,
                 blend_space: BlendSpace::Linear,
@@ -10034,6 +10086,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10058,6 +10111,7 @@ mod tests {
         let mismatched_options = WalkOptions {
             hovered_node: Some(other_id),
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             ..hovered_options
         };
@@ -10108,6 +10162,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10169,6 +10224,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10184,6 +10240,99 @@ mod tests {
         assert_ne!(
             idle_fill, hovered_fill,
             "the un-hovered walk must keep the idle fill"
+        );
+    }
+
+    /// #582: `Command`'s own keyboard `highlighted` index paints the
+    /// exact same `active_fill` look hover/armed already get (see
+    /// `ButtonColorInput::highlighted`'s own doc for why there's no
+    /// fourth distinct color) — otherwise Up/Down would move an entirely
+    /// invisible cursor and Enter would confirm an item the user never
+    /// saw singled out.
+    #[test]
+    fn highlighted_node_paints_the_same_fill_hover_falls_back_to() {
+        use mikui_core::components::Command;
+
+        // A `Command`'s tree has several quads (the query leaf's own box,
+        // plus one per item `Button`) — unlike the single-`Button`
+        // fixtures the hover/armed tests above use, `find_map`-ing the
+        // first `Quad` in paint order would grab the query leaf's box, not
+        // the item's. Match by rect instead, against the target node's own
+        // hit-test entry, which is unambiguous regardless of paint order.
+        let find_fill = |out: &WalkOutput, target: NodeId| {
+            let rect = out
+                .hit_tests
+                .iter()
+                .find(|h| h.node == target)
+                .expect("target must have a hit-test entry")
+                .rect;
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) if q.rect == rect => Some(q.fill),
+                    _ => None,
+                })
+                .expect("target must paint a quad at its own hit-test rect")
+        };
+
+        let core = CoreMikui::new().child(Command::new().item("Apple").item("Banana"));
+        // Navigated directly off the tree (root -> Command's own `View`
+        // wrapper -> its children: the query leaf at index 0, "Apple"'s
+        // `Button` at index 1) rather than guessed from hit-test order,
+        // which `measure_custom`'s query-leaf-first lowering already
+        // fixes but is still an assumption worth not relying on twice.
+        let wrapper_id = core.tree().get(core.tree().root()).unwrap().children[0];
+        let apple_id = core.tree().get(wrapper_id).unwrap().children[1];
+
+        let not_highlighted = walk(&core);
+        let idle_fill = find_fill(&not_highlighted, apple_id);
+
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let highlighted_options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &HashMap::new(),
+            hovered_node: None,
+            armed_node: None,
+            highlighted_node: Some(apple_id),
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+        };
+        let highlighted_out =
+            walk_app_tree(core.tree(), &registry, &highlighted_options).expect("walk highlighted");
+        let highlighted_fill = find_fill(&highlighted_out, apple_id);
+
+        // Compared against a real `hovered_node` walk of the exact same
+        // node, rather than a separately recomputed theme color — `Ghost`
+        // fills are translucent and composite against the real backdrop
+        // (see `resolve_button_colors`'s own doc), so re-deriving the
+        // expected color by hand here would just re-implement that
+        // compositing and risk silently drifting from it.
+        let hovered_options = WalkOptions {
+            hovered_node: Some(apple_id),
+            highlighted_node: None,
+            ..highlighted_options
+        };
+        let hovered_out =
+            walk_app_tree(core.tree(), &registry, &hovered_options).expect("walk hovered");
+        let hovered_fill = find_fill(&hovered_out, apple_id);
+
+        assert_eq!(
+            highlighted_fill, hovered_fill,
+            "a command's own highlighted item must paint the same look hover falls back to"
+        );
+        assert_ne!(
+            idle_fill, highlighted_fill,
+            "the un-highlighted walk must keep the idle fill"
         );
     }
 
@@ -10220,6 +10369,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10276,6 +10426,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: Some(button_id),
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10335,6 +10486,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: Some(button_id),
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10395,6 +10547,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: Some(button_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10479,6 +10632,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: Some(button_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10547,6 +10701,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: Some(scroll_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10660,6 +10815,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: Some(scroll_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10777,6 +10933,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: Some(inner_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10868,6 +11025,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: Some(scroll_id),
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10937,6 +11095,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -10995,6 +11154,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -11050,6 +11210,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -11110,6 +11271,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -11161,6 +11323,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: Some(button_id),
             armed_node: Some(button_id),
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -11527,6 +11690,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: Some(real_backdrop),
             blend_space: BlendSpace::Linear,
@@ -11595,6 +11759,7 @@ mod tests {
                 disabled: false,
                 hovered: true,
                 armed: false,
+                highlighted: false,
                 backdrop,
                 blend_space: BlendSpace::SrgbDirect,
             },
@@ -11631,6 +11796,7 @@ mod tests {
                 disabled: false,
                 hovered: false,
                 armed: false,
+                highlighted: false,
                 backdrop,
                 blend_space: BlendSpace::SrgbDirect,
             },
@@ -11709,6 +11875,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: Some(black),
             blend_space: BlendSpace::Linear,
@@ -12058,6 +12225,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -12231,6 +12399,7 @@ mod tests {
                     scroll_offsets: &HashMap::new(),
                     hovered_node: None,
                     armed_node: None,
+                    highlighted_node: None,
                     focused_node: None,
                     root_backdrop: None,
                     blend_space: BlendSpace::Linear,
@@ -12396,6 +12565,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -12494,6 +12664,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -12553,6 +12724,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -12624,6 +12796,7 @@ mod tests {
             scroll_offsets: empty_scroll_offsets(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,
@@ -12940,6 +13113,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::Linear,

@@ -57,7 +57,11 @@ pub struct ConsoleButton {
     /// `(index, generation)` slot-arena guard (see its own doc) is
     /// genuinely persistent: it never changes for as long as this
     /// specific node exists, and never collides with a different node
-    /// that later reuses the same slot.
+    /// that later reuses the same slot. Also (#582) lets
+    /// `high_level::Mikui::is_command_highlighted` recognize this
+    /// specific row as the one a `Command`'s own `highlighted` index
+    /// currently names, without needing a second parallel way to
+    /// identify it.
     pub node: NodeId,
     pub label: String,
     pub variant: ButtonVariant,
@@ -389,6 +393,9 @@ impl Selectable {
             // same pre-existing gap as every other row type never had this
             // field until #345 added it.
             Selectable::InputOtp(_) => None,
+            // `ConsoleCommandQuery` has no `scroll_area` field either,
+            // same pre-existing gap as `InputOtp` above.
+            Selectable::CommandQuery(_) => None,
         }
     }
 
@@ -403,6 +410,7 @@ impl Selectable {
             Selectable::Slider(slider) => SelectableId::Node(slider.node),
             Selectable::SegmentedSelect(select) => SelectableId::Node(select.node),
             Selectable::InputOtp(otp) => SelectableId::Node(otp.node),
+            Selectable::CommandQuery(query) => SelectableId::Node(query.node),
         }
     }
 }

@@ -475,3 +475,16 @@
   font-size: var(--text-sm);
   outline: none;
 }
+
+/* #582: the keyboard-only `highlighted` item, toggled by
+   `sync_command_visibility` on `ArrowUp`/`ArrowDown` — DOM mode has no
+   pointer-hover-equivalent mechanism of its own to piggyback on (unlike
+   `mikui-wgpu`/`mikui-console`, which paint it for free through
+   `ButtonColorInput::highlighted`/`is_command_highlighted` reusing the
+   same look a real pointer hover/press gets there), so this styles it
+   directly with shadcn's own `accent`/`accent-foreground` pair — the same
+   one its `hover:bg-accent` convention uses elsewhere in this file. */
+.command-item-highlighted {
+  background-color: var(--accent);
+  color: var(--accent-foreground);
+}

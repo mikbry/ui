@@ -878,6 +878,17 @@ impl CanvasApp {
                 Some(NodeKind::Button(b)) if !b.disabled
             )
         });
+        // #582: mirrors native `WgpuApp::update_highlighted_node` (see its
+        // own doc), but simpler — no `WalkCache` here to flush (same
+        // reason `armed_node` above needs no filter-matters-for-caching
+        // caveat), so this can just be derived fresh inline rather than
+        // tracked as a field with its own change-detection.
+        let highlighted_node = self
+            .focused_node
+            .and_then(|id| mikui_core::components::command::highlighted_button_id(
+                self.core.tree(),
+                id,
+            ));
         // #457: computed once, here, rather than inline in the `WalkOptions`
         // literal below — this is the single place that both reads the
         // fresh elapsed time *and* clears `focus_ring_fade_anchor_ms` back
@@ -922,6 +933,7 @@ impl CanvasApp {
             scroll_offsets: &self.scroll_offsets,
             hovered_node,
             armed_node,
+            highlighted_node,
             // #391: the canvas-pane half of #388's native Tab-focus
             // traversal — see [`CanvasApp::apply_tab_press`]'s own doc
             // comment for how `self.focused_node` gets set.
@@ -6370,6 +6382,7 @@ mod tests {
             scroll_offsets: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,
@@ -6962,6 +6975,7 @@ mod tests {
             scroll_offsets,
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node,
             root_backdrop: None,
             blend_space: BlendSpace::SrgbDirect,

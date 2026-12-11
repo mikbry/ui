@@ -459,6 +459,27 @@ pub struct WgpuApp {
     /// costs nothing.
     #[cfg(not(target_arch = "wasm32"))]
     armed_node: Option<NodeId>,
+    /// A `Command`'s own keyboard-driven `highlighted` index, resolved to
+    /// the `Button` it currently names (#582), as last computed by
+    /// [`WgpuApp::update_highlighted_node`] — threaded into
+    /// [`WalkOptions::highlighted_node`] every rebuild. Tracked as a field
+    /// (rather than re-derived inline at every `WalkOptions` construction
+    /// site, the way the value was first wired up) for the same reason
+    /// `hovered_node`/`armed_node` are: [`crate::walker::WalkCache`] has no
+    /// `highlighted_node` dimension of its own on [`crate::walker::CacheKey`]
+    /// (growing one for every host-side view state field would defeat the
+    /// cache's own point), so a cached `Button` subtree only ever repaints
+    /// under a new highlight when something calls `mark_dirty` to flush
+    /// the whole cache — exactly the `hovered_node`/`armed_node` contract
+    /// [`crate::walker::WalkCache`]'s own doc describes. Unlike those two,
+    /// this one needs no real pointer/key-repeat tracking of its own: it
+    /// is purely a function of [`WgpuApp::focused_node`] and the tree's own
+    /// `"command_query"` props, so `update_highlighted_node` can just
+    /// re-derive and compare, with no reconciliation loop needed (unlike
+    /// `update_hovered_node`, this value never depends on this frame's own
+    /// walk output).
+    #[cfg(not(target_arch = "wasm32"))]
+    highlighted_node: Option<NodeId>,
     /// The OS cursor icon last pushed to the live window (#445), as
     /// computed by [`WgpuApp::update_cursor_icon`] from
     /// [`crate::pointer::PointerState::cursor_icon`] at the latched
@@ -815,6 +836,8 @@ impl WgpuApp {
             hovered_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             armed_node: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            highlighted_node: None,
             #[cfg(not(target_arch = "wasm32"))]
             current_cursor: PointerCursor::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1365,6 +1388,14 @@ impl WgpuApp {
         if hidden_focus {
             self.blur_focused_text_field();
         }
+        // #582: resolved before the walk (not inside it, the way
+        // `update_hovered_node`/`update_armed_node` are called below) —
+        // unlike those two, this value is a pure function of
+        // `self.focused_node` and the tree's own props, never of this
+        // frame's own walk output, so there's no reconciliation loop to
+        // run: compute it once, flush `WalkCache` if it moved, walk once
+        // with the now-correct value already in `self.highlighted_node`.
+        self.update_highlighted_node();
         // #588 review follow-up: the same idea, generalized to
         // `WgpuApp::focused_node` itself — the keyboard-focus bookkeeping
         // Enter/Space `Button` activation reads, not just the tree's own
@@ -1497,6 +1528,7 @@ impl WgpuApp {
                 scroll_offsets: &self.scroll_offsets,
                 hovered_node: self.hovered_node,
                 armed_node: self.armed_node,
+                highlighted_node: self.highlighted_node,
                 focused_node: self.focused_node,
                 // #351: freshly computed from wall-clock elapsed time on
                 // every rebuild, not from `caret_blink_last_visible` (which
@@ -2482,6 +2514,34 @@ impl WgpuApp {
         if let Some(core) = self.core.as_ref() {
             core.borrow_mut().tree_mut().mark_dirty();
         }
+        true
+    }
+
+    /// Recompute [`WgpuApp::highlighted_node`] from [`WgpuApp::focused_node`]
+    /// and the tree's own `"command_query"` props, via
+    /// `mikui_core::components::command::highlighted_button_id`, and flush
+    /// [`crate::walker::WalkCache`] (`mark_dirty`) if it moved (#582) —
+    /// mirrors [`WgpuApp::update_hovered_node`]/[`WgpuApp::update_armed_node`]'s
+    /// own change-detection-then-`mark_dirty` shape, but — see
+    /// [`WgpuApp::highlighted_node`]'s own doc — needs no reconciliation
+    /// loop: the new value never depends on this frame's own walk output,
+    /// so one comparison before the walk is enough. `highlighted_button_id`
+    /// is itself a no-op (`None`) for a focused node that isn't a
+    /// `command_query` leaf, so this costs nothing when no `Command` is
+    /// even focused.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_highlighted_node(&mut self) -> bool {
+        let Some(core) = self.core.as_ref() else {
+            return false;
+        };
+        let new_highlighted = self.focused_node.and_then(|id| {
+            mikui_core::components::command::highlighted_button_id(core.borrow().tree(), id)
+        });
+        if new_highlighted == self.highlighted_node {
+            return false;
+        }
+        self.highlighted_node = new_highlighted;
+        core.borrow_mut().tree_mut().mark_dirty();
         true
     }
 
@@ -12008,6 +12068,64 @@ mod tests {
         assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::Enter), None));
 
         assert_eq!(picked.get(), Some(0));
+    }
+
+    /// #582: the real end-to-end wiring behind
+    /// `walker::tests::highlighted_node_paints_the_same_fill_hover_falls_back_to`
+    /// — that test proves the *color logic*; this one proves `WgpuApp`
+    /// actually derives `WalkOptions::highlighted_node` from the focused
+    /// `command_query`'s own `highlighted` prop on every walk, so moving
+    /// Down and repainting really does move which item visibly stands out,
+    /// not just which index `apply_query_key` wrote into the tree.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn moving_the_command_highlight_repaints_the_newly_highlighted_item() {
+        let core = mikui_core::components::Mikui::new().child(
+            mikui_core::components::Command::new()
+                .item("Apple")
+                .item("Banana"),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let id = command_query_node(&app);
+        app.focused_node = Some(id);
+        assert!(app.update_frame());
+
+        let banana_id = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let wrapper = core_ref
+                .tree()
+                .get(core_ref.tree().root())
+                .unwrap()
+                .children[0];
+            core_ref.tree().get(wrapper).unwrap().children[2]
+        };
+        let fill_of = |app: &WgpuApp, node: NodeId| -> crate::Color {
+            let rect = app
+                .hit_tests
+                .iter()
+                .find(|h| h.node == node)
+                .expect("banana must have a hit-test entry")
+                .rect;
+            app.scene()
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    crate::Primitive::Quad(q) if q.rect == rect => Some(q.fill),
+                    _ => None,
+                })
+                .expect("banana must paint a quad at its own hit-test rect")
+        };
+        let idle_fill = fill_of(&app, banana_id);
+
+        assert!(app.apply_focused_command_key(PhysicalKey::Code(KeyCode::ArrowDown), None));
+        assert!(app.update_frame());
+
+        let highlighted_fill = fill_of(&app, banana_id);
+        assert_ne!(
+            idle_fill, highlighted_fill,
+            "moving Down onto Banana must repaint it with the highlight look"
+        );
     }
 
     /// #329 regression, same guard `apply_focused_text_field_key` already

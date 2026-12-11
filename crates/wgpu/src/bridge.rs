@@ -224,6 +224,13 @@ pub struct WgpuRenderCtx<'a> {
     /// the full contract. `render_button` reads this to paint the button's
     /// `active_*` style while it is being pressed.
     pub armed_node: Option<NodeId>,
+    /// The `NodeId` a `Command`'s own keyboard-driven `highlighted` index
+    /// currently names, if any (#582) — threaded straight through from
+    /// [`crate::walker::WalkOptions::highlighted_node`], see that field's
+    /// doc for the full contract. `render_button` reads this the same way
+    /// it reads `hovered_node`/`armed_node`, just for a keyboard rather
+    /// than a pointer state.
+    pub highlighted_node: Option<NodeId>,
     /// The `NodeId` the keyboard Tab-focus cycle currently sits on, if any
     /// (#388) — threaded straight through from
     /// [`crate::walker::WalkOptions::focused_node`], see that field's doc
@@ -752,6 +759,7 @@ pub mod builtins {
                 corner_radii: CornerRadii::all(style.corner_radius),
                 clip_rect: None,
                 value_rect: None,
+                rounded_clip: None,
             });
             ctx.cursor_y = (y + height).max(ctx.cursor_y);
             Ok(WgpuRenderOutcome::ChildrenHandled)
@@ -1602,6 +1610,7 @@ mod tests {
             scroll_viewports: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,
@@ -1682,6 +1691,7 @@ mod tests {
             scroll_viewports: &HashMap::new(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,
@@ -1747,6 +1757,7 @@ mod tests {
             scroll_viewports: empty_scroll_viewports(),
             hovered_node: None,
             armed_node: None,
+            highlighted_node: None,
             focused_node: None,
             slug_font_id: None,
             caret_visible: true,

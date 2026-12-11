@@ -442,6 +442,28 @@ pub fn confirm_highlighted(tree: &AppTree, id: NodeId) -> Option<Option<ActionId
     Some(b.on_press)
 }
 
+/// The `NodeId` of the `Button` a `Command`'s own `highlighted` index
+/// currently names, if any — the read-only counterpart to
+/// [`move_highlight`]/[`confirm_highlighted`], for a renderer that needs
+/// to paint the highlight itself (rather than just act on it) without
+/// re-deriving `visible_button_ids`'s own filtering on its own. `None`
+/// for anything that isn't a `command_query` node, or one with nothing
+/// currently visible to highlight.
+pub fn highlighted_button_id(tree: &AppTree, id: NodeId) -> Option<NodeId> {
+    let node = tree.get(id)?;
+    let NodeKind::Custom { type_name, props } = &node.kind else {
+        return None;
+    };
+    if type_name != "command_query" {
+        return None;
+    }
+    let highlighted = props
+        .get("highlighted")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
+    visible_button_ids(tree, id).get(highlighted).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -635,6 +657,23 @@ mod tests {
             props.clone()
         };
         assert_eq!(props["highlighted"], json!(0));
+    }
+
+    #[test]
+    fn highlighted_button_id_tracks_move_highlight_and_filtering() {
+        let mut app = Mikui::new().child(Command::new().item("Apple").item("Banana"));
+        let id = query_id(&app);
+        let visible = visible_button_ids(app.tree(), id);
+
+        assert_eq!(highlighted_button_id(app.tree(), id), Some(visible[0]));
+
+        move_highlight(app.tree_mut(), id, 1);
+        assert_eq!(highlighted_button_id(app.tree(), id), Some(visible[1]));
+
+        // Filtering down to nothing visible must not panic or point at a
+        // stale `NodeId` from before the filter.
+        set_query(app.tree_mut(), id, "zzz");
+        assert_eq!(highlighted_button_id(app.tree(), id), None);
     }
 
     #[test]

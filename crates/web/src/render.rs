@@ -352,6 +352,25 @@ fn render_node(
     if apply_generic_aria {
         apply_aria_attributes(&element, node)?;
     }
+    // #582: a bare `hidden` class (no `sm:`/`md:` override touching
+    // `hidden` at all) must be as invisible here as it already is in
+    // `mikui-wgpu`'s and `mikui-console`'s own tree walkers — DOM mode
+    // has never had *any* handling of it before (no CSS rule, no Rust-
+    // side check), which `Command`'s own live-filtered item/empty-state
+    // rows exposed. Narrowed to the no-override case specifically so
+    // `hidden sm:block`'s existing (admittedly already-gap-y, #473-
+    // unaware-on-web) rendering doesn't change here — this fix is about
+    // the unconditional case, not a general media-query implementation.
+    if node.resolved.hidden
+        && node.resolved.sm.as_ref().and_then(|o| o.hidden).is_none()
+        && node.resolved.md.as_ref().and_then(|o| o.hidden).is_none()
+    {
+        let style = merge_style(
+            element.get_attribute("style").as_deref(),
+            "display: none".to_string(),
+        );
+        element.set_attribute("style", &style)?;
+    }
     // #267: applied uniformly after the `NodeKind` match (every arm's own
     // element, not re-derived per kind) rather than threaded into each arm
     // above — a node's rotation/scale/opacity is independent of what kind
@@ -1522,6 +1541,16 @@ fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Eleme
     let Some(wrapper_element) = leaf_element.parent_element() else {
         return;
     };
+    // #582: Up/Down move a keyboard-only `highlighted` index that nothing
+    // else here paints — `mikui-wgpu`/`mikui-console` get it for free
+    // from `ButtonColorInput::highlighted`/`is_command_highlighted`, but
+    // DOM mode has no pointer-hover-equivalent mechanism of its own to
+    // piggyback on, so this toggles a plain class directly (styled by
+    // `.command-item-highlighted` in the opt-in `DEFAULT_COMPONENT_CSS`
+    // recipe, same `hover:`-adjacent-but-not-`hover:` shape `.toggle-
+    // input:checked`'s own sibling-styling already uses elsewhere in that
+    // stylesheet).
+    let highlighted_id = mikui_core::components::command::highlighted_button_id(tree, leaf_id);
     let dom_children = wrapper_element.children();
     for (index, child_id) in wrapper_children.iter().enumerate() {
         if *child_id == leaf_id {
@@ -1539,6 +1568,13 @@ fn sync_command_visibility(tree: &AppTree, leaf_id: NodeId, leaf_element: &Eleme
         let _ = dom_child
             .style()
             .set_property("display", if node.resolved.hidden { "none" } else { "" });
+        let class_list = dom_child.class_list();
+        let is_highlighted = highlighted_id == Some(*child_id);
+        let _ = if is_highlighted {
+            class_list.add_1("command-item-highlighted")
+        } else {
+            class_list.remove_1("command-item-highlighted")
+        };
     }
 }
 
@@ -1612,6 +1648,11 @@ fn render_command_query(
                         id,
                         -1,
                     );
+                    if let Some(target) = event.target() {
+                        if let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() {
+                            sync_command_visibility(&owner_for_keydown.borrow(), id, &input);
+                        }
+                    }
                 }
                 "ArrowDown" => {
                     mikui_core::components::command::move_highlight(
@@ -1619,6 +1660,11 @@ fn render_command_query(
                         id,
                         1,
                     );
+                    if let Some(target) = event.target() {
+                        if let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() {
+                            sync_command_visibility(&owner_for_keydown.borrow(), id, &input);
+                        }
+                    }
                 }
                 "Enter" => {
                     let action = {
