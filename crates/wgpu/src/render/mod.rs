@@ -1270,6 +1270,8 @@ impl Renderer {
         scene: &Scene,
         text_system: &dyn TextSystem,
     ) -> Result<RenderOutcome, MikuiError> {
+        validate_layer_primitives(&scene.primitives)?;
+
         let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
@@ -2546,6 +2548,65 @@ fn transform_layer_rect(rect: Rect, transform: Option<&crate::types::ActiveTrans
         Some(t) => t.affine.transform_rect_bounds(rect),
         None => rect,
     }
+}
+
+/// Enforces [`crate::types::DisabledLayerMarker`]'s own documented
+/// contract — flat, backdrop-free `PushLayer`/`PopLayer` spans — before
+/// [`Renderer::render`] does any GPU work (#533 review round 3).
+///
+/// `Scene::push_layer`/`pop_layer` are public API: nothing stops a caller
+/// from pushing `PushLayer`, `PushLayer`, a `Quad`, `PopLayer`, `PopLayer`
+/// (nesting one layer span inside another), or drawing a
+/// [`crate::types::Primitive::Backdrop`] inside an open span. Either one
+/// used to reach `render`'s own dispatch loop undetected and panic via
+/// `unreachable!` once the mis-scoped `PushLayer`/`PopLayer`/`Backdrop`
+/// primitive got passed into `draw_pass_segment` (which only ever expects
+/// ordinary `Triangles`/`Image`/`Shadow`/`Slug` draws) — the loop itself
+/// has no way to recover from a scene shaped like that, so this validates
+/// up front and returns a descriptive [`MikuiError::rendering`] instead,
+/// before the real surface frame is even acquired.
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_layer_primitives(primitives: &[crate::types::Primitive]) -> Result<(), MikuiError> {
+    use crate::types::Primitive;
+    let mut open_at: Option<usize> = None;
+    for (index, primitive) in primitives.iter().enumerate() {
+        match primitive {
+            Primitive::PushLayer(_) => {
+                if let Some(outer) = open_at {
+                    return Err(MikuiError::rendering(format!(
+                        "scene primitive {index}: PushLayer opened while another \
+                         PushLayer (primitive {outer}) was still open — \
+                         PushLayer/PopLayer spans must be flat, never nested"
+                    )));
+                }
+                open_at = Some(index);
+            }
+            Primitive::PopLayer => {
+                if open_at.take().is_none() {
+                    return Err(MikuiError::rendering(format!(
+                        "scene primitive {index}: PopLayer with no matching \
+                         PushLayer currently open"
+                    )));
+                }
+            }
+            Primitive::Backdrop(_) => {
+                if let Some(outer) = open_at {
+                    return Err(MikuiError::rendering(format!(
+                        "scene primitive {index}: Backdrop drawn inside an open \
+                         PushLayer span (primitive {outer}) — PushLayer/PopLayer \
+                         spans must be backdrop-free"
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(outer) = open_at {
+        return Err(MikuiError::rendering(format!(
+            "scene primitive {outer}: PushLayer has no matching PopLayer"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -4420,6 +4481,128 @@ mod tests {
             "scaling around the rect's own center must keep it centered in place — got \
              {scaled:?}"
         );
+    }
+
+    /// #533 review round 3: a flat, single `PushLayer`/.../`PopLayer` span
+    /// — the only shape any real caller in this crate ever produces — must
+    /// validate clean.
+    #[test]
+    fn validate_layer_primitives_accepts_a_flat_balanced_span() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::Quad(crate::Quad {
+                rect,
+                fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: None,
+            }),
+            crate::types::Primitive::PopLayer,
+        ];
+        assert!(validate_layer_primitives(&primitives).is_ok());
+    }
+
+    /// A scene with no `PushLayer`/`PopLayer` at all (every ordinary
+    /// enabled widget, and every disabled one without layer capability)
+    /// must also validate clean — this is the overwhelmingly common case.
+    #[test]
+    fn validate_layer_primitives_accepts_a_scene_with_no_layers_at_all() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![crate::types::Primitive::Quad(crate::Quad {
+            rect,
+            fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+            corner_radii: crate::CornerRadii::all(0.0),
+            stroke: None,
+        })];
+        assert!(validate_layer_primitives(&primitives).is_ok());
+    }
+
+    /// #533 review round 3's own repro: `push_layer`, `push_layer`, a
+    /// quad, `pop_layer`, `pop_layer` must be rejected with a descriptive
+    /// error *before* it ever reaches `Renderer::render`'s own dispatch
+    /// loop — not panic via `unreachable!` once the inner `PushLayer`
+    /// marker gets mistaken for the outer span's own first child and
+    /// passed into `draw_pass_segment`.
+    #[test]
+    fn validate_layer_primitives_rejects_nested_push_layer() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::Quad(crate::Quad {
+                rect,
+                fill: crate::Color::rgba(0.0, 0.0, 0.0, 1.0),
+                corner_radii: crate::CornerRadii::all(0.0),
+                stroke: None,
+            }),
+            crate::types::Primitive::PopLayer,
+            crate::types::Primitive::PopLayer,
+        ];
+        let err = validate_layer_primitives(&primitives)
+            .expect_err("a nested PushLayer must be rejected, not accepted");
+        assert!(
+            err.to_string().contains("nested"),
+            "error must describe the nesting violation — got {err}"
+        );
+    }
+
+    /// The review's other repro: a `Backdrop` drawn inside an open layer
+    /// span must also be rejected up front, not reach
+    /// `draw_pass_segment`'s own `Backdrop` arm (which panics the same
+    /// way for the same structural reason).
+    #[test]
+    fn validate_layer_primitives_rejects_a_backdrop_inside_a_layer_span() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![
+            crate::types::Primitive::PushLayer(crate::types::DisabledLayerMarker { rect }),
+            crate::types::Primitive::Backdrop(crate::types::Backdrop {
+                rect,
+                corner_radii: crate::CornerRadii::all(0.0),
+                blur_radius: 10.0,
+                tint: crate::Color::rgba(0.0, 0.0, 0.0, 0.0),
+            }),
+            crate::types::Primitive::PopLayer,
+        ];
+        let err = validate_layer_primitives(&primitives)
+            .expect_err("a Backdrop inside a layer span must be rejected, not accepted");
+        assert!(
+            err.to_string().contains("backdrop-free") || err.to_string().contains("Backdrop"),
+            "error must describe the backdrop-inside-layer violation — got {err}"
+        );
+    }
+
+    /// An unmatched `PushLayer` (scene ends before its own `PopLayer`) must
+    /// also be rejected, rather than panicking the `.expect()` that used
+    /// to look for one in `Renderer::render`'s own dispatch loop.
+    #[test]
+    fn validate_layer_primitives_rejects_an_unmatched_push_layer() {
+        let rect = Rect::new(
+            crate::Point::new(0.0, 0.0),
+            crate::types::Size::new(10.0, 10.0),
+        );
+        let primitives = vec![crate::types::Primitive::PushLayer(
+            crate::types::DisabledLayerMarker { rect },
+        )];
+        assert!(validate_layer_primitives(&primitives).is_err());
+    }
+
+    /// A stray `PopLayer` with nothing open must also be rejected.
+    #[test]
+    fn validate_layer_primitives_rejects_a_stray_pop_layer() {
+        let primitives = vec![crate::types::Primitive::PopLayer];
+        assert!(validate_layer_primitives(&primitives).is_err());
     }
 
     #[test]

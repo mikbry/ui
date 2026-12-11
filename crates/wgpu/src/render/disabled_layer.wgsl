@@ -50,6 +50,16 @@ struct FullscreenVsOut {
 @group(0) @binding(1) var backdrop_tex: texture_2d<f32>;
 @group(0) @binding(2) var tex_sampler: sampler;
 
+// Pipeline-overridable constant (#533 review round 3): this composite
+// pipeline is built once per `DisabledLayerCompositor`, at exactly the
+// surrounding `Renderer`'s own MSAA `sample_count` (1 or
+// `MSAA_SAMPLE_COUNT_PREF`, currently 4) — baked in at pipeline-creation
+// time via `PipelineCompilationOptions::constants`, never a per-draw
+// uniform, since it never changes after `DisabledLayerCompositor::new`.
+// `fs_composite` below uses it to turn a continuous coverage fraction into
+// a discrete, correctly-sized `sample_mask`.
+override SAMPLE_COUNT: u32 = 1u;
+
 // Oversized full-screen triangle, identical to `backdrop.wgsl`'s/
 // `present.wgsl`'s own `vs_fullscreen`/`vs_present` — the composite draw's
 // own scissor rect (set by the caller) restricts which pixels this actually
@@ -86,47 +96,92 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, cutoff);
 }
 
+struct FsCompositeOut {
+    @location(0) color: vec4<f32>,
+    @builtin(sample_mask) mask: u32,
+}
+
 @fragment
-fn fs_composite(in: FullscreenVsOut) -> @location(0) vec4<f32> {
+fn fs_composite(in: FullscreenVsOut) -> FsCompositeOut {
     let layer = textureSample(layer_tex, tex_sampler, in.uv);
 
-    // #533 review (round 2): this draw's own geometry is one oversized
+    // #533 review round 3: this draw's own geometry is one oversized
     // fullscreen triangle, scissored only to the *bounding* rect of the
     // widget's `rect` — a rounded-corner widget leaves real pixels inside
-    // that rect, at its corners, where the layer was never touched
-    // (`layer.a == 0.0`, still exactly the `TRANSPARENT` clear color no
-    // draw overwrote). Falling through below would still *replace* the
-    // live attachment there with `backdrop_lin`'s own resolved value —
-    // numerically a no-op value-wise (`enabled_lin` reduces to
-    // `backdrop_lin` when `layer.a == 0.0`, so `mixed_srgb` lands back on
-    // plain `backdrop_lin`), but this pipeline's `multisample.count` can
-    // be > 1 (matches the live MSAA attachment — see
-    // `DisabledLayerCompositor::layer_msaa_view`'s own doc), and a replace
-    // write broadcasts that ONE resolved-average value into *every* sample
-    // at the pixel, uniformly — discarding whatever per-sample variance an
-    // earlier antialiased edge at that exact pixel (another widget's own
-    // rounded corner, a card's border, anything occupying the same screen
-    // pixel as this bounding-box corner) had left behind. A later draw
-    // that blends against only *some* of those samples then computes a
-    // wrong result, because the samples it reads no longer hold what was
-    // really there. `discard` instead leaves every sample at a
-    // zero-coverage pixel exactly as this pass's own `LoadOp::Load`
-    // found it — a true per-sample no-op, not just an average-preserving
-    // one. See `disabled_layer.rs`'s own
-    // `composite_preserves_msaa_samples_at_zero_layer_coverage` for the
-    // regression this pins.
-    if (layer.a <= 0.0) {
-        discard;
+    // that rect, at its corners and along its own AA edges, where `layer.a`
+    // is zero or merely fractional (the layer's own `quad_color` coverage-
+    // based antialiasing). This pipeline's `multisample.count` can be > 1
+    // (matches the live MSAA attachment — see
+    // `DisabledLayerCompositor::layer_msaa_view`'s own doc); a plain
+    // *replace* write at such a pixel broadcasts one resolved-average
+    // value into *every* sample uniformly, discarding whatever per-sample
+    // variance an earlier antialiased edge at that exact pixel (another
+    // widget's own rounded corner, a card's border, anything occupying the
+    // same screen pixel) had left behind — round 2's fix only caught the
+    // `layer.a == 0.0` case (a plain `discard`); round 3's review found
+    // the same corruption still happens at any *fractional* `layer.a`,
+    // since the old code still replaced every sample there too.
+    //
+    // Fixed properly via `@builtin(sample_mask)`: convert the continuous
+    // coverage fraction `layer.a` into a discrete count of this pixel's
+    // `SAMPLE_COUNT` samples to actually touch (`covered`, rounded to the
+    // nearest whole sample), and write only to that many low bits of the
+    // output sample mask. The GPU leaves every *unmasked* sample's stored
+    // value in the live attachment completely untouched — the same
+    // per-sample no-op `discard` gave the all-zero case, generalized to
+    // every fractional coverage in between. See `disabled_layer.rs`'s own
+    // `composite_preserves_msaa_samples_at_partial_layer_coverage` for the
+    // regression this pins (a later overlapping draw after a partially-
+    // covered composite).
+    //
+    // `SAMPLE_COUNT == 1` (MSAA unsupported/disabled) is handled as its
+    // own case below rather than falling into the same math: with exactly
+    // one sample, there is no sub-pixel structure to preserve at all — the
+    // live attachment's one "sample" simply *is* the whole pixel — so
+    // `covered` could only ever round to 0 or 1, turning every fractional
+    // coverage into a hard on/off flicker and destroying the smooth AA
+    // blend every non-MSAA test in this module (and the embedded/browser
+    // renderer, which never runs this pipeline at all, let alone at
+    // `sample_count > 1`) already correctly relies on.
+    let backdrop_lin = textureSample(backdrop_tex, tex_sampler, in.uv).rgb;
+    var out: FsCompositeOut;
+    out.mask = 0xFFFFFFFFu;
+    if (SAMPLE_COUNT == 1u) {
+        if (layer.a <= 0.0) {
+            discard;
+        }
+        let enabled_lin = layer.rgb + backdrop_lin * (1.0 - layer.a);
+        let mixed_srgb_1x = mix(linear_to_srgb(backdrop_lin), linear_to_srgb(enabled_lin), 0.5);
+        out.color = vec4<f32>(srgb_to_linear(mixed_srgb_1x), 1.0);
+        return out;
     }
 
-    let backdrop_lin = textureSample(backdrop_tex, tex_sampler, in.uv).rgb;
+    let covered = u32(round(clamp(layer.a, 0.0, 1.0) * f32(SAMPLE_COUNT)));
+    if (covered == 0u) {
+        discard;
+    }
+    if (covered < SAMPLE_COUNT) {
+        out.mask = (1u << covered) - 1u;
+    }
 
-    // Step 1: the real "if this were enabled" appearance — the already-
-    // premultiplied layer over the real backdrop, in linear light.
-    let enabled_lin = layer.rgb + backdrop_lin * (1.0 - layer.a);
+    // Every sample this mask actually writes to is treated as if it were
+    // a sample point genuinely *inside* the layer's own shape — i.e. at
+    // full, undiluted coverage — not re-diluted by the pixel's own
+    // *average* coverage a second time (that average already decided how
+    // many samples get touched at all, via `covered` above; using it again
+    // inside the per-sample color would double-count the same partial
+    // coverage). Recovering the real, un-premultiplied "enabled" color
+    // from the resolved premultiplied average (`layer.rgb / layer.a`)
+    // relies on the same coverage/color-independence assumption every
+    // other coverage-based AA formula in this crate already makes (the
+    // edge's own color doesn't vary across the AA ramp, only its coverage
+    // does).
+    let straight_rgb = layer.rgb / max(layer.a, 0.0001);
 
-    // Step 2: the CSS `opacity: 0.5` group-opacity lerp, always direct sRGB.
-    let mixed_srgb = mix(linear_to_srgb(backdrop_lin), linear_to_srgb(enabled_lin), 0.5);
-
-    return vec4<f32>(srgb_to_linear(mixed_srgb), 1.0);
+    // The CSS `opacity: 0.5` group-opacity lerp, always direct sRGB,
+    // applied at full strength for a sample this mask marks as covered —
+    // unrelated to (and not re-multiplied by) the coverage fraction above.
+    let mixed_srgb = mix(linear_to_srgb(backdrop_lin), linear_to_srgb(straight_rgb), 0.5);
+    out.color = vec4<f32>(srgb_to_linear(mixed_srgb), 1.0);
+    return out;
 }

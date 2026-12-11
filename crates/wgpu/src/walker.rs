@@ -578,6 +578,16 @@ struct CacheKey {
     /// it after `WalkOptions::blend_space` changes would replay colors
     /// baked for the wrong renderer.
     blend_space: BlendSpace,
+    /// #533 review round 3: a cache entry built with
+    /// `WalkOptions::supports_disabled_layers == true` bakes a disabled
+    /// button's *enabled*-look colors wrapped in `PushLayer`/`PopLayer`
+    /// markers, on the assumption the renderer that walks this subtree
+    /// knows how to composite them. Reusing that entry for a caller with
+    /// the capability now `false` (or vice versa) replays markers the
+    /// embedded/web renderer silently ignores — painting a disabled button
+    /// at full, undimmed strength instead of falling back to the
+    /// CPU-dimmed primitives the `false` path would have produced fresh.
+    supports_disabled_layers: bool,
 }
 
 /// One cached subtree: the exact context it was built under (`CacheKey`)
@@ -1722,6 +1732,7 @@ fn walk_node_or_cached(
         foreground: ctx.current_foreground,
         background: ctx.current_background,
         blend_space: ctx.blend_space,
+        supports_disabled_layers: ctx.supports_disabled_layers,
     };
 
     if let Some(entry) = cache.entries.get(&node.id) {
@@ -9110,6 +9121,100 @@ mod tests {
             thumb_x(&out_10, &theme) > x_0,
             "a second cached walk after set_value(10.0) must repaint the \
              thumb at the new position, not replay a stale frame"
+        );
+    }
+
+    /// #533 review round 3: `CacheKey` must key on
+    /// `WalkOptions::supports_disabled_layers`, the same way it already
+    /// keys on `blend_space` (#506 review round 10) — a cache entry built
+    /// with the capability on bakes a disabled button's *enabled*-look
+    /// colors wrapped in `PushLayer`/`PopLayer` markers; reusing that entry
+    /// for a caller whose capability is now off replays markers the
+    /// embedded/web renderer silently ignores, painting the button at full
+    /// strength instead of the CPU-dimmed primitives a fresh walk would
+    /// produce. Walks an unchanged tree first with the capability on, then
+    /// again (same cache, same `rect`/`blend_space`/colors — only the
+    /// capability flips) with it off, and asserts the second walk's scene
+    /// matches a *fresh*, uncached walk under the same `false` options —
+    /// not a stale `PushLayer`-wrapped replay.
+    #[test]
+    fn walk_app_tree_cached_repaints_without_layer_markers_after_the_capability_drops() {
+        let disabled = CoreMikui::new().child(
+            Button::new("Save")
+                .variant(ButtonVariant::Primary)
+                .on_press(|| {})
+                .disabled(true),
+        );
+        let registry = WgpuRendererRegistry::with_defaults();
+        let text_system = BitmapTextSystem::new();
+        let mut cache = WalkCache::new();
+        let scroll_offsets = HashMap::new();
+        let base_options = WalkOptions {
+            viewport: Size::new(800.0, 600.0),
+            theme: WgpuTheme::default(),
+            text_system: &text_system,
+            slug_font_id: None,
+            slug_font_id_bold: None,
+            slug_font_id_medium: None,
+            caret_visible: true,
+            focus_ring_fade_delta: 1.0,
+            scroll_offsets: &scroll_offsets,
+            hovered_node: None,
+            armed_node: None,
+            focused_node: None,
+            root_backdrop: None,
+            blend_space: BlendSpace::Linear,
+            supports_disabled_layers: true,
+        };
+
+        let (out_layered, _) =
+            walk_app_tree_cached(disabled.tree(), &registry, &base_options, &mut cache)
+                .expect("walk with capability on");
+        assert!(
+            out_layered
+                .scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::PushLayer(_))),
+            "sanity: the first walk must actually cache a layered entry"
+        );
+
+        let options_unlayered = WalkOptions {
+            supports_disabled_layers: false,
+            ..base_options
+        };
+        let (out_cached, _) =
+            walk_app_tree_cached(disabled.tree(), &registry, &options_unlayered, &mut cache)
+                .expect("walk with capability off, same cache");
+
+        assert!(
+            !out_cached
+                .scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::PushLayer(_) | Primitive::PopLayer)),
+            "a cache entry built with the capability on must not be replayed \
+             once it's off — got {:?}",
+            out_cached.scene.primitives
+        );
+
+        let out_fresh = walk_app_tree(disabled.tree(), &registry, &options_unlayered)
+            .expect("fresh uncached walk with capability off");
+        let quad_fill = |out: &WalkOutput| {
+            out.scene
+                .primitives
+                .iter()
+                .find_map(|p| match p {
+                    Primitive::Quad(q) => Some(q.fill),
+                    _ => None,
+                })
+                .expect("disabled button must paint a quad")
+        };
+        assert_eq!(
+            quad_fill(&out_cached),
+            quad_fill(&out_fresh),
+            "the second (capability-off) cached walk must match a fresh \
+             uncached walk under the same options, not a stale layered one"
         );
     }
 

@@ -159,6 +159,23 @@ pub struct Backdrop {
 /// at their enabled look, with no dimming applied — callers must not push
 /// this pair for a scene an `EmbeddedRenderer`-backed host will draw; see
 /// `crate::walker::WalkOptions::supports_disabled_layers`.
+///
+/// **Flat and backdrop-free, by contract** (#533 review round 3): a
+/// `PushLayer`/`PopLayer` span must never contain another `PushLayer`
+/// (no nesting), and must never contain a [`Primitive::Backdrop`] — both
+/// of `render::Renderer::render`'s own composite passes (the real backdrop
+/// blur, and this layer's own) need to simultaneously *sample* and
+/// *write* `self.intermediate_view`, so neither can run while the other's
+/// own pass is still open, and the dispatch loop that splits `lane_draws`
+/// at every such boundary assumes exactly one, un-nested span at a time.
+/// Every caller in this crate (`walker::render_button` is the only one
+/// today) only ever wraps one flat, backdrop-free `Quad`/`Text` pair, so
+/// this is never a real limitation for an actual disabled widget's own
+/// chrome — but `Scene::push_layer`/`pop_layer` are public API, so
+/// `Renderer::render` validates this contract up front
+/// (`validate_layer_primitives`) and returns `MikuiError::rendering`
+/// instead of reaching the dispatch loop's own `unreachable!` panics on a
+/// scene that violates it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DisabledLayerMarker {
     /// The layer's own bounding rect, logical-pixel scene space like every
