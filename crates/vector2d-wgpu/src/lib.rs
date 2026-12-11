@@ -159,6 +159,27 @@ pub struct PlacedSlugGlyph {
     /// opt out unambiguously — never default to a small value, which would
     /// silently enable snapping and desync a fixture's expected geometry.
     pub cap_height_px: f32,
+    /// #261 follow-up scope item 1: set by the Slug lane's own
+    /// `place_slug_run` when this glyph's run requested
+    /// `mikui_text::HintingMode::Full`. `Full` grid-fits x the same way
+    /// every other non-`Light` mode grid-fits y, but that grid-fit is
+    /// meaningless unless the *pen x position* it's relative to also lands
+    /// on the physical pixel grid — exactly the same reasoning
+    /// `cap_height_px`'s own `oy` snap above already applies to y. Every
+    /// producer that isn't a `Full`-hinted glyph passes `false`.
+    pub snap_pen_x: bool,
+    /// #261 review follow-up (P2): set by `place_slug_run` whenever this
+    /// glyph's run requested any hinting mode other than
+    /// `mikui_text::HintingMode::None`. The `cap_height_px`-gated `oy` snap
+    /// above exists for small *unhinted* UI text, and was never meant to be
+    /// the only way a hinted run's baseline reaches the physical pixel
+    /// grid — a hinted glyph's grid-fitted edges are only meaningful
+    /// relative to a baseline that itself lands on a device pixel,
+    /// regardless of the run's font size (grid-fitting a 16px-and-above
+    /// stem against a fractional baseline defeats the hint exactly as much
+    /// as leaving the stem itself unsnapped would). Every producer that
+    /// isn't a hinted text glyph passes `false`.
+    pub snap_baseline: bool,
     /// Clockwise-positive rotation, radians, about `origin_px` — applied by
     /// `pack`/`vs_slug` *on top of* the `scale_px_per_unit` placement (#267).
     /// `0.0` for every producer with no such concept, which is the
@@ -256,6 +277,8 @@ fn encode_fill(placed: &PlacedVectorPath) -> Option<PlacedSlugGlyph> {
         // Arbitrary path fills have no cap-height concept; opt out of the
         // Phase 3 small-text baseline snap.
         cap_height_px: f32::INFINITY,
+        snap_pen_x: false,
+        snap_baseline: false,
         // #267: a fill's own rotation already lives in `placed.path.transform`
         // (honoured by `encode_vector_path` above, into the glyph geometry
         // itself) — see `PlacedSlugGlyph::rotation`'s doc.
@@ -275,6 +298,8 @@ fn encode_stroke(placed: &PlacedStroke) -> Option<PlacedSlugGlyph> {
         color: placed.color,
         // Stroked outlines have no cap-height concept either; opt out.
         cap_height_px: f32::INFINITY,
+        snap_pen_x: false,
+        snap_baseline: false,
         // #267: same reasoning as `encode_fill` — the centreline's
         // rotation already lives in `placed.path.transform`, carried onto
         // the expanded outline by `stroke_to_fill` before encoding.
@@ -445,15 +470,40 @@ pub(crate) fn pack(glyphs: &[PlacedSlugGlyph], device_pixel_ratio: f32) -> Packe
         // fresh here (not cached from scene-construction time) so a DPI
         // change is reflected on the very next frame with no separate
         // invalidation path. `placed.origin_px` itself is never mutated.
+        // #261 review follow-up (P2): a hinted run snaps unconditionally
+        // too, via its own `snap_baseline` — not gated on size at all, since
+        // hinting applies at every size now — see
+        // `PlacedSlugGlyph::snap_baseline`'s own doc.
         //
-        // #267: skipped under rotation — snapping only one axis (`oy`) of a
-        // baseline that is no longer screen-axis-aligned would visibly jitter
-        // the glyph off the line the rest of its (unsnapped) rotated run sits
-        // on, which is worse than the sub-pixel blur the snap exists to avoid.
-        let oy = if placed.rotation == 0.0 && placed.cap_height_px < SMALL_TEXT_CAP_HEIGHT_PX {
+        // #267: skipped under rotation either way — snapping only one axis
+        // (`oy`) of a baseline that is no longer screen-axis-aligned would
+        // visibly jitter the glyph off the line the rest of its (unsnapped)
+        // rotated run sits on, which is worse than the sub-pixel blur the
+        // snap exists to avoid.
+        let oy = if placed.rotation == 0.0
+            && (placed.cap_height_px < SMALL_TEXT_CAP_HEIGHT_PX || placed.snap_baseline)
+        {
             snap_to_physical_pixel(oy, device_pixel_ratio)
         } else {
             oy
+        };
+        // #261 follow-up scope item 1: `HintingMode::Full`'s own x-axis
+        // grid-fit (`place_slug_run` sets `snap_pen_x` exactly when the
+        // run requested `Full`) is only meaningful relative to a pen x
+        // that itself lands on the physical pixel grid — unlike `oy`'s own
+        // snap above, this isn't gated on `cap_height_px`/small text at
+        // all: `Full` is already opt-in per run, and every stem it
+        // grid-fits in x matters at the same sizes `Normal`'s own y-axis
+        // grid-fit already matters at, not only below
+        // `SMALL_TEXT_CAP_HEIGHT_PX`.
+        //
+        // #267: skipped under rotation too, for the same reason as `oy`
+        // above — a rotated run's pen x is no longer the screen x axis, so
+        // snapping it alone would jitter the glyph off its own rotated line.
+        let ox = if placed.rotation == 0.0 && placed.snap_pen_x {
+            snap_to_physical_pixel(ox, device_pixel_ratio)
+        } else {
+            ox
         };
         let dilation = half_pixel_dilation_units(scale, device_pixel_ratio);
         // Dilated font-unit corners, *before* rotation — matches the
@@ -1016,6 +1066,8 @@ mod tests {
             // Opts out of the Phase 3 small-text snap — these pre-Phase-3
             // tests assert exact, unsnapped geometry.
             cap_height_px: f32::INFINITY,
+            snap_pen_x: false,
+            snap_baseline: false,
             rotation: 0.0,
         }
     }
@@ -1203,6 +1255,8 @@ mod tests {
             scale_px_per_unit: 0.5,
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px,
+            snap_pen_x: false,
+            snap_baseline: false,
             rotation: 0.0,
         }
     }
@@ -1247,6 +1301,105 @@ mod tests {
             200.3 - 0.0 * scale + dilation_px,
             "16px text (== threshold) must pass through unsnapped"
         );
+    }
+
+    /// #261 follow-up scope item 1: `HintingMode::Full`'s own x-axis
+    /// grid-fit is only meaningful if the pen x it's relative to also lands
+    /// on the *physical* pixel grid — `snap_pen_x` is the flag
+    /// `place_slug_run` sets exactly when a run requested `Full`, and
+    /// `pack` must honor it the same way it already honors `cap_height_px`
+    /// for `oy`, at any `device_pixel_ratio`, not just at 1x.
+    #[test]
+    fn pack_snaps_pen_x_when_snap_pen_x_is_set() {
+        let blob = triangle_blob();
+        let p = PlacedSlugGlyph {
+            blob,
+            origin_px: [10.3, 200.0],
+            scale_px_per_unit: 0.5,
+            color: [1.0, 1.0, 1.0, 1.0],
+            cap_height_px: f32::INFINITY,
+            snap_pen_x: true,
+            snap_baseline: false,
+            rotation: 0.0,
+        };
+        let packed = pack(std::slice::from_ref(&p), 2.0);
+        let scale = p.scale_px_per_unit;
+        let dilation_px = half_pixel_dilation_units(scale, 2.0) * scale;
+        let g = packed.glyphs[0];
+        // bounds.x_min is 0.0 (triangle_blob's own fixture bounds), so
+        // quad_min[0] = snapped_ox + (0.0 - dilation)*scale.
+        let snapped_ox = g.quad_min[0] + dilation_px;
+        assert_ne!(
+            snapped_ox, 10.3,
+            "snap_pen_x must actually move the fractional pen x"
+        );
+        let physical = snapped_ox * 2.0;
+        assert!(
+            (physical - physical.round()).abs() < 1e-4,
+            "snap_pen_x must land exactly on the 2x physical pixel grid, got {physical}"
+        );
+    }
+
+    /// The mirror of the test above: `snap_pen_x: false` (every non-`Full`
+    /// run) must leave the fractional pen x completely untouched, at any
+    /// `device_pixel_ratio` — `Full` opting in must never affect any other
+    /// mode's own placement.
+    #[test]
+    fn pack_leaves_pen_x_untouched_when_snap_pen_x_is_unset() {
+        let blob = triangle_blob();
+        let p = PlacedSlugGlyph {
+            blob,
+            origin_px: [10.3, 200.0],
+            scale_px_per_unit: 0.5,
+            color: [1.0, 1.0, 1.0, 1.0],
+            cap_height_px: f32::INFINITY,
+            snap_pen_x: false,
+            snap_baseline: false,
+            rotation: 0.0,
+        };
+        let packed = pack(std::slice::from_ref(&p), 2.0);
+        let scale = p.scale_px_per_unit;
+        let dilation_px = half_pixel_dilation_units(scale, 2.0) * scale;
+        let g = packed.glyphs[0];
+        let ox = g.quad_min[0] + dilation_px;
+        assert_eq!(ox, 10.3, "snap_pen_x: false must leave pen x unsnapped");
+    }
+
+    /// #261 review follow-up (P2): `snap_baseline` must snap the baseline
+    /// at a cap height *at or above* `SMALL_TEXT_CAP_HEIGHT_PX` too — the
+    /// whole point of the flag is that a hinted run's own baseline snap no
+    /// longer depends on `cap_height_px`/text size at all, mirroring
+    /// `snap_pen_x` never depending on it either. Also exercised at 2x DPR,
+    /// the same way `pack_snaps_pen_x_when_snap_pen_x_is_set` is, so the
+    /// fresh-every-call derivation this whole mechanism relies on is
+    /// checked for `oy` too, not just `ox`.
+    #[test]
+    fn pack_snaps_baseline_at_or_above_cap_height_threshold_when_snap_baseline_is_set() {
+        let blob = triangle_blob();
+        let p = PlacedSlugGlyph {
+            blob,
+            origin_px: [10.0, 200.3],
+            scale_px_per_unit: 0.5,
+            color: [1.0, 1.0, 1.0, 1.0],
+            cap_height_px: 16.0,
+            snap_pen_x: false,
+            snap_baseline: true,
+            rotation: 0.0,
+        };
+        for dpr in [1.0, 2.0] {
+            let packed = pack(std::slice::from_ref(&p), dpr);
+            let scale = p.scale_px_per_unit;
+            let dilation_px = half_pixel_dilation_units(scale, dpr) * scale;
+            let g = packed.glyphs[0];
+            let snapped_oy = g.quad_max[1] - dilation_px;
+            let physical = snapped_oy * dpr;
+            assert!(
+                (physical - physical.round()).abs() < 1e-4,
+                "snap_baseline must land exactly on the {dpr}x physical pixel \
+                 grid even at cap_height_px 16.0 (>= SMALL_TEXT_CAP_HEIGHT_PX), \
+                 got {physical}"
+            );
+        }
     }
 
     #[test]

@@ -183,6 +183,13 @@ pub struct SfntFace {
     /// all of them per OpenType accumulation/override rules, not just the
     /// first.
     kern: Vec<KernSubtable>,
+    /// Lazily computed cross-glyph alignment zones (#261 follow-up scope
+    /// item 3), used by [`crate::hinting::HintingMode::Autohint`]. `Arc`
+    /// (rather than a bare `OnceLock`) so a cheap `Clone` of this face —
+    /// this type's whole design, per its own doc above — shares one
+    /// computation instead of silently losing the cache. See
+    /// [`SfntFace::blue_zones`].
+    blue_zones: Arc<std::sync::OnceLock<crate::hinting::BlueZones>>,
 }
 
 /// Resolved horizontal/vertical line metrics for the face, in font units.
@@ -282,6 +289,7 @@ impl SfntFace {
             weight_class,
             italic,
             kern,
+            blue_zones: Arc::new(std::sync::OnceLock::new()),
         })
     }
 
@@ -550,6 +558,15 @@ impl SfntFace {
     /// Font design units per em.
     pub fn units_per_em(&self) -> u16 {
         self.units_per_em
+    }
+
+    /// This face's cross-glyph alignment zones (#261 follow-up scope item 3),
+    /// computed once on first use from a fixed reference-glyph set (see
+    /// [`crate::hinting::compute_blue_zones`]) and cached for the lifetime of
+    /// every clone of this face (see the field's own doc).
+    pub fn blue_zones(&self) -> &crate::hinting::BlueZones {
+        self.blue_zones
+            .get_or_init(|| crate::hinting::compute_blue_zones(self))
     }
 
     /// Number of glyphs in the face (`maxp.numGlyphs`).
@@ -943,7 +960,11 @@ fn emit_contour(out: &mut Vec<OutlineCommand>, xs: &[i32], ys: &[i32], flags: &[
 /// Axis-aligned bounds over every on- and off-curve point an outline emits.
 /// Control points are included so the bounds enclose the curve's control hull,
 /// matching the convention an outline rasterizer reports.
-fn bounds_of(commands: &[OutlineCommand]) -> OutlineBounds {
+///
+/// `pub(crate)` so [`crate::hinting`] can recompute bounds for a grid-fit
+/// outline using the exact same convention `apply_transform` already uses
+/// for a transformed one, instead of duplicating this scan.
+pub(crate) fn bounds_of(commands: &[OutlineCommand]) -> OutlineBounds {
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;

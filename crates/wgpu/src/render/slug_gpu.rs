@@ -110,6 +110,8 @@ fn placed_square(color: [f32; 4]) -> PlacedSlugGlyph {
         // Hand-authored fixture, not text — opts out of the Phase 3
         // small-text baseline snap.
         cap_height_px: f32::INFINITY,
+        snap_pen_x: false,
+        snap_baseline: false,
         rotation: 0.0,
     }
 }
@@ -551,6 +553,8 @@ fn render_small_text_at(
         scale_px_per_unit: 0.5,
         color: [0.0, 1.0, 0.0, 1.0],
         cap_height_px: 12.0,
+        snap_pen_x: false,
+        snap_baseline: false,
         rotation: 0.0,
     };
     let prepared = adapter.prepare(

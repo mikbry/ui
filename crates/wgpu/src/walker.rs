@@ -4831,6 +4831,8 @@ mod tests {
             Some(font_id),
             None,
             None,
+            HintingMode::None,
+            1.0,
             &text_system,
             &mut cache,
         );
@@ -4962,6 +4964,8 @@ mod tests {
             None,
             Some(bold_font_id),
             None,
+            HintingMode::None,
+            1.0,
             &text_system,
             &mut cache,
         );
@@ -5143,6 +5147,8 @@ mod tests {
             Some(font_id),
             None,
             None,
+            mikui_text::HintingMode::None,
+            1.0,
             &text_system,
             &mut cache,
         );

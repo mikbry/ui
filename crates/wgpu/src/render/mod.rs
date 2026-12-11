@@ -101,7 +101,7 @@ use mikui_text::TextSystem;
 // equivalents through `mikui_web::canvas` (#374) instead of through this
 // native-only `Renderer` type.
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
-use mikui_text::FontId;
+use mikui_text::{FontId, HintingMode};
 #[cfg(all(not(target_arch = "wasm32"), feature = "slug"))]
 use mikui_vector2d::{SlugBlobCache, SlugConfig};
 // Cross-platform: `PathPaint`/`PlacedSlugGlyph`/`AdapterPlacedStroke`/
@@ -832,6 +832,12 @@ pub struct Renderer {
     /// own `slug_font_id_medium` field.
     #[cfg(feature = "slug")]
     slug_font_id_medium: Option<FontId>,
+    /// Grid-fitting mode component text is laid out under on the Slug lane
+    /// (#261). Set via [`Renderer::set_slug_hinting`]; `HintingMode::None`
+    /// by default, so hinting stays opt-in and every caller that never
+    /// touches this field keeps the exact pre-#261 render output.
+    #[cfg(feature = "slug")]
+    slug_hinting: HintingMode,
     /// Persistent Slug blob cache backing #171 Part B.2's component call site
     /// ([`crate::slug_text::expand_slug_text`]). Held across frames so a warm
     /// cache never re-decodes or re-encodes an already-seen glyph (#171
@@ -1031,6 +1037,8 @@ impl Renderer {
             #[cfg(feature = "slug")]
             slug_font_id_medium: None,
             #[cfg(feature = "slug")]
+            slug_hinting: HintingMode::None,
+            #[cfg(feature = "slug")]
             slug_text_cache: SlugBlobCache::new(SlugConfig::new(16, 16, 1)),
         })
     }
@@ -1071,6 +1079,15 @@ impl Renderer {
     #[cfg(feature = "slug")]
     pub fn set_slug_font_medium(&mut self, font_id: Option<FontId>) {
         self.slug_font_id_medium = font_id;
+    }
+
+    /// Select the grid-fitting mode component text is laid out under on the
+    /// Slug lane (#261). `HintingMode::None` (the default) keeps every
+    /// existing caller's render output byte-identical; a caller that opts
+    /// into `Light` gets grid-fit glyph outlines for every subsequent frame.
+    #[cfg(feature = "slug")]
+    pub fn set_slug_hinting(&mut self, hinting: HintingMode) {
+        self.slug_hinting = hinting;
     }
 
     /// Effective MSAA sample count picked at adapter probe time. `1` when
@@ -1258,6 +1275,24 @@ impl Renderer {
         // mirrors `EmbeddedRenderer`'s own #441 review follow-up: a
         // bold/medium-only configuration (no regular face registered) must
         // still expand through Slug for the weight it does have.
+        //
+        // The frame's physical-pixels-per-logical-pixel ratio, derived from
+        // the physical surface config vs. the logical scene viewport (#97,
+        // ADR 0006) rather than threading `winit::Window::scale_factor`
+        // through — both describe the same ratio, and this stays entirely
+        // local to the render call. Computed fresh every frame (not cached
+        // from scene-construction time), so both the Slug dilation/baseline
+        // snap (#157 Phase 2/3) and the bitmap device-pixel snap (#157
+        // Phase 4 variant B) self-correct on a DPI change with no separate
+        // invalidation path. Sub-pixel snap/dilation only, not clip
+        // placement, so staying on one shared (width-derived) scalar here
+        // is fine — see `device_pixel_ratio_y`, just below, for the one
+        // call site (the clip scissor's own conversion) where reusing
+        // this across axes is not fine. Hoisted above `expand_slug_text`
+        // (#261 follow-up scope item 4): that call needs this same value
+        // for its own hinting key, computed fresh every frame exactly like
+        // every other per-frame use below.
+        let device_pixel_ratio = self.config.width as f32 / scene.viewport.width.max(1.0);
         #[cfg(feature = "slug")]
         let expanded_primitives = (self.slug_font_id.is_some()
             || self.slug_font_id_bold.is_some()
@@ -1268,6 +1303,8 @@ impl Renderer {
                 self.slug_font_id,
                 self.slug_font_id_bold,
                 self.slug_font_id_medium,
+                self.slug_hinting,
+                device_pixel_ratio,
                 text_system,
                 &mut self.slug_text_cache,
             )
@@ -1281,20 +1318,6 @@ impl Renderer {
         let commands = build_render_commands(primitives, classify_primitive);
         let mut lane_draws: Vec<LaneDraw> = Vec::new();
 
-        // The frame's physical-pixels-per-logical-pixel ratio, derived from
-        // the physical surface config vs. the logical scene viewport (#97,
-        // ADR 0006) rather than threading `winit::Window::scale_factor`
-        // through — both describe the same ratio, and this stays entirely
-        // local to the render call. Computed fresh every frame (not cached
-        // from scene-construction time), so both the Slug dilation/baseline
-        // snap (#157 Phase 2/3) and the bitmap device-pixel snap (#157
-        // Phase 4 variant B) self-correct on a DPI change with no separate
-        // invalidation path. Sub-pixel snap/dilation only, not clip
-        // placement, so staying on one shared (width-derived) scalar here
-        // is fine — see `device_pixel_ratio_y`, just below, for the one
-        // call site (the clip scissor's own conversion) where reusing
-        // this across axes is not fine.
-        let device_pixel_ratio = self.config.width as f32 / scene.viewport.width.max(1.0);
         // The clip scissor's own y-axis ratio (#374 review follow-up
         // round 3) — computed the same way as `device_pixel_ratio` above,
         // just against the height axis, rather than reusing that one. See
@@ -2360,8 +2383,14 @@ fn scene_slug_glyphs(
 /// `pack`/`vs_slug` can still overflow toward `inf`/`NaN` before the result
 /// ever reaches a meaningful coverage test, and visually a sub-this-scale
 /// shape is indistinguishable from invisible anyway.
+///
+/// `pub(crate)` so `slug_text::expand_slug_text` can reuse the exact same
+/// threshold when deciding whether an ancestor `PushTransform`'s own
+/// collapsed-toward-zero scale is even worth folding into a hint key — see
+/// that threading's own doc for why a *literal* zero would otherwise reach
+/// `hint_outline` as a `scale_px_per_unit` of `0.0`.
 #[cfg(feature = "slug")]
-const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
+pub(crate) const MIN_VISIBLE_SCALE_PX_PER_UNIT: f32 = 1e-4;
 
 /// Collect the [`crate::types::PlacedVectorPath`]s carried by a primitive
 /// slice, in order (#139). This is the scene-level seam between the renderer
@@ -3343,6 +3372,8 @@ mod tests {
             scale_px_per_unit: 1.0,
             color,
             cap_height_px: f32::INFINITY,
+            snap_pen_x: false,
+            snap_baseline: false,
             rotation: 0.0,
         };
         let g0 = make([1.0, 0.0, 0.0, 1.0]);
@@ -3399,6 +3430,8 @@ mod tests {
             scale_px_per_unit: 1.0,
             color: [1.0, 0.0, 0.0, 0.8],
             cap_height_px: f32::INFINITY,
+            snap_pen_x: false,
+            snap_baseline: false,
             rotation: 0.0,
         };
         let prims = vec![crate::Primitive::SlugGlyph(glyph)];
@@ -3717,6 +3750,8 @@ mod tests {
             scale_px_per_unit: 3.0,
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px: f32::INFINITY,
+            snap_pen_x: false,
+            snap_baseline: false,
             rotation: 0.0,
         };
         let prims = vec![crate::Primitive::SlugGlyph(glyph.clone())];
@@ -3798,6 +3833,8 @@ mod tests {
             scale_px_per_unit: 1.0,
             color: [1.0, 1.0, 1.0, 1.0],
             cap_height_px: f32::INFINITY,
+            snap_pen_x: false,
+            snap_baseline: false,
             rotation: 0.0,
         };
         let prims = vec![crate::Primitive::SlugGlyph(glyph)];
