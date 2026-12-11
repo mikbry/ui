@@ -1098,7 +1098,7 @@ jobs:
           # adapter failure on this runner prints its own diagnostic
           # (webgpu-smoke.mjs's `dumpDom` only surfaces this stderr after
           # every retry budget is exhausted, so a normal pass stays quiet).
-          CHROME_EXTRA_ARGS: --no-sandbox --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --enable-logging=stderr --v=1
+          CHROME_EXTRA_ARGS: --no-sandbox --disable-dev-shm-usage --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --enable-unsafe-webgpu --enable-logging=stderr --v=1
         run: node examples/shadcn-parity/webgpu-smoke.mjs
 
   test-doc:
