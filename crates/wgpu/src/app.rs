@@ -509,6 +509,28 @@ pub struct WgpuApp {
     /// caret would never actually repaint on a toggle.
     #[cfg(not(target_arch = "wasm32"))]
     caret_blink_redraw_pending: bool,
+    /// Shared flag a clipboard cut/paste callback sets once its mutation
+    /// actually applies (#459 review follow-up). `PlatformHost::
+    /// copy_to_clipboard_then`/`paste_from_clipboard` are callback-based
+    /// specifically because a host is allowed to defer completion
+    /// arbitrarily (`PlatformHost`'s own doc) — the callback closures
+    /// `try_clipboard_shortcut` builds can only close over a cloned
+    /// `Rc<RefCell<Mikui>>`, never `&mut WgpuApp` itself (same reason
+    /// [`apply_clipboard_paste_to_core`] is a free function, not a method —
+    /// see that function's own doc), so a callback firing after
+    /// `try_clipboard_shortcut` has already returned has no way to touch
+    /// `self.caret_blink_anchor` directly. This `Rc<Cell<bool>>` is the
+    /// seam: every cut/paste callback sets it `true` on a successful
+    /// mutation, and [`WgpuApp::drain_pending_caret_blink_restart`] is the
+    /// *only* reader — called once right after dispatch (covers a host
+    /// that completes synchronously, true of every native host this crate
+    /// ships today) and again on every subsequent
+    /// `on_about_to_wait_tick` (covers one that genuinely defers, even by
+    /// a single tick) — so the restart fires exactly once however late the
+    /// callback actually runs, rather than only when it happens to run
+    /// before the dispatching call returns.
+    #[cfg(not(target_arch = "wasm32"))]
+    caret_blink_restart_pending: Rc<Cell<bool>>,
     /// Anchor instant for the text-field focus-ring color fade (#457, the
     /// second real consumer #425's own Scope section deferred): `Some(now)`
     /// from the moment a field *gains* focus, cleared back to `None` by
@@ -759,6 +781,8 @@ impl WgpuApp {
             caret_blink_last_visible: None,
             #[cfg(not(target_arch = "wasm32"))]
             caret_blink_redraw_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            caret_blink_restart_pending: Rc::new(Cell::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             focus_ring_fade_anchor: None,
         }
@@ -3107,6 +3131,37 @@ impl WgpuApp {
         self.caret_blink_last_visible = None;
     }
 
+    /// Drains [`WgpuApp::caret_blink_restart_pending`] (#459 review
+    /// follow-up): if a clipboard cut/paste callback set it since the
+    /// last drain, clears it back to `false` and restarts the blink;
+    /// otherwise a no-op. Returns whether it actually restarted, so a
+    /// caller that also needs to request a redraw (`on_about_to_wait_tick`)
+    /// knows to do so.
+    ///
+    /// Called from two places so the restart fires exactly once however
+    /// late the callback actually runs: right after
+    /// `try_clipboard_shortcut` dispatches the cut/paste (covers a host
+    /// whose callback already fired by the time the dispatching call
+    /// returns — true of every native `PlatformHost` this crate ships
+    /// today), and again on every subsequent `on_about_to_wait_tick`
+    /// (covers a host that genuinely defers completion, even by a single
+    /// tick — `PlatformHost`'s own doc explicitly permits this, and a
+    /// one-shot check immediately after dispatch alone would silently
+    /// miss it, the exact gap this method closes). `Cell::replace` reads
+    /// and clears in one step so a callback firing concurrently with a
+    /// drain (not possible single-threaded today, but cheap to get right)
+    /// can never have its `true` silently dropped between a read and a
+    /// separate clear.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn drain_pending_caret_blink_restart(&mut self) -> bool {
+        if self.caret_blink_restart_pending.replace(false) {
+            self.restart_caret_blink();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Decide and apply the click-to-focus/blur consequence of a mouse
     /// release (#312). `clicked` is whatever `NodeId` the press-to-arm
     /// gesture resolved to (`None` on a miss). Focuses `clicked` if it
@@ -3817,15 +3872,19 @@ impl WgpuApp {
     /// (`PlatformHost`'s own doc explains why: a web host's real
     /// clipboard read is `Promise`-based) — the callback here closes only
     /// over a cloned `Rc<RefCell<mikui_core::components::Mikui>>`, a
-    /// snapshot of the focused field taken before the call, and a shared
-    /// dirty flag, never `self`, so it stays valid whether the host
-    /// invokes it immediately (true of every `PlatformHost` this crate
-    /// ships) or later. A later-firing callback would still correctly
-    /// mutate the tree — but only if the focused field still matches
-    /// that snapshot exactly ([`apply_clipboard_paste_to_core`]'s own
-    /// doc; review follow-up on #447) — just without this call
-    /// triggering *this* frame's redraw, a documented limitation, not a
-    /// silent gap, since no async native host exists yet to hit it.
+    /// snapshot of the focused field taken before the call, a shared
+    /// dirty flag, and a clone of [`WgpuApp::caret_blink_restart_pending`]
+    /// — never `self` itself, so it stays valid whether the host invokes
+    /// it immediately (true of every `PlatformHost` this crate ships) or
+    /// later. A later-firing callback still correctly mutates the tree —
+    /// but only if the focused field still matches that snapshot exactly
+    /// ([`apply_clipboard_paste_to_core`]'s own doc; review follow-up on
+    /// #447) — and, as of #459's review follow-up, still gets its redraw
+    /// and caret-blink restart too: it can't call `self.restart_caret_blink()`
+    /// directly, so it only sets the shared flag, but
+    /// [`WgpuApp::drain_pending_caret_blink_restart`] drains that flag
+    /// and requests a redraw again on every subsequent
+    /// `on_about_to_wait_tick`, not only right after this call returns.
     ///
     /// Returns `None` — same as "not intercepted, fall through" — when no
     /// `platform_host` is configured at all (review follow-up on #447):
@@ -3872,6 +3931,13 @@ impl WgpuApp {
             let core = Rc::clone(core);
             let dirty = Rc::new(Cell::new(false));
             let dirty_flag = Rc::clone(&dirty);
+            // #459 review follow-up: a *separate* handle on the same
+            // shared flag `drain_pending_caret_blink_restart` reads —
+            // `dirty`/`dirty_flag` above exist only to compute this
+            // call's own `Some(bool)` return and die with this stack
+            // frame, so they can't carry a genuinely deferred callback's
+            // result anywhere; this one outlives the call via `self`.
+            let blink_pending = Rc::clone(&self.caret_blink_restart_pending);
             platform_host.copy_to_clipboard_then(
                 &text,
                 Box::new(move |result| {
@@ -3879,21 +3945,20 @@ impl WgpuApp {
                         && delete_focused_text_field_selection_if_unchanged(&core, &snapshot)
                     {
                         dirty_flag.set(true);
+                        blink_pending.set(true);
                     }
                 }),
             );
-            // #459: the callback above has already run by this point for
-            // every native `PlatformHost` this crate ships (all
-            // synchronous today — see `copy_to_clipboard_then`'s own
-            // doc), so `dirty.get()` already reflects whether the delete
-            // actually happened; restart the blink right alongside the
-            // `mutated`-gated rebuild/redraw this return value drives at
-            // the call site. A host that genuinely defers the callback
-            // would miss this restart the same documented way it already
-            // misses the redraw — not a new gap this introduces.
-            if dirty.get() {
-                self.restart_caret_blink();
-            }
+            // #459: drains `blink_pending` right now in case the callback
+            // above already ran synchronously (true of every native
+            // `PlatformHost` this crate ships today) — restarting the
+            // blink immediately rather than waiting for the next tick.
+            // A host that genuinely defers completion (`PlatformHost`'s
+            // own doc explicitly permits this) still gets the restart:
+            // `on_about_to_wait_tick` drains the same flag on every
+            // subsequent tick, so a callback firing even a tick later
+            // than this call is never silently missed.
+            self.drain_pending_caret_blink_restart();
             Some(dirty.get())
         } else if ch.eq_ignore_ascii_case("v") {
             // #447 review regression: captured here, before the
@@ -3906,20 +3971,20 @@ impl WgpuApp {
             let core = Rc::clone(core);
             let dirty = Rc::new(Cell::new(false));
             let dirty_flag = Rc::clone(&dirty);
+            let blink_pending = Rc::clone(&self.caret_blink_restart_pending);
             platform_host.paste_from_clipboard(Box::new(move |result| {
                 if let Ok(text) = result {
                     if apply_clipboard_paste_to_core(&core, &snapshot, &text) {
                         dirty_flag.set(true);
+                        blink_pending.set(true);
                     }
                 }
             }));
-            // #459: same reasoning as the Ctrl/Cmd+X arm above — every
-            // native host fires this callback synchronously today, so
-            // `dirty.get()` here already reflects whether the paste
-            // actually applied.
-            if dirty.get() {
-                self.restart_caret_blink();
-            }
+            // #459: same reasoning as the Ctrl/Cmd+X arm above — drains
+            // `blink_pending` now for a synchronous host, and
+            // `on_about_to_wait_tick` drains the same flag again on every
+            // later tick for one that genuinely defers.
+            self.drain_pending_caret_blink_restart();
             Some(dirty.get())
         } else {
             None
@@ -4605,9 +4670,16 @@ impl WgpuApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn on_about_to_wait_tick(&mut self) -> Option<std::time::Instant> {
         self.frame_counter = self.frame_counter.saturating_add(1);
+        // #459 review follow-up: drains unconditionally (not folded into
+        // the `||` chain below as a lazily-evaluated operand) so a
+        // genuinely deferred clipboard callback's restart is never
+        // delayed an extra tick purely because `resize_redraw_pump_armed`
+        // or `redraw_requested` already short-circuited past it.
+        let blink_restarted_from_clipboard = self.drain_pending_caret_blink_restart();
         if self.resize_redraw_pump_armed()
             || self.redraw_requested
             || self.focus_ring_fade_in_progress()
+            || blink_restarted_from_clipboard
         {
             if let Some(state) = self.state.as_ref() {
                 state.window.request_redraw();
@@ -10854,6 +10926,206 @@ mod tests {
         );
 
         assert_eq!(app.caret_blink_anchor, anchor_before);
+    }
+
+    /// Test-only [`mikui_core::platform::PlatformHost`] that never calls
+    /// back synchronously (#459 review follow-up) — unlike
+    /// `RecordingPlatformHost`, which always resolves its callback before
+    /// `copy_to_clipboard_then`/`paste_from_clipboard` returns, this one
+    /// *captures* the callback and does nothing else, so the test itself
+    /// controls exactly when (if ever) it fires via
+    /// `resolve_pending_copy`/`resolve_pending_paste`. Exists because
+    /// `PlatformHost`'s own doc explicitly permits a host to defer
+    /// completion arbitrarily — a host that always happens to call back
+    /// synchronously (every real host this crate ships today) can never
+    /// exercise that case, and `try_clipboard_shortcut`'s own immediate
+    /// drain-on-dispatch alone would silently miss it.
+    #[cfg(not(target_arch = "wasm32"))]
+    type PendingCopyCallback = Box<dyn FnOnce(Result<(), mikui_core::error::MikuiError>)>;
+    #[cfg(not(target_arch = "wasm32"))]
+    type PendingPasteCallback = Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[derive(Default)]
+    struct DeferredPlatformHost {
+        pending_copy: RefCell<Option<PendingCopyCallback>>,
+        pending_paste: RefCell<Option<PendingPasteCallback>>,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl DeferredPlatformHost {
+        /// Fires whatever `copy_to_clipboard_then` callback is currently
+        /// captured, simulating the real OS write settling an arbitrary
+        /// amount of time (at least one event-loop tick, in these tests)
+        /// after it was dispatched. Panics if nothing is pending — every
+        /// test using this double dispatches first.
+        fn resolve_pending_copy(&self, result: Result<(), mikui_core::error::MikuiError>) {
+            let callback = self
+                .pending_copy
+                .borrow_mut()
+                .take()
+                .expect("a copy_to_clipboard_then callback must be pending to resolve");
+            callback(result);
+        }
+
+        /// Same as [`Self::resolve_pending_copy`], for the
+        /// `paste_from_clipboard` callback.
+        fn resolve_pending_paste(&self, result: Result<String, mikui_core::error::MikuiError>) {
+            let callback = self
+                .pending_paste
+                .borrow_mut()
+                .take()
+                .expect("a paste_from_clipboard callback must be pending to resolve");
+            callback(result);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl mikui_core::platform::PlatformHost for DeferredPlatformHost {
+        fn copy_to_clipboard(&self, _text: &str) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+
+        fn copy_to_clipboard_then(
+            &self,
+            _text: &str,
+            callback: Box<dyn FnOnce(Result<(), mikui_core::error::MikuiError>)>,
+        ) {
+            *self.pending_copy.borrow_mut() = Some(callback);
+        }
+
+        fn share(
+            &self,
+            _request: mikui_core::platform::ShareRequest,
+        ) -> Result<(), mikui_core::error::MikuiError> {
+            Ok(())
+        }
+
+        fn paste_from_clipboard(
+            &self,
+            callback: Box<dyn FnOnce(Result<String, mikui_core::error::MikuiError>)>,
+        ) {
+            *self.pending_paste.borrow_mut() = Some(callback);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_x_restarts_the_caret_blink_even_when_the_delete_callback_is_genuinely_deferred() {
+        // The regression this review follow-up exists for: the original
+        // #459 fix only drained the pending-restart flag once, right
+        // after dispatch — correct for every native `PlatformHost` this
+        // crate ships (all synchronous today) but silently wrong for a
+        // host that defers completion, which `PlatformHost`'s own doc
+        // explicitly allows. `DeferredPlatformHost` never calls back on
+        // its own, so dispatch alone must NOT restart the blink; only
+        // once the test resolves the callback (simulating a tick later)
+        // and a subsequent `on_about_to_wait_tick` runs must the restart
+        // actually happen.
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(DeferredPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_after_dispatch_only = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("x".into())),
+            Some(false),
+            "nothing has actually deleted yet — the callback hasn't run"
+        );
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "dispatch alone, with no callback having fired, must not \
+             restart the blink"
+        );
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "hi", "sanity: nothing deleted yet");
+        }
+
+        // Simulate the real OS clipboard write settling a tick later.
+        host.resolve_pending_copy(Ok(()));
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "", "the deferred callback must still delete");
+        }
+        // The callback itself can't touch `self` — only the next tick
+        // drains the pending flag it set.
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "resolving the callback alone, before any tick, must not \
+             restart the blink yet either"
+        );
+
+        app.on_about_to_wait_tick();
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a deferred cut's restart must land on the very next tick \
+             once its callback finally resolves"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ctrl_v_restarts_the_caret_blink_even_when_the_paste_callback_is_genuinely_deferred() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hi"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        select_all_via_ctrl_a(&mut app);
+        let host = Rc::new(DeferredPlatformHost::default());
+        app.set_platform_host(Rc::clone(&host) as Rc<dyn mikui_core::platform::PlatformHost>);
+        app.ctrl_held = true;
+        backdate_caret_blink_into_the_off_phase(&mut app);
+        let anchor_after_dispatch_only = app.caret_blink_anchor;
+
+        assert_eq!(
+            app.try_clipboard_shortcut(&Key::Character("v".into())),
+            Some(false),
+            "nothing has actually pasted yet — the callback hasn't run"
+        );
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "dispatch alone, with no callback having fired, must not \
+             restart the blink"
+        );
+
+        // Simulate the real OS clipboard read settling a tick later.
+        host.resolve_pending_paste(Ok("bye".to_string()));
+        {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+                panic!("expected TextField")
+            };
+            assert_eq!(f.value, "bye", "the deferred callback must still paste");
+        }
+        assert_eq!(
+            app.caret_blink_anchor, anchor_after_dispatch_only,
+            "resolving the callback alone, before any tick, must not \
+             restart the blink yet either"
+        );
+
+        app.on_about_to_wait_tick();
+        assert!(
+            mikui_runtime::animation::caret_visible(app.caret_blink_anchor.elapsed()),
+            "a deferred paste's restart must land on the very next tick \
+             once its callback finally resolves"
+        );
     }
 
     /// #447 review regression: `try_clipboard_shortcut` used to match on
