@@ -165,8 +165,29 @@ jobs:
     # list, so no `fmt (macos-latest)` job instance is created at all — not
     # "created then skipped". Linux is unaffected either way: the
     # `ubuntu-latest` entry is unconditional in both branches.
+    #
+    # `if: ${{ !cancelled() }}` (#609 review fix): adding `needs: changes`
+    # above — required so `strategy.matrix` can read its output — would
+    # otherwise silently regress this job's own reliability. GitHub's
+    # default job condition, when no status-check function appears in `if:`,
+    # is an implicit `success()` AND'd onto it; a bare `needs: changes` with
+    # no `if:` at all gets that implicit default too. So without this line,
+    # this job (fmt on BOTH ubuntu-latest and macos-latest — a leg that was
+    # previously fully independent of `changes` and ran unconditionally)
+    # would be skipped outright — not "run with the fail-closed full
+    # matrix", just skipped entirely — on any outright failure of the
+    # `changes` job itself (checkout error, git diff error, runner issue).
+    # `!cancelled()` overrides that implicit default so the job still runs
+    # whenever `changes` failed OR succeeded, only not when the workflow run
+    # itself was cancelled; the matrix expression above already fails closed
+    # to the full `[ubuntu-latest, macos-latest]` list when
+    # `needs.changes.outputs.full-matrix` is empty (a failed `changes` job
+    # never set it), matching the `code` output's own fail-closed
+    # convention. Verified empirically, not just by reasoning about the
+    # docs — see PR #633's description for the forced-failure run.
     name: fmt (${{ matrix.os }})
     needs: changes
+    if: ${{ !cancelled() }}
     strategy:
       matrix:
         os: ${{ needs.changes.outputs.full-matrix == 'false' && fromJson('["ubuntu-latest"]') || fromJson('["ubuntu-latest","macos-latest"]') }}
@@ -196,8 +217,13 @@ jobs:
     #
     # Label-gated macOS leg (#609): see the `fmt` job's doc comment — same
     # dynamic-matrix shape, same "Linux unaffected" guarantee.
+    #
+    # `if: ${{ !cancelled() }}` (#609 review fix): see the `fmt` job's doc
+    # comment — without it, a `changes` job failure would skip this job
+    # outright (both OSes), not fail closed to the full matrix.
     name: clippy (${{ matrix.os }})
     needs: changes
+    if: ${{ !cancelled() }}
     strategy:
       matrix:
         os: ${{ needs.changes.outputs.full-matrix == 'false' && fromJson('["ubuntu-latest"]') || fromJson('["ubuntu-latest","macos-latest"]') }}
@@ -313,8 +339,13 @@ jobs:
     # uniformly across all 18 legs: every `(leg, ubuntu-latest)` combination
     # stays unconditional, every `(leg, macos-latest)` combination exists
     # only when `ci:full-matrix` is on (or it's a push to `main`).
+    #
+    # `if: ${{ !cancelled() }}` (#609 review fix): see the `fmt` job's doc
+    # comment — without it, a `changes` job failure would skip all 36
+    # `(leg, os)` combinations outright, not just the macOS half.
     name: test (${{ matrix.leg.name }}, ${{ matrix.os }})
     needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       # `fail-fast: true` (#151, Win 1). #105 landed this package-aware matrix
