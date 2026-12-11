@@ -332,10 +332,17 @@ enum Align {
     Center,
 }
 
-fn direction(style: &ResolvedStyle) -> Direction {
+fn direction(kind: &NodeKind, style: &ResolvedStyle) -> Direction {
     if style.flex_column {
         Direction::Column
-    } else if style.flex {
+    } else if style.flex || matches!(kind, NodeKind::TableRow(_)) {
+        // #274: a `TableRow`'s cells lay out side by side intrinsically —
+        // same shadcn-equivalent-of-`<tr>` default a real `<table>` gets
+        // for free from the browser's own `display: table-row`, without
+        // `mikui-core`'s builder needing to force a `flex` class into the
+        // row's class string (that would also leak into `mikui-web`'s DOM
+        // output, turning a real `<tr>` into a flex container and losing
+        // native `display: table-row` semantics there).
         Direction::Row
     } else {
         // Ordinary block flow: children stack one per line, same as a
@@ -478,6 +485,10 @@ fn is_container(tree: &AppTree, id: NodeId) -> bool {
             | Some(NodeKind::Card(_))
             | Some(NodeKind::Root)
             | Some(NodeKind::ScrollArea(_))
+            | Some(NodeKind::Table(_))
+            | Some(NodeKind::TableSection(_))
+            | Some(NodeKind::TableRow(_))
+            | Some(NodeKind::TableCell(_))
     )
 }
 
@@ -544,7 +555,14 @@ fn natural_width(
         return 0.0;
     };
     match &node.kind {
-        NodeKind::Root | NodeKind::View(_) | NodeKind::Card(_) | NodeKind::ScrollArea(_) => {
+        NodeKind::Root
+        | NodeKind::View(_)
+        | NodeKind::Card(_)
+        | NodeKind::ScrollArea(_)
+        | NodeKind::Table(_)
+        | NodeKind::TableSection(_)
+        | NodeKind::TableRow(_)
+        | NodeKind::TableCell(_) => {
             let style = &node.resolved;
             // An explicit `w-*` (#380) is this box's basis outright — same
             // as an explicit `h-*` on the column/height axis, it replaces
@@ -566,7 +584,7 @@ fn natural_width(
             // #473: direction is the one field here that can carry an
             // `sm:`/`md:` override (`sm:flex-row` etc.) — resolve it
             // against `viewport_width` rather than `style` directly.
-            let dir = direction(node.resolved.at_viewport(viewport_width).as_ref());
+            let dir = direction(&node.kind, node.resolved.at_viewport(viewport_width).as_ref());
             let inner = match dir {
                 Direction::Row => {
                     let gap = gap_px(style, Direction::Row);
@@ -728,7 +746,14 @@ fn min_content_width(
         return 0.0;
     };
     match &node.kind {
-        NodeKind::Root | NodeKind::View(_) | NodeKind::Card(_) | NodeKind::ScrollArea(_) => {
+        NodeKind::Root
+        | NodeKind::View(_)
+        | NodeKind::Card(_)
+        | NodeKind::ScrollArea(_)
+        | NodeKind::Table(_)
+        | NodeKind::TableSection(_)
+        | NodeKind::TableRow(_)
+        | NodeKind::TableCell(_) => {
             let style = &node.resolved;
             // #513 review round 11: same ScrollArea border-inset widening
             // as `natural_width`'s matching arm — a ScrollArea's shrink
@@ -737,7 +762,7 @@ fn min_content_width(
             let kids = visible_children(tree, measure, viewport_width, node);
             // #473: resolve direction against `viewport_width` — see
             // `natural_width`'s matching comment.
-            let dir = direction(node.resolved.at_viewport(viewport_width).as_ref());
+            let dir = direction(&node.kind, node.resolved.at_viewport(viewport_width).as_ref());
             let inner = match dir {
                 // `flex-wrap` changes a Row's own min-content contribution:
                 // with it, a line break can always fall between any two
@@ -936,18 +961,23 @@ fn layout_subtree_inner(
         return ComputedNode::leaf(Size::ZERO);
     };
     match &node.kind {
-        NodeKind::Root | NodeKind::View(_) | NodeKind::Card(_) | NodeKind::ScrollArea(_) => {
-            layout_container(
-                tree,
-                measure,
-                viewport_width,
-                node,
-                avail_width,
-                avail_height,
-                force_width,
-                force_height,
-            )
-        }
+        NodeKind::Root
+        | NodeKind::View(_)
+        | NodeKind::Card(_)
+        | NodeKind::ScrollArea(_)
+        | NodeKind::Table(_)
+        | NodeKind::TableSection(_)
+        | NodeKind::TableRow(_)
+        | NodeKind::TableCell(_) => layout_container(
+            tree,
+            measure,
+            viewport_width,
+            node,
+            avail_width,
+            avail_height,
+            force_width,
+            force_height,
+        ),
         // #432: `px-*`/`py-*`/`p-*` on a bare `Text` leaf — previously only
         // `layout_container` (View/Card/Root/ScrollArea) resolved either
         // axis of padding. The content is measured against the padding-
@@ -1114,7 +1144,7 @@ fn layout_container(
 
     // #473: resolve direction against `viewport_width` — see
     // `natural_width`'s matching comment.
-    let dir = direction(node.resolved.at_viewport(viewport_width).as_ref());
+    let dir = direction(&node.kind, node.resolved.at_viewport(viewport_width).as_ref());
     let (mut children, content_height) = match dir {
         Direction::Row => {
             // An explicit `h-*` is a definite cross size for a *single*

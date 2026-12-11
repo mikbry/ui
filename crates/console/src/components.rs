@@ -28,8 +28,10 @@
 //! never baked into a `Line` at walk time.
 
 use mikui_runtime::{
-    ActionId, AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TextVariant,
+    ActionId, AppTree, ButtonVariant, NodeId, NodeKind, ResolvedStyle, TableSectionKind,
+    TextVariant,
 };
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Console-side projection of a runtime `Button` node.
 ///
@@ -486,6 +488,20 @@ pub enum Line {
     /// allows ("console may only meaningfully support opacity/no-op the
     /// others — document the gap explicitly rather than hide it").
     Dimmed(Box<Line>),
+    /// One already width-fitted/padded `Table` header row (#274) — see
+    /// [`push_table_lines`] for the column-width negotiation that produces
+    /// it. Carries a fully formatted string so `high_level::render` stays a
+    /// dumb printer, same as `Body`/`Muted` above.
+    TableHeaderRow(String),
+    /// One already width-fitted/padded `Table` body row (#274).
+    TableRow(String),
+    /// One already width-fitted/padded `Table` footer row (#274).
+    TableFooterRow(String),
+    /// A full-width horizontal rule separating a `Table`'s header from its
+    /// body (#274) — the console's own native primitive for the border
+    /// `mikui-wgpu`'s `render_table_row` paints and `mikui-web`'s
+    /// `<thead>`'s `[&_tr]:border-b` CSS rule draws.
+    TableRule(String),
 }
 
 /// Visual flavour of a [`Line::Badge`] row — mirrors
@@ -609,6 +625,12 @@ pub struct ScrollStats {
     /// here is what lets `ConsoleApp` track per-area state correctly
     /// across a tree whose `ScrollArea`s come and go.
     pub total_pages_per_area: Vec<(NodeId, usize)>,
+    /// The real terminal column count [`walk_tree`] was called with (#274)
+    /// — threaded through every recursive `walk_children` call via this
+    /// already-mutable accumulator rather than as its own parameter, since
+    /// only [`push_table_lines`] needs it. A `Table` node negotiates its
+    /// column widths against this directly; every other node ignores it.
+    pub term_width: usize,
 }
 
 impl ScrollStats {
@@ -629,9 +651,11 @@ pub fn walk_tree(
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     scroll: ScrollWindow,
+    term_width: usize,
 ) -> ScrollStats {
     let mut stats = ScrollStats {
         max_total_pages: 1,
+        term_width,
         ..ScrollStats::default()
     };
     let Some(root) = tree.get(tree.root()) else {
@@ -917,7 +941,21 @@ fn walk_children(
                 }));
                 layout.push(Line::SegmentedSelect(index));
             }
-            NodeKind::Root | NodeKind::Custom { .. } => {
+            // #274: a `Table` consumes its entire subtree itself — see
+            // `push_table_lines`. Its `TableSection`/`TableRow`/`TableCell`
+            // descendants never reach `walk_children` on their own (they
+            // only exist as a `Table`'s children, never a bare tree root),
+            // so they fall through to the generic `Custom`-style "recurse
+            // into children" arm below if that invariant is ever broken —
+            // never silently dropped.
+            NodeKind::Table(_) => {
+                push_table_lines(tree, node, layout, stats.term_width);
+            }
+            NodeKind::Root
+            | NodeKind::Custom { .. }
+            | NodeKind::TableSection(_)
+            | NodeKind::TableRow(_)
+            | NodeKind::TableCell(_) => {
                 // Root is unreachable here (we started at its children). An
                 // unrecognized custom node has no built-in console
                 // rendering — Sprint 6+ extension registry will define a
@@ -1108,6 +1146,215 @@ fn push_badge_line(props: &serde_json::Value, layout: &mut Vec<Line>, opacity: f
     layout.push(dim_if_transparent(Line::Badge { label, variant }, opacity));
 }
 
+/// Separates adjacent column cells in a formatted `Table` row — a plain
+/// 3-column-wide box-drawing gap, the console's own native primitive for
+/// the border `mikui-wgpu`/`mikui-web` paint between cells.
+const TABLE_COLUMN_SEPARATOR: &str = " │ ";
+
+/// Flatten a `Table` node (#274) into width-fitted `Line::Table*Row`/
+/// `Line::TableRule` rows.
+///
+/// This is the ONE deliberate exception to "no bespoke table-specific
+/// layout pass" (ADR 0015, issue #274's AC #2): `mikui-layout`'s px-based
+/// box budget never reaches the console backend at all (it has no
+/// nested-box model to lay out in the first place — see this module's own
+/// doc), so column widths here are computed from scratch, against the real
+/// terminal width, rather than reusing any `mikui-layout` result. Column
+/// *alignment* across header/body/footer rows comes from each row simply
+/// having the same number of cells in the same order — same discipline
+/// `mikui-core`'s `Table` doc comment documents for the other three
+/// backends, just resolved here against natural cell-content width instead
+/// of an author-applied `w-*`/`flex-1` class.
+fn push_table_lines(
+    tree: &AppTree,
+    table_node: &mikui_runtime::Node,
+    layout: &mut Vec<Line>,
+    term_width: usize,
+) {
+    struct Section {
+        kind: TableSectionKind,
+        rows: Vec<Vec<String>>,
+    }
+
+    let mut sections = Vec::new();
+    for &section_id in &table_node.children {
+        let Some(section_node) = tree.get(section_id) else {
+            continue;
+        };
+        let NodeKind::TableSection(props) = &section_node.kind else {
+            continue;
+        };
+        let mut rows = Vec::new();
+        for &row_id in &section_node.children {
+            let Some(row_node) = tree.get(row_id) else {
+                continue;
+            };
+            if !matches!(row_node.kind, NodeKind::TableRow(_)) {
+                continue;
+            }
+            let cells: Vec<String> = row_node
+                .children
+                .iter()
+                .map(|&cell_id| cell_display_text(tree, cell_id))
+                .collect();
+            rows.push(cells);
+        }
+        sections.push(Section {
+            kind: props.kind,
+            rows,
+        });
+    }
+
+    let column_count = sections
+        .iter()
+        .flat_map(|s| s.rows.iter())
+        .map(Vec::len)
+        .max()
+        .unwrap_or(0);
+    if column_count == 0 {
+        return;
+    }
+
+    let mut widths = vec![0usize; column_count];
+    for section in &sections {
+        for row in &section.rows {
+            for (i, cell) in row.iter().enumerate() {
+                widths[i] = widths[i].max(UnicodeWidthStr::width(cell.as_str()));
+            }
+        }
+    }
+
+    let sep_width = UnicodeWidthStr::width(TABLE_COLUMN_SEPARATOR);
+    let total_sep_width = sep_width * column_count.saturating_sub(1);
+    let budget = term_width.saturating_sub(total_sep_width);
+
+    // Shrink the currently-widest column, one column at a time, until the
+    // whole row fits the terminal — the same "degrade sensibly rather than
+    // overflow" bar issue #274's AC #3 sets, just resolved by narrowing
+    // columns instead of wrapping lines (a terminal table row that wraps
+    // mid-cell has no visual continuation marker to signal it, unlike a
+    // paragraph).
+    let mut total: usize = widths.iter().sum();
+    while total > budget {
+        let Some((widest, _)) = widths.iter().enumerate().max_by_key(|&(_, w)| *w) else {
+            break;
+        };
+        if widths[widest] == 0 {
+            break;
+        }
+        widths[widest] -= 1;
+        total -= 1;
+    }
+    // `total_sep_width` alone can still exceed `term_width` (more columns
+    // than the terminal has room for even empty cells) — the per-column
+    // shrink loop above can't claw that back (it only shrinks cell
+    // content, never the fixed separators). This final whole-line clamp is
+    // the backstop that keeps the "never overflow the terminal" guarantee
+    // (AC #3) even in that degenerate case, at the cost of an uglier
+    // mid-separator truncation rather than a clean per-cell one.
+    let row_width = (total + total_sep_width).min(term_width);
+
+    for section in &sections {
+        for row in &section.rows {
+            let formatted = clamp_line_width(format_table_row(row, &widths), term_width);
+            layout.push(match section.kind {
+                TableSectionKind::Header => Line::TableHeaderRow(formatted),
+                TableSectionKind::Footer => Line::TableFooterRow(formatted),
+                // `Body`, plus any future `#[non_exhaustive]` section kind
+                // (cross-crate) — degrades to a plain row, the least
+                // surprising default.
+                _ => Line::TableRow(formatted),
+            });
+        }
+        if section.kind == TableSectionKind::Header && !section.rows.is_empty() {
+            layout.push(Line::TableRule("─".repeat(row_width)));
+        }
+    }
+    layout.push(Line::Spacer);
+}
+
+/// Truncate `s` to at most `max_width` display columns, leaving it
+/// untouched if it already fits — the final backstop `push_table_lines`
+/// applies to a fully-formatted row/rule string, see its own comment.
+fn clamp_line_width(s: String, max_width: usize) -> String {
+    if UnicodeWidthStr::width(s.as_str()) <= max_width {
+        s
+    } else {
+        fit_to_width(&s, max_width)
+    }
+}
+
+/// Render one row's cells, each padded/truncated to its negotiated column
+/// width, joined by [`TABLE_COLUMN_SEPARATOR`].
+fn format_table_row(cells: &[String], widths: &[usize]) -> String {
+    widths
+        .iter()
+        .enumerate()
+        .map(|(i, &width)| fit_to_width(cells.get(i).map(String::as_str).unwrap_or(""), width))
+        .collect::<Vec<_>>()
+        .join(TABLE_COLUMN_SEPARATOR)
+}
+
+/// Pad `s` with trailing spaces up to exactly `width` display columns, or
+/// truncate it to `width` columns with a trailing `…` if it's wider —
+/// always returns a string exactly `width` display columns wide (`""` if
+/// `width` is `0`).
+fn fit_to_width(s: &str, width: usize) -> String {
+    let natural = UnicodeWidthStr::width(s);
+    if natural <= width {
+        return format!("{s}{}", " ".repeat(width - natural));
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let keep = width - 1;
+    let mut truncated = String::new();
+    let mut used = 0usize;
+    for ch in s.chars() {
+        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + cw > keep {
+            break;
+        }
+        truncated.push(ch);
+        used += cw;
+    }
+    format!("{truncated}{}…", " ".repeat(keep - used))
+}
+
+/// Flatten an arbitrary `TableCell` subtree into one display string (#274)
+/// — a `Table`'s acceptance criterion is "cell content as arbitrary child
+/// nodes, not just strings" (issue #274), but the console's column-width
+/// negotiation above needs a single measurable string per cell. Interactive
+/// content (a `Button`/`TextField`) degrades to static bracketed/plain text
+/// here — this is a deliberate console-only simplification: the terminal's
+/// flat `Line`/`Selectable` model has no concept of a *nested* interactive
+/// region inside a single table cell, so a cell-level `Button` can't become
+/// its own navigable row without breaking "one row per `Line`". Issue
+/// #274's showcase/parity fixtures therefore use text-only cell content.
+fn cell_display_text(tree: &AppTree, node_id: NodeId) -> String {
+    let Some(node) = tree.get(node_id) else {
+        return String::new();
+    };
+    match &node.kind {
+        NodeKind::Text(t) => t.content.clone(),
+        NodeKind::Button(b) => format!("[{}]", b.label),
+        NodeKind::TextField(f) => {
+            if f.value.is_empty() {
+                f.placeholder.clone()
+            } else {
+                f.value.clone()
+            }
+        }
+        _ => node
+            .children
+            .iter()
+            .map(|&child_id| cell_display_text(tree, child_id))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1134,6 +1381,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert_eq!(selectables.len(), 1);
@@ -1163,6 +1411,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert_eq!(selectables.len(), 1);
@@ -1184,6 +1433,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
         assert_eq!(layout, vec![Line::Body("hp: 100".into()), Line::Spacer]);
 
@@ -1199,6 +1449,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
         assert_eq!(layout, vec![Line::Body("hp: 100".into()), Line::Spacer]);
     }
@@ -1216,6 +1467,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
         assert_eq!(
             layout,
@@ -1247,6 +1499,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
         assert_eq!(
             layout,
@@ -1298,6 +1551,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         let mut saw = std::collections::HashSet::new();
@@ -1382,6 +1636,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
         assert_eq!(
             layout,
@@ -1416,6 +1671,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
         // 0.5 * 0.5 = 0.25, still below identity, so the leaf is dimmed —
         // the binary cue can't distinguish 0.25 from 0.5, but it must not
@@ -1444,6 +1700,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
         assert_eq!(
             layout,
@@ -1471,6 +1728,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert_eq!(selectables.len(), 1);
@@ -1514,6 +1772,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert!(selectables.is_empty());
@@ -1561,6 +1820,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert_eq!(selectables.len(), 1);
@@ -1603,6 +1863,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert_eq!(selectables.len(), 1);
@@ -1642,6 +1903,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert_eq!(selectables.len(), 1);
@@ -1689,6 +1951,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         let lines: Vec<&Line> = layout
@@ -1727,6 +1990,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         let item_lines: Vec<usize> = layout
@@ -1772,6 +2036,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         let initial_flags: Vec<bool> = selectables
@@ -1804,6 +2069,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         let top = layout.iter().position(|l| *l == Line::CardTop);
@@ -1836,6 +2102,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert!(layout.contains(&Line::Image {
@@ -1863,6 +2130,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         let Selectable::Button(button) = &selectables[0] else {
@@ -1895,6 +2163,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         let quit_action = selectables[1]
@@ -1923,7 +2192,7 @@ mod tests {
             page_lines: 10,
             ..ScrollWindow::default()
         };
-        let stats = walk_tree(app.tree(), &mut layout, &mut selectables, scroll);
+        let stats = walk_tree(app.tree(), &mut layout, &mut selectables, scroll, 80);
 
         assert_eq!(stats.max_total_pages, 1);
         assert_eq!(selectables.len(), 2, "both buttons fit on the one page");
@@ -1963,6 +2232,7 @@ mod tests {
                 page_lines: 2,
                 ..ScrollWindow::default()
             },
+            80,
         );
         assert_eq!(stats.max_total_pages, 2);
         let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
@@ -1992,6 +2262,7 @@ mod tests {
                 page_lines: 2,
                 ..ScrollWindow::default()
             },
+            80,
         );
         let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
         assert_eq!(
@@ -2028,6 +2299,7 @@ mod tests {
                 page_lines: 1,
                 ..ScrollWindow::default()
             },
+            80,
         );
 
         assert_eq!(stats.max_total_pages, 2);
@@ -2080,7 +2352,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        let stats = walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0));
+        let stats = walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0), 80);
 
         // Exactly one `ScrollIndicator` (the outer area's own) — the inner
         // area must not produce a second one of its own.
@@ -2100,7 +2372,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1));
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1), 80);
 
         let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
         assert_eq!(
@@ -2117,6 +2389,203 @@ mod tests {
             1
         );
     }
+
+    // ---- #274: Table ----
+
+    #[test]
+    fn table_produces_a_header_row_a_rule_and_aligned_body_rows() {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new()
+                .header(
+                    CoreTableRow::new()
+                        .cell(TableCell::header_text("Name"))
+                        .cell(TableCell::header_text("Age")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Ada"))
+                        .cell(TableCell::text("36")),
+                )
+                .row(
+                    CoreTableRow::new()
+                        .cell(TableCell::text("Grace"))
+                        .cell(TableCell::text("85")),
+                ),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+
+        // Widest cell per column: "Grace" (5) and "Age" (3).
+        let expected_header = format_table_row(&["Name".into(), "Age".into()], &[5, 3]);
+        let expected_row0 = format_table_row(&["Ada".into(), "36".into()], &[5, 3]);
+        let expected_row1 = format_table_row(&["Grace".into(), "85".into()], &[5, 3]);
+
+        assert_eq!(
+            layout,
+            vec![
+                Line::TableHeaderRow(expected_header.clone()),
+                Line::TableRule("─".repeat(5 + 3 + UnicodeWidthStr::width(TABLE_COLUMN_SEPARATOR))),
+                Line::TableRow(expected_row0),
+                Line::TableRow(expected_row1),
+                Line::Spacer,
+            ]
+        );
+    }
+
+    #[test]
+    fn table_footer_row_gets_its_own_line_variant() {
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new()
+                .row(CoreTableRow::new().cell(TableCell::text("Widget")))
+                .footer_row(CoreTableRow::new().cell(TableCell::text("Total"))),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+
+        assert!(
+            layout.contains(&Line::TableFooterRow("Total ".into())),
+            "expected a Line::TableFooterRow carrying the footer's formatted \
+             content, got {layout:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_cells_arbitrary_children_flatten_to_display_text() {
+        // #274: the contract allows arbitrary child nodes, not just
+        // strings — a `Button` inside a cell degrades to bracketed text
+        // (see `cell_display_text`'s own doc for why), rather than being
+        // silently dropped.
+        use mikui_core::components::{Button, Table, TableCell, TableRow as CoreTableRow};
+
+        let app = Mikui::new().child(
+            Table::new().row(CoreTableRow::new().cell(TableCell::new().child(Button::new("Edit")))),
+        );
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+
+        assert!(
+            layout.contains(&Line::TableRow("[Edit]".into())),
+            "expected the button to flatten to bracketed text, got {layout:?}"
+        );
+    }
+
+    #[test]
+    fn table_rows_never_exceed_the_given_terminal_width() {
+        // Property check for AC #3 ("degrades sensibly rather than
+        // overflowing the terminal width") across a realistic sweep of
+        // terminal widths, including pathologically narrow ones where even
+        // the column separators alone would overflow — the whole-line
+        // `clamp_line_width` backstop in `push_table_lines` must hold in
+        // every case, not just the common ones the per-column shrink loop
+        // handles on its own.
+        use mikui_core::components::{Table, TableCell, TableRow as CoreTableRow};
+
+        let build = || {
+            Mikui::new().child(
+                Table::new()
+                    .header(
+                        CoreTableRow::new()
+                            .cell(TableCell::header_text("Name"))
+                            .cell(TableCell::header_text("Email Address"))
+                            .cell(TableCell::header_text("Status")),
+                    )
+                    .row(
+                        CoreTableRow::new()
+                            .cell(TableCell::text("Ada Lovelace"))
+                            .cell(TableCell::text("ada@example.com"))
+                            .cell(TableCell::text("Active")),
+                    )
+                    .row(
+                        CoreTableRow::new()
+                            .cell(TableCell::text("Grace Hopper"))
+                            .cell(TableCell::text("grace@example.com"))
+                            .cell(TableCell::text("Active")),
+                    ),
+            )
+        };
+
+        for term_width in 1..=120usize {
+            let app = build();
+            let mut layout = Vec::new();
+            let mut selectables = Vec::new();
+            walk_tree(
+                app.tree(),
+                &mut layout,
+                &mut selectables,
+                ScrollWindow::default(),
+                term_width,
+            );
+
+            for line in &layout {
+                let text = match line {
+                    Line::TableHeaderRow(s)
+                    | Line::TableRow(s)
+                    | Line::TableFooterRow(s)
+                    | Line::TableRule(s) => Some(s),
+                    _ => None,
+                };
+                if let Some(text) = text {
+                    let width = UnicodeWidthStr::width(text.as_str());
+                    assert!(
+                        width <= term_width,
+                        "term_width={term_width} produced a {width}-column-wide \
+                         line: {text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_table_produces_no_lines() {
+        use mikui_core::components::Table;
+
+        let app = Mikui::new().child(Table::new());
+
+        let mut layout = Vec::new();
+        let mut selectables = Vec::new();
+        walk_tree(
+            app.tree(),
+            &mut layout,
+            &mut selectables,
+            ScrollWindow::default(),
+            80,
+        );
+
+        assert!(
+            layout.is_empty(),
+            "a Table with no rows at all must not emit any lines, got {layout:?}"
+        );
+    }
+
 
     /// Regression for a remap-safety concern the review's own "dim every
     /// node type" fix could have introduced: `dimmed` lives on each
@@ -2152,7 +2621,7 @@ mod tests {
         for (page, expected_labels) in [(0, ["A", "B"]), (1, ["C", "D"])] {
             let mut layout = Vec::new();
             let mut selectables = Vec::new();
-            walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(page));
+            walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(page), 80);
 
             let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
             assert_eq!(
@@ -2200,7 +2669,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0));
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(0), 80);
         assert_eq!(
             layout
                 .iter()
@@ -2223,7 +2692,7 @@ mod tests {
         let app = build();
         let mut layout = Vec::new();
         let mut selectables = Vec::new();
-        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1));
+        walk_tree(app.tree(), &mut layout, &mut selectables, scroll_of(1), 80);
         let labels: Vec<&str> = selectables.iter().map(|s| s.label()).collect();
         assert_eq!(labels, vec!["C", "D"], "page 2 must show only C, D");
         let checked: Vec<bool> = selectables
@@ -2273,6 +2742,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert_eq!(
@@ -2350,6 +2820,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         assert_eq!(

@@ -12,3 +12,6 @@ crossterm = { workspace = true }
 thiserror = { workspace = true }
 # `"menu_list"` `NodeKind::Custom` props decoding (#189).
 serde_json = { workspace = true }
+# `Table` (#274) column-width negotiation — see the workspace manifest's
+# own comment on this dependency.
+unicode-width = { workspace = true }

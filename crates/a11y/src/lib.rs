@@ -342,6 +342,14 @@ fn resolve_aria_attributes(
         AccessRole::Button => Some("button"),
         AccessRole::TextField => Some("textbox"),
         AccessRole::Image => Some("img"),
+        // #274: a `Table`'s own ARIA table model — `table`/`rowgroup`/
+        // `row`/`columnheader`/`cell`, mirroring `AccessRole::Table`'s own
+        // doc comment on each variant.
+        AccessRole::Table => Some("table"),
+        AccessRole::RowGroup => Some("rowgroup"),
+        AccessRole::Row => Some("row"),
+        AccessRole::ColumnHeader => Some("columnheader"),
+        AccessRole::Cell => Some("cell"),
         // `AccessRole` is `#[non_exhaustive]` (future roles land without a
         // breaking change) — fall back to the same "no special treatment"
         // role `AccessRole::Generic` itself maps to, rather than a panic.

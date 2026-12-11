@@ -144,6 +144,14 @@ pub enum KindSnapshot {
     },
     Card,
     ScrollArea,
+    Table,
+    TableSection {
+        section_kind: crate::props::TableSectionKind,
+    },
+    TableRow,
+    TableCell {
+        header: bool,
+    },
     TextField {
         value: String,
         placeholder: String,
@@ -221,6 +229,12 @@ impl NodeSnapshot {
             },
             crate::tree::NodeKind::Card(_) => KindSnapshot::Card,
             crate::tree::NodeKind::ScrollArea(_) => KindSnapshot::ScrollArea,
+            crate::tree::NodeKind::Table(_) => KindSnapshot::Table,
+            crate::tree::NodeKind::TableSection(s) => KindSnapshot::TableSection {
+                section_kind: s.kind,
+            },
+            crate::tree::NodeKind::TableRow(_) => KindSnapshot::TableRow,
+            crate::tree::NodeKind::TableCell(c) => KindSnapshot::TableCell { header: c.header },
             crate::tree::NodeKind::TextField(f) => KindSnapshot::TextField {
                 value: f.value.clone(),
                 placeholder: f.placeholder.clone(),

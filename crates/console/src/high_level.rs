@@ -455,7 +455,7 @@ impl Mikui {
     }
 
     fn build_layout(&mut self) {
-        let (_, height) = self.app.renderer().size();
+        let (width, height) = self.app.renderer().size();
         // Review follow-up to #345: capture which control is actually
         // selected, by persistent identity, before `self.selectables` is
         // thrown away and rebuilt below — neither a raw index nor a
@@ -475,8 +475,12 @@ impl Mikui {
         let selected_identity = previously_selected.map(Selectable::id);
         let selected_area = previously_selected.and_then(Selectable::scroll_area);
 
-        let (layout, selectables, stats) =
-            build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
+        let (layout, selectables, stats) = build_layout_for_height(
+            self.core.tree(),
+            self.app.scroll_pages(),
+            height,
+            width as usize,
+        );
         let area_ids: Vec<mikui_runtime::NodeId> = stats
             .total_pages_per_area
             .iter()
@@ -683,6 +687,22 @@ impl Mikui {
                         current_row += 1;
                     }
                 }
+                Line::TableHeaderRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().white().bold())?;
+                    current_row += 1;
+                }
+                Line::TableRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().white())?;
+                    current_row += 1;
+                }
+                Line::TableFooterRow(text) => {
+                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
+                    current_row += 1;
+                }
+                Line::TableRule(text) => {
+                    renderer.print_styled(2, current_row, text.clone().dark_grey())?;
+                    current_row += 1;
+                }
                 Line::TextField(index) => {
                     if let Some(Selectable::TextField(field)) = self.selectables.get(*index) {
                         let is_selected = self.app.selected_index() == *index;
@@ -827,7 +847,15 @@ fn build_layout_for_height(
     // (see `Line::ScrollIndicator::area`'s own doc).
     scroll_pages: &[(mikui_runtime::NodeId, usize)],
     height: u16,
+    width: usize,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
+    // Every row (including a `Table`'s) prints starting at the same
+    // left-margin `x` offset `render()` uses (2) — budget a `Table`'s
+    // column-width negotiation (#274) against what's left after that
+    // margin plus a matching right-hand gutter, rather than the raw
+    // terminal width, so a maximally wide table row doesn't itself sit
+    // flush against the terminal's last column.
+    let table_width = width.saturating_sub(4);
     let mut probe_layout = Vec::new();
     let mut probe_selectables = Vec::new();
     let probe_stats = walk_tree(
@@ -839,6 +867,7 @@ fn build_layout_for_height(
             page_lines: usize::MAX,
             ..ScrollWindow::default()
         },
+        table_width,
     );
     let non_scroll_lines = probe_layout
         .len()
@@ -853,7 +882,7 @@ fn build_layout_for_height(
         page_lines,
         pages: scroll_pages,
     };
-    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll);
+    let stats = walk_tree(tree, &mut layout, &mut selectables, scroll, table_width);
     (layout, selectables, stats)
 }
 
@@ -908,6 +937,16 @@ fn simple_line_styled_content(line: &Line) -> Option<StyledContent<String>> {
         // line below it upward, since `render()`'s `if let Some(styled)`
         // guards both the print and the row-advance together.
         Line::Badge { label, variant } => Some(badge_styled_content(label, *variant)),
+        // #274: each of these already arrives as one fully-formatted,
+        // width-fitted row string from `push_table_lines` — no further
+        // column work happens here, just the plain native visual cue each
+        // row kind gets (bold for a header row, same as a `Heading`; a
+        // muted horizontal rule between the header and body, same as a
+        // `Card`'s own border rows).
+        Line::TableHeaderRow(text) => Some(text.clone().white().bold()),
+        Line::TableRow(text) => Some(text.clone().white()),
+        Line::TableFooterRow(text) => Some(text.clone().white()),
+        Line::TableRule(rule) => Some(rule.clone().dark_grey()),
         Line::Spacer
         | Line::Button(_)
         | Line::MenuListItem(_)
@@ -2384,7 +2423,8 @@ mod tests {
         );
 
         let height: u16 = 24;
-        let (layout, _selectables, _stats) = build_layout_for_height(app.core.tree(), &[], height);
+        let (layout, _selectables, _stats) =
+            build_layout_for_height(app.core.tree(), &[], height, 80);
 
         // `render()` starts printing content at row 2 (the top margin);
         // every `Line` after that takes exactly one row (none of
@@ -3373,6 +3413,7 @@ mod tests {
             &mut layout,
             &mut selectables,
             ScrollWindow::default(),
+            80,
         );
 
         let inner = layout

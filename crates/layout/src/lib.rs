@@ -427,6 +427,43 @@ mod tests {
     }
 
     #[test]
+    fn a_table_row_lays_its_cells_out_side_by_side_with_no_flex_class() {
+        // #274: `NodeKind::TableRow` is row-direction *intrinsically*
+        // (`direction()`'s own `matches!(kind, NodeKind::TableRow(_))`
+        // check) — `mikui-core`'s `Table` builder deliberately seeds no
+        // `flex` class into the row (it would also leak into `mikui-web`'s
+        // `<tr>` DOM output), so this must hold with a bare, class-less
+        // `TableRow`.
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let empty_class = || mikui_runtime::StyleClass::from_str(String::new());
+        let table = tree.push_table_unchecked(root, empty_class());
+        let section = tree.push_table_section_unchecked(
+            table,
+            mikui_runtime::TableSectionKind::Body,
+            empty_class(),
+        );
+        let row = tree.push_table_row_unchecked(section, empty_class());
+        let first = tree.push_table_cell_unchecked(row, false, empty_class());
+        let second = tree.push_table_cell_unchecked(row, false, empty_class());
+        let first_text = tree.push_text(first, "A", TextVariant::Body, "").unwrap();
+        let second_text = tree.push_text(second, "B", TextVariant::Body, "").unwrap();
+
+        let measure = FakeMeasure::new();
+        let result = compute_layout(&tree, Size::new(600.0, 900.0), &measure);
+        let first_rect = result.get(first_text).unwrap();
+        let second_rect = result.get(second_text).unwrap();
+        assert!(
+            (first_rect.origin.y - second_rect.origin.y).abs() < 0.01,
+            "a TableRow's cells must share the same row, not stack vertically"
+        );
+        assert!(
+            second_rect.origin.x > first_rect.origin.x,
+            "the second cell must sit to the right of the first"
+        );
+    }
+
+    #[test]
     fn max_w_4xl_container_goes_full_width_on_a_narrow_viewport() {
         let showcase = build_showcase_tree();
         let measure = FakeMeasure::new();

@@ -159,6 +159,52 @@ impl std::fmt::Display for ImageFitParseError {
 
 impl std::error::Error for ImageFitParseError {}
 
+/// Which part of a `Table` a `TableSection` node represents (#274) — mirrors
+/// shadcn/ui's `TableHeader`/`TableBody`/`TableFooter` split (`<thead>`/
+/// `<tbody>`/`<tfoot>`), each carrying different default chrome (a header's
+/// bottom border, a footer's muted fill) that a flat list of rows with no
+/// section tag couldn't express per-backend.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum TableSectionKind {
+    Header,
+    Body,
+    Footer,
+}
+
+impl TableSectionKind {
+    /// Stable integer code used by C / Python FFI to identify a section.
+    /// Order is **load-bearing** — do not reorder.
+    pub fn from_ffi(code: i32) -> Result<Self, TableSectionKindParseError> {
+        match code {
+            0 => Ok(Self::Header),
+            1 => Ok(Self::Body),
+            2 => Ok(Self::Footer),
+            other => Err(TableSectionKindParseError(other)),
+        }
+    }
+
+    pub fn to_ffi(self) -> i32 {
+        match self {
+            Self::Header => 0,
+            Self::Body => 1,
+            Self::Footer => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableSectionKindParseError(pub i32);
+
+impl std::fmt::Display for TableSectionKindParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown table section kind code: {}", self.0)
+    }
+}
+
+impl std::error::Error for TableSectionKindParseError {}
+
 /// Encoding of an `Image` node's [`crate::tree::ImageSource::Encoded`]
 /// bytes (#196). Scoped to the two formats issue #196 asks for; a decoder
 /// routes on this tag instead of re-sniffing magic bytes at every
@@ -194,6 +240,24 @@ mod tests {
     fn button_variant_ffi_rejects_unknown_code() {
         assert!(ButtonVariant::from_ffi(99).is_err());
         assert!(ButtonVariant::from_ffi(-1).is_err());
+    }
+
+    #[test]
+    fn table_section_kind_ffi_roundtrip() {
+        for kind in [
+            TableSectionKind::Header,
+            TableSectionKind::Body,
+            TableSectionKind::Footer,
+        ] {
+            let code = kind.to_ffi();
+            assert_eq!(TableSectionKind::from_ffi(code).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn table_section_kind_ffi_rejects_unknown_code() {
+        assert!(TableSectionKind::from_ffi(99).is_err());
+        assert!(TableSectionKind::from_ffi(-1).is_err());
     }
 
     #[test]

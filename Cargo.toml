@@ -109,6 +109,12 @@ wasm-bindgen-futures = "0.4"
 # Console/TUI
 crossterm = "0.28"
 ratatui = "0.28"
+# `Table` (#274): display-width-aware column negotiation/truncation needs
+# real (possibly double-width/CJK) terminal column counts, not a raw
+# `.chars().count()`. Already resolved transitively (`naga`'s
+# `codespan-reporting` depends on it) — pinned here so a direct dependent
+# gets the same version.
+unicode-width = "0.2"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }

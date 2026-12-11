@@ -1858,6 +1858,30 @@ fn walk_node_dispatch(
             cache,
             stats,
         )?,
+        // #274: `Table`/`TableSection`/`TableCell` are plain flex
+        // containers with no chrome of their own (same as `View`) — the
+        // table's only visual cue beyond its children is the per-row
+        // border rule `render_table_row` paints.
+        NodeKind::Table(_) | NodeKind::TableSection(_) | NodeKind::TableCell(_) => render_view(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
+        NodeKind::TableRow(_) => render_table_row(
+            tree,
+            node,
+            ctx,
+            layout,
+            rect.unwrap_or_else(fallback_rect),
+            layouts,
+            cache,
+            stats,
+        )?,
         NodeKind::Text(t) => render_text(
             node,
             t,
@@ -2125,6 +2149,93 @@ pub(crate) fn resolve_card_colors(
         |role| color_role_foreground(role, theme),
     );
     (CardStyle { fill, ..style }, foreground)
+}
+
+/// Renders [`mikui_runtime::NodeKind::TableRow`] (#274): the shadcn-
+/// equivalent `<tr>` — a flex-row container (`mikui-core`'s builder seeds
+/// its class string with `flex`) that always paints a themed bottom
+/// border rule, `mikui-wgpu`'s own native cue for row separation. Unlike
+/// `Card`/`ScrollArea`, `Table` "had no prior `mikui-wgpu`-local existence
+/// at all" (see [`mikui_runtime::NodeKind::Table`]'s doc comment) — there
+/// is no pre-existing `components::table` chrome function to call into, so
+/// this pushes a single hairline [`Quad`] directly, the same primitive
+/// [`render_view`]'s own `bg-card` escape hatch already pushes for a
+/// background fill.
+///
+/// Real shadcn/CSS drops the border on `tbody tr:last-child`/`tfoot`'s
+/// last row; this backend paints every row's border uniformly regardless
+/// of position — ADR 0015 point 6's "some backend-native visual cue, not
+/// pixel parity" bar doesn't ask for the extra last-row bookkeeping a
+/// section-aware exception would cost, and a uniform grid of rules reads
+/// at least as clearly as a table.
+#[allow(clippy::too_many_arguments)] // mirrors `render_card`'s own escape hatch.
+fn render_table_row(
+    tree: &AppTree,
+    node: &mikui_runtime::Node,
+    ctx: &mut WgpuRenderCtx<'_>,
+    layout: &mikui_layout::LayoutResult,
+    rect: Rect,
+    layouts: &mut Vec<NodeLayout>,
+    cache: Option<&mut WalkCache>,
+    stats: &mut WalkStats,
+) -> Result<(), MikuiError> {
+    let style = &node.resolved;
+
+    // Same `bg-*` background-fill escape hatch `render_view` has — a row
+    // marked e.g. `bg-muted` (shadcn's `data-[state=selected]:bg-muted`
+    // equivalent, applied statically rather than from live selection
+    // state, which is out of this issue's scope) paints its own fill.
+    if let Some(role) = style.background {
+        let fill = color_role_fill(role, ctx.theme);
+        ctx.scene.primitives.push(Primitive::Quad(Quad {
+            rect,
+            fill,
+            corner_radii: CornerRadii::all(0.0),
+            stroke: None,
+        }));
+    }
+
+    let saved_foreground = ctx.current_foreground;
+    if let Some(role) = style.foreground {
+        ctx.current_foreground = color_role_foreground(role, ctx.theme);
+    }
+    let saved_background = ctx.current_background;
+    if let Some(role) = style.background {
+        let fill = color_role_fill(role, ctx.theme);
+        ctx.current_background = composite_over(fill, ctx.current_background, ctx.blend_space);
+    }
+
+    walk_children(
+        tree,
+        &node.children,
+        ctx,
+        layout,
+        rect.origin.x,
+        layouts,
+        cache,
+        stats,
+    )?;
+
+    ctx.current_foreground = saved_foreground;
+    ctx.current_background = saved_background;
+
+    let hairline = ctx.theme.tokens.spacing.stroke_width_hairline;
+    ctx.scene.primitives.push(Primitive::Quad(Quad {
+        rect: Rect::new(
+            Point::new(rect.origin.x, rect.origin.y + rect.size.height - hairline),
+            Size::new(rect.size.width, hairline),
+        ),
+        fill: ctx.theme.card().stroke,
+        corner_radii: CornerRadii::all(0.0),
+        stroke: None,
+    }));
+
+    layouts.push(NodeLayout {
+        node: node.id,
+        rect,
+    });
+
+    Ok(())
 }
 
 /// Renders [`mikui_runtime::NodeKind::Card`] (#270): `mikui-wgpu` as a

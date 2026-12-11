@@ -138,6 +138,68 @@
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, oklch(0.708 0 0)) 50%, transparent);
   }
 
+  /* `Table` (#274) — a real `<table>`/`<thead>`/`<tbody>`/`<tfoot>`/`<tr>`/
+     `<th>`/`<td>` (see `crates/web/src/render.rs`'s `NodeKind::Table`
+     arm), styled as a hand-matched approximation of shadcn/ui's pinned
+     `table.tsx` recipe — same "approximation, not a generated mirror"
+     story `.btn`'s own recipe comment above already tells. Unlike real
+     shadcn, this fixture has no wrapping `data-slot="table-container"`
+     div (a `Table` node maps directly to `<table>`, the same flat-
+     structure simplification `.card`'s single `<div>` already makes
+     against shadcn's multi-slot `Card`, #276) — a consumer that wants
+     `overflow-x-auto` scrolling for a wide table wraps it in a `ScrollArea`
+     or its own `overflow-x-auto` box. */
+  :where(.table) {
+    width: 100%;
+    caption-side: bottom;
+    font-size: 0.875rem;
+    border-collapse: collapse;
+  }
+
+  /* Every row's own base rule — declared before the `tbody`/`tfoot`
+     overrides below so they win on equal (zero, `:where()`) specificity
+     by simply coming later in the same layer. */
+  :where(.table-row) {
+    border-bottom: 1px solid var(--border, oklch(0.922 0 0));
+    transition: background-color 0.15s;
+  }
+  :where(.table-row:hover) {
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+  }
+
+  /* shadcn's `[&_tr:last-child]:border-0` on `<tbody>` — the last body
+     row's own rule is dropped so the table doesn't end on a double line
+     against a `tfoot`/the table's own bottom edge. Must come after the
+     base `.table-row` rule above to win the cascade tie. */
+  :where(.table tbody tr:last-child) {
+    border-bottom: none;
+  }
+
+  :where(.table tfoot) {
+    background-color: color-mix(in oklab, var(--muted, oklch(0.97 0 0)) 50%, transparent);
+    border-top: 1px solid var(--border, oklch(0.922 0 0));
+    font-weight: 500;
+  }
+  :where(.table tfoot tr:last-child) {
+    border-bottom: none;
+  }
+
+  :where(.table-head) {
+    height: 2.5rem;
+    padding: 0.5rem;
+    text-align: left;
+    vertical-align: middle;
+    font-weight: 500;
+    color: var(--foreground, oklch(0.145 0 0));
+    white-space: nowrap;
+  }
+
+  :where(.table-cell) {
+    padding: 0.5rem;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+
   /* `Image` (#196). `border-radius` on an `<img>` clips its own bitmap
      directly — no extra wrapper/overflow:hidden needed. `object-fit`
      governs contain/cover once the box's CSS size (set via application

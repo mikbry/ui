@@ -78,6 +78,23 @@ pub enum AccessRole {
     TextField,
     /// Non-text visual content — `Image`.
     Image,
+    /// A tabular container — `Table` (#274). Mirrors ARIA's `role="table"`.
+    Table,
+    /// A grouping of rows within a `Table` — `TableSection` (#274), whether
+    /// header/body/footer. Mirrors ARIA's `role="rowgroup"`
+    /// (`<thead>`/`<tbody>`/`<tfoot>`); the three `TableSectionKind`s don't
+    /// get distinct roles because ARIA's table model doesn't either.
+    RowGroup,
+    /// One row within a `Table` — `TableRow` (#274). Mirrors ARIA's
+    /// `role="row"`.
+    Row,
+    /// A header cell within a `TableRow` — `TableCell { header: true }`
+    /// (#274), shadcn's `TableHead`/`<th>`. Mirrors ARIA's
+    /// `role="columnheader"`.
+    ColumnHeader,
+    /// A data cell within a `TableRow` — `TableCell { header: false }`
+    /// (#274), shadcn's `TableCell`/`<td>`. Mirrors ARIA's `role="cell"`.
+    Cell,
 }
 
 /// An action a backend can invoke against an `AccessNode` (see
@@ -217,6 +234,26 @@ pub fn access_semantics(node: &Node) -> AccessSemantics {
             // one) — a nameless `Image` is a known gap tracked as a
             // follow-up, not an oversight here; see ADR 0016.
             role: AccessRole::Image,
+            ..Default::default()
+        },
+        NodeKind::Table(_) => AccessSemantics {
+            role: AccessRole::Table,
+            ..Default::default()
+        },
+        NodeKind::TableSection(_) => AccessSemantics {
+            role: AccessRole::RowGroup,
+            ..Default::default()
+        },
+        NodeKind::TableRow(_) => AccessSemantics {
+            role: AccessRole::Row,
+            ..Default::default()
+        },
+        NodeKind::TableCell(cell) => AccessSemantics {
+            role: if cell.header {
+                AccessRole::ColumnHeader
+            } else {
+                AccessRole::Cell
+            },
             ..Default::default()
         },
         NodeKind::Custom { props, .. } => custom_access_semantics(props),
@@ -423,6 +460,39 @@ mod tests {
         assert_eq!(semantics.name, Some("Mute".to_string()));
         assert!(semantics.focusable);
         assert_eq!(semantics.actions, vec![AccessAction::Press]);
+    }
+
+    #[test]
+    fn table_structure_gets_table_semantic_roles() {
+        use crate::props::TableSectionKind;
+
+        let mut tree = AppTree::new();
+        let root = tree.root();
+        let table = tree.push_table(root, "").unwrap();
+        let header = tree
+            .push_table_section(table, TableSectionKind::Header, "")
+            .unwrap();
+        let row = tree.push_table_row(header, "").unwrap();
+        let header_cell = tree.push_table_cell(row, true, "").unwrap();
+        let data_cell = tree.push_table_cell(row, false, "").unwrap();
+
+        assert_eq!(
+            access_semantics(tree.get(table).unwrap()).role,
+            AccessRole::Table
+        );
+        assert_eq!(
+            access_semantics(tree.get(header).unwrap()).role,
+            AccessRole::RowGroup
+        );
+        assert_eq!(access_semantics(tree.get(row).unwrap()).role, AccessRole::Row);
+        assert_eq!(
+            access_semantics(tree.get(header_cell).unwrap()).role,
+            AccessRole::ColumnHeader
+        );
+        assert_eq!(
+            access_semantics(tree.get(data_cell).unwrap()).role,
+            AccessRole::Cell
+        );
     }
 
     #[test]

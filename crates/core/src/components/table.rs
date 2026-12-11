@@ -1,0 +1,432 @@
+use mikui_runtime::{AppTree, ClassParseError, NodeId, StyleClass, TableSectionKind};
+
+use super::{Component, LowerToTree, LoweringRegistry, Text};
+
+/// Cross-platform `Table` component (#274) — shadcn's `Table`/`Data Table`,
+/// promoted into the shared contract following ADR 0015's `Card`/
+/// `ScrollArea`/`TextField`/`Image` pattern. Rows/columns/header, with cell
+/// content as **arbitrary child nodes**, not just strings (use
+/// [`TableCell::text`]/[`TableCell::header_text`] when a plain string is
+/// all a cell needs).
+///
+/// `mkui-layout` (#63) lays out [`NodeKind::Table`](mikui_runtime::NodeKind::Table)
+/// as a plain block container — a [`TableSection`]'s rows stack top to
+/// bottom, and each [`TableRow`]'s cells lay out side by side *intrinsically*
+/// (`flex.rs`'s `direction()` treats `TableRow` as row-direction by default,
+/// the same way a real `<tr>` gets `display: table-row` for free — no
+/// `flex` class needs seeding into the row). This promotion adds no
+/// bespoke table-specific layout pass: `mkui-layout` has no cross-row
+/// "synchronize these columns" primitive, and the issue's own acceptance
+/// criterion ("via F1's layout system, not a bespoke table-specific layout
+/// pass") reads as *forbidding* one, not asking for an automatic one. Two
+/// cells in different rows that should share a column width need the same
+/// width utility applied at construction — `w-[8rem]` on both the header
+/// cell and every body cell at that column index, or `flex-1` on every cell
+/// in a column meant to share the remaining space equally — the same
+/// discipline a hand-rolled flexbox-as-table layout always needed before a
+/// real `display: table` algorithm existed. See the representative table
+/// in `examples/showcase-common`/`examples/shadcn-parity` for the pattern
+/// in practice.
+///
+/// `mkui-console` is the one backend that *does* get real cross-row column
+/// negotiation (natural-width measurement across every row, then shrink/
+/// truncate to the terminal's width) — necessarily bespoke there, since
+/// `mkui-layout`'s px-based box budget never reaches `mkui-console` at all
+/// (see that backend's own `components::table` module docs).
+pub struct Table {
+    class: String,
+    header: Option<TableRow>,
+    rows: Vec<TableRow>,
+    footer: Option<TableRow>,
+}
+
+impl Table {
+    pub fn new() -> Self {
+        Self {
+            class: String::new(),
+            header: None,
+            rows: Vec::new(),
+            footer: None,
+        }
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    /// Set the table's single header row (shadcn's `<TableHeader>`). A
+    /// second call replaces the first — the common case is exactly one
+    /// header row; construct the tree directly via `AppTree::push_table_*`
+    /// if a rarer multi-row header is ever needed.
+    pub fn header(mut self, row: TableRow) -> Self {
+        self.header = Some(row);
+        self
+    }
+
+    /// Append one body row (shadcn's `<TableBody>`'s `<TableRow>`s).
+    pub fn row(mut self, row: TableRow) -> Self {
+        self.rows.push(row);
+        self
+    }
+
+    /// Set the table's single footer row (shadcn's `<TableFooter>` — a
+    /// totals/summary row). Same "one is the common case" rationale as
+    /// [`Table::header`].
+    pub fn footer_row(mut self, row: TableRow) -> Self {
+        self.footer = Some(row);
+        self
+    }
+
+    pub fn class_name(&self) -> &str {
+        &self.class
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Component for Table {}
+
+impl LowerToTree for Table {
+    fn lower_to_tree(
+        &mut self,
+        tree: &mut AppTree,
+        parent: NodeId,
+        registry: &LoweringRegistry,
+    ) -> Result<NodeId, ClassParseError> {
+        let class = std::mem::take(&mut self.class);
+        let header = self.header.take();
+        let rows = std::mem::take(&mut self.rows);
+        let footer = self.footer.take();
+
+        let style = StyleClass::from_str(class);
+        let _ = style.parse()?;
+        let table_id = tree.push_table_unchecked(parent, style);
+
+        if let Some(row) = header {
+            lower_section(
+                tree,
+                table_id,
+                registry,
+                TableSectionKind::Header,
+                vec![row],
+            )?;
+        }
+        if !rows.is_empty() {
+            lower_section(tree, table_id, registry, TableSectionKind::Body, rows)?;
+        }
+        if let Some(row) = footer {
+            lower_section(
+                tree,
+                table_id,
+                registry,
+                TableSectionKind::Footer,
+                vec![row],
+            )?;
+        }
+
+        Ok(table_id)
+    }
+}
+
+fn lower_section(
+    tree: &mut AppTree,
+    parent: NodeId,
+    registry: &LoweringRegistry,
+    kind: TableSectionKind,
+    rows: Vec<TableRow>,
+) -> Result<(), ClassParseError> {
+    let section_id =
+        tree.push_table_section_unchecked(parent, kind, StyleClass::from_str(String::new()));
+    for mut row in rows {
+        let row_class = std::mem::take(&mut row.class);
+        let cells = std::mem::take(&mut row.cells);
+        // #63/flex.rs: `NodeKind::TableRow`'s cells lay out side by side
+        // *intrinsically* (`crates/layout/src/flex.rs`'s `direction()`) —
+        // unlike every other container, a row needs no explicit `flex`
+        // class seeded into it. Forcing one in here would also leak into
+        // `mikui-web`'s DOM output (`<tr class="... flex">`), turning a
+        // real `<tr>`'s native `display: table-row` into a flex container.
+        let row_style = StyleClass::from_str(row_class);
+        let _ = row_style.parse()?;
+        let row_id = tree.push_table_row_unchecked(section_id, row_style);
+        for mut cell in cells {
+            let cell_class = std::mem::take(&mut cell.class);
+            let cell_style = StyleClass::from_str(cell_class);
+            let _ = cell_style.parse()?;
+            let cell_id = tree.push_table_cell_unchecked(row_id, cell.header, cell_style);
+            let children = std::mem::take(&mut cell.children);
+            for child in children {
+                registry.lower_boxed(child, tree, cell_id)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One row of a [`Table`] — holds [`TableCell`]s side by side. Not itself a
+/// [`Component`]/[`LowerToTree`] — a `TableRow` only ever lowers as part of
+/// its owning `Table` (via [`Table::header`]/[`Table::row`]/
+/// [`Table::footer_row`]), the same "internal-only builder" shape
+/// `mikui_core::components::MenuList`'s items have, rather than a generic
+/// node any `View`/`Card` could `.child()` directly.
+pub struct TableRow {
+    class: String,
+    cells: Vec<TableCell>,
+}
+
+impl TableRow {
+    pub fn new() -> Self {
+        Self {
+            class: String::new(),
+            cells: Vec::new(),
+        }
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    pub fn cell(mut self, cell: TableCell) -> Self {
+        self.cells.push(cell);
+        self
+    }
+
+    pub fn cell_count(&self) -> usize {
+        self.cells.len()
+    }
+}
+
+impl Default for TableRow {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// One cell of a [`TableRow`]. Content is **arbitrary child nodes**
+/// ([`TableCell::child`]) — the issue's own framing, distinguishing this
+/// from a `MenuList` item's plain `String` label. [`TableCell::text`]/
+/// [`TableCell::header_text`] are convenience constructors for the common
+/// plain-string case, wrapping a single [`super::Text`] child — sugar, not
+/// a separate representation.
+///
+/// `header` decides `<th>` vs `<td>` on `mkui-web` (shadcn's distinct
+/// `TableHead`/`TableCell` components) — set on the cell itself, not
+/// derived from which [`TableSectionKind`] it sits in, since a body row can
+/// still want a leading row-label `<th scope="row">` cell.
+pub struct TableCell {
+    header: bool,
+    class: String,
+    children: Vec<Box<dyn Component>>,
+}
+
+impl TableCell {
+    /// A plain body cell (`<td>` on `mkui-web`).
+    pub fn new() -> Self {
+        Self {
+            header: false,
+            class: String::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// A header cell (`<th>` on `mkui-web`) — shadcn's `TableHead`.
+    pub fn header() -> Self {
+        Self {
+            header: true,
+            class: String::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// Convenience: a plain body cell wrapping a single [`Text`] child.
+    pub fn text(content: impl Into<String>) -> Self {
+        Self::new().child(Text::new(content))
+    }
+
+    /// Convenience: a plain header cell wrapping a single [`Text`] child.
+    pub fn header_text(content: impl Into<String>) -> Self {
+        Self::header().child(Text::new(content))
+    }
+
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = class.into();
+        self
+    }
+
+    pub fn child(mut self, child: impl Component + 'static) -> Self {
+        self.children.push(Box::new(child));
+        self
+    }
+
+    pub fn is_header(&self) -> bool {
+        self.header
+    }
+
+    pub fn class_name(&self) -> &str {
+        &self.class
+    }
+
+    pub fn children_len(&self) -> usize {
+        self.children.len()
+    }
+}
+
+impl Default for TableCell {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::Mikui;
+    use mikui_runtime::NodeKind;
+
+    fn sample_table() -> Table {
+        Table::new()
+            .class("w-full")
+            .header(
+                TableRow::new()
+                    .cell(TableCell::header_text("Name"))
+                    .cell(TableCell::header_text("Status")),
+            )
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("Ada"))
+                    .cell(TableCell::text("Active")),
+            )
+            .row(
+                TableRow::new()
+                    .cell(TableCell::text("Grace"))
+                    .cell(TableCell::text("Invited")),
+            )
+            .footer_row(
+                TableRow::new()
+                    .cell(TableCell::text("Total"))
+                    .cell(TableCell::text("2")),
+            )
+    }
+
+    #[test]
+    fn table_lowers_to_a_table_node_with_header_body_and_footer_sections() {
+        let app = Mikui::new().child(sample_table());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let table = app.tree().get(root.children[0]).unwrap();
+        assert!(matches!(table.kind, NodeKind::Table(_)));
+        assert_eq!(table.children.len(), 3, "header + body + footer sections");
+
+        let header_section = app.tree().get(table.children[0]).unwrap();
+        let NodeKind::TableSection(props) = &header_section.kind else {
+            panic!("expected a TableSection node");
+        };
+        assert_eq!(props.kind, TableSectionKind::Header);
+        assert_eq!(header_section.children.len(), 1, "one header row");
+
+        let body_section = app.tree().get(table.children[1]).unwrap();
+        let NodeKind::TableSection(props) = &body_section.kind else {
+            panic!("expected a TableSection node");
+        };
+        assert_eq!(props.kind, TableSectionKind::Body);
+        assert_eq!(body_section.children.len(), 2, "two body rows");
+
+        let footer_section = app.tree().get(table.children[2]).unwrap();
+        let NodeKind::TableSection(props) = &footer_section.kind else {
+            panic!("expected a TableSection node");
+        };
+        assert_eq!(props.kind, TableSectionKind::Footer);
+        assert_eq!(footer_section.children.len(), 1, "one footer row");
+    }
+
+    #[test]
+    fn table_rows_lower_to_table_row_nodes_with_no_class_seeded_by_default() {
+        // #274 (review round 2): a `TableRow`'s cells lay out side by side
+        // *intrinsically* (`crates/layout/src/flex.rs`'s `direction()`
+        // treats `NodeKind::TableRow` as row-direction on its own) — the
+        // builder must NOT seed a literal `flex` class into the row, since
+        // that would also leak into `mikui-web`'s DOM output and turn a
+        // real `<tr>`'s native `display: table-row` into a flex container.
+        // See `crates/layout`'s own
+        // `a_table_row_lays_its_cells_out_side_by_side_with_no_flex_class`
+        // test for the actual layout-direction behavior this enables.
+        let app = Mikui::new().child(sample_table());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let table = app.tree().get(root.children[0]).unwrap();
+        let body_section = app.tree().get(table.children[1]).unwrap();
+        let row = app.tree().get(body_section.children[0]).unwrap();
+        assert!(matches!(row.kind, NodeKind::TableRow(_)));
+        assert!(
+            !row.resolved.flex,
+            "a TableRow's builder must not seed a `flex` class"
+        );
+        assert!(!row.resolved.flex_column);
+        assert_eq!(row.children.len(), 2, "name + status cells");
+    }
+
+    #[test]
+    fn table_cells_carry_a_header_flag_and_arbitrary_children() {
+        let app = Mikui::new().child(sample_table());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let table = app.tree().get(root.children[0]).unwrap();
+        let header_section = app.tree().get(table.children[0]).unwrap();
+        let header_row = app.tree().get(header_section.children[0]).unwrap();
+        let header_cell = app.tree().get(header_row.children[0]).unwrap();
+        let NodeKind::TableCell(props) = &header_cell.kind else {
+            panic!("expected a TableCell node");
+        };
+        assert!(props.header);
+        assert_eq!(header_cell.children.len(), 1, "wraps one Text child");
+        let text_node = app.tree().get(header_cell.children[0]).unwrap();
+        let NodeKind::Text(t) = &text_node.kind else {
+            panic!("expected TableCell::header_text to wrap a Text child");
+        };
+        assert_eq!(t.content, "Name");
+
+        let body_section = app.tree().get(table.children[1]).unwrap();
+        let body_row = app.tree().get(body_section.children[0]).unwrap();
+        let body_cell = app.tree().get(body_row.children[0]).unwrap();
+        let NodeKind::TableCell(props) = &body_cell.kind else {
+            panic!("expected a TableCell node");
+        };
+        assert!(!props.header);
+    }
+
+    #[test]
+    fn a_table_with_no_rows_still_lowers_to_an_empty_table_node() {
+        let app = Mikui::new().child(Table::new());
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let table = app.tree().get(root.children[0]).unwrap();
+        assert!(matches!(table.kind, NodeKind::Table(_)));
+        assert!(table.children.is_empty());
+    }
+
+    #[test]
+    fn a_table_cell_accepts_arbitrary_non_text_children() {
+        use crate::components::Button;
+        use mikui_runtime::ButtonVariant;
+
+        let app =
+            Mikui::new().child(Table::new().row(
+                TableRow::new().cell(
+                    TableCell::new().child(Button::new("Edit").variant(ButtonVariant::Ghost)),
+                ),
+            ));
+        let root = app.tree().get(app.tree().root()).unwrap();
+        let table = app.tree().get(root.children[0]).unwrap();
+        let body_section = app.tree().get(table.children[0]).unwrap();
+        let row = app.tree().get(body_section.children[0]).unwrap();
+        let cell = app.tree().get(row.children[0]).unwrap();
+        let child = app.tree().get(cell.children[0]).unwrap();
+        assert!(matches!(child.kind, NodeKind::Button(_)));
+    }
+}

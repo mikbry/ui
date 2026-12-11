@@ -39,6 +39,7 @@ use std::rc::Rc;
 
 use mikui_runtime::{
     AppTree, ButtonVariant, ImageFit, ImageFormat, ImageSource, NodeId, NodeKind, RuntimeSignal,
+    TableSectionKind,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -261,6 +262,81 @@ fn render_node(
                 format!("scroll-area {}", node.class.raw())
             };
             el.set_class_name(&class);
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner)?;
+                el.append_child(&child)?;
+            }
+            el
+        }
+        NodeKind::Table(_) => {
+            // #274: a real `<table>` — children are `TableSection` nodes,
+            // each of which emits its own `<thead>`/`<tbody>`/`<tfoot>`.
+            let el = document.create_element("table")?;
+            let class = if node.class.raw().is_empty() {
+                "table".to_string()
+            } else {
+                format!("table {}", node.class.raw())
+            };
+            el.set_class_name(&class);
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner)?;
+                el.append_child(&child)?;
+            }
+            el
+        }
+        NodeKind::TableSection(s) => {
+            // `TableSectionKind` is `#[non_exhaustive]` (cross-crate) — a
+            // future section kind degrades to `tbody`, the least surprising
+            // default (plain rows, no header/footer-specific semantics).
+            let tag = match s.kind {
+                TableSectionKind::Header => "thead",
+                TableSectionKind::Footer => "tfoot",
+                _ => "tbody",
+            };
+            let el = document.create_element(tag)?;
+            if !node.class.raw().is_empty() {
+                el.set_class_name(node.class.raw());
+            }
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner)?;
+                el.append_child(&child)?;
+            }
+            el
+        }
+        NodeKind::TableRow(_) => {
+            let el = document.create_element("tr")?;
+            let class = if node.class.raw().is_empty() {
+                "table-row".to_string()
+            } else {
+                format!("table-row {}", node.class.raw())
+            };
+            el.set_class_name(&class);
+            for child_id in &node.children {
+                let child = render_node(tree, *child_id, document, registry, owner)?;
+                el.append_child(&child)?;
+            }
+            el
+        }
+        NodeKind::TableCell(c) => {
+            // shadcn's own `TableHead`/`TableCell` split: a header cell is
+            // a `<th>`, a body/footer cell a `<td>` — decided by the cell
+            // itself (see `NodeKind::TableCell`'s own doc comment), not by
+            // which section it happens to sit in.
+            let (tag, default_class) = if c.header {
+                ("th", "table-head")
+            } else {
+                ("td", "table-cell")
+            };
+            let el = document.create_element(tag)?;
+            let class = if node.class.raw().is_empty() {
+                default_class.to_string()
+            } else {
+                format!("{default_class} {}", node.class.raw())
+            };
+            el.set_class_name(&class);
+            if c.header {
+                el.set_attribute("scope", "col")?;
+            }
             for child_id in &node.children {
                 let child = render_node(tree, *child_id, document, registry, owner)?;
                 el.append_child(&child)?;
