@@ -408,15 +408,27 @@ root-spanning `ScrollArea`, and a defensible default otherwise, but
 wrong once a tree has more than one: two siblings advanced together,
 with no way to reach a later page of one without also paging every
 other. #345 replaces the single cursor with one page per top-level
-`ScrollArea` (indexed by its ordinal tree-walk position) plus a
-`focused_scroll_area` index PageUp/PageDown route to exclusively.
-Rather than a separate hit-testing model the way `mkui-wgpu`'s own
-mouse-wheel routing works, scroll focus extends the console's existing
-unified selection cursor: every `Selectable` carries the ordinal of
-the top-level `ScrollArea` it lives inside (`None` outside every one),
-and moving the cursor onto one via Up/Down/Left/Right moves scroll
-focus there too, so navigation and PageUp/PageDown never disagree
-about which area is "current." Tab/Shift-Tab cycle focus explicitly,
+`ScrollArea`, keyed by that area's own runtime tree `NodeId`, plus a
+`focused_scroll_area: Option<NodeId>` PageUp/PageDown route to
+exclusively. Review follow-up: an interim cut keyed both by the area's
+*ordinal* tree-walk position instead — a plain `Vec<usize>`/`usize` —
+which broke the moment a sibling `ScrollArea` was added or removed:
+every area after it shifted position, so a stored page or focus index
+silently started answering for a *different* area than the one that
+actually owned it (reproduced directly: focus area B, advance its own
+page, remove an unrelated earlier sibling — B's page silently reset
+while a later sibling inherited B's advanced page *and* its focus,
+purely because both now occupied B's old ordinal slot). Keying by each
+area's own `NodeId` means adding or removing an unrelated sibling never
+touches another area's own tracked state at all — the identical fix
+`SelectableId` (below) applies on the selection side. Rather than a
+separate hit-testing model the way `mkui-wgpu`'s own mouse-wheel
+routing works, scroll focus extends the console's existing unified
+selection cursor: every `Selectable` carries the `NodeId` of the
+top-level `ScrollArea` it lives inside (`None` outside every one), and
+moving the cursor onto one via Up/Down/Left/Right moves scroll focus
+there too, so navigation and PageUp/PageDown never disagree about
+which area is "current." Tab/Shift-Tab cycle focus explicitly,
 independent of the cursor — the only way to reach a `ScrollArea` with
 no interactive controls of its own (`mkui-wgpu`'s own equivalent
 per-area routing design is still only partially done — drag/keyboard/
@@ -455,11 +467,19 @@ way paging did, so the same kind of silent wrong-selection could still
 happen, just via a different trigger. Deriving identity from the
 node itself rather than recomputing it from the current tree/layout
 shape is immune to both: neither an unrelated area's pagination nor an
-unrelated tree mutation elsewhere changes a control's own `NodeId`. The
-plain clamp is still the fallback once no control with a matching
-identity exists in the rebuilt list at all (the previously-selected
-control itself scrolled out of its own area's window, was removed from
-the tree entirely, or there was no previous selection to preserve).
+unrelated tree mutation elsewhere changes a control's own `NodeId`.
+Round 3: when the exact control genuinely isn't in the rebuilt list at
+all because it paged *itself* out of view, falling straight through to
+the plain clamp had no notion of *which* area that old index pointed
+into, and could (reproduced directly, selecting a control near the end
+of one area's page and then paging that same area) land the selection
+in a completely different, unrelated area even though the original
+area still had a perfectly good visible control to land on. The fix
+tries a replacement still inside that *same* `ScrollArea` first (any
+control there whose `scroll_area()` still matches), only falling
+through to the plain clamp once that area has nothing selectable
+either — it has no interactive controls at all, or the area itself is
+gone.
 
 A `ScrollArea` nested inside another one's window renders its full
 flattened content transparently — exactly the plain-`View` pass-

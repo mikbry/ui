@@ -43,6 +43,16 @@ pub struct Mikui {
     /// for them only make sense once there is more than one to switch
     /// between.
     scroll_area_count: usize,
+    /// Every top-level `ScrollArea`'s own `NodeId`, in the same
+    /// tree-walk order `scroll_area_count` counts in (#345 review
+    /// follow-up) — what Tab/Shift-Tab (`ConsoleApp::focus_next_scroll_
+    /// area`/`focus_prev_scroll_area`) and `clamp_focused_scroll_area`
+    /// actually cycle/clamp through. `scroll_area_count` alone is just a
+    /// number; cycling needs each area's own identity, or "next" has no
+    /// way to say which area that actually is once ordinal position
+    /// alone isn't trustworthy identity (see `ConsoleApp::scroll_pages`'s
+    /// own doc for why).
+    scroll_area_ids: Vec<mikui_runtime::NodeId>,
     /// #312: whether the currently-selected row is in typed-input edit
     /// mode. A `TextField` can't just read arrow keys as "type into
     /// me" — Up/Down/Left/Right are this loop's existing navigation
@@ -76,6 +86,7 @@ impl Mikui {
             selectables: Vec::new(),
             has_scroll_area: false,
             scroll_area_count: 0,
+            scroll_area_ids: Vec::new(),
             editing: false,
         })
     }
@@ -92,6 +103,7 @@ impl Mikui {
             selectables: Vec::new(),
             has_scroll_area: false,
             scroll_area_count: 0,
+            scroll_area_ids: Vec::new(),
             editing: false,
         })
     }
@@ -223,10 +235,10 @@ impl Mikui {
                     // this same loop (see `Line::ScrollIndicator::area`'s
                     // own doc for why that's never cached).
                     KeyCode::Tab => {
-                        self.app.focus_next_scroll_area(self.scroll_area_count);
+                        self.app.focus_next_scroll_area(&self.scroll_area_ids);
                     }
                     KeyCode::BackTab => {
-                        self.app.focus_prev_scroll_area(self.scroll_area_count);
+                        self.app.focus_prev_scroll_area(&self.scroll_area_ids);
                     }
                     KeyCode::Char('q') | KeyCode::Esc => break,
                     _ => {}
@@ -457,31 +469,50 @@ impl Mikui {
         // two different ways. `SelectableId` carries identity from the
         // tree node itself instead, so there's nothing to recompute and
         // nothing for an unrelated change elsewhere to shift (see its own
-        // doc).
-        let selected_identity = self
-            .selectables
-            .get(self.app.selected_index())
-            .map(Selectable::id);
+        // doc). Also capture which `ScrollArea` (if any) it was in — see
+        // the same-area fallback below.
+        let previously_selected = self.selectables.get(self.app.selected_index());
+        let selected_identity = previously_selected.map(Selectable::id);
+        let selected_area = previously_selected.and_then(Selectable::scroll_area);
 
         let (layout, selectables, stats) =
             build_layout_for_height(self.core.tree(), self.app.scroll_pages(), height);
+        let area_ids: Vec<mikui_runtime::NodeId> = stats
+            .total_pages_per_area
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
         // #345: clamp every tracked area's own page (not just the focused
         // one — `clamp_scroll_page` alone would let a non-focused area's
-        // page run away) and the focus index itself, in case the tree's
-        // own `ScrollArea` count shrank out from under it.
+        // page run away) and the focus itself, in case the tree's own
+        // `ScrollArea`s shrank or shuffled out from under it.
         self.app.clamp_all_scroll_pages(&stats.total_pages_per_area);
-        self.app.clamp_focused_scroll_area(stats.scroll_area_count);
+        self.app.clamp_focused_scroll_area(&area_ids);
 
         // Re-find the previously-selected control by identity rather than
-        // trusting its old positional index to still point at it. Only
-        // falls back to the plain clamp (the pre-fix behavior) when that
-        // control genuinely isn't in the new list at all — e.g. it
-        // scrolled out of its *own* area's visible page, it was removed
-        // from the tree entirely, or there was no previous selection to
-        // preserve (the very first build).
-        match selected_identity
-            .and_then(|identity| selectables.iter().position(|s| s.id() == identity))
-        {
+        // trusting its old positional index to still point at it.
+        //
+        // Review follow-up to #345, round 3: when that exact control is no
+        // longer visible at all (it scrolled out of its *own* area's new
+        // page, say after a PageDown), fall back to a replacement still
+        // inside that *same* `ScrollArea` rather than falling straight
+        // through to a raw index clamp — a plain clamp has no notion of
+        // *which* area the old index pointed into, so it could (and in the
+        // reported repro, did) silently land the selection in a
+        // completely different, unrelated area. Only once that area has
+        // nothing selectable either (it has no interactive controls at
+        // all, or the area itself is gone) does this fall through to the
+        // plain clamp as a last resort.
+        let exact_match = selected_identity
+            .and_then(|identity| selectables.iter().position(|s| s.id() == identity));
+        let same_area_match = exact_match.or_else(|| {
+            selected_area.and_then(|area| {
+                selectables
+                    .iter()
+                    .position(|s| s.scroll_area() == Some(area))
+            })
+        });
+        match same_area_match {
             Some(new_index) => self.app.set_selected_index(new_index),
             None => self.app.clamp_selected_index(selectables.len()),
         }
@@ -490,6 +521,7 @@ impl Mikui {
         self.selectables = selectables;
         self.has_scroll_area = stats.scroll_area_count > 0;
         self.scroll_area_count = stats.scroll_area_count;
+        self.scroll_area_ids = area_ids;
     }
 
     /// React to the terminal having resized since the last frame (#337
@@ -565,7 +597,7 @@ impl Mikui {
                     total_pages,
                     area,
                 } => {
-                    let focused = *area == self.app.focused_scroll_area();
+                    let focused = Some(*area) == self.app.focused_scroll_area();
                     renderer.print_styled(
                         2,
                         current_row,
@@ -596,7 +628,7 @@ impl Mikui {
                         area,
                     } = inner.as_ref()
                     {
-                        let focused = *area == self.app.focused_scroll_area();
+                        let focused = Some(*area) == self.app.focused_scroll_area();
                         renderer.print_styled(
                             2,
                             current_row,
@@ -784,14 +816,16 @@ fn scroll_window_lines(height: u16, non_scroll_lines: usize, scroll_area_count: 
 /// stole rows a fixed-size page assumed it had, overflowing the terminal.
 fn build_layout_for_height(
     tree: &mikui_runtime::AppTree,
-    // One entry per top-level `ScrollArea`, in tree-walk order (#345) — the
-    // page each independently shows. An index missing an entry (a brand
-    // new area this walk, or a single-area tree's index 0 before the first
-    // page-down) falls back to page 0, same as `ScrollWindow`'s own doc.
-    // No `focused_scroll_area` parameter — which area is focused is a
+    // One entry per top-level `ScrollArea`, keyed by that area's own
+    // `NodeId` (#345 review follow-up — an ordinal-indexed predecessor
+    // drifted onto the wrong area whenever a sibling was added or
+    // removed) — the page each independently shows. An area missing an
+    // entry (a brand new area this walk, or one that's never paged yet)
+    // falls back to page 0, same as `ScrollWindow`'s own doc. No
+    // `focused_scroll_area` parameter — which area is focused is a
     // render-time fact compared live, not something the walk needs to know
     // (see `Line::ScrollIndicator::area`'s own doc).
-    scroll_pages: &[usize],
+    scroll_pages: &[(mikui_runtime::NodeId, usize)],
     height: u16,
 ) -> (Vec<Line>, Vec<Selectable>, crate::components::ScrollStats) {
     let mut probe_layout = Vec::new();
@@ -2393,7 +2427,7 @@ mod tests {
                         page,
                         total_pages,
                         area,
-                    } => Some((*page, *total_pages, *area == focused_area)),
+                    } => Some((*page, *total_pages, Some(*area) == focused_area)),
                     _ => None,
                 }
             })
@@ -2443,6 +2477,7 @@ mod tests {
             app.scroll_area_count, 2,
             "both sibling ScrollAreas must be detected"
         );
+        let area_b_id = find_scroll_area_node_id(app.core.tree(), "B0");
 
         let indicators = scroll_indicators(&app);
         assert_eq!(
@@ -2466,7 +2501,7 @@ mod tests {
         let area_b_labels_before: Vec<String> = app
             .selectables
             .iter()
-            .filter(|s| s.scroll_area() == Some(1))
+            .filter(|s| s.scroll_area() == Some(area_b_id))
             .map(|s| s.label().to_string())
             .collect();
 
@@ -2488,7 +2523,7 @@ mod tests {
         let area_b_labels_after: Vec<String> = app
             .selectables
             .iter()
-            .filter(|s| s.scroll_area() == Some(1))
+            .filter(|s| s.scroll_area() == Some(area_b_id))
             .map(|s| s.label().to_string())
             .collect();
         assert_eq!(
@@ -2508,7 +2543,7 @@ mod tests {
         // this is the regression test for the exact bug report this fix
         // addresses (focus moved, but the displayed `>` marker stayed on
         // the old area until the next unrelated rebuild).
-        app.app.focus_next_scroll_area(app.scroll_area_count);
+        app.app.focus_next_scroll_area(&app.scroll_area_ids);
         assert_eq!(
             scroll_indicators(&app)
                 .iter()
@@ -2534,7 +2569,7 @@ mod tests {
             "PageDown must follow Tab's focus change onto area 1"
         );
 
-        app.app.focus_prev_scroll_area(app.scroll_area_count);
+        app.app.focus_prev_scroll_area(&app.scroll_area_ids);
         assert_eq!(
             scroll_indicators(&app)
                 .iter()
@@ -2556,9 +2591,11 @@ mod tests {
             app.child(mikui_core::components::ScrollArea::new().child(CoreButton::new("B")));
         app.build_layout();
         assert_eq!(app.selectables.len(), 2, "one Button per ScrollArea");
+        let area_a_id = find_scroll_area_node_id(app.core.tree(), "A");
+        let area_b_id = find_scroll_area_node_id(app.core.tree(), "B");
         assert_eq!(
             app.app.focused_scroll_area(),
-            0,
+            Some(area_a_id),
             "starts on area 0's default"
         );
 
@@ -2574,7 +2611,7 @@ mod tests {
         app.sync_focused_scroll_area();
         assert_eq!(
             app.app.focused_scroll_area(),
-            1,
+            Some(area_b_id),
             "moving the cursor onto area 1's own Button must move scroll focus there"
         );
         assert_eq!(
@@ -2591,7 +2628,7 @@ mod tests {
         app.sync_focused_scroll_area();
         assert_eq!(
             app.app.focused_scroll_area(),
-            0,
+            Some(area_a_id),
             "moving back onto area 0's Button must move focus back"
         );
         assert_eq!(
@@ -2633,12 +2670,15 @@ mod tests {
             .iter()
             .position(|s| matches!(s, Selectable::MenuItem(item) if item.initial))
             .expect("the MenuList's selected_index(1) item must be marked initial");
+        let menu_area_id = app.selectables[seed]
+            .scroll_area()
+            .expect("the seeded MenuItem must be inside a ScrollArea");
         app.app.set_selected_index(seed);
         app.sync_focused_scroll_area();
 
         assert_eq!(
             app.app.focused_scroll_area(),
-            1,
+            Some(menu_area_id),
             "the seeded selection lands in area 1 (the MenuList's own ScrollArea)"
         );
         assert_eq!(
@@ -2671,12 +2711,13 @@ mod tests {
             "a Button outside every ScrollArea must not be tagged with one"
         );
 
-        app.app.set_focused_scroll_area(0);
+        let inside_area_id = find_scroll_area_node_id(app.core.tree(), "Inside");
+        app.app.set_focused_scroll_area(inside_area_id);
         app.app.set_selected_index(outside_index);
         app.sync_focused_scroll_area();
         assert_eq!(
             app.app.focused_scroll_area(),
-            0,
+            Some(inside_area_id),
             "landing on a control outside every ScrollArea must not reset scroll \
              focus — it has nowhere sensible to reset it to"
         );
@@ -2704,23 +2745,27 @@ mod tests {
         let mut app = two_sibling_scroll_areas_with_10_and_25_buttons();
         app.build_layout();
 
+        let area_a_id = find_scroll_area_node_id(app.core.tree(), "A0");
         let b0_index = app
             .selectables
             .iter()
             .position(|s| s.label() == "B0")
             .expect("B0 must be a selectable on area B's first page");
+        let area_b_id = app.selectables[b0_index]
+            .scroll_area()
+            .expect("B0 must be inside a ScrollArea");
         app.app.set_selected_index(b0_index);
         app.sync_focused_scroll_area();
         assert_eq!(
             app.app.focused_scroll_area(),
-            1,
+            Some(area_b_id),
             "selecting a B control must move scroll focus onto area B"
         );
 
         // Shift-Tab back onto area A — scroll focus only, must not itself
         // move the selection cursor (see `run`'s own Tab/BackTab arms).
-        app.app.focus_prev_scroll_area(app.scroll_area_count);
-        assert_eq!(app.app.focused_scroll_area(), 0);
+        app.app.focus_prev_scroll_area(&app.scroll_area_ids);
+        assert_eq!(app.app.focused_scroll_area(), Some(area_a_id));
         assert_eq!(
             app.selectables[app.app.selected_index()].label(),
             "B0",
@@ -2740,6 +2785,164 @@ mod tests {
              must still point at it, not silently jump to a different control \
              several rows away just because area A's own page (and thus its \
              contribution to the flattened selectables list) changed size"
+        );
+    }
+
+    /// Review follow-up to #345, round 3. The same-area fallback above
+    /// only has a previously-selected `SelectableId` to fall back *from*
+    /// — when the selected control pages *itself* out of view,
+    /// `build_layout` used to fall straight through to a plain
+    /// positional clamp, which has no notion of *which* area the old
+    /// index pointed into. Reproduced directly: 10 buttons in area A, 25
+    /// in area B, selecting A8 (area A's own last button on its first
+    /// page) and then PageDown on area A itself (not B) used to silently
+    /// move the selection into area B entirely (`B7` in the reviewer's
+    /// own repro), even though area A still has a perfectly good visible
+    /// control (`A9`) to land on instead. The fix: when the exact control
+    /// is gone, prefer any visible control still inside the *same*
+    /// `ScrollArea` over falling through to a plain clamp.
+    #[test]
+    fn paging_the_selected_controls_own_area_lands_on_a_replacement_within_that_same_area() {
+        let mut app = two_sibling_scroll_areas_with_10_and_25_buttons();
+        app.build_layout();
+
+        let a8_index = app
+            .selectables
+            .iter()
+            .position(|s| s.label() == "A8")
+            .expect("A8 must be a selectable on area A's first page");
+        let area_a_id = app.selectables[a8_index]
+            .scroll_area()
+            .expect("A8 must be inside a ScrollArea");
+        app.app.set_selected_index(a8_index);
+        app.sync_focused_scroll_area();
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_a_id),
+            "selecting an A control must move scroll focus onto area A"
+        );
+
+        // PageDown pages area A itself (the focused one) — A8 scrolls
+        // out of view; only A9 remains visible on area A's new (and
+        // last) page.
+        app.app.scroll_page_down();
+        app.build_layout();
+
+        let selected = &app.selectables[app.app.selected_index()];
+        assert_eq!(
+            selected.scroll_area(),
+            Some(area_a_id),
+            "the selection must land on a control still inside area A, not \
+             silently jump into a different, unrelated area"
+        );
+        assert_eq!(
+            selected.label(),
+            "A9",
+            "A9 is the only control left visible on area A's new page"
+        );
+    }
+
+    fn three_sibling_scroll_areas_with_10_buttons_each() -> Mikui {
+        let mut area_a = mikui_core::components::ScrollArea::new();
+        let mut area_b = mikui_core::components::ScrollArea::new();
+        let mut area_c = mikui_core::components::ScrollArea::new();
+        for i in 0..10 {
+            area_a = area_a.child(CoreButton::new(format!("A{i}")));
+            area_b = area_b.child(CoreButton::new(format!("B{i}")));
+            area_c = area_c.child(CoreButton::new(format!("C{i}")));
+        }
+        Mikui::new()
+            .expect("init mikui-console")
+            .child(area_a)
+            .child(area_b)
+            .child(area_c)
+    }
+
+    /// Review follow-up to #345, round 3. Per-area scroll state
+    /// (`ConsoleApp::scroll_pages`/`focused_scroll_area`) used to be
+    /// tracked by ordinal tree-walk position rather than by each area's
+    /// own identity — the same class of bug `SelectableId` fixed for
+    /// control selection, just on the scroll-focus side. Reproduced
+    /// directly: three sibling `ScrollArea`s A/B/C, focus B and advance
+    /// it to its own page 2, then remove area A from the tree entirely.
+    /// Under the ordinal-indexed bug, B's page silently reset to 1 (it
+    /// inherited area A's old, untouched slot 0) while C silently
+    /// inherited B's old page-2-and-focus state (it now occupied B's old
+    /// ordinal slot 1) — neither area's own state had anything to do
+    /// with the one it ended up reading back. Keying by each area's own
+    /// `NodeId` means removing an unrelated sibling must not touch
+    /// either B's or C's own independently-tracked state at all.
+    #[test]
+    fn removing_a_sibling_scroll_area_preserves_every_other_areas_own_page_and_focus() {
+        let mut app = three_sibling_scroll_areas_with_10_buttons_each();
+        app.build_layout();
+        assert_eq!(app.scroll_area_count, 3);
+
+        let area_b_id = find_scroll_area_node_id(app.core.tree(), "B0");
+        let area_c_id = find_scroll_area_node_id(app.core.tree(), "C0");
+
+        app.app.set_focused_scroll_area(area_b_id);
+        app.app.scroll_page_down();
+        app.build_layout();
+        assert_eq!(
+            app.app
+                .scroll_pages()
+                .iter()
+                .find(|(id, _)| *id == area_b_id),
+            Some(&(area_b_id, 1)),
+            "area B must have advanced to its own page 2 (0-indexed page 1)"
+        );
+
+        // Remove area A entirely — a sibling wholly unrelated to B or C.
+        let area_a_id = find_scroll_area_node_id(app.core.tree(), "A0");
+        app.core
+            .tree_mut()
+            .remove_node(area_a_id)
+            .expect("area A must exist in the tree to be removed");
+        app.build_layout();
+
+        assert_eq!(
+            app.app.focused_scroll_area(),
+            Some(area_b_id),
+            "scroll focus must stay on area B — it was never removed, so \
+             removing an unrelated sibling must not move focus off it"
+        );
+        let b_page = app
+            .layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::ScrollIndicator { page, area, .. } if *area == area_b_id => Some(*page),
+                Line::Dimmed(inner) => match inner.as_ref() {
+                    Line::ScrollIndicator { page, area, .. } if *area == area_b_id => Some(*page),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .next();
+        assert_eq!(
+            b_page,
+            Some(2),
+            "area B must still show its own page 2, not reset to page 1 just \
+             because an unrelated sibling was removed"
+        );
+
+        let c_page = app
+            .layout
+            .iter()
+            .filter_map(|l| match l {
+                Line::ScrollIndicator { page, area, .. } if *area == area_c_id => Some(*page),
+                Line::Dimmed(inner) => match inner.as_ref() {
+                    Line::ScrollIndicator { page, area, .. } if *area == area_c_id => Some(*page),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .next();
+        assert_eq!(
+            c_page,
+            Some(1),
+            "area C was never touched and must still show its own page 1, \
+             not inherit area B's advanced page or focus"
         );
     }
 
@@ -2766,6 +2969,55 @@ mod tests {
         }
         walk(tree, tree.root(), label)
             .unwrap_or_else(|| panic!("no Button labeled {label:?} found in the tree"))
+    }
+
+    /// Depth-first search of `tree` for the `ScrollArea` node that
+    /// contains a `Button` labeled `button_label` anywhere in its
+    /// subtree, returning that `ScrollArea`'s own `NodeId` — the
+    /// test-only equivalent of [`find_button_node_id`] for identifying a
+    /// *ScrollArea* rather than a control inside one, needed now that
+    /// `Selectable::scroll_area`/`ConsoleApp::focused_scroll_area` carry
+    /// a real `NodeId` rather than an ordinal a test could just spell as
+    /// a literal `0`/`1`.
+    fn find_scroll_area_node_id(
+        tree: &mikui_runtime::AppTree,
+        button_label: &str,
+    ) -> mikui_runtime::NodeId {
+        fn contains_label(
+            tree: &mikui_runtime::AppTree,
+            id: mikui_runtime::NodeId,
+            label: &str,
+        ) -> bool {
+            let Some(node) = tree.get(id) else {
+                return false;
+            };
+            if let mikui_runtime::NodeKind::Button(b) = &node.kind {
+                if b.label == label {
+                    return true;
+                }
+            }
+            node.children
+                .iter()
+                .any(|&child| contains_label(tree, child, label))
+        }
+        fn walk(
+            tree: &mikui_runtime::AppTree,
+            id: mikui_runtime::NodeId,
+            label: &str,
+        ) -> Option<mikui_runtime::NodeId> {
+            let node = tree.get(id)?;
+            if matches!(node.kind, mikui_runtime::NodeKind::ScrollArea(_))
+                && contains_label(tree, id, label)
+            {
+                return Some(id);
+            }
+            node.children
+                .iter()
+                .find_map(|&child| walk(tree, child, label))
+        }
+        walk(tree, tree.root(), button_label).unwrap_or_else(|| {
+            panic!("no ScrollArea containing a Button labeled {button_label:?} found")
+        })
     }
 
     /// Review follow-up to #345, round 2. The first fix for the cross-area
@@ -2901,7 +3153,7 @@ mod tests {
         assert!(simple_line_styled_content(&Line::ScrollIndicator {
             page: 1,
             total_pages: 1,
-            area: 0,
+            area: mikui_runtime::NodeId::from_raw(0, 0),
         })
         .is_none());
         assert!(simple_line_styled_content(&Line::Dimmed(Box::new(Line::Spacer))).is_none());

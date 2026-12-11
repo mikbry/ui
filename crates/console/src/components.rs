@@ -82,12 +82,17 @@ pub struct ConsoleButton {
     /// `.dim()` onto whatever it returns, same mechanism `Line::Dimmed`
     /// itself uses.
     pub dimmed: bool,
-    /// Ordinal index (tree-walk order) of the top-level `ScrollArea` this
-    /// control sits inside, if any (#345) — `None` for a control outside
-    /// every `ScrollArea`. `Mikui::sync_focused_scroll_area` reads this
+    /// The top-level `ScrollArea` this control sits inside, if any (#345)
+    /// — its own `NodeId`, `None` for a control outside every
+    /// `ScrollArea`. Review follow-up: an earlier cut stored the area's
+    /// *ordinal* tree-walk position instead, which drifted the same way
+    /// `ConsoleButton::node`'s own predecessor (`stable_order`) did —
+    /// adding or removing a *sibling* `ScrollArea` shifts every later
+    /// area's ordinal even though this control's own area never changed.
+    /// A `NodeId` doesn't. `Mikui::sync_focused_scroll_area` reads this
     /// through `Selectable::scroll_area` to move the console's per-area
     /// scroll focus onto whichever area the selection cursor lands in.
-    pub scroll_area: Option<usize>,
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of a runtime `TextField` node (#312).
@@ -112,7 +117,7 @@ pub struct ConsoleTextField {
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
-    pub scroll_area: Option<usize>,
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of a `"toggle"` `NodeKind::Custom` node (#580).
@@ -133,7 +138,7 @@ pub struct ConsoleToggle {
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
-    pub scroll_area: Option<usize>,
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of a `"slider"` `NodeKind::Custom` node
@@ -167,7 +172,7 @@ pub struct ConsoleSlider {
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
-    pub scroll_area: Option<usize>,
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of a `"segmented_select"` `NodeKind::Custom`
@@ -182,7 +187,7 @@ pub struct ConsoleSegmentedSelect {
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
-    pub scroll_area: Option<usize>,
+    pub scroll_area: Option<NodeId>,
 }
 
 /// Console-side projection of one row of a `"menu_list"` `NodeKind::Custom`
@@ -212,7 +217,7 @@ pub struct ConsoleMenuItem {
     /// See [`ConsoleButton::dimmed`]'s own doc.
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
-    pub scroll_area: Option<usize>,
+    pub scroll_area: Option<NodeId>,
 }
 
 /// A [`Selectable`]'s identity — persistent across any `Mikui::build_layout`
@@ -311,11 +316,11 @@ impl Selectable {
         )
     }
 
-    /// Ordinal index of the top-level `ScrollArea` this control lives
-    /// inside, if any (#345) — see [`ConsoleButton::scroll_area`]'s own
-    /// doc. `Mikui::sync_focused_scroll_area` reads this to follow the
-    /// unified selection cursor's per-area scroll focus.
-    pub fn scroll_area(&self) -> Option<usize> {
+    /// The top-level `ScrollArea` this control lives inside, if any
+    /// (#345) — see [`ConsoleButton::scroll_area`]'s own doc.
+    /// `Mikui::sync_focused_scroll_area` reads this to follow the unified
+    /// selection cursor's per-area scroll focus.
+    pub fn scroll_area(&self) -> Option<NodeId> {
         match self {
             Selectable::Button(button) => button.scroll_area,
             Selectable::MenuItem(item) => item.scroll_area,
@@ -403,21 +408,26 @@ pub enum Line {
     ScrollIndicator {
         page: usize,
         total_pages: usize,
-        /// This top-level `ScrollArea`'s own ordinal index (#345, tree-walk
-        /// order — the same order [`ScrollStats::scroll_area_count`] counts
-        /// in), a stable fact about *which area this is*, not a snapshot of
-        /// whether it happens to be focused right now. `high_level::Mikui::
-        /// render` compares this against the live `ConsoleApp::
-        /// focused_scroll_area()` fresh on every render (the same pattern
-        /// `Line::Button`/`Line::MenuListItem`/etc. already use for "is this
-        /// one selected," never baked into the `Line`) to decide whether to
+        /// This top-level `ScrollArea`'s own `NodeId`, a stable fact about
+        /// *which area this is*, not a snapshot of whether it happens to
+        /// be focused right now. Review follow-up: an earlier cut of this
+        /// field carried the area's ordinal tree-walk position instead,
+        /// which stopped identifying the same area once a sibling
+        /// `ScrollArea` was added or removed — exactly the identity bug
+        /// `ConsoleButton::node` (see its own doc) was fixed for on the
+        /// selection side; this field needed the same fix on the
+        /// scroll-focus side. `high_level::Mikui::render` compares this
+        /// against the live `ConsoleApp::focused_scroll_area()` fresh on
+        /// every render (the same pattern `Line::Button`/
+        /// `Line::MenuListItem`/etc. already use for "is this one
+        /// selected," never baked into the `Line`) to decide whether to
         /// print the leading "> " marker [`Line::MenuListItem`] already uses
         /// for the selection cursor. Caching a `focused: bool` here instead
         /// — an earlier cut of #345 did exactly that — goes stale the
         /// moment focus changes without a `build_layout()` rebuild (Tab/
         /// Shift-Tab and arrow-key focus-follow both mutate only
         /// `ConsoleApp`, never the tree, so nothing triggers one).
-        area: usize,
+        area: NodeId,
     },
     /// Console-native rendering of a `"badge"` `NodeKind::Custom` node
     /// (#580) — `mikui_core::components::Badge` lowers to the exact same
@@ -512,15 +522,18 @@ fn console_badge_variant(s: Option<&str>) -> ConsoleBadgeVariant {
 /// own `HashMap<NodeId, f32>` scroll offsets (see `NodeKind::ScrollArea`'s
 /// doc comment).
 ///
-/// `pages` carries one entry per top-level `ScrollArea`, in the same
-/// ordinal (tree-walk) order [`ScrollStats::scroll_area_count`] counts in —
-/// `push_scroll_area_lines` looks up area `i`'s own page as `pages[i]`,
-/// falling back to `page` (the #337-era single global cursor) when `pages`
-/// has no entry for that index: every call site that only ever had one
-/// `ScrollArea` (or none), which is most of this module's own tests, can
-/// keep passing just `page` and never touch `pages` at all. `page_lines` is
-/// how many flattened lines make up one page, shared equally by every
-/// top-level `ScrollArea` in the frame.
+/// `pages` carries one entry per top-level `ScrollArea`, keyed by that
+/// area's own `NodeId` — `push_scroll_area_lines` looks up an area's own
+/// page by its id, falling back to `page` (the #337-era single global
+/// cursor) when `pages` has no entry for that id: every call site that
+/// only ever had one `ScrollArea` (or none), which is most of this
+/// module's own tests, can keep passing just `page` and never touch
+/// `pages` at all. Review follow-up: an earlier cut keyed `pages` by
+/// ordinal tree-walk position instead, which silently answered for the
+/// *wrong* area the moment a sibling `ScrollArea` was added or removed —
+/// a `NodeId` doesn't drift that way. `page_lines` is how many flattened
+/// lines make up one page, shared equally by every top-level `ScrollArea`
+/// in the frame.
 ///
 /// Carries no notion of *which* area is scroll-focused (#345) — that's a
 /// render-time fact compared live against `ConsoleApp::focused_scroll_area()`
@@ -534,7 +547,7 @@ fn console_badge_variant(s: Option<&str>) -> ConsoleBadgeVariant {
 pub struct ScrollWindow<'a> {
     pub page: usize,
     pub page_lines: usize,
-    pub pages: &'a [usize],
+    pub pages: &'a [(NodeId, usize)],
 }
 
 impl Default for ScrollWindow<'_> {
@@ -548,12 +561,16 @@ impl Default for ScrollWindow<'_> {
 }
 
 impl ScrollWindow<'_> {
-    /// The page top-level `ScrollArea` ordinal `area_index` shows — `pages`'s
-    /// own entry for it if present, `page` otherwise. See this struct's own
+    /// The page top-level `ScrollArea` `area_id` shows — `pages`'s own
+    /// entry for it if present, `page` otherwise. See this struct's own
     /// doc for why that fallback keeps every single-area (or no-area) call
     /// site working unchanged.
-    fn page_for(&self, area_index: usize) -> usize {
-        self.pages.get(area_index).copied().unwrap_or(self.page)
+    fn page_for(&self, area_id: NodeId) -> usize {
+        self.pages
+            .iter()
+            .find(|(id, _)| *id == area_id)
+            .map(|(_, page)| *page)
+            .unwrap_or(self.page)
     }
 }
 
@@ -580,20 +597,26 @@ pub struct ScrollStats {
     /// `scroll_area_count`, one `Line::ScrollIndicator` per area) from the
     /// walked layout's own length.
     pub total_scroll_content_lines: usize,
-    /// Each top-level `ScrollArea`'s own `total_pages`, in the same ordinal
-    /// (tree-walk) order `scroll_area_count` counts in (#345) — lets a
-    /// caller clamp every area's independently-tracked page against its
-    /// own real content via `ConsoleApp::clamp_all_scroll_pages`, not just
-    /// the single largest one `max_total_pages` reports.
-    pub total_pages_per_area: Vec<usize>,
+    /// Each top-level `ScrollArea`'s own id and `total_pages`, in
+    /// tree-walk order — lets a caller clamp every area's
+    /// independently-tracked page against its own real content via
+    /// `ConsoleApp::clamp_all_scroll_pages`, not just the single largest
+    /// one `max_total_pages` reports, and (via the `NodeId` half) prune
+    /// or re-focus an area that no longer exists rather than mistaking a
+    /// different area now occupying its old ordinal slot. Review
+    /// follow-up: `scroll_area_count` alone can't tell *which* areas are
+    /// still present, only how many — carrying each one's own identity
+    /// here is what lets `ConsoleApp` track per-area state correctly
+    /// across a tree whose `ScrollArea`s come and go.
+    pub total_pages_per_area: Vec<(NodeId, usize)>,
 }
 
 impl ScrollStats {
-    fn record_scroll_area(&mut self, total_pages: usize, total_lines: usize) {
+    fn record_scroll_area(&mut self, area_id: NodeId, total_pages: usize, total_lines: usize) {
         self.max_total_pages = self.max_total_pages.max(total_pages);
         self.scroll_area_count += 1;
         self.total_scroll_content_lines += total_lines;
-        self.total_pages_per_area.push(total_pages);
+        self.total_pages_per_area.push((area_id, total_pages));
     }
 }
 
@@ -681,23 +704,23 @@ fn dim_if_transparent(line: Line, opacity: f32) -> Line {
 /// its own `set_opacity` call. Multiplying (not just comparing) composes
 /// correctly across nested transformed ancestors, mirroring
 /// `ActiveTransform::compose_local`'s own opacity multiply in `mikui-wgpu`.
-#[allow(clippy::too_many_arguments)] // #345 added `area_index`; every argument is load-bearing walk state, same escape hatch as `mikui_wgpu::walker::render_view`/`components::button`.
+#[allow(clippy::too_many_arguments)] // #345 added `area_id`; every argument is load-bearing walk state, same escape hatch as `mikui_wgpu::walker::render_view`/`components::button`.
 fn walk_children(
     tree: &AppTree,
     children: &[mikui_runtime::NodeId],
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     scroll: Option<ScrollWindow>,
-    // Ordinal index (tree-walk order) of the top-level `ScrollArea` these
-    // children are already inside, if any (#345) — `None` outside every
-    // `ScrollArea`. Threaded separately from `scroll` because the two
-    // answer different questions once inside one: `scroll` becomes `None`
-    // (nothing left to window — see this function's own doc above), but
-    // every `Selectable` still pushed in here (by a nested `ScrollArea`
+    // The top-level `ScrollArea` these children are already inside, if
+    // any (#345) — its own `NodeId`, `None` outside every `ScrollArea`.
+    // Threaded separately from `scroll` because the two answer different
+    // questions once inside one: `scroll` becomes `None` (nothing left
+    // to window — see this function's own doc above), but every
+    // `Selectable` still pushed in here (by a nested `ScrollArea`
     // rendering transparently, same as a plain `View`) still belongs to
-    // the *outer* area for scroll-focus purposes, so `area_index` keeps
-    // that outer ordinal rather than also resetting.
-    area_index: Option<usize>,
+    // the *outer* area for scroll-focus purposes, so `area_id` keeps
+    // that outer id rather than also resetting.
+    area_id: Option<NodeId>,
     stats: &mut ScrollStats,
     ancestor_opacity: f32,
 ) {
@@ -714,7 +737,7 @@ fn walk_children(
                     layout,
                     selectables,
                     scroll,
-                    area_index,
+                    area_id,
                     stats,
                     opacity,
                 );
@@ -736,6 +759,11 @@ fn walk_children(
                         layout,
                         selectables,
                         window,
+                        // This `ScrollArea`'s own identity (#345 review
+                        // follow-up) — `*child_id` is exactly this node's
+                        // `NodeId` since `node` came from `tree.get(*child_id)`
+                        // above.
+                        *child_id,
                         stats,
                         opacity,
                     );
@@ -747,7 +775,7 @@ fn walk_children(
                         layout,
                         selectables,
                         None,
-                        area_index,
+                        area_id,
                         stats,
                         opacity,
                     );
@@ -766,7 +794,7 @@ fn walk_children(
                     layout,
                     selectables,
                     scroll,
-                    area_index,
+                    area_id,
                     stats,
                     opacity,
                 );
@@ -800,7 +828,7 @@ fn walk_children(
                     style: node.resolved.clone(),
                     disabled: b.disabled,
                     dimmed: opacity < 1.0,
-                    scroll_area: area_index,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::Button(index));
             }
@@ -814,7 +842,7 @@ fn walk_children(
                     disabled: f.disabled,
                     invalid: f.invalid,
                     dimmed: opacity < 1.0,
-                    scroll_area: area_index,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::TextField(index));
             }
@@ -827,7 +855,7 @@ fn walk_children(
                 layout.push(Line::Spacer);
             }
             NodeKind::Custom { type_name, props } if type_name == "menu_list" => {
-                push_menu_list_lines(props, layout, selectables, opacity, area_index, *child_id);
+                push_menu_list_lines(props, layout, selectables, opacity, area_id, *child_id);
             }
             NodeKind::Custom { type_name, props } if type_name == "badge" => {
                 push_badge_line(props, layout, opacity);
@@ -850,7 +878,7 @@ fn walk_children(
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
-                    scroll_area: area_index,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::Toggle(index));
             }
@@ -867,7 +895,7 @@ fn walk_children(
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
-                    scroll_area: area_index,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::Slider(index));
             }
@@ -885,7 +913,7 @@ fn walk_children(
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
                     dimmed: opacity < 1.0,
-                    scroll_area: area_index,
+                    scroll_area: area_id,
                 }));
                 layout.push(Line::SegmentedSelect(index));
             }
@@ -903,7 +931,7 @@ fn walk_children(
                     layout,
                     selectables,
                     scroll,
-                    area_index,
+                    area_id,
                     stats,
                     opacity,
                 );
@@ -937,23 +965,26 @@ fn walk_children(
 /// no-nested-box-model view, so "doesn't additionally paginate" is a
 /// natural reading of that for a `ScrollArea` inside another one's window,
 /// not a workaround.
+#[allow(clippy::too_many_arguments)] // #345 review follow-up added `area_id`; every argument is load-bearing walk state, same escape hatch as `walk_children`/`mikui_wgpu::walker::render_view`.
 fn push_scroll_area_lines(
     tree: &AppTree,
     children: &[mikui_runtime::NodeId],
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     scroll: ScrollWindow,
+    // This `ScrollArea` node's own identity (#345), handed down by the
+    // caller (`walk_children`'s own `*child_id`) rather than computed
+    // here. Review follow-up: this used to be `stats.scroll_area_count`
+    // — this area's ordinal tree-walk position — captured before
+    // `record_scroll_area` below increments it, which drifted onto a
+    // different area the moment a sibling `ScrollArea` was added or
+    // removed. Used both to look up this area's own stored page
+    // (`scroll.page_for`) and to tag every `Selectable` its content walk
+    // produces as belonging to it.
+    area_id: mikui_runtime::NodeId,
     stats: &mut ScrollStats,
     ancestor_opacity: f32,
 ) {
-    // This area's own ordinal index (#345) — `scroll_area_count` is how
-    // many top-level `ScrollArea`s have been *fully* recorded so far, i.e.
-    // exactly this one's position in tree-walk order, captured before
-    // `record_scroll_area` below increments it. Used both to look up this
-    // area's own stored page (`scroll.page_for`) and to tag every
-    // `Selectable` its content walk produces as belonging to it.
-    let area_index = stats.scroll_area_count;
-
     let mut content = Vec::new();
     let mut scoped_selectables = Vec::new();
     walk_children(
@@ -962,7 +993,7 @@ fn push_scroll_area_lines(
         &mut content,
         &mut scoped_selectables,
         None,
-        Some(area_index),
+        Some(area_id),
         stats,
         ancestor_opacity,
     );
@@ -970,9 +1001,9 @@ fn push_scroll_area_lines(
     let page_lines = scroll.page_lines.max(1);
     let total_lines = content.len();
     let total_pages = total_lines.div_ceil(page_lines).max(1);
-    stats.record_scroll_area(total_pages, total_lines);
+    stats.record_scroll_area(area_id, total_pages, total_lines);
 
-    let page = scroll.page_for(area_index).min(total_pages - 1);
+    let page = scroll.page_for(area_id).min(total_pages - 1);
     let start = page * page_lines;
     let end = (start + page_lines).min(total_lines);
 
@@ -998,7 +1029,7 @@ fn push_scroll_area_lines(
         Line::ScrollIndicator {
             page: page + 1,
             total_pages,
-            area: area_index,
+            area: area_id,
         },
         ancestor_opacity,
     ));
@@ -1027,7 +1058,7 @@ fn push_menu_list_lines(
     layout: &mut Vec<Line>,
     selectables: &mut Vec<Selectable>,
     opacity: f32,
-    area_index: Option<usize>,
+    area_id: Option<NodeId>,
     menu_node: NodeId,
 ) {
     let selected_index = props.get("selected_index").and_then(|v| v.as_u64());
@@ -1057,7 +1088,7 @@ fn push_menu_list_lines(
             on_select,
             initial,
             dimmed: opacity < 1.0,
-            scroll_area: area_index,
+            scroll_area: area_id,
         }));
         layout.push(Line::MenuListItem(global_index));
     }
@@ -1896,11 +1927,14 @@ mod tests {
 
         assert_eq!(stats.max_total_pages, 1);
         assert_eq!(selectables.len(), 2, "both buttons fit on the one page");
-        assert!(layout.contains(&Line::ScrollIndicator {
-            page: 1,
-            total_pages: 1,
-            area: 0,
-        }));
+        assert!(layout.iter().any(|l| matches!(
+            l,
+            Line::ScrollIndicator {
+                page: 1,
+                total_pages: 1,
+                ..
+            }
+        )));
     }
 
     #[test]
@@ -1937,11 +1971,14 @@ mod tests {
             vec!["A", "B"],
             "page 1 must show only the first two rows"
         );
-        assert!(layout.contains(&Line::ScrollIndicator {
-            page: 1,
-            total_pages: 2,
-            area: 0,
-        }));
+        assert!(layout.iter().any(|l| matches!(
+            l,
+            Line::ScrollIndicator {
+                page: 1,
+                total_pages: 2,
+                ..
+            }
+        )));
 
         let app = build();
         let mut layout = Vec::new();
@@ -1962,11 +1999,14 @@ mod tests {
             vec!["C", "D"],
             "page 2 must show only the last two rows"
         );
-        assert!(layout.contains(&Line::ScrollIndicator {
-            page: 2,
-            total_pages: 2,
-            area: 0,
-        }));
+        assert!(layout.iter().any(|l| matches!(
+            l,
+            Line::ScrollIndicator {
+                page: 2,
+                total_pages: 2,
+                ..
+            }
+        )));
     }
 
     #[test]
@@ -1998,11 +2038,14 @@ mod tests {
             "an out-of-range page must clamp to the real last page, not panic on an \
              out-of-bounds slice"
         );
-        assert!(layout.contains(&Line::ScrollIndicator {
-            page: 2,
-            total_pages: 2,
-            area: 0,
-        }));
+        assert!(layout.iter().any(|l| matches!(
+            l,
+            Line::ScrollIndicator {
+                page: 2,
+                total_pages: 2,
+                ..
+            }
+        )));
     }
 
     /// #337 round 2 regression: a `ScrollArea` nested inside another one's
