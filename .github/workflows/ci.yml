@@ -265,6 +265,17 @@ jobs:
             excludes="$excludes --exclude mikui-py"
           fi
           cargo clippy --workspace $excludes --all-targets --locked -- -D warnings
+      # #347: `gamepad-scroll`'s opt-in `game` feature pulls `gilrs`, which the
+      # default `--workspace` legs above never build. Lint + test that
+      # configuration explicitly. macOS only: `gilrs` on Linux needs
+      # libudev headers the Linux legs don't install, and macOS (IOKit)
+      # compiles it with no extra system packages.
+      - name: Clippy + test gamepad-scroll --features game (#347)
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          cargo clippy -p gamepad-scroll --features game --all-targets --locked -- -D warnings
+          cargo test -p gamepad-scroll --features game --locked
       # `mikui-wgpu`'s own crate default now includes `slug` (2026-11-17
       # promotion, see its Cargo.toml) — the `--workspace` build above no
       # longer lints `mikui-wgpu`'s `cfg(not(feature = "slug"))` path at all
