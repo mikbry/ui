@@ -1203,7 +1203,24 @@ pub fn walk_app_tree(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
 ) -> Result<WalkOutput, MikuiError> {
-    walk_app_tree_inner(tree, registry, options, None).map(|(output, _stats)| output)
+    walk_app_tree_inner(tree, registry, options, None, None).map(|(output, _stats)| output)
+}
+
+/// Sibling of [`walk_app_tree`] that also threads an in-progress IME
+/// composition's node + [`crate::text_edit::TextEditState`] through to
+/// [`WgpuRenderCtx::ime_composing`] (#317), so `render_text_field` paints
+/// the composing underline for whichever `TextField` owns it. A new
+/// parameter here, rather than a new [`WalkOptions`] field, specifically
+/// so every existing `WalkOptions { .. }` construction across this
+/// crate, the web canvas backend, and the examples stays untouched —
+/// [`walk_app_tree`] itself keeps passing `None` through unchanged.
+pub fn walk_app_tree_with_ime_composing(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
+) -> Result<WalkOutput, MikuiError> {
+    walk_app_tree_inner(tree, registry, options, None, ime_composing).map(|(output, _stats)| output)
 }
 
 /// Incremental sibling of [`walk_app_tree`] (#229): same output, but a
@@ -1230,7 +1247,22 @@ pub fn walk_app_tree_cached(
     options: &WalkOptions<'_>,
     cache: &mut WalkCache,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
-    walk_app_tree_inner(tree, registry, options, Some(cache))
+    walk_app_tree_inner(tree, registry, options, Some(cache), None)
+}
+
+/// Cached sibling of [`walk_app_tree_with_ime_composing`] — see that
+/// function's doc for why `ime_composing` is a parameter here rather
+/// than a new [`WalkOptions`] field. `WgpuApp::rebuild_scene_from_tree`
+/// (in `app.rs`, not resolvable as an intra-doc link from this module) is
+/// this function's one real caller.
+pub fn walk_app_tree_cached_with_ime_composing(
+    tree: &AppTree,
+    registry: &WgpuRendererRegistry,
+    options: &WalkOptions<'_>,
+    cache: &mut WalkCache,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
+) -> Result<(WalkOutput, WalkStats), MikuiError> {
+    walk_app_tree_inner(tree, registry, options, Some(cache), ime_composing)
 }
 
 /// Apply each live `ScrollArea`'s scroll offset (#328) to its descendants'
@@ -1452,6 +1484,7 @@ fn walk_app_tree_inner(
     registry: &WgpuRendererRegistry,
     options: &WalkOptions<'_>,
     mut cache: Option<&mut WalkCache>,
+    ime_composing: Option<(NodeId, &crate::text_edit::TextEditState)>,
 ) -> Result<(WalkOutput, WalkStats), MikuiError> {
     if let Some(cache) = cache.as_deref_mut() {
         cache.invalidate_if_stale(tree.epoch(), options.viewport, options.theme);
@@ -1519,6 +1552,7 @@ fn walk_app_tree_inner(
             caret_visible: options.caret_visible,
             focus_ring_fade_delta: options.focus_ring_fade_delta,
             blend_space: options.blend_space,
+            ime_composing,
         };
 
         if let Some(root) = tree.get(tree.root()) {
@@ -3334,10 +3368,13 @@ fn render_button(
 /// `value`/`caret`/`anchor`, via a transient [`crate::text_edit::TextEditState`]
 /// built fresh each frame (`TextEditState::from_parts`), instead of a
 /// caller-owned state the walker had no way to reach before this
-/// promotion. The caret paints only while this node is the tree's
-/// [`AppTree::focused_text_field`] — an unfocused field renders its
-/// value/selection with no caret, matching a real `<input>` that has lost
-/// focus. `invalid` gets its own destructive-stroke chrome
+/// promotion. The caret, and (#317 review follow-up) the selection
+/// highlight, paint only while this node is the tree's
+/// [`AppTree::focused_text_field`] — an unfocused field renders its plain
+/// value with neither, matching a real `<input>` that has lost focus;
+/// the node's own `anchor` is left untouched in the tree either way, so
+/// Tab-ing back in restores exactly the selection that was there.
+/// `invalid` gets its own destructive-stroke chrome
 /// ([`WgpuTheme::input_invalid`]) regardless of focus; `disabled` dims
 /// fill/stroke/text/caret by [`DISABLED_ALPHA_FACTOR`] — `render_button`'s
 /// own disabled dimming moved to a separate, sRGB-correct helper (#506:
@@ -3524,8 +3561,39 @@ fn render_text_field(
         },
     );
 
-    let state =
-        crate::text_edit::TextEditState::from_parts(&field.value, field.caret, field.anchor);
+    // #317 review follow-up: an unfocused field never paints a selection
+    // highlight — `field.anchor` itself stays untouched in the tree (so
+    // Tab-ing back in restores exactly the selection that was there, the
+    // same "preserved internally, just not rendered" behavior a real
+    // browser `<input>` has. `mikui-web`'s *default* DOM `<input>` render
+    // path gets this for free from the browser, but its opt-in WebGPU
+    // `<canvas>` path (`mikui_web::canvas`, #277) reuses this exact
+    // function to paint — so this fix, and the composing-underline one
+    // right below it, cover that backend too, not only native
+    // `mikui-wgpu`), only this *painted* `TextEditState`'s own anchor is
+    // suppressed while `!focused`. Without this, a selection made just
+    // before Tab/a mouse click moves focus elsewhere stayed visibly
+    // highlighted on a field that no longer has focus at all.
+    //
+    // An in-progress IME composition on *this* node (#317) reuses the
+    // exact `TextEditState` [`WgpuApp::apply_focused_text_field_ime`]
+    // last wrote — composing range included — instead of rebuilding one
+    // fresh from `field.value`/`field.caret`/`field.anchor` the way every
+    // other field does: `mikui_runtime::TextFieldProps` has no
+    // `composing` field to rebuild it from (see `WgpuApp::ime_composing`'s
+    // own doc), so a freshly-built state here would always report
+    // `composing: None` and `text_field_editable` would never draw the
+    // underline it already knows how to for a composing range.
+    let state = match ctx.ime_composing {
+        Some((composing_node, composing_state)) if focused && composing_node == node.id => {
+            composing_state.clone()
+        }
+        _ => crate::text_edit::TextEditState::from_parts(
+            &field.value,
+            field.caret,
+            if focused { field.anchor } else { None },
+        ),
+    };
     // #351: the caret itself additionally blinks on top of `focused` — the
     // chrome (`style`, from `focused` above) stays steady regardless of
     // blink phase, matching a real `<input>` whose border doesn't flicker.
@@ -9432,6 +9500,57 @@ mod tests {
         assert!(
             !unfocused_has_ring,
             "an unfocused field must never emit the halo ring"
+        );
+    }
+
+    /// #317 review follow-up: real HTML/native text inputs clear the
+    /// *visible* selection highlight on blur even though the browser may
+    /// keep the selection range internally (restored if focus returns) —
+    /// `mikui-wgpu` paints its own selection highlight from scratch every
+    /// frame (unlike `mikui-web`'s real DOM `<input>`, which gets this
+    /// for free from the browser), so nothing enforced the same rule here
+    /// before this fix: a field blurred (Tab away, a click elsewhere)
+    /// while a selection was active kept painting it highlighted forever.
+    #[test]
+    fn text_field_selection_highlight_only_renders_while_focused() {
+        let mut core = CoreMikui::new().child(mikui_core::components::TextField::new("hello"));
+        let field = texts_first_node(&core);
+        core.tree_mut().focus_text_field(field);
+        core.tree_mut()
+            .set_text_field_value(field, "hello", 0, Some(3));
+
+        let theme = WgpuTheme::default();
+        let has_selection_highlight = |out: &WalkOutput| {
+            out.scene.primitives.iter().any(
+                |p| matches!(p, Primitive::Quad(q) if q.fill == theme.input(true).selection_fill),
+            )
+        };
+
+        let focused_out = walk(&core);
+        assert!(
+            has_selection_highlight(&focused_out),
+            "a focused field with an active selection must paint the highlight"
+        );
+
+        core.tree_mut().blur_text_field();
+        let blurred_out = walk(&core);
+        assert!(
+            !has_selection_highlight(&blurred_out),
+            "a blurred field must not paint the selection highlight, even \
+             though the selection itself is still set on the node"
+        );
+
+        // The selection is preserved internally, not discarded — Tab-ing
+        // back in would restore exactly this highlight, the same
+        // "preserved, just not rendered" behavior a real browser has.
+        let NodeKind::TextField(f) = &core.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        assert_eq!(
+            f.anchor,
+            Some(3),
+            "blurring must not clear the underlying selection data, only \
+             its visible rendering"
         );
     }
 

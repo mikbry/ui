@@ -105,12 +105,18 @@ pub struct ConsoleButton {
 /// identity to write back to, not just a read-time snapshot. `caret` is
 /// likewise read straight from the tree (#449) — real mid-string caret
 /// placement, driven through `mikui_core::headless::TextEditState`, rather
-/// than the pre-#449 append/remove-at-the-end-only edit loop.
+/// than the pre-#449 append/remove-at-the-end-only edit loop. `anchor`
+/// (#317) is the same `caret`/`anchor` round-trip shape
+/// `mikui_runtime::TextFieldProps` itself carries — needed so a
+/// Shift+Left/Right extend-selection gesture survives across keystrokes
+/// instead of being rebuilt from `None` (no selection) on every single
+/// one, the bug `edit_selected_text_field`'s own doc explains.
 #[derive(Clone, Debug)]
 pub struct ConsoleTextField {
     pub node: NodeId,
     pub value: String,
     pub caret: usize,
+    pub anchor: Option<usize>,
     pub placeholder: String,
     pub disabled: bool,
     pub invalid: bool,
@@ -118,6 +124,26 @@ pub struct ConsoleTextField {
     pub dimmed: bool,
     /// See [`ConsoleButton::scroll_area`]'s own doc.
     pub scroll_area: Option<NodeId>,
+}
+
+impl ConsoleTextField {
+    /// Normalized `(start, end)` with `start <= end`, or `None` when
+    /// there's no selection — mirrors
+    /// `mikui_core::headless::TextEditState::selection`'s own
+    /// anchor-vs-caret normalization exactly (#317), since this
+    /// projection carries the same `caret`/`anchor` round-trip without a
+    /// live `TextEditState` to ask.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?;
+        if anchor == self.caret {
+            return None;
+        }
+        Some(if anchor < self.caret {
+            (anchor, self.caret)
+        } else {
+            (self.caret, anchor)
+        })
+    }
 }
 
 /// Console-side projection of a `"toggle"` `NodeKind::Custom` node (#580).
@@ -838,6 +864,7 @@ fn walk_children(
                     node: *child_id,
                     value: f.value.clone(),
                     caret: f.caret,
+                    anchor: f.anchor,
                     placeholder: f.placeholder.clone(),
                     disabled: f.disabled,
                     invalid: f.invalid,

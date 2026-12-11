@@ -33,7 +33,7 @@ use mikui_core::theme::ThemeMode;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::{
     application::ApplicationHandler,
-    event::{MouseScrollDelta, WindowEvent},
+    event::{Ime, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
     window::{CursorIcon, Theme, Window, WindowAttributes, WindowId},
 };
@@ -43,7 +43,9 @@ use crate::pointer::{left_button_state, PointerCursor, PointerState};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render::{RenderOutcome, Renderer};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::walker::{walk_app_tree_cached, HitTestEntry, NodeLayout, WalkCache, WalkOptions};
+use crate::walker::{
+    walk_app_tree_cached_with_ime_composing, HitTestEntry, NodeLayout, WalkCache, WalkOptions,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use mikui_core::headless::{Button as HeadlessButton, KeyboardInteractable};
 #[cfg(not(target_arch = "wasm32"))]
@@ -291,14 +293,115 @@ pub struct WgpuApp {
     ctrl_held: bool,
     /// Live Cmd/Super-key state (#329) — macOS's Command key, read from the
     /// same `ModifiersChanged` event as `ctrl_held`. Not wired to any
-    /// shortcut of its own yet (that's still a documented follow-up,
-    /// clipboard/IME stay backend-platform concerns per #312's scope
-    /// note); tracked solely so `apply_focused_text_field_key` can treat a
-    /// Cmd-held key the same as a Ctrl-held one for insertion-suppression
-    /// purposes — macOS users hold Cmd, not Ctrl, for the shortcuts this
-    /// guards against.
+    /// shortcut of its own yet; tracked solely so `apply_focused_text_field_key`
+    /// can treat a Cmd-held key the same as a Ctrl-held one for
+    /// insertion-suppression purposes — macOS users hold Cmd, not Ctrl,
+    /// for the shortcuts this guards against.
     #[cfg(not(target_arch = "wasm32"))]
     cmd_held: bool,
+    /// Whether the live window currently has `Window::set_ime_allowed`
+    /// turned on (#317) — tracked here (rather than re-deriving it every
+    /// tick) purely so [`WgpuApp::sync_ime_allowed`] only calls through to
+    /// the real winit API on an actual change, the same "diff before you
+    /// touch the OS" discipline [`WgpuApp::update_cursor_icon`] already
+    /// uses for the cursor icon. Kept in sync with "is a `TextField`
+    /// currently focused" — see `sync_ime_allowed`'s own doc for why IME
+    /// must only be allowed while one is, not unconditionally: winit
+    /// suppresses `WindowEvent::KeyboardInput` for a composing keystroke
+    /// whenever IME is allowed, so leaving it on with nothing focused
+    /// would make ordinary keys (menu shortcuts, game input) start
+    /// routing through the system IME instead. Reset to `false` whenever
+    /// [`WgpuApp::resumed`] creates a new window — a fresh `WinitView`
+    /// starts with IME disallowed (winit's own `Cell<bool>` default), so a
+    /// stale `true` left over from a previous window would otherwise skip
+    /// the real `set_ime_allowed(true)` call the new window still needs.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_allowed: bool,
+    /// The focused `TextField` an in-progress `winit::event::Ime`
+    /// composition is actually being applied to, plus the exact
+    /// [`crate::text_edit::TextEditState`] (composing range included)
+    /// [`WgpuApp::apply_focused_text_field_ime`] last wrote into the tree
+    /// from it (#317). `None` whenever no composition is in progress.
+    ///
+    /// Carrying the full `TextEditState` here — not just the composing
+    /// byte range — is why IME composition needs a persistent field at
+    /// all, unlike every other focused-`TextField` key path in this file:
+    /// `mikui_runtime::TextFieldProps` only round-trips `value`/`caret`/
+    /// `anchor` (the same shape `AppTree::set_text_field_value` takes),
+    /// with no `composing` field, so a `TextEditState` rebuilt fresh from
+    /// the tree via `TextEditState::from_parts` (the pattern
+    /// `apply_focused_text_field_key`/`try_clipboard_shortcut` both use)
+    /// always comes back with `composing: None`. A second `Ime::Preedit`
+    /// in the same composition needs to know the *previous* preedit's
+    /// exact byte range so [`crate::text_edit::TextEditState::set_composing`]
+    /// replaces it instead of inserting a duplicate beside it — losing
+    /// that range every event would do exactly that.
+    ///
+    /// The stored node is which later `Ime::Preedit`/`Ime::Commit`/
+    /// `Ime::Disabled` events actually apply to — *not* necessarily
+    /// whatever `AppTree::focused_text_field` reports at the time (review
+    /// follow-up): a mouse click away from the composing field blurs it
+    /// (an ordinary `WindowEvent::MouseInput`, never suppressed during
+    /// preedit) *before* the OS gets around to sending the `Ime::Disabled`
+    /// that `set_ime_allowed(false)` triggers — by the time that
+    /// `Disabled` arrives, `focused_text_field()` already names the *next*
+    /// field (or none), so resolving the event against it instead of the
+    /// node composing actually started on would strand the half-typed
+    /// preedit text permanently baked into the field the user has already
+    /// left. [`WgpuApp::apply_focused_text_field_ime`]'s own doc has the
+    /// full resolution order.
+    ///
+    /// Re-validated against the tree on every event, not trusted blindly
+    /// (review follow-up, same "snapshot must still match" discipline
+    /// [`apply_clipboard_paste_to_core`] uses via [`FocusedTextFieldSnapshot`]):
+    /// if the stored node's `value`/`caret`/`anchor` no longer match
+    /// exactly what this field last wrote — a programmatic
+    /// `AppTree::set_text_field_value` call, an FFI `set_value`, anything
+    /// else mutating the field mid-composition — the stored state is
+    /// discarded and the next event starts fresh from whatever the tree
+    /// holds now, rather than resuming a composing range that would
+    /// silently clobber the external write.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_composing: Option<(NodeId, crate::text_edit::TextEditState)>,
+    /// `AppTree::focused_text_field` as of the *previous*
+    /// `on_about_to_wait_tick` (#317 review follow-up) — not the same
+    /// thing [`WgpuApp::ime_allowed`] tracks. `ime_allowed` only toggles
+    /// on a focused/unfocused *bool* flip, so a plain click from one
+    /// focused `TextField` straight into another (still "focused: true"
+    /// both before and after) never touched it at all — [`WgpuApp::
+    /// sync_ime_allowed`]'s own diff-check saw no change and skipped
+    /// calling through to winit entirely. Without also resolving any
+    /// in-progress composition at the exact moment the *node* changes
+    /// (not just the bool), a composition started in field A would keep
+    /// targeting A via [`WgpuApp::ime_composing`] even after the user
+    /// clicked straight into field B and started composing there too —
+    /// A's stale `TextEditState` still matches whatever's in the tree
+    /// (nothing wrote to A in between), so [`WgpuApp::
+    /// apply_focused_text_field_ime`]'s own "snapshot must still match"
+    /// guard would never catch it. [`WgpuApp::resolve_ime_on_focus_change`]
+    /// is what actually acts on a change here. `None` until the first
+    /// tick, and reset alongside `ime_allowed`/`ime_composing` whenever
+    /// [`WgpuApp::resumed`] creates a new window.
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_focused_node: Option<NodeId>,
+    /// The physical-pixel `(position, size)` last pushed to
+    /// `Window::set_ime_cursor_area` by [`WgpuApp::update_ime_cursor_area`]
+    /// (#317 review follow-up) — diffed the same "skip the real OS call
+    /// on no actual change" way [`WgpuApp::ime_allowed`] already gates
+    /// [`WgpuApp::sync_ime_allowed`], since that method would otherwise
+    /// make a real AppKit/Win32 call on *every* `on_about_to_wait_tick`
+    /// a `TextField` stays focused through — including every idle caret-
+    /// blink tick and every mouse-move tick, not just the ticks where the
+    /// field's own screen position actually changed. `None` before the
+    /// first call, and whenever nothing is focused (so a field that loses
+    /// and regains focus at the same position still re-issues the call
+    /// once, rather than wrongly trusting a stale "unchanged" from before
+    /// the gap).
+    #[cfg(not(target_arch = "wasm32"))]
+    ime_cursor_area: Option<(
+        winit::dpi::PhysicalPosition<f64>,
+        winit::dpi::PhysicalSize<u32>,
+    )>,
     /// Live scroll offset per `ScrollArea` node (#328), in logical pixels
     /// down from the top. `NodeId`s are stable across frames (the tree
     /// persists; frames re-render a dirty tree rather than rebuilding it
@@ -782,6 +885,14 @@ impl WgpuApp {
             ctrl_held: false,
             #[cfg(not(target_arch = "wasm32"))]
             cmd_held: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_allowed: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_composing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_focused_node: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            ime_cursor_area: None,
             #[cfg(not(target_arch = "wasm32"))]
             scroll_offsets: HashMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1520,13 +1631,23 @@ impl WgpuApp {
                 // unconditional here, unlike `root_backdrop` above.
                 blend_space: BlendSpace::Linear,
             };
+            // Read directly through the field (not via
+            // `WgpuApp::ime_composing_for_walk`) so this borrows only
+            // `self.ime_composing`, not all of `self` — NLL then lets the
+            // disjoint `&mut self.walk_cache` borrow just below coexist
+            // with it.
+            let ime_composing = self
+                .ime_composing
+                .as_ref()
+                .map(|(node, state)| (*node, state));
             let (output, scroll_areas) = {
                 let core_ref = core.borrow();
-                let (out, _stats) = match walk_app_tree_cached(
+                let (out, _stats) = match walk_app_tree_cached_with_ime_composing(
                     core_ref.tree(),
                     registry,
                     &options,
                     &mut self.walk_cache,
+                    ime_composing,
                 ) {
                     Ok(pair) => pair,
                     Err(err) => {
@@ -3880,11 +4001,13 @@ impl WgpuApp {
     /// `self.platform_host` instead of wiring an OS clipboard crate in
     /// here directly — see that method's own doc, and
     /// [`mikui_core::platform::PlatformHost`]'s module doc, for why.
-    /// `winit::event::Ime` composition events remain genuinely out of
-    /// scope, same as before — `TextEditState::set_composing` remains
-    /// exactly as #185 shipped it, exercised by its own existing unit
-    /// tests, just not yet wired to an `Ime` event from *this*
-    /// declarative-tree entry point.
+    /// `winit::event::Ime` composition events are a separate entry point
+    /// (#317): [`WgpuApp::apply_focused_text_field_ime`], reached from
+    /// `WindowEvent::Ime` rather than `WindowEvent::KeyboardInput` — see
+    /// that method's own doc. While IME is composing, winit suppresses
+    /// `KeyboardInput` for the keystrokes the IME itself consumes, so this
+    /// function and that one are never racing to apply the same physical
+    /// keystroke to the same field.
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_focused_text_field_key(
         &mut self,
@@ -3947,6 +4070,148 @@ impl WgpuApp {
         // of when the key happened to land.
         self.restart_caret_blink();
         true
+    }
+
+    /// Apply one `winit::event::Ime` composition event to whichever
+    /// `TextField` it actually belongs to (#317), reusing
+    /// [`crate::text_edit::TextEditState::set_composing`]/
+    /// [`commit_composing`](crate::text_edit::TextEditState::commit_composing)/
+    /// [`cancel_composing`](crate::text_edit::TextEditState::cancel_composing)
+    /// unchanged — the exact logic #185 shipped and already unit-tests,
+    /// driven through a new entry path rather than a parallel
+    /// reimplementation, same promotion shape
+    /// [`WgpuApp::apply_focused_text_field_key`]'s own doc describes for
+    /// the plain-key path.
+    ///
+    /// **Which node an event applies to.** A brand new composition (no
+    /// [`WgpuApp::ime_composing`] stored yet) targets whichever field
+    /// [`mikui_runtime::AppTree::focused_text_field`] currently names.
+    /// Every subsequent event for that *same* composition targets the
+    /// node `ime_composing` already recorded, not necessarily the
+    /// currently-focused one — see that field's own doc for why a mouse
+    /// click away from the field mid-composition would otherwise strand
+    /// the preedit text in whichever field the user has already left:
+    /// the blurring `WindowEvent::MouseInput` isn't suppressed during
+    /// preedit the way `KeyboardInput` is, so it reaches
+    /// [`WgpuApp::blur_focused_text_field`] and moves focus *before* the
+    /// OS gets around to sending the `Ime::Disabled` that disallowing IME
+    /// on the blur triggers.
+    ///
+    /// **Reuse vs. rebuild.** `ime_composing`'s stored state is reused
+    /// only if the tree still holds exactly the `value`/`caret`/`anchor`
+    /// it was last written with (an external write between two events —
+    /// a programmatic `set_text_field_value`, an FFI `set_value` — drops
+    /// it instead of silently clobbering that write); otherwise a fresh
+    /// `TextEditState` is built from the tree via `TextEditState::from_parts`,
+    /// same as every other focused-`TextField` entry point in this file.
+    /// A fresh build always comes back with no composing range of its
+    /// own, which is exactly correct for a brand new composition and for
+    /// `Ime::Commit`'s own "no preedit phase at all" fallback
+    /// (`commit_composing`'s own doc) — only a *continued* composition
+    /// needs the stored range at all.
+    ///
+    /// Returns whether anything was applied, same convention as
+    /// [`WgpuApp::apply_focused_text_field_key`] — `false` for
+    /// `Ime::Enabled` (nothing to do until a `Preedit`/`Commit` actually
+    /// arrives) and for every case with no live composition to act on.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_focused_text_field_ime(&mut self, ime: Ime) -> bool {
+        let stored_node = self.ime_composing.as_ref().map(|(node, _)| *node);
+        let Some(core) = self.core.as_ref() else {
+            self.ime_composing = None;
+            return false;
+        };
+        let target = stored_node.or_else(|| core.borrow().tree().focused_text_field());
+        let Some(id) = target else {
+            self.ime_composing = None;
+            return false;
+        };
+
+        // Reuse the stored state only while it still matches the tree
+        // exactly — see `ime_composing`'s own doc for why an unmatched
+        // snapshot must be dropped rather than resumed.
+        let reused = self.ime_composing.take().and_then(|(node, state)| {
+            if node != id {
+                return None;
+            }
+            let core_ref = core.borrow();
+            let still_matches = matches!(
+                core_ref.tree().get(id).map(|n| &n.kind),
+                Some(NodeKind::TextField(f))
+                    if !f.disabled
+                        && f.value == state.text()
+                        && f.caret == state.caret()
+                        && f.anchor == state.anchor()
+            );
+            still_matches.then_some(state)
+        });
+        let fresh_state = || {
+            let core_ref = core.borrow();
+            core_ref.tree().get(id).and_then(|node| match &node.kind {
+                NodeKind::TextField(f) if !f.disabled => Some(
+                    crate::text_edit::TextEditState::from_parts(f.value.clone(), f.caret, f.anchor),
+                ),
+                _ => None,
+            })
+        };
+
+        match ime {
+            Ime::Enabled => false,
+            Ime::Disabled => {
+                let Some(mut state) = reused else {
+                    return false;
+                };
+                if !state.is_composing() {
+                    return false;
+                }
+                state.cancel_composing();
+                core.borrow_mut().tree_mut().set_text_field_value(
+                    id,
+                    state.text(),
+                    state.caret(),
+                    state.anchor(),
+                );
+                self.restart_caret_blink();
+                true
+            }
+            Ime::Preedit(text, cursor_range) => {
+                let Some(mut state) = reused.or_else(fresh_state) else {
+                    return false;
+                };
+                // Winit always sends an empty `Preedit` immediately before
+                // the matching `Commit` (clearing the preedit ahead of the
+                // final insert) — with nothing actually composing, that's
+                // a true no-op, not a (no-op) edit worth a redraw/blink
+                // restart over.
+                if text.is_empty() && !state.is_composing() {
+                    return false;
+                }
+                state.set_composing(&text, cursor_range.map(|(_, end)| end));
+                core.borrow_mut().tree_mut().set_text_field_value(
+                    id,
+                    state.text(),
+                    state.caret(),
+                    state.anchor(),
+                );
+                self.restart_caret_blink();
+                self.ime_composing = Some((id, state));
+                true
+            }
+            Ime::Commit(text) => {
+                let Some(mut state) = reused.or_else(fresh_state) else {
+                    return false;
+                };
+                state.commit_composing(&text);
+                core.borrow_mut().tree_mut().set_text_field_value(
+                    id,
+                    state.text(),
+                    state.caret(),
+                    state.anchor(),
+                );
+                self.restart_caret_blink();
+                true
+            }
+        }
     }
 
     /// Ctrl/Cmd+C's and +X's shared read-only half (#447): read the
@@ -4395,6 +4660,17 @@ impl ApplicationHandler for WgpuApp {
         if self.state.is_some() {
             return;
         }
+        // #317: a freshly created window's `WinitView` starts with IME
+        // disallowed (winit's own `Cell<bool>` default) — reset the
+        // tracked flag to match, or `sync_ime_allowed`'s diff-before-you-
+        // touch-the-OS check would see a stale `true` left over from a
+        // previous window (Android-style `resumed` lifecycle) and skip
+        // the real `set_ime_allowed(true)` call this new window still
+        // needs the first time a `TextField` is focused.
+        self.ime_allowed = false;
+        self.ime_composing = None;
+        self.ime_focused_node = None;
+        self.ime_cursor_area = None;
         let window = match event_loop.create_window(self.window_attributes()) {
             Ok(window) => Arc::new(window),
             Err(error) => {
@@ -4754,6 +5030,21 @@ impl ApplicationHandler for WgpuApp {
                     }
                 }
             }
+            // #317: a focused `TextField`'s IME composition. Winit only
+            // ever sends these while `Window::set_ime_allowed` is on —
+            // `WgpuApp::sync_ime_allowed` (driven from
+            // `on_about_to_wait_tick`) keeps that in lockstep with "is a
+            // `TextField` currently focused" — so there is nothing to
+            // fall through to here the way the scroll-area/key paths
+            // above fall through from an unhandled `KeyboardInput`.
+            WindowEvent::Ime(ime) => {
+                if self.apply_focused_text_field_ime(ime) {
+                    self.rebuild_scene_from_tree();
+                    if let Some(state) = self.state.as_ref() {
+                        state.window.request_redraw();
+                    }
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 let Some(state) = left_button_state(button, state) else {
                     return;
@@ -4917,11 +5208,25 @@ impl WgpuApp {
         }
         self.redraw_requested = false;
 
-        let focused = self
+        let focused_node = self
             .core
             .as_ref()
-            .is_some_and(|core| core.borrow().tree().focused_text_field().is_some());
-        if !focused {
+            .and_then(|core| core.borrow().tree().focused_text_field());
+        // #317 review follow-up: act on the focused *node* changing, not
+        // only on "is something focused" flipping true/false — a plain
+        // click from one focused `TextField` straight into another is
+        // `Some(_)` before and after, so a bool-only check would never
+        // fire at all. See `WgpuApp::resolve_ime_on_focus_change`'s own
+        // doc for why that distinction matters (it's the fix for a real
+        // IME-lands-in-the-wrong-field bug, not belt-and-braces).
+        if focused_node != self.ime_focused_node {
+            self.resolve_ime_on_focus_change(focused_node);
+            self.ime_focused_node = focused_node;
+        }
+        if focused_node.is_some() {
+            self.update_ime_cursor_area();
+        }
+        if focused_node.is_none() {
             self.caret_blink_last_visible = None;
             return None;
         }
@@ -4936,6 +5241,142 @@ impl WgpuApp {
             }
         }
         Some(next_caret_blink_deadline(self.caret_blink_anchor, elapsed))
+    }
+
+    /// Turn the live window's real IME on/off to match `allowed`, once,
+    /// no-op on no actual change (#317) — the same "diff before you touch
+    /// the OS" shape [`WgpuApp::update_cursor_icon`] already uses for the
+    /// cursor icon, via the tracked [`WgpuApp::ime_allowed`] flag.
+    ///
+    /// Must track "is a `TextField` focused" exactly, never left
+    /// unconditionally on: per `winit::window::Window::set_ime_allowed`'s
+    /// own doc, "during the preedit phase the window will NOT get
+    /// `KeyboardInput` events" — leaving IME allowed while nothing is
+    /// focused would make an ordinary keystroke (a menu shortcut, game
+    /// input) liable to vanish into the system IME instead of reaching
+    /// [`WgpuApp::window_event`]'s normal `KeyboardInput` handling at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_ime_allowed(&mut self, allowed: bool) {
+        if self.ime_allowed == allowed {
+            return;
+        }
+        self.ime_allowed = allowed;
+        if let Some(state) = self.state.as_ref() {
+            state.window.set_ime_allowed(allowed);
+        }
+    }
+
+    /// React to `AppTree::focused_text_field` actually changing to
+    /// `new_focused` (#317 review follow-up), called from
+    /// [`WgpuApp::on_about_to_wait_tick`] only on a real change — never
+    /// every tick.
+    ///
+    /// **Finalize a stranded composition.** If [`WgpuApp::ime_composing`]
+    /// names a node that isn't `new_focused`, that composition's owner
+    /// just lost focus without an `Ime::Disabled` necessarily having
+    /// arrived for it yet (most platforms do send one on blur, but
+    /// nothing here may assume that ordering — see `ime_composing`'s own
+    /// doc). Finalizing it exactly here, proactively, through
+    /// [`WgpuApp::apply_focused_text_field_ime`]'s own `Ime::Disabled`
+    /// arm — which resolves against the *stored* node, not whatever is
+    /// newly focused — is what actually fixes the bug this follow-up
+    /// exists for: without it, a composition started in field A kept
+    /// targeting A (A's `TextEditState` still matched the tree, since
+    /// nothing else had touched it) even after the user clicked straight
+    /// into field B and started composing *there* too, because a plain
+    /// `Some(A) -> Some(B)` focus change never toggles `ime_allowed` at
+    /// all — both ends are "a field is focused" — so no real
+    /// `Ime::Disabled` would reach this app from the OS until something
+    /// later actually turns IME off.
+    ///
+    /// **Force winit to drop its own marked text on a field-to-field
+    /// change.** [`WgpuApp::sync_ime_allowed`]'s diff-check is exactly
+    /// why that same `Some(A) -> Some(B)` transition needs a push here at
+    /// all: toggling allowed off then back on (a real no-op from this
+    /// app's own perspective — both calls change `self.ime_allowed`, so
+    /// neither is skipped) is what makes the OS IME actually treat B as a
+    /// fresh input instead of carrying over whatever marked-text state it
+    /// still had cached for A. `new_focused.is_none()` instead turns IME
+    /// off outright, the same as before this method existed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn resolve_ime_on_focus_change(&mut self, new_focused: Option<NodeId>) {
+        if let Some((composing_node, _)) = self.ime_composing {
+            if Some(composing_node) != new_focused {
+                self.apply_focused_text_field_ime(Ime::Disabled);
+            }
+        }
+        match new_focused {
+            Some(_) => {
+                self.sync_ime_allowed(false);
+                self.sync_ime_allowed(true);
+            }
+            None => {
+                self.sync_ime_allowed(false);
+                self.ime_cursor_area = None;
+            }
+        }
+    }
+
+    /// Position the OS IME candidate window over the focused `TextField`'s
+    /// own box (#317) — `winit::event::Ime::Enabled`'s own doc: "you
+    /// should also start performing IME related requests like
+    /// `Window::set_ime_cursor_area`." Without this, a CJK candidate
+    /// window lands wherever the OS defaults it (commonly the window's
+    /// top-left corner) instead of near the text the user is actually
+    /// composing.
+    ///
+    /// Looks the focused node's rect up in [`WgpuApp::hit_tests`] (the
+    /// same per-frame hit-test vector pointer/click handling already
+    /// reads) rather than walking the tree again — a no-op if the node
+    /// isn't in it (nothing painted it this frame, e.g. the very first
+    /// tick before any rebuild). Converts via [`WgpuApp::cursor_scale_factor`]
+    /// into physical pixels (not `winit::dpi::LogicalPosition`/`LogicalSize`
+    /// directly): `hit_tests` rects are in this app's own "logical after
+    /// `ui_scale`" space (`WgpuApp::effective_scale_factor_for`'s own
+    /// doc), which only equals winit's own OS-logical pixel definition
+    /// when `ui_scale` is exactly `1.0` — the same reason
+    /// [`crate::pointer::PointerState::cursor_logical`] divides an
+    /// incoming *physical* position by this exact factor instead of
+    /// trusting winit's own logical/physical split unscaled.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_ime_cursor_area(&mut self) {
+        let Some(core) = self.core.as_ref() else {
+            return;
+        };
+        let Some(id) = core.borrow().tree().focused_text_field() else {
+            return;
+        };
+        let Some(rect) = self
+            .hit_tests
+            .iter()
+            .find(|entry| entry.node == id)
+            .map(|entry| entry.rect)
+        else {
+            return;
+        };
+        let scale = self.cursor_scale_factor();
+        let position = winit::dpi::PhysicalPosition::new(
+            rect.origin.x as f64 * scale,
+            rect.origin.y as f64 * scale,
+        );
+        let size = winit::dpi::PhysicalSize::new(
+            (rect.size.width as f64 * scale).max(0.0) as u32,
+            (rect.size.height as f64 * scale).max(0.0) as u32,
+        );
+        // #317 review follow-up: skip the real OS call on no actual
+        // change — this runs on every `on_about_to_wait_tick` a
+        // `TextField` stays focused through (every idle caret-blink
+        // tick, every mouse-move tick), not only when the field's own
+        // screen position actually moved. See `WgpuApp::ime_cursor_area`'s
+        // own doc for why `None` (not just "unchanged") also forces a
+        // real call once more the next time something *is* focused.
+        if self.ime_cursor_area == Some((position, size)) {
+            return;
+        }
+        self.ime_cursor_area = Some((position, size));
+        if let Some(state) = self.state.as_ref() {
+            state.window.set_ime_cursor_area(position, size);
+        }
     }
 }
 
@@ -11736,5 +12177,398 @@ mod tests {
             panic!("expected TextField")
         };
         assert_eq!(f.value, "hi");
+    }
+
+    fn text_field_value_caret_anchor(
+        app: &WgpuApp,
+        field: NodeId,
+    ) -> (String, usize, Option<usize>) {
+        let core_ref = app.core.as_ref().unwrap().borrow();
+        let NodeKind::TextField(f) = &core_ref.tree().get(field).unwrap().kind else {
+            panic!("expected TextField")
+        };
+        (f.value.clone(), f.caret, f.anchor)
+    }
+
+    /// #317: the real winit sequence a CJK IME sends for one composed
+    /// character — `Preedit("n")`, `Preedit("ni")`, the empty `Preedit`
+    /// winit always sends right before a `Commit` (see
+    /// `winit::platform_impl::macos::view::WinitView::insert_text`), then
+    /// `Commit("你")` — must land as exactly `"你"`, never `"你ni"` or any
+    /// other leftover of the intermediate preedit text. Reusing a stale
+    /// `TextEditState` with the wrong composing range (the bug this
+    /// sequence actually exercises) would insert the new preedit beside
+    /// the old one instead of replacing it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ime_composition_sequence_commits_once_with_no_leftover_preedit() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::TextField::new(""));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("n".to_string(), 1, None)
+        );
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("ni".into(), Some((2, 2)))));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("ni".to_string(), 2, None),
+            "a second Preedit must replace the first preedit's text, not \
+             insert beside it"
+        );
+
+        // Winit's own empty `Preedit` immediately ahead of `Commit`.
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit(String::new(), None)));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            (String::new(), 0, None)
+        );
+
+        assert!(app.apply_focused_text_field_ime(Ime::Commit("你".into())));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("你".to_string(), "你".len(), None),
+            "the committed text must be exactly the final character, with \
+             no leftover intermediate preedit text"
+        );
+    }
+
+    /// #317: an IME that commits directly with no preedit phase at all
+    /// (`TextEditState::commit_composing`'s own documented fallback) must
+    /// still insert the text at the caret.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ime_commit_with_no_prior_preedit_inserts_at_the_caret() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Commit("X".into())));
+
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("abX".to_string(), 3, None)
+        );
+    }
+
+    /// #317: `Ime::Disabled` while a composition is in progress must
+    /// cancel it — removing the uncommitted preedit text entirely, per
+    /// `TextEditState::cancel_composing`'s own doc — rather than leaving
+    /// it stuck in the field as if it had been committed.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ime_disabled_mid_composition_cancels_the_preedit() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "abn");
+
+        assert!(app.apply_focused_text_field_ime(Ime::Disabled));
+
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("ab".to_string(), 2, None),
+            "Disabled mid-composition must cancel the preedit back out, \
+             restoring the caret to where composition started"
+        );
+    }
+
+    /// #317 review follow-up: a mouse click away from the composing field
+    /// blurs it (an ordinary `WindowEvent::MouseInput`, never suppressed
+    /// during preedit) *before* the OS gets around to sending the
+    /// `Ime::Disabled` that disallowing IME on the blur triggers. That
+    /// `Disabled` must still cancel the preedit in the field composition
+    /// actually started on, not silently no-op just because
+    /// `focused_text_field()` now names a different field (or none).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ime_disabled_after_a_blur_mid_composition_still_cancels_the_original_field() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
+
+        // The blur: an ordinary click into the other field, which moves
+        // focus before any `Ime::Disabled` arrives.
+        app.handle_text_field_focus_click(Some(field_b));
+        assert_eq!(
+            app.core
+                .as_ref()
+                .unwrap()
+                .borrow()
+                .tree()
+                .focused_text_field(),
+            Some(field_b)
+        );
+
+        assert!(app.apply_focused_text_field_ime(Ime::Disabled));
+
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_a),
+            ("ab".to_string(), 2, None),
+            "the stale preedit must be cancelled out of field A, the node \
+             the composition actually started on, not field B merely \
+             because it's now focused"
+        );
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b).0,
+            "yo",
+            "field B, never part of this composition, must be untouched"
+        );
+    }
+
+    /// #317 review follow-up — the real bug the test above doesn't catch:
+    /// a `Some(A) -> Some(B)` focus change (a plain click from one
+    /// focused `TextField` straight into another, both ends "a field is
+    /// focused") never flips `WgpuApp::ime_allowed`'s own bool at all, so
+    /// nothing drove `resolve_ime_on_focus_change` before it existed —
+    /// the stranded composition in A was only ever cleaned up if the OS
+    /// *happened* to deliver a real `Ime::Disabled` for it, which this
+    /// exact transition has no reason to produce (IME never actually
+    /// turned off). Exercises the real tick-driven path end to end,
+    /// injecting no `Ime::Disabled` of its own: `on_about_to_wait_tick`
+    /// (the only call site `resolve_ime_on_focus_change` has) must notice
+    /// the focused *node* changed and finalize A's composition itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_click_from_one_composing_field_straight_into_another_does_not_leak_preedit_across_fields()
+    {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"))
+            .child(mikui_core::components::TextField::new("yo"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let root = app.core.as_ref().unwrap().borrow().tree().root();
+        let (field_a, field_b) = {
+            let core_ref = app.core.as_ref().unwrap().borrow();
+            let children = &core_ref.tree().get(root).unwrap().children;
+            (children[0], children[1])
+        };
+        app.handle_text_field_focus_click(Some(field_a));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field_a).0, "abn");
+
+        // The click straight into B — never an `Ime::Disabled` of its
+        // own. `on_about_to_wait_tick` is what must notice the focused
+        // node changed and resolve A's stranded composition.
+        app.handle_text_field_focus_click(Some(field_b));
+        app.on_about_to_wait_tick();
+
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_a),
+            ("ab".to_string(), 2, None),
+            "A's stranded preedit must be cancelled out once focus has \
+             moved on to B, even with no real Ime::Disabled event \
+             involved at all"
+        );
+
+        // A later Preedit for the *new* composition (in B) must land in
+        // B, not be misrouted to A by a leftover `ime_composing` entry.
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_b).0,
+            "yox",
+            "the new composition must target B, the actually-focused field"
+        );
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field_a).0,
+            "ab",
+            "A must stay exactly as the earlier cancel left it"
+        );
+    }
+
+    /// #317 review follow-up: a write to the composing field between two
+    /// `Preedit` events (a programmatic `set_text_field_value`, an FFI
+    /// `set_value`, …) must not be silently clobbered by resuming a
+    /// composing range that no longer matches what's actually in the
+    /// tree — the stored state must be dropped, and the next event must
+    /// start fresh from the field's new, externally-written content.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_external_write_mid_composition_is_not_clobbered_by_the_next_preedit() {
+        let core =
+            mikui_core::components::Mikui::new().child(mikui_core::components::TextField::new(""));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        assert_eq!(text_field_value_caret_anchor(&app, field).0, "n");
+
+        // Something outside the IME path overwrites the field entirely —
+        // e.g. an FFI `set_value` call.
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_text_field_value(field, "external", 8, None);
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("x".into(), Some((1, 1)))));
+
+        assert_eq!(
+            text_field_value_caret_anchor(&app, field),
+            ("externalx".to_string(), "externalx".len(), None),
+            "the next Preedit must build on the externally-written value, \
+             not resume a stale composing range that predates it"
+        );
+    }
+
+    /// #317: `sync_ime_allowed` must call through to the real
+    /// `Window::set_ime_allowed` only on an actual change — diffed via
+    /// the tracked `ime_allowed` flag, the same discipline
+    /// `update_cursor_icon` already uses for the cursor icon. No live
+    /// window is needed to exercise the diffing itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn sync_ime_allowed_tracks_the_requested_state_idempotently() {
+        let mut app = WgpuApp::new(Scene::new(Size::new(100.0, 100.0)));
+        assert!(!app.ime_allowed);
+
+        app.sync_ime_allowed(true);
+        assert!(app.ime_allowed);
+
+        app.sync_ime_allowed(true);
+        assert!(
+            app.ime_allowed,
+            "a repeat call with the same value is a no-op"
+        );
+
+        app.sync_ime_allowed(false);
+        assert!(!app.ime_allowed);
+    }
+
+    /// #317 review follow-up: the composing underline must actually reach
+    /// `WgpuApp::scene` through the real `rebuild_scene_from_tree` path —
+    /// `crate::components::text_field_editable`'s own
+    /// `text_field_editable_draws_composing_underline` test already covers
+    /// that primitive in isolation given a `TextEditState` with
+    /// `composing` populated; this is the proof the walk itself actually
+    /// hands `render_text_field` the *stored* `WgpuApp::ime_composing`
+    /// state end to end — not a `TextEditState` rebuilt fresh from
+    /// `TextFieldProps` (which has no `composing` field at all, so would
+    /// always paint `composing: None`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_ime_preedit_rebuilds_the_scene_with_a_composing_underline() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("ab"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+
+        // The underline quad is 1px tall; the caret bar and the field's
+        // own box fill are both much taller than that — a cheap, reliable
+        // way to isolate it without needing a fill-color match (the
+        // underline and the caret bar both paint with `style.caret_color`,
+        // see `crate::components::text_field_editable`).
+        let has_thin_quad = |app: &WgpuApp| {
+            app.scene()
+                .primitives
+                .iter()
+                .any(|p| matches!(p, crate::types::Primitive::Quad(q) if q.rect.size.height <= 1.5))
+        };
+
+        app.rebuild_scene_from_tree();
+        assert!(
+            !has_thin_quad(&app),
+            "no composing underline before any IME event at all"
+        );
+
+        assert!(app.apply_focused_text_field_ime(Ime::Preedit("n".into(), Some((1, 1)))));
+        app.rebuild_scene_from_tree();
+        assert!(
+            has_thin_quad(&app),
+            "an in-progress composition must paint the underline \
+             `text_field_editable` already knows how to draw"
+        );
+
+        assert!(app.apply_focused_text_field_ime(Ime::Commit("n".into())));
+        app.rebuild_scene_from_tree();
+        assert!(
+            !has_thin_quad(&app),
+            "a committed composition must not leave the underline behind"
+        );
+    }
+
+    /// #317: the user-reported bug this PR fixes, exercised through the
+    /// real `WgpuApp` focus-change path (not `AppTree::blur_text_field`
+    /// called directly, the way `walker`'s own
+    /// `text_field_selection_highlight_only_renders_while_focused` test
+    /// does) — selecting text, then actually tabbing away via
+    /// `WgpuApp::apply_tab_press`, must visually clear the highlight.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tabbing_away_from_a_text_field_clears_its_selection_highlight_in_the_real_app() {
+        let core = mikui_core::components::Mikui::new()
+            .child(mikui_core::components::TextField::new("hello"))
+            .child(mikui_core::components::TextField::new("world"));
+        let registry = WgpuRendererRegistry::with_defaults();
+        let mut app = WgpuApp::with_app_tree(core, registry);
+        let field = text_field_node(&app);
+        app.handle_text_field_focus_click(Some(field));
+        // A real click also syncs the keyboard Tab-focus cycle's own
+        // pointer, not just the tree's `focused_text_field` — without
+        // this, `apply_tab_press(false)` below starts from
+        // `self.focused_node == None` and lands back on `field` itself
+        // (the first entry in `focus_order`) instead of advancing past
+        // it, since nothing told it `field` was already the Tab cycle's
+        // current position.
+        app.sync_focused_node_on_click(Some(field));
+        app.core
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .tree_mut()
+            .set_text_field_value(field, "hello", 0, Some(3));
+
+        let theme = crate::theme::WgpuTheme::default();
+        let has_selection_highlight = |app: &WgpuApp| {
+            app.scene().primitives.iter().any(|p| {
+                matches!(p, crate::types::Primitive::Quad(q) if q.fill == theme.input(true).selection_fill)
+            })
+        };
+
+        app.rebuild_scene_from_tree();
+        assert!(
+            has_selection_highlight(&app),
+            "a focused field with an active selection must paint the highlight"
+        );
+
+        assert!(app.apply_tab_press(false));
+        app.rebuild_scene_from_tree();
+        assert!(
+            !has_selection_highlight(&app),
+            "tabbing away must clear the rendered highlight, even though \
+             the selection itself survives internally"
+        );
     }
 }
